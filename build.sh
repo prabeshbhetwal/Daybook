@@ -25,19 +25,26 @@ UPDATE_PUBLIC_KEY="oVMwFmTRL3FCl/weIGgo7MQsJFRvSD7muBW936KkiQk="
 RUN=0
 TEST=0
 CHECK=0
+RELEASE=0
 for arg in "$@"; do
   case "$arg" in
     --run)     RUN=1 ;;
     --test)    TEST=1 ;;
     --check)   CHECK=1; TEST=1 ;;
+    # Shipping build: omits Sources/Verification, SelfTest, snapshots, gallery,
+    # and fixture harnesses so the release binary contains only app code.
+    --release) RELEASE=1 ;;
     # The live app lives outside iCloud's Desktop and Documents, which
     # quarantine a bundle again after this script clears it
     # (docs/plans/2026-10-10-live-app-location.md), in the Applications
     # folder Finder shows.
     --install) TEST=1; LOCAL_APP_DIR="/Applications/${APP_NAME}.app" ;;
-    *) echo "usage: $0 [--run] [--test] [--check] [--install]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--run] [--test] [--check] [--release] [--install]" >&2; exit 2 ;;
   esac
 done
+if [ "${RELEASE}" -eq 1 ]; then
+  TEST=0
+fi
 SPARKLE_DIR="$("${PROJECT_DIR}/scripts/fetch-sparkle.sh")"
 
 # Build only in an isolated directory. The local bundle remains untouched until
@@ -230,9 +237,21 @@ fi
 
 echo "Compiling for ${TARGET_TRIPLE}…"
 SOURCE_FILES=()
-while IFS= read -r source_file; do
-  SOURCE_FILES+=("${source_file}")
-done < <(find Sources -name '*.swift' -print | LC_ALL=C sort)
+SWIFTC_DEFINE_FLAGS=()
+if [ "${RELEASE}" -eq 1 ]; then
+  while IFS= read -r source_file; do
+    case "${source_file}" in
+      Sources/Verification/*|Sources/SelfTest.swift|Sources/Surfaces/Snapshot*.swift|Sources/Surfaces/GalleryView.swift|Sources/Surfaces/FixtureFactory+HistoryFront.swift)
+        continue ;;
+    esac
+    SOURCE_FILES+=("${source_file}")
+  done < <(find Sources -name '*.swift' -print | LC_ALL=C sort)
+else
+  SWIFTC_DEFINE_FLAGS+=(-DDAYBOOK_VERIFICATION)
+  while IFS= read -r source_file; do
+    SOURCE_FILES+=("${source_file}")
+  done < <(find Sources -name '*.swift' -print | LC_ALL=C sort)
+fi
 
 if [ "${#SOURCE_FILES[@]}" -eq 0 ]; then
   echo "error: no Swift source files found under Sources" >&2
@@ -257,6 +276,7 @@ swiftc \
   -warnings-as-errors \
   -parse-as-library \
   -target "${TARGET_TRIPLE}" \
+  ${SWIFTC_DEFINE_FLAGS[@]+"${SWIFTC_DEFINE_FLAGS[@]}"} \
   -framework Cocoa \
   -F "${SPARKLE_DIR}" \
   -framework Sparkle \

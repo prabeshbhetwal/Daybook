@@ -384,11 +384,7 @@ struct FocusHero: View {
     }
 
     @ViewBuilder private var liveRowLead: some View {
-        ClockText(seconds: store.elapsed)
-            .font(Tokens.Typography.clock)
-            .foregroundStyle(isQuiet ? AnyShapeStyle(StoryStyle.supportingInk) : AnyShapeStyle(.primary))
-            .fixedSize()
-            .elapsedClockAccessibility(store.elapsed)
+        LiveHeroRowClock(clock: store.clock, isQuiet: isQuiet)
             .transition(Tokens.Motion.transition(
                 .move(edge: .leading).combined(with: .opacity), reduceMotion: reduceMotion))
         VStack(alignment: .leading, spacing: 1) {
@@ -646,18 +642,7 @@ struct FocusHero: View {
                 // on the panel in both appearances.
                 .foregroundStyle(quiet ? AnyShapeStyle(StoryStyle.supportingInk)
                                        : AnyShapeStyle(StoryStyle.focus))
-            ClockText(seconds: store.elapsed)
-                .font(Tokens.Typography.display)
-                .foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)) // ink: quiet, large text, 3:1
-                .elapsedClockAccessibility(store.elapsed)
-            // The clock's two lanes, only once an agent has held some of it.
-            if let lanes = Tokens.laneSplit(worked: store.elapsed, agent: store.agentElapsed,
-                                            together: store.agentTogether) {
-                Text(durations: lanes)
-                    .font(Tokens.Typography.body.monospacedDigit())
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .accessibilityLabel(DurationText.spoken(in: lanes))
-            }
+            LiveHeroDisplayClock(clock: store.clock, quiet: quiet)
             VStack(alignment: compact ? .leading : .center, spacing: 2.zoomed) {
                 Text(store.activeIntent)
                     .font(compact ? Tokens.Typography.rowTitle : Tokens.Typography.heading)
@@ -667,13 +652,7 @@ struct FocusHero: View {
                 Label(store.workType.displayName, systemImage: store.workType.symbolName)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
-                if let summary = store.threadSummaryLine {
-                    Text(summary)
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .multilineTextAlignment(compact ? .leading : .center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                LiveHeroThreadSummary(store: store, clock: store.clock, compact: compact)
                 if let detail {
                     Text(detail)
                         .font(Tokens.Typography.body)
@@ -821,55 +800,7 @@ struct FocusHero: View {
     // MARK: - Goal support
 
     @ViewBuilder private var goalSupport: some View {
-        if compact {
-            let presentation = CompactGoalPresentation(store.goal)
-            // Whichever of the three fits: the full line, the line without
-            // "Today", the bare figures. Each is true; none of them is an
-            // ellipsis where the pace should be.
-            ViewThatFits(in: .horizontal) {
-                goalText(presentation.visible)
-                goalText(presentation.short)
-                goalText(presentation.bare)
-            }
-            // Outranks the row's spacer. At equal priority the two split the
-            // slack, and the goal was starved to its bare figures with 30pt
-            // of room going spare beside it.
-            .layoutPriority(1)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(presentation.accessibility)
-        } else {
-            HStack(spacing: Tokens.Space.s) {
-                GoalRing(progress: store.goal.share,
-                         diameter: 58.zoomed,
-                         lineWidth: 6.zoomed,
-                         label: DurationText.percent(min(store.goal.share, 9.99)),
-                         isMet: store.goal.isMet)
-                VStack(alignment: .leading, spacing: 2.zoomed) {
-                    let presentation = CompactGoalPresentation(store.goal)
-                    Text("Today · \(presentation.achieved) of \(presentation.target)")
-                        .font(Tokens.Typography.body.monospacedDigit())
-                    Text(presentation.paceLine)
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(store.goal.isMet
-                                         ? AnyShapeStyle(StoryStyle.successInk)
-                                         : AnyShapeStyle(StoryStyle.supportingInk))
-                }
-            }
-            .frame(maxWidth: 360.zoomed, alignment: .center)
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    private func goalText(_ text: String) -> some View {
-        Text(text)
-            .font(Tokens.Typography.body)
-            // The ink, not the swatch: system green text was about 2:1 in
-            // the light appearance.
-            .foregroundStyle(store.goal.isMet
-                             ? AnyShapeStyle(StoryStyle.successInk)
-                             : AnyShapeStyle(StoryStyle.supportingInk))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
+        LiveHeroGoalSupport(clock: store.clock, compact: compact)
     }
 
     /// Secondary actions stay explicit beside their buttons because they do
@@ -1018,5 +949,116 @@ struct FocusActionLabel: View {
                                              style: .continuous))
             .foregroundStyle(prominent ? AnyShapeStyle(Tokens.Colour.onFocus)
                                        : AnyShapeStyle(.primary))
+    }
+}
+
+/// Isolated 1 Hz clock leaves so ticking elapsed/goal figures redraw only
+/// these subviews instead of the entire FocusHero or main window.
+private struct LiveHeroRowClock: View {
+    @ObservedObject var clock: SessionClockModel
+    let isQuiet: Bool
+
+    var body: some View {
+        ClockText(seconds: clock.elapsed)
+            .font(Tokens.Typography.clock)
+            .foregroundStyle(isQuiet ? AnyShapeStyle(StoryStyle.supportingInk) : AnyShapeStyle(.primary))
+            .fixedSize()
+            .elapsedClockAccessibility(clock.elapsed)
+    }
+}
+
+private struct LiveHeroDisplayClock: View {
+    @ObservedObject var clock: SessionClockModel
+    let quiet: Bool
+
+    var body: some View {
+        Group {
+            ClockText(seconds: clock.elapsed)
+                .font(Tokens.Typography.display)
+                .foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)) // ink: quiet, large text, 3:1
+                .elapsedClockAccessibility(clock.elapsed)
+            // The clock's two lanes, only once an agent has held some of it.
+            if let lanes = Tokens.laneSplit(worked: clock.elapsed, agent: clock.agentElapsed,
+                                            together: clock.agentTogether) {
+                Text(durations: lanes)
+                    .font(Tokens.Typography.body.monospacedDigit())
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityLabel(DurationText.spoken(in: lanes))
+            }
+        }
+    }
+}
+
+private struct LiveHeroThreadSummary: View {
+    let store: SessionStore
+    @ObservedObject var clock: SessionClockModel
+    let compact: Bool
+
+    var body: some View {
+        let _ = clock.threadElapsed
+        if let summary = store.threadSummaryLine {
+            Text(summary)
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .multilineTextAlignment(compact ? .leading : .center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct LiveHeroGoalSupport: View {
+    @ObservedObject var clock: SessionClockModel
+    let compact: Bool
+
+    var body: some View {
+        if compact {
+            let presentation = CompactGoalPresentation(clock.goal)
+            // Whichever of the three fits: the full line, the line without
+            // "Today", the bare figures. Each is true; none of them is an
+            // ellipsis where the pace should be.
+            ViewThatFits(in: .horizontal) {
+                goalText(presentation.visible)
+                goalText(presentation.short)
+                goalText(presentation.bare)
+            }
+            // Outranks the row's spacer. At equal priority the two split the
+            // slack, and the goal was starved to its bare figures with 30pt
+            // of room going spare beside it.
+            .layoutPriority(1)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(presentation.accessibility)
+        } else {
+            HStack(spacing: Tokens.Space.s) {
+                GoalRing(progress: clock.goal.share,
+                         diameter: 58.zoomed,
+                         lineWidth: 6.zoomed,
+                         label: DurationText.percent(min(clock.goal.share, 9.99)),
+                         isMet: clock.goal.isMet)
+                VStack(alignment: .leading, spacing: 2.zoomed) {
+                    let presentation = CompactGoalPresentation(clock.goal)
+                    Text("Today · \(presentation.achieved) of \(presentation.target)")
+                        .font(Tokens.Typography.body.monospacedDigit())
+                    Text(presentation.paceLine)
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(clock.goal.isMet
+                                         ? AnyShapeStyle(StoryStyle.successInk)
+                                         : AnyShapeStyle(StoryStyle.supportingInk))
+                }
+            }
+            .frame(maxWidth: 360.zoomed, alignment: .center)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func goalText(_ text: String) -> some View {
+        Text(text)
+            .font(Tokens.Typography.body)
+            // The ink, not the swatch: system green text was about 2:1 in
+            // the light appearance.
+            .foregroundStyle(clock.goal.isMet
+                             ? AnyShapeStyle(StoryStyle.successInk)
+                             : AnyShapeStyle(StoryStyle.supportingInk))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }

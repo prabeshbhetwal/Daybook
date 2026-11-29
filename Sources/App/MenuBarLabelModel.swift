@@ -97,7 +97,11 @@ final class MenuBarLabelModel: ObservableObject {
         display = MenuBarDisplay(store)
         // `objectWillChange` fires before the new value lands; one hop on the
         // main queue reads it after, and coalesces a burst of writes into one.
-        subscription = store.objectWillChange.sink { [weak self, weak store] _ in
+        // Observe both `store` (state/preference changes) and `store.clock`
+        // (1 Hz elapsed/break/goal ticks).
+        subscription = store.objectWillChange
+            .merge(with: store.clock.objectWillChange)
+            .sink { [weak self, weak store] _ in
             guard let self, !self.updateScheduled else { return }
             self.updateScheduled = true
             DispatchQueue.main.async { [weak self, weak store] in

@@ -95,8 +95,10 @@ echo "Releasing ${VERSION} (build ${NEW_BUILD}) after ${CURRENT_VERSION} (build 
 sed -i '' -e "s/^APP_VERSION=\".*\"$/APP_VERSION=\"${VERSION}\"/" \
           -e "s/^APP_BUILD=\".*\"$/APP_BUILD=\"${NEW_BUILD}\"/" build.sh
 
-# Every self-test passes, and the tested bundle is the one that ships.
-./build.sh --test
+# Every self-test passes first, then build the clean shipping bundle without
+# verification, snapshot, gallery, or fixture code.
+./build.sh --check
+./build.sh --release
 
 # Signed and checked in a plain folder: a synced checkout tags files with
 # attributes that strict verification rejects.

@@ -96,7 +96,7 @@ enum StoryAccountingChecks: CheckSuite {
                             "live request erased a full nested historical invalidation", &problems)
             }
             var armed = false
-            let observer = fixture.store.$reviewDays.sink { _ in
+            let observer = fixture.store.$historyDays.sink { _ in
                 guard armed else { return }
                 armed = false
                 fixture.usage.checkpoint(AppUsageSession(id: id, bundleID: "past", appName: "Past",
@@ -128,7 +128,7 @@ enum StoryAccountingChecks: CheckSuite {
             fixture.usage.checkpoint(AppUsageSession(id: id, bundleID: "editor", appName: "Editor",
                 start: start, end: start.addingTimeInterval(600)))
             var armed = false
-            let observer = fixture.store.$goal.sink { _ in
+            let observer = fixture.store.clock.$goal.sink { _ in
                 guard armed else { return }
                 armed = false
                 fixture.usage.checkpoint(AppUsageSession(id: id, bundleID: "editor", appName: "Editor",

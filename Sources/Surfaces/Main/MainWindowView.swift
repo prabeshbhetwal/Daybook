@@ -206,7 +206,7 @@ struct MainWindowView: View {
         FirstRunSignals(
             activityFieldEngaged: navigation.activityFieldEngaged,
             sessionRunning: store.state.isRunning,
-            otherAppRecorded: !store.rankedApps.isEmpty)
+            otherAppRecorded: store.hasRecordedAppsForSelectedDay)
     }
 
     private var readingWorkspace: some View {

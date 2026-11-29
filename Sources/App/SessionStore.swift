@@ -39,13 +39,31 @@ final class SessionStore: ObservableObject {
     var pendingPowerTransfers: [PendingPowerTransfer] = []
     var pendingPowerTransferError: String?
 
+    /// High-frequency (1 Hz) ticking clock and countdown figures. Views that
+    /// display ticking clocks observe `store.clock` directly so the rest of the
+    /// main window is not invalidated every second.
+    let clock = SessionClockModel()
+
     @Published var state: SessionState = .idle
-    @Published var elapsed: TimeInterval = 0
+    var elapsed: TimeInterval {
+        get { clock.elapsed }
+        set { clock.elapsed = newValue }
+    }
+    var stretchToday: TimeInterval {
+        get { clock.stretchToday }
+        set { clock.stretchToday = newValue }
+    }
     /// The Agent lane's part of `elapsed`: shown beneath the clock as
     /// `You … · Agent …`, and only when it holds time.
-    @Published var agentElapsed: TimeInterval = 0
+    var agentElapsed: TimeInterval {
+        get { clock.agentElapsed }
+        set { clock.agentElapsed = newValue }
+    }
     /// The part of `agentElapsed` the person also worked, in another app.
-    @Published var agentTogether: TimeInterval = 0
+    var agentTogether: TimeInterval {
+        get { clock.agentTogether }
+        set { clock.agentTogether = newValue }
+    }
     /// The running session is handed to the person's agent (Labs).
     @Published var isHandedOff = false
     /// Hand off to agent is turned on in Settings › Labs.
@@ -54,12 +72,18 @@ final class SessionStore: ObservableObject {
     /// stretches. A break or an absence splits the record — the timeline stays
     /// honest — but not the clock, so coming back from the kitchen picks up at
     /// 2h 14m rather than at zero. `elapsed` is the current stretch alone.
-    @Published var threadElapsed: TimeInterval = 0
+    var threadElapsed: TimeInterval {
+        get { clock.threadElapsed }
+        set { clock.threadElapsed = newValue }
+    }
     /// How many stretches today's work has had, the running one included.
     @Published var threadSegments = 0
     /// When the first of them began.
     @Published var threadStartedAt: Date?
-    @Published var todayTotal: TimeInterval = 0
+    var todayTotal: TimeInterval {
+        get { clock.todayTotal }
+        set { clock.todayTotal = newValue }
+    }
     @Published var streak = 0
     /// The best run on record, for the Awards streak panel.
     @Published var streakBest = 0
@@ -78,8 +102,10 @@ final class SessionStore: ObservableObject {
     /// Archive-wide summaries for Focus and Continue Today. Eligibility is
     /// sampled afresh from the paired index when a surface reads them.
     @Published var continuationCandidates: [ThreadSummary] = []
-    @Published var goal = GoalProgress(
-        goal: FocusConstants.defaultDailyGoal, achieved: 0, typical: nil)
+    var goal: GoalProgress {
+        get { clock.goal }
+        set { clock.goal = newValue }
+    }
     @Published var sessionsToday = 0
     @Published var pendingAway: TimeInterval?
     /// When that absence was, for the card's header and the prompts.
@@ -103,41 +129,43 @@ final class SessionStore: ObservableObject {
     @Published var activityAutomationError: String?
     var onActivityChoiceSelected: ((UUID) -> Void)?
 
-    // MARK: Dashboard
-    // Setters below are internal rather than private(set) because
-    // SessionStore+Dashboard.swift — the same object, split for size — writes
-    // them. Views still never assign them; that stays a discipline.
+    // MARK: Dashboard & Review legacy read models
+    // Plain properties (not `@Published`): Story and History render from
+    // `StoryDayProjection`, `StoryRailDay`, and `HistoryTree` rather than these
+    // legacy fields, so rebuilding them must not invalidate SwiftUI at 1 Hz.
+    // `hasRecordedAppsForSelectedDay` and `liveMinuteTick` carry the minimal
+    // view-facing signals instead.
 
-    @Published var rankedApps: [AppRank] = []
-    @Published var timelineSegments: [TimelineSegment] = []
-    @Published var insights: [Insight] = []
-    @Published var focusQuality = FocusQuality(byWorkType: [],
-                                                            insideSessionShare: 0,
-                                                            switchesPerSession: 0,
-                                                            sessionCount: 0)
-    @Published var trackedForSelectedDay: TimeInterval = 0
+    @Published var hasRecordedAppsForSelectedDay = false
+    /// Advances once per local minute while a session or usage tracker is live,
+    /// refreshing minute-resolution Story tiles without 1 Hz invalidation.
+    @Published var liveMinuteTick = 0
+
+    var rankedApps: [AppRank] = []
+    var timelineSegments: [TimelineSegment] = []
+    var insights: [Insight] = []
+    var focusQuality = FocusQuality(byWorkType: [],
+                                    insideSessionShare: 0,
+                                    switchesPerSession: 0,
+                                    sessionCount: 0)
+    var trackedForSelectedDay: TimeInterval = 0
     /// Cached with the selected-day rebuild; views read this without walking
     /// or allocating the usage archive during body evaluation.
-    @Published var selectedDayIntegrityNote: String?
+    var selectedDayIntegrityNote: String?
     /// Baselines for the stat band's context lines: the day before the selected
     /// day, and the period before the selected period.
-    @Published var trackedYesterday: TimeInterval = 0
-    @Published var previousPeriodTracked: TimeInterval = 0
+    var trackedYesterday: TimeInterval = 0
+    var previousPeriodTracked: TimeInterval = 0
     /// Minutes at the Mac per hour of the selected day, and the busiest run.
-    @Published var rhythm: [RhythmHour] = []
-    @Published var rhythmPeak: String?
+    var rhythm: [RhythmHour] = []
+    var rhythmPeak: String?
     /// Work-type split for the donut — the day's, or the period's summed.
-    @Published var workTypeShares: [WorkTypeShare] = []
-    /// The focus-session figures for a browsed day. On today the live ones are
-    /// used instead, because they include the running session and move every
-    /// second; these are rebuilt with the dashboard and cover the archive only.
-    /// Without them the stat row on Yesterday read yesterday's Tracked beside
-    /// today's Sessions, Focused and Longest — four figures, two days.
-    @Published var focusedForSelectedDay: TimeInterval = 0
+    var workTypeShares: [WorkTypeShare] = []
+    /// The focus-session figures for a browsed day.
+    var focusedForSelectedDay: TimeInterval = 0
     /// Goal credit for the selected day: declared focus intersected with the
-    /// authoritative usage snapshot. Kept separate from raw session work so the
-    /// Focused statistic remains a record of the declared session.
-    @Published var focusedActiveForSelectedDay: TimeInterval = 0
+    /// authoritative usage snapshot.
+    var focusedActiveForSelectedDay: TimeInterval = 0
     /// 0 = today, 1 = yesterday, and so on back through history.
     @Published var dayOffset = 0
     /// Which way the last day change went: 1 to the next day, -1 to the one
@@ -146,44 +174,44 @@ final class SessionStore: ObservableObject {
     var dayStep = 0
 
     /// Timeline inspection. Both are single optionals, so hovering allocates nothing.
-    @Published var hoveredSegment: TimelineSegment?
-    @Published var selectedSegment: TimelineSegment?
+    var hoveredSegment: TimelineSegment?
+    var selectedSegment: TimelineSegment?
     /// The selected day's sessions and rests, as the Sessions card shows them.
-    @Published var daySessions: [DayEntry] = []
+    var daySessions: [DayEntry] = []
     /// A session the user clicked: the page narrows to it (Focused, Tracked,
     /// App share) until cleared.
-    @Published var selectedSession: DaySession?
+    var selectedSession: DaySession?
     /// Owns every timeline coordinate. Views ask it for positions.
     var timelineLayout: TimelineLayout?
 
     // MARK: Periods
-    @Published var periodAppGroups: [LogAppGroup] = []
-    @Published var periodSummary = PeriodSummary(tracked: 0, activeDays: 0,
-                                                              totalDays: 0,
-                                                              averagePerActiveDay: 0,
-                                                              longest: nil)
+    var periodAppGroups: [LogAppGroup] = []
+    var periodSummary = PeriodSummary(tracked: 0, activeDays: 0,
+                                      totalDays: 0,
+                                      averagePerActiveDay: 0,
+                                      longest: nil)
 
     // MARK: Review
     // Review owns an independent period anchor. Browsing a previous week or
     // month must not quietly move Today away from its selected calendar day.
-    @Published var reviewAnchor: Date?
-    @Published var reviewPeriod: TrackingPeriod = .week
-    @Published var reviewDays: [PeriodDay] = []
-    @Published var reviewLog: [LogEntry] = []
+    var reviewAnchor: Date?
+    var reviewPeriod: TrackingPeriod = .week
+    var reviewDays: [PeriodDay] = []
+    var reviewLog: [LogEntry] = []
     /// Full, day-scoped Review evidence for the selected-day detail. The
     /// chronological review log remains independently bounded for rendering.
-    @Published var reviewEntriesByDay: [Date: [LogEntry]] = [:]
-    @Published var reviewLogTotalEntries = 0
-    @Published var reviewAppGroups: [LogAppGroup] = []
-    @Published var reviewDayTotals: [Date: TimeInterval] = [:]
-    @Published var reviewSummary = PeriodSummary(tracked: 0, activeDays: 0,
-                                                  totalDays: 0,
-                                                  averagePerActiveDay: 0,
-                                                  longest: nil)
-    @Published var reviewLongestFocusSeconds: TimeInterval = 0
-    @Published var reviewLongestFocusName: String?
-    @Published var reviewFocusSessions: [ReviewFocusEntry] = []
-    @Published var reviewWorkTypeShares: [WorkTypeShare] = []
+    var reviewEntriesByDay: [Date: [LogEntry]] = [:]
+    var reviewLogTotalEntries = 0
+    var reviewAppGroups: [LogAppGroup] = []
+    var reviewDayTotals: [Date: TimeInterval] = [:]
+    var reviewSummary = PeriodSummary(tracked: 0, activeDays: 0,
+                                      totalDays: 0,
+                                      averagePerActiveDay: 0,
+                                      longest: nil)
+    var reviewLongestFocusSeconds: TimeInterval = 0
+    var reviewLongestFocusName: String?
+    var reviewFocusSessions: [ReviewFocusEntry] = []
+    var reviewWorkTypeShares: [WorkTypeShare] = []
 
     // MARK: Insights
     // Week and Month remain separate read models so local range selection never
@@ -230,7 +258,10 @@ final class SessionStore: ObservableObject {
     var onAutoSessionUndone: (() -> Void)?
 
     /// Time until the next break nudge, and whether one is overdue.
-    @Published var breakCountdown: TimeInterval = 0
+    var breakCountdown: TimeInterval {
+        get { clock.breakCountdown }
+        set { clock.breakCountdown = newValue }
+    }
     @Published var isBreakDue = false
     /// Which kind of break is coming next, so the countdown can name it.
     @Published var nextBreakTier: BreakTier?
@@ -245,7 +276,10 @@ final class SessionStore: ObservableObject {
     var onBreakDue: ((BreakPrompt) -> Bool)?
     /// Time left on the break under way; negative once it is up, which is how
     /// far over it has gone. Zero when none is.
-    @Published var breakRemaining: TimeInterval = 0
+    var breakRemaining: TimeInterval {
+        get { clock.breakRemaining }
+        set { clock.breakRemaining = newValue }
+    }
     /// The planned time is up. True when the break-over HUD reached the
     /// screen; until then it is offered again each second.
     var onBreakOver: ((ActiveBreak) -> Bool)?

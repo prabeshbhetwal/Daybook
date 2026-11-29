@@ -43,8 +43,6 @@ extension SelfTest {
              testLiveFocusQualityClipsAtMidnight),
             ("Apps within a session's spans: intersected, ranked, shares of the inside",
              testAppsWithinSpans),
-            ("Summary text: every clause gated on its figure; empty days say so",
-             testSummaryText),
             ("Sessions are threads: stretches of one thread count once, running included",
              testSessionsAreThreads),
             ("An absence is measured from where it began, not from a late idle pause",

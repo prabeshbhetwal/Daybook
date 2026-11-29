@@ -163,8 +163,8 @@
 - **Intentionally Preserved (Not Changed):**
   - **#9 (`endDeclaredAway` two-step rest write):** Verified intentional — `RecoveryRetryChecks` (#600 & #602) explicitly requires that a refused `Away` rest still archives the work stretch without setting `awayDecisionError` and retries via `pendingRests` on the next `Stop` / relaunch.
   - **`retireAILabel` write order (#13 sub-item):** Verified intentional per inline comment (`SessionStore+AILabels.swift:170-171`) so retrying after a failed `rewrite` passes the label guard.
-- **Deferred (Opt-In Product / Packaging / Architecture Scope):**
-  - **#15** (removing legacy `Review`/`Dashboard`/`SummaryText` read-models and their legacy tests).
-  - **#16** (stripping 73,654 lines of verification/snapshot code from release `.dmg`/`.zip` via `-DDAYBOOK_VERIFICATION`, `~13 MB → ~6–7 MB`).
-  - **#18b** (extracting 1 Hz `SessionClockModel` out of `SessionStore`).
+- **Implemented & Verified in Follow-Up Pass (`refactor/lean-binary-and-clock-model`, `2036/2036 passed`, release binary `7.0M`):**
+  - **#15:** Deleted dead `SummaryText.swift` (305 lines) and removed `@Published` from 29 legacy Dashboard/Review properties on `SessionStore` (retaining read-only access for legacy verification tests while eliminating all dead SwiftUI broadcasts).
+  - **#16:** Gated `--selftest`/`--snapshot`/`--gallery`/`--fixture-window` behind `-DDAYBOOK_VERIFICATION`, added `--release` to `build.sh`, wired `scripts/release.sh` and `.github/workflows/check.yml` (`13M → 7.0M`, `-46%`).
+  - **#18b:** Extracted `SessionClockModel: ObservableObject` for all 9 live 1 Hz clock/countdown properties, keeping forwarding accessors on `SessionStore` and wiring only live-clock leaves (`MenuBarLabelModel`, `StorySessionControl`, `FocusHero`, `FocusBreakViews`, `FocusBreakLine`, `DayStory` running card). Added 2 regression checks (`#2035–#2036`) in `Sources/Verification/LeanArchitectureChecks.swift`.
 - **Not checked:** Runtime Instruments (`Time Profiler` / `Allocations`) profiling on a live 3-year dataset; UI snapshot visual diffs; Sparkle signing/notarization flow with real Keychain credentials.

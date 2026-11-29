@@ -84,7 +84,14 @@ private extension View {
 /// with while a break runs.
 struct FocusBreakBody: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var clock: SessionClockModel
     let compact: Bool
+
+    init(store: SessionStore, compact: Bool) {
+        self.store = store
+        self.clock = store.clock
+        self.compact = compact
+    }
 
     var body: some View {
         VStack(alignment: compact ? .leading : .center,
@@ -92,9 +99,9 @@ struct FocusBreakBody: View {
             Label(FocusSurfaceMode.onBreak.primaryPrompt, systemImage: "cup.and.saucer.fill")
                 .font(Tokens.Typography.label)
                 .foregroundStyle(StoryStyle.supportingInk)
-            Text(BreakCountdown.cardText(remaining: store.breakRemaining))
+            Text(BreakCountdown.cardText(remaining: clock.breakRemaining))
                 .font(Tokens.Typography.display.monospacedDigit())
-                .breakCountdownAccessibility(store.breakRemaining)
+                .breakCountdownAccessibility(clock.breakRemaining)
             Text(breakSubtitle(store))
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
@@ -110,6 +117,12 @@ struct FocusBreakBody: View {
 /// controls stand: the time left, what it is, and the two buttons.
 struct FocusBreakRowLead: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var clock: SessionClockModel
+
+    init(store: SessionStore) {
+        self.store = store
+        self.clock = store.clock
+    }
 
     var body: some View {
         HStack(spacing: Tokens.Space.m) {
@@ -117,10 +130,10 @@ struct FocusBreakRowLead: View {
                 .font(Tokens.Typography.rowTitle)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .accessibilityHidden(true)
-            Text(BreakCountdown.cardText(remaining: store.breakRemaining))
+            Text(BreakCountdown.cardText(remaining: clock.breakRemaining))
                 .font(Tokens.Typography.clock.monospacedDigit())
                 .fixedSize()
-                .breakCountdownAccessibility(store.breakRemaining)
+                .breakCountdownAccessibility(clock.breakRemaining)
             VStack(alignment: .leading, spacing: 1) {
                 Text(FocusSurfaceMode.onBreak.primaryPrompt)
                     .font(Tokens.Typography.rowTitle)

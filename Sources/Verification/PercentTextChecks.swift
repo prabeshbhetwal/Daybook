@@ -43,16 +43,11 @@ enum PercentTextChecks: CheckSuite {
                                    usage: SelfTest.makeUsageArchive(clock, sessions: []),
                                    now: { clock.value })
         let shares = stats.focusQuality(for: clock.value).byWorkType
-        let summary = SummaryText.plain(SummaryText.day(DaySummaryInput(
-            day: clock.value, isToday: true, tracked: 3_600, firstSeen: nil, lastSeen: nil,
-            focused: 3_600, goal: 0, sessions: [], rests: [], apps: [], peak: nil,
-            insideSessionShare: 0, switchesPerStretch: 0, workTypes: shares,
-            previousTracked: 0, previousFocused: 0)))
-        for share in shares where summary.contains("\(share.workType.displayName) ") {
-            let text = figure(after: "\(share.workType.displayName) ", in: summary)
+        for share in shares {
+            let text = DurationText.percent(share.share)
             expect(isDashOrWhole(text.replacingOccurrences(of: "%", with: "")),
-                   "the day summary should give \(share.workType.displayName) a dash or a whole per cent, "
-                       + "got \(summary)", &problems)
+                   "work-type share should give \(share.workType.displayName) a dash or a whole per cent, "
+                       + "got \(text)", &problems)
         }
 
         // A battery level is decoded verbatim from the session's metadata.

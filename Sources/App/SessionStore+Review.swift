@@ -86,7 +86,7 @@ extension SessionStore {
         for session in snapshot.sessions.sorted(by: { $0.end < $1.end }) {
             names[session.bundleID] = session.appName
         }
-        historyAppNames = names
+        if historyAppNames != names { historyAppNames = names }
 
         let periodStats = PeriodStats(sessions: engine.archive, usage: usage,
                                       usageSnapshot: snapshot,

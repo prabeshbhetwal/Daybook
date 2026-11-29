@@ -649,7 +649,15 @@ struct SessionEntryCard: View {
                             // rarely and rolls.
                             withDepth(Group {
                                 if clock != nil {
-                                    ClockText(seconds: session.worked)
+                                    if let liveStore = metadataStore,
+                                       liveStore.state != .idle,
+                                       session.recordIDs.contains(liveStore.engine.activeRecordID) {
+                                        LiveSessionCardClockText(clock: liveStore.clock,
+                                                                 isMergedThread: session.stretches > 1,
+                                                                 fallback: session.worked)
+                                    } else {
+                                        ClockText(seconds: session.worked)
+                                    }
                                 } else {
                                     Text(Tokens.preciseDuration(session.worked))
                                         .contentTransition(.numericText())
@@ -1071,5 +1079,18 @@ struct AwayEntryCard: View {
         AwayAnswerGrid(away: away, range: range, note: note, error: error, onRetry: onRetry,
                        onAnswer: onAnswer, onReason: onReason)
             .questionCard()
+    }
+}
+
+/// Isolated 1 Hz clock leaf for the single running session card in `DayStory`,
+/// so ticking seconds never invalidate ended cards or the surrounding timeline.
+private struct LiveSessionCardClockText: View {
+    @ObservedObject var clock: SessionClockModel
+    let isMergedThread: Bool
+    let fallback: TimeInterval
+
+    var body: some View {
+        let live = isMergedThread ? clock.threadElapsed : clock.stretchToday
+        ClockText(seconds: live > 0 ? live : fallback)
     }
 }
