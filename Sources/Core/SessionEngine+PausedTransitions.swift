@@ -181,10 +181,10 @@ extension SessionEngine {
                 // A break-app pause with nobody touching the machine, or a
                 // lock never closed by a wake, past the cap: the user left.
                 endStretch(leftAt: began)
-            } else if reason == .idle, seconds < store.idlePauseThreshold {
-                // Only an idle pause lifts itself. A pause the user pressed
-                // stays pressed until they say otherwise — the app must not
-                // overrule a deliberate act just because a key was struck.
+            } else if reason == .idle, seconds < FocusConstants.awayDebounce {
+                // Only an idle pause lifts itself on real input (under the away debounce).
+                // A pause the user pressed stays pressed until they say otherwise — the
+                // app must not overrule a deliberate act just because a key was struck.
                 endIdlePause()
             }
         case (.paused, .launch), (.paused, .manualPause),

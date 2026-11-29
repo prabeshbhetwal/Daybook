@@ -20,9 +20,13 @@ extension SessionStore {
     /// lanes overlap, the agent in its app's category and the person in the
     /// one in front. With the agent's app in front it is the person's work.
     func noteAgentAlongside(now: Date, lastInput: Date) {
-        guard let ping = lastAgentPing, now.timeIntervalSince(ping) <= AgentPresence.window,
-              AgentPresence.worksAlongside(front: engine.currentAppBundleID, agentApp: engine.activeDetectedApp),
-              let app = engine.activeDetectedApp else { return }
+        guard let app = engine.activeDetectedApp else { return }
+        if engine.currentAppBundleID == app {
+            engine.noteInAgentApp(at: now)
+            return
+        }
+        guard let ping = lastAlongsidePing, now.timeIntervalSince(ping) <= AgentPresence.window,
+              AgentPresence.worksAlongside(front: engine.currentAppBundleID, agentApp: app) else { return }
         engine.noteAgentAlongside(signal: ping, lastInput: lastInput, app: app)
     }
 

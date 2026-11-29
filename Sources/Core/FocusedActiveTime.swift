@@ -94,14 +94,14 @@ enum FocusedActiveTime {
         // neither the hands-on overlap nor the recorded work.
         var capped: TimeInterval = 0
         for record in focusRecords {
-            let credit = overlap(clip(you((record.start, record.end), paused: record.exactPausedSpans,
-                                          lane: record.agentLane), to: bounds), handsOn)
-                + length(merged(agentPart(record.agentLane)))
+            let youCredit = intersect(clip(you((record.start, record.end), paused: record.exactPausedSpans,
+                                               lane: record.agentLane), to: bounds), handsOn)
+            let credit = length(merged(youCredit + agentPart(record.agentLane)))
             capped += min(credit, record.workSeconds(in: bounds))
         }
         if let running {
-            let credit = overlap(clip(you(running, paused: runningPaused, lane: runningAgent), to: bounds), handsOn)
-                + length(merged(agentPart(runningAgent)))
+            let youCredit = intersect(clip(you(running, paused: runningPaused, lane: runningAgent), to: bounds), handsOn)
+            let credit = length(merged(youCredit + agentPart(runningAgent)))
             capped += min(credit, runningWork ?? credit)
         }
         return min(union, capped)
@@ -162,10 +162,6 @@ enum FocusedActiveTime {
     /// Both inputs are sorted and disjoint by the time they reach here, so this
     /// is a linear sweep rather than the quadratic pass the dashboard's
     /// focus-quality figure still uses.
-    private static func overlap(_ left: [Span], _ right: [Span]) -> TimeInterval {
-        length(intersect(left, right))
-    }
-
     private static func intersect(_ left: [Span], _ right: [Span]) -> [Span] {
         var result: [Span] = []
         var i = 0

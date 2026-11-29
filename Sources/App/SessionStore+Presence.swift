@@ -139,7 +139,18 @@ extension SessionStore {
                                                screenLocked: screenLocked,
                                                inputCount: inputCount)
         let quiet = applyPresenceObservation(observation)
-        engine.observeHandOff(lastInput: now.addingTimeInterval(-quiet))
+        let lastInput: Date
+        switch observation {
+        case .active(let since): lastInput = since
+        case .quiet(let seconds): lastInput = now.addingTimeInterval(-seconds)
+        }
+        let wasHandedOff = engine.isHandedOff
+        engine.observeHandOff(lastInput: lastInput)
+        if wasHandedOff, engine.state == .paused(reason: .idle) {
+            // Drop any stale agent anchor so the idle pause stays paused until
+            // real input arrives.
+            quietSampler.noteInput()
+        }
         let lastAgentSignal = [lastAgentPing, workTraffic.lastBusy, workLoad.lastBusy].compactMap { $0 }.max()
         noteAgentSignal(lastAgentSignal, lastInput: now.addingTimeInterval(-quiet))
         sampleWorkTraffic(now: now, quiet: quiet,

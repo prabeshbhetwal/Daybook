@@ -43,12 +43,13 @@ struct BreakReminder {
                          now: Date,
                          last: BreakNotice?,
                          plan: BreakPlan = .standard,
-                         clock: BreakClock = BreakClock()) -> Evaluation {
+                         clock: BreakClock = BreakClock(),
+                         endOrdered: Bool = false) -> Evaluation {
         // Floors and a Later that cannot be genuine are dropped here, not
         // left to the caller: see `BreakClock.sanitized`.
         var clock = clock.sanitized(now: now)
         let tiers = plan.tiers
-        let ordered = latestRun(stretches, now: now, reaching: plan.reach)
+        let ordered = latestRun(stretches, now: now, reaching: plan.reach, endOrdered: endOrdered)
         var counted: [BreakTier: BreakRun] = [:]
         var left: [BreakTier: TimeInterval] = [:]
         for tier in tiers {
@@ -121,9 +122,20 @@ struct BreakReminder {
     /// the whole history only when the run could reach past it. Filtering
     /// keeps the original order, so a tie sorts exactly as it would in full.
     private static func latestRun(_ stretches: [AppUsageSession], now: Date,
-                                  reaching rest: TimeInterval) -> [AppUsageSession] {
+                                  reaching rest: TimeInterval,
+                                  endOrdered: Bool = false) -> [AppUsageSession] {
         let horizon = now.addingTimeInterval(-runLookback)
-        let recent = stretches.filter { $0.end >= horizon }.sorted { $0.end > $1.end }
+        let recent: [AppUsageSession]
+        if endOrdered {
+            var tail: [AppUsageSession] = []
+            for stretch in stretches.reversed() {
+                if stretch.end < horizon { break }
+                tail.append(stretch)
+            }
+            recent = tail
+        } else {
+            recent = stretches.filter { $0.end >= horizon }.sorted { $0.end > $1.end }
+        }
         var boundary = now
         for stretch in recent {
             if boundary.timeIntervalSince(stretch.end) >= rest { return recent }
@@ -132,7 +144,7 @@ struct BreakReminder {
         // Everything left ends before the horizon, so a gap at least this long
         // follows the run and every walk stops inside it.
         if boundary.timeIntervalSince(horizon) >= rest { return recent }
-        return stretches.sorted { $0.end > $1.end }
+        return endOrdered ? Array(stretches.reversed()) : stretches.sorted { $0.end > $1.end }
     }
 
     /// Walks backwards from now, summing attended time, stopping at the first

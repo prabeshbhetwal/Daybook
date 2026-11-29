@@ -182,12 +182,13 @@ extension SessionStore {
     }
 
     /// The foreground-app segments inside the session's stretches.
-    func timelineSegments(of session: DaySession, on day: Date) -> [TimelineSegment] {
+    func timelineSegments(of session: DaySession, on day: Date,
+                          dayTimeline: [TimelineSegment]? = nil) -> [TimelineSegment] {
         guard let usage else { return [] }
         var segments: [TimelineSegment] = []
-        // The day's records only: this runs once per session in the day,
-        // and the timeline clips to the day anyway.
-        let timeline = DashboardStats(sessions: engine.archive, usage: usage,
+        // Reuse the projection's precomputed day timeline when supplied;
+        // otherwise build it once from that day's restricted usage.
+        let timeline = dayTimeline ?? DashboardStats(sessions: engine.archive, usage: usage,
             usageSnapshot: effectiveUsageSnapshot?.restricted(to: day)).timeline(for: day)
         for segment in timeline {
             for span in session.spans {

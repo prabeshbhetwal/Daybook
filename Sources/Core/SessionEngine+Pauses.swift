@@ -25,6 +25,7 @@ extension SessionEngine {
         totalPausedDuration = 0
         pausedSpans = []
         agentSpans = []
+        lastAgentAppSeenAt = nil
         pauseStartDate = nil
         awayInterval = nil
         shadowAway = 0
@@ -48,9 +49,7 @@ extension SessionEngine {
     ///   about 32 minutes away two minutes in.
     func enterPause(reason: PauseReason, at moment: Date? = nil) {
         cancelDwell()
-        let floor = max(sessionStartDate, pausedSpans.map(\.end).max() ?? sessionStartDate,
-                        handOffClosedAt ?? sessionStartDate)
-        pauseStartDate = min(max(moment ?? now(), floor), now())
+        pauseStartDate = min(max(moment ?? now(), pauseFloor), now())
         state = .paused(reason: reason)
     }
 

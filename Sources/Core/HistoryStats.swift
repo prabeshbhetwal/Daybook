@@ -101,17 +101,8 @@ struct HistoryFilter: Equatable {
     func apply(to days: [HistoryDay], appNamesByBundleID: [String: String] = [:],
                calendar: Calendar = .current) -> [HistoryDay] {
         let words = SearchWords.words(in: query)
-        let descriptive = DateFormatter()
-        descriptive.locale = Locale(identifier: "en_AU")
-        descriptive.calendar = Calendar(identifier: .gregorian)
-        descriptive.timeZone = calendar.timeZone
-        descriptive.dateFormat = "EEEE d MMMM yyyy"
-
-        let stable = DateFormatter()
-        stable.locale = Locale(identifier: "en_US_POSIX")
-        stable.calendar = Calendar(identifier: .gregorian)
-        stable.timeZone = calendar.timeZone
-        stable.dateFormat = "yyyy-MM-dd"
+        let descriptive = DateFormats.australian("EEEE d MMMM yyyy", in: calendar.timeZone)
+        let stable = DateFormats.isoDay(in: calendar.timeZone)
 
         return days.filter { day in
             guard holds(day: day.date, in: calendar) else { return false }

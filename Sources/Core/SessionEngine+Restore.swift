@@ -50,8 +50,13 @@ extension SessionEngine {
         sessionStartDate = snapshot.sessionStart
         totalPausedDuration = snapshot.totalPaused
         pausedSpans = snapshot.pausedSpans ?? []
+        lastAgentAppSeenAt = nil
+        let declaredApp = snapshot.agentSpans?.last(where: \.isDeclared)?.app
         restoreAgentSpans(snapshot.agentSpans, savedAt: snapshot.savedAt)
-        restoreHandOff(snapshot.kind == .running ? snapshot.handOffSince : nil, savedAt: snapshot.savedAt)
+        restoreHandOff(snapshot.kind == .running ? snapshot.handOffSince : nil,
+                       savedAt: snapshot.savedAt,
+                       awayAtLaunch: awayAtLaunch,
+                       declaredApp: declaredApp)
         pauseStartDate = snapshot.pauseStart
         currentAppName = snapshot.lastApp
         currentAppBundleID = snapshot.lastAppBundleID
@@ -230,6 +235,14 @@ extension SessionEngine {
             }
             if awayAtLaunch {
                 awayInterval = (start: began, trigger: snapshot.awayTrigger ?? .screenLock)
+            } else if isHandedOff {
+                // Short restart gap during an active hand-off: bank the unobserved
+                // gap as a pause rather than raising an away prompt mid-hand-off.
+                let gap = interval(from: began)
+                if gap > 0 {
+                    totalPausedDuration += gap
+                    addPausedSpan(began, now())
+                }
             } else {
                 // With its start, so the gap is kept as a pause span. Without
                 // it the spans no longer added up to the paused total, and the

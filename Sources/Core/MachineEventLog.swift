@@ -15,9 +15,7 @@ final class MachineEventLog {
     private let directory: URL
     private let fileURL: URL
     /// Oldest first, by `at`.
-    private(set) var events: [MachineEvent] = [] {
-        didSet { reach = events.reduce(into: []) { $0.append(Swift.max($0.last ?? $1.end, $1.end)) } }
-    }
+    private(set) var events: [MachineEvent] = []
     /// `reach[i]` is the latest `end` among `events[0...i]`. It never
     /// decreases, so the first event that can reach back to a time is found by
     /// search, not by reading every event.
@@ -25,6 +23,14 @@ final class MachineEventLog {
     /// The file does not end its last line: a write was cut short. The next
     /// append starts a new line, so it is not joined to the torn bytes.
     private var lastLineOpen = false
+
+    private func rebuildReach() {
+        reach.removeAll(keepingCapacity: true)
+        reach.reserveCapacity(events.count)
+        for event in events {
+            reach.append(Swift.max(reach.last ?? event.end, event.end))
+        }
+    }
 
     init(directory: URL = SessionArchive.defaultDirectory) {
         self.directory = directory
@@ -58,12 +64,16 @@ final class MachineEventLog {
         guard !new.isEmpty else { return true }
         let encoder = JSONEncoder()
         var bytes = Data()
+        var encoded: [MachineEvent] = []
+        encoded.reserveCapacity(new.count)
         if lastLineOpen { bytes.append(0x0A) }
         for event in new {
             guard let line = try? encoder.encode(event) else { continue }
             bytes.append(line)
             bytes.append(0x0A)
+            encoded.append(event)
         }
+        guard !encoded.isEmpty else { return true }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             if !FileManager.default.fileExists(atPath: fileURL.path) {
@@ -84,8 +94,22 @@ final class MachineEventLog {
             return false
         }
         lastLineOpen = false
-        events.append(contentsOf: new)
-        sortByTime()
+        var inOrder = encoded[0].at >= (events.last?.at ?? .distantPast)
+        if inOrder {
+            for index in 1..<encoded.count where encoded[index].at < encoded[index - 1].at {
+                inOrder = false
+                break
+            }
+        }
+        events.append(contentsOf: encoded)
+        if inOrder {
+            for event in encoded {
+                reach.append(Swift.max(reach.last ?? event.end, event.end))
+            }
+        } else {
+            sortByTime()
+            rebuildReach()
+        }
         return true
     }
 
@@ -98,6 +122,7 @@ final class MachineEventLog {
         lastLineOpen = data.last.map { $0 != 0x0A } ?? false
         sortByTime()
         events = Self.settlingUnnamedPowerOffs(events)
+        rebuildReach()
     }
 
     /// The first build wrote a power-off macOS announced without a reason as it

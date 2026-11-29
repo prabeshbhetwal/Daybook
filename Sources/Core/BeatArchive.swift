@@ -9,6 +9,10 @@ final class BeatArchive {
     /// Gregorian in the given calendar's zone: day names then read the same under any user calendar.
     private let calendar: Calendar
     private var cache: [String: [Beat]] = [:]
+    /// Cached sorted list of `YYYY-MM-DD` day files on disk so repeated
+    /// `covers(from:)` / `beats(in:)` queries do not call `contentsOfDirectory`
+    /// twice per second while a session card is open.
+    private var cachedDayNames: [String]?
     /// When each cached day was last used, to drop the least recent: reading old sessions must not
     /// keep every day decoded for the life of the app.
     private var lastUse: [String: Int] = [:]
@@ -19,6 +23,8 @@ final class BeatArchive {
     private(set) var revision = 0
     /// Directory listings and day files read from disk. A check reads it to show a pass touched none.
     private(set) var diskReads = 0
+    /// Every call that inspects the archive's day index (cached or from disk).
+    private(set) var directoryLookups = 0
     /// Day files decoded from disk alone, which the snapshot sweep budgets.
     private(set) var dayFileReads = 0
 
@@ -40,6 +46,11 @@ final class BeatArchive {
         try journal(name).append(encoder.encode(beat))
         day.append(beat)
         cache[name] = day
+        if var names = cachedDayNames, !names.contains(name) {
+            names.append(name)
+            names.sort()
+            cachedDayNames = names
+        }
         revision += 1
     }
 
@@ -81,7 +92,10 @@ final class BeatArchive {
                 removed += 1
             }
         }
-        if removed > 0 { revision += 1 }
+        if removed > 0 {
+            cachedDayNames?.removeAll { $0 < keepFrom }
+            revision += 1
+        }
         return removed
     }
 
@@ -92,15 +106,19 @@ final class BeatArchive {
 
     /// The day files on disk, as `YYYY-MM-DD`. Ordered by name, which is by date.
     private func dayNames() -> [String] {
+        directoryLookups += 1
+        if let cachedDayNames { return cachedDayNames }
         diskReads += 1
         let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        return files.compactMap { file -> String? in
+        let names = files.compactMap { file -> String? in
             guard file.hasSuffix(".jsonl") else { return nil }
             let name = String(file.dropLast(".jsonl".count))
             let parts = name.split(separator: "-", omittingEmptySubsequences: false)
             guard name.count == 10, parts.count == 3, parts.allSatisfy({ Int($0) != nil }) else { return nil }
             return name
         }.sorted()
+        cachedDayNames = names
+        return names
     }
 
     private func dayName(for date: Date) -> String {

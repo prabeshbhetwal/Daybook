@@ -156,16 +156,26 @@ extension SessionStore {
         let calendar = Calendar.current
         let checkDaily: ((Date) -> Bool)? = (usage != nil && engine.store.dailyGoal > 0)
             ? { self.meetsDailyFocusGoal(on: $0) } : nil
-        return GoalDayResults.awards(results: engine.store.goalResultsByDay, items: goalItems,
-                                     dailyGoalMet: checkDaily,
-                                     name: { target in
-                                         switch target {
-                                         case .category(let id): return WorkType(rawValue: id).displayName
-                                         case .app(let id): return self.historyAppName(for: id)
-                                         case .site(let raw): return DailyGoalList.siteGoalName(raw)
-                                         case .activity(let raw): return AppPurpose(rawValue: raw)?.displayName ?? raw
-                                         default: return "Goal"
-                                         }
-                                     }, calendar: calendar)
+        return computeGoalAwards(results: engine.store.goalResultsByDay,
+                                 items: goalItems,
+                                 dailyGoalMet: checkDaily,
+                                 calendar: calendar)
+    }
+
+    func computeGoalAwards(results: [String: [DailyGoalResult]],
+                           items: [DailyGoalItem],
+                           dailyGoalMet: ((Date) -> Bool)?,
+                           calendar: Calendar) -> [Award] {
+        GoalDayResults.awards(results: results, items: items,
+                              dailyGoalMet: dailyGoalMet,
+                              name: { target in
+                                  switch target {
+                                  case .category(let id): return WorkType(rawValue: id).displayName
+                                  case .app(let id): return self.historyAppName(for: id)
+                                  case .site(let raw): return DailyGoalList.siteGoalName(raw)
+                                  case .activity(let raw): return AppPurpose(rawValue: raw)?.displayName ?? raw
+                                  default: return "Goal"
+                                  }
+                              }, calendar: calendar)
     }
 }

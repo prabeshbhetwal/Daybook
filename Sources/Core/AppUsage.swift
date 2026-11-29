@@ -106,6 +106,7 @@ struct AppUsageSnapshot {
     private(set) var sessions: [AppUsageSession]
     let accurateFrom: Date
     private(set) var revision: Int
+    private(set) var isEndOrdered: Bool
     /// The overlay this view was built from: each pending record's id, whether
     /// it stands in for a durable record, and the slot it landed in (nil when
     /// the view leaves it out). A later reading of the same shape — only the
@@ -137,6 +138,7 @@ struct AppUsageSnapshot {
         let built = Self.overlay(durable: archive.sessions, with: overlay)
         self.sessions = built.sessions
         self.overlayShape = built.shape
+        self.isEndOrdered = built.endOrdered
         self.accurateFrom = archive.metadata.accurateFrom
         self.revision = archive.revision &* 1_000_003 &+ (tracker?.overlayRevision ?? 0)
     }
@@ -153,7 +155,13 @@ struct AppUsageSnapshot {
                     == (entry.slot != nil) else { return false }
         }
         for (session, entry) in zip(pending, shape) {
-            if let slot = entry.slot { sessions[slot] = session }
+            if let slot = entry.slot {
+                sessions[slot] = session
+                if isEndOrdered {
+                    if slot > 0 && sessions[slot - 1].end > session.end { isEndOrdered = false }
+                    if slot + 1 < sessions.count && session.end > sessions[slot + 1].end { isEndOrdered = false }
+                }
+            }
         }
         revision &+= 1
         return true
@@ -169,41 +177,64 @@ struct AppUsageSnapshot {
 
     private static func overlay(durable: [AppUsageSession],
                                 with pending: [AppUsageSession])
-        -> (sessions: [AppUsageSession], shape: [OverlaySlot]?) {
+        -> (sessions: [AppUsageSession], shape: [OverlaySlot]?, endOrdered: Bool) {
+        if pending.isEmpty {
+            var ordered = true
+            var previousEnd = Date.distantPast
+            for session in durable {
+                if session.end < previousEnd { ordered = false; break }
+                previousEnd = session.end
+            }
+            return (durable, [], ordered)
+        }
         var latest: [UUID: AppUsageSession] = [:]
+        latest.reserveCapacity(pending.count)
         for session in pending { latest[session.id] = session }
 
-        let durableIDs = Set(durable.map(\.id))
+        var matchedDurableIDs: Set<UUID> = []
+        matchedDurableIDs.reserveCapacity(latest.count)
+        var duplicatePendingMatch = false
         var result: [AppUsageSession] = []
         var slots: [UUID: Int] = [:]
         result.reserveCapacity(durable.count + pending.count)
+        var ordered = true
+        var previousEnd = Date.distantPast
         for session in durable {
             guard let replacement = latest[session.id] else {
+                if ordered && session.end < previousEnd { ordered = false }
+                previousEnd = session.end
                 result.append(session)
                 continue
             }
+            if !matchedDurableIDs.insert(session.id).inserted {
+                duplicatePendingMatch = true
+            }
             if isShown(replacement, replacesDurable: true) {
                 slots[replacement.id] = result.count
+                if ordered && replacement.end < previousEnd { ordered = false }
+                previousEnd = replacement.end
                 result.append(replacement)
             }
         }
 
         var appended: Set<UUID> = []
         for session in pending
-        where !durableIDs.contains(session.id) && !appended.contains(session.id) {
+        where !matchedDurableIDs.contains(session.id) && !appended.contains(session.id) {
             appended.insert(session.id)
             if isShown(session, replacesDurable: false) {
                 slots[session.id] = result.count
+                if ordered && session.end < previousEnd { ordered = false }
+                previousEnd = session.end
                 result.append(session)
             }
         }
-        guard latest.count == pending.count, durableIDs.count == durable.count else {
-            return (result, nil)
+        guard latest.count == pending.count, !duplicatePendingMatch else {
+            return (result, nil, ordered)
         }
         let shape = pending.map {
-            OverlaySlot(id: $0.id, replacesDurable: durableIDs.contains($0.id), slot: slots[$0.id])
+            OverlaySlot(id: $0.id, replacesDurable: matchedDurableIDs.contains($0.id), slot: slots[$0.id])
         }
-        return (result, shape)
+        return (result, shape, ordered)
     }
 
     func total(on day: Date, calendar: Calendar = .current) -> TimeInterval {
@@ -235,6 +266,7 @@ struct AppUsageSnapshot {
         self.sessions = sessions
         self.accurateFrom = accurateFrom
         self.revision = revision
+        self.isEndOrdered = false
         self.overlayShape = nil
     }
 
@@ -449,7 +481,11 @@ final class AppUsageArchive {
         do {
             data = try Data(contentsOf: fileURL)
         } catch {
-            return preserveCorruptFile(after: error)
+            // Transient file-read I/O error (not corrupt JSON): stay read-only
+            // without moving an intact file aside.
+            isReadOnly = true
+            Diagnostics.log("app usage file could not be read; kept read-only: \(error)")
+            return []
         }
 
         // Both attempts' errors are kept: the v1 fallback always fails on a v2

@@ -6,14 +6,36 @@
 
 ## Current Snapshot
 
-- **Branch:** `fix/full-audit-and-alignment` (rebased onto `origin/main`; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
-- **Last verified build:** `./build.sh --check` → **`2028/2028 passed`** (zero warnings, staged cleanly)
+- **Branch:** `fix/ponytail-audit-optimizations` (stacked on `fix/full-audit-and-alignment` / PR #137; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
+- **Last verified build:** `./build.sh --check` and `TZ=UTC ./build.sh --check` → **`2035/2035 passed`** (zero warnings, staged cleanly)
 - **Live-data guard hook:** `python3 .claude/hooks/guard-live-data.py --check` → **`ok: 38 cases`**
-- **Quality status:** **Pass 1 (Stages 1–3) + Cross-Surface High-Severity Alignment + Pass 2 Full-Codebase Audit & Diff Re-Audit ALL COMPLETE AND VERIFIED**
+- **MCP tooling:** [.mcp.json](.mcp.json) configured with `apple-docs` (`1.0.26`) and `context7` (`4.9.1`)
+- **Quality status:** **Pass 1 (Stages 1–3) + Cross-Surface Alignment + Pass 2 Full Audit + Ponytail Audit & Optimization Pass ALL COMPLETE AND VERIFIED**
 
 ---
 
 ## Latest Project Updates (Newest First)
+
+### 2026-11-29 — Ponytail Audit Remediation, Hot-Path Optimizations & Context7 MCP (`2035/2035 passed`)
+Implemented and verified all safe, high-impact findings from [docs/reviews/2026-11-29-ponytail-audit.md](docs/reviews/2026-11-29-ponytail-audit.md) on branch `fix/ponytail-audit-optimizations` (preserving PR #137 cleanly on `fix/full-audit-and-alignment`):
+- **Agent Hand-Off & `FocusedActiveTime` fixes (#1–#4):**
+  - `SessionEngine+PausedTransitions.swift:184` now requires `seconds < FocusConstants.awayDebounce` to lift an `.idle` pause, and `SessionStore+Presence.swift` resets `quietSampler` when `observeHandOff` pauses at the unattended limit (plus passes the honest `.active(since:)` timestamp).
+  - `SessionStore` tracks `lastAlongsidePing` (only updated when `front != agentApp`) and `SessionEngine.noteAgentAlongside` refuses to bridge across `lastAgentAppSeenAt`, preventing work in the agent's own app from bleeding into `"at once"` shared time.
+  - `SessionEngine+Restore` & `SessionEngine+HandOff` no longer resume hand-off when `awayAtLaunch == true`, bank short restart gaps while handed off as pauses, preserve `declaredApp` on immediate relaunch, and protect declared hand-off ends via shared `pauseFloor` in both `enterPause` and `longAwayCap`.
+  - `handOff` cancels `pendingDwell` (and `Transitions` guards `!isHandedOff` on distraction dwells); `startBreak` closes hand-off; `observeHandOff` checks `agentUnattendedLimit` before late input; `agentSpansSoFar` extends open declared spans (capped at limit); `stop()` clears hand-off state; `FocusedActiveTime` unions hands-on and `isAlongside` per record instead of summing.
+- **Multi-year scaling & hot-path optimizations (#5–#7, #11):**
+  - Added cached single-pass `insightRangeFacts(scope:anchoredAt:limit:calendar:)` used by `HistoryJournalRail` and `Ask`, eliminating 1,095 full `StoryDayProjection` builds when opening History.
+  - Cached `(awardFacts, goalAwards)` in `SessionStore+Awards.swift` using a single day-bucketed pass over focus records and app usage.
+  - Pre-indexed `moments` before looping `corrections` in `storyTimelineItems`, restricted `storyUsageBreakdown` to `interval`, reused one `dayTimeline` per `StoryDayProjection`, and cached `BeatArchive.dayNames()`.
+  - Restricted `storyRailDay` usage to `day`, eliminated the 200k-UUID `Set` allocation in `AppUsageSnapshot.overlay`, added `endOrdered` reverse-scan fast paths to `BreakReminder.latestRun` and `AppCoordinator.recentCoverage`, and reused `store.goal` in `AppCoordinator.evaluateRewards`.
+- **Data safety, HID & storage hardening (#8, #10, #12–#13):**
+  - Separated file-read I/O errors from JSON decode errors in `AppUsageArchive`, `DecisionHistory`, `CorrectionsStore`, `AILabelStore`, and `LeisureStore` so transient read failures stay read-only instead of calling `UnreadableFile.setAside`.
+  - Retained `self` in `MXMaster4Link`'s `IOHIDDeviceSetCancelHandler` and added `guard !isBusy` to `SpeechDictation.start()`.
+  - Added raw-data-keyed `goalResultsByDay` caching & logged `encodeAndStore` / non-destructive `automaticActivityRecord` setter in `PersistenceStore`; O(1) `observationOwners` index & single-entry power commits in `SessionMetadataArchive`; O(1) in-order append + encoded-only append in `MachineEventLog`; binary-search overlap checks in `LeisureStore`; `loadFailure` guards before memory mutation in `BreakLog` and `AmbientPowerLog`.
+- **Dead code, formatters, icon cache & MCP (#14, #17, #18a):**
+  - Removed strictly zero-caller files (`ProcessLookup.swift`, `ScopePills.swift`, `ReviewView.swift`, `enum ReviewSection`), added cached `DateFormats.isoDay`, cached `AppIcon.icns` by SHA-256 in `build.sh`, and added `context7` (`@upstash/context7-mcp@4.9.1`) to [.mcp.json](.mcp.json).
+- **Intentionally preserved:** `endDeclaredAway`'s two-step write (`pendingRests` retry, verified by `RecoveryRetryChecks` #600 & #602) and `retireAILabel`'s write order.
+- Added 7 regression checks (#2029–#2035) in [Sources/Verification/PonytailAuditChecks.swift](Sources/Verification/PonytailAuditChecks.swift).
 
 ### 2026-11-29 — Pass 2 Full-Codebase Audit, Diff Review & Remediation Complete (`2019/2019 passed`)
 Re-audited the entire uncommitted diff, all 18 remaining Medium/Low cross-surface items (triaged against `PRODUCT.md` and `Sources/Verification/`), and ran a fresh Core/App/UI/Privacy/Tooling pass. Preserved intentional Daybook designs (closed-day frozen activity-goal snapshots, start-day `HistoryAppLens` attribution, minimum break-length floor) and fixed **26 verified issues**:
@@ -64,19 +86,20 @@ Re-audited the entire uncommitted diff, all 18 remaining Medium/Low cross-surfac
 
 ## What Is Left To Do
 
-1. **Optional Non-Host Timezone Verification (recommended before shipping):**
-   - Run `TZ=Europe/Berlin ./build.sh --check` or `TZ=UTC ./build.sh --check` to mirror GitHub CI's UTC runner.
-2. **Deferred Larger Architectural Improvements (not bugs; do only when explicitly scoped):**
-   - Split 1 Hz clock properties (`elapsed`, `todayTotal`, `breakCountdown`, `breakRemaining`) out of `SessionStore` into a dedicated `SessionClockModel` to eliminate 1 Hz main-window SwiftUI invalidation.
+1. **Optional Opt-In Product / Packaging / Architectural Improvements (not bugs; do only when explicitly requested):**
+   - **#15 (Ponytail):** Remove legacy `Review`/`Dashboard`/`SummaryText` read-models (~1,085 prod LOC + 28 unused `@Published` vars) and their legacy verification tests.
+   - **#16 (Ponytail):** Gate `Sources/Verification/` & snapshot fixtures behind `-DDAYBOOK_VERIFICATION` in `scripts/release.sh` to shrink the public release binary from ~13 MB to ~6–7 MB.
+   - **#18b (Ponytail):** Split 1 Hz clock properties (`elapsed`, `todayTotal`, `breakCountdown`, `breakRemaining`) out of `SessionStore` into a dedicated `SessionClockModel` to eliminate 1 Hz main-window SwiftUI invalidation.
    - Move `awayDecisions` out of `fc.state` (`UserDefaults`) into an append/journal file to avoid 100 KB+ `cfprefsd` IPC on app activations.
    - Refresh `DESIGN.md` references to the old 5-group Preferences sheet and removed `Insights` workspace.
-   - Product decision (if ever revisited): whether closed past-day `activityTargets` (currently frozen in `goalResultsByDay`) should ever reconcile with live post-midnight category edits.
-3. **Shipping (only when explicitly requested by the user):**
-   - Review `git diff`, create clean commits on the feature branch, open PR / merge to `main`, and run `scripts/release.sh` only when asked.
+2. **Shipping (only when explicitly requested by the user):**
+   - Merge PR #137 (`fix/full-audit-and-alignment`), open/merge follow-up PR for `fix/ponytail-audit-optimizations`, and run `scripts/release.sh` only when asked.
 
 ---
 
 ## Intentional Design Rules (Do Not Break)
+
+- **`endDeclaredAway` `pendingRests` retry:** Archiving the work stretch before calling `saveRests(adding: Away)` is intentional (`RecoveryRetryChecks` #600 & #602): a refused `Away` rest must not block resuming or set `awayDecisionError`, and retries on the next `Stop` or relaunch.
 
 - **D5 work-app pause resume:** Switching to a `.work` app intentionally resumes `.paused(.manual)` and `.paused(.away)` within `longAwayCap` (`SelfTest+WakeActivation.swift`). Only auto-starting a *new* session past `longAwayCap` requires `automationMode == .legacyHeuristic`.
 - **Break beats:** During `.paused(.onBreak)`, 30s beats intentionally continue with `.paused` presence while app switches are deferred (`ActivityEvidenceRecordingChecks.resumeMovesToTheFrontApp`). Only browser-tab reads are suppressed during breaks; `Step Away` stops both.
@@ -99,4 +122,5 @@ Re-audited the entire uncommitted diff, all 18 remaining Medium/Low cross-surfac
 | [DESIGN.md](DESIGN.md) | Visual design tokens, layout, and interaction guidance |
 | [README.md](README.md) | Architecture overview, feature map, storage layout |
 | [docs/usage.md](docs/usage.md) | User-facing reference for every surface, shortcut, and setting |
+| [docs/reviews/2026-11-29-ponytail-audit.md](docs/reviews/2026-11-29-ponytail-audit.md) | Ranked Ponytail audit (bugs, 1–3 year scale freezes, data-loss risks, lean/bloat & binary optimization, debt ledger) |
 | [docs/reviews/2026-11-29-full-audit-and-remediation-log.md](docs/reviews/2026-11-29-full-audit-and-remediation-log.md) | Detailed Pass 1 + Cross-Surface + Pass 2 audit findings, file-by-file fixes, and verification log |

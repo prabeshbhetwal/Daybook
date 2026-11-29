@@ -49,9 +49,7 @@ extension SessionStore {
         guard listingAll || !words.isEmpty || filter.appBundleID != nil || filter.workType != nil
                 || filter.hasPhrases else { return [] }
         let formats = ["EEEE d MMMM yyyy", "d/M/yyyy", "h:mm a", "HH:mm"].map { DateFormats.australian($0) }
-        let stable = DateFormatter()
-        stable.locale = Locale(identifier: "en_US_POSIX")
-        stable.dateFormat = "yyyy-MM-dd"
+        let stable = DateFormats.isoDay(in: calendar.timeZone)
         let usage = historySortedUsage()
         let today = calendar.startOfDay(for: now())
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today)

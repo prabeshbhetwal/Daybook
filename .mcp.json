@@ -3,6 +3,10 @@
     "apple-docs": {
       "command": "npx",
       "args": ["-y", "@kimsungwhee/apple-docs-mcp@1.0.26"]
+    },
+    "context7": {
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp@4.9.1"]
     }
   }
 }

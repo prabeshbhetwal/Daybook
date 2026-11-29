@@ -54,7 +54,10 @@ extension SessionEngine {
         activeBreak = ActiveBreak(start: began, plannedEnd: began.addingTimeInterval(planned),
                                   label: typed?.isEmpty == false ? typed : nil,
                                   threadID: state == .running ? activeThreadID : nil)
-        if state == .running { enterPause(reason: .onBreak) }
+        if state == .running {
+            if handOffSince != nil { endHandOff(at: began) }
+            enterPause(reason: .onBreak)
+        }
         persist()
         return true
     }

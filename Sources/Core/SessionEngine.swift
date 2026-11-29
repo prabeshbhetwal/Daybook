@@ -43,6 +43,17 @@ final class SessionEngine {
     /// When the person handed the session to their agent (Labs); nil when
     /// they have not. Only `SessionEngine+HandOff` sets it.
     var handOffSince: Date?
+    /// When the person was last seen working directly in the session's agent app,
+    /// so an `alongside` span never stretches across time spent in that app.
+    var lastAgentAppSeenAt: Date?
+    /// Earliest instant an idle pause or long-away cut may back-date to without
+    /// erasing banked pauses or declared hand-off work.
+    var pauseFloor: Date {
+        max(sessionStartDate,
+            pausedSpans.map(\.end).max() ?? sessionStartDate,
+            handOffClosedAt ?? sessionStartDate,
+            agentSpans?.filter(\.isDeclared).map(\.end).max() ?? sessionStartDate)
+    }
     var currentAppName: String = "—"
     var currentAppBundleID: String?
 

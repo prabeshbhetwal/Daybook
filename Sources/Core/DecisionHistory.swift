@@ -80,15 +80,22 @@ final class DecisionHistory {
         url = directory.appendingPathComponent("correction-history.json")
         self.writeOverride = writeOverride
         guard FileManager.default.fileExists(atPath: url.path) else { return }
-        let data = try? Data(contentsOf: url)
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            // Read I/O error (not bad JSON): leave the file untouched and read-only.
+            self.error = "Correction history couldn't be read. \(error.localizedDescription.endingInFullStop) Its file was kept. Reopen Daybook to try again."
+            return
+        }
         // A newer build's file is left exactly as it is and nothing of it is
         // used; corrections stay refused until Daybook is updated.
-        if let data, let version = (try? JSONDecoder().decode(Stamp.self, from: data))?.version, version != 1 {
+        if let version = (try? JSONDecoder().decode(Stamp.self, from: data))?.version, version != 1 {
             error = "Correction history was written by a newer version of Daybook. Its file was kept. Update Daybook to read it."
             return
         }
         do {
-            document = try JSONDecoder().decode(Document.self, from: data ?? Data(contentsOf: url))
+            document = try JSONDecoder().decode(Document.self, from: data)
         } catch {
             // Set aside as the other archives do, and start from an empty
             // history. Read-only only when it cannot be moved.

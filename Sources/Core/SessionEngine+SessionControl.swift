@@ -37,6 +37,7 @@ extension SessionEngine {
         totalPausedDuration = max(0, now().timeIntervalSince(evidence.end))
         pausedSpans = totalPausedDuration > 0 ? [DateInterval(start: evidence.end, end: now())] : []
         agentSpans = []
+        lastAgentAppSeenAt = nil
         pauseStartDate = nil
         awayInterval = nil
         shadowAway = 0
@@ -81,6 +82,9 @@ extension SessionEngine {
         // and be treated as the app's own guess.
         activeIsAuto = false
         activeAutomaticAction = nil
+        handOffSince = nil
+        handOffClosedAt = nil
+        lastAgentAppSeenAt = nil
         cancelDwell()
         pauseStartDate = nil
         awayInterval = nil
@@ -125,6 +129,7 @@ extension SessionEngine {
         totalPausedDuration = 0
         pausedSpans = []
         agentSpans = []
+        lastAgentAppSeenAt = nil
         activeIsAuto = false
         activeAutomaticAction = nil
         state = .idle
