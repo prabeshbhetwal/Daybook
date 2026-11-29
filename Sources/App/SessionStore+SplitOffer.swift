@@ -61,6 +61,8 @@ extension SessionStore {
     func declineSplit(_ offer: SplitOffer) {
         if case .failed(let why) = metadataArchive.declineSplit(at: offer.at, for: offer.recordID) {
             Diagnostics.log("Split: the answer to keep a session together was not saved: \(why)")
+            return
         }
+        objectWillChange.send()
     }
 }

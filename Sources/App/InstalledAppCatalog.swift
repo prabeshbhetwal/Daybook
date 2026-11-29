@@ -46,10 +46,13 @@ final class InstalledAppCatalog: ObservableObject {
     func refresh() {
         guard !isLoading else { return }
         isLoading = true
+        // Snapshot main-thread-owned usage observations before hopping to the
+        // background discovery queue so `usage.sessions` is never read off-main.
+        let observedApps = observed()
         worker.async { [weak self] in
             guard let self else { return }
             let discovered = Self.deduplicated(
-                self.discoverStandard() + self.discoverSpotlight() + self.observed())
+                self.discoverStandard() + self.discoverSpotlight() + observedApps)
             DispatchQueue.main.async {
                 self.applications = discovered
                 self.isLoading = false

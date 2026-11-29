@@ -105,7 +105,7 @@ enum AppUsageConstants {
 struct AppUsageSnapshot {
     private(set) var sessions: [AppUsageSession]
     let accurateFrom: Date
-    let revision: Int
+    private(set) var revision: Int
     /// The overlay this view was built from: each pending record's id, whether
     /// it stands in for a durable record, and the slot it landed in (nil when
     /// the view leaves it out). A later reading of the same shape — only the
@@ -155,6 +155,7 @@ struct AppUsageSnapshot {
         for (session, entry) in zip(pending, shape) {
             if let slot = entry.slot { sessions[slot] = session }
         }
+        revision &+= 1
         return true
     }
 
@@ -296,7 +297,10 @@ final class AppUsageArchive {
     private let journal: JournalFile
     private var journalEntries = 0
     private let now: () -> Date
-    private let calendar: Calendar
+    /// Nil follows `Calendar.current` dynamically so live time zone changes do
+    /// not hold the launch zone; tests pass a fixed calendar explicitly.
+    private let fixedCalendar: Calendar?
+    private var calendar: Calendar { fixedCalendar ?? .current }
     private var cache: [AppUsageSession]
 
     private(set) var revision = 0
@@ -313,13 +317,13 @@ final class AppUsageArchive {
     var onDidChange: (() -> Void)?
 
     init(directory: URL = SessionArchive.defaultDirectory,
-         calendar: Calendar = .current,
+         calendar: Calendar? = nil,
          now: @escaping () -> Date = Date.init) {
         self.directory = directory
         self.fileURL = directory.appendingPathComponent("app-usage.json")
         self.journal = JournalFile(url: directory.appendingPathComponent("app-usage-journal.jsonl"))
         self.now = now
-        self.calendar = calendar
+        self.fixedCalendar = calendar
         self.cache = []
         self.metadata = AppUsageMetadata(accurateFrom: now())
         self.cache = load()
@@ -383,7 +387,7 @@ final class AppUsageArchive {
     @discardableResult
     func checkpoint(_ session: AppUsageSession) -> Bool {
         guard !isReadOnly else { return false }
-        if let index = cache.firstIndex(where: { $0.id == session.id }) {
+        if let index = cache.lastIndex(where: { $0.id == session.id }) {
             guard session.seconds >= AppUsageConstants.minimumSegment else {
                 return persistMutation(.remove(session.id)) { $0.remove(at: index) }
             }
@@ -530,9 +534,9 @@ final class AppUsageArchive {
         let touched: Date?
         switch change {
         case .upsert(let session):
-            touched = min(session.start, cache.first { $0.id == session.id }?.start ?? session.start)
+            touched = min(session.start, cache.last { $0.id == session.id }?.start ?? session.start)
         case .remove(let id):
-            touched = cache.first { $0.id == id }?.start
+            touched = cache.last { $0.id == id }?.start
         }
         guard appendToJournal(change) else { return false }
         mutate(&cache)
@@ -598,18 +602,33 @@ final class AppUsageArchive {
             return
         }
         let replay = journal.replay(JournalChange.self, from: contents)
-        var sessions = cache
-        for change in replay.changes {
-            switch change {
-            case .upsert(let session):
-                if let index = sessions.firstIndex(where: { $0.id == session.id }) {
-                    sessions[index] = session
-                } else {
-                    sessions.append(session)
-                }
-            case .remove(let id):
-                sessions.removeAll { $0.id == id }
+        var sessions: [AppUsageSession]
+        if replay.changes.isEmpty {
+            sessions = cache
+        } else {
+            var slots: [AppUsageSession?] = cache.map(Optional.some)
+            var indexByID: [UUID: [Int]] = [:]
+            indexByID.reserveCapacity(cache.count)
+            for (i, item) in cache.enumerated() {
+                indexByID[item.id, default: []].append(i)
             }
+            for change in replay.changes {
+                switch change {
+                case .upsert(let session):
+                    if let first = indexByID[session.id]?.first {
+                        slots[first] = session
+                    } else {
+                        let idx = slots.count
+                        slots.append(session)
+                        indexByID[session.id] = [idx]
+                    }
+                case .remove(let id):
+                    if let indices = indexByID.removeValue(forKey: id) {
+                        for idx in indices { slots[idx] = nil }
+                    }
+                }
+            }
+            sessions = slots.compactMap { $0 }
         }
         let changed = sessions != cache
         cache = sessions

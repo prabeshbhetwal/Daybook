@@ -42,7 +42,7 @@ struct DayRecap: Equatable {
             delta = nil
         }
         var worked: [String: TimeInterval] = [:]
-        for session in input.sessions { worked[session.workType.sessionTitle(named: session.name), default: 0] += session.worked }
+        for session in input.sessions where session.worked > 0 { worked[session.workType.sessionTitle(named: session.name), default: 0] += session.worked }
         let named = worked.map { Row(name: $0.key, worked: $0.value) }.sorted(by: Self.longestFirst)
         sessions = Array(named.prefix(Self.rowLimit))
         moreSessions = max(0, named.count - Self.rowLimit)

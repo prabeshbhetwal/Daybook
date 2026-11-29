@@ -75,7 +75,7 @@ struct SettingsGroups: View {
                 toggleRow("Ask before changing how a break counts", isOn: asks(.changeBreak))
                 rowDivider
                 toggleRow("Ask before removing a session", isOn: asks(.removeSession))
-                explanation("Undo works either way. Anything Undo can't reverse always asks first.")
+                explanation("Undo works either way. Permanent actions like clearing history or deleting rules always ask first.")
             }
             if model.canReplayWelcome {
                 SurfacePanel(title: "Getting started", layout: layout) {
@@ -157,11 +157,26 @@ struct SettingsGroups: View {
     }
 
     /// What the rows above leave unsaid: a pause also ends at the cap, Away
-    /// is never questioned, and watching is not an absence.
+    /// is never questioned, watching is not an absence, and any threshold
+    /// combination where one setting overrides another is called out plainly.
     private var awayExplanation: String {
-        let cap = FocusConstants.isNever(model.longAwayCap)
-            ? "" : "A pause past \(Tokens.duration(model.longAwayCap)) also ends the session. "
-        return cap + "Pressing Away never asks. Video, calls and presentations count as watching."
+        var parts: [String] = []
+        let capNever = FocusConstants.isNever(model.longAwayCap)
+        let askNever = FocusConstants.isNever(model.breakThreshold)
+        let idleNever = FocusConstants.isNever(model.idlePauseThreshold)
+        if !capNever {
+            parts.append("A pause past \(Tokens.duration(model.longAwayCap)) also ends the session.")
+        }
+        parts.append("Pressing Away never asks. Video, calls and presentations count as watching.")
+        if idleNever && capNever {
+            parts.append("With both idle pause and stop session set to Never, a running session will not pause or end while this Mac stays unlocked.")
+        }
+        if !askNever && !capNever && model.breakThreshold >= model.longAwayCap {
+            parts.append("Ask me after will not appear because Stop session after ends the session first.")
+        } else if model.fullPromptAfter > 0 && !askNever && model.fullPromptAfter <= model.breakThreshold {
+            parts.append("The full-screen prompt appears as soon as Ask me after is reached.")
+        }
+        return parts.joined(separator: " ")
     }
 
     private var categories: some View {
@@ -179,6 +194,9 @@ struct SettingsGroups: View {
                 toggleRow("Use my activity rules",
                           detail: "Rules start a session only when none is running.",
                           isOn: $model.activityRuleAutomationEnabled)
+                if !model.isTrackingEnabled {
+                    explanation("Record app use is off in Privacy & Data, so activity rules cannot observe apps to start sessions.")
+                }
             }
             ActivityRulesView(model: model)
         }

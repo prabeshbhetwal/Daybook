@@ -12,7 +12,7 @@ a historical day never substitutes today's data.
 | Surface | Question it answers | Main content |
 |---|---|---|
 | Story | What happened on this day? | Focus-led summary, chronological stretches, named rest, app use and honest recording gaps; goal, app use, rhythm and streak in the rail |
-| Calendar | Which day? | Opens from Jump to date in History. Each date shows its focus, or a dot if the Mac only saw app use. A tick marks a met goal, and the month's sum sits in its header |
+| Calendar | Which day? | Opens from Go to Date… in History (`Command-J`). Each date shows its focus, or a dot if the Mac only saw app use. A tick marks a met goal, and the month's sum sits in its header |
 | Session controls | What should I do now? | The centre of the bar on the story: the activity, its category and Start; while a session runs, the clock, its name and Pause, Step Away and Stop in the same place. Pause keeps recording app use; Step Away records nothing until you're back. An away question, a quiet activity choice or an automatic session's Adopt and Undo appear on a line under the bar only while they exist |
 | History | How have my years, months, weeks and days gone? Where is that session? | One timeline that unfolds. It opens on the smallest period holding your whole record: this week's days, this month's weeks, this year's months, or every year. The first view is a headline for the whole record; then, unless the record is all this week, a calendar of months with one cell per day shaded by its focus (none, under 2h, 2 to 5h, 5 to 8h, 8h or more), a legend and a one-line readout of the day you point at, and a click on a day opens it; then those top rows newest first on a timeline, each named beside it and saying its focus and focused days in a sentence, with a thin category bar, and the one holding today drawn as a card. Click a row to open it: a year into its months, a month into its weeks, a week into its days, a day into its sessions, each one step in from its parent; one row is open per level. Each row below the first view shows its focus, its focused days or sessions, and a thin bar per month or day. Nothing is drawn from before the first recorded day or after today. Search at the top, with app and category filters. The rail describes the deepest open row, or the session you click: category shares, best two hours, goal rates and apps for a period, its best month or day, the day's strip and notes, a session's stretches and full note. Pace, quality and continuity are stated only for the current month, and only when the record supports them |
 | Awards | What milestones have I earned? | Achievements derived from recorded evidence, with their criteria |
@@ -28,6 +28,8 @@ a historical day never substitutes today's data.
 | `Command-7` | The story, with the cursor in the activity field |
 | `Command-,` | Settings |
 | `Command-F` | Find in History, from anywhere in the window |
+| `Command-J` | Go to Date… calendar picker |
+| `Option-Command-←`, `Option-Command-→` | Previous Day, Next Day |
 | `Command-K` | Ask Daybook, a question about your focus history, from anywhere in the window |
 | `Command-+`, `Command-−` | Zoom In and Zoom Out, in the View menu: the whole interface a step larger or smaller, from 80% to 160% |
 | `Command-0` | Actual Size: the interface back to 100% |
@@ -39,6 +41,7 @@ a historical day never substitutes today's data.
 | `Option-Command-P` | Pause, or resume a paused session |
 | `Option-Command-A` | Step Away |
 | `Option-Command-S` | Stop the session |
+| `Option-Command-B` | Take a Break, or End Break |
 | `Control-Option-Space` | From any app: start a session, end the running one, or bring up a waiting away card. Record a different chord in Settings › General, or turn it off there; a chord needs Control or Option, and one another app already holds is refused with the old one kept. Control-Option chords are released while VoiceOver is on, because that is VoiceOver's own modifier |
 | `Command-]`, `Command-[` | Next and previous card in the welcome tour |
 | Escape | Dismiss a native sheet/app detail or cancel an inline rename |
@@ -151,17 +154,16 @@ intensity.
 
 ## Settings
 
-Settings groups the backed controls into eight pages:
+Settings opens in its own window and groups controls into seven pages:
 
 | Page | Controls and information |
 |---|---|
-| General | Login item, menu bar icon and time, Dock icon, the global shortcut and the window's keys, Ask Daybook (whether it can run on this Mac, its toolbar button, Open Ask), whether removing a session or changing how a break counts asks first, the tour, appearance, density, zoom (80% to 160%, the same steps as the View menu), Story time gutter, entry expansion and folding quiet stretches |
+| General | Login item, menu bar icon and time, Dock icon, the global shortcut and the window's keys, Ask Daybook (whether it can run on this Mac, its toolbar button, placement as panel or sheet, Open Ask), whether removing a session or changing how a break counts asks first, the tour, appearance, density, zoom (80% to 160%, the same steps as the View menu), Story time gutter, entry expansion and folding quiet stretches |
 | Sessions | Daily goal, what usual pace compares with, how far back activity suggestions look, the streak's daily minimum, the category new sessions start as, the shortest session kept, how long an ended session is offered to continue, categories, guessing sessions from the app in front, ending a paused automatic session, and milestones |
-| Activities | Activity rules, their application picker, and whether they run |
-| Away | Absence thresholds, full-screen prompt threshold, and what quiet means while an app works for you |
+| Activities | Activity rules, their application picker, whether they run, and App categories (per-app purpose overrides) |
+| Away | Absence thresholds, full-screen prompt threshold, and Agent at work (how unattended agent/build time is tracked and counted) |
 | Breaks | Whether to be reminded, the rhythm (Steady, Pomodoro, Deep work, Flow or Custom numbers), a plan for each weekday, overrides for today, this week, this month or a range of dates, working hours, Eyes, the long-stretch guard, the break-over sound and the menu bar countdown |
-| Recording | App recording, how many apps a card lists and how many recent app visits are shown |
-| Privacy | Local storage, when app use was first measured precisely, the backup of older app use, backups (schedule, destination, how long automatic ones are kept, the last and next backup, Back Up Now and Show Backups), and Reveal data folder |
+| Privacy & Data | App recording, how many apps a card lists and how many recent app visits are shown, Site signal, local storage, when app use was first measured precisely, the backup of older app use, backups (schedule, destination, how long automatic ones are kept, the last and next backup, Back Up Now and Show Backups), and Reveal data folder |
 | About & Updates | Automatic update checks, how often and what happens when one is found, Check Now, and diagnostics |
 
 Each panel carries a circled "i" at its top right, on the title's line. Click
@@ -184,15 +186,16 @@ With no key or click for a while, a session pauses and asks about the time on
 return. A screen kept on, by a keep-awake app for example, does not change
 that: it cannot tell watching an app work from lunch. What can is the work
 itself: an AI agent stepping through a task, a render, an export, a build.
-**While an app works for you** chooses what that time is:
+**Agent at work** chooses what that time is:
 
-| Choice | While an app works and you only watch |
+| Choice | While an agent or app works and you only watch |
 |---|---|
-| Count it as work (default) | The session keeps counting. When the work stops, time away is measured from its last sign |
-| Pause without asking | The clock stops, as it does behind a film, and nothing is asked. A key or click carries on |
+| Track separately (default) | The session stays open and records the agent's time apart from yours on its own lane; goals count only your time |
+| Count with my time | The session keeps counting, and unattended agent time counts toward goals up to **Unattended agent time counts for** |
+| Pause the session | The clock stops, as it does behind a film, and nothing is asked. A key or click carries on |
 | Treat it as time away | Apps at work change nothing |
 
-Daybook can tell work is going on in four ways, surest first:
+Daybook can tell work is going on in two ways, surest first:
 
 - **The agent tells it** (exact). **Copy Setup Message** puts a request on the
   clipboard; paste it into any agent that supports hooks (Claude Code, Codex,

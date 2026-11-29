@@ -11,8 +11,9 @@ extension SessionStore {
     private static let pendingPowerObservationLimit = 200
 
     private func refreshPowerMetadataError() {
-        powerMetadataError = pendingPowerObservations.lazy.compactMap(\.lastError).first
+        let next = pendingPowerObservations.lazy.compactMap(\.lastError).first
             ?? pendingPowerTransferError
+        if powerMetadataError != next { powerMetadataError = next }
     }
 
     private func persistPowerObservationRecovery() {
@@ -123,8 +124,14 @@ extension SessionStore {
                 persistPowerTransferRecovery()
             }
         }
-        pendingPowerTransferError = nil
-        persistPowerTransferRecovery()
+        if pendingPowerTransferError != nil
+            || !engine.store.pendingPowerTransfers.isEmpty
+            || engine.store.pendingPowerMetadataError != nil {
+            pendingPowerTransferError = nil
+            persistPowerTransferRecovery()
+        } else {
+            refreshPowerMetadataError()
+        }
 
         let previousID = currentID == nil ? lastPowerRecordID : firstSource
         if let previousID, previousID != currentID {

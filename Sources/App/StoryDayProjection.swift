@@ -14,13 +14,41 @@ struct StoryDayProjection: Identifiable {
     let sessions: [DayEntry]
     let apps: [AppRank]
     let sessionDetails: [UUID: StorySessionDetail]
+    var stretchDetails: [UUID: StorySessionDetail] = [:]
     let integrityNote: String?
     let isCurrentDay: Bool
 
     var id: String { "story-day-\(date.timeIntervalSince1970)" }
+
+    /// The cached detail whose spans match `session`. `sessionDetails` holds the
+    /// merged thread-level entries from `sessions` (used by History), whereas
+    /// `stretchDetails` holds the per-stretch entries from `chronology` (used by
+    /// Story cards). Matching spans prevents an ended stretch card from inheriting
+    /// a merged multi-stretch thread's apps and timeline when both share the first
+    /// stretch's id.
+    func detail(for session: DaySession) -> StorySessionDetail? {
+        if let match = sessions.first(where: { entry in
+            if case .session(let candidate) = entry {
+                return candidate.id == session.id && candidate.spans == session.spans
+            }
+            return false
+        }), let detail = sessionDetails[match.id] {
+            return detail
+        }
+        if chronology.contains(where: { item in
+            if case .moment(.entry(.session(let candidate))) = item {
+                return candidate.id == session.id && candidate.spans == session.spans
+            }
+            return false
+        }), let detail = stretchDetails[session.id] {
+            return detail
+        }
+        return nil
+    }
     var focusSessionCount: Int {
         Set(sessions.compactMap { entry -> UUID? in
-            if case .session(let session) = entry { return session.threadID }
+            if case .session(let session) = entry,
+               session.workType.countsAsFocus, session.worked > 0 { return session.threadID }
             return nil
         }).count
     }
@@ -51,6 +79,10 @@ struct StoryDayProjectionCacheKey: Hashable {
     let leisureCount: Int
     /// The person's app categories: a changed one regroups cards and redraws phases with no record written.
     var purposeOverridesDigest = ""
+    /// Whether unattended agent time counts toward the goal credit figure.
+    var agentGoalRule: AgentGoalRule = .youOnly
+    /// Recording-off captions on the card follow `isTrackingEnabled`.
+    var isTrackingEnabled = true
 }
 
 struct StoryPeriodProjection: Identifiable {
@@ -85,7 +117,9 @@ extension SessionStore {
             machineEventCount: machineEventLog?.events.count ?? 0,
             machineEventLogStart: machineEventLog?.events.first?.at,
             leisureCount: leisureStore.blocks.count,
-            purposeOverridesDigest: SessionActivityShape.digest(engine.store.purposeOverrides))
+            purposeOverridesDigest: SessionActivityShape.digest(engine.store.purposeOverrides),
+            agentGoalRule: engine.store.agentGoalRule,
+            isTrackingEnabled: isTrackingEnabled)
         let runningTouchesDay = dayBounds.map { bounds in
             engine.runningSpan.map { $0.end > bounds.start && $0.start < bounds.end } ?? false
         } ?? false
@@ -121,9 +155,21 @@ extension SessionStore {
             on: day, usageSnapshot: effectiveUsageSnapshot?.restricted(to: day))
         let chronology = storyTimelineItems(on: day)
         var details: [UUID: StorySessionDetail] = [:]
+        var sessionSpansByID: [UUID: [DateInterval]] = [:]
         for entry in entries {
             if case .session(let session) = entry {
                 details[session.id] = storySessionDetail(session, on: day, withPhases: false)
+                sessionSpansByID[session.id] = session.spans
+            }
+        }
+        var stretchDetails: [UUID: StorySessionDetail] = [:]
+        for item in chronology {
+            if case .moment(.entry(.session(let session))) = item {
+                if sessionSpansByID[session.id] == session.spans, let shared = details[session.id] {
+                    stretchDetails[session.id] = shared
+                } else {
+                    stretchDetails[session.id] = storySessionDetail(session, on: day, withPhases: false)
+                }
             }
         }
         let integrityNote: String?
@@ -141,6 +187,7 @@ extension SessionStore {
             focused: focused, tracked: tracked, goalCredit: goalCredit,
             longestFocusStretch: storyLongestStretch(on: day),
             sessions: entries, apps: apps, sessionDetails: details,
+            stretchDetails: stretchDetails,
             integrityNote: integrityNote, isCurrentDay: isCurrent)
         if !isCurrent, !runningTouchesDay, !overlayTouchesDay {
             storyProjectionCache[key] = projection

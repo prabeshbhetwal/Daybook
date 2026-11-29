@@ -24,6 +24,9 @@ struct InsightReadingKey: Hashable {
     let limit: Int
     let evidence: SessionStore.EvidenceRevision
     let minute: Int
+    let agentGoalRule: AgentGoalRule
+    let purposeOverridesDigest: String
+    let live: SessionStore.LiveSessionKey
 }
 
 struct InsightRangeFacts: Equatable {
@@ -95,8 +98,13 @@ extension SessionStore {
         let today = calendar.startOfDay(for: now())
         let minute = day >= today
             ? Int(now().timeIntervalSinceReferenceDate / 60) : 0
+        let live = minute != 0 ? liveSessionKey
+            : LiveSessionKey(isIdle: true, isRunning: false, workType: .deepWork, start: nil, threadID: nil)
         let key = InsightReadingKey(scope: scope, anchor: day, limit: limit,
-                                    evidence: evidenceRevision, minute: minute)
+                                    evidence: evidenceRevision, minute: minute,
+                                    agentGoalRule: engine.store.agentGoalRule,
+                                    purposeOverridesDigest: SessionActivityShape.digest(engine.store.purposeOverrides),
+                                    live: live)
         if let cached = insightReadingCache[key] { return cached }
         insightReadingComputeCount &+= 1
         let periods = insightPeriodProjections(scope: scope, anchoredAt: anchor,

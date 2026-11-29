@@ -5,8 +5,17 @@ import AppKit
 /// history, so a miss is normal, not an error — verified on this machine, where
 /// Xcode is absent and exercises the fallback.
 final class AppIconProvider {
+    private final class CachedIcon {
+        let image: NSImage?
+        init(_ image: NSImage?) { self.image = image }
+    }
+
     static let shared = AppIconProvider()
-    private var cache: [String: NSImage?] = [:]
+    private let cache: NSCache<NSString, CachedIcon> = {
+        let cache = NSCache<NSString, CachedIcon>()
+        cache.countLimit = 400
+        return cache
+    }()
 
     /// Rasterised once at the size actually drawn, then the original is dropped.
     ///
@@ -15,13 +24,13 @@ final class AppIconProvider {
     /// Caching those whole is what took the app from 17 MB to 49 MB. A 40px
     /// bitmap costs about 6 KB.
     func icon(for bundleID: String, size: CGFloat = 20.zoomed) -> NSImage? {
-        let key = "\(bundleID)@\(Int(size))"
-        if let cached = cache[key] { return cached }
+        let key = "\(bundleID)@\(Int(size))" as NSString
+        if let cached = cache.object(forKey: key) { return cached.image }
 
         let rasterised: NSImage? = NSWorkspace.shared
             .urlForApplication(withBundleIdentifier: bundleID)
             .map { Self.rasterise(NSWorkspace.shared.icon(forFile: $0.path), size: size) }
-        cache[key] = rasterised
+        cache.setObject(CachedIcon(rasterised), forKey: key)
         return rasterised
     }
 

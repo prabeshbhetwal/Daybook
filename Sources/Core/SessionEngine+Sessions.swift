@@ -11,11 +11,22 @@ extension SessionEngine {
         // A start immediately followed by a stop is a misclick, not a session.
         // Nine such records sit in the shipped archive inflating the day's
         // session count and the quick-start tallies.
+        // If a second absence outgrew `longAwayCap` while awaiting a decision,
+        // hold it here first so Stop or Reset ends the stretch where it began.
+        if isAwaitingCorrection { holdSecondAbsence() }
         // A question held at a second absence past the cap already stopped
         // the stretch there; Stop or Reset must not stretch it to now.
         let held = isAwaitingCorrection ? pauseStartDate : nil
         let end = min(max(endMoment ?? held ?? now(), sessionStartDate), now())
-        let record: SessionRecord? = elapsed < store.minimumRecordedSession ? nil : SessionRecord(id: activeRecordID,
+        let extraShadow: TimeInterval
+        if isAwaitingCorrection {
+            let openAway = awayInterval.map { interval(from: $0.start) } ?? 0
+            extraShadow = shadowAway + openAway
+        } else {
+            extraShadow = 0
+        }
+        let worked = max(0, elapsed(endingAt: end) - extraShadow)
+        let record: SessionRecord? = worked < store.minimumRecordedSession ? nil : SessionRecord(id: activeRecordID,
                                      name: sessionName,
                                      workType: activeWorkType,
                                      start: sessionStartDate,
@@ -25,11 +36,11 @@ extension SessionEngine {
                                      // unclamped value writes end < start and
                                      // lands the record on the wrong day.
                                      end: end,
-                                     workSeconds: elapsed,
+                                     workSeconds: worked,
                                      detectedApp: activeDetectedApp,
                                      threadID: activeThreadID,
                                      isAuto: activeIsAuto,
-                                     pausedSpans: trustedPausedSpans(until: end),
+                                     pausedSpans: extraShadow > 0 ? nil : trustedPausedSpans(until: end),
                                      agentSpans: agentSpansSoFar(until: end)).stamped(activeProvenance)
         let additions = (record.map { [$0] } ?? []) + (rest.map { [$0] } ?? [])
         if decisionHistory.requiresTerminalCheckpoint || awayDecisions.contains(where: {
@@ -136,8 +147,9 @@ extension SessionEngine {
         transition(on: .launch)
         // The launch offers only startable categories; Unsorted is how automatic mode files what it cannot place.
         if isAuto, workType == .unsorted { activeWorkType = .unsorted }
-        // After the launch transition, whose fresh session resets it to manual.
+        // After the launch transition, whose fresh session resets both ownership and provenance to manual.
         // A learned category is still the app's guess (B5): `.builtIn`.
+        activeIsAuto = isAuto
         activeProvenance = isAuto ? .automatic(nameByApp: nameByApp) : .manual
         persist()
         return true

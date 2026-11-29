@@ -101,6 +101,7 @@ struct AwardsView: View {
             }
         }
         .background(Tokens.Colour.ground)
+        .onAppear { store.ensureHistoryIndexUpToDate() }
     }
 
     private var content: some View {
@@ -138,7 +139,7 @@ struct AwardsView: View {
             HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
                 Text("\(store.streak)")
                     .font(Tokens.Typography.figure)
-                Text("days with at least "
+                Text("\(store.streak == 1 ? "day" : "days") with at least "
                      + "\(Tokens.preciseDuration(store.engine.store.streakMinimum)) of focus")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)

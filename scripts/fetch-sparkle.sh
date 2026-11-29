@@ -31,6 +31,9 @@ for _ in $(seq 1 "${FC_SPARKLE_LOCK_TRIES:-600}"); do
   sleep 0.2
 done
 trap '[ "${OWNS_LOCK}" -eq 1 ] && rmdir "${LOCK}" 2>/dev/null || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 if [ "${OWNS_LOCK}" -ne 1 ]; then
   echo "error: another Sparkle fetch holds ${LOCK}; if none is running, remove it with: rmdir ${LOCK}" >&2
   exit 1

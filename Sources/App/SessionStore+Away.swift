@@ -12,6 +12,7 @@ extension SessionStore {
         // for nothing: it carries on through a break.
         guard !isOnBreak else { return }
         engine.transition(on: .markedAway)
+        endBeatRecording(at: now())
         onAwayBegan?()
         refresh()
     }

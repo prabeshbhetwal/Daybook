@@ -182,20 +182,26 @@ enum HistoryTreeBuilder {
                     calendar: Calendar) -> HistoryRow {
         let liveDay = live.map { calendar.startOfDay(for: $0.date) }
         var focused: TimeInterval = 0, tracked: TimeInterval = 0
-        var focusedDays = 0, sessions = 0
+        var focusedDays = 0, unattributedSessions = 0
+        var seenThreads: Set<UUID> = []
         var byType: [WorkType: TimeInterval] = [:]
         var evidence = false
         forEachDay(in: place.span, calendar: calendar) { day in
             guard let row = day == liveDay ? live : byDate[day] else { return }
             focused += row.focused
             tracked += row.tracked
-            sessions += row.sessions
+            if !row.threadIDs.isEmpty {
+                seenThreads.formUnion(row.threadIDs)
+            } else {
+                unattributedSessions += row.sessions
+            }
             if row.focused > 0 { focusedDays += 1 }
             for (type, seconds) in row.focusByWorkType where type.countsAsFocus { byType[type, default: 0] += seconds }
             if row.focused > 0 || row.tracked > 0 || row.sessions > 0 || !row.workTypes.isEmpty { evidence = true }
         }
         return HistoryRow(place: place, focused: focused, tracked: tracked, focusedDays: focusedDays,
-                          sessions: sessions, mainWorkType: WorkTypeShare.shares(from: byType).first?.workType,
+                          sessions: seenThreads.count + unattributedSessions,
+                          mainWorkType: WorkTypeShare.shares(from: byType).first?.workType,
                           hasEvidence: evidence, bars: bars(for: place, byDate: byDate, live: live, calendar: calendar))
     }
 
@@ -274,7 +280,13 @@ enum HistoryTreeBuilder {
         let was = cachedToday
         let focused = summary.focused - (was?.focused ?? 0) + live.focused
         let tracked = summary.tracked - (was?.tracked ?? 0) + live.tracked
-        let sessions = summary.sessions - (was?.sessions ?? 0) + live.sessions
+        let sessions: Int
+        if live.threadIDs == was?.threadIDs && live.sessions == was?.sessions {
+            sessions = summary.sessions
+        } else {
+            sessions = row(HistoryPlace(level: top.place?.level ?? .year, span: top.span),
+                           byDate: byDate, live: live, calendar: calendar).sessions
+        }
         let focusedDays = summary.focusedDays - ((was?.focused ?? 0) > 0 ? 1 : 0) + (live.focused > 0 ? 1 : 0)
         let level = bestLevel(for: top)
         let unit = period(level, containing: today, calendar: calendar).intersection(with: top.span)

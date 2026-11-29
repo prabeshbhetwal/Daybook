@@ -110,20 +110,28 @@ extension SessionStore {
         let interval = askInterval(range)
         let records = Dictionary(engine.archive.records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let hits = historySearchHits(matching: filter ?? HistoryFilter(), limit: .max, listingAll: filter == nil)
-        func days(_ stretches: [SessionRecord]) -> Set<Date> {
-            stretches.reduce(into: Set<Date>()) { $0.formUnion(askDays(of: $1, in: interval)) }
+        func days(_ stretches: [SessionRecord], within span: DateInterval) -> Set<Date> {
+            stretches.reduce(into: Set<Date>()) { $0.formUnion(askDays(of: $1, in: span)) }
         }
         return hits.compactMap { hit -> AskClip? in
-            let inside = hit.recordIDs.compactMap { records[$0] }.filter { askTouches($0, interval) }
-            let worked = inside.reduce(0) { $0 + $1.workSeconds(in: (interval.start, interval.end)) }
+            // Each search hit already belongs to one local day (`hit.day`).
+            // Intersecting with that day ensures a cross-midnight record split
+            // across two day hits is counted once per day rather than twice.
+            guard let dayBounds = SessionRecord.dayBounds(hit.day, calendar: periodCalendar) else { return nil }
+            let clippedStart = max(dayBounds.start, interval.start)
+            let clippedEnd = min(dayBounds.end, interval.end)
+            guard clippedEnd > clippedStart else { return nil }
+            let clipped = DateInterval(start: clippedStart, end: clippedEnd)
+            let inside = hit.recordIDs.compactMap { records[$0] }.filter { askTouches($0, clipped) }
+            let worked = inside.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) }
             guard !inside.isEmpty, !needingWork || worked > 0 else { return nil }
             let counting = inside.filter(\.workType.countsAsFocus)
             return AskClip(hit: hit, worked: worked,
-                           focusWorked: counting.reduce(0) { $0 + $1.workSeconds(in: (interval.start, interval.end)) },
-                           days: days(inside), focusDays: days(counting),
+                           focusWorked: counting.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) },
+                           days: days(inside, within: clipped), focusDays: days(counting, within: clipped),
                            spans: inside.map {
-                               let start = max($0.start, interval.start)
-                               return DateInterval(start: start, end: max(start, min($0.end, interval.end)))
+                               let start = max($0.start, clipped.start)
+                               return DateInterval(start: start, end: max(start, min($0.end, clipped.end)))
                            })
         }
     }

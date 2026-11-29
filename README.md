@@ -44,11 +44,11 @@ problems. Daybook was built around them.
    one by itself when you settle into your work apps, says why it did, and
    offers Undo.
 3. **Every half minute becomes evidence.** Daybook sorts each app into a kind
-   of activity (Coding, Writing & AI, Design, Communication, Research, Media or
-   Utility) and turns a session into phases: what you were doing, in order, and
-   whether the work was Deep, Light or Passive. A browser you are typing and
-   clicking in counts as Research; a browser you are only watching counts as
-   Media.
+   of activity (Coding, Writing & AI, Design, Chat & email, Browsing & research,
+   Entertainment or Everything else) and turns a session into phases: what you
+   were doing, in order, and whether the work was Deep, Light or Passive. A
+   browser you are typing and clicking in counts as Browsing & research; a
+   browser you are only watching counts as Entertainment.
 4. **Quiet time is a question, not a guess.** When you go quiet, the session
    pauses from your last touch. When you return, Daybook asks how to count the
    gap. If an app was working for you while you watched, such as an AI agent, a
@@ -196,9 +196,10 @@ Daybook keeps these measures apart and names each one on screen:
 ### Goals that keep you going, honestly
 
 - Set a daily focus goal, and add up to eight more on Today's goals: a target
-  for a category such as Coding, or a limit to stay under for an app or for a
-  kind of activity such as Media or Communication. An app limit counts all the
-  time that app was in front that day, in a session or not.
+  for a category or activity such as Coding, or a limit to stay under for an
+  app, a website, or a kind of activity such as Entertainment or Chat & email.
+  An app limit counts all the time that app was in front that day, in a session
+  or not.
 - A streak counts the days in a row that reach the minimum you set.
 - Awards mark milestones from what was recorded, with their rules shown. A
   day when every goal is kept is a Perfect day, and an award a goal earned
@@ -431,7 +432,8 @@ back.
 
 It can. Daybook notices when an app you used this session keeps sending or
 computing, or an agent can tell it directly. Settings › Away chooses whether
-that time counts as work, pauses without asking, or counts as time away.
+that time is tracked separately (the default), counted with your time (up to an
+unattended limit), paused without asking, or treated as time away.
 
 ### Do I need Apple Intelligence?
 
@@ -469,16 +471,15 @@ Xcode project: one build script compiles every file under `Sources/` with
 
 ## How it is verified
 
-- **1951 headless checks** run from the app binary itself (`--selftest`). They
+- **2028 headless checks** run from the app binary itself (`--selftest`). They
   use an injected clock, isolated preferences and temporary archives, so they
   cover session state transitions, cross-midnight clipping, wake and presence
   handling, persistence failures, accuracy epochs, corrections and Undo,
   accessibility targets, settings effects and where rendered controls and
   edges actually land, without touching real data.
-- **Every push** runs the same checks on GitHub Actions on macOS 26, in UTC
-  and again in Sydney and Berlin time ([`check.yml`](.github/workflows/check.yml)),
-  so they hold on an older system than the one they are written on, and in
-  other time zones.
+- **Every push and pull request** runs the same checks on GitHub Actions on
+  macOS 26, in UTC and again in Sydney and Berlin time ([`check.yml`](.github/workflows/check.yml)),
+  so they hold in a clean environment and across time zones.
 - **A snapshot matrix** renders every surface in light, dark and system
   appearance through offscreen AppKit hosting, with real native controls, for
   visual review (`--snapshot`). The screenshots above come from it, drawn from
@@ -614,8 +615,10 @@ checkpoints, live figures and break evaluation. The UI adds no timers of its
 own.
 
 Data lives in `~/Library/Application Support/Daybook/`: `sessions.json` for
-sessions, and for app use a snapshot, `app-usage.json` (a versioned v2
-envelope), plus `app-usage-journal.jsonl`, the changes since that snapshot.
+sessions, `break-log.json` for break reminders and daily rhythms,
+`machine-events.jsonl` for sleep, lock, wake, restart and launch markers, and
+for app use a snapshot, `app-usage.json` (a versioned v2 envelope), plus
+`app-usage-journal.jsonl`, the changes since that snapshot.
 `sessions.json` and the snapshot are replaced atomically. Each change to app
 use is one line appended to the journal, and the snapshot is rewritten only
 when the journal grows long, so the history is never trimmed. If a crash cuts

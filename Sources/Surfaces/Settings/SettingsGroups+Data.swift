@@ -7,8 +7,7 @@ extension SettingsGroups {
         VStack(alignment: .leading, spacing: layout.panelSpacing) {
             SurfacePanel(title: "Privacy", layout: layout) {
                 readOnlyRow("Storage",
-                            value: model.backupSchedule != .off && model.backupDestination == .iCloudDrive
-                                && model.iCloudDriveIsOn ? "On this Mac, backed up to iCloud" : "Local only")
+                            value: hasICloudBackup ? "On this Mac, backed up to iCloud" : "Local only")
                 // The full disclosure, once, folded: the row above answers
                 // the usual question; this is for whoever wants the detail.
                 DisclosureGroup("What is stored, and what leaves this Mac") {
@@ -93,6 +92,16 @@ extension SettingsGroups {
                 : "iCloud Drive is off on this Mac, so nothing is backed up. Turn it on or choose a folder."
         case .folder(let url):
             return "\(url.path) › \(DataBackup.folderName)"
+        }
+    }
+
+    private var hasICloudBackup: Bool {
+        if model.backupSchedule != .off && model.backupDestination == .iCloudDrive && model.iCloudDriveIsOn {
+            return true
+        }
+        switch model.backupUploadState {
+        case .uploaded?, .uploading?, .waiting?: return true
+        case .failed?, .missing?, .notInICloud?, nil: return false
         }
     }
 

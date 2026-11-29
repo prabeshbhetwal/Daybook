@@ -236,6 +236,7 @@ final class AwayQuickPanel {
 
     func dismiss() {
         generation += 1
+        let current = generation
         fade?.cancel()
         fade = nil
         isShowing = false
@@ -249,7 +250,10 @@ final class AwayQuickPanel {
             context.duration = 0.15
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
-            self?.panel.orderOut(nil)
+            MainActor.assumeIsolated {
+                guard let self, self.generation == current else { return }
+                self.panel.orderOut(nil)
+            }
         })
     }
 

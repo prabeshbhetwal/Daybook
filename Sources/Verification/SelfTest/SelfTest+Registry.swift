@@ -257,6 +257,12 @@ extension SelfTest {
             + PopoverGoalsChecks.tests
             + AgentLaneChecks.tests
             + AgentHandOffChecks.tests
+            + StretchAccountingChecks.tests
+            + AuditStage1Checks.tests
+            + AuditStage2Checks.tests
+            + AuditStage3Checks.tests
+            + CrossSurfaceAlignmentChecks.tests
+            + Pass2AuditChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

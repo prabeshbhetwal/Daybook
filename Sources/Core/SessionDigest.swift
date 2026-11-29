@@ -72,37 +72,29 @@ enum SessionDigest {
                         day: Date,
                         calendar: Calendar = .current) -> [DayEntry] {
         guard let bounds = SessionRecord.dayBounds(day, calendar: calendar) else { return [] }
-        func clip(start: Date, end: Date, worked: TimeInterval) -> (start: Date, end: Date,
-                                                                      worked: TimeInterval)? {
-            let clippedStart = max(start, bounds.start)
-            let clippedEnd = min(end, bounds.end)
-            guard clippedEnd >= clippedStart else { return nil }
-            let fullSpan = max(0, end.timeIntervalSince(start))
-            let credit: TimeInterval
-            if fullSpan > 0 {
-                credit = worked * (clippedEnd.timeIntervalSince(clippedStart) / fullSpan)
-            } else {
-                credit = end >= bounds.start && end < bounds.end ? worked : 0
-            }
-            guard clippedEnd > clippedStart || credit > 0 else { return nil }
-            return (clippedStart, clippedEnd, credit)
-        }
         let day = DateInterval(start: bounds.start, end: bounds.end)
         var items: [(start: Date, end: Date, name: String, type: WorkType, worked: TimeInterval,
                      thread: UUID, id: UUID, running: Bool, agent: TimeInterval, together: TimeInterval)] = records.compactMap { record in
-            guard let clipped = clip(start: record.start, end: record.end, worked: record.workSeconds) else {
-                return nil
-            }
-            return (clipped.start, clipped.end, record.name, record.workType, clipped.worked,
+            let clippedStart = max(record.start, bounds.start)
+            let clippedEnd = min(record.end, bounds.end)
+            guard clippedEnd >= clippedStart else { return nil }
+            let worked = record.workSeconds(in: bounds)
+            guard clippedEnd > clippedStart || worked > 0 else { return nil }
+            return (clippedStart, clippedEnd, record.name, record.workType, worked,
                     record.threadID, record.id, false, record.agentSeconds(in: day),
                     record.agentLane.map { AgentLane.together($0, in: day) } ?? 0)
         }
         if let running {
-            if let clipped = clip(start: running.start, end: now, worked: running.worked) {
-                items.append((clipped.start, clipped.end, running.name, running.workType, clipped.worked,
-                              running.threadID, running.recordID ?? running.threadID, true,
-                              AgentLane.seconds(running.agentSpans ?? [], in: day),
-                              AgentLane.together(running.agentSpans ?? [], in: day)))
+            let clippedStart = max(running.start, bounds.start)
+            let clippedEnd = min(now, bounds.end)
+            if clippedEnd >= clippedStart {
+                let worked = running.workSeconds(in: bounds, now: now)
+                if clippedEnd > clippedStart || worked > 0 {
+                    items.append((clippedStart, clippedEnd, running.name, running.workType, worked,
+                                  running.threadID, running.recordID ?? running.threadID, true,
+                                  AgentLane.seconds(running.agentSpans ?? [], in: day),
+                                  AgentLane.together(running.agentSpans ?? [], in: day)))
+                }
             }
         }
         items.sort { $0.start == $1.start ? $0.end < $1.end : $0.start < $1.start }

@@ -15,8 +15,10 @@ extension SessionStore {
         // A changed app category moves time between activities with no new evidence.
         let rule = engine.store.agentGoalRule
         let overrides = SessionActivityShape.digest(engine.store.purposeOverrides) + "|\(rule.policy.rawValue)|\(rule.limit)"
+        let live = minute != 0 ? liveSessionKey
+            : LiveSessionKey(isIdle: true, isRunning: false, workType: .deepWork, start: nil, threadID: nil)
         if let cached = focusByPurposeCache, cached.day == day, cached.revision == evidenceRevision,
-           cached.minute == minute, cached.overrides == overrides {
+           cached.minute == minute, cached.overrides == overrides, cached.live == live {
             return cached.value
         }
         // The digest alone, as the projection builds its rows: the whole projection (stats, details,
@@ -46,7 +48,7 @@ extension SessionStore {
         let value = DailyGoalList.focusByPurpose(rows: rows, ring: ring)
             .merging(agentFocusByPurpose(sessions, on: day, rule: rule), uniquingKeysWith: +)
             .mapValues { min($0, max(0, ring)) }
-        focusByPurposeCache = (day, evidenceRevision, minute, overrides, value)
+        focusByPurposeCache = (day, evidenceRevision, minute, overrides, live, value)
         return value
     }
 

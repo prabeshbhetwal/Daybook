@@ -113,6 +113,13 @@ extension SessionEngine {
                 resolveAway()
             } else if seconds >= store.idlePauseThreshold {
                 enterPause(reason: .idle, at: now().addingTimeInterval(-seconds))
+            } else if seconds >= store.longAwayCap {
+                // When idle-pause is Never or above `Stop session after`, an
+                // absence past the cap still ends the stretch where input stopped,
+                // clamped above `sessionStartDate` and any banked pauses so
+                // earlier pauses are never double-subtracted.
+                let floor = max(sessionStartDate, pausedSpans.map(\.end).max() ?? sessionStartDate)
+                endStretch(leftAt: max(now().addingTimeInterval(-seconds), floor))
             }
         case (.running, .watchingObserved(let seconds, let byAgent)):
             if isHandedOff { break }

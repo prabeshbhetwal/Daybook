@@ -114,9 +114,13 @@ enum GoalDayResults {
     /// earned shows its progress only while it is in use. Never stored: a day with
     /// no record is a gap.
     static func awards(results: [String: [DailyGoalResult]], items: [DailyGoalItem],
+                       dailyGoalMet: ((Date) -> Bool)? = nil,
                        name: (DailyGoalTarget) -> String, calendar: Calendar) -> [Award] {
-        let perfectDays = results.compactMap { key, value in
-            isPerfect(value) ? DailyGoalList.date(forKey: key, calendar: calendar) : nil
+        let perfectDays = results.compactMap { key, value -> Date? in
+            guard isPerfect(value),
+                  let day = DailyGoalList.date(forKey: key, calendar: calendar),
+                  dailyGoalMet?(day) ?? true else { return nil }
+            return day
         }
         let perfect = longestRun(perfectDays, calendar: calendar)
         var awards = [Award(id: "perfect-week", title: "Perfect week",

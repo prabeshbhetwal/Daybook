@@ -14,6 +14,9 @@ struct HistoryDay: Identifiable, Equatable {
     /// Focused seconds by category, so a period can name the category it
     /// spent most of its focus in. Sums to `focused`.
     var focusByWorkType: [WorkType: TimeInterval] = [:]
+    /// Distinct focus session threads that contributed work on this day, so
+    /// multi-day periods deduplicate cross-midnight or multi-day sessions.
+    var threadIDs: Set<UUID> = []
 
     var id: Date { date }
 }
@@ -101,11 +104,13 @@ struct HistoryFilter: Equatable {
         let descriptive = DateFormatter()
         descriptive.locale = Locale(identifier: "en_AU")
         descriptive.calendar = Calendar(identifier: .gregorian)
+        descriptive.timeZone = calendar.timeZone
         descriptive.dateFormat = "EEEE d MMMM yyyy"
 
         let stable = DateFormatter()
         stable.locale = Locale(identifier: "en_US_POSIX")
         stable.calendar = Calendar(identifier: .gregorian)
+        stable.timeZone = calendar.timeZone
         stable.dateFormat = "yyyy-MM-dd"
 
         return days.filter { day in
@@ -252,7 +257,8 @@ enum HistoryStats {
                        focused: bucket.focused, sessions: bucket.threadIDs.count,
                        appBundleIDs: bucket.appBundleIDs,
                        workTypes: bucket.workTypes,
-                       focusByWorkType: bucket.focusByWorkType)
+                       focusByWorkType: bucket.focusByWorkType,
+                       threadIDs: bucket.threadIDs)
         }
         .sorted { $0.date > $1.date }
         return HistoryBuildResult(days: days,

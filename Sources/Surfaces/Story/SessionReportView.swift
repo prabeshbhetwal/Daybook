@@ -34,8 +34,8 @@ struct SessionReportOverlay: View {
                 .transition(.opacity)
                 .accessibilityHidden(true)
             SessionReportCard(store: store, session: session, onClose: onClose)
-                .frame(width: min(760.zoomed, windowSize.width - 64.zoomed),
-                       height: min(760.zoomed, windowSize.height - 64.zoomed))
+                .frame(width: max(0, min(760.zoomed, windowSize.width - 64.zoomed)),
+                       height: max(0, min(760.zoomed, windowSize.height - 64.zoomed)))
                 .transition(Tokens.Motion.transition(
                     .opacity.combined(with: .scale(scale: 0.96, anchor: .center)),
                     reduceMotion: reduceMotion))

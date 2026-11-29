@@ -46,6 +46,13 @@ extension SessionStore {
     /// It is the refresh History runs on opening, chosen by the same rule,
     /// and History stays hidden. Otherwise it does nothing.
     private func askBringHistoryUpToDate() {
+        ensureHistoryIndexUpToDate()
+    }
+
+    /// History's day index is built lazily while History is visible. Any
+    /// surface outside History (Ask, Awards) can call this so `historyDays`
+    /// reflects the latest evidence without marking History visible.
+    func ensureHistoryIndexUpToDate() {
         let revision = evidenceRevision
         let pending = reviewRefreshPending || reviewLiveTailRefreshPending
         guard pending || reviewEvidenceRevision != revision || engine.state != .idle else { return }
@@ -133,8 +140,13 @@ extension SessionStore {
     /// before began, as far as this day goes, at midnight.
     private func askFirstStart(_ range: AskRange) -> String? {
         let interval = askInterval(range)
-        var starts = askHits(matching: nil, in: range).flatMap(\.spans).map(\.start)
-        if engine.state != .idle, engine.sessionStartDate < interval.end, now() > interval.start {
+        var starts = askHits(matching: nil, in: range)
+            .filter { $0.focusWorked > 0 }
+            .flatMap(\.spans)
+            .map(\.start)
+        if engine.state != .idle, engine.activeWorkType.countsAsFocus,
+           engine.sessionStartDate < interval.end, now() > interval.start,
+           storyRunningFocusSeconds(in: interval) > 0 {
             starts.append(max(engine.sessionStartDate, interval.start))
         }
         return starts.min().map(askTime)

@@ -31,7 +31,12 @@ struct NoteFigure: Hashable, CustomStringConvertible {
     var noun = ""
 
     var description: String {
-        let shown = value == value.rounded() ? String(Int(value)) : String(value)
+        let shown: String
+        if value.isFinite, value == value.rounded(), let whole = Int(exactly: value) {
+            shown = String(whole)
+        } else {
+            shown = String(value)
+        }
         return "\(kind.rawValue) \(shown)" + (noun.isEmpty ? "" : " \(noun)")
     }
 

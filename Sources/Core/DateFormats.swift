@@ -205,13 +205,17 @@ enum DateFormats {
     private static var formatters: [String: DateFormatter] = [:]
     private static let lock = NSLock()
 
-    /// A formatter keeps the locale it was built with, so a person who changes
-    /// region or switches to a 24-hour clock while Daybook runs would keep
-    /// seeing the old one until it restarted.
-    private static let localeWatcher = NotificationCenter.default.addObserver(
-        forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: nil) { _ in
-        lock.lock()
-        formatters.removeAll()
-        lock.unlock()
+    /// A formatter keeps the locale and time zone it was built with, so a person
+    /// who changes region, switches to a 24-hour clock, or crosses time zones
+    /// while Daybook runs would keep seeing the old one until it restarted.
+    private static let localeWatcher: [NSObjectProtocol] = [
+        NSLocale.currentLocaleDidChangeNotification,
+        .NSSystemTimeZoneDidChange,
+    ].map { name in
+        NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+            lock.lock()
+            formatters.removeAll()
+            lock.unlock()
+        }
     }
 }

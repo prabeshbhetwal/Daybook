@@ -1,5 +1,7 @@
 # Daybook
 
+> **AI Agents — start at [INDEX.md](INDEX.md)** for the latest project log, verified self-check status, intentional design rules not to break, and what is left to do.
+
 A macOS menu-bar app that keeps focus sessions honest from foreground-app
 evidence. Swift in the Swift 5 language mode (`-swift-version 5`), AppKit and
 SwiftUI, deployment target macOS 14.0. There is no Xcode project and no
@@ -116,7 +118,9 @@ open-ended bug hunt over an area, use the `probe-hunter` agent.
 ## Live data
 
 `~/Library/Application Support/Daybook/` (`sessions.json`,
-`app-usage.json`, `break-log.json`) and the `com.prabesh.daybook` defaults domain are the
+`app-usage.json`, `app-usage-journal.jsonl`, `session-metadata.json`,
+`session-metadata-journal.jsonl`, `break-log.json`, `machine-events.jsonl`,
+`ambient-power.json`, `correction-history.json`, `beats/`) and the `com.prabesh.daybook` defaults domain are the
 user's real history. `.claude/hooks/guard-live-data.py` blocks Claude from
 changing them. `FC_LIVE_DATA_OK=1` in a command lets one through; use it only
 when the user has asked for that exact change. After editing the guard, run

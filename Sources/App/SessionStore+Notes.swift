@@ -226,10 +226,11 @@ extension SessionStore {
 }
 
 private extension StoryDayProjection {
-    /// The focus sessions of the day; breaks left out.
+    /// The focus sessions of the day; breaks and non-focus categories left out.
     var focusSessions: [DaySession] {
         sessions.compactMap { entry -> DaySession? in
-            if case .session(let session) = entry { return session }
+            if case .session(let session) = entry,
+               session.workType.countsAsFocus, session.worked > 0 { return session }
             return nil
         }
     }

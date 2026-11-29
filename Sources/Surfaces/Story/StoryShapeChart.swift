@@ -33,6 +33,7 @@ struct StoryShapeChart: View {
 
     var body: some View {
         let summary = Self.summary(of: activity)
+        let names = appNames
         // Read here, not in the reader's closure, so a zoom change draws the strip again.
         let pitch = Self.cellPitch
         VStack(alignment: .leading, spacing: 5.zoomed) {
@@ -48,9 +49,11 @@ struct StoryShapeChart: View {
                     ForEach(runs) { run in
                         // The compact strip has no caption line, so its
                         // tooltip leads with the whole strip before the run.
+                        let runDetail = Self.detail(run, names: names)
                         runView(run, size: CGSize(width: unit * CGFloat(run.cells),
                                                   height: geometry.size.height),
-                                help: compact ? "\(summary)\n\(detail(run))" : detail(run))
+                                help: compact ? "\(summary)\n\(runDetail)" : runDetail,
+                                label: runDetail)
                             .frame(width: unit * CGFloat(run.cells))
                     }
                 }
@@ -69,7 +72,7 @@ struct StoryShapeChart: View {
                                                    height: geometry.size.height,
                                                    scale: ZoomModel.shared.scale) {
                             AppIcon(bundleID: streak.bundleID, size: AppMarkLayout.iconPoints.zoomed,
-                                    appName: appNames[streak.bundleID] ?? "")
+                                    appName: names[streak.bundleID] ?? "")
                                 .frame(width: unit * CGFloat(streak.cells), height: geometry.size.height)
                                 .offset(x: unit * CGFloat(streak.startCell))
                         }
@@ -134,7 +137,7 @@ struct StoryShapeChart: View {
         return max(1, min(byWidth, byTime))
     }
 
-    private func runView(_ run: SessionShape.Run, size: CGSize, help: String) -> some View {
+    private func runView(_ run: SessionShape.Run, size: CGSize, help: String, label: String) -> some View {
         // A gap is hatched, as the day's unexplained time is: a dashed grey
         // outline read as a state of its own, and nobody could say which.
         Rectangle()
@@ -145,7 +148,7 @@ struct StoryShapeChart: View {
                 if inside { hovered.run = run } else if hovered.run?.id == run.id { hovered.run = nil }
             }
             .help(help)
-            .accessibilityLabel(detail(run))
+            .accessibilityLabel(label)
     }
 
     /// What the strip says while a run is under the pointer: the app, when,

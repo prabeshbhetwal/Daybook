@@ -354,7 +354,8 @@ struct DayStory: View {
                 isHistory: isHistory, canRemove: canRemove, removeBlockReason: removeBlockReason,
                 pauseTitle: live.pauseTitle, canControl: live.canControl,
                 minimumRecorded: store.engine.store.minimumRecordedSession, origin: origin, aiMark: aiMark,
-                purposeOverrides: store.purposeOverrides)
+                purposeOverrides: store.purposeOverrides,
+                catalogueGeneration: store.evidenceRevision.catalogue)
             storyRow(time: session.start,
                      tint: Tokens.Palette.workType(session.workType),
                      dotSize: session.isRunning ? 13.zoomed : 11.zoomed,
@@ -387,7 +388,9 @@ struct DayStory: View {
                                      onRemove: canRemove ? { store.removeSession(session) } : nil,
                                      removeBlockReason: removeBlockReason,
                                      pauseTitle: live.pauseTitle,
-                                     onPause: live.canControl && !isHistory ? { store.togglePause() } : nil,
+                                     onPause: live.canControl && !isHistory ? {
+                                         store.isAway ? store.endAway() : store.togglePause()
+                                     } : nil,
                                      onEnd: live.canControl && !isHistory ? { store.stop() } : nil,
                                      minimumRecorded: store.engine.store.minimumRecordedSession, origin: origin, aiMark: aiMark)
                 }).equatable()
@@ -478,7 +481,7 @@ struct DayStory: View {
     /// Only today has something to suggest. A past day's headline already says
     /// nothing was recorded, and with recording off the banner above says so.
     @ViewBuilder private var empty: some View {
-        if store.isToday {
+        if !isHistory && (projection?.isCurrentDay ?? store.isToday) {
             Text(store.isTrackingEnabled
                  ? "Start a focus session. App use is recorded either way."
                  : "No sessions yet today.")

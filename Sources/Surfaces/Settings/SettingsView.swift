@@ -35,8 +35,8 @@ enum SettingsLayout {
         if kind == .ask {
             let wanted = CGSize(width: 640.zoomed, height: 600.zoomed)
             guard let window else { return wanted }
-            return CGSize(width: min(wanted.width, window.width - windowMargin * 2),
-                          height: min(wanted.height, window.height - windowMargin * 2))
+            return CGSize(width: max(0, min(wanted.width, window.width - windowMargin * 2)),
+                          height: max(0, min(wanted.height, window.height - windowMargin * 2)))
         }
         let wanted = kind == .settings ? CGSize(width: sheetWidth, height: sheetHeight)
                                        : CGSize(width: 880.zoomed, height: 570.zoomed)

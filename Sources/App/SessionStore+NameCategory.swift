@@ -67,7 +67,15 @@ extension SessionStore {
             threads[record.threadID] = (record.name, record.workType)
         }
         if engine.state != .idle {
-            threads[engine.activeThreadID] = (engine.sessionName, engine.activeWorkType)
+            let includeRunning: Bool
+            if let day, let bounds = calendar.dateInterval(of: .day, for: day) {
+                includeRunning = engine.runningSpan.map { $0.end > bounds.start && $0.start < bounds.end } ?? false
+            } else {
+                includeRunning = true
+            }
+            if includeRunning {
+                threads[engine.activeThreadID] = (engine.sessionName, engine.activeWorkType)
+            }
         }
         var byTarget: [WorkType: (threads: [UUID], filed: [WorkType], rules: [ActivityRule])] = [:]
         for (thread, value) in threads.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {

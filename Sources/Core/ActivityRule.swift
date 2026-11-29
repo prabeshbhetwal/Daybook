@@ -1,5 +1,8 @@
 import Foundation
 
+/// A user-defined rule that maps one or more apps (normalised lowercased bundle
+/// IDs) to a named activity and work type, starting automatically once
+/// contiguous foreground dwell reaches `startAfter` (30 s – 30 m).
 struct ActivityRule: Codable, Equatable, Identifiable {
     static let defaultStartAfter: TimeInterval = 180
     static let startAfterPresets: [TimeInterval] = [30, 60, 180, 300]

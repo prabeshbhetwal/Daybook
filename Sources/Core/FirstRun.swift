@@ -310,12 +310,12 @@ enum FirstRunScript {
                      + "for how long. After three minutes with no keyboard or mouse, the "
                      + "clock on that app stops.",
                  anchor: .appsTile),
-            Card(sentence: "Pause stops the clock. Step Away stops everything, then asks.",
+            Card(sentence: "Pause stops the clock. Step Away stops everything without asking.",
                  body: "Pause is for staying at the Mac: what you do is still recorded. "
-                     + "Step Away is for leaving it: nothing is recorded, and when you come "
-                     + "back this card asks what the gap was. The one on screen now is a "
-                     + "rehearsal with made-up figures. Press any answer and nothing is "
-                     + "recorded.",
+                     + "Step Away is for leaving it: nothing is recorded, and pressing Step Away "
+                     + "never asks. When you leave without pressing it, this card asks what the "
+                     + "gap was on your return. The one on screen now is a rehearsal with made-up "
+                     + "figures. Press any answer and nothing is recorded.",
                  note: "“It Was a Break” is written down as rest. “I Was Working” adds "
                      + "the gap to the session. “I Was Away” leaves it out. “Start "
                      + "Fresh” begins a new session. Every answer can be changed later "
@@ -327,8 +327,8 @@ enum FirstRunScript {
                      + "for a few minutes: Coding for your editor, Browsing for your "
                      + "browser. You are told when it happens, and the notice has an "
                      + "Undo. Rules never touch a session you started yourself.",
-                 note: "Rules live in Settings › Activities. Turn them off and the "
-                     + "app records app use only, and starts nothing.",
+                 note: "Rules live in Settings › Activities. Turn rules and automatic "
+                     + "sessions off and the app records app use only, and starts nothing.",
                  anchor: .settings)
         ]),
 
@@ -406,10 +406,10 @@ enum FirstRunScript {
                      + "stays VoiceOver's own.",
                  anchor: .sessionControl),
             Card(sentence: "Everything adjustable is behind the gear.",
-                 body: "General for login and the menu bar. Sessions for your daily goal "
-                     + "and categories. Activities for the rules. Away for when it asks, "
-                     + "Breaks for when to rest. Recording for what is watched and which "
-                     + "apps count as work.",
+                 body: "General for login and the menu bar. Sessions for your daily goal, "
+                     + "categories and automatic starts. Activities for the rules. Away for "
+                     + "when it asks, Breaks for when to rest. Privacy & Data for app-use "
+                     + "recording and backups.",
                  anchor: .settings),
             Card(sentence: "Your record is yours.",
                  body: "It is a handful of files in your own Library folder, and there "
@@ -425,7 +425,7 @@ enum FirstRunScript {
         Chapter(id: .finish, cards: [
             Card(sentence: "That's the whole app.",
                  body: "Two records, read side by side: what you decided, and what "
-                     + "your Mac saw. Your session is still running.",
+                     + "your Mac saw.",
                  note: "This tour is in Settings › General whenever you want it "
                      + "again.",
                  forward: "Start My Day")
