@@ -32,7 +32,7 @@ extension SessionStore {
         let kept = engine.store.breakClock
         let evaluated = effectiveUsageSnapshot.map {
             BreakReminder.evaluate($0.sessions, now: moment, last: engine.store.lastBreakNotice,
-                                   plan: plan, clock: kept)
+                                   plan: plan, clock: kept, endOrdered: $0.isEndOrdered)
         }
         let suggested = recordableBreakLength(evaluated?.breakLength ?? plan.rhythm?.breakLength
                                               ?? BreakLength.standard)

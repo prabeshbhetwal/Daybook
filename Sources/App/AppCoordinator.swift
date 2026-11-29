@@ -240,13 +240,25 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// record that ends before it can join the run only if the run reaches
     /// back that far, and then the whole history is merged instead. Merging
     /// all of it on every automation pass grew with uncapped history.
-    static func recentCoverage(_ sessions: [AppUsageSession], endingAt moment: Date) -> DateInterval? {
+    static func recentCoverage(_ sessions: [AppUsageSession], endingAt moment: Date,
+                               endOrdered: Bool = false) -> DateInterval? {
         let horizon = moment.addingTimeInterval(-24 * 3_600)
         func intervals(_ from: [AppUsageSession]) -> [DateInterval] {
             from.map { DateInterval(start: $0.start, end: $0.end) }
         }
+        let recentSessions: [AppUsageSession]
+        if endOrdered {
+            var tail: [AppUsageSession] = []
+            for session in sessions.reversed() {
+                if session.end < horizon { break }
+                tail.append(session)
+            }
+            recentSessions = tail.reversed()
+        } else {
+            recentSessions = sessions.filter { $0.end >= horizon }
+        }
         let recent = ActivityAccounting.contiguousCoverage(
-            intervals(sessions.filter { $0.end >= horizon }), endingAt: moment)
+            intervals(recentSessions), endingAt: moment)
         guard let recent, recent.start <= horizon.addingTimeInterval(1) else { return recent }
         return ActivityAccounting.contiguousCoverage(intervals(sessions), endingAt: moment)
     }
@@ -260,7 +272,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         else if store.isOnBreak { presence = .away }
         else { presence = .present }
         let snapshot = store.effectiveUsageSnapshot ?? AppUsageSnapshot(archive: usage, tracker: tracker)
-        let coverage = Self.recentCoverage(snapshot.sessions, endingAt: moment)
+        let coverage = Self.recentCoverage(snapshot.sessions, endingAt: moment, endOrdered: snapshot.isEndOrdered)
         let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let controlsAreForeground = frontmost == FocusConstants.bundleIdentifier
         let cooldownAllows = engine.store.activityRuleCooldownUntil.map { moment >= $0 } ?? true
@@ -368,17 +380,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             // the screens show counts the running session, so it is never below
             // the streak and could never be passed.
             bestStreak: engine.archive.bestStreak(),
-            // With no usage the goal's intersection is always zero, which kept
-            // `goalReached` and `goalPace` permanently dormant — the one goal
-            // computation in the app that was still fed no evidence.
-            goal: DailyGoal(archive: engine.archive, goal: engine.store.dailyGoal,
-                            usage: usageSnapshot.sessions,
-                            usageAccurateFrom: usageSnapshot.accurateFrom,
-                            running: engine.runningSpan,
-                            runningWork: engine.elapsedToday(),
-                            runningPaused: engine.runningPausedSpans,
-                            runningAgent: engine.runningAgentSpans, agent: engine.store.agentGoalRule,
-                            windowDays: engine.store.paceWindowDays).progress(),
+            // Reuse the store's live GoalProgress (same evidence, pace window,
+            // and cached typical) instead of rescanning 14 days on every app switch.
+            goal: store.goal,
             endedMedia: recentlyEndedMedia(before: moment,
                                            usage: usageSnapshot.sessions),
             musicPairing: musicPairingSince.map { moment.timeIntervalSince($0) },

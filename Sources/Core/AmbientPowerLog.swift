@@ -42,6 +42,7 @@ final class AmbientPowerLog {
 
     @discardableResult
     func append(_ observation: PowerObservation, now: Date) -> SessionMetadataWriteResult {
+        if let loadFailure { return .failed(loadFailure) }
         guard !observations.contains(where: { $0.id == observation.id }) else { return .saved }
         observations.append(observation)
         observations.sort { $0.timestamp < $1.timestamp }

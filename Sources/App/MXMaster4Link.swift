@@ -131,8 +131,11 @@ final class MXMaster4Link: MouseHapticLink {
                 .received(Array(UnsafeBufferPointer(start: report, count: length)))
         }, Unmanaged.passUnretained(self).toOpaque())
         IOHIDDeviceSetDispatchQueue(listener, callbacks)
-        // No callback runs after this handler, so it is the place to let go.
+        // Retain `self` until IOHIDDevice guarantees no input report callback
+        // can fire with the unretained context pointer above.
+        let retainedSelf = self
         IOHIDDeviceSetCancelHandler(listener) {
+            _ = retainedSelf
             IOHIDDeviceClose(listener, IOOptionBits(kIOHIDOptionsTypeNone))
             buffer.deallocate()
         }

@@ -263,6 +263,7 @@ extension SelfTest {
             + AuditStage3Checks.tests
             + CrossSurfaceAlignmentChecks.tests
             + Pass2AuditChecks.tests
+            + PonytailAuditChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

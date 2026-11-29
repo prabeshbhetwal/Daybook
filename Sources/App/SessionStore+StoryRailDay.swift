@@ -41,10 +41,15 @@ extension SessionStore {
         }
         let reading: StoryRailDay
         if let usage {
-            let snapshot = effectiveUsageSnapshot
+            let snapshot = effectiveUsageSnapshot?.restricted(to: day)
             let stats = DashboardStats(sessions: engine.archive, usage: usage, usageSnapshot: snapshot, now: now)
             let segments = stats.timeline(for: day)
             let rhythm = stats.timelineWindow(for: day).map { Rhythm.hours(segments: segments, window: $0) } ?? []
+            let dayUsage = snapshot?.sessions ?? usage.sessions
+            let dayBounds = SessionRecord.dayBounds(day, calendar: calendar)
+            let dayRecords = dayBounds.map { bounds in
+                engine.archive.records.filter { $0.end >= bounds.start && $0.start < bounds.end }
+            } ?? engine.archive.records
             reading = StoryRailDay(
                 goal: isCurrentDay ? goal
                     : GoalProgress(goal: engine.store.dailyGoal,
@@ -52,8 +57,8 @@ extension SessionStore {
                 apps: stats.rankedApps(for: day),
                 rhythm: rhythm,
                 rhythmPeak: Rhythm.peakLabel(rhythm) { DateFormats.hourLabel($0) },
-                blocks: rhythmBlocks(segments: segments, day: day, usage: snapshot?.sessions ?? usage.sessions),
-                creditByCategory: categoryCredit(on: day, usage: snapshot?.sessions ?? usage.sessions))
+                blocks: rhythmBlocks(segments: segments, day: day, records: dayRecords, usage: dayUsage),
+                creditByCategory: categoryCredit(on: day, usage: dayUsage, records: dayRecords))
         } else {
             reading = StoryRailDay(goal: GoalProgress(goal: engine.store.dailyGoal, achieved: 0, typical: nil),
                                    apps: [], rhythm: [], rhythmPeak: nil)
@@ -67,8 +72,8 @@ extension SessionStore {
     /// focus (`agent: .youOnly`) because `RhythmBlock` partitions recorded
     /// foreground app use into focus vs other app use.
     private func rhythmBlocks(segments: [TimelineSegment], day: Date,
+                              records: [SessionRecord],
                               usage: [AppUsageSession]) -> [RhythmBlock] {
-        let records = engine.archive.records
         let running = storyRunningSpan
         return Rhythm.blocks(segments: segments, day: day, now: now()) { block in
             storyCreditedFocusSeconds(in: block, records: records, usage: usage, running: running, agent: .youOnly)
@@ -77,19 +82,20 @@ extension SessionStore {
 
     /// Each category's credited focus on a day, by the same accounting as the
     /// day's goal, so a category row can never exceed the ring's figure.
-    func categoryCredit(on day: Date, usage: [AppUsageSession]) -> [String: TimeInterval] {
+    func categoryCredit(on day: Date, usage: [AppUsageSession],
+                        records: [SessionRecord]? = nil) -> [String: TimeInterval] {
         guard let bounds = SessionRecord.dayBounds(day, calendar: Calendar.current) else { return [:] }
         let interval = DateInterval(start: bounds.start, end: bounds.end)
-        let records = engine.archive.records
+        let sourceRecords = records ?? engine.archive.records.filter { $0.end >= bounds.start && $0.start < bounds.end }
         let running = storyRunningSpan
-        var types = Set(records.filter {
+        var types = Set(sourceRecords.filter {
             $0.workSeconds(in: (start: bounds.start, end: bounds.end)) > 0 && $0.workType.countsAsFocus
         }.map(\.workType))
         if running != nil, engine.activeWorkType.countsAsFocus { types.insert(engine.activeWorkType) }
         var credit: [String: TimeInterval] = [:]
         for type in types {
             let seconds = storyCreditedFocusSeconds(
-                in: interval, records: records.filter { $0.workType == type }, usage: usage,
+                in: interval, records: sourceRecords.filter { $0.workType == type }, usage: usage,
                 running: type == engine.activeWorkType ? running : nil)
             if seconds > 0 { credit[type.rawValue] = seconds }
         }

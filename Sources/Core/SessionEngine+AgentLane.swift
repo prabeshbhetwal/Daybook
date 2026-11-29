@@ -35,10 +35,15 @@ extension SessionEngine {
     /// its pauses, the open one included. Nil for a session begun before the
     /// lane existed, which shows no split.
     func agentSpansSoFar(until end: Date) -> [AgentSpan]? {
-        guard let agentSpans else { return nil }
+        guard var spans = agentSpans else { return nil }
+        if isHandedOff, let since = handOffSince, let last = spans.indices.last, spans[last].isDeclared {
+            let limit = store.agentUnattendedLimit
+            let cappedEnd = FocusConstants.isNever(limit) ? end : min(end, since.addingTimeInterval(limit))
+            spans[last].end = max(spans[last].end, max(spans[last].start, cappedEnd))
+        }
         var paused = pausedSpans
         if let pauseStartDate, end > pauseStartDate { paused.append(DateInterval(start: pauseStartDate, end: end)) }
-        return AgentLane.counted(agentSpans, in: DateInterval(start: sessionStartDate, end: max(sessionStartDate, end)),
+        return AgentLane.counted(spans, in: DateInterval(start: sessionStartDate, end: max(sessionStartDate, end)),
                                  paused: paused)
     }
 
@@ -63,13 +68,22 @@ extension SessionEngine {
     func noteAgentAlongside(signal: Date, lastInput: Date, app: String) {
         guard state == .running, handOffSince == nil, store.agentQuietPolicy.keepsSessionRunning,
               var spans = agentSpans, signal <= now(), signal >= sessionStartDate else { return }
+        // Refuse to bridge across time the person spent directly inside the agent's own app.
+        let blocked = lastAgentAppSeenAt
+        if let blocked, signal < blocked { return }
         if let last = spans.last, last.isAlongside, last.app == app,
-           signal.timeIntervalSince(last.end) <= AgentPresence.window {
+           signal.timeIntervalSince(last.end) <= AgentPresence.window,
+           blocked.map({ $0 <= last.end }) ?? true {
             spans[spans.count - 1].end = max(last.end, signal)
             spans[spans.count - 1].since = max(last.since, lastInput)
         } else if spans.last.map({ signal > $0.end }) ?? true {
             spans.append(AgentSpan(start: signal, end: signal, since: lastInput, app: app, alongside: true))
         }
         agentSpans = spans
+    }
+
+    /// Marks that the person is currently working directly inside the agent's own app.
+    func noteInAgentApp(at moment: Date) {
+        lastAgentAppSeenAt = max(lastAgentAppSeenAt ?? moment, moment)
     }
 }

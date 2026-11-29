@@ -58,12 +58,6 @@ enum AppTab: String, CaseIterable, Identifiable {
     }
 }
 
-enum ReviewSection: String, CaseIterable {
-    case week
-    case month
-    case history
-}
-
 /// The groupings the period projections read at. There is no Year: a year is
 /// twelve months, so a separate grouping would have been the same evidence at
 /// lower resolution under a second name.

@@ -138,12 +138,14 @@ extension SessionStore {
             return StoryUsageBreakdown(tracked: 0, insideSessions: 0,
                                        outsideSessions: 0, uncoveredFocus: 0)
         }
-        let records = engine.archive.records
-        let usageSessions = effectiveUsageSnapshot?.sessions ?? usage?.sessions ?? []
+        let records = engine.archive.records.filter { $0.end >= interval.start && $0.start < interval.end }
+        let usageSessions = effectiveUsageSnapshot?.restricted(to: interval).sessions
+            ?? usage?.sessions.filter { $0.end > interval.start && $0.start < interval.end } ?? []
         let running = storyRunningSpan
         let runningWork = storyRunningFocusSeconds(in: interval)
         let focusRecords = records.filter { $0.workType.countsAsFocus }
-        let focused = storyFocusedSeconds(in: interval)
+        let focused = focusRecords.reduce(0) { $0 + $1.workSeconds(in: (start: interval.start, end: interval.end)) }
+            + runningWork
         let credited = storyCreditedFocusSeconds(in: interval,
                                                  records: records,
                                                  usage: usageSessions,
@@ -296,7 +298,7 @@ extension SessionStore {
 
     private func storyFocusedSeconds(in interval: DateInterval) -> TimeInterval {
         let archived = engine.archive.records.reduce(0) { total, record in
-            guard record.workType.countsAsFocus else { return total }
+            guard record.end >= interval.start, record.start < interval.end, record.workType.countsAsFocus else { return total }
             return total + record.workSeconds(in: (start: interval.start, end: interval.end))
         }
         return archived + storyRunningFocusSeconds(in: interval)

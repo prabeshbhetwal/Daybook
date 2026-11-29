@@ -44,6 +44,9 @@ final class SessionMetadataArchive {
     private var snapshotVersion: Int?
     private let writeOverride: ((Data) -> String?)?
     private var cache: [UUID: SessionMetadata] = [:]
+    /// Index of `observation.id -> ownerRecordID` so every 1-minute power reading
+    /// checks cross-session ownership in O(1) without scanning all stored sessions.
+    private var observationOwners: [UUID: UUID] = [:]
     private var loadFailure: String?
     private(set) var revision = 0
 
@@ -81,13 +84,11 @@ final class SessionMetadataArchive {
     @discardableResult
     func appendPower(_ observation: PowerObservation,
                      for recordID: UUID) -> SessionMetadataWriteResult {
-        var candidate = cache
-        if candidate.contains(where: { owner, metadata in
-            owner != recordID && metadata.power.contains(where: { $0.id == observation.id })
-        }) {
+        if let loadFailure { return .failed(loadFailure) }
+        if let owner = observationOwners[observation.id], owner != recordID {
             return .failed("That power reading already belongs to another session. Reopen the day and try again.")
         }
-        var metadata = candidate[recordID] ?? SessionMetadata(recordID: recordID)
+        var metadata = cache[recordID] ?? SessionMetadata(recordID: recordID)
         if let existing = metadata.power.first(where: { $0.id == observation.id }) {
             guard existing == observation else {
                 return .failed("That session already has a different power reading at that time. Reopen the day and try again.")
@@ -96,8 +97,25 @@ final class SessionMetadataArchive {
         }
         metadata.power.append(observation)
         metadata.power.sort(by: observationsBefore)
-        candidate[recordID] = metadata
-        return commit(candidate, line: JournalLine(reading: .init(recordID: recordID, observation: observation)))
+        let line = JournalLine(reading: .init(recordID: recordID, observation: observation))
+        do {
+            if snapshotVersion == Self.version, FileManager.default.fileExists(atPath: fileURL.path) {
+                try appendToJournal(line)
+            } else {
+                var snapshotEntries = cache
+                snapshotEntries[recordID] = metadata
+                try writeSnapshot(snapshotEntries)
+            }
+        } catch let refused as WriteRefused {
+            return .failed(refused.message)
+        } catch {
+            return .failed("Session notes and power readings couldn't be saved. \(error.localizedDescription.endingInFullStop) Check free space and folder access, then try again.")
+        }
+        cache[recordID] = metadata
+        observationOwners[observation.id] = recordID
+        revision &+= 1
+        compactJournalIfNeeded()
+        return .saved
     }
 
     private func boundaryOrder(_ boundary: PowerCoverageBoundary?) -> Int {
@@ -161,15 +179,29 @@ final class SessionMetadataArchive {
                 }
             }
             try replayJournal()
+            rebuildObservationOwners()
         } catch ValidationError.duplicateRecordID {
             cache = [:]
+            observationOwners = [:]
             loadFailure = "Session notes and power readings contain duplicate records and are read-only. Settings › Privacy & Data shows where the file is."
         } catch ValidationError.conflictingObservationID {
             cache = [:]
+            observationOwners = [:]
             loadFailure = "Session notes and power readings conflict, so they are read-only. Settings › Privacy & Data shows where the file is."
         } catch {
+            rebuildObservationOwners()
             loadFailure = "Session notes and power readings couldn't be read. The original file was kept. Reopen Daybook to try again."
         }
+    }
+
+    private func rebuildObservationOwners() {
+        var owners: [UUID: UUID] = [:]
+        for (recordID, metadata) in cache {
+            for observation in metadata.power {
+                owners[observation.id] = recordID
+            }
+        }
+        observationOwners = owners
     }
 
     /// Applies the changes written since the snapshot. A launch does not fold
@@ -266,7 +298,13 @@ final class SessionMetadataArchive {
             return .failed("Session notes and power readings couldn't be saved. \(error.localizedDescription.endingInFullStop) Check free space and folder access, then try again.")
         }
         cache = candidate
+        rebuildObservationOwners()
         revision &+= 1
+        compactJournalIfNeeded()
+        return .saved
+    }
+
+    private func compactJournalIfNeeded() {
         if journalEntries > 0, journalEntries % Self.journalCompactionThreshold == 0 {
             do {
                 try writeSnapshot(cache)
@@ -274,7 +312,6 @@ final class SessionMetadataArchive {
                 Diagnostics.log("session metadata snapshot not written, the journal keeps every change: \(error)")
             }
         }
-        return .saved
     }
 
     private func appendToJournal(_ line: JournalLine) throws {

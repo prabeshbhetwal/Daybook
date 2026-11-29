@@ -21,8 +21,19 @@ enum DateFormats {
     static func australian(_ format: String, in timeZone: TimeZone) -> DateFormatter {
         cached("p|en_AU|\(timeZone.identifier)|\(format)") {
             $0.locale = Locale(identifier: "en_AU")
+            $0.calendar = Calendar(identifier: .gregorian)
             $0.timeZone = timeZone
             $0.dateFormat = format
+        }
+    }
+
+    /// Fixed POSIX `yyyy-MM-dd` formatter in Gregorian calendar, cached per time zone.
+    static func isoDay(in timeZone: TimeZone? = nil) -> DateFormatter {
+        cached("p|en_US_POSIX|\(timeZone?.identifier ?? "")|yyyy-MM-dd") {
+            $0.locale = Locale(identifier: "en_US_POSIX")
+            $0.calendar = Calendar(identifier: .gregorian)
+            if let timeZone { $0.timeZone = timeZone }
+            $0.dateFormat = "yyyy-MM-dd"
         }
     }
 

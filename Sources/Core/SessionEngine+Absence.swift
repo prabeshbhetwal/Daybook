@@ -142,6 +142,10 @@ extension SessionEngine {
 
     func recordApp(bundleID: String?, name: String) {
         if isSelf(bundleID) { return }
+        if let agentApp = activeDetectedApp,
+           currentAppBundleID == agentApp || bundleID == agentApp {
+            noteInAgentApp(at: now())
+        }
         currentAppBundleID = bundleID
         currentAppName = name.isEmpty ? "—" : name
         // Neither field changes `state`, so the emit block will not persist for
