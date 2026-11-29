@@ -83,19 +83,16 @@ extension SelfTest {
         tracker.appActivated(bundleID: "com.example.editor", name: "Editor")
         clock.advance(10 * 60)
 
-        var fullTrackedPublications = 0
-        let observation = store.$trackedForSelectedDay.dropFirst().sink { _ in
-            fullTrackedPublications += 1
-        }
+        let beforeRebuilds = store.dashboardArchiveReadModelGeneration
         store.refresh()
+        let fullTrackedPublications = store.dashboardArchiveReadModelGeneration - beforeRebuilds
 
         expect(usage.sessions.count == 1, "refresh flushes one stable checkpoint", &problems)
         expectClose(store.trackedForSelectedDay, 10 * 60,
                     "the one full rebuild sees the flushed checkpoint", &problems)
         expect(fullTrackedPublications == 1,
-               "one refresh transaction publishes the full tracked figure once, got "
+               "one refresh transaction rebuilds the full tracked figure once, got "
                + "\(fullTrackedPublications)", &problems)
-        withExtendedLifetime(observation) {}
         return problems
     }
 

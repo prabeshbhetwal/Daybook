@@ -184,6 +184,7 @@ extension SessionStore {
             engine.elapsedInStretch(in: (start: $0.start, end: $0.end))
         } ?? 0
         publish(\.elapsed, engine.state == .idle ? 0 : engine.elapsed)
+        publish(\.stretchToday, engine.state == .idle ? 0 : stretchToday)
         let lane = engine.runningAgentSpans
         publish(\.agentElapsed, lane.map { AgentLane.seconds($0) } ?? 0)
         publish(\.agentTogether, lane.map { AgentLane.together($0) } ?? 0)
@@ -285,6 +286,7 @@ extension SessionStore {
             if hasLiveTail && reviewVisible {
                 reviewLiveTailRefreshPending = true
             }
+            if minuteChanged && hasLiveTail { liveMinuteTick &+= 1 }
             if minuteChanged && insightsVisible { refreshInsights() }
         }
     }

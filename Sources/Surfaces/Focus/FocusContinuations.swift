@@ -211,8 +211,15 @@ private struct FocusContinuationLabel: View {
 /// break runs the hero is the break, and this line has nothing to add.
 struct FocusBreakLine: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var clock: SessionClockModel
+
+    init(store: SessionStore) {
+        self.store = store
+        self.clock = store.clock
+    }
 
     var body: some View {
+        let _ = clock.breakCountdown
         if !store.isOnBreak {
             Label(store.breakLabel,
                   systemImage: store.isBreakDue ? "figure.walk" : "eye")

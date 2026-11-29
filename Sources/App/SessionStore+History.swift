@@ -162,6 +162,8 @@ extension SessionStore {
         let countsRunning = state != .idle && dayOffset == 0
 
         rankedApps = stats.rankedApps(for: day)
+        let hasApps = !rankedApps.isEmpty
+        if hasRecordedAppsForSelectedDay != hasApps { hasRecordedAppsForSelectedDay = hasApps }
         timelineSegments = stats.timeline(for: day)
         cachedWindow = stats.timelineWindow(for: day)
         timelineLayout = TimelineLayout(segments: timelineSegments)

@@ -7,6 +7,7 @@ import SwiftUI
 @main
 enum Entry {
     static func main() {
+        #if DAYBOOK_VERIFICATION
         if CommandLine.arguments.contains("--selftest") {
             exit(SelfTest.run() ? 0 : 1)
         }
@@ -24,6 +25,7 @@ enum Entry {
                 : FileManager.default.currentDirectoryPath + "/snapshots"
             exit(Snapshotter.run(directory: URL(fileURLWithPath: path)) ? 0 : 1)
         }
+        #endif
         quitLegacyApp()
         NameMigration.run()
         guard holdInstanceLock() else { return }

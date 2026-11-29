@@ -6,15 +6,30 @@
 
 ## Current Snapshot
 
-- **Branch:** `fix/ponytail-audit-optimizations` (stacked on `fix/full-audit-and-alignment` / PR #137; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
-- **Last verified build:** `./build.sh --check` and `TZ=UTC ./build.sh --check` → **`2035/2035 passed`** (zero warnings, staged cleanly)
+- **Branch:** `refactor/lean-binary-and-clock-model` (stacked on `fix/ponytail-audit-optimizations` / PR #138 → PR #137; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
+- **Last verified builds:**
+  - `./build.sh --check` → **`2036/2036 passed`** (zero warnings, staged cleanly)
+  - `./build.sh --release --check` → **passed, `7.0M` shipping binary** (down from `13M`, `-46%`, zero warnings, strict `codesign`)
 - **Live-data guard hook:** `python3 .claude/hooks/guard-live-data.py --check` → **`ok: 38 cases`**
 - **MCP tooling:** [.mcp.json](.mcp.json) configured with `apple-docs` (`1.0.26`) and `context7` (`4.9.1`)
-- **Quality status:** **Pass 1 (Stages 1–3) + Cross-Surface Alignment + Pass 2 Full Audit + Ponytail Audit & Optimization Pass ALL COMPLETE AND VERIFIED**
+- **Quality status:** **Pass 1 (Stages 1–3) + Cross-Surface Alignment + Pass 2 Full Audit + Ponytail Audit + Opt-In Lean Binary (#16), Dead Legacy Broadcast Cleanup (#15) & `SessionClockModel` Extraction (#18b) ALL COMPLETE AND VERIFIED**
 
 ---
 
 ## Latest Project Updates (Newest First)
+
+### 2026-11-29 — Lean Release Binary (`13M → 7.0M`), Dead `@Published` Removal & `SessionClockModel` Extraction (`2036/2036 passed`)
+Implemented all three opt-in architectural & packaging improvements from [docs/reviews/2026-11-29-ponytail-audit.md](docs/reviews/2026-11-29-ponytail-audit.md) on `refactor/lean-binary-and-clock-model`:
+- **#16 — Clean release binary (`13M → 7.0M`, `-46%`):**
+  - Gated `--selftest`, `--gallery`, `--fixture-window`, and `--snapshot` in [Sources/App/DaybookApp.swift](Sources/App/DaybookApp.swift) behind `#if DAYBOOK_VERIFICATION`, moving the shared 13-line `rendersStill` environment key into [Sources/Design/RendersStillEnvironment.swift](Sources/Design/RendersStillEnvironment.swift).
+  - Added `--release` mode to [build.sh](build.sh) (excluding `Sources/Verification/`, `SelfTest.swift`, and snapshot/gallery/fixture harnesses), updated [scripts/release.sh](scripts/release.sh) to run `./build.sh --check` then `./build.sh --release`, and added `./build.sh --release --check` to [.github/workflows/check.yml](.github/workflows/check.yml).
+- **#15 — Dead legacy code & unused `@Published` broadcasts removed:**
+  - Deleted zero-caller `Sources/Core/SummaryText.swift` (305 lines) and its dead test reference.
+  - Removed `@Published` from 29 legacy Dashboard/Review properties on [Sources/App/SessionStore.swift](Sources/App/SessionStore.swift) that zero views in `Sources/Surfaces/` read, replacing `MainWindowView`'s `!store.rankedApps.isEmpty` check with `hasRecordedAppsForSelectedDay` and guarding `historyAppNames` equality in `SessionStore+Review.swift`.
+- **#18b — `SessionClockModel` extracted out of `SessionStore`:**
+  - Created [Sources/App/SessionClockModel.swift](Sources/App/SessionClockModel.swift) for the 9 live 1 Hz ticking properties (`elapsed`, `stretchToday`, `agentElapsed`, `agentTogether`, `threadElapsed`, `todayTotal`, `goal`, `breakCountdown`, `breakRemaining`), keeping API-compatible forwarding properties on `SessionStore` and adding `liveMinuteTick` for 1/60 Hz minute-resolution tile refreshes.
+  - Wired only live-clock observers (`MenuBarLabelModel`, `StorySessionControl`, `FocusHero` live clock/goal leaves, `FocusBreakBody`/`FocusBreakRowLead`, `FocusBreakLine`, and `DayStory`'s single running-card `LiveSessionCardClockText`) to `store.clock` so History, Awards, Settings, ended Story cards, and `MainWindowView` suffer zero 1 Hz SwiftUI invalidations.
+- Added 2 regression checks (#2035–#2036) in [Sources/Verification/LeanArchitectureChecks.swift](Sources/Verification/LeanArchitectureChecks.swift).
 
 ### 2026-11-29 — Ponytail Audit Remediation, Hot-Path Optimizations & Context7 MCP (`2035/2035 passed`)
 Implemented and verified all safe, high-impact findings from [docs/reviews/2026-11-29-ponytail-audit.md](docs/reviews/2026-11-29-ponytail-audit.md) on branch `fix/ponytail-audit-optimizations` (preserving PR #137 cleanly on `fix/full-audit-and-alignment`):
@@ -86,14 +101,11 @@ Re-audited the entire uncommitted diff, all 18 remaining Medium/Low cross-surfac
 
 ## What Is Left To Do
 
-1. **Optional Opt-In Product / Packaging / Architectural Improvements (not bugs; do only when explicitly requested):**
-   - **#15 (Ponytail):** Remove legacy `Review`/`Dashboard`/`SummaryText` read-models (~1,085 prod LOC + 28 unused `@Published` vars) and their legacy verification tests.
-   - **#16 (Ponytail):** Gate `Sources/Verification/` & snapshot fixtures behind `-DDAYBOOK_VERIFICATION` in `scripts/release.sh` to shrink the public release binary from ~13 MB to ~6–7 MB.
-   - **#18b (Ponytail):** Split 1 Hz clock properties (`elapsed`, `todayTotal`, `breakCountdown`, `breakRemaining`) out of `SessionStore` into a dedicated `SessionClockModel` to eliminate 1 Hz main-window SwiftUI invalidation.
+1. **Optional Future Cleanups (not bugs; do only when explicitly scoped):**
    - Move `awayDecisions` out of `fc.state` (`UserDefaults`) into an append/journal file to avoid 100 KB+ `cfprefsd` IPC on app activations.
    - Refresh `DESIGN.md` references to the old 5-group Preferences sheet and removed `Insights` workspace.
 2. **Shipping (only when explicitly requested by the user):**
-   - Merge PR #137 (`fix/full-audit-and-alignment`), open/merge follow-up PR for `fix/ponytail-audit-optimizations`, and run `scripts/release.sh` only when asked.
+   - Merge stacked PRs in order: **PR #137** (`fix/full-audit-and-alignment`) → **PR #138** (`fix/ponytail-audit-optimizations`) → **PR #139** (`refactor/lean-binary-and-clock-model`), and run `scripts/release.sh` only when asked.
 
 ---
 

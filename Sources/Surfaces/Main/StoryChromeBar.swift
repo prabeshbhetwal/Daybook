@@ -228,8 +228,16 @@ struct StoryChromeBar: View {
 /// describe it.
 struct StorySessionControl: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var clock: SessionClockModel
     var focus: FocusState<StoryChromeFocus?>.Binding
-    var onDetails: () -> Void = {}
+    var onDetails: () -> Void
+
+    init(store: SessionStore, focus: FocusState<StoryChromeFocus?>.Binding, onDetails: @escaping () -> Void = {}) {
+        self.store = store
+        self.clock = store.clock
+        self.focus = focus
+        self.onDetails = onDetails
+    }
 
     var body: some View {
         if store.isIdle {
@@ -260,7 +268,7 @@ struct StorySessionControl: View {
                         .opacity(store.isPaused ? 0.4 : 1)
                     // Seconds swap plainly; only a new minute rolls, so the
                     // corner of the window is not in motion every second.
-                    ClockText(seconds: store.elapsed)
+                    ClockText(seconds: clock.elapsed)
                         .font(Tokens.Typography.label)
                         .foregroundStyle(StoryStyle.focus)
                     if store.pendingAway != nil {
@@ -284,7 +292,7 @@ struct StorySessionControl: View {
             }
             .buttonStyle(PressableStyle())
             .focused(focus, equals: .session)
-            .accessibilityLabel("Session, \(Tokens.spokenElapsed(store.elapsed)), "
+            .accessibilityLabel("Session, \(Tokens.spokenElapsed(clock.elapsed)), "
                                 + (store.pendingAway != nil ? "away question waiting"
                                    : store.isPaused ? "paused" : "running"))
             .accessibilityAddTraits(.updatesFrequently)
