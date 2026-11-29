@@ -17,8 +17,15 @@ final class CorrectionsStore {
     init(directory: URL, now: Date = Date()) {
         url = directory.appendingPathComponent(Self.fileName)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let data: Data
         do {
-            let data = try Data(contentsOf: url)
+            data = try Data(contentsOf: url)
+        } catch {
+            failure = "Remembered category choices couldn't be read. \(error.localizedDescription.endingInFullStop) Their file was kept. Reopen Daybook to try again."
+            Diagnostics.log("corrections.json could not be read; kept read-only: \(error)")
+            return
+        }
+        do {
             if let version = (try? JSONDecoder().decode(Stamp.self, from: data))?.version, version != 1 {
                 failure = "Remembered category choices were written by a newer version of Daybook. Their file was kept. Update Daybook to use them."
                 return

@@ -124,6 +124,7 @@ final class BreakLog {
     /// it is put off. Any other showing is a row of its own.
     @discardableResult
     func recordShown(_ entry: BreakPromptEntry, returning: Bool = false) -> String? {
+        if let loadFailure { return loadFailure }
         guard !prompts.contains(where: { $0.id == entry.id }) else { return nil }
         if returning, let index = prompts.lastIndex(where: { $0.kind == entry.kind }),
            prompts[index].outcome == .later {
@@ -140,6 +141,7 @@ final class BreakLog {
 
     @discardableResult
     func setOutcome(_ outcome: BreakPromptOutcome, for id: UUID, at moment: Date) -> String? {
+        if let loadFailure { return loadFailure }
         guard let index = prompts.firstIndex(where: { $0.id == id }) else { return unknown(id) }
         prompts[index].outcome = outcome
         prompts[index].outcomeAt = moment
@@ -150,6 +152,7 @@ final class BreakLog {
     /// the answer that follows.
     @discardableResult
     func noteLater(for id: UUID, at moment: Date) -> String? {
+        if let loadFailure { return loadFailure }
         guard let index = prompts.firstIndex(where: { $0.id == id }) else { return unknown(id) }
         prompts[index].laterCount += 1
         prompts[index].outcome = .later
@@ -162,6 +165,7 @@ final class BreakLog {
     /// still in `later` is `credited`, so a later reminder starts a row of its own.
     @discardableResult
     func closeLater(of kinds: [BreakPromptKind], at moment: Date) -> String? {
+        if let loadFailure { return loadFailure }
         var changed = false
         for kind in kinds {
             guard let index = prompts.lastIndex(where: { $0.kind == kind }),
@@ -186,6 +190,7 @@ final class BreakLog {
     /// minute, until the disk takes it.
     @discardableResult
     func noteRhythm(_ rhythm: BreakRhythmSnapshot, on moment: Date, calendar: Calendar? = nil) -> String? {
+        if let loadFailure { return loadFailure }
         let day = (calendar ?? self.calendar).startOfDay(for: moment)
         if let index = days.firstIndex(where: { $0.day == day }) {
             guard days[index].rhythm != rhythm else {
@@ -205,6 +210,7 @@ final class BreakLog {
     /// the latest earlier rhythm, or one that records only that Eyes was on.
     @discardableResult
     func noteEyesPrompt(at moment: Date, calendar: Calendar? = nil) -> String? {
+        if let loadFailure { return loadFailure }
         let day = (calendar ?? self.calendar).startOfDay(for: moment)
         if let index = days.firstIndex(where: { $0.day == day }) {
             days[index].eyesPrompts += 1

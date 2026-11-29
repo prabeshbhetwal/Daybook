@@ -164,8 +164,8 @@ struct HistoryPeriodRail: View {
         let calendar = SessionStore.historyCalendar
         let top = store.historyTop()
         let read = Self.reading(for: place, top: top, calendar: calendar)
-        let facts = store.insightReading(scope: read.scope, anchoredAt: read.anchor, limit: read.limit,
-                                         calendar: calendar).facts
+        let facts = store.insightRangeFacts(scope: read.scope, anchoredAt: read.anchor, limit: read.limit,
+                                            calendar: calendar)
         let tracked = store.historySummary(for: place).tracked
         let isCurrentMonth = Self.showsThisMonth(place: place, top: top)
         let surface = store.insightSurface(for: .month)

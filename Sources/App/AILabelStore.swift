@@ -18,8 +18,16 @@ final class AILabelStore {
     init(directory: URL, now: Date = Date()) {
         url = directory.appendingPathComponent(Self.fileName)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let data: Data
         do {
-            book = try JSONDecoder().decode(AILabelBook.self, from: Data(contentsOf: url))
+            data = try Data(contentsOf: url)
+        } catch {
+            failure = "Daybook's AI category labels couldn't be read. \(error.localizedDescription.endingInFullStop) Their file was kept. Reopen Daybook to try again."
+            Diagnostics.log("ai-labels.json could not be read; kept read-only: \(error)")
+            return
+        }
+        do {
+            book = try JSONDecoder().decode(AILabelBook.self, from: data)
         } catch {
             // Reads as empty; the next save starts a fresh file. Read-only only when the bytes cannot be moved.
             if UnreadableFile.setAside(url, prefix: "ai-labels-corrupt-", pathExtension: "json", at: now) == nil {

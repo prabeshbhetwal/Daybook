@@ -282,6 +282,13 @@ final class SessionStore: ObservableObject {
     /// not pay for the week twice. Bounded; the oldest goes first.
     var insightReadingCache: [InsightReadingKey: InsightReading] = [:]
     var insightReadingCacheOrder: [InsightReadingKey] = []
+    var insightFactsCache: [InsightReadingKey: InsightRangeFacts] = [:]
+    var insightFactsCacheOrder: [InsightReadingKey] = []
+    var awardsCache: (evidence: EvidenceRevision, dailyGoal: TimeInterval,
+                      agentGoalRule: AgentGoalRule, streakMinimum: TimeInterval,
+                      goalItems: [DailyGoalItem], goalResults: [String: [DailyGoalResult]],
+                      minute: Int, live: LiveSessionKey,
+                      facts: AwardFacts, goalAwards: [Award])?
     /// How many times the reading was actually built. Verification reads it to
     /// prove a ticking clock no longer rebuilds an unchanged page.
     var insightReadingComputeCount = 0
@@ -402,7 +409,19 @@ final class SessionStore: ObservableObject {
     var lastTrafficRead: Date?
     /// When an agent's hook last pinged (`AgentPresence.pingName`). Set by
     /// the coordinator; nil until one does.
-    var lastAgentPing: Date?
+    var lastAgentPing: Date? {
+        didSet {
+            guard let ping = lastAgentPing else { lastAlongsidePing = nil; return }
+            if AgentPresence.worksAlongside(front: engine.currentAppBundleID,
+                                            agentApp: engine.activeDetectedApp) {
+                lastAlongsidePing = ping
+            }
+        }
+    }
+    /// Last hook ping that arrived while the person was working in another app
+    /// (not inside the agent's own app), so a ping inside the agent's app never
+    /// bleeds into `"at once"` shared time on a later app switch.
+    var lastAlongsidePing: Date?
     /// The first agent signal since the last input: where an Agent lane span
     /// opens (`SessionStore+AgentLane`).
     var firstAgentSignal: Date?

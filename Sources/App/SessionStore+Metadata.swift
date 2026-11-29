@@ -197,6 +197,9 @@ extension SessionStore {
             storyProjectionCacheOrder.removeAll(keepingCapacity: true)
             insightReadingCache.removeAll(keepingCapacity: true)
             insightReadingCacheOrder.removeAll(keepingCapacity: true)
+            insightFactsCache.removeAll(keepingCapacity: true)
+            insightFactsCacheOrder.removeAll(keepingCapacity: true)
+            awardsCache = nil
             objectWillChange.send()
             return true
         case .failed(let error):

@@ -286,31 +286,40 @@ ditto --noextattr --noqtn "${SPARKLE_DIR}/Sparkle.framework" "${FRAMEWORKS_DIR}/
 ICON_SOURCE="Assets/AppIcon.png"
 ICON_KEYS=""
 if [ -f "${ICON_SOURCE}" ]; then
-  ICONSET_ROOT="${STAGE_ROOT}/icon-build"
-  ICONSET="${ICONSET_ROOT}/AppIcon.iconset"
-  mkdir -p "${ICONSET}"
+  ICON_CACHE_DIR=".build/icon-cache"
+  ICON_HASH="$(shasum -a 256 "${ICON_SOURCE}" | awk '{print $1}')"
+  CACHED_ICNS="${ICON_CACHE_DIR}/AppIcon-${ICON_HASH}.icns"
+  if [ -f "${CACHED_ICNS}" ]; then
+    cp "${CACHED_ICNS}" "${RESOURCES_DIR}/AppIcon.icns"
+  else
+    ICONSET_ROOT="${STAGE_ROOT}/icon-build"
+    ICONSET="${ICONSET_ROOT}/AppIcon.iconset"
+    mkdir -p "${ICONSET}" "${ICON_CACHE_DIR}"
 
-  WIDTH="$(sips -g pixelWidth "${ICON_SOURCE}" | awk '/pixelWidth/{print $2}')"
-  HEIGHT="$(sips -g pixelHeight "${ICON_SOURCE}" | awk '/pixelHeight/{print $2}')"
-  SQUARE="${ICON_SOURCE}"
-  if [ "${WIDTH}" != "${HEIGHT}" ]; then
-    SIDE="${WIDTH}"; [ "${HEIGHT}" -lt "${WIDTH}" ] && SIDE="${HEIGHT}"
-    SQUARE="${ICONSET_ROOT}/square.png"
-    echo "Icon source is ${WIDTH}x${HEIGHT}; centre-cropping to ${SIDE}x${SIDE}." >&2
-    sips -c "${SIDE}" "${SIDE}" "${ICON_SOURCE}" --out "${SQUARE}" >/dev/null
+    WIDTH="$(sips -g pixelWidth "${ICON_SOURCE}" | awk '/pixelWidth/{print $2}')"
+    HEIGHT="$(sips -g pixelHeight "${ICON_SOURCE}" | awk '/pixelHeight/{print $2}')"
+    SQUARE="${ICON_SOURCE}"
+    if [ "${WIDTH}" != "${HEIGHT}" ]; then
+      SIDE="${WIDTH}"; [ "${HEIGHT}" -lt "${WIDTH}" ] && SIDE="${HEIGHT}"
+      SQUARE="${ICONSET_ROOT}/square.png"
+      echo "Icon source is ${WIDTH}x${HEIGHT}; centre-cropping to ${SIDE}x${SIDE}." >&2
+      sips -c "${SIDE}" "${SIDE}" "${ICON_SOURCE}" --out "${SQUARE}" >/dev/null
+    fi
+
+    for spec in "16 icon_16x16" "32 icon_16x16@2x" "32 icon_32x32" "64 icon_32x32@2x" \
+                "128 icon_128x128" "256 icon_128x128@2x" "256 icon_256x256" \
+                "512 icon_256x256@2x" "512 icon_512x512" "1024 icon_512x512@2x"; do
+      size="${spec%% *}"
+      name="${spec##* }"
+      sips -s format png -z "${size}" "${size}" "${SQUARE}" \
+        --out "${ICONSET}/${name}.png" >/dev/null
+    done
+
+    iconutil -c icns "${ICONSET}" -o "${RESOURCES_DIR}/AppIcon.icns"
+    rm -f "${ICON_CACHE_DIR}"/AppIcon-*.icns
+    cp "${RESOURCES_DIR}/AppIcon.icns" "${CACHED_ICNS}"
+    rm -rf "${ICONSET_ROOT}"
   fi
-
-  for spec in "16 icon_16x16" "32 icon_16x16@2x" "32 icon_32x32" "64 icon_32x32@2x" \
-              "128 icon_128x128" "256 icon_128x128@2x" "256 icon_256x256" \
-              "512 icon_256x256@2x" "512 icon_512x512" "1024 icon_512x512@2x"; do
-    size="${spec%% *}"
-    name="${spec##* }"
-    sips -s format png -z "${size}" "${size}" "${SQUARE}" \
-      --out "${ICONSET}/${name}.png" >/dev/null
-  done
-
-  iconutil -c icns "${ICONSET}" -o "${RESOURCES_DIR}/AppIcon.icns"
-  rm -rf "${ICONSET_ROOT}"
   ICON_KEYS=$'\t<key>CFBundleIconFile</key>\n\t<string>AppIcon</string>\n\t<key>CFBundleIconName</key>\n\t<string>AppIcon</string>'
   echo "Icon: ${RESOURCES_DIR}/AppIcon.icns"
 else

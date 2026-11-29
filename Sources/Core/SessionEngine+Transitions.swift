@@ -85,11 +85,11 @@ extension SessionEngine {
             if isSelf(bundleID) { break }   // our own alert must not cancel a dwell
             recordApp(bundleID: bundleID, name: name)
             cancelDwell()
-            if categories.category(for: bundleID) == .breakTime, let bundleID {
+            if !isHandedOff, categories.category(for: bundleID) == .breakTime, let bundleID {
                 scheduleDwell(for: bundleID)
             }
         case (.running, .dwellExpired(let bundleID)):
-            if currentAppBundleID == bundleID,
+            if !isHandedOff, currentAppBundleID == bundleID,
                categories.category(for: bundleID) == .breakTime {
                 enterPause(reason: .distractionApp(bundleID: bundleID))
             }
@@ -116,10 +116,10 @@ extension SessionEngine {
             } else if seconds >= store.longAwayCap {
                 // When idle-pause is Never or above `Stop session after`, an
                 // absence past the cap still ends the stretch where input stopped,
-                // clamped above `sessionStartDate` and any banked pauses so
-                // earlier pauses are never double-subtracted.
-                let floor = max(sessionStartDate, pausedSpans.map(\.end).max() ?? sessionStartDate)
-                endStretch(leftAt: max(now().addingTimeInterval(-seconds), floor))
+                // clamped above `pauseFloor` so earlier pauses and declared
+                // hand-off work are never double-subtracted or erased.
+                let leftAt = min(max(now().addingTimeInterval(-seconds), pauseFloor), now())
+                endStretch(leftAt: leftAt)
             }
         case (.running, .watchingObserved(let seconds, let byAgent)):
             if isHandedOff { break }

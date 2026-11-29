@@ -56,6 +56,7 @@ import Speech
     }
 
     func start() {
+        guard !isBusy else { return }
         guard let recognizer, recognizer.isAvailable else {
             status = .failed("Speech recognition is not available for your language on this Mac. Type the note instead.")
             return

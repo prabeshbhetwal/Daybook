@@ -12,6 +12,7 @@ extension SessionEngine {
     /// Hands the running session to the agent working in `app`.
     func handOff(app: String?) {
         guard state == .running, store.offersHandOff, handOffSince == nil, agentSpans != nil else { return }
+        cancelDwell()
         let moment = now()
         handOffSince = moment
         agentSpans?.append(AgentSpan(start: moment, end: moment, since: moment, app: app, declared: true))
@@ -32,17 +33,20 @@ extension SessionEngine {
             takeBackFromAgent()
             return
         }
-        if lastInput > since.addingTimeInterval(FocusConstants.handOffGrace) {
-            endHandOff(at: lastInput)
+        let limit = store.agentUnattendedLimit
+        let limitEnd = FocusConstants.isNever(limit) ? nil : since.addingTimeInterval(limit)
+        let graceEnd = since.addingTimeInterval(FocusConstants.handOffGrace)
+        // Check the unattended limit before input when no input landed before the limit,
+        // so a delayed tick never credits time past the cap.
+        if let limitEnd, moment >= limitEnd, lastInput >= limitEnd || lastInput <= graceEnd {
+            endHandOff(at: limitEnd)
+            enterPause(reason: .idle, at: limitEnd)
             persist()
             onStateChanged?(state)
             return
         }
-        let limit = store.agentUnattendedLimit
-        if !FocusConstants.isNever(limit), moment >= since.addingTimeInterval(limit) {
-            let end = since.addingTimeInterval(limit)
-            endHandOff(at: end)
-            enterPause(reason: .idle, at: end)
+        if lastInput > graceEnd {
+            endHandOff(at: lastInput)
             persist()
             onStateChanged?(state)
             return
@@ -82,7 +86,9 @@ extension SessionEngine {
     /// where `restoreAgentSpans` has already cut its span. A correction's
     /// rollback comes through here too, and loses the seconds since its
     /// checkpoint from the lane: never more than a minute, by the checkpoints.
-    func restoreHandOff(_ since: Date?, savedAt: Date) {
+    func restoreHandOff(_ since: Date?, savedAt: Date,
+                        awayAtLaunch: Bool = false,
+                        declaredApp: String? = nil) {
         handOffSince = nil
         guard let since, var spans = agentSpans else { return }
         // The hand-off ran to the checkpoint whatever happens next.
@@ -90,13 +96,16 @@ extension SessionEngine {
             spans[last].end = max(spans[last].end, max(spans[last].start, savedAt))
             agentSpans = spans
         }
-        guard store.offersHandOff else { return }
         let moment = now()
         let limit = store.agentUnattendedLimit
-        guard moment.timeIntervalSince(savedAt) <= AgentPresence.window,
-              FocusConstants.isNever(limit) || moment < since.addingTimeInterval(limit) else { return }
+        guard !awayAtLaunch, store.offersHandOff,
+              moment.timeIntervalSince(savedAt) <= AgentPresence.window,
+              FocusConstants.isNever(limit) || moment < since.addingTimeInterval(limit) else {
+            handOffClosedAt = max(handOffClosedAt ?? savedAt, savedAt)
+            return
+        }
         handOffSince = since
-        let app = agentSpans?.last(where: \.isDeclared)?.app
+        let app = declaredApp ?? agentSpans?.last(where: \.isDeclared)?.app
         agentSpans?.append(AgentSpan(start: moment, end: moment, since: since, app: app, declared: true))
     }
 }

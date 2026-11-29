@@ -190,10 +190,10 @@ extension SessionStore {
     private func askBestHours(_ range: AskRange) -> String {
         let calendar = periodCalendar
         let interval = askInterval(range)
-        let reading: InsightReading
+        let facts: InsightRangeFacts
         let span: String
         if interval.duration <= 86_400 * 1.5 {
-            reading = insightReading(scope: .day, anchoredAt: interval.start, limit: 1, calendar: calendar)
+            facts = insightRangeFacts(scope: .day, anchoredAt: interval.start, limit: 1, calendar: calendar)
             span = range == .today ? "Today" : range == .yesterday ? "Yesterday" : range.title
         } else {
             // Insights reads no further than today, so a range that runs on
@@ -206,7 +206,7 @@ extension SessionStore {
             // for its latest 14 and says so, rather than passing for the whole.
             let wanted = days / 7 + 1
             let weeks = min(14, wanted)
-            reading = insightReading(scope: .week, anchoredAt: last, limit: weeks, calendar: calendar)
+            facts = insightRangeFacts(scope: .week, anchoredAt: last, limit: weeks, calendar: calendar)
             // Insights reads whole weeks: to the Sunday that ends the week
             // holding `last`, or to today when that week is not over.
             let weekEnd = calendar.dateInterval(of: .weekOfYear, for: last)?.end ?? last
@@ -216,8 +216,8 @@ extension SessionStore {
                 ? "Over the latest \(weeks) weeks to \(askDay(readTo, weekday: false)), as far back as Insights reads"
                 : "Over the \(weeks == 1 ? "week" : "\(weeks) weeks") to \(askDay(readTo, weekday: false))"
         }
-        return AskFacts.bestHours(range, span: span, window: reading.facts.bestWindow,
-                                  strongest: reading.facts.bestWindowPhrase)
+        return AskFacts.bestHours(range, span: span, window: facts.bestWindow,
+                                  strongest: facts.bestWindowPhrase)
     }
 
     // MARK: - App time

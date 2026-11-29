@@ -125,21 +125,21 @@ extension ActivitySnapshotChecks {
             let all = (0..<400).map { record(from: t0.addingTimeInterval(TimeInterval($0 * 180)), seconds: 120) }
             expect(r.engine.archive.edit(adding: all) == nil, "the records are saved", &problems)
             let archive = r.evidence.archive
-            let before = archive.diskReads
+            let before = archive.directoryLookups
             r.store.writeActivitySnapshots()
-            let first = archive.diskReads - before
-            expect(first > 0, "the first sweep looks at them, got \(first) reads", &problems)
-            let after = archive.diskReads
+            let first = archive.directoryLookups - before
+            expect(first > 0, "the first sweep looks at them, got \(first) lookups", &problems)
+            let after = archive.directoryLookups
             r.store.writeActivitySnapshots()
             r.store.writeActivitySnapshots()
-            expect(archive.diskReads == after, "the next two read nothing, got \(archive.diskReads - after)", &problems)
+            expect(archive.directoryLookups == after, "the next two look up nothing, got \(archive.directoryLookups - after)", &problems)
             expect(all.allSatisfy { kept(r, $0) == nil }, "and nothing was written", &problems)
             var changed = all[3]
             changed.end = changed.end.addingTimeInterval(30)
             changed.workSeconds += 30
             expect(r.engine.archive.edit(removing: [all[3]], adding: [changed]) == nil, "a record is edited", &problems)
             r.store.writeActivitySnapshots()
-            expect(archive.diskReads > after, "and looked at again", &problems)
+            expect(archive.directoryLookups > after, "and looked at again", &problems)
             return problems
         }
     }

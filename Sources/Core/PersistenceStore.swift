@@ -107,6 +107,21 @@ final class PersistenceStore {
     private let defaults: UserDefaults
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
+    /// Raw-data-keyed in-memory cache so repeated reads of `goalResultsByDay`
+    /// avoid re-decoding multi-year JSON while staying coherent across stores
+    /// sharing the same `UserDefaults`.
+    private var cachedGoalResults: (raw: Data, value: [String: [DailyGoalResult]])?
+
+    private func encodeAndStore<T: Encodable>(_ value: T, forKey key: String) -> Data? {
+        do {
+            let data = try encoder.encode(value)
+            defaults.set(data, forKey: key)
+            return data
+        } catch {
+            Diagnostics.log("failed to encode preference \(key): \(error)")
+            return nil
+        }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -389,19 +404,29 @@ final class PersistenceStore {
     /// closed day is judged by its own goals and never by ones added later.
     var goalSnapshotsByDay: [String: [DailyGoalItem]] {
         get { decode([String: [DailyGoalItem]].self, forKey: Key.goalSnapshotsByDay) ?? [:] }
-        set {
-            guard let data = try? encoder.encode(newValue) else { return }
-            defaults.set(data, forKey: Key.goalSnapshotsByDay)
-        }
+        set { _ = encodeAndStore(newValue, forKey: Key.goalSnapshotsByDay) }
     }
 
     /// What each goal came to on each day, keyed by `DailyGoalList.dayKey`.
     /// A day's results are written with the day and never recomputed.
     var goalResultsByDay: [String: [DailyGoalResult]] {
-        get { decode([String: [DailyGoalResult]].self, forKey: Key.goalResultsByDay) ?? [:] }
+        get {
+            guard let data = defaults.data(forKey: Key.goalResultsByDay) else {
+                cachedGoalResults = nil
+                return [:]
+            }
+            if let cached = cachedGoalResults, cached.raw == data { return cached.value }
+            guard let decoded = decode([String: [DailyGoalResult]].self, forKey: Key.goalResultsByDay) else {
+                cachedGoalResults = nil
+                return [:]
+            }
+            cachedGoalResults = (data, decoded)
+            return decoded
+        }
         set {
-            guard let data = try? encoder.encode(newValue) else { return }
-            defaults.set(data, forKey: Key.goalResultsByDay)
+            if let data = encodeAndStore(newValue, forKey: Key.goalResultsByDay) {
+                cachedGoalResults = (data, newValue)
+            }
         }
     }
 
@@ -433,11 +458,11 @@ final class PersistenceStore {
             decode(AutomaticActivityRecord.self, forKey: Key.automaticActivityRecord)
         }
         set {
-            if let newValue, let data = try? encoder.encode(newValue) {
-                defaults.set(data, forKey: Key.automaticActivityRecord)
-            } else {
+            guard let newValue else {
                 defaults.removeObject(forKey: Key.automaticActivityRecord)
+                return
             }
+            _ = encodeAndStore(newValue, forKey: Key.automaticActivityRecord)
         }
     }
 
@@ -1105,6 +1130,7 @@ final class PersistenceStore {
         where keys.contains(where: { stored.hasPrefix($0 + ".unreadable.") }) {
             defaults.removeObject(forKey: stored)
         }
+        cachedGoalResults = nil
         WorkTypeCatalog.shared.apply(customisations: [])
     }
 }

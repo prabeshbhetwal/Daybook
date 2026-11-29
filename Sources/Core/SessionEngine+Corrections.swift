@@ -126,8 +126,12 @@ extension SessionEngine {
         sessionStartDate = saved.sessionStart
         totalPausedDuration = saved.totalPaused
         pausedSpans = saved.pausedSpans ?? []
+        lastAgentAppSeenAt = nil
+        let declaredApp = saved.agentSpans?.last(where: \.isDeclared)?.app
         restoreAgentSpans(saved.agentSpans, savedAt: saved.savedAt)
-        restoreHandOff(saved.kind == .running ? saved.handOffSince : nil, savedAt: saved.savedAt)
+        restoreHandOff(saved.kind == .running ? saved.handOffSince : nil,
+                       savedAt: saved.savedAt,
+                       declaredApp: declaredApp)
         pauseStartDate = saved.pauseStart
         awayInterval = saved.awayStart.map { (start: $0, trigger: saved.awayTrigger ?? .screenLock) }
         shadowAway = saved.shadowAway ?? 0

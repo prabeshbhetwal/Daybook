@@ -154,11 +154,12 @@ extension SessionStore {
         let goalCredit = focusedActiveSeconds(
             on: day, usageSnapshot: effectiveUsageSnapshot?.restricted(to: day))
         let chronology = storyTimelineItems(on: day)
+        let dayTimeline = stats?.timeline(for: day) ?? []
         var details: [UUID: StorySessionDetail] = [:]
         var sessionSpansByID: [UUID: [DateInterval]] = [:]
         for entry in entries {
             if case .session(let session) = entry {
-                details[session.id] = storySessionDetail(session, on: day, withPhases: false)
+                details[session.id] = storySessionDetail(session, on: day, withPhases: false, dayTimeline: dayTimeline)
                 sessionSpansByID[session.id] = session.spans
             }
         }
@@ -168,7 +169,7 @@ extension SessionStore {
                 if sessionSpansByID[session.id] == session.spans, let shared = details[session.id] {
                     stretchDetails[session.id] = shared
                 } else {
-                    stretchDetails[session.id] = storySessionDetail(session, on: day, withPhases: false)
+                    stretchDetails[session.id] = storySessionDetail(session, on: day, withPhases: false, dayTimeline: dayTimeline)
                 }
             }
         }

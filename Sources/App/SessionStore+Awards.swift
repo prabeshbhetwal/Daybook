@@ -6,38 +6,119 @@ import Foundation
 extension SessionStore {
 
     /// Rebuilt from the History index rather than from a separate walk, so a
-    /// day that counts here counts identically in Review and Today. When
-    /// Awards is read before History has been opened (or after new evidence
-    /// landed while History was closed), derives the up-to-date day rows
-    /// without mutating published state during a view pass.
+    /// day that counts here counts identically in Review and Today. Cached per
+    /// minute while running (and across ticks while idle) so AwardsView does
+    /// not rescan multi-year history at 1 Hz.
     var awardFacts: AwardFacts {
+        cachedAwards().facts
+    }
+
+    private func cachedAwards() -> (facts: AwardFacts, goalAwards: [Award]) {
+        let evidence = evidenceRevision
+        let dailyGoal = engine.store.dailyGoal
+        let agentGoalRule = engine.store.agentGoalRule
+        let streakMinimum = engine.store.streakMinimum
+        let items = goalItems
+        let results = engine.store.goalResultsByDay
+        let live = liveSessionKey
+        let minute = engine.state != .idle ? Int(now().timeIntervalSinceReferenceDate / 60) : 0
+        if let cached = awardsCache,
+           cached.evidence == evidence,
+           cached.dailyGoal == dailyGoal,
+           cached.agentGoalRule == agentGoalRule,
+           cached.streakMinimum == streakMinimum,
+           cached.goalItems == items,
+           cached.goalResults == results,
+           cached.minute == minute,
+           cached.live == live {
+            return (cached.facts, cached.goalAwards)
+        }
+
         let calendar = Calendar.current
         let snapshot = effectiveUsageSnapshot
         let days = currentAwardDays(snapshot: snapshot, calendar: calendar)
-        var credit: [Date: TimeInterval] = [:]
+
+        // Single bucketed pass over focus records & usage so per-day credit
+        // never rescans the full multi-year archives or thrashes DayIndex.
+        var recordsByDay: [Date: [SessionRecord]] = [:]
+        var longest: (seconds: TimeInterval, day: Date)?
+        for record in engine.archive.records where record.workType.countsAsFocus {
+            if record.workSeconds > (longest?.seconds ?? 0) {
+                longest = (record.workSeconds, calendar.startOfDay(for: record.start))
+            }
+            var cursor = calendar.startOfDay(for: record.start)
+            var visited = 0
+            while cursor < record.end && visited < HistoryStats.maximumCalendarDaysPerRecord {
+                visited += 1
+                recordsByDay[cursor, default: []].append(record)
+                guard let next = SessionRecord.dayBounds(cursor, calendar: calendar)?.end else { break }
+                cursor = next
+            }
+            if visited == 0 {
+                recordsByDay[cursor, default: []].append(record)
+            }
+        }
+        var usageByDay: [Date: [AppUsageSession]] = [:]
+        for session in snapshot?.sessions ?? [] {
+            var cursor = calendar.startOfDay(for: session.start)
+            var visited = 0
+            while cursor < session.end && visited < HistoryStats.maximumCalendarDaysPerRecord {
+                visited += 1
+                usageByDay[cursor, default: []].append(session)
+                guard let next = SessionRecord.dayBounds(cursor, calendar: calendar)?.end else { break }
+                cursor = next
+            }
+        }
+
+        let running = storyRunningSpan
+        let runningPaused = running == nil ? nil : engine.runningPausedSpans
+        let runningAgent = running == nil ? nil : engine.runningAgentSpans
+        func credit(on key: Date) -> TimeInterval {
+            guard usage != nil else { return 0 }
+            return FocusedActiveTime.seconds(
+                on: key,
+                records: recordsByDay[key] ?? [],
+                usage: usageByDay[key] ?? [],
+                running: running,
+                runningWork: running == nil ? nil : storyRunningFocusSeconds(on: key),
+                runningPaused: runningPaused,
+                runningAgent: runningAgent,
+                agent: agentGoalRule,
+                calendar: calendar)
+        }
+
+        var creditByDay: [Date: TimeInterval] = [:]
+        creditByDay.reserveCapacity(days.count)
         var totalFocused: TimeInterval = 0
         for day in days {
             let key = calendar.startOfDay(for: day.date)
-            credit[key] = focusedActiveSeconds(on: key, usageSnapshot: snapshot?.restricted(to: key, calendar: calendar))
+            creditByDay[key] = credit(on: key)
             totalFocused += day.focused
         }
 
-        // The longest single stretch on record. A record is one stretch; a
-        // session resumed after a break is several, and this award is
-        // deliberately about the unbroken one.
-        var longest: (seconds: TimeInterval, day: Date)?
-        for record in engine.archive.records where record.workSeconds > (longest?.seconds ?? 0) && record.workType.countsAsFocus {
-            longest = (record.workSeconds, calendar.startOfDay(for: record.start))
-        }
-
-        return AwardFacts(
-            goal: engine.store.dailyGoal,
-            goalCreditByDay: credit,
+        let facts = AwardFacts(
+            goal: dailyGoal,
+            goalCreditByDay: creditByDay,
             longestStretch: longest,
             activeDays: days.filter { $0.tracked > 0 }.count,
             totalFocused: totalFocused,
             currentStreak: streak,
             bestStreak: streakBest)
+
+        let goalMinutes = (DurationText.wholeSeconds(dailyGoal) ?? 0) / 60
+        let computedGoalAwards = computeGoalAwards(
+            results: results,
+            items: items,
+            dailyGoalMet: (usage != nil && dailyGoal > 0) ? { day in
+                let key = calendar.startOfDay(for: day)
+                let seconds = creditByDay[key] ?? credit(on: key)
+                return ((DurationText.wholeSeconds(seconds) ?? 0) / 60) >= goalMinutes
+            } : nil,
+            calendar: calendar)
+
+        awardsCache = (evidence, dailyGoal, agentGoalRule, streakMinimum, items, results,
+                       minute, live, facts, computedGoalAwards)
+        return (facts, computedGoalAwards)
     }
 
     private func currentAwardDays(snapshot: AppUsageSnapshot?, calendar: Calendar) -> [HistoryDay] {
@@ -52,7 +133,10 @@ extension SessionStore {
         return storyHistoryDaysIncludingRunning(rebuilt.days).filter { $0.date >= first }
     }
 
-    var awards: [Award] { Awards.all(from: awardFacts) + goalAwards }
+    var awards: [Award] {
+        let cached = cachedAwards()
+        return Awards.all(from: cached.facts) + cached.goalAwards
+    }
 
     /// The recent run of days behind the streak figure, oldest first. Each day
     /// says whether it cleared the streak minimum, including any live running

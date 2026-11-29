@@ -124,8 +124,9 @@ extension SessionStore {
     /// The explicit day keeps historical projections independent of whichever
     /// Story date happens to be selected by another workspace. A caller that wants only the prose
     /// leaves the phases out with `withPhases: false` and pays nothing for them.
-    func storySessionDetail(_ session: DaySession, on day: Date, withPhases: Bool = true) -> StorySessionDetail {
-        let segments = timelineSegments(of: session, on: day)
+    func storySessionDetail(_ session: DaySession, on day: Date, withPhases: Bool = true,
+                            dayTimeline: [TimelineSegment]? = nil) -> StorySessionDetail {
+        let segments = timelineSegments(of: session, on: day, dayTimeline: dayTimeline)
         let activity = RecordedActivity(segments: segments, spans: session.spans)
         let apps = activity.appRanks
         // The session's own events, with the 2 s a stop at either end, or at
@@ -221,6 +222,21 @@ extension SessionStore {
             }
             notices.append(.decision(receipt, range))
         }
+        var momentSessionThreads: Set<UUID> = []
+        var momentRestIDs: Set<UUID> = []
+        for moment in moments {
+            switch moment {
+            case .entry(.session(let session)): momentSessionThreads.insert(session.threadID)
+            case .entry(.rest(let rest)): momentRestIDs.insert(rest.id)
+            default: break
+            }
+        }
+        var restRecordIDsByThread: [UUID: Set<UUID>] = [:]
+        if !momentRestIDs.isEmpty {
+            for record in engine.archive.records where momentRestIDs.contains(record.id) {
+                restRecordIDsByThread[record.threadID, default: []].insert(record.id)
+            }
+        }
         var presentedThreads = Set<UUID>()
         for correction in corrections.reversed() where presentedThreads.insert(correction.threadID).inserted {
             if correction.restructure == .removal {
@@ -231,11 +247,15 @@ extension SessionStore {
                 }
                 continue
             }
-            let ids = Set(engine.archive.records.filter { $0.threadID == correction.threadID }.map(\.id))
+            let threadID = correction.threadID
+            let restIDs = restRecordIDsByThread[threadID]
+            guard momentSessionThreads.contains(threadID)
+                || momentRestIDs.contains(threadID)
+                || restIDs != nil else { continue }
             if let match = moments.first(where: { moment in
                 switch moment {
-                case .entry(.session(let session)): return session.threadID == correction.threadID
-                case .entry(.rest(let rest)): return ids.contains(rest.id) || rest.id == correction.threadID
+                case .entry(.session(let session)): return session.threadID == threadID
+                case .entry(.rest(let rest)): return (restIDs?.contains(rest.id) ?? false) || rest.id == threadID
                 default: return false
                 }
             }), case .entry(let entry) = match {
