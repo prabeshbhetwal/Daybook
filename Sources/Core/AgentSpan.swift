@@ -149,7 +149,7 @@ extension SessionRecord {
 
 /// How goals read the Agent lane: the person's Agent at work choice and the
 /// unattended limit.
-struct AgentGoalRule: Equatable {
+struct AgentGoalRule: Equatable, Hashable {
     var policy: AgentQuietPolicy
     var limit: TimeInterval
 

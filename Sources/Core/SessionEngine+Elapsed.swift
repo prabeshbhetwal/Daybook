@@ -31,8 +31,10 @@ extension SessionEngine {
     /// break it continues one that is already counted.
     var sessionsToday: Int {
         let today = now()
+        let dayStart = Calendar.current.startOfDay(for: today)
         let archived = archive.threadCount(on: today)
-        guard state != .idle, activeWorkType.countsAsFocus else { return archived }
+        guard state != .idle, activeWorkType.countsAsFocus,
+              sessionStartDate >= dayStart || elapsedToday() > 0 else { return archived }
         return archived + (archive.threadWork(activeThreadID, on: today) > 0 ? 0 : 1)
     }
 
@@ -43,16 +45,42 @@ extension SessionEngine {
     }
 
     /// The current streak as the menu publishes it: the running session's work
-    /// today counts toward today, so the number does not read 0 mid-session.
+    /// counts toward every day it covers (including yesterday across midnight),
+    /// so the number agrees with `streakDays` and does not read 0 mid-session.
     func currentStreak(includingToday inFlight: TimeInterval? = nil) -> Int {
-        archive.currentStreak(includingToday: inFlight ?? elapsedToday())
+        archive.currentStreak(includingToday: inFlight ?? elapsedToday(), liveByDay: liveWorkByDay())
     }
 
     /// The best streak as every screen shows it beside the current one: the
-    /// running session's work today counts here too, so a record being set
+    /// running session's work counts here too, so a record being set
     /// reads as the record rather than one day past it.
     func bestStreak(includingToday inFlight: TimeInterval? = nil) -> Int {
-        archive.bestStreak(includingToday: inFlight ?? elapsedToday())
+        archive.bestStreak(includingToday: inFlight ?? elapsedToday(), liveByDay: liveWorkByDay())
+    }
+
+    /// Per-day clipped focus seconds for a live session that began before
+    /// today's midnight. Empty for same-day, idle, or non-focus sessions.
+    private func liveWorkByDay(calendar: Calendar = .current) -> [Date: TimeInterval] {
+        guard state != .idle, activeWorkType.countsAsFocus else { return [:] }
+        let moment = now()
+        let today = calendar.startOfDay(for: moment)
+        let startDay = calendar.startOfDay(for: sessionStartDate)
+        guard startDay < today else { return [:] }
+        var byDay: [Date: TimeInterval] = [:]
+        var cursor = startDay
+        var steps = 0
+        while cursor < today && steps < HistoryStats.maximumCalendarDaysPerRecord {
+            steps += 1
+            if let bounds = SessionRecord.dayBounds(cursor, calendar: calendar) {
+                let worked = elapsed(in: (start: bounds.start, end: bounds.end))
+                if worked > 0 { byDay[cursor] = worked }
+            }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+            let nextDay = calendar.startOfDay(for: next)
+            if nextDay <= cursor { break }
+            cursor = nextDay
+        }
+        return byDay
     }
 
     /// The running session's work that belongs to today. A session begun before
@@ -100,6 +128,14 @@ extension SessionEngine {
 
     func elapsed(in range: (start: Date, end: Date)) -> TimeInterval {
         guard state != .idle, activeWorkType.countsAsFocus else { return 0 }
+        return elapsedInStretch(in: range)
+    }
+
+    /// Pause-aware clipped work for the running stretch regardless of whether
+    /// its category counts toward focus goals (used by Story, thread totals,
+    /// and Session Report).
+    func elapsedInStretch(in range: (start: Date, end: Date)) -> TimeInterval {
+        guard state != .idle else { return 0 }
         let moment = now()
         let span = moment.timeIntervalSince(sessionStartDate)
         guard span > 0 else { return 0 }

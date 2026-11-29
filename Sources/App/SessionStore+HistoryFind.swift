@@ -60,33 +60,72 @@ extension SessionStore {
         // Stretches of one session on one day are one result, as they are
         // one card in the story, and are searched as one: a name in one
         // stretch and a word in another's note still find the session.
+        // Cross-midnight stretches are attributed to every local day they
+        // contribute work to, matching HistoryStats and Story.
         struct ThreadDay: Hashable { let thread: UUID; let day: Date }
-        var groups: [[SessionRecord]] = []
+        struct DayGroup {
+            let day: Date
+            var records: [SessionRecord]
+            var newestClippedStart: Date
+        }
+        var groups: [DayGroup] = []
         var groupIndex: [ThreadDay: Int] = [:]
         for record in engine.archive.records.sorted(by: { $0.start > $1.start }) {
             if let type = filter.workType, record.workType != type { continue }
-            let key = ThreadDay(thread: record.threadID, day: calendar.startOfDay(for: record.start))
-            if let index = groupIndex[key] {
-                groups[index].append(record)
-            } else {
-                groupIndex[key] = groups.count
-                groups.append([record])
+            let startDay = calendar.startOfDay(for: record.start)
+            let duration = record.end.timeIntervalSince(record.start)
+            let probe = duration > 0 ? record.end.addingTimeInterval(-min(0.001, duration / 2)) : record.end
+            let endDay = max(startDay, calendar.startOfDay(for: probe))
+            var cursor = startDay
+            var steps = 0
+            while cursor <= endDay && steps < HistoryStats.maximumCalendarDaysPerRecord {
+                steps += 1
+                let dayWork = record.workSeconds(on: cursor, calendar: calendar)
+                let include = dayWork > 0 || (duration <= 0 && cursor == startDay)
+                    || filter.appBundleID != nil || listingAll
+                if include, let bounds = SessionRecord.dayBounds(cursor, calendar: calendar) {
+                    let clippedStart = max(record.start, bounds.start)
+                    let key = ThreadDay(thread: record.threadID, day: cursor)
+                    if let index = groupIndex[key] {
+                        groups[index].records.append(record)
+                        if clippedStart > groups[index].newestClippedStart {
+                            groups[index].newestClippedStart = clippedStart
+                        }
+                    } else {
+                        groupIndex[key] = groups.count
+                        groups.append(DayGroup(day: cursor, records: [record], newestClippedStart: clippedStart))
+                    }
+                }
+                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+                let nextDay = calendar.startOfDay(for: next)
+                if nextDay <= cursor { break }
+                cursor = nextDay
             }
+        }
+        groups.sort {
+            $0.day == $1.day ? $0.newestClippedStart > $1.newestClippedStart : $0.day > $1.day
         }
 
         var hits: [HistorySearchHit] = []
-        for records in groups {
+        for group in groups {
+            let records = group.records
             let first = records[0]
-            let day = calendar.startOfDay(for: first.start)
+            let day = group.day
+            guard let bounds = SessionRecord.dayBounds(day, calendar: calendar) else { continue }
             let isBreak = first.workType.isBreak
             guard filter.holds(day: day, in: calendar) else { continue }
+            let worked = records.reduce(0) { $0 + $1.workSeconds(on: day, calendar: calendar) }
             if filter.minLength != nil || filter.maxLength != nil {
-                let worked = records.reduce(0) { $0 + $1.workSeconds }
                 if isBreak || worked < filter.minLength ?? 0 || worked > filter.maxLength ?? .infinity { continue }
             }
             if isBreak, words.isEmpty, filter.workType != first.workType { continue }
+            let clippedSpans: [DateInterval] = records.map {
+                let start = max($0.start, bounds.start)
+                let end = max(start, min($0.end, bounds.end))
+                return DateInterval(start: start, end: end)
+            }
             let used = filter.appBundleID != nil || (!words.isEmpty && !isBreak)
-                ? usage.uniqueUse(within: records.map { DateInterval(start: $0.start, end: max($0.start, $0.end)) })
+                ? usage.uniqueUse(within: clippedSpans)
                     .mapValues { $0.total }.filter { $0.value >= HistoryAppLens.minimumUse }
                 : [:]
             if let app = filter.appBundleID, used[app] == nil { continue }
@@ -98,13 +137,11 @@ extension SessionStore {
                 var text = [first.workType.sessionTitle(named: first.name), first.workType.displayName]
                 text += records.map(\.name) + (formerNames[first.threadID] ?? []) + notes + apps
                 text += records.compactMap(\.detectedApp).map(historyAppName(for:))
-                for record in records {
-                    text += formats.map { $0.string(from: record.start) }
-                    text += [stable.string(from: record.start), Self.timeOfDay(record.start, calendar: calendar)]
+                for (record, span) in zip(records, clippedSpans) {
+                    text += formats.map { $0.string(from: span.start) }
+                    text += [stable.string(from: span.start), Self.timeOfDay(span.start, calendar: calendar)]
                     if let power = metadataArchive.metadata(for: record.id)?.power, !power.isEmpty,
-                       let summary = PowerContextSummary.make(
-                           observations: power,
-                           interval: DateInterval(start: record.start, end: max(record.start, record.end))) {
+                       let summary = PowerContextSummary.make(observations: power, interval: span) {
                         text += [summary.headline, summary.detail ?? ""]
                     }
                 }
@@ -121,13 +158,19 @@ extension SessionStore {
                     .first(where: holdsAWord)
                 matchedApps = apps.filter(holdsAWord)
             }
-            let counting = records.filter(\.workType.countsAsFocus).map(\.workSeconds)
-            hits.append(HistorySearchHit(id: first.id, threadID: first.threadID,
+            let counting = records.filter(\.workType.countsAsFocus)
+                .map { $0.workSeconds(on: day, calendar: calendar) }
+                .filter { $0 > 0 }
+            let hitStart = clippedSpans.map(\.start).min() ?? day
+            let hitEnd = clippedSpans.map(\.end).max() ?? hitStart
+            let hitID = calendar.isDate(first.start, inSameDayAs: day)
+                ? first.id : Self.deterministicDayHitID(recordID: first.id, day: day)
+            hits.append(HistorySearchHit(id: hitID, threadID: first.threadID,
                                          name: first.workType.sessionTitle(named: first.name),
                                          workType: first.workType,
-                                         start: records.map(\.start).min() ?? first.start,
-                                         end: records.map(\.end).max() ?? first.end,
-                                         worked: records.reduce(0) { $0 + $1.workSeconds },
+                                         start: hitStart,
+                                         end: hitEnd,
+                                         worked: worked,
                                          focusWorked: counting.isEmpty ? nil : counting.reduce(0, +),
                                          day: day,
                                          noteSnippet: noteSnippet, matchedApps: matchedApps,
@@ -147,6 +190,18 @@ extension SessionStore {
             names[correction.threadID, default: []] += correction.archiveSnapshot?.fields.map(\.name) ?? []
         }
         return names
+    }
+
+    /// Deterministic per-day hit identity for cross-midnight continuation days,
+    /// keeping `HistorySearchHit` `Equatable`-stable and unique in SwiftUI lists.
+    private static func deterministicDayHitID(recordID: UUID, day: Date) -> UUID {
+        var bytes = recordID.uuid
+        let stamp = UInt64(bitPattern: Int64(day.timeIntervalSinceReferenceDate.rounded())).bigEndian
+        withUnsafeBytes(of: stamp) { raw in
+            bytes.8 ^= raw[0]; bytes.9 ^= raw[1]; bytes.10 ^= raw[2]; bytes.11 ^= raw[3]
+            bytes.12 ^= raw[4]; bytes.13 ^= raw[5]; bytes.14 ^= raw[6]; bytes.15 ^= raw[7]
+        }
+        return UUID(uuid: bytes)
     }
 
     /// Morning, afternoon, evening or night, as someone would say when a

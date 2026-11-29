@@ -67,9 +67,12 @@ extension SessionStore {
             // The break it put off is over and never came back.
             if let tier = kept.snooze?.tier { breakLog.closeLater(of: BreakPromptKind.kinds(of: tier), at: moment) }
         }
-        breakCountdown = result.next?.seconds ?? 0
-        nextBreakTier = result.next?.tier
-        isBreakDue = result.due != nil
+        let nextCountdown = result.next?.seconds ?? 0
+        if breakCountdown != nextCountdown { breakCountdown = nextCountdown }
+        let nextTier = result.next?.tier
+        if nextBreakTier != nextTier { nextBreakTier = nextTier }
+        let due = result.due != nil
+        if isBreakDue != due { isBreakDue = due }
 
         guard let prompt = result.prompt else { return }
         // Only a reminder that reached the screen is a reminder given: logged,
@@ -85,9 +88,9 @@ extension SessionStore {
 
     /// Nothing is due, counting down or named while reminders cannot speak.
     private func silenceBreakReminders() {
-        breakCountdown = 0
-        isBreakDue = false
-        nextBreakTier = nil
+        if breakCountdown != 0 { breakCountdown = 0 }
+        if isBreakDue { isBreakDue = false }
+        if nextBreakTier != nil { nextBreakTier = nil }
     }
 
     /// Eyes prompts are counted by day; every other kind is listed, under the

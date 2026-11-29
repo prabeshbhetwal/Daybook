@@ -1,6 +1,12 @@
 import Foundation
 import FoundationModels
 
+@available(macOS 26, *)
+private final class WeakAskModelBox: @unchecked Sendable {
+    weak var value: AskModel?
+    init(_ value: AskModel) { self.value = value }
+}
+
 /// The one tool shape the on-device model is handed, built from a catalogue
 /// entry: one string argument for each parameter, the entry's name and
 /// description. The schema is the one `@Generable` arguments gave each of
@@ -14,7 +20,8 @@ struct AskOnDeviceTool: Tool {
     let description: String
     let parameters: GenerationSchema
     private let argumentNames: [String]
-    private let model: AskModel
+    /// Weak reference breaks the `AskModel -> LanguageModelSession -> AskOnDeviceTool -> AskModel` cycle.
+    private let modelBox: WeakAskModelBox
     /// The session this tool was built for; see `AskModel.generation`.
     private let generation: Int
 
@@ -24,7 +31,7 @@ struct AskOnDeviceTool: Tool {
         description = lookup.spec.description
         parameters = try Self.schema(for: lookup.spec)
         argumentNames = lookup.spec.parameters.map(\.name)
-        self.model = model
+        self.modelBox = WeakAskModelBox(model)
         self.generation = generation
     }
 
@@ -47,6 +54,7 @@ struct AskOnDeviceTool: Tool {
         for argument in argumentNames {
             if let value = try? arguments.value(String.self, forProperty: argument) { sent[argument] = value }
         }
+        guard let model = modelBox.value else { return "" }
         return await model.lookup(name: name, arguments: sent, generation: generation)
     }
 }

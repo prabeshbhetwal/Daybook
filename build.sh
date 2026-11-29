@@ -51,6 +51,10 @@ LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 # run's leftovers are gone.
 cleanup() {
   status=$?
+  if [ -n "${CORE_CHECK:-}" ]; then
+    kill "${CORE_CHECK}" 2>/dev/null || true
+    wait "${CORE_CHECK}" 2>/dev/null || true
+  fi
   if [ -e "${BACKUP_APP_DIR}" ] && [ ! -e "${LOCAL_APP_DIR}" ]; then
     mv "${BACKUP_APP_DIR}" "${LOCAL_APP_DIR}" && echo "Restored the previous local app." >&2
   fi
@@ -76,27 +80,6 @@ BINARY="${MACOS_DIR}/${APP_NAME}"
 
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
-# SessionEngine and SessionStore each span several files, so Swift's `private`
-# can no longer keep their internals in. This does: no other file may call
-# their helpers, read their bookkeeping, or set the state they publish.
-# Arguments: the name callers use, the owning files' path prefix, the internal
-# members, and the members only the owner may set.
-keep_internals() {
-  if grep -rnE "${1}\.(${3})([^A-Za-z0-9_]|$)|${1}\.(${4})[[:space:]]*[-+*/]?=[^=]" \
-       Sources --include='*.swift' | grep -v "^${2}"; then
-    echo "error: the lines above reach into the internals of ${2}*.swift; add a method there instead" >&2
-    exit 1
-  fi
-}
-keep_internals engine Sources/Core/SessionEngine \
-  'absenceOutgrewCap|addPausedSpan|agentSpans|apply|applyExactCorrectionState|archiveCurrentSession|awayInterval|awayReturnedAt|beginFreshSession|cancelDwell|closeBreak|completeLongAway|continuedThread|correctionGeneration|decisionStartDate|departureApp|elapsed\(endingAt|endAbsentSession|endDeclaredAway|endIdlePause|endStretch|endWatchingPause|endHandOff|enterPause|handOffSince|holdSecondAbsence|interval|isAwaitingCorrection|isSelf|leavePause|legacyActiveRecordID|linkCreditRecords|liveCorrectionGeneration|liveGeneration|noteQuietWhileAwaiting|now|ownBundleID|pauseMeansNobodyHere|pauseStartDate|pausedSpans|pendingDwell|pendingRests|reconcileAwayReceipt|recordApp|recordAway|recordStartedBreak|removePausedSpan|resolve|resolveAway|restorableBreak|saveRests|scheduleDwell|schedulesDwell|secondAbsenceOutgrewCap|shadowAway|startedBreakRecord|synchroniseCommittedCorrectionMetadata|transitionFrom[A-Za-z]*|transitionRevision|trustedPausedSpans|validateDecisionEffects|workBeforePendingAway' \
-  'activeAutomaticAction|activeBreak|activeDetectedApp|activeIsAuto|activeProvenance|activeRecordID|activeThreadID|activeThreadWasContinued|activeWorkType|awayDecisionError|awayDecisions|currentAppBundleID|currentAppName|lastAwayDecision|lastEndedBreak|lastLongAwayTransition|pendingDecisionID|sessionStartDate|state|totalPausedDuration'
-# PersistenceStore, also often called `store`, has its own automaticActivityRecord,
-# savedActivities and state, so those three setters cannot be told apart here.
-keep_internals store Sources/App/SessionStore \
-  'LiveFrame|activityEvidence|afterBreakEnded|appliedDefaultWorkType|apply|breakEndRetryAfter|cachedTypical|cachedTypicalMinute|categoryCorrections|currentBreakPlan|deferredAutomationPending|earliestDayCache|frontmostApplication|historyAppLensCache|historySearchAppsCache|historySortedUsageCache|idle|lastLiveFrame|lastSettledBreak|lastTrafficRead|mergePair|noteBeatReading|pendingWakeActivation|presenceGate|quietSampler|readDisplayAwake|recordableBreakLength|refreshBreak|schedulesTicker|settleEndedBreak|startTicker|stopTicker|sustained|syncBreakRemaining|tick|tickBreak|ticker|trafficReadPending|undoRestoringRecords|updateTicker|watchingCache|workLoad|workTraffic' \
-  'activityAutomationError|breakCountdown|breakRemaining|canUndoCorrection|correctionError|dashboardArchiveReadModelGeneration|dashboardReadModelGeneration|elapsed|goal|historyIndexGeneration|historyMenuApp|historyMenuWorkType|historyParsedSearch|historySearchText|isBreakDue|isOutsideWorkingHours|longestToday|nextBreakTier|pendingActivityChoice|pendingAway|pendingAwayRange|previousSession|quickStarts|reviewReadModelGeneration|sessionsToday|streak|streakBest|suggestedBreakLength|threadElapsed|todayTotal|trackedToday|weekBars'
-
 # What a guard's grep pipeline found: true when its last stage printed a line.
 # grep exits 1 when it finds nothing and 2 when it could not search at all (a
 # broken pattern, a missing folder); read as "nothing found", that second case
@@ -113,6 +96,31 @@ guard_found() {
   [ "${!#}" -eq 0 ]
 }
 
+# SessionEngine and SessionStore each span several files, so Swift's `private`
+# can no longer keep their internals in. This does: no other file may call
+# their helpers, read their bookkeeping, or set the state they publish.
+# Arguments: the name callers use, the owning files' path prefix, the internal
+# members, and the members only the owner may set.
+keep_internals() {
+  grep -rnE "${1}\.(${3})([^A-Za-z0-9_]|$)|${1}\.(${4})[[:space:]]*[-+*/]?=[^=]" \
+       Sources --include='*.swift' | grep -v "^${2}"
+  guard_found "${PIPESTATUS[@]}"
+}
+if keep_internals engine Sources/Core/SessionEngine \
+  'absenceOutgrewCap|addPausedSpan|agentSpans|apply|applyExactCorrectionState|archiveCurrentSession|awayInterval|awayReturnedAt|beginFreshSession|cancelDwell|closeBreak|completeLongAway|continuedThread|correctionGeneration|decisionStartDate|departureApp|elapsed\(endingAt|endAbsentSession|endDeclaredAway|endIdlePause|endStretch|endWatchingPause|endHandOff|enterPause|handOffSince|holdSecondAbsence|interval|isAwaitingCorrection|isSelf|leavePause|legacyActiveRecordID|linkCreditRecords|liveCorrectionGeneration|liveGeneration|noteQuietWhileAwaiting|now|ownBundleID|pauseMeansNobodyHere|pauseStartDate|pausedSpans|pendingDwell|pendingRests|reconcileAwayReceipt|recordApp|recordAway|recordStartedBreak|removePausedSpan|resolve|resolveAway|restorableBreak|saveRests|scheduleDwell|schedulesDwell|secondAbsenceOutgrewCap|shadowAway|startedBreakRecord|synchroniseCommittedCorrectionMetadata|transitionFrom[A-Za-z]*|transitionRevision|trustedPausedSpans|validateDecisionEffects|workBeforePendingAway' \
+  'activeAutomaticAction|activeBreak|activeDetectedApp|activeIsAuto|activeProvenance|activeRecordID|activeThreadID|activeThreadWasContinued|activeWorkType|awayDecisionError|awayDecisions|currentAppBundleID|currentAppName|lastAwayDecision|lastEndedBreak|lastLongAwayTransition|pendingDecisionID|sessionStartDate|state|totalPausedDuration'; then
+  echo "error: the lines above reach into the internals of Sources/Core/SessionEngine*.swift; add a method there instead" >&2
+  exit 1
+fi
+# PersistenceStore, also often called `store`, has its own automaticActivityRecord,
+# savedActivities and state, so those three setters cannot be told apart here.
+if keep_internals store Sources/App/SessionStore \
+  'LiveFrame|activityEvidence|afterBreakEnded|appliedDefaultWorkType|apply|breakEndRetryAfter|cachedTypical|cachedTypicalMinute|categoryCorrections|currentBreakPlan|deferredAutomationPending|earliestDayCache|frontmostApplication|historyAppLensCache|historySearchAppsCache|historySortedUsageCache|idle|lastLiveFrame|lastSettledBreak|lastTrafficRead|mergePair|noteBeatReading|pendingWakeActivation|presenceGate|quietSampler|readDisplayAwake|recordableBreakLength|refreshBreak|schedulesTicker|settleEndedBreak|startTicker|stopTicker|sustained|syncBreakRemaining|tick|tickBreak|ticker|trafficReadPending|undoRestoringRecords|updateTicker|watchingCache|workLoad|workTraffic' \
+  'activityAutomationError|breakCountdown|breakRemaining|canUndoCorrection|correctionError|dashboardArchiveReadModelGeneration|dashboardReadModelGeneration|elapsed|goal|historyIndexGeneration|historyMenuApp|historyMenuWorkType|historyParsedSearch|historySearchText|isBreakDue|isOutsideWorkingHours|longestToday|nextBreakTier|pendingActivityChoice|pendingAway|pendingAwayRange|previousSession|quickStarts|reviewReadModelGeneration|sessionsToday|streak|streakBest|suggestedBreakLength|threadElapsed|todayTotal|trackedToday|weekBars'; then
+  echo "error: the lines above reach into the internals of Sources/App/SessionStore*.swift; add a method there instead" >&2
+  exit 1
+fi
+
 # Type comes from roles. A view names what its text is and
 # Tokens.Typography fixes the size, weight and face; a raw size, a system text
 # style or a reweighted role is how one role came to be drawn five ways. A
@@ -121,11 +129,13 @@ type_outside_roles() {
   local found=1
   grep -rnE '\.system\(size:|Font\.system\(|Typography\.Size\.|\.fontWeight\(|\.bold\(\)|Typography\.[A-Za-z]+[[:space:]]*\.weight\(\.' \
       Sources/App Sources/Design Sources/Surfaces --include='*.swift' \
-    | grep -v '^Sources/Design/Typography.swift:'
+    | grep -v '^Sources/Design/Typography.swift:' \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'
   if guard_found "${PIPESTATUS[@]}"; then found=0; fi
   grep -rnE 'font\(|Font' Sources/App Sources/Design Sources/Surfaces --include='*.swift' \
     | grep -E '[(?:][[:space:]]*\.(largeTitle|title|title2|title3|headline|subheadline|body|callout|footnote|caption|caption2)([^A-Za-z0-9_(]|$)' \
-    | grep -v '^Sources/Design/Typography.swift:'
+    | grep -v '^Sources/Design/Typography.swift:' \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'
   if guard_found "${PIPESTATUS[@]}"; then found=0; fi
   return "${found}"
 }
@@ -154,7 +164,8 @@ lengths_outside_zoom() {
   local args=() pattern
   for pattern in "${patterns[@]}"; do args+=(-e "${pattern}"); done
   grep -rnE "${args[@]}" Sources/App Sources/Design Sources/Surfaces --include='*.swift' \
-    | grep -v 'zoom: fixed'
+    | grep -v 'zoom: fixed' \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'
   guard_found "${PIPESTATUS[@]}"
 }
 if lengths_outside_zoom; then

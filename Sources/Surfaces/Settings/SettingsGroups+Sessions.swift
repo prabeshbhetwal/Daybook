@@ -85,7 +85,9 @@ extension SettingsGroups {
     /// the Story shows is a display choice, in General.
     var tracking: some View {
         SurfacePanel(title: "App use", layout: layout) {
-            toggleRow("Record app use", detail: "Off, Story shows sessions only.", isOn: $model.isTrackingEnabled)
+            toggleRow("Record app use",
+                      detail: "Off, Story shows sessions only. Daily goals, break reminders and activity rules need recorded app use.",
+                      isOn: $model.isTrackingEnabled)
         }
     }
 }

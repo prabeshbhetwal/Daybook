@@ -87,6 +87,9 @@ restore_build_script() {
   rm -rf "${STAGE}"
 }
 trap restore_build_script EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 echo "Releasing ${VERSION} (build ${NEW_BUILD}) after ${CURRENT_VERSION} (build ${CURRENT_BUILD})…"
 sed -i '' -e "s/^APP_VERSION=\".*\"$/APP_VERSION=\"${VERSION}\"/" \

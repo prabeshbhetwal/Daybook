@@ -111,10 +111,21 @@ extension SessionStore {
     /// that rolls usage back to the last input.
     static let idleSettleSeconds: TimeInterval = 5 * 60
 
-    /// Whether every goal was met or kept on `day`.
+    /// Whether the main daily focus goal was met on `day`, comparing printed
+    /// minutes so the ring and the verdict agree. When no daily focus goal is
+    /// set (or no usage archive is attached), imposes no extra requirement.
+    func meetsDailyFocusGoal(on day: Date) -> Bool {
+        guard usage != nil, engine.store.dailyGoal > 0 else { return true }
+        let minutes = { (DurationText.wholeSeconds($0) ?? 0) / 60 }
+        return minutes(focusedActiveSeconds(on: day)) >= minutes(engine.store.dailyGoal)
+    }
+
+    /// Whether every goal was met or kept on `day`, including the main daily
+    /// focus goal when set.
     func wasPerfectDay(on day: Date) -> Bool {
         let key = DailyGoalList.dayKey(day, calendar: Calendar.current)
-        return GoalDayResults.isPerfect(engine.store.goalResultsByDay[key] ?? [])
+        guard GoalDayResults.isPerfect(engine.store.goalResultsByDay[key] ?? []) else { return false }
+        return meetsDailyFocusGoal(on: day)
     }
 
     /// Whether yesterday was a perfect day, for Today's goals when no Yesterday
@@ -123,9 +134,17 @@ extension SessionStore {
         let calendar = Calendar.current
         guard let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now())) else { return false }
         let key = DailyGoalList.dayKey(yesterday, calendar: calendar)
-        if let cached = yesterdayPerfectCache, cached.day == key { return cached.perfect }
+        let dailyGoal = engine.store.dailyGoal
+        let evidence = evidenceRevision
+        let agentGoalRule = engine.store.agentGoalRule
+        let runningStart = engine.state != .idle ? engine.sessionStartDate : nil
+        if let cached = yesterdayPerfectCache,
+           cached.day == key, cached.dailyGoal == dailyGoal, cached.evidence == evidence,
+           cached.agentGoalRule == agentGoalRule, cached.runningStart == runningStart {
+            return cached.perfect
+        }
         let perfect = wasPerfectDay(on: yesterday)
-        yesterdayPerfectCache = (key, perfect)
+        yesterdayPerfectCache = (key, dailyGoal, evidence, agentGoalRule, runningStart, perfect)
         return perfect
     }
 
@@ -134,15 +153,19 @@ extension SessionStore {
 
     /// Awards for the goals, from the recorded days.
     var goalAwards: [Award] {
-        GoalDayResults.awards(results: engine.store.goalResultsByDay, items: goalItems,
-                              name: { target in
-                                  switch target {
-                                  case .category(let id): return WorkType(rawValue: id).displayName
-                                  case .app(let id): return self.historyAppName(for: id)
-                                  case .site(let raw): return DailyGoalList.siteGoalName(raw)
-                                  case .activity(let raw): return AppPurpose(rawValue: raw)?.displayName ?? raw
-                                  default: return "Goal"
-                                  }
-                              }, calendar: Calendar.current)
+        let calendar = Calendar.current
+        let checkDaily: ((Date) -> Bool)? = (usage != nil && engine.store.dailyGoal > 0)
+            ? { self.meetsDailyFocusGoal(on: $0) } : nil
+        return GoalDayResults.awards(results: engine.store.goalResultsByDay, items: goalItems,
+                                     dailyGoalMet: checkDaily,
+                                     name: { target in
+                                         switch target {
+                                         case .category(let id): return WorkType(rawValue: id).displayName
+                                         case .app(let id): return self.historyAppName(for: id)
+                                         case .site(let raw): return DailyGoalList.siteGoalName(raw)
+                                         case .activity(let raw): return AppPurpose(rawValue: raw)?.displayName ?? raw
+                                         default: return "Goal"
+                                         }
+                                     }, calendar: calendar)
     }
 }

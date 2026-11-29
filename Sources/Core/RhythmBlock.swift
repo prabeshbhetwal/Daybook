@@ -27,7 +27,7 @@ extension Rhythm {
                        calendar: Calendar = .current,
                        focus: (DateInterval) -> TimeInterval) -> [RhythmBlock] {
         let midnight = calendar.startOfDay(for: day)
-        guard let nextMidnight = calendar.date(byAdding: .day, value: 1, to: midnight) else { return [] }
+        guard let nextMidnight = SessionRecord.dayBounds(day, calendar: calendar)?.end else { return [] }
         let starts = stride(from: 0, to: 24, by: 3).compactMap {
             calendar.date(bySettingHour: $0, minute: 0, second: 0, of: midnight)
         }

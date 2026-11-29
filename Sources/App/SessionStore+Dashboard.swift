@@ -12,18 +12,20 @@ extension SessionStore {
     func refreshThread() {
         guard engine.state != .idle else {
             threadBaseSeconds = 0
-            threadSegments = 0
-            threadStartedAt = nil
+            if threadSegments != 0 { threadSegments = 0 }
+            if threadStartedAt != nil { threadStartedAt = nil }
             return
         }
-        let today = Date()
+        let today = now()
         let earlier = engine.archive.records(on: today).filter {
             $0.threadID == engine.activeThreadID && !$0.workType.isBreak
         }
         threadBaseSeconds = earlier.reduce(0) { $0 + $1.workSeconds(on: today, calendar: .current) }
-        threadSegments = earlier.count + 1
-        threadStartedAt = min(earlier.map(\.start).min() ?? engine.sessionStartDate,
-                              engine.sessionStartDate)
+        let segments = earlier.count + 1
+        if threadSegments != segments { threadSegments = segments }
+        let started = min(earlier.map(\.start).min() ?? engine.sessionStartDate,
+                          engine.sessionStartDate)
+        if threadStartedAt != started { threadStartedAt = started }
     }
 
     /// `6h 55m on this activity today · 6 stretches since 9:10 am`, or nil for a first
@@ -57,8 +59,9 @@ extension SessionStore {
               let thread = ThreadStats(sessions: engine.archive, usage: usage,
                                        usageSnapshot: effectiveUsageSnapshot,
                                        purposeOverrides: engine.store.purposeOverrides,
+                                       now: now,
                                        continueWindow: engine.store.continueWindow)
-                .threads(on: Date(), running: runningThread())
+                .threads(on: now(), running: runningThread())
                 .first(where: \.isRunning) else { return true }
         let apps = threadApps(thread)
         return apps.primary?.bundleID == bundleID

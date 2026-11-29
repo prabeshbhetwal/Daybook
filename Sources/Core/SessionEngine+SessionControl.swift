@@ -36,6 +36,7 @@ extension SessionEngine {
         sessionStartDate = evidence.start
         totalPausedDuration = max(0, now().timeIntervalSince(evidence.end))
         pausedSpans = totalPausedDuration > 0 ? [DateInterval(start: evidence.end, end: now())] : []
+        agentSpans = []
         pauseStartDate = nil
         awayInterval = nil
         shadowAway = 0

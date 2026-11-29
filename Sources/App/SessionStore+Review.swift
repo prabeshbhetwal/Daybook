@@ -203,7 +203,7 @@ extension SessionStore {
         let previousNewest = historyDays.first?.date
         let previousOldest = historyDays.last?.date
         let interval = interval ?? liveHistoryBounds(calendar: calendar)
-        let usage = snapshot.sessions.filter { $0.end > interval.start && $0.start < interval.end }
+        let usage = snapshot.restricted(to: interval).sessions
         let rebuilt = HistoryStats.build(
             sessionRecords: engine.archive.records.filter { $0.end > interval.start && $0.start < interval.end },
             usage: usage, calendar: calendar)
@@ -217,9 +217,20 @@ extension SessionStore {
             storyHistoryDaysIncludingRunning(rebuilt.days), calendar: calendar), calendar: calendar).filter {
             $0.date >= interval.start && $0.date < interval.end
         }
-        historyDays.removeAll { $0.date >= interval.start && $0.date < interval.end }
-        historyDays.append(contentsOf: current)
-        historyDays.sort { $0.date > $1.date }
+        let today = calendar.startOfDay(for: now())
+        let previousPast = historyDays.filter { !calendar.isDate($0.date, inSameDayAs: today) }
+        var updated = historyDays
+        updated.removeAll { $0.date >= interval.start && $0.date < interval.end }
+        updated.append(contentsOf: current)
+        updated.sort { $0.date > $1.date }
+        if historyDays != updated {
+            let updatedPast = updated.filter { !calendar.isDate($0.date, inSameDayAs: today) }
+            historyDays = updated
+            // HistoryTreeCache patches only today; drop its cached tree when a
+            // cross-midnight live tail updates yesterday, without bumping the
+            // full-index rebuild counter.
+            if updatedPast != previousPast { historyTreeCache = nil }
+        }
         maintainHistoryRange(previousNewest: previousNewest,
                              previousOldest: previousOldest, calendar: calendar)
     }
@@ -471,22 +482,26 @@ extension SessionStore {
         } else {
             rangeTrackedOldest = false
         }
-        if historyRangeStart == nil || rangeTrackedOldest {
-            historyRangeStart = oldest
-        } else if let start = historyRangeStart, start < oldest {
-            historyRangeStart = oldest
+        var nextStart = historyRangeStart
+        if nextStart == nil || rangeTrackedOldest {
+            nextStart = oldest
+        } else if let start = nextStart, start < oldest {
+            nextStart = oldest
         }
+        if historyRangeStart != nextStart { historyRangeStart = nextStart }
         let rangeTrackedNewest: Bool
         if let rangeEnd = historyRangeEnd, let previousNewest {
             rangeTrackedNewest = calendar.isDate(previousNewest, inSameDayAs: rangeEnd)
         } else {
             rangeTrackedNewest = false
         }
-        if historyRangeEnd == nil || rangeTrackedNewest {
-            historyRangeEnd = newest
-        } else if let end = historyRangeEnd, end > newest {
-            historyRangeEnd = newest
+        var nextEnd = historyRangeEnd
+        if nextEnd == nil || rangeTrackedNewest {
+            nextEnd = newest
+        } else if let end = nextEnd, end > newest {
+            nextEnd = newest
         }
+        if historyRangeEnd != nextEnd { historyRangeEnd = nextEnd }
     }
 
     private func clearReviewData() {

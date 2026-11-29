@@ -143,8 +143,10 @@ final class AwayFullPrompt {
     }
 
     private var screenObserver: NSObjectProtocol?
+    private var generation = 0
 
     func show(away: TimeInterval, range: (start: Date, end: Date)?, note: String?) {
+        generation &+= 1
         model.away = away
         model.range = range
         model.note = note
@@ -177,6 +179,8 @@ final class AwayFullPrompt {
 
     func dismiss() {
         guard let window, window.isVisible else { return }
+        generation &+= 1
+        let current = generation
         let previous = previousApp
         previousApp = nil
         window.unlock()
@@ -193,9 +197,9 @@ final class AwayFullPrompt {
         }, completionHandler: { [weak self] in
             // Shown again during the fade: that presentation owns it now.
             MainActor.assumeIsolated {
-                guard window.alphaValue == 0 else { return }
+                guard let self, self.generation == current else { return }
                 window.orderOut(nil)
-                self?.release(window)
+                self.release(window)
                 previous?.activate(options: [])
             }
         })

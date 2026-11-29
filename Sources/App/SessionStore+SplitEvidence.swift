@@ -16,7 +16,7 @@ extension SessionStore {
             let counted = CountedTime.spans(records: [(bounds: bounds, paused: paused)], beats: paused == nil ? beats : [])
             if !beats.isEmpty, ActivityDerivation.recordsWhole(counted, beats: beats) {
                 return ActivityDerivation.derive(DerivationInput(
-                    credit: CreditInput(beats: beats, counted: counted, signals: [],
+                    credit: CreditInput(beats: beats, counted: counted, signals: SignalKind.carried(by: beats),
                                         purposeOverrides: engine.store.purposeOverrides,
                                         agent: record.agentLane.map { $0.compactMap { $0.clipped(from: bounds.start, to: bounds.end) } }),
                     bounds: bounds, countsWhileWatching: record.workType.countsWhileWatching,

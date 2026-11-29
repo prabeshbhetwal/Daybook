@@ -157,6 +157,9 @@ struct MainWindowView: View {
         .onChange(of: navigation.sheet, initial: true) { _, sheet in
             if presentsNativeSheets && sheet == .settings { SettingsWindow.open(openWindow) }
         }
+        .onChange(of: navigation.settingsOpenRequest) { _, _ in
+            if presentsNativeSheets && navigation.sheet == .settings { SettingsWindow.open(openWindow) }
+        }
         .sheet(item: Binding(get: { presentsNativeSheets ? Self.nativeSheet(navigation.sheet) : nil },
                              set: { if $0 == nil { navigation.closeSheet() } })) { presented in
             sheetContent(presented, within: windowSize.value == .zero ? nil : windowSize.value)
@@ -291,7 +294,6 @@ struct StoryCanvas: View {
         }
         .onDisappear {
             store.setDashboardVisible(false)
-            store.setReviewVisible(false)
         }
     }
 

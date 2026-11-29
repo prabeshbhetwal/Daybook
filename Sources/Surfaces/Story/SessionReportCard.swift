@@ -62,14 +62,15 @@ struct SessionReportCard: View {
 
     var body: some View {
         let filing = filed?.standing(in: store.corrections)
-        let shown = filing.map { session.recategorised(as: $0.category) } ?? session
+        let current = session.isRunning ? (store.liveReportSession(matching: session) ?? session) : session
+        let shown = filing.map { current.recategorised(as: $0.category) } ?? current
         let (report, list) = cache.build(for: shown, store: store)
         let ai = self.ai ?? cache.ai(for: shown, store: store)
         StorySheet(title: "Session report", onClose: onClose) {
             ScrollView {
                 VStack(alignment: .leading, spacing: Tokens.Space.xl) {
                     if filing != nil || report.suggestion != nil {
-                        CorrectionSuggestionRow(store: store, session: session, offer: report.suggestion,
+                        CorrectionSuggestionRow(store: store, session: current, offer: report.suggestion,
                                                 filed: Binding(get: { filing }, set: { filed = $0 }))
                     }
                     if let aiFiling = ai.filing {

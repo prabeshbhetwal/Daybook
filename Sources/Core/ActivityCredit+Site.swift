@@ -56,7 +56,7 @@ extension ActivityDerivation {
     /// `SiteKind.allCases` order; "none" when no credited slice carries one.
     static func siteKind(_ slices: [CreditedSlice]) -> String {
         var seconds: [SiteKind: TimeInterval] = [:]
-        for slice in slices where slice.purpose != nil {
+        for slice in slices where slice.purpose != nil && slice.state != .agent {
             if let site = slice.site { seconds[site, default: 0] += slice.end.timeIntervalSince(slice.start) }
         }
         var best: SiteKind?

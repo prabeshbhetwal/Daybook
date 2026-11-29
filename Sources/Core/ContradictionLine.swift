@@ -26,18 +26,19 @@ enum ContradictionLine {
         guard source == .user || source == .rule, var stands = purposes(for: category) else { return nil }
         if countsWhileWatching { stands.insert(.media) }
         var seconds: [AppPurpose: TimeInterval] = [:]
-        for (key, value) in credited where value > 0 {
+        for (key, value) in credited where value.isFinite && value > 0 {
             if let purpose = AppPurpose(rawValue: key) { seconds[purpose, default: 0] += value }
         }
         let total = seconds.values.reduce(0, +)
-        guard total >= ActivityConstants.minCreditedSeconds,
+        guard total.isFinite, total >= ActivityConstants.minCreditedSeconds,
               stands.reduce(0, { $0 + (seconds[$1] ?? 0) }) / total < ActivityConstants.contradictionLow,
               let other = seconds.first(where: {
                   !stands.contains($0.key) && $0.value / total > ActivityConstants.contradictionHigh
-              }) else { return nil }
+              }),
+              let minutes = Int(exactly: (total / 60).rounded()),
+              let otherMinutes = Int(exactly: (other.value / 60).rounded()) else { return nil }
         // The name the phase strip gives the activity, with only its first letter set down for the sentence.
-        let minutes = Int((total / 60).rounded())
         return "Mostly \(other.key.inSentence): "
-            + "\(Int((other.value / 60).rounded())) of \(minutes) minute\(minutes == 1 ? "" : "s")"
+            + "\(otherMinutes) of \(minutes) minute\(minutes == 1 ? "" : "s")"
     }
 }

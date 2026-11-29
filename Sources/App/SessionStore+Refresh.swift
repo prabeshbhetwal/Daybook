@@ -180,13 +180,16 @@ extension SessionStore {
         // Gated on state like `threadElapsed`: `engine.elapsed` keeps counting
         // from the last start after a stop, and publishing that every second
         // woke every observer of the store for nothing while no session ran.
+        let stretchToday = SessionRecord.dayBounds(moment, calendar: Calendar.current).map {
+            engine.elapsedInStretch(in: (start: $0.start, end: $0.end))
+        } ?? 0
         publish(\.elapsed, engine.state == .idle ? 0 : engine.elapsed)
         let lane = engine.runningAgentSpans
         publish(\.agentElapsed, lane.map { AgentLane.seconds($0) } ?? 0)
         publish(\.agentTogether, lane.map { AgentLane.together($0) } ?? 0)
         publish(\.isHandedOff, engine.isHandedOff)
         publish(\.offersHandOff, engine.store.offersHandOff)
-        publish(\.threadElapsed, engine.state == .idle ? 0 : threadBaseSeconds + elapsed)
+        publish(\.threadElapsed, engine.state == .idle ? 0 : threadBaseSeconds + stretchToday)
         publish(\.todayTotal, engine.todayTotal)
         publish(\.sessionsToday, engine.sessionsToday)
         publish(\.streak, engine.currentStreak(includingToday: inFlight))
@@ -261,6 +264,7 @@ extension SessionStore {
             let minute = Calendar.current.dateInterval(of: .minute, for: moment)?.start
             let minuteChanged = minute != cachedTypicalMinute
             guard frame != lastLiveFrame || minuteChanged else { return }
+            if frame.day != lastLiveFrame?.day { refreshThread() }
             if minuteChanged { refreshTypical(at: moment) }
             refreshLiveFigures(at: moment)
             let revision = evidenceRevision

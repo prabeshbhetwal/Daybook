@@ -182,6 +182,32 @@ extension SessionStore {
             uncoveredFocus: max(0, focused - credited))
     }
 
+    /// Resolves the up-to-date `DaySession` for a report opened on a running
+    /// session, preserving single-stretch vs merged-thread scope and never
+    /// resolving to an earlier ended stretch on a multi-stretch thread.
+    func liveReportSession(matching session: DaySession) -> DaySession? {
+        let projection = storyDayProjection(on: session.start)
+        let chronologySessions: [DaySession] = projection.chronology.compactMap { item in
+            if case .moment(.entry(.session(let candidate))) = item { return candidate }
+            return nil
+        }
+        if session.stretches == 1 {
+            if let exact = chronologySessions.first(where: { $0.id == session.id }) { return exact }
+            if let running = chronologySessions.last(where: { $0.threadID == session.threadID && $0.isRunning }) {
+                return running
+            }
+        }
+        let groupedSessions: [DaySession] = projection.sessions.compactMap { entry in
+            if case .session(let candidate) = entry { return candidate }
+            return nil
+        }
+        if let running = groupedSessions.last(where: { $0.threadID == session.threadID && $0.isRunning }) {
+            return running
+        }
+        if let exact = groupedSessions.first(where: { $0.id == session.id }) { return exact }
+        return groupedSessions.last(where: { $0.threadID == session.threadID })
+    }
+
     /// Day convenience so Story Day never has to reimplement local boundaries.
     func storyUsageBreakdown(on day: Date) -> StoryUsageBreakdown {
         let calendar = Calendar.current
@@ -216,6 +242,8 @@ extension SessionStore {
                     let existing = result[index]
                     var workTypes = existing.workTypes
                     workTypes.insert(engine.activeWorkType)
+                    var threadIDs = existing.threadIDs
+                    threadIDs.insert(engine.activeThreadID)
                     result[index] = HistoryDay(date: existing.date,
                                                tracked: existing.tracked,
                                                focused: existing.focused + contributed,
@@ -223,12 +251,14 @@ extension SessionStore {
                                                appBundleIDs: existing.appBundleIDs,
                                                workTypes: workTypes,
                                                focusByWorkType: existing.focusByWorkType
-                                                   .merging([engine.activeWorkType: contributed], uniquingKeysWith: +))
+                                                   .merging([engine.activeWorkType: contributed], uniquingKeysWith: +),
+                                               threadIDs: threadIDs)
                 } else {
                     result.append(HistoryDay(date: day, tracked: 0, focused: contributed,
                                              sessions: storySessionCount(on: day),
                                              appBundleIDs: [], workTypes: [engine.activeWorkType],
-                                             focusByWorkType: [engine.activeWorkType: contributed]))
+                                             focusByWorkType: [engine.activeWorkType: contributed],
+                                             threadIDs: [engine.activeThreadID]))
                 }
             }
             guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
@@ -289,11 +319,27 @@ extension SessionStore {
     /// cross midnight: capping it only once over a week would let observed use
     /// on one day consume another day's allocated work and erase that day's
     /// missing-coverage qualification.
+    /// Hands-on focus backed by recorded app use on `day` (excluding quiet
+    /// unattended agent time), used by the "On this Mac" breakdown so quiet
+    /// agent minutes never misclassify paused app use as focus.
+    func storyHandsOnFocusSeconds(on day: Date) -> TimeInterval {
+        guard let usage, let bounds = SessionRecord.dayBounds(day, calendar: Calendar.current) else { return 0 }
+        let snapshot = effectiveUsageSnapshot?.restricted(to: day)
+        return storyCreditedFocusSeconds(
+            in: DateInterval(start: bounds.start, end: bounds.end),
+            records: engine.archive.records,
+            usage: snapshot?.sessions ?? usage.sessions,
+            running: storyRunningSpan,
+            agent: .youOnly)
+    }
+
     func storyCreditedFocusSeconds(in interval: DateInterval,
                                            records: [SessionRecord],
                                            usage: [AppUsageSession],
-                                           running: (start: Date, end: Date)?) -> TimeInterval {
+                                           running: (start: Date, end: Date)?,
+                                           agent: AgentGoalRule? = nil) -> TimeInterval {
         let calendar = Calendar.current
+        let rule = agent ?? engine.store.agentGoalRule
         var cursor = calendar.startOfDay(for: interval.start)
         var credited: TimeInterval = 0
         var guardRail = 0
@@ -312,7 +358,7 @@ extension SessionStore {
                     runningWork: storyRunningFocusSeconds(in: slice),
                     runningPaused: running == nil ? nil : engine.runningPausedSpans,
                     runningAgent: running == nil ? nil : engine.runningAgentSpans,
-                    agent: engine.store.agentGoalRule)
+                    agent: rule)
             }
             cursor = nextDay
         }

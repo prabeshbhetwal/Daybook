@@ -12,7 +12,7 @@ extension SessionStore {
     /// and that refusal leaves a pending read of the browser alone.
     func requestSiteRead(app: String?, at now: Date) {
         let evidence = activityEvidence
-        guard recordsBeats, evidence.recording, let reader = evidence.siteReader, let app else { return }
+        guard recordsBeats, evidence.recording, !isOnBreak, let reader = evidence.siteReader, let app else { return }
         if let pid = evidence.frontPID(app), reader.request(app: app, pid: pid, at: now) { return }
         // A read that was refused (the signal turned off, the browser unticked, trust gone, the breaker tripped)
         // says nothing of the tab, so the kind a beat edge carried over is dropped, not kept.
@@ -23,7 +23,7 @@ extension SessionStore {
     /// An answer reaches the recorder only while recording goes on; the recorder drops one for another app.
     func noteSiteReading(_ reading: SiteReading, at now: Date) {
         let evidence = activityEvidence
-        guard recordsBeats, evidence.recording else { return }
+        guard recordsBeats, evidence.recording, !isOnBreak else { return }
         evidence.recorder.site(reading.kind, app: reading.app, requestedAt: reading.requestedAt, at: now,
                                counters: evidence.reading, idleSeconds: idle.idleSeconds())
     }

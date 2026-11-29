@@ -113,6 +113,10 @@ def blocked_segment(words):
     if verb == "plutil" and any(a in {"-replace", "-remove", "-insert", "-convert", "-create"}
                                 for a in args) and any(touches(a) for a in operands):
         return "`plutil` edits the live preferences file"
+    if verb == "PlistBuddy" and any(
+            a.startswith(("Set ", "Add ", "Delete ", "Clear ", "Merge ", "Import ", "Copy "))
+            for a in args) and any(touches(a) for a in operands):
+        return "`PlistBuddy` edits the live preferences file"
     if verb == "find" and any(touches(a, ancestors=True) for a in operands) \
             and any(a in {"-delete", "-exec", "-execdir"} for a in args):
         return "`find` would change files under live data"
@@ -133,7 +137,8 @@ def reasons_for(tool, params):
             # Unbalanced quotes: refuse only when live data is named at all.
             flat = command.replace("\\ ", " ")
             mentions = any(f"Application Support/{f}" in flat for f in FOLDERS) \
-                or any(d + ".plist" in command for d in DOMAINS)
+                or any(f"{f} Backups" in flat for f in FOLDERS) \
+                or any(d in command for d in DOMAINS)
             return ["the command could not be parsed and names live data"] if mentions else []
     path = params.get("file_path") or params.get("notebook_path") or ""
     return [f"{tool} would change {path}"] if path and touches(path) else []
@@ -163,10 +168,14 @@ def check():
         "rm ~/Library/Preferences/com.prabesh.focuscontinuity*",
         "rm -rf ~/Library/Mobile\\ Documents/com~apple~CloudDocs/Daybook\\ Backups",
         'mv "$HOME/Library/Mobile Documents/com~apple~CloudDocs/FocusContinuity Backups" /tmp/x',
+        '/usr/libexec/PlistBuddy -c "Set :foo bar" ~/Library/Preferences/com.prabesh.daybook.plist',
+        'defaults write com.prabesh.daybook "unclosed',
+        'rm -rf ~/Library/Mobile\\ Documents/com~apple~CloudDocs/Daybook\\ Backups "unclosed',
         "rm -rf ~",
     ]
     allowed = [
         f"ls {data}",
+        '/usr/libexec/PlistBuddy -c "Print :fc.dailyGoal" ~/Library/Preferences/com.prabesh.daybook.plist',
         f"cat {data}/sessions.json | jq length",
         f"cp {data}/sessions.json /tmp/backup.json",
         f"ls {legacy}",

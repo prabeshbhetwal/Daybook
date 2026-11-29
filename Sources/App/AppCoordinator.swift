@@ -530,9 +530,13 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Settings is a sheet, and so is Ask: the one replaces the other.
+    /// Settings has its own window, so opening Ask from Settings must also
+    /// bring the main window forward (or reopen it if closed).
     private func openAskFromSettings() {
-        Task { @MainActor in self.mainWindow.openAsk() }
+        Task { @MainActor in
+            self.mainWindow.openAsk()
+            self.windowOpener?.reopen()
+        }
     }
 
     /// Settings is a panel over the story and the welcome points at the story,

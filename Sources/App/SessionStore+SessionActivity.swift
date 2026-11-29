@@ -174,7 +174,7 @@ extension SessionStore {
     /// An open card's detail: the day's projection leaves phases out, so they are added here, for this
     /// row alone. Without a projection the detail is worked out whole.
     func openSessionDetail(_ session: DaySession, in projection: StoryDayProjection?) -> StorySessionDetail {
-        guard var detail = projection?.sessionDetails[session.id] else {
+        guard var detail = projection?.detail(for: session) else {
             return storySessionDetail(session, on: projection?.date ?? selectedDay)
         }
         detail.phases = sessionActivity(for: session, apps: detail.activity)

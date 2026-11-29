@@ -375,9 +375,15 @@ struct StoryRail: View {
                              accessibilityTitle: "Share of goal")
                 }
             }
-            if !categoryGoals.isEmpty || !activityTargets.isEmpty || !appLimits.isEmpty || !activityLimits.isEmpty
-                || !siteLimits.isEmpty {
-                categoryGoalRows
+            let cats = categoryGoals
+            let targets = activityTargets
+            let apps = appLimits
+            let limits = activityLimits
+            let sites = siteLimits
+            if !cats.isEmpty || !targets.isEmpty || !apps.isEmpty || !limits.isEmpty
+                || !sites.isEmpty {
+                categoryGoalRows(categories: cats, activityTargets: targets,
+                                 appLimits: apps, activityLimits: limits, siteLimits: sites)
             }
             // The Yesterday notice says it when it is offered; without one (no focus
             // session, or the on-device model unavailable) the card does.
@@ -420,10 +426,16 @@ struct StoryRail: View {
 
     /// One quiet line per category goal: mark, name, figure, a thin bar. The
     /// ring above stays the day's; these are its slices.
-    private var categoryGoalRows: some View {
+    private func categoryGoalRows(
+        categories: [CategoryGoalStatus],
+        activityTargets: [(id: UUID, purpose: AppPurpose, goal: TimeInterval, achieved: TimeInterval)],
+        appLimits: [(bundleID: String, name: String, limit: TimeInterval, used: TimeInterval)],
+        activityLimits: [(id: UUID, purpose: AppPurpose, limit: TimeInterval, used: TimeInterval, unjudged: Bool)],
+        siteLimits: [(id: UUID, name: String, limit: TimeInterval)]
+    ) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             Divider()
-            ForEach(categoryGoals, id: \.type) { item in
+            ForEach(categories, id: \.type) { item in
                 // A session named "Coding" under Deep work is not here: the
                 // goal counts the category, and says so. An activity goal counts it.
                 goalTargetRow(symbol: item.type.symbolName, tint: Tokens.Palette.workType(item.type),
@@ -505,7 +517,7 @@ struct StoryRail: View {
     }
 
     private var goalShare: Double? {
-        guard store.goal.goal > 0 else { return nil }
+        guard railGoal.goal > 0 else { return nil }
         return railGoal.share
     }
 
@@ -520,7 +532,7 @@ struct StoryRail: View {
 
     private func macTile(_ evidence: StoryUsageBreakdown) -> some View {
         let rows = StoryRailFigures.macRows(tracked: evidence.tracked, insideSessions: evidence.insideSessions,
-                                           countedFocus: railGoal.achieved)
+                                           countedFocus: store.storyHandsOnFocusSeconds(on: shownDay))
         let minutes = { (value: Int) in TimeInterval(value * 60) }
         let trackedValue = minutes(rows.total)
         return StoryTile(title: "On this Mac", trailing: nil) {
@@ -722,8 +734,8 @@ struct StoryRail: View {
     }
 }
 
-/// Which tile is being dragged and which one the pointer is over. `@State` is
-/// unavailable on this toolchain, so the drag needs an object behind it.
+/// Which tile is being dragged and which one the pointer is over, shared with
+/// the drop delegate across SwiftUI updates.
 final class TileBox: ObservableObject {
     @Published var kind: StoryTileKind?
     var dragging: StoryTileKind?

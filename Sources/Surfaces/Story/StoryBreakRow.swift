@@ -43,6 +43,8 @@ struct StoryBreakRow: View, Equatable {
     let receipt: AwayDecisionReceipt?
     /// The archive's revision, so the targets and names follow a change to it.
     let archiveRevision: Int
+    /// The category catalogue revision, so category renames redraw the reclassification menu.
+    let catalogueGeneration: UInt64
     let isBlocked: Bool
     let canUndo: Bool
     @StateObject private var draft = BreakChangeDraft()
@@ -58,13 +60,16 @@ struct StoryBreakRow: View, Equatable {
         self.rest = rest
         self.receipt = receipt
         archiveRevision = store.evidenceRevision.sessions
+        catalogueGeneration = store.evidenceRevision.catalogue
         isBlocked = store.hasUnresolvedAwayDecision
         canUndo = receipt.map { store.engine.canUndoAwayDecision(expectedID: $0.id) } ?? false
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.store === rhs.store && lhs.rest == rhs.rest && lhs.receipt == rhs.receipt
-            && lhs.archiveRevision == rhs.archiveRevision && lhs.isBlocked == rhs.isBlocked
+            && lhs.archiveRevision == rhs.archiveRevision
+            && lhs.catalogueGeneration == rhs.catalogueGeneration
+            && lhs.isBlocked == rhs.isBlocked
             && lhs.canUndo == rhs.canUndo
     }
 

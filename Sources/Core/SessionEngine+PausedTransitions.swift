@@ -60,21 +60,24 @@ extension SessionEngine {
                 // act, so its end is resolved like any absence the app
                 // observed: ended past the cap, asked about past the
                 // threshold, resumed quietly below it. Touching a work app
-                // after the cap starts a fresh one, as it does from `.idle`.
+                // after the cap starts a fresh one only when legacy
+                // auto-sessions are enabled, matching `.idle`.
                 if absenceOutgrewCap() {
-                    _ = completeLongAway(intent: categories.category(for: bundleID) == .work
-                        ? .beginFreshSession : .endOnly)
+                    let startsFresh = store.automationMode == .legacyHeuristic
+                        && categories.category(for: bundleID) == .work
+                    _ = completeLongAway(intent: startsFresh ? .beginFreshSession : .endOnly)
                 } else {
                     endIdlePause()
                 }
             } else if categories.category(for: bundleID) == .work {
                 if absenceOutgrewCap() {
                     // Coming back to work after an absence past the cap: the
-                    // old session ended where they left, and touching a work
-                    // app is the same signal that starts one from `.idle`. The
-                    // thread carries over, exactly as answering "I was away"
-                    // would keep it.
-                    _ = completeLongAway(intent: .beginFreshSession)
+                    // old session ended where they left. Only the explicitly
+                    // enabled legacy heuristic auto-starts a fresh session from
+                    // an app activation; otherwise the expired stretch closes
+                    // cleanly to `.idle`.
+                    let startsFresh = store.automationMode == .legacyHeuristic
+                    _ = completeLongAway(intent: startsFresh ? .beginFreshSession : .endOnly)
                 } else if reason == .away {
                     endDeclaredAway()
                 } else {
@@ -82,10 +85,20 @@ extension SessionEngine {
                 }
             }
             // .neutral and .breakTime leave a deliberate pause untouched (D5)
-        case (.paused, .overrideApplied(let bundleID)):
+        case (.paused(let reason), .overrideApplied(let bundleID)):
             if currentAppBundleID == bundleID,
                categories.category(for: bundleID) == .work {
-                leavePause()
+                if absenceOutgrewCap() {
+                    let startsFresh = store.automationMode == .legacyHeuristic
+                    _ = completeLongAway(intent: startsFresh ? .beginFreshSession : .endOnly)
+                } else {
+                    switch reason {
+                    case .away: endDeclaredAway()
+                    case .idle: endIdlePause()
+                    case .watching: endWatchingPause()
+                    default: leavePause()
+                    }
+                }
             }
         case (.paused(let reason), .manualResume):
             if absenceOutgrewCap() {

@@ -4,11 +4,12 @@ import Foundation
 /// written to the day's file. Evidence only: nothing here reads back into the engine, the tracker,
 /// the presence gate or the sampler, so recording changes nothing a session counts.
 extension SessionStore {
-    /// "Record app use" is on, and a session is not idle or automatic sessions are on. With app use
-    /// not recorded, which app was in front is kept nowhere, beats included.
+    /// "Record app use" is on, the user has not declared Step Away, and a
+    /// session is not idle or automatic sessions are on. With app use not
+    /// recorded or during Step Away, nothing is recorded — beats included.
     var recordsBeats: Bool {
-        activityEvidence.enabled && engine.store.isUsageTrackingEnabled
-            && (engine.state != .idle || engine.store.autoSessionsEnabled)
+        activityEvidence.enabled && engine.store.isUsageTrackingEnabled && !isAway
+            && (engine.state != .idle || engine.store.automationMode != .off)
     }
 
     /// What `observeIdle()` read this second, named for the beat; `watched` is nil when it did not read

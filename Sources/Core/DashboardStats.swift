@@ -157,7 +157,8 @@ struct DashboardStats {
     private func clippedUsage(for day: Date) -> [(session: AppUsageSession,
                                                   start: Date, end: Date)] {
         let (dayStart, dayEnd) = bounds(of: day)
-        return sourceSessions.compactMap { session in
+        let candidates = usageSnapshot?.sessions(touching: day, calendar: calendar) ?? sourceSessions
+        return candidates.compactMap { session in
             let start = max(session.start, dayStart)
             let end = min(session.end, dayEnd)
             guard end > start else { return nil }

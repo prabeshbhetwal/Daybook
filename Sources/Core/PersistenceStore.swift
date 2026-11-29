@@ -44,9 +44,9 @@ final class PersistenceStore {
         static let longAwayCap = "fc.longAwayCap"
         static let fullPromptAfter = "fc.fullPromptAfter"
         static let period = "fc.period"
-        static let defaultAppTabRawValue = "fc.defaultAppTab"
         /// No longer read: the window always opens on the day. Kept so erasing
         /// all data still clears a value an earlier version saved.
+        static let defaultAppTabRawValue = "fc.defaultAppTab"
         static let storyTileOrderRawValue = "fc.storyTileOrder"
         static let expandsEntryDetails = "fc.expandsEntryDetails"
         static let interfaceDensityRawValue = "fc.interfaceDensity"
@@ -1098,7 +1098,7 @@ final class PersistenceStore {
                     Key.paceWindowDays, Key.suggestionWindowDays, Key.breakTiersDisabled,
                     Key.quietFold, Key.welcomeLeftAt, Key.globalShortcut, Key.skippedConfirmations,
                     Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupLog,
-                    Key.backupOfferPending] + SiteSignalSettings.keys + AIAssignSetting.keys
+                    Key.backupOfferPending, Key.recentActivities, Key.onboarded] + SiteSignalSettings.keys + AIAssignSetting.keys
         for key in keys { defaults.removeObject(forKey: key) }
         // And the unreadable values kept aside from those keys, but nothing else.
         for stored in defaults.dictionaryRepresentation().keys

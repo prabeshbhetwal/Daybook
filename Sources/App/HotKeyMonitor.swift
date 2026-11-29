@@ -73,7 +73,7 @@ final class HotKeyMonitor: ObservableObject {
         releaseChord()
         shortcut = next
         holdUnlessVoiceOverRuns()
-        guard next != nil, handlerRef != nil, status == .unavailable else { return true }
+        guard next != nil, status == .unavailable else { return true }
         shortcut = previous
         holdUnlessVoiceOverRuns()
         return false

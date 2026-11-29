@@ -159,7 +159,7 @@ extension SessionEngine {
             let watched = max(0, end.timeIntervalSince(began))
             totalPausedDuration += watched
             addPausedSpan(began, end)
-            if watched >= store.breakThreshold {
+            if watched >= store.breakThreshold, watched >= store.minimumRecordedSession {
                 saveRests(adding: SessionRecord(name: "Watching", workType: .breakTime,
                                                 start: began, end: end, workSeconds: watched,
                                                 threadID: UUID(), breakOrigin: .watching))

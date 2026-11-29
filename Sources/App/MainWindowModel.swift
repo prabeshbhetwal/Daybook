@@ -538,8 +538,14 @@ struct HistorySessionPick: Hashable {
         }
     }
 
+    /// Incremented whenever `.settings` is requested so clicking the toolbar
+    /// gear or opening the category editor still surfaces an already-open
+    /// Settings window that fell behind the main window.
+    @Published private(set) var settingsOpenRequest = 0
+
     func openSheet(_ kind: StorySheetKind) {
         sheet = kind
+        if kind == .settings { settingsOpenRequest &+= 1 }
     }
 
     func closeSheet() {

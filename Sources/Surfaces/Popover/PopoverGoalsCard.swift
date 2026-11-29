@@ -27,8 +27,8 @@ private struct PopoverGoalRow: View {
     let status: CategoryGoalStatus
 
     var body: some View {
-        let achieved = Tokens.preciseDuration(status.achieved)
-        let target = Tokens.preciseDuration(status.goal)
+        let achieved = Tokens.duration(status.achieved)
+        let target = Tokens.duration(status.goal)
         let tint = Tokens.Palette.workType(status.type)
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.xs) {

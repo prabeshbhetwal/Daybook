@@ -13,7 +13,12 @@ final class SessionArchive {
     private let directory: URL
     private let fileURL: URL
     private let now: () -> Date
-    private let calendar: Calendar
+    /// Nil follows `Calendar.current` dynamically so a live time zone change
+    /// invalidates day caches instead of holding the launch zone; tests pass a
+    /// fixed calendar explicitly.
+    private let fixedCalendar: Calendar?
+    private var lastTimeZoneIdentifier = TimeZone.current.identifier
+    private var calendar: Calendar { fixedCalendar ?? .current }
     /// Nil keeps every record, which is what the app does. A number retires
     /// the oldest beyond it through the correction journal; checks use small
     /// ones to exercise that path.
@@ -37,18 +42,27 @@ final class SessionArchive {
     private var derived = ArchiveTotalsCache()
 
     init(directory: URL = SessionArchive.defaultDirectory,
-         calendar: Calendar = .current,
+         calendar: Calendar? = nil,
          now: @escaping () -> Date = Date.init,
          capacity: Int? = nil,
          writeOverride: (([SessionRecord]) -> String?)? = nil) {
         self.directory = directory
         self.fileURL = directory.appendingPathComponent("sessions.json")
         self.now = now
-        self.calendar = calendar
+        self.fixedCalendar = calendar
         self.capacity = capacity
         self.writeOverride = writeOverride
         self.cache = []
         self.cache = load()
+    }
+
+    private func invalidateIfTimeZoneChanged() {
+        guard fixedCalendar == nil else { return }
+        let current = TimeZone.current.identifier
+        guard current != lastTimeZoneIdentifier else { return }
+        lastTimeZoneIdentifier = current
+        cachedDayRecords.removeAll(keepingCapacity: true)
+        derived.clear()
     }
 
     /// The live history folder: the app's own, unless launch found the folder
@@ -327,6 +341,7 @@ final class SessionArchive {
     /// Every record with work on this day, not merely those that ended on it.
     /// A session that ran through midnight belongs to both days it touched.
     func records(on date: Date) -> [SessionRecord] {
+        invalidateIfTimeZoneChanged()
         let day = calendar.startOfDay(for: date)
         if let records = cachedDayRecords[day] { return records }
         let records = cache.filter { $0.workSeconds(on: day, calendar: calendar) > 0 }
@@ -397,6 +412,7 @@ final class SessionArchive {
     /// Focused seconds per day across the whole archive, cross-midnight work
     /// split. Built in one pass because the streak walks need every day at once.
     private func dailyTotals() -> [Date: TimeInterval] {
+        invalidateIfTimeZoneChanged()
         derived.dropIfCatalogueChanged()
         if let cached = derived.dailyTotals { return cached }
         var totals: [Date: TimeInterval] = [:]
@@ -461,11 +477,13 @@ final class SessionArchive {
     /// - Parameter inFlight: seconds banked by a session that is still running.
     ///   Counted toward today, so the streak does not read 0 while you are working —
     ///   which is demoralising at exactly the moment the number exists to motivate.
-    func currentStreak(includingToday inFlight: TimeInterval = 0) -> Int {
+    func currentStreak(includingToday inFlight: TimeInterval = 0,
+                       liveByDay: [Date: TimeInterval] = [:]) -> Int {
         let totals = dailyTotals()
         let today = calendar.startOfDay(for: now())
         let qualifies = (totals[today] ?? 0) + max(0, inFlight) >= streakMinimum
-        if let cached = derived.currentStreak, cached.day == today, cached.qualifiesToday == qualifies {
+        if liveByDay.isEmpty,
+           let cached = derived.currentStreak, cached.day == today, cached.qualifiesToday == qualifies {
             return cached.count
         }
         var cursor = today
@@ -477,12 +495,14 @@ final class SessionArchive {
         }
 
         var streak = 0
-        while cursor == today ? qualifies : (totals[cursor] ?? 0) >= streakMinimum {
+        while cursor == today ? qualifies : ((totals[cursor] ?? 0) + max(0, liveByDay[cursor] ?? 0)) >= streakMinimum {
             streak += 1
             guard let previous = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
             cursor = calendar.startOfDay(for: previous)
         }
-        derived.currentStreak = (today, qualifies, streak)
+        if liveByDay.isEmpty {
+            derived.currentStreak = (today, qualifies, streak)
+        }
         return streak
     }
 
@@ -494,8 +514,9 @@ final class SessionArchive {
     ///   is the current streak, so the record is never shorter than the streak
     ///   beside it: the session that set a record read "13 days, best 12".
     ///   At 0 it is the record finished sessions hold, the one to beat.
-    func bestStreak(includingToday inFlight: TimeInterval = 0) -> Int {
-        max(finishedBestStreak(), currentStreak(includingToday: inFlight))
+    func bestStreak(includingToday inFlight: TimeInterval = 0,
+                    liveByDay: [Date: TimeInterval] = [:]) -> Int {
+        max(finishedBestStreak(), currentStreak(includingToday: inFlight, liveByDay: liveByDay))
     }
 
     private func finishedBestStreak() -> Int {

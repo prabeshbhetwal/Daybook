@@ -17,7 +17,7 @@ extension SessionStore {
 
     /// From the heartbeat, after the beats it reads have closed.
     func recordLeisure() {
-        guard activityEvidence.enabled, engine.state == .idle, engine.store.autoSessionsEnabled,
+        guard activityEvidence.enabled, engine.state == .idle, engine.store.automationMode != .off,
               !engine.archive.isReadOnly else { return }
         let moment = now()
         let kept = leisureStore

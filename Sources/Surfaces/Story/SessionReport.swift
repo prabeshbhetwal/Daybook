@@ -73,16 +73,31 @@ struct SessionReport {
     static func make(for session: DaySession, store: SessionStore) -> SessionReport {
         // The session's own day, not whichever day the Story happens to be
         // on: a report opened from Insights or History is for a past day.
+        let calendar = Calendar.current
         let detail = store.storySessionDetail(session, on: session.start)
         let began = store.origin(for: session)
         let ids = Set(session.recordIDs)
-        let stretches = store.engine.archive.records
+        var stretches = store.engine.archive.records
             .filter { ids.contains($0.id) }
             .sorted { $0.start < $1.start }
             .map { record in
-                Stretch(id: record.id, start: record.start, end: record.end, worked: record.workSeconds,
+                Stretch(id: record.id, start: record.start, end: record.end,
+                        worked: record.workSeconds(on: session.start, calendar: calendar),
                         note: store.sessionMetadata(for: record.id)?.note)
             }
+        if session.isRunning, store.engine.state != .idle, store.engine.activeThreadID == session.threadID {
+            let liveStart = store.engine.sessionStartDate
+            let liveEnd = max(liveStart, store.now())
+            let liveWorked = SessionRecord.dayBounds(session.start, calendar: calendar).map {
+                store.engine.elapsedInStretch(in: (start: $0.start, end: $0.end))
+            } ?? 0
+            if liveWorked > 0 || stretches.isEmpty {
+                let liveRecordID = store.engine.activeRecordID
+                stretches.append(Stretch(id: liveRecordID, start: liveStart, end: liveEnd, worked: liveWorked,
+                                         note: store.sessionMetadata(for: liveRecordID)?.note))
+                stretches.sort { $0.start < $1.start }
+            }
+        }
         let interval = DateInterval(start: session.start, end: max(session.start, session.end))
         let power = session.recordIDs.isEmpty ? nil
             : store.powerSummary(for: session.recordIDs, interval: interval)

@@ -81,7 +81,8 @@ enum ActivityDerivation {
         let credit = input.credit
         guard !credit.signals.isDisjoint(with: weak) else { return .activity(leader) }
         let without = CreditInput(beats: credit.beats, counted: credit.counted,
-                                  signals: credit.signals.subtracting(weak), purposeOverrides: credit.purposeOverrides)
+                                  signals: credit.signals.subtracting(weak), purposeOverrides: credit.purposeOverrides,
+                                  agent: credit.agent)
         return top(purposeSeconds(ActivityCredit.credit(without))) == leader ? .activity(leader) : .mixed
     }
 

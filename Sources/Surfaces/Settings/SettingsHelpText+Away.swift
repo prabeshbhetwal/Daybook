@@ -146,9 +146,9 @@ extension SettingsHelpText {
     static var privacy: [HelpEntry] {
         [
             HelpEntry("Storage", """
-                Where your history is kept: Local only, or backed up to iCloud while automatic backups go to \
-                iCloud Drive. Each session notes how it began and where its category came from. A remembered \
-                category choice lapses after 90 days unused.
+                Where your history is kept: Local only, or backed up to iCloud when automatic or manual \
+                backups go to iCloud Drive. Each session notes how it began and where its category came from. \
+                A remembered category choice lapses after 90 days unused.
                 """)
         ] + (ModelGate.modelAvailable ? [onDeviceAI] : [])
     }
@@ -162,9 +162,9 @@ extension SettingsHelpText {
         """)
 
     static let onDeviceAI = HelpEntry("Use on-device AI", """
-        Lets on-device AI write notes about your days, suggest names and categories for sessions and help \
-        History's search. Each question runs on this Mac in a fresh session, and nothing leaves it. Ask has \
-        its own switch.
+        Lets on-device AI write day notes, suggest names and categories and help History search. Each question \
+        runs on this Mac in a fresh session, and nothing leaves it. Ask opens with ⌘K and has a toolbar \
+        setting in General.
         """)
 
     static let backups: [HelpEntry] = [

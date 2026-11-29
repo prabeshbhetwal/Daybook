@@ -108,6 +108,13 @@ struct DailyGoal {
         let current = now()
         var reached: [TimeInterval] = []
         guard let firstAccurateDay = firstCompleteAccurateDay() else { return nil }
+        let todayStart = calendar.startOfDay(for: current)
+        let windowFloor = calendar.date(byAdding: .day, value: -windowDays, to: todayStart)
+            .map { max(calendar.startOfDay(for: $0), firstAccurateDay) } ?? firstAccurateDay
+        // Slice once to the lookback window so each day inside the loop scans
+        // only recent records instead of the full multi-year history.
+        let recentRecords = archive.records.filter { $0.end >= windowFloor && $0.start < todayStart }
+        let recentUsage = usage.filter { $0.end > windowFloor && $0.start < todayStart }
 
         for offset in 1...windowDays {
             guard let day = calendar.date(byAdding: .day, value: -offset, to: current) else {
@@ -121,9 +128,11 @@ struct DailyGoal {
             guard let dayEnd = SessionRecord.dayBounds(dayStart, calendar: calendar)?.end else {
                 continue
             }
+            let dayRecords = recentRecords.filter { $0.end >= dayStart && $0.start < dayEnd }
+            let dayUsage = recentUsage.filter { $0.end > dayStart && $0.start < dayEnd }
             let fullDay = FocusedActiveTime.seconds(
                 in: DateInterval(start: dayStart, end: dayEnd),
-                records: archive.records, usage: usage, running: nil, agent: agent)
+                records: dayRecords, usage: dayUsage, running: nil, agent: agent)
             guard fullDay > 0 else { continue }
 
             // Eligibility is full-day focused activity; the stored sample is
@@ -131,7 +140,7 @@ struct DailyGoal {
             let cutoff = historicalCutoff(on: dayStart, ending: dayEnd, matching: current)
             reached.append(FocusedActiveTime.seconds(
                 in: DateInterval(start: dayStart, end: cutoff),
-                records: archive.records, usage: usage, running: nil, agent: agent))
+                records: dayRecords, usage: dayUsage, running: nil, agent: agent))
         }
 
         guard reached.count >= FocusConstants.goalMedianMinimumDays else { return nil }

@@ -147,8 +147,15 @@ extension SessionEngine {
             if receiptReconciled { persist() }
             return
         case .paused:
-            if awayAtLaunch, let began = snapshot.awayStart {
-                awayInterval = (start: began, trigger: snapshot.awayTrigger ?? .screenLock)
+            if let began = snapshot.awayStart {
+                if awayAtLaunch {
+                    awayInterval = (start: began, trigger: snapshot.awayTrigger ?? .screenLock)
+                } else if let pauseBegan = pauseStartDate, began < pauseBegan {
+                    // An earlier lock/sleep predates the backdated idle pause:
+                    // keep the earlier absence boundary so locked time is never
+                    // credited as work on resume.
+                    pauseStartDate = max(sessionStartDate, began)
+                }
             }
             state = .paused(reason: snapshot.restoredPauseReason)
             if receiptReconciled { persist() }

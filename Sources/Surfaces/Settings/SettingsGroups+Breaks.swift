@@ -36,7 +36,6 @@ extension SettingsGroups {
                 toggleRow("Show break countdown in the menu bar", isOn: $model.menuBarShowsBreakCountdown)
                     .disabled(!model.showsMenuBarIcon)
             }
-            .disabled(!on)
         }
     }
 
@@ -45,8 +44,11 @@ extension SettingsGroups {
     private var rhythmPanel: some View {
         SurfacePanel(title: "Reminders", layout: layout) {
             toggleRow("Remind me to take breaks",
-                      detail: "Timed from typing and clicking, not from sessions.",
+                      detail: "Timed from recorded app use, not from sessions.",
                       isOn: $model.remindersEnabled)
+            if !model.isTrackingEnabled {
+                explanation("Record app use is off in Privacy & Data, so break reminders are paused.")
+            }
             rowDivider
             preferenceRow("Rhythm",
                           detail: model.breakRhythm.evidenceNote ?? "Your own numbers, set below.") {

@@ -2,13 +2,21 @@ import SwiftUI
 
 extension SplitOffer {
     /// What the offer says under its title: when the work changed, what it changed to, and what the part
-    /// after would be filed under. The totals do not move, and it says so.
+    /// after would be filed under. Only promises unchanged totals when the split tail stays in a focus category.
     var sentence: String {
         let moment = DateFormats.clockTime(at)
         var text = purpose.map { "From \(moment) this was mostly \($0.inSentence)." }
             ?? "From \(moment) the work changed."
-        text += " Splitting makes that part a session of its own, and your totals stay the same."
-        if case .chosen(let type, _) = choice { text += " It would be filed under \(type.displayName)." }
+        switch choice {
+        case .chosen(let type, _):
+            if type.countsAsFocus {
+                text += " Splitting makes that part a session of its own, and your focus total stays the same. It would be filed under \(type.displayName)."
+            } else {
+                text += " Splitting makes that part a session of its own, filed under \(type.displayName), which does not count towards focus totals."
+            }
+        case .ask:
+            text += " Splitting makes that part a session of its own under the category you pick below."
+        }
         return text
     }
 }

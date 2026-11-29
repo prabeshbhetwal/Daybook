@@ -272,11 +272,14 @@ struct HistoryAppLens: Equatable {
     private static func splitAtMidnight(_ piece: DateInterval, calendar: Calendar) -> [DateInterval] {
         var result: [DateInterval] = []
         var cursor = piece.start
-        while cursor < piece.end {
+        var steps = 0
+        while cursor < piece.end, steps < HistoryStats.maximumCalendarDaysPerRecord {
+            steps += 1
             // The day's real end: where a clock skips midnight, start of day
             // plus one day lands an hour past it.
-            let next = calendar.dateInterval(of: .day, for: cursor)?.end ?? piece.end
-            let end = min(next, piece.end)
+            let next = calendar.dateInterval(of: .day, for: cursor)?.end
+            let end = min(next.flatMap { $0 > cursor ? $0 : nil } ?? piece.end, piece.end)
+            guard end > cursor else { break }
             result.append(DateInterval(start: cursor, end: end))
             cursor = end
         }
@@ -286,9 +289,14 @@ struct HistoryAppLens: Equatable {
     private static func forEachHour(of piece: DateInterval, calendar: Calendar,
                                     _ body: (Date, TimeInterval) -> Void) {
         var cursor = piece.start
-        while cursor < piece.end {
+        var steps = 0
+        let limit = HistoryStats.maximumCalendarDaysPerRecord * 25
+        while cursor < piece.end, steps < limit {
+            steps += 1
             guard let hour = calendar.dateInterval(of: .hour, for: cursor) else { return }
-            let end = min(hour.end, piece.end)
+            let next = hour.end > cursor ? hour.end : cursor.addingTimeInterval(3_600)
+            let end = min(next, piece.end)
+            guard end > cursor else { return }
             body(hour.start, end.timeIntervalSince(cursor))
             cursor = end
         }

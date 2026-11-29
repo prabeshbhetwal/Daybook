@@ -84,9 +84,13 @@ extension SearchGrammar {
     }
 
     /// Saturday midnight to Monday midnight of the week `weeks` before this one.
+    /// Uses Monday-first weeks (`forPeriods`) so Saturday–Sunday holds in locales
+    /// whose calendar starts on Sunday.
     func weekend(weeksAgo weeks: Int) -> DateInterval? {
-        guard let week = shifted(.weekOfYear, by: -weeks),
-              let saturday = calendar.date(byAdding: .day, value: 5, to: week.start) else { return nil }
-        return DateInterval(start: calendar.startOfDay(for: saturday), end: week.end)
+        let iso = calendar.forPeriods
+        guard let anchor = iso.date(byAdding: .weekOfYear, value: -weeks, to: iso.startOfDay(for: now)),
+              let week = iso.dateInterval(of: .weekOfYear, for: anchor),
+              let saturday = iso.date(byAdding: .day, value: 5, to: week.start) else { return nil }
+        return DateInterval(start: iso.startOfDay(for: saturday), end: week.end)
     }
 }

@@ -260,6 +260,7 @@ extension SessionStore {
                              workType: engine.activeWorkType,
                              start: engine.sessionStartDate,
                              worked: engine.elapsed,
+                             pausedSpans: engine.runningPausedSpans,
                              agentSpans: engine.runningAgentSpans)
     }
 
@@ -273,15 +274,14 @@ extension SessionStore {
         let end = min(now, bounds.end)
         let start = max(running.start, bounds.start)
         guard end >= start else { return nil }
-        let fullSpan = max(0, now.timeIntervalSince(running.start))
-        let worked: TimeInterval
-        if fullSpan > 0 {
-            worked = running.worked * (end.timeIntervalSince(start) / fullSpan)
-        } else {
-            worked = running.worked
+        let worked = running.workSeconds(in: bounds, now: now)
+        let clippedPauses = running.pausedSpans?.compactMap { pause -> DateInterval? in
+            let low = max(pause.start, start), high = min(pause.end, end)
+            return high > low ? DateInterval(start: low, end: high) : nil
         }
         return RunningThread(recordID: running.recordID, threadID: running.threadID, name: running.name,
                              workType: running.workType, start: start, worked: worked,
+                             pausedSpans: clippedPauses,
                              agentSpans: running.agentSpans)
     }
 
@@ -649,6 +649,13 @@ extension SessionStore {
 
     func correctionScopeNote(expectedID: UUID) -> String? {
         guard let correction = corrections.first(where: { $0.id == expectedID }) else { return nil }
+        let isRestructure = correction.removedRecords != nil || correction.addedRecords != nil
+        if isRestructure {
+            return "Undo restores the session exactly as it was before this change."
+        }
+        if case .removed = correction.correction {
+            return nil
+        }
         let records = engine.archive.records.filter { $0.threadID == correction.threadID }
         let count = records.count + (engine.state != .idle && engine.activeThreadID == correction.threadID ? 1 : 0)
         guard count > 1 else { return nil }

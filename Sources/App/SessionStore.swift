@@ -4,8 +4,8 @@ import Combine
 
 /// The one bridge between `Core` and SwiftUI. Subscribes to the engine's
 /// callbacks and republishes them as `@Published` values; views never touch the
-/// engine directly. No `@State` anywhere in this app — the Command Line Tools
-/// SDK ships no `SwiftUIMacros` plugin, so view state lives in objects like this.
+/// engine directly. Uses `ObservableObject` rather than `@Observable` so the
+/// build stays free of Swift macro plugins under Command Line Tools.
 final class SessionStore: ObservableObject {
 
     let metadataArchive: SessionMetadataArchive
@@ -70,7 +70,7 @@ final class SessionStore: ObservableObject {
     var goalSnapshotToday: (key: String, items: [DailyGoalItem])?
     /// Whether yesterday was a perfect day, kept so the rail's per-second redraws do
     /// not read the recorded results; cleared when results are written.
-    var yesterdayPerfectCache: (day: String, perfect: Bool)?
+    var yesterdayPerfectCache: (day: String, dailyGoal: TimeInterval, evidence: EvidenceRevision, agentGoalRule: AgentGoalRule, runningStart: Date?, perfect: Bool)?
     @Published var quickStarts: [QuickStart] = []
     /// The activities the user pinned, in their order. Refreshed with the
     /// quick starts; edited through the methods below.
@@ -294,11 +294,33 @@ final class SessionStore: ObservableObject {
     /// History's tree: its index, its rows per parent place and its
     /// summaries per place, held until the archive changes.
     var historyTreeCache: HistoryTreeCache?
+    /// Lightweight signature of the live session so minute-scoped caches
+    /// invalidate immediately when a live session starts, pauses, stops, or
+    /// changes category within the same clock minute.
+    struct LiveSessionKey: Hashable {
+        let isIdle: Bool
+        let isRunning: Bool
+        let workType: WorkType
+        let start: Date?
+        let threadID: UUID?
+    }
+
+    var liveSessionKey: LiveSessionKey {
+        LiveSessionKey(
+            isIdle: engine.state == .idle,
+            isRunning: engine.state.isRunning,
+            workType: engine.activeWorkType,
+            start: engine.state == .idle ? nil : engine.sessionStartDate,
+            threadID: engine.state == .idle ? nil : engine.activeThreadID)
+    }
+
     /// The dashboard rail's figures for a day History has open.
-    var storyRailDayCache: (day: Date, revision: EvidenceRevision, minute: Int, reading: StoryRailDay)?
+    var storyRailDayCache: (day: Date, revision: EvidenceRevision, minute: Int,
+                            dailyGoal: TimeInterval, agentGoalRule: AgentGoalRule,
+                            live: LiveSessionKey, reading: StoryRailDay)?
     /// A day's focus by purpose for activity goals, held like the rail's figures.
     var focusByPurposeCache: (day: Date, revision: EvidenceRevision, minute: Int, overrides: String,
-                              value: [String: TimeInterval])?
+                              live: LiveSessionKey, value: [String: TimeInterval])?
     var historyTreeComputeCount = 0
     /// The find bar's app list, sorted by name once per archive state; it
     /// was sorted afresh on every render, once a second.
@@ -504,10 +526,20 @@ final class SessionStore: ObservableObject {
             self.objectWillChange.send()
         }
         apply(engine.state)
+        if schedulesTicker {
+            dayChangeObserver = NotificationCenter.default.addObserver(
+                forName: .NSCalendarDayChanged, object: nil, queue: .main
+            ) { [weak self] _ in
+                self?.refresh()
+            }
+        }
     }
+
+    private var dayChangeObserver: NSObjectProtocol?
 
     deinit {
         ticker?.invalidate()
         powerMonitor?.stop()
+        if let dayChangeObserver { NotificationCenter.default.removeObserver(dayChangeObserver) }
     }
 }

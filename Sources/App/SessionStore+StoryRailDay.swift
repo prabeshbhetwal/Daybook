@@ -30,8 +30,13 @@ extension SessionStore {
         } ?? false
         let minute = isCurrentDay || runningTouchesDay ? Int(now().timeIntervalSinceReferenceDate / 60) : 0
         let revision = evidenceRevision
+        let dailyGoal = engine.store.dailyGoal
+        let agentGoalRule = engine.store.agentGoalRule
+        let live = isCurrentDay || runningTouchesDay ? liveSessionKey
+            : LiveSessionKey(isIdle: true, isRunning: false, workType: .deepWork, start: nil, threadID: nil)
         if let cached = storyRailDayCache, cached.day == day, cached.revision == revision,
-           cached.minute == minute {
+           cached.minute == minute, cached.dailyGoal == dailyGoal, cached.agentGoalRule == agentGoalRule,
+           cached.live == live {
             return cached.reading
         }
         let reading: StoryRailDay
@@ -53,18 +58,20 @@ extension SessionStore {
             reading = StoryRailDay(goal: GoalProgress(goal: engine.store.dailyGoal, achieved: 0, typical: nil),
                                    apps: [], rhythm: [], rhythmPeak: nil)
         }
-        storyRailDayCache = (day, revision, minute, reading)
+        storyRailDayCache = (day, revision, minute, dailyGoal, agentGoalRule, live, reading)
         return reading
     }
 
     /// Eight credit calls, one per block, made once a minute at most: the
-    /// reading above is cached on the evidence and the minute.
+    /// reading above is cached on the evidence and the minute. Uses hands-on
+    /// focus (`agent: .youOnly`) because `RhythmBlock` partitions recorded
+    /// foreground app use into focus vs other app use.
     private func rhythmBlocks(segments: [TimelineSegment], day: Date,
                               usage: [AppUsageSession]) -> [RhythmBlock] {
         let records = engine.archive.records
         let running = storyRunningSpan
         return Rhythm.blocks(segments: segments, day: day, now: now()) { block in
-            storyCreditedFocusSeconds(in: block, records: records, usage: usage, running: running)
+            storyCreditedFocusSeconds(in: block, records: records, usage: usage, running: running, agent: .youOnly)
         }
     }
 

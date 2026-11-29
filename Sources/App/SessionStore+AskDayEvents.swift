@@ -89,7 +89,12 @@ extension SessionStore {
         if let pending = pendingAwayRange {
             found.formUnion(touched(DateInterval(start: pending.start, end: max(pending.start, pending.end))))
         }
-        // A break still going is not in the archive yet.
+        // A break still going is not in the archive yet (either a timed
+        // `activeBreak` or a legacy `.breakTime` session).
+        if let activeBreak = engine.activeBreak {
+            found.formUnion(touched(DateInterval(start: activeBreak.start,
+                                                 end: max(activeBreak.start, now()))))
+        }
         if engine.state != .idle, engine.activeWorkType == .breakTime {
             found.formUnion(touched(DateInterval(start: engine.sessionStartDate,
                                                  end: max(engine.sessionStartDate, now()))))
@@ -118,6 +123,22 @@ extension SessionStore {
             found.append((rest.start, 0, AskEventItem(
                 kind: .breakTaken(name: rest.name == "Break" ? nil : rest.name, running: going),
                 from: askTime(rest.start), to: going ? nil : askTime(rest.end), length: rest.length)))
+        }
+        if let activeBreak = engine.activeBreak,
+           let bounds = SessionRecord.dayBounds(day, calendar: calendar) {
+            let moment = now()
+            let start = max(activeBreak.start, bounds.start)
+            let end = min(max(activeBreak.start, moment), bounds.end)
+            if end > start || (activeBreak.start >= bounds.start && activeBreak.start < bounds.end) {
+                let length = max(0, end.timeIntervalSince(start))
+                let going = calendar.isDate(moment, inSameDayAs: day)
+                let label = activeBreak.label.flatMap { $0.isEmpty || $0 == "Break" ? nil : $0 }
+                breaks += 1
+                breakTime += length
+                found.append((start, 0, AskEventItem(
+                    kind: .breakTaken(name: label, running: going),
+                    from: askTime(start), to: going ? nil : askTime(end), length: length)))
+            }
         }
         for entry in projection.chronology {
             switch entry {

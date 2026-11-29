@@ -10,6 +10,9 @@ struct ThreadSummary: Identifiable, Equatable {
     let firstStart: Date
     let lastEnd: Date
     let isRunning: Bool
+    /// Where the live stretch itself began, so `segmentRanges` never bridges a
+    /// break between an earlier archived stretch and the running one.
+    var runningStart: Date? = nil
     var id: UUID { threadID }
 }
 
@@ -23,8 +26,30 @@ struct RunningThread: Equatable {
     let workType: WorkType
     let start: Date
     let worked: TimeInterval
+    /// The running session's known pauses, the live one included, when they
+    /// add up to its paused total. Nil falls back to even proration across the span.
+    var pausedSpans: [DateInterval]? = nil
     /// The running session's Agent lane so far.
     var agentSpans: [AgentSpan]? = nil
+
+    /// The work this live stretch contributes to `range`, subtracting known
+    /// pauses before falling back to even proration. Mirrors `SessionRecord.workSeconds(in:)`.
+    func workSeconds(in range: (start: Date, end: Date), now: Date) -> TimeInterval {
+        let span = max(0, now.timeIntervalSince(start))
+        guard span > 0 else {
+            return (now >= range.start && now < range.end) ? worked : 0
+        }
+        let low = max(start, range.start)
+        let high = min(now, range.end)
+        guard high > low else { return 0 }
+        if let pausedSpans,
+           let allocated = PauseAllocation.workSeconds(worked, start: start, end: now,
+                                                       range: range, pausedSpans: pausedSpans,
+                                                       pausedTotal: max(0, span - worked)) {
+            return allocated
+        }
+        return worked * (high.timeIntervalSince(low) / span)
+    }
 }
 
 /// What a thread was worked *in*.
@@ -75,6 +100,7 @@ struct ThreadStats {
         var first: Date
         var last: Date
         var live: Bool
+        var runningStart: Date? = nil
     }
 
     /// Newest last-end first. The running session, if any, is folded into its
@@ -139,6 +165,7 @@ struct ThreadStats {
                 existing.workType = running.workType
                 existing.last = max(existing.last, end)
                 existing.live = true
+                existing.runningStart = running.start
                 byThread[running.threadID] = existing
             } else {
                 order.append(running.threadID)
@@ -148,7 +175,8 @@ struct ThreadStats {
                                                          segments: 1,
                                                          first: running.start,
                                                          last: end,
-                                                         live: true)
+                                                         live: true,
+                                                         runningStart: running.start)
             }
         }
         return order.compactMap { id -> ThreadSummary? in
@@ -160,7 +188,8 @@ struct ThreadStats {
                                  segments: entry.segments,
                                  firstStart: entry.first,
                                  lastEnd: entry.last,
-                                 isRunning: entry.live)
+                                 isRunning: entry.live,
+                                 runningStart: entry.runningStart)
         }
         .sorted {
             if $0.lastEnd != $1.lastEnd { return $0.lastEnd > $1.lastEnd }
@@ -227,9 +256,8 @@ struct ThreadStats {
             .filter { $0.threadID == thread.threadID }
             .map { (start: $0.start, end: $0.end) }
         if thread.isRunning {
-            // The live segment: from the thread's last recorded end, or its own
-            // start if there is none, up to now.
-            ranges.append((start: ranges.last?.end ?? thread.firstStart, end: now()))
+            let liveStart = thread.runningStart ?? ranges.last?.end ?? thread.firstStart
+            ranges.append((start: liveStart, end: max(liveStart, now())))
         }
         return ranges
     }

@@ -43,6 +43,8 @@ struct SessionCardSignature: Equatable {
     var aiMark = false
     /// The person's app categories: the card groups its apps by them.
     var purposeOverrides: [String: String] = [:]
+    /// The work-type catalogue revision: category renames, icons, and hues redraw finished cards.
+    var catalogueGeneration: UInt64 = 0
 
     /// The store-side reads, taken once for the card's stretches.
     static func noteFacts(of recordIDs: [UUID], in store: SessionStore)
