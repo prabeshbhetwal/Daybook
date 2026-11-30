@@ -149,7 +149,7 @@ enum AskGoalsChecks: CheckSuite {
         var problems: [String] = []
         let names = AskLookups.all.map(\.spec.name)
         let order = ["focusTotals", "compareFocus", "bestHours", "findSessions", "appTime", "dayEvents",
-                     "sessionDetail", "goals"]
+                     "sessionDetail", "goals", "daybookGuide", "proposeSettingChange"]
         expect(names == order, "the catalogue lists \(names), not \(order)", &problems)
         let description = "Returns the daily goal, progress towards it today, the days a period met it, the current "
             + "and longest streak, and the awards earned and still to earn."

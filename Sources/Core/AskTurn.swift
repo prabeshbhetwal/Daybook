@@ -38,15 +38,18 @@ struct AskTurn: Identifiable, Equatable {
     var provenance: [String]
     /// The places the answer rests on, picked when it finishes; none before then.
     var sources: [AskSource]
+    /// Confirmed setting-change or Open-Settings action cards attached when finished.
+    var offers: [AskSettingOffer]
 
     init(id: UUID = UUID(), question: String, answer: String = "", state: AskTurnState = .lookingUp(nil),
-         provenance: [String] = [], sources: [AskSource] = []) {
+         provenance: [String] = [], sources: [AskSource] = [], offers: [AskSettingOffer] = []) {
         self.id = id
         self.question = question
         self.answer = answer
         self.state = state
         self.provenance = provenance
         self.sources = sources
+        self.offers = offers
     }
 }
 

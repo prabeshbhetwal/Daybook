@@ -119,6 +119,7 @@ extension AskModel {
             $0.provenance = gate.provenance
             $0.sources = AskSourcePicker.sources(answer: $0.answer, lookups: gate.lookups,
                                                  calendar: gate.calendar, now: gate.asked)
+            $0.offers = gate.offers
         }
         closeRun()
     }

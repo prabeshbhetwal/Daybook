@@ -13,6 +13,10 @@ enum AskRequest: Equatable, Sendable {
     case sessionDetail(AskRange, words: String?)
     /// No range gives the goal, today's progress, the streak and the awards only.
     case goals(AskRange?)
+    /// How Daybook works, counting rules, or current values of Daybook settings.
+    case guide(topic: String)
+    /// Proposes a confirmed one-click setting change (read-only until user clicks Apply).
+    case proposeSetting(setting: String, value: String)
 
     /// Periods by their titles, so a named month reads `August 2026`, not `2026-08`.
     var provenance: String {
@@ -28,6 +32,8 @@ enum AskRequest: Equatable, Sendable {
         case let .dayEvents(range): return "what happened (\(range.title))"
         case let .sessionDetail(range, words): return "session detail" + Self.matching(words) + " (\(range.title))"
         case let .goals(range): return range.map { "goals (\($0.title))" } ?? "goals"
+        case let .guide(topic): return "Daybook guide (\(topic))"
+        case let .proposeSetting(setting, _): return "setting “\(setting)”"
         }
     }
 
@@ -88,11 +94,12 @@ struct AskTotals {
     var namesLongest: Bool { sessions > 1 }
 }
 
-/// One session in a list: the day and time it began in the range, its name,
+/// One session in a list: the day and clock span in the range, its name,
 /// the work inside the range and the note line that matched.
 struct AskSessionLine {
     let day: String
     let time: String
+    var endTime: String = ""
     let name: String
     let worked: TimeInterval
     var note: String?

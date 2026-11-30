@@ -199,6 +199,9 @@ struct HistorySessionPick: Hashable {
     @Published var settingsQuery: String = ""
     /// Read by `MainWindowModel+Ask.swift`, which cannot see a private one.
     private(set) weak var store: SessionStore?
+    /// Live settings model, wired by `AppCoordinator` so Ask confirmation cards
+    /// apply changes through the exact same path as the Settings window.
+    private(set) weak var settings: SettingsModel?
     /// Ask Daybook's model, built the first time Ask is opened, so with Ask
     /// never used nothing of it exists. Set only in `MainWindowModel+Ask.swift`.
     var askModel: AskModel?
@@ -240,8 +243,10 @@ struct HistorySessionPick: Hashable {
 
     init(opening route: AppTab = .story,
          requestedDate: Date? = nil,
-         store: SessionStore? = nil) {
+         store: SessionStore? = nil,
+         settings: SettingsModel? = nil) {
         self.requestedDate = requestedDate
+        self.settings = settings
         // A model built on a sheet's route is already presenting that sheet, or
         // restoring one would show the story with no sign of what was asked for.
         switch route {
@@ -585,6 +590,12 @@ struct HistorySessionPick: Hashable {
     }
 
     func openSettings() {
+        openSheet(.settings)
+    }
+
+    func openSettings(section: SettingsSection) {
+        settingsSection = section
+        settingsQuery = ""
         openSheet(.settings)
     }
 

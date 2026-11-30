@@ -60,7 +60,9 @@ extension SessionStore {
         for clip in found.prefix(10) {
             let day = clip.days.min() ?? clip.hit.day
             let start = clip.spans.map(\.start).min().map { max($0, day) }
+            let end = clip.spans.map(\.end).max()
             lines.append(AskSessionLine(day: askDay(day), time: start.map(askTime) ?? "",
+                                        endTime: end.map(askTime) ?? "",
                                         name: clip.hit.name, worked: clip.worked, note: askNote(for: clip.hit)))
             links.append(askSessionLink(thread: clip.hit.threadID, name: clip.hit.name, day: day, role: .session))
         }

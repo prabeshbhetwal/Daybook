@@ -267,6 +267,7 @@ extension SelfTest {
             + LeanArchitectureChecks.tests
             + StretchIsolationAndWatchingChecks.tests
             + SessionChronologyTreeChecks.tests
+            + AskHarnessPolishChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

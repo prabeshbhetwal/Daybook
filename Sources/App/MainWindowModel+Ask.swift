@@ -33,7 +33,7 @@ extension MainWindowModel {
     /// window (Settings, Awards) closes first, and the panel then opens rather
     /// than toggles, since it cannot be seen under that sheet.
     func openAsk() {
-        if askModel == nil, let store { askModel = AskModel(store: store) }
+        if askModel == nil, let store { askModel = AskModel(store: store, settings: settings) }
         switch askOpensAs {
         case .sheet:
             askPanelOpen = false
@@ -58,6 +58,10 @@ extension MainWindowModel {
             open(tab: .awards)
             return
         }
+        if case let .settings(raw) = link.target {
+            openSettings(section: SettingsSection(rawValue: raw) ?? .general)
+            return
+        }
         open(tab: .review)
         switch link.target {
         case .day(let day):
@@ -72,7 +76,7 @@ extension MainWindowModel {
             openHistory(place: place)
         case .history:
             navigateHistory(to: nil)
-        case .awards:
+        case .awards, .settings:
             break
         }
     }

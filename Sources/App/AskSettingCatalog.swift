@@ -1,0 +1,701 @@
+import Foundation
+
+/// Read-only setting-change evaluator + explicit user-confirmed Apply/Undo
+/// executor for Ask Daybook.
+///
+/// INVARIANT: `evaluate(setting:value:store:)` MUST NEVER mutate UserDefaults,
+/// `PersistenceStore`, `SettingsModel`, or any archive. Changes take effect
+/// strictly inside `apply(_:store:settings:)` / `undo(_:store:settings:)` after
+/// the user clicks the confirmation card in `AskTurnView`.
+enum AskSettingCatalog {
+    private static let idleOptions: [TimeInterval] = [0, 120, 300, 600, 900, 1_200, 1_800]
+    private static let awayPromptOptions: [TimeInterval] = [0, 300, 600, 900, 1_800, 3_600]
+    private static let longAwayOptions: [TimeInterval] = [0, 3_600, 7_200, 10_800, 14_400, 21_600, 28_800]
+    private static let fullPromptOptions: [TimeInterval] = [0, 1_200, 1_800, 2_700, 3_600, 5_400, 7_200]
+    private static let autoStopOptions: [TimeInterval] = [0, 300, 600, 900, 1_200, 1_800, 2_700, 3_600]
+    private static let streakOptions: [TimeInterval] = [300, 600, 900, 1_500, 1_800, 2_700, 3_600]
+    private static let minSessionOptions: [TimeInterval] = [10, 30, 60, 120, 300]
+    private static let continueOptions: [TimeInterval] = [3_600, 7_200, 14_400, 21_600, 43_200, 86_400]
+    private static let agentLimitOptions: [TimeInterval] = [0, 1_800, 3_600, 7_200, 14_400]
+    private static let quietFoldOptions: [Int] = [0, 2, 3, 5, 8]
+    private static let paceWindowOptions: [Int] = [7, 14, 21, 30]
+    private static let zoomOptions: [Int] = [80, 90, 100, 110, 120, 130, 140, 150, 160]
+
+    // MARK: - Read-only proposal evaluation
+
+    static func evaluate(setting rawSetting: String, value rawValue: String, store: SessionStore) -> AskLookupResult {
+        let key = SearchWords.fold(rawSetting)
+        let val = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let valFold = SearchWords.fold(val)
+        let prefs = store.engine.store
+
+        func settingsLink(_ section: SettingsSection, _ label: String) -> AskLink {
+            AskLink(target: .settings(section.rawValue), label: "Settings · \(label)", role: .settings,
+                    names: [label, "Settings"])
+        }
+
+        func openOnly(title: String, section: SettingsSection, sectionTitle: String, reason: String) -> AskLookupResult {
+            let offer = AskSettingOffer(title: title, currentLabel: "", proposedLabel: "Open Settings · \(sectionTitle)",
+                                        section: section.rawValue, sectionTitle: sectionTitle,
+                                        kind: .openSettings(section: section.rawValue))
+            return AskLookupResult(text: AskFacts.capped(reason),
+                                   links: [settingsLink(section, sectionTitle)],
+                                   offers: [offer])
+        }
+
+        func propose(idKey: String, title: String, section: SettingsSection, sectionTitle: String,
+                     currentRaw: String, proposedRaw: String,
+                     currentLabel: String, proposedLabel: String) -> AskLookupResult {
+            if currentRaw == proposedRaw {
+                return AskLookupResult(
+                    text: AskFacts.capped("\(title) is already set to \(currentLabel)."),
+                    links: [settingsLink(section, sectionTitle)])
+            }
+            let offer = AskSettingOffer(title: title,
+                                        currentLabel: currentLabel,
+                                        proposedLabel: proposedLabel,
+                                        section: section.rawValue,
+                                        sectionTitle: sectionTitle,
+                                        kind: .change(key: idKey, proposedRaw: proposedRaw, previousRaw: currentRaw))
+            return AskLookupResult(
+                text: AskFacts.capped("Prepared a confirmation button to change \(title) from \(currentLabel) to \(proposedLabel). Nothing has changed yet—tell the user to click Apply below."),
+                links: [settingsLink(section, sectionTitle)],
+                offers: [offer])
+        }
+
+        // 1. Sensitive / system / privacy / complex settings -> Open Settings card only
+        if matches(key, ["login", "open at login", "startup"]) {
+            return openOnly(title: "Open at login", section: .general, sectionTitle: "General",
+                            reason: "Open at login registers a macOS login item, so it must be toggled directly in Settings › General.")
+        }
+        if matches(key, ["shortcut", "hotkey", "keyboard"]) {
+            return openOnly(title: "Global shortcut", section: .general, sectionTitle: "General",
+                            reason: "The global keyboard shortcut needs a key-chord capture in Settings › General.")
+        }
+        if matches(key, ["haptic", "mx master", "vibration"]) {
+            return openOnly(title: "Haptic feedback", section: .general, sectionTitle: "General",
+                            reason: "Haptic feedback can request macOS hardware permissions, so toggle it in Settings › General.")
+        }
+        if matches(key, ["record app", "tracking", "usage recording"]) {
+            return openOnly(title: "Record app use", section: .tracking, sectionTitle: "Privacy & Data",
+                            reason: "Record app use controls privacy and disables goals and rules when turned off, so change it in Settings › Privacy & Data.")
+        }
+        if matches(key, ["apple intelligence", "on-device ai", "on device ai"]) {
+            return openOnly(title: "Use on-device AI", section: .tracking, sectionTitle: "Privacy & Data",
+                            reason: "On-device AI controls privacy features across Daybook, so change it in Settings › Privacy & Data.")
+        }
+        if matches(key, ["site signal", "browser tab", "remember site"]) {
+            return openOnly(title: "Site signal", section: .tracking, sectionTitle: "Privacy & Data",
+                            reason: "Site signal requires explicit browser consent and Accessibility permissions in Settings › Privacy & Data.")
+        }
+        if matches(key, ["backup", "icloud"]) {
+            return openOnly(title: "Automatic backups", section: .data, sectionTitle: "Privacy & Data",
+                            reason: "Backup schedules, folders, and pruning affect your saved archives, so configure them in Settings › Privacy & Data.")
+        }
+        if matches(key, ["update", "sparkle"]) {
+            return openOnly(title: "Updates", section: .updates, sectionTitle: "About & Updates",
+                            reason: "Automatic update settings are managed in Settings › About & Updates.")
+        }
+        if matches(key, ["hand off", "handoff", "labs"]) {
+            return openOnly(title: "Hand off to agent", section: .labs, sectionTitle: "Labs",
+                            reason: "Experimental Labs features must be opted into directly in Settings › Labs.")
+        }
+        if matches(key, ["activity rule"]) && !matches(key, ["use my activity", "enable", "toggle"]) {
+            return openOnly(title: "Activity rules", section: .activities, sectionTitle: "Activities",
+                            reason: "Creating or editing individual activity rules is done in Settings › Activities.")
+        }
+
+        // 2. Safe, reversible settings
+        if matches(key, ["daily goal", "focus goal", "goal"]) {
+            guard let seconds = parseDuration(valFold),
+                  let snapped = nearest(seconds, in: FocusConstants.dailyGoalOptions) else {
+                return AskLookupResult(text: "Daily goal supports 30m to 12h (e.g. 2h, 4h, 5h, 6h). Ask which target the user wants.",
+                                       links: [settingsLink(.focus, "Sessions")])
+            }
+            return propose(idKey: "dailyGoal", title: "Daily goal", section: .focus, sectionTitle: "Sessions",
+                           currentRaw: String(Int(prefs.dailyGoal)), proposedRaw: String(Int(snapped)),
+                           currentLabel: DurationText.compact(prefs.dailyGoal), proposedLabel: DurationText.compact(snapped))
+        }
+
+        if matches(key, ["appearance", "theme", "dark mode", "light mode"]) {
+            let target: AppearancePreference?
+            if valFold.contains("dark") { target = .dark }
+            else if valFold.contains("light") { target = .light }
+            else if valFold.contains("system") || valFold.contains("auto") { target = .system }
+            else { target = nil }
+            guard let target else {
+                return AskLookupResult(text: "Appearance supports System, Light, or Dark.",
+                                       links: [settingsLink(.appearance, "General")])
+            }
+            return propose(idKey: "appearance", title: "Appearance", section: .appearance, sectionTitle: "General",
+                           currentRaw: prefs.appearanceRawValue, proposedRaw: target.rawValue,
+                           currentLabel: AskDaybookGuide.appearanceLabel(prefs.appearanceRawValue),
+                           proposedLabel: AskDaybookGuide.appearanceLabel(target.rawValue))
+        }
+
+        if matches(key, ["density", "compact"]) {
+            let target: InterfaceDensity? = valFold.contains("compact") ? .compact
+                : (valFold.contains("comfort") || valFold.contains("normal") || valFold.contains("regular")) ? .comfortable : nil
+            guard let target else {
+                return AskLookupResult(text: "Interface density supports Comfortable or Compact.",
+                                       links: [settingsLink(.appearance, "General")])
+            }
+            return propose(idKey: "density", title: "Interface density", section: .appearance, sectionTitle: "General",
+                           currentRaw: prefs.interfaceDensityRawValue, proposedRaw: target.rawValue,
+                           currentLabel: prefs.interfaceDensityRawValue == "compact" ? "Compact" : "Comfortable",
+                           proposedLabel: target == .compact ? "Compact" : "Comfortable")
+        }
+
+        if matches(key, ["zoom", "scale", "text size"]) {
+            guard let pct = parseZoomPercent(valFold), let snapped = nearestInt(pct, in: zoomOptions) else {
+                return AskLookupResult(text: "Zoom supports 80% to 160% in 10% steps (e.g. 90%, 100%, 110%, 120%).",
+                                       links: [settingsLink(.appearance, "General")])
+            }
+            return propose(idKey: "zoom", title: "Interface zoom", section: .appearance, sectionTitle: "General",
+                           currentRaw: "\(prefs.interfaceZoomPercent)", proposedRaw: "\(snapped)",
+                           currentLabel: "\(prefs.interfaceZoomPercent)%", proposedLabel: "\(snapped)%")
+        }
+
+        if matches(key, ["ask placement", "open ask", "side panel", "ask panel", "ask sheet"]) {
+            let target: AskPlacement? = valFold.contains("panel") || valFold.contains("side") ? .panel
+                : valFold.contains("sheet") ? .sheet : nil
+            guard let target else {
+                return AskLookupResult(text: "Open Ask in supports Sheet or Side panel.",
+                                       links: [settingsLink(.general, "General")])
+            }
+            return propose(idKey: "askPlacement", title: "Open Ask in", section: .general, sectionTitle: "General",
+                           currentRaw: prefs.askPlacement.rawValue, proposedRaw: target.rawValue,
+                           currentLabel: prefs.askPlacement == .panel ? "Side panel" : "Sheet",
+                           proposedLabel: target == .panel ? "Side panel" : "Sheet")
+        }
+
+        if matches(key, ["ask button", "show ask"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Show Ask in toolbar supports On or Off.", links: [settingsLink(.general, "General")])
+            }
+            return propose(idKey: "showsAskButton", title: "Show Ask in toolbar", section: .general, sectionTitle: "General",
+                           currentRaw: flagRaw(prefs.showsAskButton), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.showsAskButton), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["timeline label", "story timestamp", "timestamp"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Show Story timestamps supports On or Off.", links: [settingsLink(.appearance, "General")])
+            }
+            return propose(idKey: "showsTimelineLabels", title: "Show Story timestamps", section: .appearance, sectionTitle: "General",
+                           currentRaw: flagRaw(prefs.showsTimelineLabels), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.showsTimelineLabels), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["expand entry", "expand detail", "expand by default"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Expand entry details by default supports On or Off.", links: [settingsLink(.appearance, "General")])
+            }
+            return propose(idKey: "expandsEntryDetails", title: "Expand entry details by default", section: .appearance, sectionTitle: "General",
+                           currentRaw: flagRaw(prefs.expandsEntryDetails), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.expandsEntryDetails), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["quiet fold", "fold quiet"]) {
+            let parsed: Int? = valFold.contains("never") || valFold == "off" || valFold == "0" ? 0 : Int(valFold.filter(\.isNumber))
+            guard let parsed, let snapped = nearestInt(parsed, in: quietFoldOptions) else {
+                return AskLookupResult(text: "Fold quiet stretches supports Never, 2, 3, 5, or 8 rows.", links: [settingsLink(.appearance, "General")])
+            }
+            return propose(idKey: "quietFold", title: "Fold quiet stretches", section: .appearance, sectionTitle: "General",
+                           currentRaw: "\(prefs.quietFold)", proposedRaw: "\(snapped)",
+                           currentLabel: prefs.quietFold == 0 ? "Never" : "After \(prefs.quietFold) rows",
+                           proposedLabel: snapped == 0 ? "Never" : "After \(snapped) rows")
+        }
+
+        if matches(key, ["menu bar time", "session time in the menu bar"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Show session time in menu bar supports On or Off.", links: [settingsLink(.general, "General")])
+            }
+            return propose(idKey: "menuBarShowsTime", title: "Show session time in menu bar", section: .general, sectionTitle: "General",
+                           currentRaw: flagRaw(prefs.menuBarShowsTime), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.menuBarShowsTime), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["menu bar icon"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Show icon in menu bar supports On or Off.", links: [settingsLink(.general, "General")])
+            }
+            return propose(idKey: "showsMenuBarIcon", title: "Show icon in menu bar", section: .general, sectionTitle: "General",
+                           currentRaw: flagRaw(prefs.showsMenuBarIcon), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.showsMenuBarIcon), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["dock"]) {
+            let target: DockIconMode? = valFold.contains("always") ? .always
+                : (valFold.contains("never") || valFold == "off" || valFold.contains("hide")) ? .never
+                : (valFold.contains("window") || valFold.contains("open")) ? .whileWindowOpen : nil
+            guard let target else {
+                return AskLookupResult(text: "Dock icon supports While window is open, Always, or Never.", links: [settingsLink(.general, "General")])
+            }
+            return propose(idKey: "dockIconMode", title: "Dock icon", section: .general, sectionTitle: "General",
+                           currentRaw: prefs.dockIconModeRawValue, proposedRaw: target.rawValue,
+                           currentLabel: AskDaybookGuide.dockModeLabel(prefs.dockIconModeRawValue),
+                           proposedLabel: AskDaybookGuide.dockModeLabel(target.rawValue))
+        }
+
+        if matches(key, ["idle pause", "pause after no input", "no input"]) {
+            guard let seconds = parseDurationOrNever(valFold), let snapped = nearest(seconds, in: idleOptions) else {
+                return AskLookupResult(text: "Pause after no input supports 2m, 5m, 10m, 15m, 20m, 30m, or Never.", links: [settingsLink(.away, "Away")])
+            }
+            return propose(idKey: "idlePauseThreshold", title: "Pause after no input", section: .away, sectionTitle: "Away",
+                           currentRaw: String(Int(prefs.idlePauseThreshold)), proposedRaw: String(Int(snapped)),
+                           currentLabel: AskDaybookGuide.durationOrNever(prefs.idlePauseThreshold),
+                           proposedLabel: AskDaybookGuide.durationOrNever(snapped))
+        }
+
+        if matches(key, ["away prompt", "ask me after", "break threshold", "away threshold"]) {
+            guard let seconds = parseDurationOrNever(valFold), let snapped = nearest(seconds, in: awayPromptOptions) else {
+                return AskLookupResult(text: "Ask me after (away prompt) supports 5m, 10m, 15m, 30m, 60m, or Never.", links: [settingsLink(.away, "Away")])
+            }
+            return propose(idKey: "breakThreshold", title: "Ask me after (away prompt)", section: .away, sectionTitle: "Away",
+                           currentRaw: String(Int(prefs.breakThreshold)), proposedRaw: String(Int(snapped)),
+                           currentLabel: AskDaybookGuide.durationOrNever(prefs.breakThreshold),
+                           proposedLabel: AskDaybookGuide.durationOrNever(snapped))
+        }
+
+        if matches(key, ["long away", "stop session after"]) {
+            guard let seconds = parseDurationOrNever(valFold), let snapped = nearest(seconds, in: longAwayOptions) else {
+                return AskLookupResult(text: "Stop session after supports 1h, 2h, 3h, 4h, 6h, 8h, or Never.", links: [settingsLink(.away, "Away")])
+            }
+            return propose(idKey: "longAwayCap", title: "Stop session after", section: .away, sectionTitle: "Away",
+                           currentRaw: String(Int(prefs.longAwayCap)), proposedRaw: String(Int(snapped)),
+                           currentLabel: AskDaybookGuide.durationOrNever(prefs.longAwayCap),
+                           proposedLabel: AskDaybookGuide.durationOrNever(snapped))
+        }
+
+        if matches(key, ["full screen prompt", "full-screen prompt", "full prompt"]) {
+            guard let seconds = parseDurationOrNever(valFold), let snapped = nearest(seconds, in: fullPromptOptions) else {
+                return AskLookupResult(text: "Full-screen prompt after supports 20m, 30m, 45m, 60m, 90m, 120m, or Never.", links: [settingsLink(.away, "Away")])
+            }
+            let current = prefs.fullPromptAfter ?? 0
+            return propose(idKey: "fullPromptAfter", title: "Full-screen prompt after", section: .away, sectionTitle: "Away",
+                           currentRaw: String(Int(current)), proposedRaw: String(Int(snapped)),
+                           currentLabel: AskDaybookGuide.durationOrNever(current),
+                           proposedLabel: AskDaybookGuide.durationOrNever(snapped))
+        }
+
+        if matches(key, ["agent quiet", "agent at work", "agent policy"]) {
+            let target: AgentQuietPolicy?
+            if valFold.contains("separat") { target = .trackSeparately }
+            else if valFold.contains("count") || valFold.contains("work") { target = .countAsWork }
+            else if valFold.contains("pause") || valFold.contains("quiet") { target = .pauseQuietly }
+            else if valFold.contains("ignore") || valFold == "off" { target = .ignore }
+            else { target = nil }
+            guard let target else {
+                return AskLookupResult(text: "Agent at work supports Track separately, Count as work, Pause quietly, or Ignore.", links: [settingsLink(.away, "Away")])
+            }
+            return propose(idKey: "agentQuietPolicy", title: "Agent at work", section: .away, sectionTitle: "Away",
+                           currentRaw: prefs.agentQuietPolicy.rawValue, proposedRaw: target.rawValue,
+                           currentLabel: AskDaybookGuide.agentPolicyLabel(prefs.agentQuietPolicy),
+                           proposedLabel: AskDaybookGuide.agentPolicyLabel(target))
+        }
+
+        if matches(key, ["agent limit", "unattended agent"]) {
+            guard let seconds = parseDurationOrNever(valFold), let snapped = nearest(seconds, in: agentLimitOptions) else {
+                return AskLookupResult(text: "Unattended agent limit supports 30m, 1h, 2h, 4h, or No limit.", links: [settingsLink(.away, "Away")])
+            }
+            return propose(idKey: "agentUnattendedLimit", title: "Unattended agent limit", section: .away, sectionTitle: "Away",
+                           currentRaw: String(Int(prefs.agentUnattendedLimit)), proposedRaw: String(Int(snapped)),
+                           currentLabel: prefs.agentUnattendedLimit <= 0 ? "No limit" : DurationText.compact(prefs.agentUnattendedLimit),
+                           proposedLabel: snapped <= 0 ? "No limit" : DurationText.compact(snapped))
+        }
+
+        if matches(key, ["auto session", "automatic session", "guess session"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Automatic sessions supports On or Off.", links: [settingsLink(.automatic, "Sessions")])
+            }
+            return propose(idKey: "autoSessionsEnabled", title: "Automatic sessions", section: .automatic, sectionTitle: "Sessions",
+                           currentRaw: flagRaw(prefs.autoSessionsEnabled), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.autoSessionsEnabled), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["stop a paused automatic", "automatic pause", "auto pause"]) {
+            guard let seconds = parseDurationOrNever(valFold), let snapped = nearest(seconds, in: autoStopOptions) else {
+                return AskLookupResult(text: "Stop paused automatic session after supports 5m, 10m, 15m, 20m, 30m, 45m, 60m, or Never.", links: [settingsLink(.automatic, "Sessions")])
+            }
+            return propose(idKey: "autoSessionPauseLimit", title: "Stop paused automatic session after", section: .automatic, sectionTitle: "Sessions",
+                           currentRaw: String(Int(prefs.autoSessionPauseLimit)), proposedRaw: String(Int(snapped)),
+                           currentLabel: AskDaybookGuide.durationOrNever(prefs.autoSessionPauseLimit),
+                           proposedLabel: AskDaybookGuide.durationOrNever(snapped))
+        }
+
+        if matches(key, ["break reminder", "remind me to take breaks", "reminders"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Break reminders supports On or Off.", links: [settingsLink(.breaks, "Breaks")])
+            }
+            return propose(idKey: "remindersEnabled", title: "Break reminders", section: .breaks, sectionTitle: "Breaks",
+                           currentRaw: flagRaw(prefs.remindersEnabled), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.remindersEnabled), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["break rhythm", "rhythm", "pomodoro"]) {
+            let target: BreakPreset?
+            if valFold.contains("pomodoro") { target = .pomodoro }
+            else if valFold.contains("steady") { target = .steady }
+            else if valFold.contains("deep") { target = .deepWork }
+            else if valFold.contains("flow") { target = .flow }
+            else { target = nil }
+            guard let target else {
+                return AskLookupResult(text: "Break rhythm supports Steady (50/5), Pomodoro, Deep work, or Flow.", links: [settingsLink(.breaks, "Breaks")])
+            }
+            return propose(idKey: "breakRhythm", title: "Break rhythm", section: .breaks, sectionTitle: "Breaks",
+                           currentRaw: prefs.breakSchedule.rhythm.rawValue, proposedRaw: target.rawValue,
+                           currentLabel: prefs.breakSchedule.rhythm.title, proposedLabel: target.title)
+        }
+
+        if matches(key, ["working hour"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Working hours supports On or Off (configure exact hours in Settings › Breaks).", links: [settingsLink(.breaks, "Breaks")])
+            }
+            let current = prefs.breakSchedule.workingHours != nil
+            return propose(idKey: "workingHoursEnabled", title: "Working hours", section: .breaks, sectionTitle: "Breaks",
+                           currentRaw: flagRaw(current), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(current), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["eye reminder", "eyes"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "20-minute eye reminders supports On or Off.", links: [settingsLink(.breaks, "Breaks")])
+            }
+            return propose(idKey: "breakEyes", title: "20-minute eye reminders", section: .breaks, sectionTitle: "Breaks",
+                           currentRaw: flagRaw(prefs.breakEyes), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.breakEyes), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["long-stretch guard", "long stretch guard", "break guard"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Long-stretch guard supports On or Off.", links: [settingsLink(.breaks, "Breaks")])
+            }
+            return propose(idKey: "breakGuardEnabled", title: "Long-stretch guard", section: .breaks, sectionTitle: "Breaks",
+                           currentRaw: flagRaw(prefs.breakGuardEnabled), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.breakGuardEnabled), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["break sound", "break-over sound", "break over sound"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Break-over sound supports On or Off.", links: [settingsLink(.breaks, "Breaks")])
+            }
+            return propose(idKey: "breakOverSound", title: "Break-over sound", section: .breaks, sectionTitle: "Breaks",
+                           currentRaw: flagRaw(prefs.breakOverSound), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.breakOverSound), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["streak"]) {
+            guard let seconds = parseDuration(valFold), let snapped = nearest(seconds, in: streakOptions) else {
+                return AskLookupResult(text: "Streak minimum supports 5m, 10m, 15m, 25m, 30m, 45m, or 60m.", links: [settingsLink(.focus, "Sessions")])
+            }
+            return propose(idKey: "streakMinimum", title: "Streak minimum", section: .focus, sectionTitle: "Sessions",
+                           currentRaw: String(Int(prefs.streakMinimum)), proposedRaw: String(Int(snapped)),
+                           currentLabel: DurationText.compact(prefs.streakMinimum), proposedLabel: DurationText.compact(snapped))
+        }
+
+        if matches(key, ["pace window", "usual pace"]) {
+            guard let days = Int(valFold.filter(\.isNumber)), let snapped = nearestInt(days, in: paceWindowOptions) else {
+                return AskLookupResult(text: "Usual pace window supports 7, 14, 21, or 30 days.", links: [settingsLink(.focus, "Sessions")])
+            }
+            return propose(idKey: "paceWindowDays", title: "Usual pace window", section: .focus, sectionTitle: "Sessions",
+                           currentRaw: "\(prefs.paceWindowDays)", proposedRaw: "\(snapped)",
+                           currentLabel: "\(prefs.paceWindowDays) days", proposedLabel: "\(snapped) days")
+        }
+
+        if matches(key, ["milestone", "celebrat", "reward"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Celebrate milestones supports On or Off.", links: [settingsLink(.focus, "Sessions")])
+            }
+            return propose(idKey: "rewardsEnabled", title: "Celebrate milestones", section: .focus, sectionTitle: "Sessions",
+                           currentRaw: flagRaw(prefs.rewardsEnabled), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.rewardsEnabled), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["minimum session", "keep sessions longer"]) {
+            guard let seconds = parseDuration(valFold), let snapped = nearest(seconds, in: minSessionOptions) else {
+                return AskLookupResult(text: "Keep sessions longer than supports 10s, 30s, 1m, 2m, or 5m.", links: [settingsLink(.focus, "Sessions")])
+            }
+            return propose(idKey: "minimumRecordedSession", title: "Keep sessions longer than", section: .focus, sectionTitle: "Sessions",
+                           currentRaw: String(Int(prefs.minimumRecordedSession)), proposedRaw: String(Int(snapped)),
+                           currentLabel: DurationText.compact(prefs.minimumRecordedSession), proposedLabel: DurationText.compact(snapped))
+        }
+
+        if matches(key, ["continue window", "offer to continue"]) {
+            guard let seconds = parseDuration(valFold), let snapped = nearest(seconds, in: continueOptions) else {
+                return AskLookupResult(text: "Offer to continue for supports 1h, 2h, 4h, 6h, 12h, or 24h.", links: [settingsLink(.focus, "Sessions")])
+            }
+            return propose(idKey: "continueWindow", title: "Offer to continue for", section: .focus, sectionTitle: "Sessions",
+                           currentRaw: String(Int(prefs.continueWindow)), proposedRaw: String(Int(snapped)),
+                           currentLabel: DurationText.compact(prefs.continueWindow), proposedLabel: DurationText.compact(snapped))
+        }
+
+        if matches(key, ["default category", "new sessions start as", "default work type"]) {
+            guard let matched = WorkType.startable.first(where: { SearchWords.fold($0.displayName).contains(valFold) || SearchWords.fold($0.rawValue) == valFold }) else {
+                let choices = WorkType.startable.map(\.displayName).joined(separator: ", ")
+                return AskLookupResult(text: "New sessions can start as: \(choices).", links: [settingsLink(.focus, "Sessions")])
+            }
+            return propose(idKey: "defaultWorkType", title: "New sessions start as", section: .focus, sectionTitle: "Sessions",
+                           currentRaw: prefs.defaultWorkType.rawValue, proposedRaw: matched.rawValue,
+                           currentLabel: prefs.defaultWorkType.displayName, proposedLabel: matched.displayName)
+        }
+
+        // 3. Per-app category override (e.g. setting: "Dia" or "Dia category", value: "research")
+        let appQuery = key.replacingOccurrences(of: "app category", with: "")
+            .replacingOccurrences(of: "category", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !appQuery.isEmpty,
+           let matchedApp = store.historyAppNames.first(where: { SearchWords.fold($0.value).contains(appQuery) }) {
+            let currentPurpose = store.appPurpose(matchedApp.key)
+            let previousOverride = PurposeMap.override(for: matchedApp.key, in: store.purposeOverrides)?.rawValue ?? ""
+            if valFold == "reset" || valFold == "default" || valFold == "auto" {
+                return propose(idKey: "appPurpose:\(matchedApp.key)",
+                               title: "\(matchedApp.value) category",
+                               section: .appCategories, sectionTitle: "Activities",
+                               currentRaw: previousOverride, proposedRaw: "",
+                               currentLabel: currentPurpose.displayName, proposedLabel: "Automatic default")
+            }
+            guard let nextPurpose = parseAppPurpose(valFold) else {
+                let names = AppPurpose.allCases.map(\.displayName).joined(separator: ", ")
+                return AskLookupResult(text: "App categories support: \(names), or Default.",
+                                       links: [settingsLink(.appCategories, "Activities")])
+            }
+            return propose(idKey: "appPurpose:\(matchedApp.key)",
+                           title: "\(matchedApp.value) category",
+                           section: .appCategories, sectionTitle: "Activities",
+                           currentRaw: previousOverride, proposedRaw: nextPurpose.rawValue,
+                           currentLabel: currentPurpose.displayName, proposedLabel: nextPurpose.displayName)
+        }
+
+        // Fallback: open General Settings
+        return openOnly(title: rawSetting.isEmpty ? "Daybook Settings" : rawSetting,
+                        section: .general, sectionTitle: "General",
+                        reason: "I couldn't match “\(rawSetting)” to a direct one-click setting. Open Settings to adjust it there.")
+    }
+
+    // MARK: - Explicit user-confirmed Apply / Undo
+
+    @MainActor
+    static func applyValue(_ rawValue: String, forKey key: String, store: SessionStore, settings: SettingsModel?) -> Bool {
+        let prefs = store.engine.store
+        if key.hasPrefix("appPurpose:") {
+            let bundleID = String(key.dropFirst("appPurpose:".count))
+            let choice = rawValue.isEmpty ? nil : AppPurpose(rawValue: rawValue)
+            _ = store.setAppPurpose(choice, for: bundleID)
+            return true
+        }
+        switch key {
+        case "dailyGoal":
+            guard let v = Double(rawValue) else { return false }
+            if let settings { settings.dailyGoal = v } else { prefs.dailyGoal = v; store.refresh() }
+            return true
+        case "appearance":
+            guard let v = AppearancePreference(rawValue: rawValue) else { return false }
+            if let settings { settings.appearancePreference = v } else { prefs.appearanceRawValue = v.rawValue; store.refresh() }
+            return true
+        case "density":
+            guard let v = InterfaceDensity(rawValue: rawValue) else { return false }
+            if let settings { settings.interfaceDensity = v } else { prefs.interfaceDensityRawValue = v.rawValue; store.refresh() }
+            return true
+        case "zoom":
+            guard let pct = Int(rawValue) else { return false }
+            if let settings { settings.interfaceZoom = Double(pct) / 100 }
+            else { prefs.interfaceZoomPercent = pct; ZoomModel.shared.apply(percent: pct) }
+            return true
+        case "askPlacement":
+            guard let v = AskPlacement(rawValue: rawValue) else { return false }
+            if let settings { settings.askPlacement = v } else { prefs.askPlacement = v; store.refresh() }
+            return true
+        case "showsAskButton":
+            let v = rawValue == "1"
+            if let settings { settings.showsAskButton = v } else { prefs.showsAskButton = v; store.refresh() }
+            return true
+        case "showsTimelineLabels":
+            let v = rawValue == "1"
+            if let settings { settings.showsTimelineLabels = v } else { prefs.showsTimelineLabels = v; store.refresh() }
+            return true
+        case "expandsEntryDetails":
+            let v = rawValue == "1"
+            if let settings { settings.expandsEntryDetails = v } else { prefs.expandsEntryDetails = v; store.refresh() }
+            return true
+        case "quietFold":
+            guard let v = Int(rawValue) else { return false }
+            if let settings { settings.quietFold = v } else { prefs.quietFold = v; store.refresh() }
+            return true
+        case "menuBarShowsTime":
+            let v = rawValue == "1"
+            if let settings { settings.menuBarShowsTime = v } else { prefs.menuBarShowsTime = v; store.refresh() }
+            return true
+        case "showsMenuBarIcon":
+            let v = rawValue == "1"
+            if let settings { settings.showsMenuBarIcon = v } else { prefs.showsMenuBarIcon = v; store.refresh() }
+            return true
+        case "dockIconMode":
+            guard let v = DockIconMode(rawValue: rawValue) else { return false }
+            if let settings { settings.dockIconMode = v } else { prefs.dockIconModeRawValue = v.rawValue; store.refresh() }
+            return true
+        case "idlePauseThreshold":
+            guard let v = Double(rawValue) else { return false }
+            if let settings { settings.idlePauseThreshold = v } else { prefs.idlePauseThreshold = v; store.refresh() }
+            return true
+        case "breakThreshold":
+            guard let v = Double(rawValue) else { return false }
+            if let settings { settings.breakThreshold = v } else { prefs.breakThreshold = v; store.refresh() }
+            return true
+        case "longAwayCap":
+            guard let v = Double(rawValue) else { return false }
+            if let settings { settings.longAwayCap = v } else { prefs.longAwayCap = v; store.refresh() }
+            return true
+        case "fullPromptAfter":
+            guard let v = Double(rawValue) else { return false }
+            if let settings { settings.fullPromptAfter = v } else { prefs.fullPromptAfter = v > 0 ? v : nil; store.refresh() }
+            return true
+        case "agentQuietPolicy":
+            guard let v = AgentQuietPolicy(rawValue: rawValue) else { return false }
+            if let settings { settings.agentQuietPolicy = v } else { prefs.agentQuietPolicy = v; store.refresh() }
+            return true
+        case "agentUnattendedLimit":
+            guard let v = Double(rawValue) else { return false }
+            if let settings { settings.agentUnattendedLimit = v } else { prefs.agentUnattendedLimit = v; store.refresh() }
+            return true
+        case "autoSessionsEnabled":
+            let v = rawValue == "1"
+            if let settings { settings.autoSessionsEnabled = v } else { prefs.autoSessionsEnabled = v; store.refresh() }
+            return true
+        case "autoSessionPauseLimit":
+            guard let v = Double(rawValue) else { return false }
+            if let settings { settings.autoSessionPauseLimit = v } else { prefs.autoSessionPauseLimit = v; store.refresh() }
+            return true
+        case "remindersEnabled":
+            let v = rawValue == "1"
+            if let settings { settings.remindersEnabled = v } else { prefs.remindersEnabled = v; store.refresh() }
+            return true
+        case "breakRhythm":
+            guard let v = BreakPreset(rawValue: rawValue) else { return false }
+            if let settings { settings.breakRhythm = v }
+            else { var schedule = prefs.breakSchedule; schedule.rhythm = v; prefs.breakSchedule = schedule; store.refresh() }
+            return true
+        case "workingHoursEnabled":
+            let v = rawValue == "1"
+            if let settings { settings.workingHoursEnabled = v }
+            else {
+                var schedule = prefs.breakSchedule
+                schedule.workingHours = v ? (schedule.workingHours ?? WorkingHours(fromMinute: 8 * 60, toMinute: 18 * 60)) : nil
+                prefs.breakSchedule = schedule
+                store.refresh()
+            }
+            return true
+        case "breakEyes":
+            let v = rawValue == "1"
+            if let settings { settings.breakEyes = v } else { prefs.breakEyes = v; store.refresh() }
+            return true
+        case "breakGuardEnabled":
+            let v = rawValue == "1"
+            if let settings { settings.breakGuardEnabled = v } else { prefs.breakGuardEnabled = v; store.refresh() }
+            return true
+        case "breakOverSound":
+            let v = rawValue == "1"
+            if let settings { settings.breakOverSound = v } else { prefs.breakOverSound = v; store.refresh() }
+            return true
+        case "streakMinimum":
+            guard let v = Double(rawValue) else { return false }
+            if let settings { settings.streakMinimum = v } else { prefs.streakMinimum = v; store.refresh() }
+            return true
+        case "paceWindowDays":
+            guard let v = Int(rawValue) else { return false }
+            if let settings { settings.paceWindowDays = v } else { prefs.paceWindowDays = v; store.refresh() }
+            return true
+        case "rewardsEnabled":
+            let v = rawValue == "1"
+            if let settings { settings.rewardsEnabled = v } else { prefs.rewardsEnabled = v; store.refresh() }
+            return true
+        case "minimumRecordedSession":
+            guard let v = Double(rawValue) else { return false }
+            if let settings { settings.minimumRecordedSession = v } else { prefs.minimumRecordedSession = v; store.refresh() }
+            return true
+        case "continueWindow":
+            guard let v = Double(rawValue) else { return false }
+            if let settings { settings.continueWindow = v } else { prefs.continueWindow = v; store.refresh() }
+            return true
+        case "defaultWorkType":
+            let v = WorkType(rawValue: rawValue)
+            guard WorkType.startable.contains(v) else { return false }
+            if let settings { settings.defaultWorkType = v } else { prefs.defaultWorkType = v; store.refresh() }
+            return true
+        default:
+            return false
+        }
+    }
+
+    // MARK: - Parsers
+
+    private static func matches(_ foldedKey: String, _ needles: [String]) -> Bool {
+        needles.contains { foldedKey.contains($0) }
+    }
+
+    private static func flagRaw(_ value: Bool) -> String { value ? "1" : "0" }
+    private static func flagLabel(_ value: Bool) -> String { value ? "On" : "Off" }
+
+    private static func parseBool(_ folded: String) -> Bool? {
+        if ["on", "true", "yes", "enable", "enabled", "show", "shown"].contains(folded) { return true }
+        if ["off", "false", "no", "disable", "disabled", "hide", "hidden"].contains(folded) { return false }
+        return nil
+    }
+
+    private static func parseDurationOrNever(_ folded: String) -> TimeInterval? {
+        if folded.contains("never") || folded.contains("no limit") || folded == "off" || folded == "0" { return 0 }
+        return parseDuration(folded)
+    }
+
+    private static func parseDuration(_ folded: String) -> TimeInterval? {
+        let cleaned = folded.replacingOccurrences(of: " ", with: "")
+        // Support combined forms like "1h30m", "2.5h", "45m", "30s"
+        var total: TimeInterval = 0
+        var matched = false
+        let pattern = #"(\d+(?:\.\d+)?)(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)"#
+        if let regex = try? NSRegularExpression(pattern: pattern) {
+            let range = NSRange(cleaned.startIndex..., in: cleaned)
+            for hit in regex.matches(in: cleaned, range: range) {
+                guard let numRange = Range(hit.range(at: 1), in: cleaned),
+                      let unitRange = Range(hit.range(at: 2), in: cleaned),
+                      let num = Double(cleaned[numRange]) else { continue }
+                let unit = cleaned[unitRange]
+                if unit.hasPrefix("h") { total += num * 3_600 }
+                else if unit.hasPrefix("m") { total += num * 60 }
+                else if unit.hasPrefix("s") { total += num }
+                matched = true
+            }
+        }
+        return matched && total > 0 ? total : nil
+    }
+
+    private static func parseZoomPercent(_ folded: String) -> Int? {
+        let cleaned = folded.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
+        guard let value = Double(cleaned), value > 0 else { return nil }
+        return value <= 3 ? Int((value * 100).rounded()) : Int(value.rounded())
+    }
+
+    private static func parseAppPurpose(_ folded: String) -> AppPurpose? {
+        for purpose in AppPurpose.allCases {
+            if SearchWords.fold(purpose.displayName) == folded || SearchWords.fold(purpose.rawValue) == folded {
+                return purpose
+            }
+        }
+        if folded.contains("cod") || folded.contains("dev") { return .coding }
+        if folded.contains("writ") || folded.contains("ai") { return .writingAI }
+        if folded.contains("research") || folded.contains("read") || folded.contains("brows") { return .research }
+        if folded.contains("chat") || folded.contains("mail") || folded.contains("comm") { return .communication }
+        if folded.contains("design") || folded.contains("creat") { return .design }
+        if folded.contains("media") || folded.contains("entertain") || folded.contains("video") { return .media }
+        if folded.contains("util") || folded.contains("other") || folded.contains("everything") { return .utility }
+        return nil
+    }
+
+    private static func nearest(_ value: TimeInterval, in options: [TimeInterval]) -> TimeInterval? {
+        options.min { abs($0 - value) < abs($1 - value) }
+    }
+
+    private static func nearestInt(_ value: Int, in options: [Int]) -> Int? {
+        options.min { abs($0 - value) < abs($1 - value) }
+    }
+}

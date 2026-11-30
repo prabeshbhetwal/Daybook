@@ -74,13 +74,13 @@ enum AskLookupChecks: CheckSuite {
         withFixture { f, problems in
             let cases: [(AskRequest, String)] = [
                 // Every listed session shows its note, whether or not the words matched it.
-                (.findSessions(words: "thesis", .thisWeek), "Mon 13 Nov · Thesis · from 9:00am · 1h · note: chapter two outline"),
-                (.findSessions(words: "outline", .thisWeek), "Mon 13 Nov · Thesis · from 9:00am · 1h · note: chapter two outline"),
-                (.findSessions(words: "thesis", .lastMonth), "Tue 17 Oct · Thesis · from 9:00am · 2h"),
+                (.findSessions(words: "thesis", .thisWeek), "Mon 13 Nov · Thesis · from 9:00am to 10:00am (worked 1h) · note: chapter two outline"),
+                (.findSessions(words: "outline", .thisWeek), "Mon 13 Nov · Thesis · from 9:00am to 10:00am (worked 1h) · note: chapter two outline"),
+                (.findSessions(words: "thesis", .lastMonth), "Tue 17 Oct · Thesis · from 9:00am to 11:00am (worked 2h)"),
                 (.findSessions(words: "zebra", .thisWeek), "No sessions match “zebra” this week."),
                 // Monday's session sits on the day the last week ends at midnight.
                 (.findSessions(words: "thesis", .lastWeek),
-                 "No sessions match “thesis” last week. In all your history:\nMon 13 Nov · Thesis · from 9:00am · 1h · note: chapter two outline\nTue 17 Oct · Thesis · from 9:00am · 2h"),
+                 "No sessions match “thesis” last week. In all your history:\nMon 13 Nov · Thesis · from 9:00am to 10:00am (worked 1h) · note: chapter two outline\nTue 17 Oct · Thesis · from 9:00am to 11:00am (worked 2h)"),
             ]
             for (request, want) in cases {
                 let got = f.store.askLookup(request)
@@ -104,7 +104,7 @@ enum AskLookupChecks: CheckSuite {
     private static func appTimeResolvesLooseNames() -> [String] {
         withFixture { f, problems in
             let cases: [(AskRequest, String)] = [
-                (.appTime(.thisWeek, app: "safari."), "Safari this week: 1h in front; used in 1 session; most in front from 2pm to 3pm (1h)."),
+                (.appTime(.thisWeek, app: "safari."), "Safari this week: 1h in front (live frontmost active time; pauses after 3m idle); all during focus; used in 1 session; most in front from 2pm to 3pm (1h)."),
                 (.appTime(.thisWeek, app: "Figma"), "No app called “Figma” was used this week."),
                 (.appTime(.lastWeek, app: "Safari"), "No app called “Safari” was used last week."),
             ]
@@ -154,6 +154,10 @@ enum AskLookupChecks: CheckSuite {
                 .findSessions(words: "thesis", .thisWeek), .findSessions(words: "outline", .thisWeek),
                 .findSessions(words: "zebra", .thisWeek), .appTime(.thisWeek, app: "safari."),
                 .appTime(.thisWeek, app: "Figma"), .sessionDetail(.thisWeek, words: "thesis"), .goals(nil),
+                .guide(topic: "app time"), .guide(topic: "all settings"),
+                .proposeSetting(setting: "daily goal", value: "5h"),
+                .proposeSetting(setting: "appearance", value: "dark"),
+                .proposeSetting(setting: "open at login", value: "on"),
             ]
             for range in AskRange.allCases {
                 requests += [.focusTotals(range, words: nil), .bestHours(range), .appTime(range, app: nil),

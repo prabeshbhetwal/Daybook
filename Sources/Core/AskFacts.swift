@@ -132,9 +132,17 @@ enum AskFacts {
             return capped("\(none) \(range.inPhrase).", keeping: tail)
         }
         let text = lines.map { line in
-            // “from” marks the time as a start: the model read `2:00pm · Parser · 4h` as 2h 00m.
-            var text = "\(line.day) · \(line.name) · " + (line.time.isEmpty ? "" : "from \(line.time) · ")
-                + DurationText.compact(line.worked)
+            // Explicit clock range + "(worked …)" keeps the 3B model from reading
+            // a duration like `4h 25m` as an end time like `4:25pm`.
+            let span: String
+            if !line.time.isEmpty, !line.endTime.isEmpty {
+                span = "from \(line.time) to \(line.endTime) (worked \(DurationText.compact(line.worked)))"
+            } else if !line.time.isEmpty {
+                span = "from \(line.time) (worked \(DurationText.compact(line.worked)))"
+            } else {
+                span = "worked \(DurationText.compact(line.worked))"
+            }
+            var text = "\(line.day) · \(line.name) · \(span)"
             if let note = line.note, !note.isEmpty { text += " · note: \(note.prefix(80))" }
             return text
         }
@@ -144,16 +152,36 @@ enum AskFacts {
     static func appTime(_ range: AskRange,
                         app: (query: String, name: String?, total: TimeInterval, sessions: Int)?,
                         top: [(name: String, total: TimeInterval)], sessionRunning: Bool = false,
-                        hours: [TimeInterval]? = nil) -> String {
+                        hours: [TimeInterval]? = nil,
+                        visits: [(range: String, duration: TimeInterval)] = [],
+                        duringFocus: TimeInterval? = nil,
+                        outsideSessions: TimeInterval? = nil,
+                        includesLive: Bool = false) -> String {
         let phrase = hours.flatMap(hoursPhrase)
         if let app {
-            let tail = sessionRunning ? runningNote : ""
             guard let name = app.name else {
-                return capped("No app called “\(app.query)” was used \(range.inPhrase).", keeping: tail)
+                return capped("No app called “\(app.query)” was used \(range.inPhrase).")
             }
-            return capped("\(name) \(range.inPhrase): \(DurationText.compact(app.total)) in front; "
-                          + "used in \(count(app.sessions, "session"))"
-                          + (phrase.map { "; most in front \($0)" } ?? "") + ".", keeping: tail)
+            var parts: [String] = []
+            let liveNote = includesLive ? " (live frontmost active time; pauses after 3m idle)" : ""
+            parts.append("\(name) \(range.inPhrase): \(DurationText.compact(app.total)) in front\(liveNote)")
+            if let focus = duringFocus, let outside = outsideSessions, focus > 0 || outside > 0 {
+                if focus > 0 && outside > 0 {
+                    parts.append("\(DurationText.compact(focus)) during focus, \(DurationText.compact(outside)) outside sessions")
+                } else if focus > 0 {
+                    parts.append("all during focus")
+                } else {
+                    parts.append("all outside focus sessions")
+                }
+            }
+            parts.append("used in \(count(app.sessions, "session"))")
+            if !visits.isEmpty {
+                let listed = visits.prefix(4).map { "\($0.range) (\(DurationText.compact($0.duration)))" }
+                    .joined(separator: ", ")
+                parts.append("visits: \(listed)")
+            }
+            if let phrase { parts.append("most in front \(phrase)") }
+            return capped(parts.joined(separator: "; ") + ".")
         }
         guard !top.isEmpty else { return capped("No app use recorded \(range.inPhrase).") }
         let apps = top.prefix(5).map { "\($0.name) \(DurationText.compact($0.total))" }
