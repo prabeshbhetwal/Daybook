@@ -34,8 +34,10 @@ struct SessionChronologyTree: Equatable {
         let purpose: AppPurpose
         let seconds: TimeInterval
         /// Chronological, non-overlapping windows for this app inside its parent
-        /// block (consecutive windows separated by < 60s are merged for readability).
+        /// block (consecutive visits separated by <= `windowBridge` are merged).
         let windows: [DateInterval]
+        /// Raw foreground visits recorded for this app inside its parent block.
+        let visitCount: Int
         let firstStart: Date
 
         var id: String { bundleID }
@@ -51,6 +53,9 @@ struct SessionChronologyTree: Equatable {
         let apps: [AppSummary]
         /// Brief `< hopThreshold` detours into other categories absorbed into this block.
         let quickHops: [AppVisit]
+        /// True for isolated brief check-ins (`< microBlipThreshold`) inside a
+        /// session that also contains substantial work blocks.
+        let isBriefCheck: Bool
 
         var hasQuickHops: Bool { !quickHops.isEmpty }
     }
@@ -93,6 +98,36 @@ struct SessionChronologyTree: Equatable {
         }
     }
 
+    /// A natural stretch of a long session (split at major away gaps or
+    /// time-of-day boundaries) so multi-hour days collapse into 3–4 readable chapters.
+    struct Chapter: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let summary: String
+        let start: Date
+        let end: Date
+        let activeSeconds: TimeInterval
+        let blockCount: Int
+        let breakCount: Int
+        let dominantPurpose: AppPurpose?
+        let nodes: [Node]
+    }
+
+    /// Top-level items when a long session renders in chapter mode: collapsible
+    /// chapters separated by any major inter-chapter unrecorded gaps.
+    enum ChapterEntry: Identifiable, Equatable {
+        case chapter(Chapter)
+        case gap(start: Date, end: Date)
+
+        var id: String {
+            switch self {
+            case .chapter(let chapter): return chapter.id
+            case .gap(let start, let end):
+                return "chapter-gap-\(Int(start.timeIntervalSinceReferenceDate))-\(Int(end.timeIntervalSinceReferenceDate))"
+            }
+        }
+    }
+
     struct CategoryTotal: Identifiable, Equatable {
         let purpose: AppPurpose
         let seconds: TimeInterval
@@ -103,18 +138,46 @@ struct SessionChronologyTree: Equatable {
     /// Default hop-coalescing ceiling (4 minutes): brief switches under this
     /// duration are folded into surrounding blocks as expandable quick hops.
     static let defaultHopThreshold: TimeInterval = 240
-    /// Gaps shorter than this are bridged inside a work block; longer gaps
-    /// break coalescing and appear explicitly when between recorded blocks.
-    static let defaultMinGapSeconds: TimeInterval = 60
+    /// Gaps shorter than 15 minutes stay silent so brief pauses do not shatter
+    /// continuous work into dozens of fragments (gaps are never counted as active time).
+    static let defaultMinGapSeconds: TimeInterval = 900
+    /// Consecutive visits to the same app inside one block separated by <= 5 minutes
+    /// merge into a single readable time window.
+    static let defaultWindowBridgeSeconds: TimeInterval = 300
+    /// Isolated blocks shorter than 2 minutes inside a larger session render as
+    /// quiet brief check-ins rather than full category rows.
+    static let defaultMicroBlipThreshold: TimeInterval = 120
+    /// Interior gaps >= 30 minutes split a long session into natural chapters.
+    static let defaultChapterGapSeconds: TimeInterval = 1_800
+    /// Sessions with more than this many non-gap rows (and > 1 chapter) group
+    /// into collapsible chapters instead of dumping every block at once.
+    static let defaultChapterRowThreshold = 6
 
     let categories: [CategoryTotal]
     let breakSeconds: TimeInterval
     let breakCount: Int
     let nodes: [Node]
+    let chapterEntries: [ChapterEntry]
     let rawBlockCount: Int
 
     var isEmpty: Bool { nodes.isEmpty }
     var totalActiveSeconds: TimeInterval { categories.reduce(0) { $0 + $1.seconds } }
+    var chapters: [Chapter] {
+        chapterEntries.compactMap { entry in
+            if case .chapter(let chapter) = entry { return chapter }
+            return nil
+        }
+    }
+    var nonGapNodeCount: Int {
+        nodes.reduce(0) { count, node in
+            if case .gap = node { return count }
+            return count + 1
+        }
+    }
+    /// True when the session is dense enough to benefit from collapsible chapters.
+    var usesChapters: Bool {
+        chapters.count > 1 && nonGapNodeCount > Self.defaultChapterRowThreshold
+    }
 
     func filteredNodes(by filter: Filter) -> [Node] {
         switch filter {
@@ -139,7 +202,11 @@ struct SessionChronologyTree: Equatable {
                       nestedBreaks: [BreakNode] = [],
                       purpose: (String) -> AppPurpose,
                       hopThreshold: TimeInterval = defaultHopThreshold,
-                      minGapSeconds: TimeInterval = defaultMinGapSeconds) -> SessionChronologyTree {
+                      minGapSeconds: TimeInterval = defaultMinGapSeconds,
+                      windowBridgeSeconds: TimeInterval = defaultWindowBridgeSeconds,
+                      microBlipThreshold: TimeInterval = defaultMicroBlipThreshold,
+                      chapterGapSeconds: TimeInterval = defaultChapterGapSeconds,
+                      calendar: Calendar = .current) -> SessionChronologyTree {
         let sortedBreaks = nestedBreaks.sorted {
             $0.rest.start == $1.rest.start ? $0.rest.id.uuidString < $1.rest.id.uuidString : $0.rest.start < $1.rest.start
         }
@@ -201,7 +268,7 @@ struct SessionChronologyTree: Equatable {
             guard !currentVisits.isEmpty else { return }
             let (blocks, rawCount) = buildSegmentBlocks(from: currentVisits,
                                                         hopThreshold: hopThreshold,
-                                                        windowBridge: minGapSeconds)
+                                                        windowBridge: windowBridgeSeconds)
             rawBlockCount += rawCount
             nodes.append(contentsOf: blocks.map { .block($0) })
             currentVisits.removeAll(keepingCapacity: true)
@@ -226,6 +293,29 @@ struct SessionChronologyTree: Equatable {
         while case .gap = nodes.first { nodes.removeFirst() }
         while case .gap = nodes.last { nodes.removeLast() }
 
+        // Demote isolated micro-blips (< microBlipThreshold) only when the session
+        // also contains substantial work blocks; tiny live sessions stay normal.
+        let hasSubstantialBlock = nodes.contains { node in
+            if case .block(let block) = node { return block.activeSeconds >= microBlipThreshold }
+            return false
+        }
+        if hasSubstantialBlock, microBlipThreshold > 0 {
+            nodes = nodes.map { node in
+                guard case .block(let block) = node, block.activeSeconds < microBlipThreshold else {
+                    return node
+                }
+                return .block(CategoryBlock(id: block.id, purpose: block.purpose,
+                                            start: block.start, end: block.end,
+                                            activeSeconds: block.activeSeconds,
+                                            apps: block.apps, quickHops: block.quickHops,
+                                            isBriefCheck: true))
+            }
+        }
+
+        let chapterEntries = buildChapterEntries(from: nodes,
+                                                 chapterGapSeconds: chapterGapSeconds,
+                                                 calendar: calendar)
+
         var categories: [CategoryTotal] = []
         for (itemPurpose, seconds) in totalsByPurpose where seconds > 0 {
             categories.append(CategoryTotal(purpose: itemPurpose, seconds: seconds))
@@ -240,6 +330,7 @@ struct SessionChronologyTree: Equatable {
                                      breakSeconds: breakSeconds,
                                      breakCount: sortedBreaks.count,
                                      nodes: nodes,
+                                     chapterEntries: chapterEntries,
                                      rawBlockCount: rawBlockCount)
     }
 
@@ -345,17 +436,19 @@ struct SessionChronologyTree: Equatable {
             let hops = run.quickHops.sorted { $0.start < $1.start }
             let id = "\(run.purpose.rawValue)-\(Int(run.start.timeIntervalSinceReferenceDate))-\(Int(run.end.timeIntervalSinceReferenceDate))"
             return CategoryBlock(id: id, purpose: run.purpose, start: run.start, end: run.end,
-                                 activeSeconds: run.totalActiveSeconds, apps: apps, quickHops: hops)
+                                 activeSeconds: run.totalActiveSeconds, apps: apps, quickHops: hops,
+                                 isBriefCheck: false)
         }
         return (blocks, rawCount)
     }
 
     private static func summarizeApps(from visits: [AppVisit], bridge: TimeInterval) -> [AppSummary] {
         var grouped: [String: (name: String, purpose: AppPurpose, seconds: TimeInterval,
-                               windows: [DateInterval], firstStart: Date)] = [:]
+                               windows: [DateInterval], visitCount: Int, firstStart: Date)] = [:]
         for visit in visits.sorted(by: { $0.start < $1.start }) {
-            var entry = grouped[visit.bundleID] ?? (visit.appName, visit.purpose, 0, [], visit.start)
+            var entry = grouped[visit.bundleID] ?? (visit.appName, visit.purpose, 0, [], 0, visit.start)
             entry.seconds += visit.duration
+            entry.visitCount += 1
             entry.firstStart = min(entry.firstStart, visit.start)
             if let last = entry.windows.indices.last,
                visit.start.timeIntervalSince(entry.windows[last].end) <= bridge {
@@ -366,13 +459,194 @@ struct SessionChronologyTree: Equatable {
             }
             grouped[visit.bundleID] = entry
         }
-        return grouped.map { id, item in
-            AppSummary(bundleID: id, appName: item.name, purpose: item.purpose,
-                       seconds: item.seconds, windows: item.windows, firstStart: item.firstStart)
-        }.sorted {
+        var result: [AppSummary] = []
+        result.reserveCapacity(grouped.count)
+        for (id, item) in grouped {
+            result.append(AppSummary(bundleID: id, appName: item.name, purpose: item.purpose,
+                                     seconds: item.seconds, windows: item.windows,
+                                     visitCount: item.visitCount, firstStart: item.firstStart))
+        }
+        result.sort {
             if $0.seconds != $1.seconds { return $0.seconds > $1.seconds }
             return $0.firstStart < $1.firstStart
         }
+        return result
+    }
+
+    // MARK: - Chapters
+
+    private static func buildChapterEntries(from nodes: [Node],
+                                            chapterGapSeconds: TimeInterval,
+                                            calendar: Calendar) -> [ChapterEntry] {
+        guard !nodes.isEmpty else { return [] }
+
+        // Step 1: split on major interior unrecorded gaps (>= chapterGapSeconds).
+        enum RawChunk {
+            case work([Node])
+            case gap(start: Date, end: Date)
+        }
+        var chunks: [RawChunk] = []
+        var buffer: [Node] = []
+        for node in nodes {
+            if case .gap(let start, let end) = node,
+               end.timeIntervalSince(start) >= chapterGapSeconds {
+                if !buffer.isEmpty {
+                    chunks.append(.work(buffer))
+                    buffer.removeAll(keepingCapacity: true)
+                }
+                chunks.append(.gap(start: start, end: end))
+            } else {
+                buffer.append(node)
+            }
+        }
+        if !buffer.isEmpty { chunks.append(.work(buffer)) }
+
+        // Step 2: if any single stretch is still long (> defaultChapterRowThreshold)
+        // and spans multiple parts of day, split cleanly at the part-of-day boundary.
+        var entries: [ChapterEntry] = []
+        for chunk in chunks {
+            switch chunk {
+            case .gap(let start, let end):
+                entries.append(.gap(start: start, end: end))
+            case .work(let stretch):
+                let nonGapCount = stretch.reduce(0) { count, node in
+                    if case .gap = node { return count }
+                    return count + 1
+                }
+                if nonGapCount > defaultChapterRowThreshold {
+                    entries.append(contentsOf: splitByPartOfDay(stretch, calendar: calendar))
+                } else if let chapter = makeChapter(from: stretch, calendar: calendar) {
+                    entries.append(.chapter(chapter))
+                }
+            }
+        }
+        return entries
+    }
+
+    private static func splitByPartOfDay(_ nodes: [Node], calendar: Calendar) -> [ChapterEntry] {
+        var entries: [ChapterEntry] = []
+        var current: [Node] = []
+        var currentBucket: Int?
+
+        func flushCurrent() {
+            var trailingGaps: [(Date, Date)] = []
+            while case .gap(let s, let e) = current.last {
+                trailingGaps.append((s, e))
+                current.removeLast()
+            }
+            while case .gap(let s, let e) = current.first {
+                entries.append(.gap(start: s, end: e))
+                current.removeFirst()
+            }
+            if let chapter = makeChapter(from: current, calendar: calendar) {
+                entries.append(.chapter(chapter))
+            }
+            for (s, e) in trailingGaps.reversed() {
+                entries.append(.gap(start: s, end: e))
+            }
+            current.removeAll(keepingCapacity: true)
+        }
+
+        for node in nodes {
+            if case .gap = node {
+                current.append(node)
+                continue
+            }
+            let bucket = dayPartBucket(for: node.start, calendar: calendar)
+            if let prev = currentBucket, prev != bucket {
+                flushCurrent()
+            }
+            currentBucket = bucket
+            current.append(node)
+        }
+        flushCurrent()
+        return entries
+    }
+
+    private static func dayPartBucket(for date: Date, calendar: Calendar) -> Int {
+        let hour = calendar.component(.hour, from: date)
+        switch hour {
+        case 0..<5: return 0
+        case 5..<12: return 1
+        case 12..<17: return 2
+        default: return 3
+        }
+    }
+
+    private static func chapterTitle(for start: Date, calendar: Calendar) -> String {
+        let hour = calendar.component(.hour, from: start)
+        switch hour {
+        case 0..<5: return "Late night"
+        case 5..<12: return "Morning"
+        case 12..<17: return "Afternoon"
+        case 17..<21: return "Evening"
+        default: return "Night"
+        }
+    }
+
+    private static func makeChapter(from rawNodes: [Node], calendar: Calendar) -> Chapter? {
+        var trimmed = rawNodes
+        while case .gap = trimmed.first { trimmed.removeFirst() }
+        while case .gap = trimmed.last { trimmed.removeLast() }
+        guard let first = trimmed.first, let last = trimmed.last else { return nil }
+
+        var byPurpose: [AppPurpose: TimeInterval] = [:]
+        var activeSeconds: TimeInterval = 0
+        var blockCount = 0
+        var breakCount = 0
+        for node in trimmed {
+            switch node {
+            case .block(let block):
+                blockCount += 1
+                activeSeconds += block.activeSeconds
+                for app in block.apps {
+                    byPurpose[app.purpose, default: 0] += app.seconds
+                }
+                for hop in block.quickHops {
+                    byPurpose[hop.purpose, default: 0] += hop.duration
+                }
+            case .breakNode:
+                breakCount += 1
+            case .gap:
+                break
+            }
+        }
+        var ranked: [(purpose: AppPurpose, seconds: TimeInterval)] = []
+        for (itemPurpose, seconds) in byPurpose where seconds > 0 {
+            ranked.append((itemPurpose, seconds))
+        }
+        ranked.sort { lhs, rhs in
+            if lhs.seconds != rhs.seconds { return lhs.seconds > rhs.seconds }
+            return lhs.purpose.rawValue < rhs.purpose.rawValue
+        }
+
+        let summary: String
+        if ranked.isEmpty {
+            summary = breakCount == 1 ? "Break" : "\(breakCount) breaks"
+        } else {
+            let base: String
+            if ranked.count == 1 {
+                base = ranked[0].purpose.displayName
+            } else if activeSeconds > 0, ranked[0].seconds / activeSeconds >= 0.75 {
+                base = "Mostly \(ranked[0].purpose.displayName)"
+            } else {
+                base = "\(ranked[0].purpose.displayName), \(ranked[1].purpose.displayName)"
+            }
+            if breakCount > 0 {
+                summary = "\(base) · \(breakCount) break\(breakCount == 1 ? "" : "s")"
+            } else {
+                summary = base
+            }
+        }
+
+        let title = chapterTitle(for: first.start, calendar: calendar)
+        let id = "chapter-\(Int(first.start.timeIntervalSinceReferenceDate))-\(Int(last.end.timeIntervalSinceReferenceDate))"
+        return Chapter(id: id, title: title, summary: summary,
+                       start: first.start, end: last.end,
+                       activeSeconds: activeSeconds,
+                       blockCount: blockCount, breakCount: breakCount,
+                       dominantPurpose: ranked.first?.purpose,
+                       nodes: trimmed)
     }
 
     private static func subtract(_ cutouts: [DateInterval], from span: DateInterval) -> [DateInterval] {

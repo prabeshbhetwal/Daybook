@@ -428,7 +428,8 @@ struct DayStory: View {
                 nestedBreaks: sessionBreaks)
             SessionSpineContainer(tree: chronologyTree, store: store,
                                   timeColumn: timeColumn, railColumn: railColumn,
-                                  showsTimes: showsTimes, isLastDayRow: isLast) { treeState, purposeChanges, hasBranches in
+                                  showsTimes: showsTimes, isHistory: isHistory,
+                                  isLastDayRow: isLast) { treeState, purposeChanges, hasBranches in
                 storyRow(time: session.start,
                          tint: Tokens.Palette.workType(session.workType),
                          dotSize: session.isRunning ? 13.zoomed : 11.zoomed,
@@ -890,11 +891,15 @@ struct SessionEntryCard: View {
                                         state: treeState,
                                         changes: externalPurposeChanges ?? purposeChanges)
                 if showsActivityStrip {
-                    activityDetail
+                    SessionTreeFooterLinks(caption: shapeCaption,
+                                           showsStripToggle: true,
+                                           state: treeState,
+                                           strips: { activityDetail },
+                                           reportLink: { reportLink() })
                 } else {
                     factualCaption
+                    reportLink()
                 }
-                reportLink()
             } else if apps.isEmpty && !showsActivityStrip {
                 // With detail loaded and nothing to add (recording off: the
                 // day's banner says so), keep a quiet line on a fresh live card.
