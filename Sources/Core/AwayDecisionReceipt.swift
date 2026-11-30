@@ -7,7 +7,7 @@ struct AwayDecisionReceipt: Codable, Equatable, Identifiable {
     let range: DateInterval
     let name: String
     let workType: WorkType
-    let threadID: UUID
+    var threadID: UUID
     let sessionStart: Date
     var decision: UserDecision?
     /// A separate break/focus record created for this interval, if any.

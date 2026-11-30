@@ -44,6 +44,17 @@ enum AppPurpose: String, Codable, CaseIterable {
         case .communication, .research, .media, .utility: return false
         }
     }
+
+    /// Whether an app of this purpose holding the screen awake represents
+    /// watching or attending (a video, browser film, call or presentation)
+    /// rather than a work tool keeping the Mac awake while idle (for example
+    /// an Electron IDE's `NoDisplaySleepAssertion`).
+    var canBeWatched: Bool {
+        switch self {
+        case .media, .communication, .research: return true
+        case .coding, .writingAI, .design, .utility: return false
+        }
+    }
 }
 
 /// How an app's purpose is decided.

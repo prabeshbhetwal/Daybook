@@ -39,10 +39,19 @@ extension SessionEngine {
     /// tidy-up changes the field and leaves ownership alone. An Undo puts back
     /// the provenance it saved (`restoring`), or leaves it where an older
     /// correction saved none.
-    func stageActiveCorrection(_ correction: SessionCorrection, threadID: UUID, claims: Bool = false,
+    func stageActiveCorrection(_ correction: SessionCorrection, threadID: UUID,
+                               newThreadID: UUID? = nil, claims: Bool = false,
                                fromUndo: Bool = false,
                                restoring: SessionArchiveCorrectionSnapshot.Fields.Provenance? = nil) {
         guard state != .idle, activeThreadID == threadID else { return }
+        if let newThreadID, newThreadID != threadID {
+            activeThreadID = newThreadID
+            for index in awayDecisions.indices
+            where awayDecisions[index].threadID == threadID
+               && awayDecisions[index].sessionStart == sessionStartDate {
+                awayDecisions[index].threadID = newThreadID
+            }
+        }
         switch correction {
         case .rename(let name):
             store.sessionName = name

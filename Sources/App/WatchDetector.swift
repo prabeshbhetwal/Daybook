@@ -22,7 +22,48 @@ enum WatchDetector {
         "NoDisplaySleepAssertion", "PreventUserIdleDisplaySleep"
     ]
 
-    static func read() -> Reading {
+    /// Generic Electron / Chromium power-save blocker assertion names that
+    /// non-media apps routinely hold while idle.
+    private static let keepAwakeAssertNames: Set<String> = [
+        "electron", "powersaveblocker"
+    ]
+
+    /// Whether a regular (Dock) app holding a display-sleep assertion represents
+    /// watching/attending (video, call, presentation) rather than a work tool
+    /// keeping the screen awake (such as Antigravity, VS Code, or Cursor holding
+    /// an `"Electron"` `NoDisplaySleepAssertion`).
+    static func classifiesAsWatching(bundleID: String?,
+                                     assertNames: [String],
+                                     overrides: [String: String] = [:]) -> Bool {
+        guard let bundleID, !bundleID.isEmpty else {
+            return !isOnlyKeepAwakeAssertion(assertNames)
+        }
+        let knownPurpose: AppPurpose?
+        if let override = PurposeMap.override(for: bundleID, in: overrides) {
+            knownPurpose = override
+        } else if let rule = PurposeMap.rule(for: bundleID) {
+            switch rule {
+            case .fixed(let purpose): knownPurpose = purpose
+            case .ambiguous(_, let passive): knownPurpose = passive
+            }
+        } else {
+            knownPurpose = PurposeMap.categoryFallback(PurposeMap.declaredCategory(bundleID))
+        }
+        if let knownPurpose {
+            return knownPurpose.canBeWatched
+        }
+        return !isOnlyKeepAwakeAssertion(assertNames)
+    }
+
+    private static func isOnlyKeepAwakeAssertion(_ assertNames: [String]) -> Bool {
+        let trimmed = assertNames
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        guard !trimmed.isEmpty else { return false }
+        return trimmed.allSatisfy { keepAwakeAssertNames.contains($0) }
+    }
+
+    static func read(overrides: [String: String] = [:]) -> Reading {
         var reading = Reading()
         var raw: Unmanaged<CFDictionary>?
         guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess,
@@ -31,12 +72,17 @@ enum WatchDetector {
         for (key, value) in byProcess {
             guard let pid = (key as? NSNumber)?.int32Value ?? (key as? Int).map(Int32.init),
                   pid != own,
-                  let assertions = value as? [[String: Any]],
-                  assertions.contains(where: {
-                      displayTypes.contains(($0["AssertType"] as? String) ?? "")
-                  }) else { continue }
+                  let assertions = value as? [[String: Any]] else { continue }
+            let matching = assertions.filter {
+                displayTypes.contains(($0["AssertType"] as? String) ?? "")
+            }
+            guard !matching.isEmpty else { continue }
+            let assertNames = matching.compactMap { $0["AssertName"] as? String }
             let app = NSRunningApplication(processIdentifier: pid)
-            if app?.activationPolicy == .regular {
+            if app?.activationPolicy == .regular,
+               classifiesAsWatching(bundleID: app?.bundleIdentifier,
+                                    assertNames: assertNames,
+                                    overrides: overrides) {
                 reading.watching = true
                 if let bundleID = app?.bundleIdentifier { reading.watchedApps.insert(bundleID) }
             } else {

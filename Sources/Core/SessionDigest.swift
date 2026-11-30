@@ -62,6 +62,42 @@ enum DayEntry: Identifiable, Equatable {
 /// Folds a day's records into the rows the Sessions card shows.
 enum SessionDigest {
 
+    /// Trims leading (and optionally trailing) paused spans from a clipped day
+    /// window so a stretch that was paused across midnight starts when active
+    /// work actually began on that day rather than piling up at 12:00 am with
+    /// empty bookends. Leaves spans untouched when no active work remains.
+    static func activeBounds(start: Date, end: Date,
+                             pausedSpans: [DateInterval]?,
+                             trimTrailing: Bool = true) -> (start: Date, end: Date) {
+        guard end > start, let pausedSpans, !pausedSpans.isEmpty else { return (start, end) }
+        var clipped: [DateInterval] = []
+        clipped.reserveCapacity(pausedSpans.count)
+        for span in pausedSpans {
+            let low = max(span.start, start)
+            let high = min(span.end, end)
+            if high > low { clipped.append(DateInterval(start: low, end: high)) }
+        }
+        guard !clipped.isEmpty else { return (start, end) }
+        clipped.sort { $0.start == $1.start ? $0.end < $1.end : $0.start < $1.start }
+        var merged: [DateInterval] = []
+        for span in clipped {
+            if let last = merged.last, span.start.timeIntervalSince(last.end) <= 1.0 {
+                merged[merged.count - 1] = DateInterval(start: last.start, end: max(last.end, span.end))
+            } else {
+                merged.append(span)
+            }
+        }
+        var activeStart = start
+        var activeEnd = end
+        if let first = merged.first, first.start.timeIntervalSince(activeStart) <= 0.5 {
+            activeStart = first.end
+        }
+        if trimTrailing, let last = merged.last, activeEnd.timeIntervalSince(last.end) <= 0.5 {
+            activeEnd = last.start
+        }
+        return activeEnd > activeStart ? (activeStart, activeEnd) : (start, end)
+    }
+
     /// `records` are the day's (anything overlapping it); `running` is the live
     /// session when the day is today. Sorted by start; a focus record joins the
     /// open session when it shares its thread and nothing but rest came between;
@@ -80,7 +116,10 @@ enum SessionDigest {
             guard clippedEnd >= clippedStart else { return nil }
             let worked = record.workSeconds(in: bounds)
             guard clippedEnd > clippedStart || worked > 0 else { return nil }
-            return (clippedStart, clippedEnd, record.name, record.workType, worked,
+            let active: (start: Date, end: Date) = worked > 0
+                ? activeBounds(start: clippedStart, end: clippedEnd, pausedSpans: record.pausedSpans)
+                : (start: clippedStart, end: clippedEnd)
+            return (active.start, active.end, record.name, record.workType, worked,
                     record.threadID, record.id, false, record.agentSeconds(in: day),
                     record.agentLane.map { AgentLane.together($0, in: day) } ?? 0)
         }
@@ -90,7 +129,11 @@ enum SessionDigest {
             if clippedEnd >= clippedStart {
                 let worked = running.workSeconds(in: bounds, now: now)
                 if clippedEnd > clippedStart || worked > 0 {
-                    items.append((clippedStart, clippedEnd, running.name, running.workType, worked,
+                    let active: (start: Date, end: Date) = worked > 0
+                        ? activeBounds(start: clippedStart, end: clippedEnd,
+                                       pausedSpans: running.pausedSpans, trimTrailing: false)
+                        : (start: clippedStart, end: clippedEnd)
+                    items.append((active.start, active.end, running.name, running.workType, worked,
                                   running.threadID, running.recordID ?? running.threadID, true,
                                   AgentLane.seconds(running.agentSpans ?? [], in: day),
                                   AgentLane.together(running.agentSpans ?? [], in: day)))

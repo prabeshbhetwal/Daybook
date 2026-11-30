@@ -48,6 +48,7 @@ extension SessionEngine {
         awayReturnedAt = nil
         activeIsAuto = false
         activeAutomaticAction = nil
+        activeThreadID = UUID()
         state = .idle
         if let error = awayDecisionError { return .pendingFinalisation(error) }
         return .completed
@@ -55,11 +56,21 @@ extension SessionEngine {
 
     @discardableResult
     func completeLongAway(intent: LongAwayCompletionIntent) -> LongAwayTransitionResult {
-        let request = LongAwayTransitionRequest(threadID: activeThreadID, sessionStart: sessionStartDate,
+        let previousThread = activeThreadID
+        let request = LongAwayTransitionRequest(threadID: previousThread, sessionStart: sessionStartDate,
             state: state, name: sessionName, workType: activeWorkType, bundleID: currentAppBundleID,
             transitionRevision: transitionRevision, intent: intent)
         let outcome = endAbsentSession()
-        if outcome.applied, intent == .beginFreshSession { beginFreshSession() }
+        if outcome.applied {
+            switch intent {
+            case .endOnly: break
+            case .beginFreshSession:
+                beginFreshSession()
+            case .resumeOnSameThread:
+                activeThreadID = previousThread
+                beginFreshSession(keepingIdentity: true)
+            }
+        }
         let result = LongAwayTransitionResult(request: request, outcome: outcome)
         lastLongAwayTransition = result
         return result

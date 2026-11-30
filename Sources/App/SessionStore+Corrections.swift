@@ -40,9 +40,11 @@ extension SessionStore {
     /// What it adds to the remembered choices travels with the correction, so Undo can take it back.
     @discardableResult
     func fileSession(_ session: DaySession, as workType: WorkType) -> Bool {
-        let ids = Set(session.recordIDs)
+        let targetIDs = targetRecordIDs(for: session)
+        let ids = targetIDs ?? Set(session.recordIDs)
         let before = session.isRunning ? [] : engine.archive.records.filter { ids.contains($0.id) }
-        return applyFiling(categoryFiling(of: before, as: workType), threadID: session.threadID, claims: true)
+        return applyFiling(categoryFiling(of: before, as: workType), threadID: session.threadID,
+                           targetRecordIDs: targetIDs, claims: true)
     }
 
     /// What filing `records` under `workType` teaches: once per kind of stretch, with the category it leaves.
@@ -60,17 +62,19 @@ extension SessionStore {
 
     /// The change `filing` stands for, and what it teaches, worked out against what is remembered now. A change
     /// refused before its write keeps the filing on its Retry, which comes back here and teaches it when it lands.
-    func applyFiling(_ filing: CategoryFiling, threadID: UUID, claims: Bool) -> Bool {
+    func applyFiling(_ filing: CategoryFiling, threadID: UUID, targetRecordIDs: Set<UUID>? = nil, claims: Bool) -> Bool {
         let filings = rememberedFilings(filing)
         let correction = SessionCorrection.workType(filing.workType)
-        let applied = applyCorrection(threadID: threadID, correction: correction, claims: claims, remembering: filings)
+        let applied = applyCorrection(threadID: threadID, targetRecordIDs: targetRecordIDs,
+                                      correction: correction, claims: claims, remembering: filings)
         guard !filings.isEmpty else { return applied }
         // A change that landed with only its journal save refused keeps its receipt, and Retry finishes that
         // save without filing anything: the choice is kept here, once.
         if applied || corrections.contains(where: { $0.remembered == filings }) {
             keepFiling(filing, shown: applied)
-        } else if case .correction(threadID, correction, let held, _)? = correctionRetry {
-            correctionRetry = .correction(threadID: threadID, correction: correction, claims: held, filing: filing)
+        } else if case .correction(threadID, let targets, correction, let held, _)? = correctionRetry {
+            correctionRetry = .correction(threadID: threadID, targetRecordIDs: targets,
+                                          correction: correction, claims: held, filing: filing)
         }
         return applied
     }
@@ -106,9 +110,13 @@ extension SessionStore {
     }
 
     /// Retry of a correction refused before its write: done again, with what it teaches when it is a category change.
-    func retryCorrection(threadID: UUID, correction: SessionCorrection, claims: Bool, filing: CategoryFiling?) -> Bool {
-        guard let filing else { return applyCorrection(threadID: threadID, correction: correction, claims: claims) }
-        return applyFiling(filing, threadID: threadID, claims: claims)
+    func retryCorrection(threadID: UUID, targetRecordIDs: Set<UUID>? = nil, correction: SessionCorrection,
+                         claims: Bool, filing: CategoryFiling?) -> Bool {
+        guard let filing else {
+            return applyCorrection(threadID: threadID, targetRecordIDs: targetRecordIDs,
+                                   correction: correction, claims: claims)
+        }
+        return applyFiling(filing, threadID: threadID, targetRecordIDs: targetRecordIDs, claims: claims)
     }
 
     /// Undo of a category change takes back what it taught: that kind of session is no longer offered

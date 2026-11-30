@@ -6,17 +6,30 @@
 
 ## Current Snapshot
 
-- **Branch:** `refactor/lean-binary-and-clock-model` (stacked on `fix/ponytail-audit-optimizations` / PR #138 → PR #137; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
+- **Branch:** `fix/stretch-edits-and-session-isolation` (branched from `main` after **v1.4.0** release PR #140; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
+- **Latest released version:** **v1.4.0** (build `21`, published on GitHub Releases & Sparkle `appcast.xml`)
 - **Last verified builds:**
-  - `./build.sh --check` → **`2036/2036 passed`** (zero warnings, staged cleanly)
+  - `./build.sh --check` → **`2041/2041 passed`** (zero warnings, staged cleanly)
   - `./build.sh --release --check` → **passed, `7.0M` shipping binary** (down from `13M`, `-46%`, zero warnings, strict `codesign`)
 - **Live-data guard hook:** `python3 .claude/hooks/guard-live-data.py --check` → **`ok: 38 cases`**
 - **MCP tooling:** [.mcp.json](.mcp.json) configured with `apple-docs` (`1.0.26`) and `context7` (`4.9.1`)
-- **Quality status:** **Pass 1 (Stages 1–3) + Cross-Surface Alignment + Pass 2 Full Audit + Ponytail Audit + Opt-In Lean Binary (#16), Dead Legacy Broadcast Cleanup (#15) & `SessionClockModel` Extraction (#18b) ALL COMPLETE AND VERIFIED**
+- **Quality status:** **v1.4.0 Released + Post-Release Thread Isolation, Stretch-Scoped Edits, WatchDetector, Phases & Timeline Bounds Fixes COMPLETE AND VERIFIED**
 
 ---
 
 ## Latest Project Updates (Newest First)
+
+### 2026-11-30 — Stretch-Scoped Edits, Fresh-Session Thread Isolation, WatchDetector, Phases & Timeline Bounds Fixes (`2041/2041 passed`)
+Fixed five real-world issues diagnosed from live Daybook 1.4.0 data on branch `fix/stretch-edits-and-session-isolation`:
+- **Fresh-session `activeThreadID` leak fixed:** [SessionEngine+Pauses.swift](Sources/Core/SessionEngine+Pauses.swift) (`beginFreshSession`), [SessionEngine+Absence.swift](Sources/Core/SessionEngine+Absence.swift) (`endAbsentSession`, `completeLongAway`), [SessionEngine+SessionControl.swift](Sources/Core/SessionEngine+SessionControl.swift) (`stop`, `discard`), and [SessionEngine+Transitions.swift](Sources/Core/SessionEngine+Transitions.swift) now rotate `activeThreadID = UUID()` and clear stale `sessionName` on idle/automatic/long-away/reset starts (preserving explicit `start(threadID:)` continuations and explicit `"I'm back"` `.resumeOnSameThread` per `#109`, `#337`, `#339`).
+- **Stretch-scoped rename & category edits with reversible Undo:** [SessionStore+History.swift](Sources/App/SessionStore+History.swift), [SessionStore+Corrections.swift](Sources/App/SessionStore+Corrections.swift), [SessionCorrectionState.swift](Sources/Core/SessionCorrectionState.swift), [SessionEngine+Corrections.swift](Sources/Core/SessionEngine+Corrections.swift), [CorrectionRetention.swift](Sources/Core/CorrectionRetention.swift), [SessionCorrectionRetry.swift](Sources/App/SessionCorrectionRetry.swift), and [DayStory.swift](Sources/Surfaces/Today/DayStory.swift) now edit only the clicked card's `recordIDs` (detaching onto a fresh `threadID` when other stretches share the old thread, with full Undo re-attaching `previousThreadID` and restoring original fields).
+- **`WatchDetector` Electron/IDE false-positive fixed:** Added `AppPurpose.canBeWatched` in [AppPurpose.swift](Sources/Core/AppPurpose.swift) and `WatchDetector.classifiesAsWatching(bundleID:assertNames:overrides:)` in [WatchDetector.swift](Sources/App/WatchDetector.swift) (wired with `purposeOverrides` in [AppCoordinator.swift](Sources/App/AppCoordinator.swift)) so coding, AI, design, utility apps (Antigravity, VS Code, Cursor, Claude, etc.) and generic `"Electron"`/`"PowerSaveBlocker"` display-sleep assertions count as `keptAwake` rather than fake `"Watching"` breaks.
+- **Phases uncounted gap icon fixed:** [ActivityCredit+Held.swift](Sources/Core/ActivityCredit+Held.swift) restricts `heldRun` and `watchPauses` purposes to `canBeWatched`, preventing coding/AI assertion holders from drawing `</>` inside uncounted grey Phases gaps (including retroactively on existing recorded beats).
+- **Cross-midnight paused bookends trimmed:** [SessionDigest.swift](Sources/Core/SessionDigest.swift) (`activeBounds`) trims leading/trailing `pausedSpans` from clipped day windows (eliminating `12:00 am` pile-ups and empty leading/trailing break bookends while preserving `worked` seconds and paused-only 0s days), and [SessionStore+StoryDetails.swift](Sources/App/SessionStore+StoryDetails.swift) matches correction notices by `targetRecordIDs`.
+- Added 5 regression checks (#2037–#2041) in [Sources/Verification/StretchIsolationAndWatchingChecks.swift](Sources/Verification/StretchIsolationAndWatchingChecks.swift).
+
+### 2026-11-30 — Released Daybook 1.4.0 (Build 21)
+- Merged **PR #137**, **PR #138**, and **PR #139** linearly onto `main`, then published **v1.4.0** (`PR #140`, tag `v1.4.0`, `Daybook-1.4.0.zip` `6.10 MiB`, `Daybook.dmg` `6.32 MiB`, signed Sparkle `appcast.xml`).
 
 ### 2026-11-29 — Lean Release Binary (`13M → 7.0M`), Dead `@Published` Removal & `SessionClockModel` Extraction (`2036/2036 passed`)
 Implemented all three opt-in architectural & packaging improvements from [docs/reviews/2026-11-29-ponytail-audit.md](docs/reviews/2026-11-29-ponytail-audit.md) on `refactor/lean-binary-and-clock-model`:
@@ -101,11 +114,14 @@ Re-audited the entire uncommitted diff, all 18 remaining Medium/Low cross-surfac
 
 ## What Is Left To Do
 
-1. **Optional Future Cleanups (not bugs; do only when explicitly scoped):**
+1. **Optional Next UX Improvements (discussed with user; awaiting design go-ahead):**
+   - Live running session card: provisional `"Analysing your session…"` state for fresh auto-started sessions + live per-app breakdown inside the running card.
+   - Chronological phase/activity-flow breakdown inside expanded session cards & splitting long sessions across major breaks.
+2. **Optional Future Cleanups (not bugs; do only when explicitly scoped):**
    - Move `awayDecisions` out of `fc.state` (`UserDefaults`) into an append/journal file to avoid 100 KB+ `cfprefsd` IPC on app activations.
    - Refresh `DESIGN.md` references to the old 5-group Preferences sheet and removed `Insights` workspace.
-2. **Shipping (only when explicitly requested by the user):**
-   - Merge stacked PRs in order: **PR #137** (`fix/full-audit-and-alignment`) → **PR #138** (`fix/ponytail-audit-optimizations`) → **PR #139** (`refactor/lean-binary-and-clock-model`), and run `scripts/release.sh` only when asked.
+3. **Shipping (only when explicitly requested by the user):**
+   - Merge PR for `fix/stretch-edits-and-session-isolation` into `main` once CI passes, and run `scripts/release.sh 1.4.1` only when asked.
 
 ---
 

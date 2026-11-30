@@ -248,14 +248,21 @@ extension SessionStore {
                 continue
             }
             let threadID = correction.threadID
+            let targetIDs = correction.targetRecordIDs
             let restIDs = restRecordIDsByThread[threadID]
             guard momentSessionThreads.contains(threadID)
                 || momentRestIDs.contains(threadID)
                 || restIDs != nil else { continue }
             if let match = moments.first(where: { moment in
                 switch moment {
-                case .entry(.session(let session)): return session.threadID == threadID
-                case .entry(.rest(let rest)): return (restIDs?.contains(rest.id) ?? false) || rest.id == threadID
+                case .entry(.session(let session)):
+                    if let targetIDs, !session.recordIDs.isEmpty {
+                        return session.threadID == threadID && !targetIDs.isDisjoint(with: session.recordIDs)
+                    }
+                    return session.threadID == threadID
+                case .entry(.rest(let rest)):
+                    if let targetIDs { return targetIDs.contains(rest.id) }
+                    return (restIDs?.contains(rest.id) ?? false) || rest.id == threadID
                 default: return false
                 }
             }), case .entry(let entry) = match {
