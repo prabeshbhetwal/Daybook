@@ -165,10 +165,21 @@ Daybook keeps these measures apart and names each one on screen:
 ### A record of the day you can actually read
 
 - Today is told as a story: current work at the top, earlier work and rest
-  below, with breaks, gaps and app use in their places. Open any entry to see
-  its apps, the shape of the work over time, notes and power use, and a full
-  report. Expand All opens every entry at once, including the card that says
-  what the Mac did (sleep, wake, lock and restart) during the day.
+  below, with breaks, gaps and app use in their places. Open any session to see
+  its category share with clickable filter pills and unfold a collapsible
+  chronological tree directly beneath it on the timeline: category blocks with
+  timed app windows, mid-session breaks nested where they happened, brief
+  switches under 4 minutes folded into expandable hops, and short pauses
+  bridged quietly without counting them as active time. Long multi-hour days
+  group into collapsible chapters (Late night, Morning, Afternoon, Evening) so
+  the timeline stays readable in History as well as Today. The Phases and Apps
+  used strips tuck behind a Timeline strips toggle while the tree is open, and
+  the full report stays one click away.
+- Click the pencil beside an open session's title to rename it or change its
+  category directly underneath the title; edits apply to that stretch without
+  rewriting earlier stretches. Expand All opens every entry at once, including
+  the card that says what the Mac did (sleep, wake, lock and restart) during
+  the day.
 - Beside the story, the rail shows today's goals, the day's app use, its
   rhythm and your streak.
 - Add notes to a session by typing or dictating.
@@ -221,10 +232,15 @@ Daybook keeps these measures apart and names each one on screen:
 ### Ask your history, on your Mac
 
 - On macOS 26 or later, on a Mac that supports on-device AI, press Command-K
-  and ask about your history in plain words: focus totals, your best days,
-  weeks and months, sessions and their stretches, breaks, time away and what
-  the Mac did in between, notes, categories, app hours, the daily goal and
-  awards.
+  and ask about your history or Daybook itself in plain words: focus totals,
+  your best days, weeks and months, sessions and their exact clock spans,
+  breaks, time away and what the Mac did in between, notes, categories, live
+  and historical app hours, the daily goal, awards, and how Daybook counts
+  each figure.
+- Ask can also read your current settings, explain what any setting does, link
+  straight to its section in Settings, and offer confirmed Apply / Undo cards
+  for reversible settings right inside the reply. Privacy controls and system
+  permissions always open Settings for you to change directly.
 - Every answer lists where it came from, and each source opens that place in
   the app.
 - The same on-device AI writes short review notes about your days (Yesterday,
@@ -471,7 +487,7 @@ Xcode project: one build script compiles every file under `Sources/` with
 
 ## How it is verified
 
-- **2028 headless checks** run from the app binary itself (`--selftest`). They
+- **2049 headless checks** run from the app binary itself (`--selftest`). They
   use an injected clock, isolated preferences and temporary archives, so they
   cover session state transitions, cross-midnight clipping, wake and presence
   handling, persistence failures, accuracy epochs, corrections and Undo,
@@ -504,8 +520,10 @@ Xcode project: one build script compiles every file under `Sources/` with
 **Absence without guessing.** Locks, sleep and idle time end in a decision:
 break, working, away or start fresh. While a decision is open, every other
 session action routes back to it, including the global hotkey. Corrections
-(rename, change type, re-answer an away) apply to the whole thread across days,
-never move time boundaries, survive relaunch, and can be undone field by field.
+(rename, change type, re-answer an away) never move time boundaries, survive
+relaunch, and can be undone field by field; renaming or recategorising a
+stretch isolates that stretch from earlier ones while keeping prior away-time
+credits undoable.
 Writes are atomic, a failed save keeps the old record and offers Retry, and an
 interrupted write cannot record the same interval twice. Every sleep, wake,
 lock, log out, restart, shut down and quit is recorded as it happens, and a
@@ -556,7 +574,8 @@ Xcode is not needed.
 ./build.sh          # Build and replace the local app after verification
 ./build.sh --run    # Build, verify and open Daybook.app
 ./build.sh --test   # Build, run the checks, then replace the local app
-./build.sh --check  # Build and run the checks without replacing the app
+./build.sh --check    # Build and run the checks without replacing the app
+./build.sh --release  # Build a clean shipping bundle without test or verification code
 ./build.sh --install  # Like --test, but replaces /Applications/Daybook.app
 ```
 
