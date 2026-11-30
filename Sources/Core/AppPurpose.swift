@@ -188,14 +188,13 @@ enum PurposeMap {
         }
     }
 
-    /// Precedence: user override → rule → declared category → `.utility`. An
-    /// unmapped, unlabelled app is far more often a utility than anything
-    /// else, and a name describing the common case reads better in the UI
-    /// than one describing a lookup failure.
-    static func purpose(for bundleID: String?,
-                        activity: InputActivity,
-                        overrides: [String: String] = [:]) -> AppPurpose {
-        guard let bundleID, !bundleID.isEmpty else { return .utility }
+    /// Precedence: user override → rule → declared category; nil when nothing
+    /// names the app. Shared by `purpose` and `WatchDetector` so precedence
+    /// lives in one place.
+    static func knownPurpose(for bundleID: String?,
+                             activity: InputActivity,
+                             overrides: [String: String] = [:]) -> AppPurpose? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
         if let override = override(for: bundleID, in: overrides) {
             return override
         }
@@ -206,7 +205,17 @@ enum PurposeMap {
             // An absent user is not doing research.
             return activity == .active ? active : passive
         case nil:
-            return categoryFallback(declaredCategory(bundleID)) ?? .utility
+            return categoryFallback(declaredCategory(bundleID))
         }
+    }
+
+    /// Precedence: user override → rule → declared category → `.utility`. An
+    /// unmapped, unlabelled app is far more often a utility than anything
+    /// else, and a name describing the common case reads better in the UI
+    /// than one describing a lookup failure.
+    static func purpose(for bundleID: String?,
+                        activity: InputActivity,
+                        overrides: [String: String] = [:]) -> AppPurpose {
+        knownPurpose(for: bundleID, activity: activity, overrides: overrides) ?? .utility
     }
 }

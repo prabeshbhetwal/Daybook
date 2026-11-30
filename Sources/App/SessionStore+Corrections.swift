@@ -41,8 +41,7 @@ extension SessionStore {
     @discardableResult
     func fileSession(_ session: DaySession, as workType: WorkType) -> Bool {
         let targetIDs = targetRecordIDs(for: session)
-        let ids = targetIDs ?? Set(session.recordIDs)
-        let before = session.isRunning ? [] : engine.archive.records.filter { ids.contains($0.id) }
+        let before = session.isRunning ? [] : engine.archive.records.filter { targetIDs?.contains($0.id) == true }
         return applyFiling(categoryFiling(of: before, as: workType), threadID: session.threadID,
                            targetRecordIDs: targetIDs, claims: true)
     }
