@@ -768,6 +768,9 @@ extension SessionStore {
                                          newThreadID: detaches ? effectiveThreadID : nil,
                                          claims: claims)
         }
+        if detaches {
+            engine.stageAwayDecisionThreadMove(for: added, from: threadID, to: effectiveThreadID)
+        }
         let done = engine.commitCorrection(before: before, removing: removed, adding: added, fields: corrections + [receipt])
         tallyChoices(of: correction, added)
         guard done else {
@@ -844,6 +847,9 @@ extension SessionStore {
                                              restoring: state.originalFields.provenance)
             case .removed: break
             }
+        }
+        if let restoreThreadID {
+            engine.stageAwayDecisionThreadMove(for: added, from: state.threadID, to: restoreThreadID)
         }
         guard engine.commitCorrection(before: before, removing: removed, adding: added,
                                       fields: corrections.filter { $0.id != state.id },
