@@ -792,6 +792,9 @@ struct SessionEntryCard: View {
 
     @ViewBuilder private var detail: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            if editing.value, onRename != nil || onWorkType != nil {
+                inlineEditor
+            }
             Divider()
             if apps.isEmpty && !showsActivityStrip {
                 // With detail loaded and nothing to add (recording off: the
@@ -880,54 +883,53 @@ struct SessionEntryCard: View {
             .accessibilityAddTraits(.isHeader)
     }
 
+    /// Name and category editor opened by the pencil button (or Rename in the
+    /// context menu). Placed directly beneath the session title header, above
+    /// the divider and app/phase breakdown, so editing stays next to the title.
+    private var inlineEditor: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            if onRename != nil { renameField }
+            if let onWorkType { workTypeChoices(onWorkType) }
+            Text(session.recordIDs.count > 1
+                 ? "Name and category changes apply to the \(session.recordIDs.count) stretches in this row."
+                 : "Changes apply to this stretch only.")
+                .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, Tokens.Space.xs)
+    }
+
     /// The corrections that belong to this entry. Each one writes to the
     /// record, so only the actions the record can actually carry are offered.
     @ViewBuilder private var actions: some View {
-        if onRename != nil || onWorkType != nil || onContinue != nil || noteTargetID != nil {
+        if !editing.value, onRename != nil || onWorkType != nil || onContinue != nil || noteTargetID != nil {
             Color.clear.frame(height: 2.zoomed)
-            if editing.value {
-                // Name and category together: what the pencil opened.
-                VStack(alignment: .leading, spacing: Tokens.Space.s) {
-                    if onRename != nil { renameField }
-                    if let onWorkType { workTypeChoices(onWorkType) }
+            HStack(spacing: Tokens.Space.m) {
+                if let onContinue, canContinue {
+                    actionButton("Continue This", action: onContinue)
+                } else if let onStartNewSession, canStartNewSession {
+                    actionButton("Start Again", action: onStartNewSession)
+                        .help("Starts a fresh session with this name and category.")
                 }
-            } else {
-                HStack(spacing: Tokens.Space.m) {
-                    if let onContinue, canContinue {
-                        actionButton("Continue This", action: onContinue)
-                    } else if let onStartNewSession, canStartNewSession {
-                        actionButton("Start Again", action: onStartNewSession)
-                            .help("Starts a fresh session with this name and category.")
+                // A written note carries its own Edit beside it; a second
+                // "Edit note" here opened the same editor.
+                if let recordID = noteTargetID, let metadataStore,
+                   metadataStore.sessionMetadata(for: recordID)?.note == nil {
+                    actionButton("Add Note") {
+                        metadataStore.beginNoteEditing(for: recordID)
                     }
-                    // A written note carries its own Edit beside it; a second
-                    // "Edit note" here opened the same editor.
-                    if let recordID = noteTargetID, let metadataStore,
-                       metadataStore.sessionMetadata(for: recordID)?.note == nil {
-                        actionButton("Add Note") {
-                            metadataStore.beginNoteEditing(for: recordID)
-                        }
-                    }
-                    if onRemove != nil || removeBlockReason != nil {
-                        Button("Remove", role: .destructive, action: requestRemoval)
-                            .buttonStyle(StoryActionStyle(tint: Tokens.Colour.danger))
-                            .disabled(onRemove == nil)
-                            .help(removeBlockReason
-                                  ?? "Removes this session. Its time counts as outside sessions.")
-                            .accessibilityHint(removeBlockReason ?? "Removes this session; Undo is offered in the story.")
-                    }
-                    // Pause and Stop are in the bar, a few hundred points up;
-                    // the card does not repeat them.
-                    Spacer(minLength: 0)
                 }
-            }
-            // Said where the decision is made: Remove states its own scope in
-            // its confirmation, and a note belongs to one stretch.
-            if editing.value {
-                Text(session.recordIDs.count > 1
-                     ? "Name and category changes apply to the \(session.recordIDs.count) stretches in this row."
-                     : "Changes apply to this stretch only.")
-                    .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
+                if onRemove != nil || removeBlockReason != nil {
+                    Button("Remove", role: .destructive, action: requestRemoval)
+                        .buttonStyle(StoryActionStyle(tint: Tokens.Colour.danger))
+                        .disabled(onRemove == nil)
+                        .help(removeBlockReason
+                              ?? "Removes this session. Its time counts as outside sessions.")
+                        .accessibilityHint(removeBlockReason ?? "Removes this session; Undo is offered in the story.")
+                }
+                // Pause and Stop are in the bar, a few hundred points up;
+                // the card does not repeat them.
+                Spacer(minLength: 0)
             }
         }
     }

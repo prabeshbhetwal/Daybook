@@ -6,18 +6,21 @@
 
 ## Current Snapshot
 
-- **Branch:** `fix/away-credit-undo-after-detach` (branched from `main` after **v1.4.1** release PR #142; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
+- **Branch:** `fix/inline-title-editor-placement` (branched from `main` after PR #143; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
 - **Latest released version:** **v1.4.1** (build `22`, published on GitHub Releases & Sparkle `appcast.xml`)
 - **Last verified builds:**
   - `./build.sh --check` → **`2043/2043 passed`** (zero warnings, staged cleanly)
   - `./build.sh --release --check` → **passed, `7.0M` shipping binary** (down from `13M`, `-46%`, zero warnings, strict `codesign`)
 - **Live-data guard hook:** `python3 .claude/hooks/guard-live-data.py --check` → **`ok: 38 cases`**
 - **MCP tooling:** [.mcp.json](.mcp.json) configured with `apple-docs` (`1.0.26`) and `context7` (`4.9.1`)
-- **Quality status:** **v1.4.1 Released + Away-Credit Undo After Stretch Detach Hotfix (for v1.4.2) VERIFIED**
+- **Quality status:** **v1.4.1 Released + PR #143 Merged + Inline Title Editor Placement Ready for v1.4.2**
 
 ---
 
 ## Latest Project Updates (Newest First)
+
+### 2026-11-30 — Inline Title & Category Editor Directly Beneath Session Title
+- Moved `SessionEntryCard`'s inline rename and category editor in [DayStory.swift](Sources/Surfaces/Today/DayStory.swift) out of the bottom `actions` row into `inlineEditor` directly beneath the session title header (above the divider and `Apps so far` / `Phases` breakdown), so clicking the pencil icon edits right next to the title.
 
 ### 2026-11-30 — Keep Away-Time Credit Undoable After Stretch-Scoped Detach (`2043/2043 passed`)
 - **Root cause:** Detaching an archived stretch onto a fresh `effectiveThreadID` in `SessionStore.applyCorrection` (or re-attaching it on `undo(_:)`) left `SessionEngine.awayDecisions` (`receipt.threadID` and `receipt.expectedCreditRecord?.threadID`) on the old thread, causing `SessionEngine.undoAwayDecision` (`record.threadID == expected.threadID`) to refuse Undo on earlier counted away time.
