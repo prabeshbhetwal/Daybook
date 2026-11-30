@@ -2,12 +2,15 @@ import Foundation
 
 /// Regression checks for the Hybrid nested timeline tree:
 /// 1. Hop coalescing merges rapid <4m detours into quickHops without losing seconds or crossing breaks/gaps.
-/// 2. Mid-session breaks nest strictly inside their enclosing session row without absorbing outer breaks.
-/// 3. Category filtering and per-app window summarization stay exact across short and long sessions.
+/// 2. Declutter rules: <15m gaps stay silent without inflating worked time, isolated <2m touches mark as
+///    brief checks, 5m app-window bridging eliminates log-spam windows, and long days group into chapters.
+/// 3. Mid-session breaks nest strictly inside their enclosing session row without absorbing outer breaks.
 enum SessionChronologyTreeChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
         ("SessionChronologyTree coalesces short hops while preserving breaks, gaps, and exact totals",
          coalescesHopsAndPreservesBarriers),
+        ("SessionChronologyTree declutters short gaps, brief checks, app spans, and long-day chapters",
+         decluttersLongDayIntoChapters),
         ("DayStory nests contained mid-session breaks and keeps outer breaks on the main spine",
          midSessionBreakNesting),
     ]
@@ -15,7 +18,7 @@ enum SessionChronologyTreeChecks: CheckSuite {
     private static func purpose(for bundleID: String) -> AppPurpose {
         switch bundleID {
         case "com.google.antigravity", "com.openai.chat": return .coding
-        case "company.thebrowser.dia", "com.museapp.muse": return .writingAI
+        case "company.thebrowser.dia", "com.museapp.muse", "com.anthropic.claudefordesktop": return .writingAI
         case "net.whatsapp.WhatsApp": return .communication
         default: return .utility
         }
@@ -51,9 +54,11 @@ enum SessionChronologyTreeChecks: CheckSuite {
         expect(tree.nodes.count == 4,
                "expected 4 chronological nodes (Coding, Writing & AI, Break, Coding), got \(tree.nodes.count)",
                &problems)
+        expect(!tree.usesChapters, "short 4-node session should render flat without chapters", &problems)
         if case .block(let first)? = tree.nodes.first {
             expect(first.purpose == .coding && first.start == t0 && first.end == t3,
                    "first Coding block should span across the coalesced 2m hop", &problems)
+            expect(!first.isBriefCheck, "substantial 47m block must not be marked brief check", &problems)
             expect(first.quickHops.count == 1 && first.quickHops[0].bundleID == "net.whatsapp.WhatsApp",
                    "2m WhatsApp detour should be preserved in quickHops", &problems)
             expect(first.apps.map(\.bundleID) == ["com.google.antigravity", "com.openai.chat"],
@@ -85,7 +90,7 @@ enum SessionChronologyTreeChecks: CheckSuite {
         expect(tree.filteredNodes(by: .breaks).count == 1,
                "Breaks filter should match the nested break", &problems)
 
-        // Short live session where all runs are < hopThreshold must NOT collapse to empty.
+        // Short live session where all runs are < hopThreshold must NOT collapse to empty or brief check.
         let shortEnd = t0.addingTimeInterval(120)
         let shortAct = RecordedActivity(
             segments: [
@@ -99,13 +104,128 @@ enum SessionChronologyTreeChecks: CheckSuite {
         expect(shortTree.nodes.count == 2,
                "short session under hopThreshold should keep its blocks unmerged, got \(shortTree.nodes.count)",
                &problems)
+        if case .block(let b)? = shortTree.nodes.first {
+            expect(!b.isBriefCheck, "tiny live session should not demote its only blocks to brief checks", &problems)
+        }
 
-        // Window formatting caps inline at 2 windows + "+N more".
+        // Human-readable span & window formatting.
+        let sameMin = SessionSpineTreeView.formatSpan(t0, t0.addingTimeInterval(25))
+        expect(!sameMin.contains("–"), "same-minute touch should collapse instead of repeating time, got \(sameMin)", &problems)
         let w1 = DateInterval(start: t0, end: t0.addingTimeInterval(600))
         let w2 = DateInterval(start: t0.addingTimeInterval(1_200), end: t0.addingTimeInterval(1_800))
         let w3 = DateInterval(start: t0.addingTimeInterval(2_400), end: t0.addingTimeInterval(3_000))
-        let label = SessionSpineTreeView.formatWindows([w1, w2, w3])
-        expect(label.contains("+1 more"), "3 windows should summarize trailing windows with +1 more, got \(label)", &problems)
+        let twoLabel = SessionSpineTreeView.formatWindows([w1, w2])
+        expect(twoLabel.contains(", "), "2 windows should join cleanly with a comma, got \(twoLabel)", &problems)
+        let threeLabel = SessionSpineTreeView.formatWindows([w1, w2, w3])
+        expect(threeLabel.contains("3 stretches"),
+               "3+ windows should summarize span with stretch count instead of log spam, got \(threeLabel)", &problems)
+        return problems
+    }
+
+    private static func decluttersLongDayIntoChapters() -> [String] {
+        var problems: [String] = []
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let dayStart = utc.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 0, minute: 0))!
+        func at(_ hour: Int, _ minute: Int, second: Int = 0) -> Date {
+            dayStart.addingTimeInterval(TimeInterval(hour * 3_600 + minute * 60 + second))
+        }
+
+        // Reproduces Fri 27 Nov clutter patterns:
+        // - Late night Coding interrupted by 5m & 10m pauses + a 7s blip (must merge into 1 clean block!)
+        // - 4h 10m away gap (chapter boundary!)
+        // - Morning alternating Writing & Coding
+        // - 3h 42m away gap (chapter boundary!)
+        // - Afternoon Writing with 4m/5m pauses + isolated 1m brief check between 20m & 18m gaps
+        // - Evening rapid back-and-forth Dia <-> Claude every 90s (must merge to 1 window per app!)
+        var segs: [TimelineSegment] = [
+            // Late night: 04:14–04:15 (1m), 5m gap, 04:20–04:27 (7m), 10m gap, 04:37–04:37:07 (7s)
+            TimelineSegment(id: UUID(), bundleID: "com.google.antigravity", appName: "Antigravity", start: at(4, 14), end: at(4, 15)),
+            TimelineSegment(id: UUID(), bundleID: "com.google.antigravity", appName: "Antigravity", start: at(4, 20), end: at(4, 27)),
+            TimelineSegment(id: UUID(), bundleID: "com.google.antigravity", appName: "Antigravity", start: at(4, 37), end: at(4, 37, second: 7)),
+            // 4h 10m gap -> Morning: 08:48–08:56 Writing, 08:56–09:06 Coding, 09:06–09:15 Writing
+            TimelineSegment(id: UUID(), bundleID: "company.thebrowser.dia", appName: "Dia", start: at(8, 48), end: at(8, 56)),
+            TimelineSegment(id: UUID(), bundleID: "com.google.antigravity", appName: "Antigravity", start: at(8, 56), end: at(9, 6)),
+            TimelineSegment(id: UUID(), bundleID: "company.thebrowser.dia", appName: "Dia", start: at(9, 6), end: at(9, 15)),
+            // 3h 42m gap -> Afternoon: 12:57–13:25 Writing, 5m gap, 13:30–14:10 Writing, 20m gap,
+            // 14:30–14:31 (1m isolated brief check!), 18m gap, 14:49–15:25 Writing, 15:25–15:40 Chat
+            TimelineSegment(id: UUID(), bundleID: "company.thebrowser.dia", appName: "Dia", start: at(12, 57), end: at(13, 25)),
+            TimelineSegment(id: UUID(), bundleID: "company.thebrowser.dia", appName: "Dia", start: at(13, 30), end: at(14, 10)),
+            TimelineSegment(id: UUID(), bundleID: "company.thebrowser.dia", appName: "Dia", start: at(14, 30), end: at(14, 31)),
+            TimelineSegment(id: UUID(), bundleID: "company.thebrowser.dia", appName: "Dia", start: at(14, 49), end: at(15, 25)),
+            TimelineSegment(id: UUID(), bundleID: "net.whatsapp.WhatsApp", appName: "WhatsApp", start: at(15, 25), end: at(15, 40)),
+            // 45m gap -> Evening: 16:25? Make it 18:00–18:30 rapid back-and-forth Dia <-> Claude every 90s
+        ]
+        var cursor = at(18, 0)
+        for step in 0..<16 {
+            let next = cursor.addingTimeInterval(90)
+            let isDia = step % 2 == 0
+            segs.append(TimelineSegment(id: UUID(),
+                                        bundleID: isDia ? "company.thebrowser.dia" : "com.anthropic.claudefordesktop",
+                                        appName: isDia ? "Dia" : "Claude",
+                                        start: cursor, end: next))
+            cursor = next
+        }
+        segs.append(TimelineSegment(id: UUID(), bundleID: "com.google.antigravity", appName: "Antigravity",
+                                    start: cursor, end: cursor.addingTimeInterval(20 * 60)))
+
+        let activity = RecordedActivity(segments: segs, spans: [DateInterval(start: at(4, 14), end: at(19, 0))])
+        let tree = SessionChronologyTree.build(activity: activity, purpose: purpose(for:), calendar: utc)
+
+        // 1. Short <15m pauses bridged without inflating active seconds.
+        let lateNightActive: TimeInterval = 487
+        let morningActive: TimeInterval = 27 * 60
+        let afternoonActive: TimeInterval = 120 * 60
+        let eveningActive: TimeInterval = 1_440 + 1_200
+        let expectedActive: TimeInterval = lateNightActive + morningActive + afternoonActive + eveningActive
+        SelfTest.expectClose(tree.totalActiveSeconds, expectedActive,
+                             "bridging <15m gaps must never count gap time as active seconds", &problems)
+
+        // 2. Late night 1m + (5m gap) + 7m + (10m gap) + 7s collapsed into ONE single Coding block.
+        expect(tree.usesChapters, "dense multi-part day should activate collapsible chapters", &problems)
+        let chapters = tree.chapters
+        expect(chapters.map(\.title) == ["Late night", "Morning", "Afternoon", "Evening"],
+               "expected 4 natural chapters, got \(chapters.map(\.title))", &problems)
+        if let lateNight = chapters.first {
+            expect(lateNight.blockCount == 1,
+                   "Late night 1m + 7m + 7s across 5m/10m gaps should coalesce into 1 block, got \(lateNight.blockCount)",
+                   &problems)
+            SelfTest.expectClose(lateNight.activeSeconds, 487,
+                                 "Late night active time should stay exactly 487s (gaps excluded)", &problems)
+        }
+
+        // 3. Isolated 1m touch between 20m and 18m gaps is flagged as a quiet brief check.
+        let briefChecks = tree.nodes.compactMap { node -> SessionChronologyTree.CategoryBlock? in
+            if case .block(let b) = node, b.isBriefCheck { return b }
+            return nil
+        }
+        expect(briefChecks.count == 1 && briefChecks[0].activeSeconds == 60,
+               "expected 1 isolated 1m brief check, got \(briefChecks.count)", &problems)
+
+        // 4. Evening rapid Dia <-> Claude switches merge into 1 clean window per app (5m bridge).
+        if let evening = chapters.last,
+           case .block(let writing)? = evening.nodes.first {
+            expect(writing.apps.count == 2, "Evening Writing block should list Dia and Claude", &problems)
+            for app in writing.apps {
+                expect(app.windows.count == 1 && app.visitCount == 8,
+                       "\(app.appName) should merge 8 back-and-forth touches into 1 clean window, got \(app.windows.count) windows / \(app.visitCount) visits",
+                       &problems)
+            }
+        } else {
+            problems.append("Evening chapter should start with the Writing & AI block")
+        }
+
+        // 5. History keeps chapters collapsed by default; Today opens the latest chapter.
+        let historyState = SessionTreeState()
+        historyState.seedIfNeeded(tree: tree, isHistory: true)
+        expect(historyState.expandedChapterIDs.isEmpty,
+               "History should start long-day chapters collapsed", &problems)
+
+        let todayState = SessionTreeState()
+        todayState.seedIfNeeded(tree: tree, isHistory: false)
+        expect(todayState.expandedChapterIDs == Set([chapters.last?.id ?? ""]),
+               "Today should auto-open only the latest chapter", &problems)
+
         return problems
     }
 
