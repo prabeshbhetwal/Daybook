@@ -20,6 +20,8 @@ enum StretchIsolationAndWatchingChecks: CheckSuite {
          sessionDigestTrimsPausedBookends),
         ("Live analysing indicator and phase breakdown helpers stay honest across states",
          liveAnalysingAndPhaseHelpers),
+        ("Away-time credit stays undoable after renaming or recategorising splits an archived stretch from its thread",
+         awayCreditUndoAcrossStretchDetach),
     ]
 
     private static func makeFixture(_ clock: TestClock)
@@ -368,5 +370,146 @@ enum StretchIsolationAndWatchingChecks: CheckSuite {
                && SessionEntryCard.phaseSymbol(.purpose(.coding)) == AppPurpose.coding.symbolName,
                "phase symbols should map cleanly for purpose, browsing, and away", &problems)
         return problems
+    }
+
+    private static func awayCreditUndoAcrossStretchDetach() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let clock = TestClock(SelfTest.base)
+            guard let f = makeFixture(clock) else { return ["fixture setup failed"] }
+            defer {
+                MemoryDefaults.remove(named: f.suite)
+                try? FileManager.default.removeItem(at: f.directory)
+            }
+
+            func row(for record: SessionRecord) -> DaySession {
+                DaySession(id: record.id, threadID: record.threadID,
+                           name: record.name, workType: record.workType,
+                           start: record.start, end: record.end,
+                           worked: record.workSeconds, stretches: 1,
+                           spans: [DateInterval(start: record.start, end: record.end)],
+                           recordIDs: [record.id], isRunning: false)
+            }
+
+            func addAbsenceAndCredit(workBefore: TimeInterval = 600, away: TimeInterval = 1_200) -> UUID? {
+                clock.advance(workBefore)
+                f.engine.transition(on: .awayBegan(trigger: .screenLock))
+                clock.advance(away)
+                f.engine.transition(on: .awayEnded)
+                guard f.store.resolve(.mergeTime) else { return nil }
+                return f.engine.lastAwayDecision?.id
+            }
+
+            // 1. Exact repro: credited archived stretch splits from its thread on rename ->
+            //    away credit stays undoable, neighbour stays untouched, and undoing rename afterward works.
+            let groupThread = UUID()
+            f.engine.start(workType: .deepWork, intent: "Drafting", threadID: groupThread)
+            guard let creditID = addAbsenceAndCredit() else {
+                return ["setup failed: could not credit 20m away time"]
+            }
+            f.engine.stop()
+            guard let credited = f.archive.records.first else { return ["credited stretch was not archived"] }
+            let neighbour = SessionRecord(name: "Drafting", workType: .deepWork,
+                                          start: clock.value.addingTimeInterval(600),
+                                          end: clock.value.addingTimeInterval(1_800),
+                                          workSeconds: 1_200, threadID: groupThread)
+            f.archive.append(neighbour)
+            let beforeCreditSeconds = credited.workSeconds // 10m work + 20m credit = 1800s
+
+            expect(f.store.renameSession(row(for: credited), to: "Solo stretch"),
+                   "renaming credited stretch to split it from its group failed", &problems)
+            let renameUndoID = f.store.lastCorrection?.id
+            let detached = f.archive.records.first(where: { $0.id == credited.id })
+            expect(detached?.name == "Solo stretch" && detached?.threadID != groupThread,
+                   "renamed stretch did not detach onto a new thread", &problems)
+            expect(f.archive.records.first(where: { $0.id == neighbour.id })?.name == "Drafting"
+                   && f.archive.records.first(where: { $0.id == neighbour.id })?.threadID == groupThread,
+                   "neighbour stretch should stay untouched on original thread", &problems)
+            expect(f.store.undoAwayDecision(expectedID: creditID),
+                   "undoing away credit after splitting archived stretch was refused: \(f.store.correctionError ?? "nil")",
+                   &problems)
+            let afterCreditUndo = f.archive.records.first(where: { $0.id == credited.id })
+            SelfTest.expectClose(afterCreditUndo?.workSeconds ?? -1, beforeCreditSeconds - 1_200,
+                                 "20m away credit should be removed after split", &problems)
+            expect(afterCreditUndo?.name == "Solo stretch",
+                   "undoing away credit should preserve the detached stretch's new name", &problems)
+            expect(renameUndoID.map { f.store.undoCorrection(expectedID: $0) } == true,
+                   "undoing the rename after undoing the away credit failed", &problems)
+            let reattached = f.archive.records.first(where: { $0.id == credited.id })
+            expect(reattached?.name == "Drafting" && reattached?.threadID == groupThread,
+                   "undoing rename did not re-attach stretch to original thread", &problems)
+            SelfTest.expectClose(reattached?.workSeconds ?? -1, beforeCreditSeconds - 1_200,
+                                 "undoing rename must keep the away credit undone", &problems)
+            expect(f.engine.lastAwayDecision?.threadID == groupThread,
+                   "reopened away receipt should follow re-attached stretch back to original thread", &problems)
+
+            // 2. Reverse order + multi-credit: stretch with TWO credits splits on category change ->
+            //    undo category (re-attaches), then detach again via rename, then undo BOTH credits.
+            clock.advance(3_600)
+            let multiThread = UUID()
+            f.engine.start(workType: .deepWork, intent: "Spec", threadID: multiThread)
+            guard let firstCreditID = addAbsenceAndCredit(workBefore: 600, away: 1_200),
+                  let secondCreditID = addAbsenceAndCredit(workBefore: 600, away: 1_200) else {
+                return problems + ["multi-credit setup failed"]
+            }
+            f.engine.stop()
+            guard let multi = f.archive.records.last else { return problems + ["multi-credit record missing"] }
+            let multiNeighbour = SessionRecord(name: "Spec", workType: .deepWork,
+                                               start: clock.value.addingTimeInterval(600),
+                                               end: clock.value.addingTimeInterval(1_200),
+                                               workSeconds: 600, threadID: multiThread)
+            f.archive.append(multiNeighbour)
+
+            expect(f.store.setWorkType(.learning, for: row(for: multi)),
+                   "category split on multi-credit stretch failed", &problems)
+            let catUndoID = f.store.lastCorrection?.id
+            expect(catUndoID.map { f.store.undoCorrection(expectedID: $0) } == true,
+                   "undo of category split failed", &problems)
+            guard let reattachedMulti = f.archive.records.first(where: { $0.id == multi.id }) else {
+                return problems + ["reattached multi-credit record missing"]
+            }
+            expect(f.store.renameSession(row(for: reattachedMulti), to: "Detached spec"),
+                   "second split via rename on multi-credit stretch failed", &problems)
+            expect(f.store.undoAwayDecision(expectedID: firstCreditID),
+                   "first credit Undo after split failed: \(f.store.correctionError ?? "nil")", &problems)
+            expect(f.store.undoAwayDecision(expectedID: secondCreditID),
+                   "second credit Undo after split failed (linkCreditRecords drift): \(f.store.correctionError ?? "nil")",
+                   &problems)
+            let finalMulti = f.archive.records.first(where: { $0.id == multi.id })
+            SelfTest.expectClose(finalMulti?.workSeconds ?? -1, 1_200,
+                                 "both 20m credits should be removed leaving 20m real work", &problems)
+
+            // 3. Live credited stretch detaches while live -> stops/archives -> Undo rename -> Undo credit.
+            clock.advance(3_600)
+            let liveGroup = UUID()
+            let earlier = SessionRecord(name: "Build", workType: .deepWork,
+                                        start: clock.value.addingTimeInterval(-1_200),
+                                        end: clock.value.addingTimeInterval(-600),
+                                        workSeconds: 600, threadID: liveGroup)
+            f.archive.append(earlier)
+            f.engine.start(workType: .deepWork, intent: "Build", threadID: liveGroup)
+            guard let liveCreditID = addAbsenceAndCredit(workBefore: 600, away: 1_200) else {
+                return problems + ["live credit setup failed"]
+            }
+            let liveID = f.engine.activeRecordID
+            let liveRow = DaySession(id: liveID, threadID: liveGroup, name: "Build", workType: .deepWork,
+                                     start: f.engine.sessionStartDate, end: clock.value,
+                                     worked: f.engine.elapsed, stretches: 1,
+                                     spans: [DateInterval(start: f.engine.sessionStartDate, end: clock.value)],
+                                     recordIDs: [liveID], isRunning: true)
+            expect(f.store.renameSession(liveRow, to: "Live solo"),
+                   "detaching live credited stretch failed", &problems)
+            let liveRenameUndoID = f.store.lastCorrection?.id
+            f.engine.stop()
+            expect(liveRenameUndoID.map { f.store.undoCorrection(expectedID: $0) } == true,
+                   "undoing live detach after stop failed", &problems)
+            expect(f.store.undoAwayDecision(expectedID: liveCreditID),
+                   "undoing away credit after stop + undo-detach failed: \(f.store.correctionError ?? "nil")",
+                   &problems)
+            let restoredLive = f.archive.records.first(where: { $0.id == liveID })
+            SelfTest.expectClose(restoredLive?.workSeconds ?? -1, 600,
+                                 "live credited stretch should keep only its 10m real work", &problems)
+            return problems
+        }
     }
 }

@@ -71,6 +71,31 @@ extension SessionEngine {
         }
     }
 
+    /// Moves away-decision receipts owned by archived stretches whose `threadID`
+    /// changed (detaching a stretch on edit, or re-attaching on Undo). Keeps
+    /// `threadID` and `expectedCreditRecord.threadID` aligned with the moved
+    /// record so away-credit Undo, multi-credit linking, re-answering, and
+    /// origin notes follow that stretch instead of staying on the old group.
+    func stageAwayDecisionThreadMove(for moved: [SessionRecord],
+                                     from oldThreadID: UUID,
+                                     to newThreadID: UUID) {
+        guard oldThreadID != newThreadID, !moved.isEmpty else { return }
+        let movedIDs = Set(moved.map(\.id))
+        let movedStarts = Set(moved.map(\.start))
+        for index in awayDecisions.indices {
+            if let credit = awayDecisions[index].expectedCreditRecord, movedIDs.contains(credit.id) {
+                awayDecisions[index].threadID = newThreadID
+                awayDecisions[index].expectedCreditRecord?.threadID = newThreadID
+            } else if awayDecisions[index].expectedCreditRecord == nil,
+                      awayDecisions[index].legacyOriginalRecord == nil,
+                      awayDecisions[index].insertedRecord.map({ !movedIDs.contains($0.id) }) ?? true,
+                      awayDecisions[index].threadID == oldThreadID,
+                      movedStarts.contains(awayDecisions[index].sessionStart) {
+                awayDecisions[index].threadID = newThreadID
+            }
+        }
+    }
+
     @discardableResult
     func commitCorrection(before: PersistedState, removing: [SessionRecord] = [],
                           adding: [SessionRecord] = [], allowsEviction: Bool = false,

@@ -6,18 +6,26 @@
 
 ## Current Snapshot
 
-- **Branch:** `fix/stretch-edits-and-session-isolation` (branched from `main` after **v1.4.0** release PR #140; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
-- **Latest released version:** **v1.4.0** (build `21`, published on GitHub Releases & Sparkle `appcast.xml`)
+- **Branch:** `fix/away-credit-undo-after-detach` (branched from `main` after **v1.4.1** release PR #142; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
+- **Latest released version:** **v1.4.1** (build `22`, published on GitHub Releases & Sparkle `appcast.xml`)
 - **Last verified builds:**
-  - `./build.sh --check` → **`2042/2042 passed`** (zero warnings, staged cleanly)
+  - `./build.sh --check` → **`2043/2043 passed`** (zero warnings, staged cleanly)
   - `./build.sh --release --check` → **passed, `7.0M` shipping binary** (down from `13M`, `-46%`, zero warnings, strict `codesign`)
 - **Live-data guard hook:** `python3 .claude/hooks/guard-live-data.py --check` → **`ok: 38 cases`**
 - **MCP tooling:** [.mcp.json](.mcp.json) configured with `apple-docs` (`1.0.26`) and `context7` (`4.9.1`)
-- **Quality status:** **v1.4.0 Released + Post-Release Thread Isolation, Stretch-Scoped Edits, WatchDetector, Phases & Timeline Bounds Fixes COMPLETE AND VERIFIED**
+- **Quality status:** **v1.4.1 Released + Away-Credit Undo After Stretch Detach Hotfix (for v1.4.2) VERIFIED**
 
 ---
 
 ## Latest Project Updates (Newest First)
+
+### 2026-11-30 — Keep Away-Time Credit Undoable After Stretch-Scoped Detach (`2043/2043 passed`)
+- **Root cause:** Detaching an archived stretch onto a fresh `effectiveThreadID` in `SessionStore.applyCorrection` (or re-attaching it on `undo(_:)`) left `SessionEngine.awayDecisions` (`receipt.threadID` and `receipt.expectedCreditRecord?.threadID`) on the old thread, causing `SessionEngine.undoAwayDecision` (`record.threadID == expected.threadID`) to refuse Undo on earlier counted away time.
+- **Fix:** Added `SessionEngine.stageAwayDecisionThreadMove(for:from:to:)` in [SessionEngine+Corrections.swift](Sources/Core/SessionEngine+Corrections.swift) and called it atomically before `commitCorrection` on both detach and re-attach in [SessionStore+History.swift](Sources/App/SessionStore+History.swift), keeping away-credit Undo, multi-credit `linkCreditRecords`, re-answering, and `OriginText` aligned with the moved stretch.
+- **Verification:** Added check `#2043` in [StretchIsolationAndWatchingChecks.swift](Sources/Verification/StretchIsolationAndWatchingChecks.swift) covering single-credit detach + Undo, reverse-order category Undo + multi-credit detach + Undo, and live-detach → stop → Undo-rename → Undo-credit.
+
+### 2026-11-30 — Released Daybook 1.4.1 (Build 22)
+- Merged **PR #141** and **PR #142** onto `main` (`611aec5`), tagged `v1.4.1`, and verified live GitHub Release (`Daybook-1.4.1.zip` `6.11 MiB`, `Daybook.dmg` `6.34 MiB`) and live Sparkle `appcast.xml` serving build `22`.
 
 ### 2026-11-30 — Stretch-Scoped Edits, Fresh-Session Thread Isolation, WatchDetector, Phases & Timeline Bounds Fixes (`2041/2041 passed`)
 Fixed five real-world issues diagnosed from live Daybook 1.4.0 data on branch `fix/stretch-edits-and-session-isolation`:
