@@ -35,22 +35,8 @@ enum WatchDetector {
     static func classifiesAsWatching(bundleID: String?,
                                      assertNames: [String],
                                      overrides: [String: String] = [:]) -> Bool {
-        guard let bundleID, !bundleID.isEmpty else {
-            return !isOnlyKeepAwakeAssertion(assertNames)
-        }
-        let knownPurpose: AppPurpose?
-        if let override = PurposeMap.override(for: bundleID, in: overrides) {
-            knownPurpose = override
-        } else if let rule = PurposeMap.rule(for: bundleID) {
-            switch rule {
-            case .fixed(let purpose): knownPurpose = purpose
-            case .ambiguous(_, let passive): knownPurpose = passive
-            }
-        } else {
-            knownPurpose = PurposeMap.categoryFallback(PurposeMap.declaredCategory(bundleID))
-        }
-        if let knownPurpose {
-            return knownPurpose.canBeWatched
+        if let known = PurposeMap.knownPurpose(for: bundleID, activity: .passive, overrides: overrides) {
+            return known.canBeWatched
         }
         return !isOnlyKeepAwakeAssertion(assertNames)
     }

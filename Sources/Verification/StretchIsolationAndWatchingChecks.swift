@@ -18,6 +18,8 @@ enum StretchIsolationAndWatchingChecks: CheckSuite {
          uncountedWatchPauseNeverLabelsCoding),
         ("SessionDigest trims leading and trailing paused spans from clipped day bounds",
          sessionDigestTrimsPausedBookends),
+        ("Live analysing indicator and phase breakdown helpers stay honest across states",
+         liveAnalysingAndPhaseHelpers),
     ]
 
     private static func makeFixture(_ clock: TestClock)
@@ -301,6 +303,70 @@ enum StretchIsolationAndWatchingChecks: CheckSuite {
             SelfTest.expectClose(s.worked, 94 * 60,
                                  "worked seconds should remain 1h 34m, got \(s.worked)", &problems)
         }
+
+        // Untrusted pausedSpans (mismatched with workSeconds, e.g. after an undone Away answer)
+        // must NOT trim the displayed day bounds.
+        let untrusted = SessionRecord(name: "Deep work", workType: .deepWork,
+                                      start: today.addingTimeInterval(3_600),
+                                      end: today.addingTimeInterval(3 * 3_600),
+                                      workSeconds: 2 * 3_600,
+                                      pausedSpans: [DateInterval(start: today.addingTimeInterval(3_600),
+                                                                 end: today.addingTimeInterval(2 * 3_600))])
+        let untrustedRows = SessionDigest.entries(records: [untrusted], running: nil,
+                                                  now: untrusted.end, day: today, calendar: calendar)
+            .compactMap { entry -> DaySession? in
+                if case .session(let session) = entry { return session }
+                return nil
+            }
+        expect(untrustedRows.first?.start == untrusted.start && untrustedRows.first?.end == untrusted.end,
+               "untrusted pausedSpans must not trim active day bounds", &problems)
+        return problems
+    }
+
+    private static func liveAnalysingAndPhaseHelpers() -> [String] {
+        var problems: [String] = []
+        let start = SelfTest.base
+        let fresh = DaySession(id: UUID(), threadID: UUID(), name: "", workType: .deepWork,
+                               start: start, end: start.addingTimeInterval(90), worked: 90,
+                               stretches: 1, spans: [DateInterval(start: start, end: start.addingTimeInterval(90))],
+                               recordIDs: [UUID()], isRunning: true)
+        let settled = SessionActivityShape(algorithmVersion: ActivityConstants.algorithmVersion, fidelity: .beats,
+                                           bounds: DateInterval(start: start, end: start.addingTimeInterval(600)),
+                                           countedSeconds: 600, signals: [], phases: [], depth: .light,
+                                           label: .activity(.coding), credited: [:], fingerprint: nil, splitCandidates: [])
+        let unsorted = SessionActivityShape(algorithmVersion: ActivityConstants.algorithmVersion, fidelity: .beats,
+                                            bounds: DateInterval(start: start, end: start.addingTimeInterval(90)),
+                                            countedSeconds: 90, signals: [], phases: [], depth: nil,
+                                            label: .unsorted, credited: [:], fingerprint: nil, splitCandidates: [])
+
+        expect(SessionEntryCard.isAnalysing(session: fresh, isRunningLive: true, phases: nil,
+                                            isPaused: false, hasPendingAway: false),
+               "fresh unnamed live session should show Analysing", &problems)
+        expect(SessionEntryCard.isAnalysing(session: fresh, isRunningLive: true, phases: unsorted,
+                                            isPaused: false, hasPendingAway: false),
+               "unsorted live session should show Analysing", &problems)
+        expect(!SessionEntryCard.isAnalysing(session: fresh, isRunningLive: true, phases: settled,
+                                             isPaused: false, hasPendingAway: false),
+               "settled live session should stop showing Analysing", &problems)
+        expect(!SessionEntryCard.isAnalysing(session: fresh, isRunningLive: true, phases: nil,
+                                             isPaused: true, hasPendingAway: false),
+               "paused session should not show Analysing", &problems)
+        let named = DaySession(id: fresh.id, threadID: fresh.threadID, name: "Daybook", workType: .deepWork,
+                               start: fresh.start, end: fresh.end, worked: fresh.worked,
+                               stretches: 1, spans: fresh.spans, recordIDs: fresh.recordIDs, isRunning: true)
+        expect(!SessionEntryCard.isAnalysing(session: named, isRunningLive: true, phases: nil,
+                                             isPaused: false, hasPendingAway: false),
+               "user-named live session should not show Analysing", &problems)
+        let longCollapsed = DaySession(id: fresh.id, threadID: fresh.threadID, name: "", workType: .deepWork,
+                                       start: start, end: start.addingTimeInterval(1_200), worked: 1_200,
+                                       stretches: 1, spans: fresh.spans, recordIDs: fresh.recordIDs, isRunning: true)
+        expect(!SessionEntryCard.isAnalysing(session: longCollapsed, isRunningLive: true, phases: nil,
+                                             isPaused: false, hasPendingAway: false),
+               "collapsed long session with nil phases should not falsely claim Analysing", &problems)
+        expect(SessionEntryCard.phaseSymbol(.browsing) == "globe"
+               && SessionEntryCard.phaseSymbol(.away) == "pause.circle"
+               && SessionEntryCard.phaseSymbol(.purpose(.coding)) == AppPurpose.coding.symbolName,
+               "phase symbols should map cleanly for purpose, browsing, and away", &problems)
         return problems
     }
 }

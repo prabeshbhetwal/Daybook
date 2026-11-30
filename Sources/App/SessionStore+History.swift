@@ -714,14 +714,17 @@ extension SessionStore {
             case .removed: return false
             }
         } ?? false
-        let archiveFieldChanged = scopedRecords.contains { record in
-            var probe = record
+        var mutated: [(original: SessionRecord, updated: SessionRecord)] = []
+        var archiveFieldChanged = false
+        for record in scopedRecords {
+            var changed = record
             switch correction {
-            case .rename(let name): probe.rename(to: name)
-            case .workType(let type): probe.recategorise(to: type, confirming: claims)
-            case .removed: return false
+            case .rename(let name): changed.rename(to: name)
+            case .workType(let type): changed.recategorise(to: type, confirming: claims)
+            case .removed: continue   // each has its own path
             }
-            return probe != record
+            if changed != record { archiveFieldChanged = true }
+            mutated.append((record, changed))
         }
         guard archiveFieldChanged || activeChanged else {
             publishCorrectionError(nil)
@@ -737,15 +740,9 @@ extension SessionStore {
         let previousThreadID: UUID? = detaches ? threadID : nil
 
         var removed: [SessionRecord] = [], added: [SessionRecord] = []
-        for record in scopedRecords {
-            var changed = record
-            switch correction {
-            case .rename(let name): changed.rename(to: name)
-            case .workType(let type): changed.recategorise(to: type, confirming: claims)
-            case .removed: continue   // each has its own path
-            }
+        for (original, var changed) in mutated {
             if detaches { changed.threadID = effectiveThreadID }
-            if changed != record { removed.append(record); added.append(changed) }
+            if changed != original { removed.append(original); added.append(changed) }
         }
         let archiveSnapshot: SessionArchiveCorrectionSnapshot? = removed.isEmpty ? nil : .init(
             threadID: effectiveThreadID, correction: correction, fields: removed.map { .init(record: $0) })

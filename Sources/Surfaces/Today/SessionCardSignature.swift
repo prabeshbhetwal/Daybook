@@ -22,6 +22,7 @@ struct SessionCardSignature: Equatable {
     var isOpen: Bool
     var clock: String?
     var liveStatus: String?
+    var isAnalysing = false
     var threadSummary: String? = nil
     var power: PowerContextSummary?
     var recordIDs: [UUID]

@@ -117,7 +117,7 @@ enum SessionDigest {
             let worked = record.workSeconds(in: bounds)
             guard clippedEnd > clippedStart || worked > 0 else { return nil }
             let active: (start: Date, end: Date) = worked > 0
-                ? activeBounds(start: clippedStart, end: clippedEnd, pausedSpans: record.pausedSpans)
+                ? activeBounds(start: clippedStart, end: clippedEnd, pausedSpans: record.exactPausedSpans)
                 : (start: clippedStart, end: clippedEnd)
             return (active.start, active.end, record.name, record.workType, worked,
                     record.threadID, record.id, false, record.agentSeconds(in: day),

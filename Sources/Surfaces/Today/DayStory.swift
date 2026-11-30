@@ -344,11 +344,15 @@ struct DayStory: View {
             let canStartNew = store.canStartNewSession(session) && !store.isThreadRunning(session.threadID)
             let canContinueSession = store.canContinue(session)
             let (origin, aiMark) = store.rowMarks(for: session)
+            let isAnalysing = SessionEntryCard.isAnalysing(
+                session: session, isRunningLive: live.clock != nil, phases: detail?.phases,
+                isPaused: store.isPaused, hasPendingAway: store.pendingAway != nil)
             let signature = SessionCardSignature(
                 session: session, apps: detail?.apps ?? [], shape: detail?.text,
                 shapeCaption: detail?.caption, activity: detail?.activity, phases: detail?.phases,
                 canContinue: canContinueSession, canStartNewSession: canStartNew, isOpen: isOpen,
-                clock: live.clock, liveStatus: live.liveStatus, threadSummary: live.threadSummary,
+                clock: live.clock, liveStatus: live.liveStatus, isAnalysing: isAnalysing,
+                threadSummary: live.threadSummary,
                 power: power, recordIDs: recordIDs,
                 notes: noteFacts.notes, editorsOpen: noteFacts.editorsOpen, metadataError: noteFacts.error,
                 isHistory: isHistory, canRemove: canRemove, removeBlockReason: removeBlockReason,
@@ -376,6 +380,7 @@ struct DayStory: View {
                                      isOpen: isOpen,
                                      clock: live.clock,
                                      liveStatus: live.liveStatus,
+                                     isAnalysing: isAnalysing,
                                      threadSummary: live.threadSummary,
                                      powerSummary: power,
                                      noteRecordIDs: recordIDs,
@@ -523,6 +528,7 @@ struct SessionEntryCard: View {
     let isOpen: Bool
     let clock: String?
     var liveStatus: String?
+    var isAnalysing = false
     var threadSummary: String?
     var powerSummary: PowerContextSummary?
     var noteRecordIDs: [UUID] = []
@@ -589,6 +595,9 @@ struct SessionEntryCard: View {
                             Text(liveStatus ?? Tokens.timeRange(session.start, session.end))
                                 .font(Tokens.Typography.body)
                                 .foregroundStyle(StoryStyle.supportingInk)
+                            if isAnalysing {
+                                LiveAnalysingMark(tint: tint)
+                            }
                             stretchesCaption
                         }
                         if let threadSummary {
@@ -784,25 +793,21 @@ struct SessionEntryCard: View {
     @ViewBuilder private var detail: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             Divider()
-            if clock != nil {
-                HStack(alignment: .center, spacing: 20.zoomed) {
-                    // With detail loaded and nothing to add (recording off:
-                    // the day's banner says so), the line stays empty rather
-                    // than promising recording that will not come.
-                    Text(shapeCaption ?? (activity == nil
-                                          ? "Recording will appear here as the session continues." : ""))
+            if apps.isEmpty && !showsActivityStrip {
+                // With detail loaded and nothing to add (recording off: the
+                // day's banner says so), keep a quiet line on a fresh live card.
+                if let message = shapeCaption ?? (clock != nil && activity == nil
+                                                  ? "Recording will appear here as the session continues." : nil) {
+                    Text(message)
                         .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if showsActivityStrip, let activity {
-                        StoryShapeChart(activity: activity, height: 28.zoomed, compact: true)
-                            .frame(width: 130.zoomed)
-                    }
                 }
                 reportLink()
             } else {
                 HStack(alignment: .top, spacing: 20.zoomed) {
-                    appsDetail.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+                    if !apps.isEmpty {
+                        appsDetail.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+                    }
                     if showsActivityStrip {
                         activityDetail.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
                     }
@@ -829,7 +834,7 @@ struct SessionEntryCard: View {
     private var appsDetail: some View {
         VStack(alignment: .leading, spacing: 6.zoomed) {
             if !apps.isEmpty {
-                sectionLabel("Apps in this stretch")
+                sectionLabel(clock != nil ? "Apps so far" : "Apps in this stretch")
                 if let appGroups, let metadataStore {
                     StoryAppGroups(groups: appGroups, store: metadataStore, changes: purposeChanges)
                 } else {
@@ -1081,6 +1086,35 @@ struct AwayEntryCard: View {
         AwayAnswerGrid(away: away, range: range, note: note, error: error, onRetry: onRetry,
                        onAnswer: onAnswer, onReason: onReason)
             .questionCard()
+    }
+}
+
+/// Calm breathing indicator shown on a brand-new unnamed running session while
+/// Daybook gathers enough activity evidence to identify the stretch.
+private struct LiveAnalysingMark: View {
+    let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.rendersStill) private var rendersStill
+    @StateObject private var pulsing = BoolBox()
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.xs) {
+            Circle()
+                .fill(tint)
+                .frame(width: 6.zoomed, height: 6.zoomed)
+                .opacity(pulsing.value ? 0.35 : 1)
+                .accessibilityHidden(true)
+            Text("Analysing your session…")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+        }
+        .onAppear {
+            guard !reduceMotion, !rendersStill else { return }
+            withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
+                pulsing.value = true
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

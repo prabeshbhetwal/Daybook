@@ -3,11 +3,30 @@ import SwiftUI
 /// The open card's evidence: what the session's time was spent on, phase by phase, above the
 /// recorded app use, and the depth word beside the duration.
 extension SessionEntryCard {
+    /// Maximum chronological phase rows shown inline inside an open card before
+    /// deferring the rest to the full report.
+    static let maxInlinePhases = 5
+
+    /// True while a live unnamed session is still gathering enough evidence
+    /// to identify its dominant activity.
+    static func isAnalysing(session: DaySession,
+                            isRunningLive: Bool,
+                            phases: SessionActivityShape?,
+                            isPaused: Bool,
+                            hasPendingAway: Bool) -> Bool {
+        guard isRunningLive, !isPaused, !hasPendingAway, session.name.isEmpty else { return false }
+        if let phases { return phases.label == .unsorted }
+        return session.worked < ActivityConstants.minPhase
+    }
+
     var activityDetail: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if let activity, let phases, SessionPhaseStrip.shows(phases, lasted: activity.elapsed) {
                 sectionLabel("Phases")
                 SessionPhaseStrip(shape: phases, tint: Tokens.Palette.workType(session.workType))
+                if phases.phases.count > 1 {
+                    phaseBreakdown(phases)
+                }
             }
             HStack(spacing: Tokens.Space.xs) {
                 sectionLabel("Apps used")
@@ -23,6 +42,60 @@ extension SessionEntryCard {
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    @ViewBuilder private func phaseBreakdown(_ shape: SessionActivityShape) -> some View {
+        let shown = Array(shape.phases.prefix(Self.maxInlinePhases))
+        let hidden = max(0, shape.phases.count - shown.count)
+        VStack(alignment: .leading, spacing: 3.zoomed) {
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, phase in
+                let length = max(0, phase.end.timeIntervalSince(phase.start))
+                HStack(spacing: Tokens.Space.xs) {
+                    Image(systemName: Self.phaseSymbol(phase.activity))
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(Self.phaseInk(phase))
+                        .frame(width: 14.zoomed)
+                        .accessibilityHidden(true)
+                    Text(SessionPhaseText.activityName(phase.activity))
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(phase.counted ? AnyShapeStyle(.primary)
+                                                       : AnyShapeStyle(StoryStyle.supportingInk))
+                        .lineLimit(1)
+                    Text(Tokens.timeRange(phase.start, phase.end))
+                        .font(Tokens.Typography.caption.monospacedDigit())
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .lineLimit(1)
+                    Spacer(minLength: Tokens.Space.xs)
+                    Text(durations: Tokens.preciseDuration(length))
+                        .font(Tokens.Typography.caption.monospacedDigit())
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(SessionPhaseText.phaseLine(phase)), \(Tokens.timeRange(phase.start, phase.end))")
+            }
+            if hidden > 0 {
+                Text("+\(hidden) more phase\(hidden == 1 ? "" : "s") in Full Report")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+        }
+    }
+
+    static func phaseSymbol(_ activity: PhaseActivity) -> String {
+        switch activity {
+        case .purpose(let purpose): return purpose.symbolName
+        case .browsing: return "globe"
+        case .away: return "pause.circle"
+        }
+    }
+
+    private static func phaseInk(_ phase: SessionPhase) -> Color {
+        guard phase.counted else { return StoryStyle.supportingInk }
+        switch phase.activity {
+        case .purpose(let purpose): return Tokens.Palette.purpose(purpose)
+        case .browsing: return Tokens.Palette.purpose(.research)
+        case .away: return StoryStyle.supportingInk
         }
     }
 
