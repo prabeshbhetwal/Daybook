@@ -26,22 +26,22 @@ enum AskFactsExtensionChecks: CheckSuite {
     private static func sessionLineSaysFrom() -> [String] {
         var problems: [String] = []
         let timed = AskFacts.sessions(.allTime, words: "", lines: [
-            AskSessionLine(day: "Tue 15 Sep", time: "2:00pm", name: "Parser", worked: 14_400)])
-        expect(timed == "Tue 15 Sep · Parser · from 2:00pm · 4h", "a timed session says “\(timed)”", &problems)
+            AskSessionLine(day: "Tue 15 Sep", time: "2:00pm", endTime: "6:00pm", name: "Parser", worked: 14_400)])
+        expect(timed == "Tue 15 Sep · Parser · from 2:00pm to 6:00pm (worked 4h)", "a timed session says “\(timed)”", &problems)
         let untimed = AskFacts.sessions(.allTime, words: "", lines: [
             AskSessionLine(day: "Tue 15 Sep", time: "", name: "Parser", worked: 14_400)])
-        expect(untimed == "Tue 15 Sep · Parser · 4h", "a session with no time says “\(untimed)”", &problems)
+        expect(untimed == "Tue 15 Sep · Parser · worked 4h", "a session with no time says “\(untimed)”", &problems)
         return problems
     }
 
     private static func everyListedSessionShowsItsNote() -> [String] {
         AskLookupChecks.withFixture { f, problems in
             let text = f.store.askLookup(.findSessions(words: "", .allTime))
-            expect(text.contains("Thesis · from 9:00am · 1h · note: chapter two outline"),
+            expect(text.contains("Thesis · from 9:00am to 10:00am (worked 1h) · note: chapter two outline"),
                    "Mon 13 Nov's Thesis is listed as “\(text)”", &problems)
             // The other sessions have no note, so none is invented for them.
-            expect(text.contains("Parser · from 2:00pm · 1h 30m"), "Parser is listed as “\(text)”", &problems)
-            expect(!text.contains("Parser · from 2:00pm · 1h 30m · note"),
+            expect(text.contains("Parser · from 2:00pm to 3:30pm (worked 1h 30m)"), "Parser is listed as “\(text)”", &problems)
+            expect(!text.contains("Parser · from 2:00pm to 3:30pm (worked 1h 30m) · note"),
                    "Parser, which has no note, is listed with one: “\(text)”", &problems)
         }
     }

@@ -1,0 +1,196 @@
+import Foundation
+
+/// Read-only Daybook knowledge & live settings inspector for Ask Daybook's
+/// `daybookGuide` tool. Answers any question about how Daybook counts time,
+/// how features work, or what the user's current settings are—strictly from
+/// live store state and real app rules, capped cleanly inside 1 KB.
+enum AskDaybookGuide {
+    static func lookup(topic rawTopic: String, store: SessionStore) -> AskLookupResult {
+        let query = SearchWords.fold(rawTopic)
+        let prefs = store.engine.store
+
+        func settingsLink(_ section: SettingsSection, _ label: String, names: [String] = []) -> AskLink {
+            AskLink(target: .settings(section.rawValue), label: label, role: .settings,
+                    names: names.isEmpty ? [label, "Settings"] : names + ["Settings"])
+        }
+
+        // 1. How app time vs focus time vs goal credit are counted
+        if matches(query, anyOf: ["app time", "count", "front", "background", "top app", "why",
+                                  "difference", "math", "goal credit", "accuracy", "measure", "dia", "browser"]) {
+            let tracking = store.isTrackingEnabled ? "on" : "off"
+            let idle = durationOrNever(prefs.idlePauseThreshold)
+            let goal = DurationText.compact(prefs.dailyGoal)
+            let text = "Daybook tracks three distinct numbers: "
+                + "(1) App time counts only the single frontmost app window while you give keyboard/mouse input—background or side-by-side windows never accrue time, stretches stop and roll back to last input after 3m idle, hops under 5s are dropped, lock/sleep/system UI are excluded, opening Daybook itself does not interrupt the previous app, and app time updates live whether or not a focus session is running. "
+                + "(2) Focus time counts timed focus sessions (excluding breaks, pauses, and away gaps). "
+                + "(3) Daily goal credit counts focus time overlapping active app use (plus unattended agent time if enabled). "
+                + "Current settings: Record app use is \(tracking); daily goal is \(goal); pause after no input is \(idle)."
+            return AskLookupResult(
+                text: AskFacts.capped(text),
+                links: [settingsLink(.tracking, "Settings · Privacy & Data", names: ["Privacy & Data", "Record app use"]),
+                        settingsLink(.focus, "Settings · Sessions", names: ["Sessions", "Daily goal"])])
+        }
+
+        // 2. Away, idle pauses, watching breaks, agent hand-off
+        if matches(query, anyOf: ["away", "idle", "pause", "watch", "sleep", "lock", "agent", "hand off", "handoff"]) {
+            let idle = durationOrNever(prefs.idlePauseThreshold)
+            let prompt = durationOrNever(prefs.breakThreshold)
+            let cap = durationOrNever(prefs.longAwayCap)
+            let full = prefs.fullPromptAfter.map { $0 > 0 ? DurationText.compact($0) : "Never" } ?? "Never"
+            let agent = agentPolicyLabel(prefs.agentQuietPolicy)
+            let limit = durationOrNever(prefs.agentUnattendedLimit)
+            let notices = prefs.noticesAppsAtWork ? "on" : "off"
+            let text = "Away settings right now: Pause after no input is \(idle); Ask me after (away prompt) is \(prompt); "
+                + "Stop session after is \(cap); Full-screen prompt after is \(full). "
+                + "Agent at work is \(agent) (unattended limit \(limit); notice apps working by themselves is \(notices)). "
+                + "Short absences under the threshold pause quietly; longer absences ask whether to count as focus, record as a break, or leave uncounted—always undoable."
+            return AskLookupResult(
+                text: AskFacts.capped(text),
+                links: [settingsLink(.away, "Settings · Away", names: ["Away"])])
+        }
+
+        // 3. Breaks, reminders, rhythms, working hours
+        if matches(query, anyOf: ["break", "remind", "rhythm", "pomodoro", "working hour", "eye", "guard", "sound"]) {
+            let reminders = prefs.remindersEnabled ? "on" : "off"
+            let schedule = prefs.breakSchedule
+            let rhythm = schedule.rhythm.title
+            let workHours = schedule.workingHours != nil ? "on" : "off"
+            let eyes = prefs.breakEyes ? "on" : "off"
+            let guardText = prefs.breakGuardEnabled ? "on (after \(prefs.breakGuardMinutes)m)" : "off"
+            let sound = prefs.breakOverSound ? "on" : "off"
+            let menuCountdown = prefs.menuBarShowsBreakCountdown ? "on" : "off"
+            let text = "Break settings right now: Break reminders are \(reminders); rhythm is \(rhythm); "
+                + "working hours are \(workHours); 20-minute eye reminders are \(eyes); "
+                + "long-stretch guard is \(guardText); break-over sound is \(sound); menu bar countdown is \(menuCountdown). "
+                + "Recorded breaks do not count as focus and can be renamed or reclassified from the Today story."
+            return AskLookupResult(
+                text: AskFacts.capped(text),
+                links: [settingsLink(.breaks, "Settings · Breaks", names: ["Breaks"])])
+        }
+
+        // 4. Goals, streaks, pace, milestones
+        if matches(query, anyOf: ["goal", "streak", "pace", "award", "milestone", "reward"]) {
+            let goal = DurationText.compact(prefs.dailyGoal)
+            let streakMin = DurationText.compact(prefs.streakMinimum)
+            let pace = "\(prefs.paceWindowDays) days"
+            let rewards = prefs.rewardsEnabled ? "on" : "off"
+            let extraGoals = prefs.dailyGoalItems.count
+            let text = "Goal & streak settings right now: Daily focus goal is \(goal)"
+                + (extraGoals > 0 ? " (plus \(extraGoals) custom category/app goal\(extraGoals == 1 ? "" : "s"))" : "")
+                + "; streak counts a day after \(streakMin) of focus; usual pace compares against the last \(pace); "
+                + "milestone celebrations are \(rewards). Daily goal credit counts focus time with recorded active app use."
+            return AskLookupResult(
+                text: AskFacts.capped(text),
+                links: [settingsLink(.focus, "Settings · Sessions", names: ["Sessions", "Daily goal"])])
+        }
+
+        // 5. Sessions, automatic sessions, activity rules, categories, phases, timeline tree, edits/undo
+        if matches(query, anyOf: ["session", "auto", "rule", "categor", "phase", "tree", "nested", "timeline",
+                                  "split", "rename", "undo", "stretch", "continue"]) {
+            let auto = prefs.autoSessionsEnabled ? "on" : "off"
+            let autoStop = durationOrNever(prefs.autoSessionPauseLimit)
+            let rulesOn = prefs.activityRuleAutomationEnabled ? "on" : "off"
+            let minRec = DurationText.compact(prefs.minimumRecordedSession)
+            let cont = DurationText.compact(prefs.continueWindow)
+            let defCat = prefs.defaultWorkType.displayName
+            let overrides = store.purposeOverrides.count
+            let text = "Session settings right now: Default category is \(defCat); automatic sessions are \(auto) "
+                + "(stop paused auto session after \(autoStop)); custom activity rules are \(rulesOn); "
+                + "keep sessions longer than \(minRec); offer to continue for \(cont); \(overrides) custom app category override\(overrides == 1 ? "" : "s"). "
+                + "Renaming or recategorising a stretch edits only that stretch (detaching it if needed) with full Undo. "
+                + "Opening a session on the Today spine expands its Hybrid category filter pills and chronological nested app tree."
+            return AskLookupResult(
+                text: AskFacts.capped(text),
+                links: [settingsLink(.automatic, "Settings · Sessions", names: ["Sessions", "Automatic"]),
+                        settingsLink(.appCategories, "Settings · Activities", names: ["Activities", "App categories"])])
+        }
+
+        // 6. Appearance, layout, menu bar, dock, Ask Daybook, shortcuts, haptics
+        if matches(query, anyOf: ["appear", "dark", "light", "theme", "zoom", "densit", "compact", "menu bar",
+                                  "dock", "shortcut", "hotkey", "ask", "panel", "sheet", "timestamp", "label",
+                                  "expand", "quiet", "fold", "haptic", "login"]) {
+            let appearance = appearanceLabel(prefs.appearanceRawValue)
+            let density = prefs.interfaceDensityRawValue == "compact" ? "Compact" : "Comfortable"
+            let zoom = "\(prefs.interfaceZoomPercent)%"
+            let labels = prefs.showsTimelineLabels ? "on" : "off"
+            let expand = prefs.expandsEntryDetails ? "on" : "off"
+            let quiet = prefs.quietFold == 0 ? "Never" : "after \(prefs.quietFold) rows"
+            let menuIcon = prefs.showsMenuBarIcon ? "on" : "off"
+            let menuTime = prefs.menuBarShowsTime ? "on" : "off"
+            let dock = dockModeLabel(prefs.dockIconModeRawValue)
+            let askBtn = prefs.showsAskButton ? "shown" : "hidden"
+            let askPlace = prefs.askPlacement == .panel ? "Side panel" : "Sheet"
+            let text = "Appearance & General settings right now: Appearance is \(appearance); density is \(density); zoom is \(zoom); "
+                + "Story timestamps are \(labels); expand entry details by default is \(expand); fold quiet stretches \(quiet). "
+                + "Menu bar icon is \(menuIcon) (show time: \(menuTime)); Dock icon is \(dock); "
+                + "Ask toolbar button is \(askBtn) and opens as \(askPlace)."
+            return AskLookupResult(
+                text: AskFacts.capped(text),
+                links: [settingsLink(.appearance, "Settings · General", names: ["General", "Appearance"])])
+        }
+
+        // 7. Privacy, AI, site signal, backups, updates, data, labs
+        if matches(query, anyOf: ["privacy", "data", "ai", "intelligence", "on-device", "local", "cloud",
+                                  "site", "backup", "icloud", "update", "version", "sparkle", "lab"]) {
+            let tracking = store.isTrackingEnabled ? "on" : "off"
+            let ai = prefs.useAppleIntelligence ? "on" : "off"
+            let text = "Privacy & Data right now: Everything in Daybook—sessions, app use, notes, and on-device AI—stays locally on this Mac and never leaves it. "
+                + "Record app use is \(tracking); on-device AI (day notes, search rescue, suggestions) is \(ai). "
+                + "Automatic backups, browser site signal consent, Sparkle updates, and Labs features are managed in Settings › Privacy & Data, About & Updates, and Labs."
+            return AskLookupResult(
+                text: AskFacts.capped(text),
+                links: [settingsLink(.tracking, "Settings · Privacy & Data", names: ["Privacy & Data"]),
+                        settingsLink(.updates, "Settings · About & Updates", names: ["About & Updates"])])
+        }
+
+        // 8. Fallback: compact overview of all Daybook areas + current headline settings
+        let goal = DurationText.compact(prefs.dailyGoal)
+        let appearance = appearanceLabel(prefs.appearanceRawValue)
+        let askPlace = prefs.askPlacement == .panel ? "Side panel" : "Sheet"
+        let auto = prefs.autoSessionsEnabled ? "on" : "off"
+        let reminders = prefs.remindersEnabled ? "on" : "off"
+        let prompt = durationOrNever(prefs.breakThreshold)
+        let text = "Daybook tracks focus sessions, live frontmost app time (paused after 3m idle), breaks, goals, streaks, and on-device insights—all locally on this Mac. "
+            + "Current key settings: Daily goal \(goal), automatic sessions \(auto), away prompt \(prompt), break reminders \(reminders) (\(prefs.breakSchedule.rhythm.title)), "
+            + "appearance \(appearance) (\(prefs.interfaceZoomPercent)% zoom), Ask opens in \(askPlace). "
+            + "Ask about any specific setting or say what you want changed and I can offer a one-click Apply button."
+        return AskLookupResult(
+            text: AskFacts.capped(text),
+            links: [settingsLink(.general, "Settings · General", names: ["General"])])
+    }
+
+    // MARK: - Formatting helpers
+
+    private static func matches(_ foldedQuery: String, anyOf keywords: [String]) -> Bool {
+        keywords.contains { foldedQuery.contains($0) }
+    }
+
+    static func durationOrNever(_ seconds: TimeInterval) -> String {
+        seconds <= 0 ? "Never" : DurationText.compact(seconds)
+    }
+
+    static func appearanceLabel(_ raw: String) -> String {
+        switch raw {
+        case "light": return "Light"
+        case "dark": return "Dark"
+        default: return "System"
+        }
+    }
+
+    static func dockModeLabel(_ raw: String) -> String {
+        switch raw {
+        case DockIconMode.always.rawValue: return "Always"
+        case DockIconMode.never.rawValue: return "Never"
+        default: return "While window is open"
+        }
+    }
+
+    static func agentPolicyLabel(_ policy: AgentQuietPolicy) -> String {
+        switch policy {
+        case .trackSeparately: return "Track separately"
+        case .countAsWork: return "Count as work"
+        case .pauseQuietly: return "Pause quietly"
+        case .ignore: return "Ignore"
+        }
+    }
+}

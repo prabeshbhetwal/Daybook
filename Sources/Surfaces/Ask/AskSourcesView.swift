@@ -36,10 +36,15 @@ struct AskSourcesView: View {
         return (Array(sources.prefix(limit)), sources.count - limit)
     }
 
-    /// "<label>, <role, lowercased>. Opens in History." (or "Opens Awards."). The
+    /// "<label>, <role, lowercased>. Opens in History." (or "Opens Awards." / "Opens Settings."). The
     /// row shows its label on one line, cut short if it is long, so this carries all of it.
     nonisolated static func accessibilityLabel(for source: AskSource) -> String {
-        let opens = source.link.target == .awards ? "Opens Awards." : "Opens in History."
+        let opens: String
+        switch source.link.target {
+        case .awards: opens = "Opens Awards."
+        case .settings: opens = "Opens Settings."
+        default: opens = "Opens in History."
+        }
         return "\(source.link.label), \(source.link.role.rawValue.lowercased()). \(opens)"
     }
 
@@ -101,6 +106,7 @@ private struct AskSourceRow: View {
         switch source.link.target {
         case .session: return "clock"
         case .awards: return "rosette"
+        case .settings: return "gearshape"
         default: return "calendar"
         }
     }

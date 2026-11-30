@@ -6,18 +6,31 @@
 
 ## Current Snapshot
 
-- **Branch:** `fix/inline-title-editor-placement` (branched from `main` after PR #143; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
-- **Latest released version:** **v1.4.1** (build `22`, published on GitHub Releases & Sparkle `appcast.xml`)
+- **Branch:** `feat/ask-daybook-harness-polish` (PR #147 alongside PR #146 `feat/hybrid-nested-timeline-tree`, targeting **v1.5.0**; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
+- **Latest released version:** **v1.4.2** (build `23`, published on GitHub Releases & Sparkle `appcast.xml`)
 - **Last verified builds:**
-  - `./build.sh --check` → **`2043/2043 passed`** (zero warnings, staged cleanly)
-  - `./build.sh --release --check` → **passed, `7.0M` shipping binary** (down from `13M`, `-46%`, zero warnings, strict `codesign`)
+  - `./build.sh --check` → **`2048/2048 passed`** across PR #146 (`+2`) + PR #147 (`+3`) (zero warnings, staged cleanly)
+  - `./build.sh --release --check` → **passed, `7.2M` shipping binary** (zero warnings, strict `codesign`)
 - **Live-data guard hook:** `python3 .claude/hooks/guard-live-data.py --check` → **`ok: 38 cases`**
 - **MCP tooling:** [.mcp.json](.mcp.json) configured with `apple-docs` (`1.0.26`) and `context7` (`4.9.1`)
-- **Quality status:** **v1.4.1 Released + PR #143 Merged + Inline Title Editor Placement Ready for v1.4.2**
+- **Quality status:** **v1.4.2 Released + Hybrid Nested Timeline Tree (PR #146) + Ask Daybook Deep Harness Overhaul (PR #147) Ready for v1.5.0**
 
 ---
 
 ## Latest Project Updates (Newest First)
+
+### 2026-11-30 — Ask Daybook Deep Harness Overhaul & One-Click Setting Offers (PR #147)
+- **Fixed duration-vs-end-time confusion:** `AskSessionLine` (`AskRequest.swift`) and `AskFacts.sessions` (`AskFacts.swift`) now emit explicit clock spans with duration labels (`from 12:46pm to 6:54pm (worked 4h 25m)`), stopping the on-device 3B model from reading durations like `4h 25m` as clock times like `4:25pm`.
+- **Fixed live `appTime` contradiction & added visit timestamps:** `SessionStore.askAppTime` (`SessionStore+Ask.swift`) no longer appends the false running-session exclusion note, counts active running sessions in parity with `appLens`, splits `during focus` vs `outside sessions`, and includes exact timed `visits` for single-day queries.
+- **Full Daybook knowledge, settings read, and safe setting-change offers:** Added `daybookGuide` (`AskDaybookGuide.swift`) and read-only `proposeSettingChange` (`AskSettingCatalog.swift`, `AskSettingOffer.swift`) + interactive `AskSettingOfferCard` (`AskTurnView.swift`) with Apply/Undo for 30+ safe reversible settings + per-app categories, and `.openSettings(section)` navigation cards for system/privacy/complex settings.
+- **Hardened Daybook-only instructions & anti-repetition:** Updated `AskModel.instructions` to enforce Daybook-only scope, explicitly distinguish App time vs Focus time vs Goal credit, and forbid verbatim follow-up repetition. Added 3 checks in [AskHarnessPolishChecks.swift](Sources/Verification/AskHarnessPolishChecks.swift).
+
+### 2026-11-30 — Hybrid Nested Timeline Tree on Today Spine (PR #146)
+- Added pure `SessionChronologyTree` ([SessionChronologyTree.swift](Sources/Core/SessionChronologyTree.swift)) coalescing rapid `< 4m` category hops into expandable `quickHops` without losing seconds or crossing breaks/gaps, plus [SessionChronologyTreeView.swift](Sources/Surfaces/Today/SessionChronologyTreeView.swift) rendering clickable category filter pills on the session card and Claude-sidebar curved nested branches directly on the Today spine.
+- Added pure presentation pass `DayStory.nestingMidSessionBreaks` in [DayStory.swift](Sources/Surfaces/Today/DayStory.swift) so mid-session Watching breaks sit in place inside the session's chronological tree while preserving full `StoryBreakRow` actions and Undo. Added 2 checks in [SessionChronologyTreeChecks.swift](Sources/Verification/SessionChronologyTreeChecks.swift).
+
+### 2026-11-30 — Released Daybook 1.4.2 (Build 23)
+- Merged **PR #143** (away-time credit Undo after stretch detach) and **PR #144** (inline title & category editor directly beneath session title), then published **v1.4.2** (`PR #145`, tag `v1.4.2`, `b30c106`, `Daybook-1.4.2.zip` `6.12 MiB`, live Sparkle build `23`).
 
 ### 2026-11-30 — Inline Title & Category Editor Directly Beneath Session Title
 - Moved `SessionEntryCard`'s inline rename and category editor in [DayStory.swift](Sources/Surfaces/Today/DayStory.swift) out of the bottom `actions` row into `inlineEditor` directly beneath the session title header (above the divider and `Apps so far` / `Phases` breakdown), so clicking the pencil icon edits right next to the title.

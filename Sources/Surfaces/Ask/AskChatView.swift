@@ -75,7 +75,10 @@ struct AskChatView: View {
                                 AskTurnView(turn: turn, onFollow: onFollow, openSettings: model.openIntelligenceSettings,
                                             onTryAgain: { tryAgain(turn) },
                                             offersTryAgain: model.offersTryAgain(turn.id),
-                                            canTryAgain: model.canAsk && !model.isAnswering)
+                                            canTryAgain: model.canAsk && !model.isAnswering,
+                                            onApplyOffer: { model.applyOffer($0, in: turn.id) },
+                                            onUndoOffer: { model.undoOffer($0, in: turn.id) },
+                                            onDismissOffer: { model.dismissOffer($0, in: turn.id) })
                                     .id(turn.id)
                             }
                         }
@@ -96,7 +99,7 @@ struct AskChatView: View {
     /// answer, and someone who found Ask by its button has not seen one asked.
     private var emptyChat: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.l) {
-            Text("Ask about your focus. Each answer lists the days and sessions it came from.")
+            Text("Ask about your focus, apps, how Daybook counts, or your settings. Answers link to the exact place in Daybook.")
                 .font(Tokens.Typography.control)
                 .fixedSize(horizontal: false, vertical: true)
             if model.canAsk && model.notice == nil {

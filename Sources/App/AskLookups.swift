@@ -24,7 +24,7 @@ struct AskLookup {
 /// arrives; anything else, and a date the calendar lacks, is answered as such
 /// rather than swapped for another period.
 enum AskLookups {
-    static let all: [AskLookup] = [focusTotals, compareFocus, bestHours, findSessions, appTime, dayEvents, sessionDetail, goals]
+    static let all: [AskLookup] = [focusTotals, compareFocus, bestHours, findSessions, appTime, dayEvents, sessionDetail, goals, daybookGuide, proposeSettingChange]
 
     static func named(_ name: String) -> AskLookup? {
         all.first { $0.spec.name == name }
@@ -174,5 +174,40 @@ enum AskLookups {
             guard let raw = text(arguments["range"]) else { return .request(.goals(nil)) }
             guard let range = period(raw) else { return .refusal(AskFacts.noSuchPeriod(raw)) }
             return .request(.goals(range))
+        })
+
+    private static let daybookGuide = AskLookup(
+        spec: AskLookupSpec(
+            name: "daybookGuide",
+            description: "Explains how Daybook works (how app time, focus time, goal credit, idle pauses, breaks, "
+                + "away prompts, streaks, automatic sessions, phases, privacy, backups, or shortcuts work) and reads "
+                + "the user's current Daybook settings.",
+            parameters: [AskParameter(name: "topic",
+                                      description: "Topic or setting name, such as counting, app time, away, breaks, "
+                                          + "goals, appearance, automatic sessions, privacy, or all settings",
+                                      required: true)]),
+        read: { arguments, _ in
+            let topic = text(arguments["topic"]) ?? "all settings"
+            return .request(.guide(topic: topic))
+        })
+
+    private static let proposeSettingChange = AskLookup(
+        spec: AskLookupSpec(
+            name: "proposeSettingChange",
+            description: "Prepares a one-click Apply button for the user to change a Daybook setting (or an Open "
+                + "Settings button for system/privacy settings). Never changes anything until the user clicks Apply.",
+            parameters: [AskParameter(name: "setting",
+                                      description: "Setting name, such as daily goal, appearance, zoom, density, "
+                                          + "ask placement, idle pause, away prompt, break reminders, break rhythm, "
+                                          + "auto sessions, or an app name to recategorise",
+                                      required: true),
+                         AskParameter(name: "value",
+                                      description: "Desired value, such as 5h, dark, 110%, compact, panel, on, off, 15m, pomodoro, or coding",
+                                      required: true)]),
+        read: { arguments, _ in
+            let setting = text(arguments["setting"]) ?? ""
+            let value = text(arguments["value"]) ?? ""
+            guard !setting.isEmpty else { return .refusal("Name the Daybook setting the user wants to change.") }
+            return .request(.proposeSetting(setting: setting, value: value))
         })
 }

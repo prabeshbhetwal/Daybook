@@ -19,6 +19,7 @@ import FoundationModels
     @Published private(set) var canAsk: Bool
 
     private(set) weak var store: SessionStore?
+    private(set) weak var settings: SettingsModel?
     /// A `LanguageModelSession`, held untyped so this class compiles below macOS 26.
     private var session: AnyObject?
     /// The answer in progress: its gate, and the task that works it out. Both
@@ -46,9 +47,52 @@ import FoundationModels
     /// may throw. Nothing in the app sets it.
     var responder: (@MainActor (String, (String) -> Void) async throws -> Void)?
 
-    init(store: SessionStore) {
+    init(store: SessionStore, settings: SettingsModel? = nil) {
         self.store = store
+        self.settings = settings
         canAsk = ModelGate.modelAvailable
+    }
+
+    /// Applies a pending setting-change offer after the user explicitly clicks Apply.
+    @discardableResult
+    func applyOffer(_ offerID: UUID, in turnID: UUID) -> Bool {
+        guard let store,
+              let turnIndex = turns.firstIndex(where: { $0.id == turnID }),
+              let offerIndex = turns[turnIndex].offers.firstIndex(where: { $0.id == offerID }),
+              turns[turnIndex].offers[offerIndex].status == .pending,
+              case let .change(key, proposedRaw, _) = turns[turnIndex].offers[offerIndex].kind else { return false }
+        let applied = AskSettingCatalog.applyValue(proposedRaw, forKey: key, store: store, settings: settings)
+        if applied {
+            turns[turnIndex].offers[offerIndex].status = .applied
+            turns[turnIndex].offers[offerIndex].error = nil
+        } else {
+            turns[turnIndex].offers[offerIndex].error = "Could not apply this setting change."
+        }
+        return applied
+    }
+
+    /// Reverts an applied setting-change offer back to its captured `previousRaw`.
+    @discardableResult
+    func undoOffer(_ offerID: UUID, in turnID: UUID) -> Bool {
+        guard let store,
+              let turnIndex = turns.firstIndex(where: { $0.id == turnID }),
+              let offerIndex = turns[turnIndex].offers.firstIndex(where: { $0.id == offerID }),
+              turns[turnIndex].offers[offerIndex].status == .applied,
+              case let .change(key, _, previousRaw) = turns[turnIndex].offers[offerIndex].kind else { return false }
+        let reverted = AskSettingCatalog.applyValue(previousRaw, forKey: key, store: store, settings: settings)
+        if reverted {
+            turns[turnIndex].offers[offerIndex].status = .undone
+            turns[turnIndex].offers[offerIndex].error = nil
+        } else {
+            turns[turnIndex].offers[offerIndex].error = "Could not restore the earlier value."
+        }
+        return reverted
+    }
+
+    func dismissOffer(_ offerID: UUID, in turnID: UUID) {
+        guard let turnIndex = turns.firstIndex(where: { $0.id == turnID }),
+              let offerIndex = turns[turnIndex].offers.firstIndex(where: { $0.id == offerID }) else { return }
+        turns[turnIndex].offers[offerIndex].status = .dismissed
     }
 
     var isAnswering: Bool { turns.last?.state.isInProgress == true }
@@ -221,20 +265,27 @@ import FoundationModels
         let said = carrying.map {
             " Earlier in this chat the user asked “\($0.question)” and you answered “\($0.answer)”."
         }
-        return "You answer questions about the user's own focus history in Daybook. Today is \(today). "
-            + "Look figures up with the tools and answer only from what they return. "
+        return "You are Ask Daybook, answering strictly about the user's Daybook data, how Daybook works, "
+            + "and Daybook settings. Politely decline unrelated topics and steer back to Daybook. Today is \(today). "
+            + "Look figures, rules, and settings up with the tools and answer only from what they return. "
             + "Give the tools the period as the question says it, such as this week, monday, august, "
             + "3 october or 2025, and let the tools work out the dates. "
             + "When the question names no period, use all time; questions about habits, such as "
             + "when do I focus best, cover all time. "
             + "To compare two periods, use compareFocus with each period as the question says it. "
+            + "Use daybookGuide to explain how Daybook counts time or read current settings, and use "
+            + "proposeSettingChange to offer a one-click button when the user wants to change a setting. "
+            + "Never confuse app time (live frontmost active window time, paused after 3m idle), "
+            + "focus time (timed focus sessions), and goal credit (focus time with active app use). "
             + "If a tool says a date does not exist, tell the user so. "
             + "Answer what was asked: a question about a day is answered with a day, not a week or a month. "
-            + "Copy durations, dates, times and names exactly as the tools give them. "
+            + "Copy durations, dates, clock ranges, and names exactly as the tools give them—never mistake "
+            + "a duration like 4h 25m for a clock time like 4:25pm. "
             + "Never add, subtract, average or compare numbers yourself; the tools give totals, averages, "
             + "the longest session and the difference between two periods. "
             + "Speak of days and periods that are over in the past tense. "
-            + "If the tools find nothing, say so plainly. Answer in one to three sentences."
+            + "On follow-up questions, address the user's new angle directly and never repeat an earlier reply word-for-word. "
+            + "If the tools find nothing, say so plainly. Answer concisely in one to four sentences."
             + said.joined()
     }
 }

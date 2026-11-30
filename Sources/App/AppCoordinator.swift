@@ -70,7 +70,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         haptics: haptics)
     /// One route object for the window, menu popover, commands and deep links.
     /// It always opens on the day's story.
-    @MainActor private(set) lazy var mainWindow = MainWindowModel(opening: .story, store: store)
+    @MainActor private(set) lazy var mainWindow = MainWindowModel(opening: .story, store: store, settings: settings)
 
     /// The welcome. Always present so the window and the menu bar can observe
     /// it; it draws nothing until `begin()`. Whatever ends it — reading it

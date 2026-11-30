@@ -36,6 +36,10 @@ extension SessionStore {
             return askStillToCome(range) ?? askSessionDetail(range, words: words)
         case let .goals(range):
             return range.flatMap(askStillToCome) ?? askGoals(range)
+        case let .guide(topic):
+            return AskDaybookGuide.lookup(topic: topic, store: self)
+        case let .proposeSetting(setting, value):
+            return AskSettingCatalog.evaluate(setting: setting, value: value, store: self)
         }
     }
 
@@ -234,21 +238,83 @@ extension SessionStore {
             let day = askInterval(range).start
             return AskFacts.appTime(range, app: nil, top: ranked, hours: range.isOneDay ? askRailHours(on: day) : nil)
         }
-        let running = askSessionIsMissed(range)
         guard let match = askApp(query, among: use) else {
-            return AskFacts.appTime(range, app: (query: query, name: nil, total: 0, sessions: 0), top: [],
-                                    sessionRunning: running)
+            return AskFacts.appTime(range, app: (query: query, name: nil, total: 0, sessions: 0), top: [])
         }
+        let interval = askInterval(range)
         // A session counts when the app was in front for `minimumUse` inside
         // the part of the session that falls in the range, as History's app
         // filter decides it, not when the app merely overlaps the session.
         let used = askHits(matching: HistoryFilter(appBundleID: match.id), in: range, needingWork: false).filter {
             (sorted.uniqueUse(within: $0.spans)[match.id]?.total ?? 0) >= HistoryAppLens.minimumUse
         }
-        let sessions = Set(used.map(\.hit.threadID)).count
-        return AskFacts.appTime(range, app: (query: query, name: match.name, total: match.total, sessions: sessions),
-                                top: [], sessionRunning: running,
-                                hours: askAppHours(bundleID: match.id, in: askInterval(range)))
+        var sessionThreads = Set(used.map(\.hit.threadID))
+        // Also count the currently running session if this app has >= minimumUse inside it,
+        // matching `SessionStore.appLens` so appTime never contradicts live usage.
+        if engine.state != .idle, let run = engine.runningSpan {
+            let clippedStart = max(run.start, interval.start)
+            let clippedEnd = min(run.end, interval.end)
+            if clippedEnd > clippedStart {
+                let liveSpan = DateInterval(start: clippedStart, end: clippedEnd)
+                if (sorted.uniqueUse(within: [liveSpan])[match.id]?.total ?? 0) >= HistoryAppLens.minimumUse {
+                    sessionThreads.insert(engine.activeThreadID)
+                }
+            }
+        }
+        // Compute focus-vs-outside breakdown inside the range.
+        let focusSpans = askFocusSpans(in: interval)
+        let duringFocus = focusSpans.isEmpty ? 0 : (sorted.uniqueUse(within: focusSpans)[match.id]?.total ?? 0)
+        let outsideSessions = max(0, match.total - duringFocus)
+        let visits = range.isOneDay ? askAppVisits(bundleID: match.id, in: interval, sorted: sorted) : []
+        let includesLive = interval.start <= now() && now() < interval.end
+        return AskFacts.appTime(range, app: (query: query, name: match.name, total: match.total, sessions: sessionThreads.count),
+                                top: [],
+                                hours: askAppHours(bundleID: match.id, in: interval),
+                                visits: visits,
+                                duringFocus: duringFocus,
+                                outsideSessions: outsideSessions,
+                                includesLive: includesLive)
+    }
+
+    /// Focus session spans overlapping `interval` (archived + currently running),
+    /// merged so `uniqueUse(within:)` never double-counts overlapping stretches.
+    private func askFocusSpans(in interval: DateInterval) -> [DateInterval] {
+        var spans: [DateInterval] = []
+        for record in engine.archive.records where record.workType.countsAsFocus {
+            let start = max(record.start, interval.start)
+            let end = min(record.end, interval.end)
+            if end > start { spans.append(DateInterval(start: start, end: end)) }
+        }
+        if engine.state != .idle, engine.activeWorkType.countsAsFocus, let run = engine.runningSpan {
+            let start = max(run.start, interval.start)
+            let end = min(run.end, interval.end)
+            if end > start { spans.append(DateInterval(start: start, end: end)) }
+        }
+        return spans.sorted { $0.start < $1.start }
+    }
+
+    /// Up to 4 notable timed visits (`>= 60s`) for one app inside a single-day
+    /// interval, bridging < 60s switches so Ask can cite exact clock windows.
+    private func askAppVisits(bundleID: String, in interval: DateInterval, sorted: SortedUsage)
+        -> [(range: String, duration: TimeInterval)] {
+        var merged: [(start: Date, end: Date, active: TimeInterval)] = []
+        for stretch in sorted.stretches where stretch.bundleID == bundleID {
+            let start = max(stretch.start, interval.start)
+            let end = min(stretch.end, interval.end)
+            let duration = end.timeIntervalSince(start)
+            guard duration > 0 else { continue }
+            if let last = merged.indices.last, start.timeIntervalSince(merged[last].end) <= 60 {
+                merged[last].end = max(merged[last].end, end)
+                merged[last].active += duration
+            } else {
+                merged.append((start: start, end: end, active: duration))
+            }
+        }
+        let notable = merged.filter { $0.active >= 60 }
+        let picked = notable.count <= 4
+            ? notable
+            : notable.sorted { $0.active > $1.active }.prefix(4).sorted { $0.start < $1.start }
+        return picked.map { ("\(askTime($0.start))–\(askTime($0.end))", $0.active) }
     }
 
     /// The app a name means among those used: "safari." finds Safari, as

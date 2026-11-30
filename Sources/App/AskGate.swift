@@ -40,6 +40,8 @@ final class AskGate {
     /// The places each real lookup's figures came from, one entry per lookup,
     /// in call order: what the source picker reads.
     private(set) var lookups: [[AskLink]] = []
+    /// Confirmed setting-change or Open-Settings cards prepared by lookups in this answer.
+    private(set) var offers: [AskSettingOffer] = []
     var isOpen = true
 
     /// `period` reads a period as `AskModel.range(_:)` does. `onEnd` is called
@@ -76,6 +78,11 @@ final class AskGate {
         if isOpen {
             provenance.append(request.provenance)
             lookups.append(result.links)
+            if !result.offers.isEmpty {
+                for offer in result.offers where !offers.contains(where: { $0.kind == offer.kind }) {
+                    offers.append(offer)
+                }
+            }
         }
         return result.text
     }

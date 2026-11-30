@@ -6,7 +6,7 @@ enum AskSourceRole: String, Equatable {
          bestMonth = "Most focused month", longestSession = "Longest session", session = "Session",
          compared = "Compared", bestHours = "Best hours", appTime = "App time",
          whatHappened = "What happened", stretches = "Stretches", dailyGoal = "Daily goal",
-         streakAndAwards = "Streak and awards"
+         streakAndAwards = "Streak and awards", settings = "Settings", guide = "How Daybook works"
 }
 
 /// A place in the app one fact came from, and what following it opens.
@@ -19,6 +19,8 @@ struct AskLink: Hashable {
         case history
         /// The Awards sheet, which shows the streak and the awards earned.
         case awards
+        /// The Settings sheet opened directly to a `SettingsSection.rawValue`.
+        case settings(String)
     }
 
     let target: Target
@@ -28,15 +30,17 @@ struct AskLink: Hashable {
     /// The session's own name, which is what an answer says to name it.
     var sessionName: String? = nil
     /// Words that name a place that has no date, which is what an answer says to
-    /// name it. Used only by `.awards`.
+    /// name it. Used by `.awards` and `.settings`.
     var names: [String] = []
 }
 
-/// What a lookup hands back: its text, which is all the model reads, and the
-/// places in the app its figures came from, the lookup's own period first.
+/// What a lookup hands back: its text, which is all the model reads, the
+/// places in the app its figures came from (the lookup's own period first),
+/// and any read-only setting-change offers to surface as confirmation cards.
 struct AskLookupResult: Equatable {
     let text: String
     let links: [AskLink]
+    var offers: [AskSettingOffer] = []
 }
 
 /// One line of an answer's sources. `mention` is where the answer first names

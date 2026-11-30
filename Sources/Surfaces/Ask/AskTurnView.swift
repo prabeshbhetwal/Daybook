@@ -16,6 +16,9 @@ struct AskTurnView: View {
     let onTryAgain: () -> Void
     let offersTryAgain: Bool
     let canTryAgain: Bool
+    var onApplyOffer: ((UUID) -> Void)? = nil
+    var onUndoOffer: ((UUID) -> Void)? = nil
+    var onDismissOffer: ((UUID) -> Void)? = nil
 
     /// The scheme of a link inside an answer. The system never opens one:
     /// `OpenURLAction` below takes every click.
@@ -63,6 +66,23 @@ struct AskTurnView: View {
             prose
         case .answered:
             prose
+            let visibleOffers = turn.offers.filter { $0.status != .dismissed }
+            if !visibleOffers.isEmpty {
+                VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                    ForEach(visibleOffers) { offer in
+                        AskSettingOfferCard(
+                            offer: offer,
+                            onApply: { onApplyOffer?(offer.id) },
+                            onUndo: { onUndoOffer?(offer.id) },
+                            onDismiss: { onDismissOffer?(offer.id) },
+                            onOpenSettings: {
+                                onFollow(AskLink(target: .settings(offer.section),
+                                                 label: "Settings · \(offer.sectionTitle)",
+                                                 role: .settings))
+                            })
+                    }
+                }
+            }
             if !turn.sources.isEmpty { AskSourcesView(sources: turn.sources, onFollow: onFollow) }
         case .stopped:
             // What had streamed is dimmed, so a cut-off answer does not read as a finished one.
@@ -192,6 +212,98 @@ struct AskNoticeLine: View {
             if notice.opensSettings {
                 Button("Open Settings", action: openSettings)
                     .buttonStyle(StoryLinkStyle())
+            }
+        }
+    }
+}
+
+/// Interactive confirmation card for a setting-change or Open-Settings proposal
+/// surfaced by Ask Daybook. Never mutates anything until the user clicks Apply,
+/// and offers one-click Undo immediately after applying.
+struct AskSettingOfferCard: View {
+    let offer: AskSettingOffer
+    let onApply: () -> Void
+    let onUndo: () -> Void
+    let onDismiss: () -> Void
+    let onOpenSettings: () -> Void
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            switch offer.status {
+            case .pending:
+                pendingBody
+            case .applied:
+                HStack(spacing: Tokens.Space.s) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.successInk)
+                        .accessibilityHidden(true)
+                    Text("Updated \(offer.title) to \(offer.proposedLabel).")
+                        .font(Tokens.Typography.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Tokens.Space.xs)
+                    Button("Undo", action: onUndo)
+                        .buttonStyle(StoryLinkStyle())
+                }
+            case .undone:
+                Text("Restored \(offer.title) to \(offer.currentLabel).")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            case .dismissed:
+                EmptyView()
+            }
+            if let error = offer.error {
+                Text(error)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(Tokens.Colour.danger)
+            }
+        }
+        .padding(Tokens.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Tokens.Colour.surface, in: shape)
+        .overlay(shape.strokeBorder(Tokens.Colour.line, lineWidth: 1))
+    }
+
+    @ViewBuilder private var pendingBody: some View {
+        switch offer.kind {
+        case .change:
+            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                HStack(spacing: Tokens.Space.xs) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .accessibilityHidden(true)
+                    Text(offer.title)
+                        .font(Tokens.Typography.label)
+                }
+                Text("\(offer.currentLabel) → \(offer.proposedLabel)")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                HStack(spacing: Tokens.Space.m) {
+                    Button("Apply", action: onApply)
+                        .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                    Button("Dismiss", action: onDismiss)
+                        .buttonStyle(StoryLinkStyle())
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, Tokens.Space.xs)
+            }
+        case .openSettings:
+            HStack(spacing: Tokens.Space.s) {
+                Image(systemName: "gearshape")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityHidden(true)
+                Text(offer.title)
+                    .font(Tokens.Typography.label)
+                    .lineLimit(1)
+                Spacer(minLength: Tokens.Space.xs)
+                Button("Open Settings", action: onOpenSettings)
+                    .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
             }
         }
     }
