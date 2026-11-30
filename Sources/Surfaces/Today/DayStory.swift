@@ -156,19 +156,75 @@ struct DayStory: View {
         return ids
     }
 
+    /// Pure presentation pass: moves any recorded break strictly contained
+    /// inside a session's spans into that session's chronological tree so
+    /// mid-session breaks sit right where they happened instead of floating
+    /// separately above the session card. Leaves `StoryChronology` and
+    /// `storyTimelineItems` untouched.
+    static func nestingMidSessionBreaks(_ rows: [StoryTimelineRow], store: SessionStore)
+        -> (rows: [StoryTimelineRow], breaksBySessionKey: [String: [SessionChronologyTree.BreakNode]]) {
+        let sessions: [(key: String, spans: [DateInterval])] = rows.compactMap { row in
+            guard case .item(.moment(.entry(.session(let session)))) = row else { return nil }
+            let key = StoryMoment.entry(.session(session)).id
+            let spans = session.spans.isEmpty
+                ? [DateInterval(start: session.start, end: max(session.start, session.end))]
+                : session.spans
+            return (key, spans)
+        }
+        guard !sessions.isEmpty else { return (rows, [:]) }
+
+        var kept: [StoryTimelineRow] = []
+        var nested: [String: [SessionChronologyTree.BreakNode]] = [:]
+        kept.reserveCapacity(rows.count)
+
+        for row in rows {
+            let candidate: SessionChronologyTree.BreakNode?
+            switch row {
+            case .item(.moment(.entry(.rest(let rest)))):
+                candidate = SessionChronologyTree.BreakNode(rest: rest, receipt: nil)
+            case .item(.decision(let receipt, let range)) where receipt.decision == .tookBreak:
+                if let insertedID = receipt.insertedRecord?.id,
+                   let current = store.legacyBreakRecord(id: insertedID) {
+                    let rest = RestEntry(id: current.id, name: current.name,
+                                         start: range.start, end: range.end)
+                    candidate = SessionChronologyTree.BreakNode(rest: rest, receipt: receipt)
+                } else {
+                    candidate = nil
+                }
+            default:
+                candidate = nil
+            }
+            if let brk = candidate,
+               let owner = sessions.first(where: { session in
+                   session.spans.contains { span in
+                       brk.rest.start >= span.start && brk.rest.end <= span.end
+                           && (brk.rest.start > span.start || brk.rest.end < span.end)
+                   }
+               }) {
+                nested[owner.key, default: []].append(brk)
+            } else {
+                kept.append(row)
+            }
+        }
+        return (kept, nested)
+    }
+
     var body: some View {
         // Lazy: a long day builds the rows in view, not every row at once.
         // The stack is inside the column's ScrollView, so nothing pins.
         LazyVStack(alignment: .leading, spacing: 0) {
             let entries = projection?.chronology ?? store.storyTimelineItems
             let fold = store.engine.store.quietFold
-            let rows = entries.groupingQuietRuns(minimumRun: fold == 0 ? Int.max : max(2, fold))
+            let rawRows = entries.groupingQuietRuns(minimumRun: fold == 0 ? Int.max : max(2, fold))
+            let nested = Self.nestingMidSessionBreaks(rawRows, store: store)
+            let rows = nested.rows
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                 let isFirst = index == 0
                 let isLast = index == rows.count - 1
                 switch row {
                 case .item(let item):
-                    timelineRow(item, isFirst: isFirst, isLast: isLast)
+                    timelineRow(item, nestedBreaks: nested.breaksBySessionKey,
+                                isFirst: isFirst, isLast: isLast)
                 case .quiet(let run):
                     quietRow(run, isFirst: isFirst, isLast: isLast)
                 case .machineRun(let run):
@@ -242,11 +298,13 @@ struct DayStory: View {
         }
     }
 
-    @ViewBuilder private func timelineRow(_ item: StoryTimelineItem, isFirst: Bool, isLast: Bool) -> some View {
+    @ViewBuilder private func timelineRow(_ item: StoryTimelineItem,
+                                          nestedBreaks: [String: [SessionChronologyTree.BreakNode]] = [:],
+                                          isFirst: Bool, isLast: Bool) -> some View {
         switch item {
         case .moment(let moment):
                 switch moment {
-                case .entry(let entry): row(entry, isFirst: isFirst, isLast: isLast)
+                case .entry(let entry): row(entry, nestedBreaks: nestedBreaks, isFirst: isFirst, isLast: isLast)
                 case .unrecorded(let span, let reason):
                     storyRow(time: span.start, tint: .secondary, dotSize: 5.zoomed, pin: reason.pin, // ink: quiet, a dot on the story's rule
                              isFirst: isFirst, isLast: isLast) {
@@ -326,7 +384,9 @@ struct DayStory: View {
 
     // MARK: - One entry
 
-    @ViewBuilder private func row(_ entry: DayEntry, isFirst: Bool, isLast: Bool) -> some View {
+    @ViewBuilder private func row(_ entry: DayEntry,
+                                  nestedBreaks: [String: [SessionChronologyTree.BreakNode]] = [:],
+                                  isFirst: Bool, isLast: Bool) -> some View {
         switch entry {
         case .session(let session):
             let key = StoryMoment.entry(entry).id
@@ -335,6 +395,11 @@ struct DayStory: View {
             let live = DayStorySessionPresentation.make(
                 session: session, isCurrentStoryDay: isCurrentStoryDay, store: store)
             let detail = isOpen ? store.openSessionDetail(session, in: projection) : nil
+            let sessionBreaks = nestedBreaks[key] ?? []
+            let chronologyTree = isOpen ? SessionChronologyTree.build(
+                activity: detail?.activity,
+                nestedBreaks: sessionBreaks,
+                purpose: { store.appPurpose($0) }) : nil
             let recordIDs = session.recordIDs.isEmpty ? [session.id] : session.recordIDs
             let power = store.powerSummary(for: recordIDs,
                 interval: DateInterval(start: session.start, end: max(session.start, session.end)))
@@ -359,46 +424,56 @@ struct DayStory: View {
                 pauseTitle: live.pauseTitle, canControl: live.canControl,
                 minimumRecorded: store.engine.store.minimumRecordedSession, origin: origin, aiMark: aiMark,
                 purposeOverrides: store.purposeOverrides,
-                catalogueGeneration: store.evidenceRevision.catalogue)
-            storyRow(time: session.start,
-                     tint: Tokens.Palette.workType(session.workType),
-                     dotSize: session.isRunning ? 13.zoomed : 11.zoomed,
-                     isFirst: isFirst, isLast: isLast) {
-                // Rebuilt only when its signature changes, so the 1 Hz ticker
-                // redraws the running card and no other.
-                StableSessionCard(signature: signature, card: {
-                    SessionEntryCard(session: session,
-                                     apps: detail?.apps ?? [],
-                                     shape: detail?.text,
-                                     shapeCaption: detail?.caption,
-                                     gapNote: detail?.reportNote,
-                                     activity: detail?.activity, phases: detail?.phases,
-                                     canContinue: canContinueSession,
-                                     // A stretch of the thread running now is neither continued
-                                     // nor started again: it is already going.
-                                     canStartNewSession: canStartNew,
-                                     isOpen: isOpen,
-                                     clock: live.clock,
-                                     liveStatus: live.liveStatus,
-                                     isAnalysing: isAnalysing,
-                                     threadSummary: live.threadSummary,
-                                     powerSummary: power,
-                                     noteRecordIDs: recordIDs,
-                                     metadataStore: store,
-                                     onToggle: { toggle(key) },
-                                     onRename: { store.renameSession(session, to: $0) },
-                                     onWorkType: { store.setWorkType($0, for: session) },
-                                     onContinue: isHistory ? nil : { store.continueSession(session) },
-                                     onStartNewSession: isHistory ? nil : { store.startNewSession(from: session) },
-                                     onRemove: canRemove ? { store.removeSession(session) } : nil,
-                                     removeBlockReason: removeBlockReason,
-                                     pauseTitle: live.pauseTitle,
-                                     onPause: live.canControl && !isHistory ? {
-                                         store.isAway ? store.endAway() : store.togglePause()
-                                     } : nil,
-                                     onEnd: live.canControl && !isHistory ? { store.stop() } : nil,
-                                     minimumRecorded: store.engine.store.minimumRecordedSession, origin: origin, aiMark: aiMark)
-                }).equatable()
+                catalogueGeneration: store.evidenceRevision.catalogue,
+                nestedBreaks: sessionBreaks)
+            SessionSpineContainer(tree: chronologyTree, store: store,
+                                  timeColumn: timeColumn, railColumn: railColumn,
+                                  showsTimes: showsTimes, isLastDayRow: isLast) { treeState, purposeChanges, hasBranches in
+                storyRow(time: session.start,
+                         tint: Tokens.Palette.workType(session.workType),
+                         dotSize: session.isRunning ? 13.zoomed : 11.zoomed,
+                         isFirst: isFirst, isLast: isLast,
+                         bottomPadding: hasBranches ? 2.zoomed : Tokens.Space.m) {
+                    // Rebuilt only when its signature changes, so the 1 Hz ticker
+                    // redraws the running card and no other.
+                    StableSessionCard(signature: signature, card: {
+                        SessionEntryCard(session: session,
+                                         apps: detail?.apps ?? [],
+                                         shape: detail?.text,
+                                         shapeCaption: detail?.caption,
+                                         gapNote: detail?.reportNote,
+                                         activity: detail?.activity, phases: detail?.phases,
+                                         canContinue: canContinueSession,
+                                         // A stretch of the thread running now is neither continued
+                                         // nor started again: it is already going.
+                                         canStartNewSession: canStartNew,
+                                         isOpen: isOpen,
+                                         clock: live.clock,
+                                         liveStatus: live.liveStatus,
+                                         isAnalysing: isAnalysing,
+                                         threadSummary: live.threadSummary,
+                                         powerSummary: power,
+                                         noteRecordIDs: recordIDs,
+                                         metadataStore: store,
+                                         onToggle: { toggle(key) },
+                                         onRename: { store.renameSession(session, to: $0) },
+                                         onWorkType: { store.setWorkType($0, for: session) },
+                                         onContinue: isHistory ? nil : { store.continueSession(session) },
+                                         onStartNewSession: isHistory ? nil : { store.startNewSession(from: session) },
+                                         onRemove: canRemove ? { store.removeSession(session) } : nil,
+                                         removeBlockReason: removeBlockReason,
+                                         pauseTitle: live.pauseTitle,
+                                         onPause: live.canControl && !isHistory ? {
+                                             store.isAway ? store.endAway() : store.togglePause()
+                                         } : nil,
+                                         onEnd: live.canControl && !isHistory ? { store.stop() } : nil,
+                                         minimumRecorded: store.engine.store.minimumRecordedSession, origin: origin, aiMark: aiMark,
+                                         chronologyTree: chronologyTree,
+                                         treeState: treeState,
+                                         nestedBreaks: sessionBreaks,
+                                         externalPurposeChanges: purposeChanges)
+                    }).equatable()
+                }
             }
         case .rest(let rest):
             storyRow(time: rest.start,
@@ -416,6 +491,7 @@ struct DayStory: View {
                                          pin: StoryPin? = nil,
                                          isFirst: Bool,
                                          isLast: Bool,
+                                         bottomPadding: CGFloat? = nil,
                                          @ViewBuilder content: () -> Content) -> some View {
         HStack(alignment: .top, spacing: 0) {
             if showsTimes {
@@ -432,7 +508,7 @@ struct DayStory: View {
                 .frame(width: railColumn)
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, Tokens.Space.m)
+                .padding(.bottom, bottomPadding ?? Tokens.Space.m)
         }
     }
 
@@ -549,6 +625,11 @@ struct SessionEntryCard: View {
     var origin: OriginText?
     /// Whether the AI mark shows beside the category (`SessionStore.rowMarks`).
     var aiMark = false
+    /// Hybrid nested chronological tree shown directly below this card on the spine.
+    var chronologyTree: SessionChronologyTree? = nil
+    var treeState: SessionTreeState? = nil
+    var nestedBreaks: [SessionChronologyTree.BreakNode] = []
+    var externalPurposeChanges: PurposeChangeBox? = nil
     /// Renaming happens in the card, in place, rather than in a sheet.
     @StateObject private var editing = BoolBox()
     @StateObject private var draft = TextBox()
@@ -599,6 +680,12 @@ struct SessionEntryCard: View {
                                 LiveAnalysingMark(tint: tint)
                             }
                             stretchesCaption
+                            if !isOpen, !nestedBreaks.isEmpty {
+                                let breakTotal = nestedBreaks.reduce(0) { $0 + $1.rest.length }
+                                Text(durations: "· \(nestedBreaks.count) break\(nestedBreaks.count == 1 ? "" : "s") (\(Tokens.preciseDuration(breakTotal)))")
+                                    .font(Tokens.Typography.body)
+                                    .foregroundStyle(StoryStyle.supportingInk)
+                            }
                         }
                         if let threadSummary {
                             Text(threadSummary)
@@ -796,7 +883,19 @@ struct SessionEntryCard: View {
                 inlineEditor
             }
             Divider()
-            if apps.isEmpty && !showsActivityStrip {
+            if let tree = chronologyTree, !tree.isEmpty, let treeState, let metadataStore {
+                SessionHybridSummaryBar(tree: tree,
+                                        totalDuration: session.worked,
+                                        store: metadataStore,
+                                        state: treeState,
+                                        changes: externalPurposeChanges ?? purposeChanges)
+                if showsActivityStrip {
+                    activityDetail
+                } else {
+                    factualCaption
+                }
+                reportLink()
+            } else if apps.isEmpty && !showsActivityStrip {
                 // With detail loaded and nothing to add (recording off: the
                 // day's banner says so), keep a quiet line on a fresh live card.
                 if let message = shapeCaption ?? (clock != nil && activity == nil

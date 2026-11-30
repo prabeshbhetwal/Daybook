@@ -20,11 +20,12 @@ extension SessionEntryCard {
     }
 
     var activityDetail: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+        let hasNestedTree = chronologyTree.map { !$0.isEmpty } ?? false
+        return VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if let activity, let phases, SessionPhaseStrip.shows(phases, lasted: activity.elapsed) {
                 sectionLabel("Phases")
                 SessionPhaseStrip(shape: phases, tint: Tokens.Palette.workType(session.workType))
-                if phases.phases.count > 1 {
+                if !hasNestedTree, phases.phases.count > 1 {
                     phaseBreakdown(phases)
                 }
             }

@@ -266,6 +266,7 @@ extension SelfTest {
             + PonytailAuditChecks.tests
             + LeanArchitectureChecks.tests
             + StretchIsolationAndWatchingChecks.tests
+            + SessionChronologyTreeChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.
