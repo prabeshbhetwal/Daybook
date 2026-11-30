@@ -5,8 +5,11 @@ extension SessionEngine {
 
     /// `carryingOn`: the stretch is the same session to the person (a break or
     /// a declared away ended, an away answer that keeps the thread), so it keeps
-    /// how it began. A fresh session begins as the person's own.
-    func beginFreshSession(carryingOn: Bool = false) {
+    /// how it began. `keepingIdentity`: explicit `start(workType:intent:threadID:)`
+    /// already set the target thread and name before calling `.launch`. Every
+    /// other fresh start gets a brand-new thread and clears any stale name so it
+    /// can never glue itself onto an earlier session or another day.
+    func beginFreshSession(carryingOn: Bool = false, keepingIdentity: Bool = false) {
         // Every start from idle comes through here: Start, a quick start,
         // History's Continue, the legacy work-app start. A retired category is
         // offered nowhere new, so none of them may begin one. A stretch that
@@ -19,7 +22,13 @@ extension SessionEngine {
         // A session begun by activation is the user's, not the app's guess.
         activeIsAuto = false
         activeAutomaticAction = nil
-        if !carryingOn { activeProvenance = .manual }
+        if !carryingOn {
+            activeProvenance = .manual
+            if !keepingIdentity {
+                activeThreadID = UUID()
+                store.sessionName = ""
+            }
+        }
         cancelDwell()
         sessionStartDate = now()
         totalPausedDuration = 0

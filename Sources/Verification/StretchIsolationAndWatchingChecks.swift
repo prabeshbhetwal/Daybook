@@ -1,0 +1,306 @@
+import Foundation
+
+/// Regression checks for:
+/// 1. Fresh sessions (idle activation, long-away restart, reset) rotating threadID & clearing stale name.
+/// 2. Stretch-scoped rename & category edits detaching cleanly without rewriting other stretches/days, with Undo.
+/// 3. WatchDetector ignoring IDE/coding/AI/Electron display-sleep assertions while keeping browsers/media/calls.
+/// 4. ActivityCredit & Phases never drawing coding/work icons inside uncounted watch-pause gaps.
+/// 5. SessionDigest trimming leading/trailing paused spans from clipped day bounds.
+enum StretchIsolationAndWatchingChecks: CheckSuite {
+    static let tests: [(String, () -> [String])] = [
+        ("Fresh sessions after idle, long-away, and reset start their own thread",
+         freshSessionsRotateThreadID),
+        ("Renaming or recategorising one stretch leaves other stretches untouched and Undo re-attaches",
+         stretchScopedEditsAndUndo),
+        ("WatchDetector ignores coding/AI/Electron keep-awake assertions and keeps media/browsers/calls",
+         watchDetectorFiltersWorkApps),
+        ("Uncounted watch pauses held by a coding app never label Phases as Coding",
+         uncountedWatchPauseNeverLabelsCoding),
+        ("SessionDigest trims leading and trailing paused spans from clipped day bounds",
+         sessionDigestTrimsPausedBookends),
+    ]
+
+    private static func makeFixture(_ clock: TestClock)
+        -> (store: SessionStore, engine: SessionEngine, archive: SessionArchive,
+            suite: String, directory: URL)? {
+        let suite = "fc-selftest-stretch-iso-\(UUID().uuidString)"
+        guard let defaults = MemoryDefaults.suite(named: suite) else { return nil }
+        let directory = SelfTest.scratchDirectory()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let persistence = PersistenceStore(defaults: defaults)
+        let archive = SessionArchive(directory: directory)
+        let engine = SessionEngine(store: persistence, archive: archive,
+                                   now: { clock.value })
+        let store = MainActor.assumeIsolated {
+            SessionStore(engine: engine, now: { clock.value })
+        }
+        return (store, engine, archive, suite, directory)
+    }
+
+    private static func freshSessionsRotateThreadID() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let clock = TestClock(SelfTest.base)
+            guard let f = makeFixture(clock) else { return ["fixture setup failed"] }
+            defer {
+                MemoryDefaults.remove(named: f.suite)
+                try? FileManager.default.removeItem(at: f.directory)
+            }
+            f.engine.store.autoSessionsEnabled = true
+            f.engine.store.longAwayCap = 4 * 3_600
+
+            // 1. Start a named manual session, work 10m, then stop.
+            let firstThread = UUID()
+            f.engine.start(workType: .deepWork, intent: "Yesterday work", threadID: firstThread)
+            clock.advance(600)
+            f.engine.stop()
+
+            // 2. Work app activation from idle (legacyHeuristic) must start a brand-new thread and empty name.
+            clock.advance(300)
+            f.engine.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
+            expect(f.engine.state == .running, "legacy work-app activation should start running", &problems)
+            let secondThread = f.engine.activeThreadID
+            expect(secondThread != firstThread,
+                   "legacy work-app start from idle reused the previous session's threadID", &problems)
+            expect(f.engine.sessionName.isEmpty,
+                   "legacy work-app start from idle inherited stale sessionName \"\(f.engine.sessionName)\"", &problems)
+
+            // 3. Reset session must start a brand-new thread too.
+            clock.advance(600)
+            f.engine.transition(on: .resetSession)
+            let thirdThread = f.engine.activeThreadID
+            expect(thirdThread != secondThread,
+                   ".resetSession reused the previous session's threadID", &problems)
+
+            // 4. Overnight absence past longAwayCap followed by work app activation starts a new thread.
+            clock.advance(600)
+            f.engine.transition(on: .manualPause)
+            clock.advance(5 * 3_600)
+            f.engine.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
+            expect(f.engine.state == .running, "post-cap work-app activation should begin fresh session", &problems)
+            let fourthThread = f.engine.activeThreadID
+            expect(fourthThread != thirdThread,
+                   "post-longAway fresh session reused yesterday's threadID", &problems)
+
+            // 5. Explicit continuation via start(threadID:) still honours the requested threadID and name.
+            f.engine.stop()
+            let continuedThread = UUID()
+            f.engine.start(workType: .deepWork, intent: "Continued job", threadID: continuedThread)
+            expect(f.engine.activeThreadID == continuedThread && f.engine.sessionName == "Continued job",
+                   "explicit start(threadID:) should preserve its requested thread and name", &problems)
+            return problems
+        }
+    }
+
+    private static func stretchScopedEditsAndUndo() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: SelfTest.base)
+            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: today) else {
+                return ["could not build yesterday"]
+            }
+            let clock = TestClock(today.addingTimeInterval(12 * 3_600 + 46 * 60))
+            guard let f = makeFixture(clock) else { return ["fixture setup failed"] }
+            defer {
+                MemoryDefaults.remove(named: f.suite)
+                try? FileManager.default.removeItem(at: f.directory)
+            }
+
+            // Three stretches sharing one legacy glued thread across yesterday and today.
+            let sharedThread = UUID()
+            let yesterdayRecord = SessionRecord(name: "", workType: .deepWork,
+                                                start: yesterday.addingTimeInterval(14 * 3_600),
+                                                end: yesterday.addingTimeInterval(18 * 3_600),
+                                                workSeconds: 4 * 3_600, threadID: sharedThread)
+            let nightRecord = SessionRecord(name: "", workType: .deepWork,
+                                            start: today.addingTimeInterval(3_600),
+                                            end: today.addingTimeInterval(2 * 3_600 + 30 * 60),
+                                            workSeconds: 90 * 60, threadID: sharedThread)
+            f.archive.append(yesterdayRecord)
+            f.archive.append(nightRecord)
+            f.engine.start(workType: .deepWork, intent: "", threadID: sharedThread)
+            clock.advance(5 * 60)
+            f.store.refresh()
+
+            // A. Recategorise the live running stretch to Learning: only live changes; archived stretches stay Deep work.
+            let liveSession = DaySession(id: f.engine.activeRecordID, threadID: sharedThread,
+                                         name: "", workType: .deepWork,
+                                         start: f.engine.sessionStartDate, end: clock.value,
+                                         worked: 300, stretches: 1,
+                                         spans: [DateInterval(start: f.engine.sessionStartDate, end: clock.value)],
+                                         recordIDs: [f.engine.activeRecordID], isRunning: true)
+            expect(f.store.setWorkType(.learning, for: liveSession),
+                   "live stretch category edit was refused", &problems)
+            expect(f.engine.activeWorkType == .learning, "live stretch did not update to Learning", &problems)
+            expect(f.engine.activeThreadID != sharedThread,
+                   "live stretch should detach from shared thread when other stretches exist", &problems)
+            expect(f.archive.records.first(where: { $0.id == yesterdayRecord.id })?.workType == .deepWork,
+                   "editing today's live stretch rewrote yesterday's category", &problems)
+            expect(f.archive.records.first(where: { $0.id == nightRecord.id })?.workType == .deepWork,
+                   "editing today's live stretch rewrote earlier today's stretch category", &problems)
+            let liveCatUndoID = f.store.lastCorrection?.id
+
+            // Undo re-attaches the live stretch back to sharedThread and restores Deep work.
+            expect(liveCatUndoID.map { f.store.undoCorrection(expectedID: $0) } == true,
+                   "undo of detached live category edit failed", &problems)
+            expect(f.engine.activeWorkType == .deepWork && f.engine.activeThreadID == sharedThread,
+                   "undo did not restore live workType and re-attach threadID", &problems)
+
+            // B. Rename ONLY the archived nightRecord: yesterday and live stay untouched.
+            let nightRow = DaySession(id: nightRecord.id, threadID: sharedThread,
+                                      name: "", workType: .deepWork,
+                                      start: nightRecord.start, end: nightRecord.end,
+                                      worked: nightRecord.workSeconds, stretches: 1,
+                                      spans: [DateInterval(start: nightRecord.start, end: nightRecord.end)],
+                                      recordIDs: [nightRecord.id], isRunning: false)
+            expect(f.store.renameSession(nightRow, to: "Night work"),
+                   "archived stretch rename was refused", &problems)
+            let updatedNight = f.archive.records.first(where: { $0.id == nightRecord.id })
+            let unchangedYesterday = f.archive.records.first(where: { $0.id == yesterdayRecord.id })
+            expect(updatedNight?.name == "Night work" && updatedNight?.threadID != sharedThread,
+                   "edited archived stretch did not rename and detach", &problems)
+            expect(unchangedYesterday?.name == "" && unchangedYesterday?.threadID == sharedThread,
+                   "renaming today's archived stretch mutated yesterday's record", &problems)
+            expect(f.engine.sessionName == "" && f.engine.activeThreadID == sharedThread,
+                   "renaming an archived stretch mutated the live running stretch", &problems)
+            let nightUndoID = f.store.lastCorrection?.id
+            expect(nightUndoID.map { f.store.undoCorrection(expectedID: $0) } == true,
+                   "undo of detached archived rename failed", &problems)
+            let restoredNight = f.archive.records.first(where: { $0.id == nightRecord.id })
+            expect(restoredNight?.name == "" && restoredNight?.threadID == sharedThread,
+                   "undo did not restore archived name and original threadID", &problems)
+
+            // C. Rename live stretch (detaches), then stop/archive it, then Undo: archived stretch reverts & re-attaches.
+            let liveForStop = DaySession(id: f.engine.activeRecordID, threadID: sharedThread,
+                                         name: "", workType: .deepWork,
+                                         start: f.engine.sessionStartDate, end: clock.value,
+                                         worked: 300, stretches: 1,
+                                         spans: [DateInterval(start: f.engine.sessionStartDate, end: clock.value)],
+                                         recordIDs: [f.engine.activeRecordID], isRunning: true)
+            let stoppedID = f.engine.activeRecordID
+            expect(f.store.renameSession(liveForStop, to: "Working on Daybook"),
+                   "live rename before stop was refused", &problems)
+            let renameBeforeStopID = f.store.lastCorrection?.id
+            f.engine.stop()
+            expect(renameBeforeStopID.map { f.store.undoCorrection(expectedID: $0) } == true,
+                   "undo after stopping detached live stretch failed", &problems)
+            let stoppedRecord = f.archive.records.first(where: { $0.id == stoppedID })
+            expect(stoppedRecord?.name == "" && stoppedRecord?.threadID == sharedThread,
+                   "undo after stop did not restore archived name and threadID", &problems)
+            return problems
+        }
+    }
+
+    private static func watchDetectorFiltersWorkApps() -> [String] {
+        var problems: [String] = []
+        // Coding, AI, design, and explicit utilities never classify as Watching.
+        expect(!WatchDetector.classifiesAsWatching(bundleID: "com.google.antigravity",
+                                                   assertNames: ["Electron"]),
+               "Antigravity Electron assertion should not classify as Watching", &problems)
+        expect(!WatchDetector.classifiesAsWatching(bundleID: "com.microsoft.VSCode",
+                                                   assertNames: ["Electron"]),
+               "VS Code assertion should not classify as Watching", &problems)
+        expect(!WatchDetector.classifiesAsWatching(bundleID: "com.anthropic.claudefordesktop",
+                                                   assertNames: ["Electron"]),
+               "Claude assertion should not classify as Watching", &problems)
+        expect(!WatchDetector.classifiesAsWatching(bundleID: "com.example.unknown-electron",
+                                                   assertNames: ["Electron"]),
+               "Unknown app holding only generic Electron assertion should not classify as Watching", &problems)
+        // Browsers, media players, video calls, and unknown native media players still classify as Watching.
+        expect(WatchDetector.classifiesAsWatching(bundleID: "company.thebrowser.dia",
+                                                  assertNames: ["Video Wake Lock"]),
+               "Dia video wake lock should classify as Watching", &problems)
+        expect(WatchDetector.classifiesAsWatching(bundleID: "org.videolan.vlc",
+                                                  assertNames: ["VLC media playback"]),
+               "VLC playback should classify as Watching", &problems)
+        expect(WatchDetector.classifiesAsWatching(bundleID: "us.zoom.xos",
+                                                  assertNames: ["Zoom Meeting"]),
+               "Zoom call should classify as Watching", &problems)
+        expect(WatchDetector.classifiesAsWatching(bundleID: "com.colliderli.iina",
+                                                  assertNames: ["IINA playback"]),
+               "Unmapped video player (IINA) should still classify as Watching", &problems)
+        // User overrides take precedence.
+        expect(WatchDetector.classifiesAsWatching(bundleID: "com.example.custom",
+                                                  assertNames: ["Electron"],
+                                                  overrides: ["com.example.custom": AppPurpose.media.rawValue]),
+               "User media override should classify as Watching", &problems)
+        return problems
+    }
+
+    private static func uncountedWatchPauseNeverLabelsCoding() -> [String] {
+        var problems: [String] = []
+        let start = SelfTest.base
+        let counted = [DateInterval(start: start, end: start.addingTimeInterval(600))]
+        // Historical beats where Antigravity erroneously held watchPause for 20 minutes.
+        var beats: [Beat] = []
+        for step in 0..<20 {
+            let t = start.addingTimeInterval(Double(step) * 30)
+            beats.append(Beat(start: t,
+                              slices: [BeatSlice(app: "com.apple.dt.Xcode", seconds: 30, keys: 10, clicks: 1, scrolls: 0)],
+                              presence: .input, watchedApps: nil))
+        }
+        for step in 20..<60 {
+            let t = start.addingTimeInterval(Double(step) * 30)
+            beats.append(Beat(start: t,
+                              slices: [BeatSlice(app: "com.apple.Terminal", seconds: 30, keys: 0, clicks: 0, scrolls: 0)],
+                              presence: .watchPause, watchedApps: ["com.google.antigravity"]))
+        }
+        let pauses = ActivityCredit.watchPauses(beats, counted: counted, overrides: [:])
+        expect(pauses.count == 1 && pauses[0].purpose == nil,
+               "coding app watchPause must carry nil purpose (not .coding), got \(String(describing: pauses.first?.purpose))",
+               &problems)
+
+        // Contrast: VLC watchPause still carries .media.
+        let vlcBeats = beats.map { beat in
+            beat.presence == .watchPause
+                ? Beat(start: beat.start, slices: beat.slices,
+                       presence: .watchPause, watchedApps: ["org.videolan.vlc"])
+                : beat
+        }
+        let mediaPauses = ActivityCredit.watchPauses(vlcBeats, counted: counted, overrides: [:])
+        expect(mediaPauses.count == 1 && mediaPauses[0].purpose == .media,
+               "media player watchPause should still carry .media, got \(String(describing: mediaPauses.first?.purpose))",
+               &problems)
+        return problems
+    }
+
+    private static func sessionDigestTrimsPausedBookends() -> [String] {
+        var problems: [String] = []
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: SelfTest.base)
+        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: today) else {
+            return ["could not build yesterday"]
+        }
+        // Record from yesterday 20:00 to today 04:04 with leading pause 19:30..01:16 and trailing pause 02:50..04:04.
+        let recordStart = yesterday.addingTimeInterval(20 * 3_600)
+        let leadPauseEnd = today.addingTimeInterval(76 * 60)          // 01:16
+        let trailPauseStart = today.addingTimeInterval(170 * 60)      // 02:50
+        let recordEnd = today.addingTimeInterval(244 * 60)            // 04:04
+        let pauses = [
+            DateInterval(start: yesterday.addingTimeInterval(21 * 3_600), end: leadPauseEnd),
+            DateInterval(start: trailPauseStart, end: recordEnd),
+        ]
+        let worked = 3_600 + trailPauseStart.timeIntervalSince(leadPauseEnd) // 1h yesterday + 1h34m today
+        let record = SessionRecord(name: "Deep work", workType: .deepWork,
+                                   start: recordStart, end: recordEnd, workSeconds: worked,
+                                   pausedSpans: pauses)
+
+        let todaySessions = SessionDigest.entries(records: [record], running: nil,
+                                                  now: recordEnd, day: today, calendar: calendar)
+            .compactMap { entry -> DaySession? in
+                if case .session(let session) = entry { return session }
+                return nil
+            }
+        expect(todaySessions.count == 1, "expected 1 session on today, got \(todaySessions.count)", &problems)
+        if let s = todaySessions.first {
+            expect(s.start == leadPauseEnd,
+                   "leading midnight pause should be trimmed to 01:16, got \(s.start)", &problems)
+            expect(s.end == trailPauseStart,
+                   "trailing pause should be trimmed to 02:50, got \(s.end)", &problems)
+            SelfTest.expectClose(s.worked, 94 * 60,
+                                 "worked seconds should remain 1h 34m, got \(s.worked)", &problems)
+        }
+        return problems
+    }
+}

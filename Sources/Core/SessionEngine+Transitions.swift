@@ -49,7 +49,7 @@ extension SessionEngine {
 
         // .idle
         case (.idle, .launch):
-            beginFreshSession()
+            beginFreshSession(keepingIdentity: true)
         case (.idle, .appActivated(let bundleID, let name)):
             recordApp(bundleID: bundleID, name: name)
             // Only the explicitly enabled legacy heuristic owns activation-

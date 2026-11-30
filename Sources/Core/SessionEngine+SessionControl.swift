@@ -91,6 +91,7 @@ extension SessionEngine {
         shadowAway = 0
         decisionStartDate = nil
         awayReturnedAt = nil
+        activeThreadID = UUID()
         state = .idle
         persist()
         onStateChanged?(state)
@@ -132,6 +133,7 @@ extension SessionEngine {
         lastAgentAppSeenAt = nil
         activeIsAuto = false
         activeAutomaticAction = nil
+        activeThreadID = UUID()
         state = .idle
         // Out of the terminal checkpoint, which a refused save rolls back.
         if onBreak != nil { activeBreak = nil }

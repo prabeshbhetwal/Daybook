@@ -918,7 +918,9 @@ struct SessionEntryCard: View {
             // Said where the decision is made: Remove states its own scope in
             // its confirmation, and a note belongs to one stretch.
             if editing.value {
-                Text("Name and category changes apply to all stretches of this session, including other days.")
+                Text(session.recordIDs.count > 1
+                     ? "Name and category changes apply to the \(session.recordIDs.count) stretches in this row."
+                     : "Changes apply to this stretch only.")
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
             }

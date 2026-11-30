@@ -446,8 +446,16 @@ extension SessionStore {
         return saved
     }
 
-    /// Renames the work a session belongs to. The name is the thread's, so
-    /// every stretch of that work carries the correction.
+    /// The exact stretch record IDs a card represents. Every real Story card,
+    /// History row, and report populates `recordIDs`; only synthetic thread-only
+    /// rows without `recordIDs` fall back to `nil` (whole-thread scope).
+    func targetRecordIDs(for session: DaySession) -> Set<UUID>? {
+        session.recordIDs.isEmpty ? nil : Set(session.recordIDs)
+    }
+
+    /// Renames the stretch (or merged row) the user edited. If other stretches
+    /// share the same thread, this stretch detaches onto its own thread so
+    /// unrelated stretches and other days stay untouched.
     @discardableResult
     func renameSession(_ session: DaySession, to name: String) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -455,7 +463,9 @@ extension SessionStore {
             publishCorrectionError("Enter a session name before saving the correction.")
             return false
         }
-        return applyCorrection(threadID: session.threadID, correction: .rename(trimmed), claims: true)
+        return applyCorrection(threadID: session.threadID,
+                               targetRecordIDs: targetRecordIDs(for: session),
+                               correction: .rename(trimmed), claims: true)
     }
 
     /// The name a recorded break carries now, or nil while it is still the
@@ -589,8 +599,9 @@ extension SessionStore {
             }
         }
         switch retry {
-        case .correction(let threadID, let correction, let claims, let filing):
-            return retryCorrection(threadID: threadID, correction: correction, claims: claims, filing: filing)
+        case .correction(let threadID, let targetRecordIDs, let correction, let claims, let filing):
+            return retryCorrection(threadID: threadID, targetRecordIDs: targetRecordIDs,
+                                   correction: correction, claims: claims, filing: filing)
         case .undo(let state):
             return undo(state)
         case .awayUndo(let id):
@@ -666,32 +677,36 @@ extension SessionStore {
 
     /// `claims`: made in the session's own card, so a running automatic
     /// session becomes the person's (see `stageActiveCorrection`).
-    func applyCorrection(threadID: UUID, correction: SessionCorrection, claims: Bool = false,
+    /// `targetRecordIDs`: when non-nil, only those stretch records (and the live
+    /// stretch if its `activeRecordID` is included) are edited; if other
+    /// stretches remain on `threadID`, the edited stretch(es) detach onto a new
+    /// thread so other stretches and other days are never silently rewritten.
+    func applyCorrection(threadID: UUID, targetRecordIDs: Set<UUID>? = nil,
+                         correction: SessionCorrection, claims: Bool = false,
                          remembering filings: [RememberedFiling] = []) -> Bool {
         guard engine.prepareCorrection() else {
             publishCorrectionError(engine.awayDecisionError); return false
         }
         let before = engine.snapshot()
-        let archiveRecordIDs = Set(engine.archive.records.filter { $0.threadID == threadID }.map(\.id))
-        let activeBefore: SessionStoreCorrectionState.ActiveFields?
-        if engine.state != .idle, engine.activeThreadID == threadID {
-            activeBefore = .init(name: engine.sessionName, workType: engine.activeWorkType, provenance: engine.activeProvenance.undoable)
+        let allThreadRecords = engine.archive.records.filter { $0.threadID == threadID }
+        let liveMatchesThread = engine.state != .idle && engine.activeThreadID == threadID
+        let scopedRecords: [SessionRecord]
+        let targetsLive: Bool
+        let detaches: Bool
+        if let targetRecordIDs {
+            scopedRecords = allThreadRecords.filter { targetRecordIDs.contains($0.id) }
+            targetsLive = liveMatchesThread && targetRecordIDs.contains(engine.activeRecordID)
+            detaches = (allThreadRecords.count > scopedRecords.count) || (liveMatchesThread && !targetsLive)
         } else {
-            activeBefore = nil
+            scopedRecords = allThreadRecords
+            targetsLive = liveMatchesThread
+            detaches = false
         }
+        let archiveRecordIDs = Set(scopedRecords.map(\.id))
+        let activeBefore: SessionStoreCorrectionState.ActiveFields? = targetsLive
+            ? .init(name: engine.sessionName, workType: engine.activeWorkType, provenance: engine.activeProvenance.undoable)
+            : nil
 
-        var removed: [SessionRecord] = [], added: [SessionRecord] = []
-        for record in engine.archive.records where record.threadID == threadID {
-            var changed = record
-            switch correction {
-            case .rename(let name): changed.rename(to: name)
-            case .workType(let type): changed.recategorise(to: type, confirming: claims)
-            case .removed: continue   // each has its own path
-            }
-            if changed != record { removed.append(record); added.append(changed) }
-        }
-        let archiveSnapshot: SessionArchiveCorrectionSnapshot? = removed.isEmpty ? nil : .init(
-            threadID: threadID, correction: correction, fields: removed.map { .init(record: $0) })
         let activeChanged: Bool = activeBefore.map { value in
             switch correction {
             case .rename(let name): return value.name != name
@@ -699,7 +714,16 @@ extension SessionStore {
             case .removed: return false
             }
         } ?? false
-        guard archiveSnapshot != nil || activeChanged else {
+        let archiveFieldChanged = scopedRecords.contains { record in
+            var probe = record
+            switch correction {
+            case .rename(let name): probe.rename(to: name)
+            case .workType(let type): probe.recategorise(to: type, confirming: claims)
+            case .removed: return false
+            }
+            return probe != record
+        }
+        guard archiveFieldChanged || activeChanged else {
             publishCorrectionError(nil)
             correctionRetry = nil
             // Saving the name or category it already has still claims it.
@@ -708,6 +732,23 @@ extension SessionStore {
             refresh()
             return true
         }
+
+        let effectiveThreadID = detaches ? UUID() : threadID
+        let previousThreadID: UUID? = detaches ? threadID : nil
+
+        var removed: [SessionRecord] = [], added: [SessionRecord] = []
+        for record in scopedRecords {
+            var changed = record
+            switch correction {
+            case .rename(let name): changed.rename(to: name)
+            case .workType(let type): changed.recategorise(to: type, confirming: claims)
+            case .removed: continue   // each has its own path
+            }
+            if detaches { changed.threadID = effectiveThreadID }
+            if changed != record { removed.append(record); added.append(changed) }
+        }
+        let archiveSnapshot: SessionArchiveCorrectionSnapshot? = removed.isEmpty ? nil : .init(
+            threadID: effectiveThreadID, correction: correction, fields: removed.map { .init(record: $0) })
 
         guard let originalFields = activeBefore ?? archiveSnapshot?.fields.first.map({
             SessionStoreCorrectionState.ActiveFields(name: $0.name, workType: $0.workType, provenance: $0.provenance)
@@ -719,16 +760,23 @@ extension SessionStore {
         }
 
         let receipt = SessionStoreCorrectionState(sequence: (before.correctionGeneration ?? 0) + 1,
-                               threadID: threadID, correction: correction,
+                               threadID: effectiveThreadID, correction: correction,
                                archiveSnapshot: archiveSnapshot, originalFields: originalFields,
                                archiveRecordIDs: archiveRecordIDs,
-                               madeAt: now(), remembered: filings.isEmpty ? nil : filings)
-        engine.stageActiveCorrection(correction, threadID: threadID, claims: claims)
+                               madeAt: now(), remembered: filings.isEmpty ? nil : filings,
+                               previousThreadID: previousThreadID,
+                               targetRecordIDs: targetRecordIDs)
+        if targetsLive {
+            engine.stageActiveCorrection(correction, threadID: threadID,
+                                         newThreadID: detaches ? effectiveThreadID : nil,
+                                         claims: claims)
+        }
         let done = engine.commitCorrection(before: before, removing: removed, adding: added, fields: corrections + [receipt])
         tallyChoices(of: correction, added)
         guard done else {
             publishCorrectionError(engine.awayDecisionError)
-            correctionRetry = .correction(threadID: threadID, correction: correction, claims: claims)
+            correctionRetry = .correction(threadID: threadID, targetRecordIDs: targetRecordIDs,
+                                          correction: correction, claims: claims)
             return false
         }
         publishCanUndoCorrection(true)
@@ -753,9 +801,12 @@ extension SessionStore {
             correctionRetry = .undo(state)
             return false
         }
+        let restoreThreadID = state.previousThreadID
         var removed: [SessionRecord] = [], added: [SessionRecord] = []
-        for record in engine.archive.records where record.threadID == state.threadID {
+        for record in engine.archive.records
+        where record.threadID == state.threadID || originals[record.id] != nil {
             guard let original = originals[record.id] ?? (!state.archiveRecordIDs.contains(record.id)
+                && record.threadID == state.threadID
                 ? .init(recordID: record.id, name: state.originalFields.name, workType: state.originalFields.workType, provenance: state.originalFields.provenance) : nil)
             else { continue }
             var changed = record
@@ -770,20 +821,30 @@ extension SessionStore {
                 if let kept = original.provenance { changed.categorySource = kept.categorySource }
             case .removed: continue
             }
+            if let restoreThreadID { changed.threadID = restoreThreadID }
             if changed != record { removed.append(record); added.append(changed) }
         }
-        if engine.state != .idle, engine.activeThreadID == state.threadID {
+        let liveMatchesUndo = engine.state != .idle && (
+            engine.activeThreadID == state.threadID
+            || (state.targetRecordIDs?.contains(engine.activeRecordID) == true && restoreThreadID == nil)
+        )
+        if liveMatchesUndo {
+            let liveThread = engine.activeThreadID
             switch state.correction {
             case .rename(let expected):
                 guard engine.sessionName == expected || engine.sessionName == state.originalFields.name else {
                     return correctionConflict(state)
                 }
-                engine.stageActiveCorrection(.rename(state.originalFields.name), threadID: state.threadID, fromUndo: true, restoring: state.originalFields.provenance)
+                engine.stageActiveCorrection(.rename(state.originalFields.name), threadID: liveThread,
+                                             newThreadID: restoreThreadID, fromUndo: true,
+                                             restoring: state.originalFields.provenance)
             case .workType(let expected):
                 guard engine.activeWorkType == expected || engine.activeWorkType == state.originalFields.workType else {
                     return correctionConflict(state)
                 }
-                engine.stageActiveCorrection(.workType(state.originalFields.workType), threadID: state.threadID, fromUndo: true, restoring: state.originalFields.provenance)
+                engine.stageActiveCorrection(.workType(state.originalFields.workType), threadID: liveThread,
+                                             newThreadID: restoreThreadID, fromUndo: true,
+                                             restoring: state.originalFields.provenance)
             case .removed: break
             }
         }

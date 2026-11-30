@@ -121,6 +121,9 @@ enum SessionEvent: Equatable {
 enum LongAwayCompletionIntent: Equatable {
     case endOnly
     case beginFreshSession
+    /// Explicit "I'm back" (`manualResume`) after a long absence: closes the
+    /// old stretch where they left and opens a fresh stretch on the same thread.
+    case resumeOnSameThread
 }
 
 struct LongAwayTransitionRequest: Equatable {

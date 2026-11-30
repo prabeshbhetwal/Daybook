@@ -102,7 +102,7 @@ extension SessionEngine {
             }
         case (.paused(let reason), .manualResume):
             if absenceOutgrewCap() {
-                _ = completeLongAway(intent: .beginFreshSession)
+                _ = completeLongAway(intent: .resumeOnSameThread)
             } else if reason == .away {
                 endDeclaredAway()
             } else {

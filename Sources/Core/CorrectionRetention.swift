@@ -54,7 +54,8 @@ enum CorrectionRetention {
             return SessionStoreCorrectionState(id: field.id, sequence: field.sequence, threadID: field.threadID,
                 correction: field.correction, archiveSnapshot: snapshot, originalFields: field.originalFields,
                 archiveRecordIDs: remaining, removedRecords: field.removedRecords, addedRecords: field.addedRecords,
-                madeAt: field.madeAt, remembered: field.remembered)
+                madeAt: field.madeAt, remembered: field.remembered,
+                previousThreadID: field.previousThreadID, targetRecordIDs: field.targetRecordIDs)
         }
         return (result, retainedFields)
     }

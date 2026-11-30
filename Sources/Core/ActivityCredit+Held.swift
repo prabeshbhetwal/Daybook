@@ -40,7 +40,7 @@ extension ActivityCredit {
         }), let purpose = heldPurpose(of: run, overrides: overrides, signals: signals),
               let holder = heldBy(run) else { return nil }
         let start = max(opening(first), stretch.start), end = min(last.end, stretch.end)
-        guard purpose != .utility, start < end else { return nil }
+        guard purpose.canBeWatched, start < end else { return nil }
         return HeldRun(interval: DateInterval(start: start, end: end), purpose: purpose, holder: holder)
     }
 
@@ -69,7 +69,8 @@ extension ActivityCredit {
             let start = max(opening(beats[lead]), countedEnd), end = beats[last].end
             let purpose = heldPurpose(of: beats[lead...last], overrides: overrides, signals: signals)
             if start < end {
-                pauses.append((DateInterval(start: start, end: end), purpose == .utility ? nil : purpose, lead == 0))
+                pauses.append((DateInterval(start: start, end: end),
+                               purpose?.canBeWatched == true ? purpose : nil, lead == 0))
             }
             index = last + 1
         }
