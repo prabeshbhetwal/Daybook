@@ -77,8 +77,8 @@ extension SessionEngine {
         switch (state, event) {
 
         // .running
-        case (.running, .awayBegan(let trigger)):
-            recordAway(trigger)
+        case (.running, .awayBegan(let trigger, let startedAt)):
+            recordAway(trigger, startedAt: startedAt)
         case (.running, .awayEnded):
             resolveAway()
         case (.running, .appActivated(let bundleID, let name)):
@@ -159,10 +159,10 @@ extension SessionEngine {
         case (.awaitingUserDecision, .appActivated(let bundleID, let name)):
             if isSelf(bundleID) { break }
             recordApp(bundleID: bundleID, name: name)
-        case (.awaitingUserDecision, .awayBegan(let trigger)):
+        case (.awaitingUserDecision, .awayBegan(let trigger, let startedAt)):
             // Once the stretch is held at a second absence past the cap,
             // nothing after it belongs to the session.
-            if pauseStartDate == nil { recordAway(trigger) }
+            if pauseStartDate == nil { recordAway(trigger, startedAt: startedAt) }
         case (.awaitingUserDecision, .awayEnded):
             // The card owns the pending question, but a second absence that
             // ends while it is up is a fact about time, not about the question

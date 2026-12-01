@@ -35,10 +35,31 @@ struct PresenceGate {
 
     /// The quiet the latest sample reported; 0 after a person.
     private var latestQuiet: TimeInterval = 0
+    /// Minimum quiet before an automatic display sleep or lock backdates the
+    /// absence to the last confirmed input. Manual locks (`Cmd+Ctrl+Q`, Apple
+    /// menu → Sleep) move input counters or reset HID idle under this threshold.
+    static let backdateSleepAfter: TimeInterval = 60
     /// Counted input is being read and none has come since the quiet began.
     /// An app can bring itself to the front with nobody there (an assistant
     /// finishing its task); such an activation is not a return.
     var isQuietWithoutInput: Bool { lastInputCount != nil && latestQuiet >= Self.activeThreshold }
+
+    /// Read-only check when macOS delivers a screen lock or sleep notice: if no
+    /// new human input arrived (e.g. an automatic display sleep/lock after the
+    /// user walked away) and quiet is at least `backdateSleepAfter`, returns the
+    /// honest timestamp of the last input so idle pre-sleep minutes are not
+    /// silently counted as focus.
+    func quietStartBeforeSystemAway(rawIdleSeconds raw: TimeInterval,
+                                    inputCount: UInt64?,
+                                    at moment: Date) -> Date? {
+        if let inputCount, let previousCount = lastInputCount, inputCount != previousCount {
+            return nil
+        }
+        let idle = max(0, raw)
+        let quiet = (carriedQuiet ?? 0) + idle
+        guard quiet >= Self.backdateSleepAfter else { return nil }
+        return moment.addingTimeInterval(-quiet)
+    }
 
     mutating func noteMachineWake() {
         suppressingWakeReset = true

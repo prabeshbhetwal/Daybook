@@ -39,6 +39,13 @@ enum AgentPresence {
     /// goes quiet between steps while it thinks or a command runs.
     static let window: TimeInterval = 5 * 60
 
+    /// Maximum quiet duration that passive network/CPU heuristics (`WorkTraffic`)
+    /// may hold a session open without explicit agent hooks or Hand Off. Past
+    /// this ceiling with zero input, Daybook treats the stretch as an absence
+    /// backdated to the person's last input instead of letting a background app
+    /// tick the focus clock while the user is away.
+    static let passiveCap: TimeInterval = 15 * 60
+
     /// Agent clients, and the terminals command-line agents run in. Any other
     /// app Daybook counts as coding (`PurposeMap`) is a work app too.
     static let appBundleIDs: Set<String> = [

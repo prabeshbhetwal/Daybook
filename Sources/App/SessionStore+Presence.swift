@@ -9,6 +9,27 @@ extension SessionStore {
     /// yet. Read-only, for the coordinator: a reminder waits for the person.
     var isAwaitingPresence: Bool { presenceGate.isAwaitingConfirmation }
 
+    /// Records a system screen lock or sleep, backdating the absence to the
+    /// user's last confirmed input when macOS auto-slept or auto-locked after
+    /// they had already walked away (and nothing watched was active). Manual
+    /// locks (`Cmd+Ctrl+Q`, Apple → Sleep) move input counters and stamp `now()`.
+    func beginSystemAway(trigger: AwayTrigger) {
+        let moment = now()
+        let startedAt: Date?
+        if engine.isHandedOff {
+            startedAt = nil
+        } else if let rawStart = presenceGate.quietStartBeforeSystemAway(
+            rawIdleSeconds: idle.idleSeconds(),
+            inputCount: idle.inputCount(),
+            at: moment) {
+            let rawQuiet = moment.timeIntervalSince(rawStart)
+            startedAt = quietSampler.effectiveQuietStart(rawQuiet: rawQuiet, at: moment)
+        } else {
+            startedAt = nil
+        }
+        engine.transition(on: .awayBegan(trigger: trigger, startedAt: startedAt))
+    }
+
     /// Wakes are machine events. Keep sampling on the existing ticker, but do
     /// not let the HID reset count as a return.
     func noteMachineWake() {
@@ -151,10 +172,12 @@ extension SessionStore {
             // real input arrives.
             quietSampler.noteInput()
         }
-        let lastAgentSignal = [lastAgentPing, workTraffic.lastBusy, workLoad.lastBusy].compactMap { $0 }.max()
+        let explicitPing = lastAgentPing
+        let passiveSignal = [workTraffic.lastBusy, workLoad.lastBusy].compactMap { $0 }.max()
+        let lastAgentSignal = [explicitPing, passiveSignal].compactMap { $0 }.max()
         noteAgentSignal(lastAgentSignal, lastInput: now.addingTimeInterval(-quiet))
-        sampleWorkTraffic(now: now, quiet: quiet,
-                          screenInUse: displayAwake && !screenLocked && !presenceGate.isAwaitingConfirmation)
+        let screenInUse = displayAwake && !screenLocked && !presenceGate.isAwaitingConfirmation
+        sampleWorkTraffic(now: now, quiet: quiet, screenInUse: screenInUse)
         if quiet < 60 {
             // Recent input: nothing to tell apart, and any watching is over.
             noteAgentAlongside(now: now, lastInput: now.addingTimeInterval(-quiet))
@@ -174,21 +197,43 @@ extension SessionStore {
         }
         // An agent at work is watched too, but only on a screen someone could
         // be looking at: never locked, asleep, or woken without a person.
-        // An agent's window in front, or a keep-awake app, is not evidence:
-        // both stay exactly so when the person walks away, and counting them
-        // held an hour of absence as work until the long-away cap.
-        let agentSeen = displayAwake && !screenLocked && !presenceGate.isAwaitingConfirmation
-            ? AgentPresence.lastSeen(now: now, quiet: quiet, lastActivity: lastAgentSignal,
+        // Passive network/CPU heuristics (`WorkTraffic`) are capped separately
+        // at `AgentPresence.passiveCap` (15m) so background IDE/browser work
+        // never silently holds a session running for an hour while the person
+        // left the Mac; explicit hooks keep the user's configured limit.
+        let explicitSeen = screenInUse
+            ? AgentPresence.lastSeen(now: now, quiet: quiet, lastActivity: explicitPing,
                                      policy: engine.store.agentQuietPolicy, cap: engine.store.longAwayCap)
             : nil
+        let configuredUnattended = FocusConstants.isNever(engine.store.agentUnattendedLimit)
+            ? AgentPresence.passiveCap
+            : min(engine.store.agentUnattendedLimit, AgentPresence.passiveCap)
+        let passiveLimit = min(engine.store.longAwayCap, configuredUnattended)
+        let passiveSeen = screenInUse
+            ? AgentPresence.lastSeen(now: now, quiet: quiet, lastActivity: passiveSignal,
+                                     policy: engine.store.agentQuietPolicy, cap: passiveLimit)
+            : nil
+        let agentSeen: Date?
+        let agentIsExplicit: Bool
+        if let explicitSeen {
+            agentSeen = passiveSeen.map { max(explicitSeen, $0) } ?? explicitSeen
+            agentIsExplicit = true
+        } else {
+            agentSeen = passiveSeen
+            agentIsExplicit = false
+        }
         let pastCap = quiet >= engine.store.longAwayCap
-        // Past the cap nobody was here since the last input: an idle pause this
-        // sampler saw begin at an agent's last step moves back there.
-        if pastCap, quietSampler.idleAnchoredToAgent {
+        let pastPassiveCap = quiet >= passiveLimit
+        // Past the cap (or passive-heuristic cap with no explicit hook), nobody
+        // was here since the last input: backdate any agent-anchored idle pause.
+        if (pastCap && quietSampler.idleAnchoredToAgent)
+            || (pastPassiveCap && quietSampler.idleAnchoredToPassiveTraffic) {
             engine.backdateAgentIdlePause(toLastInput: now.addingTimeInterval(-quiet))
         }
-        let reading = quietSampler.read(now: now, quiet: quiet, film: holders.watching, agentSeen: agentSeen,
-                                        idlePaused: engine.state == .paused(reason: .idle), pastCap: pastCap)
+        let reading = quietSampler.read(now: now, quiet: quiet, film: holders.watching,
+                                        agentSeen: agentSeen, agentIsExplicit: agentIsExplicit,
+                                        idlePaused: engine.state == .paused(reason: .idle),
+                                        pastCap: pastCap, pastPassiveCap: pastPassiveCap)
         tracker?.observeIdle(seconds: reading.trackerSeconds)
         engine.transition(on: reading.event)
         if case .watchingObserved(_, true) = reading.event, let agentSeen {

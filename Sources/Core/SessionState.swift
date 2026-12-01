@@ -95,7 +95,7 @@ enum SessionState: Equatable {
 /// exhaustively over `(SessionState, SessionEvent)`; unlisted pairs are no-ops.
 enum SessionEvent: Equatable {
     case launch
-    case awayBegan(trigger: AwayTrigger)
+    case awayBegan(trigger: AwayTrigger, startedAt: Date? = nil)
     case awayEnded
     case appActivated(bundleID: String?, name: String)
     case dwellExpired(bundleID: String)
