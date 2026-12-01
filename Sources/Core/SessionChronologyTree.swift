@@ -59,6 +59,10 @@ struct SessionChronologyTree: Equatable {
         /// True for isolated brief check-ins (`< microBlipThreshold`) inside a
         /// session that also contains substantial work blocks.
         let isBriefCheck: Bool
+        /// True when this block is one of two or more interleaved peer categories
+        /// sharing a continuous work stretch (so the view avoids repeating the
+        /// identical stretch clock range on every sibling row).
+        let isPeerBlock: Bool
 
         var hasQuickHops: Bool { !briefSwitchApps.isEmpty }
         var briefSwitchSeconds: TimeInterval { briefSwitchApps.reduce(0) { $0 + $1.seconds } }
@@ -150,9 +154,19 @@ struct SessionChronologyTree: Equatable {
         var id: String { purpose.rawValue }
     }
 
-    /// Default hop-coalescing ceiling (4 minutes): brief switches under this
-    /// duration are folded into surrounding blocks as expandable quick hops.
-    static let defaultHopThreshold: TimeInterval = 240
+    /// Trivial stray-flicker ceiling (1 minute): only categories whose aggregate
+    /// stretch duration stays below this (and at most `defaultMaxGlanceVisits`
+    /// visits) can fold into a neighbour as a quiet quick glance.
+    static let defaultHopThreshold: TimeInterval = 60
+    /// Maximum visits in a stretch for a category to count as a stray flicker.
+    /// Three or more visits indicate deliberate switching and stay a peer block.
+    static let defaultMaxGlanceVisits = 2
+    /// Absorbed quick glances may never exceed this share of a block's primary
+    /// active seconds, preventing one category from swallowing half a stretch.
+    static let defaultMaxAbsorbedShare = 0.25
+    /// Sustained single-category run duration (4 minutes) that marks a distinct
+    /// sequential phase rather than an interleaved rapid-switching stretch.
+    static let defaultSustainedBlockSeconds: TimeInterval = 240
     /// Gaps shorter than 15 minutes stay silent so brief pauses do not shatter
     /// continuous work into dozens of fragments (gaps are never counted as active time).
     static let defaultMinGapSeconds: TimeInterval = 900
@@ -200,7 +214,10 @@ struct SessionChronologyTree: Equatable {
             return nodes
         case .purpose(let wanted):
             return nodes.filter { node in
-                if case .block(let block) = node { return block.purpose == wanted }
+                if case .block(let block) = node {
+                    return block.purpose == wanted
+                        || block.briefSwitchApps.contains(where: { $0.purpose == wanted })
+                }
                 return false
             }
         case .breaks:
@@ -217,6 +234,7 @@ struct SessionChronologyTree: Equatable {
                       nestedBreaks: [BreakNode] = [],
                       purpose: (String) -> AppPurpose,
                       hopThreshold: TimeInterval = defaultHopThreshold,
+                      maxGlanceVisits: Int = defaultMaxGlanceVisits,
                       minGapSeconds: TimeInterval = defaultMinGapSeconds,
                       windowBridgeSeconds: TimeInterval = defaultWindowBridgeSeconds,
                       microBlipThreshold: TimeInterval = defaultMicroBlipThreshold,
@@ -283,6 +301,7 @@ struct SessionChronologyTree: Equatable {
             guard !currentVisits.isEmpty else { return }
             let (blocks, rawCount) = buildSegmentBlocks(from: currentVisits,
                                                         hopThreshold: hopThreshold,
+                                                        maxGlanceVisits: maxGlanceVisits,
                                                         windowBridge: windowBridgeSeconds)
             rawBlockCount += rawCount
             nodes.append(contentsOf: blocks.map { .block($0) })
@@ -309,14 +328,17 @@ struct SessionChronologyTree: Equatable {
         while case .gap = nodes.last { nodes.removeLast() }
 
         // Demote isolated micro-blips (< microBlipThreshold) only when the session
-        // also contains substantial work blocks; tiny live sessions stay normal.
+        // also contains substantial work blocks; tiny live sessions and active peer
+        // categories sharing an interleaved stretch stay normal.
         let hasSubstantialBlock = nodes.contains { node in
             if case .block(let block) = node { return block.activeSeconds >= microBlipThreshold }
             return false
         }
         if hasSubstantialBlock, microBlipThreshold > 0 {
             nodes = nodes.map { node in
-                guard case .block(let block) = node, block.activeSeconds < microBlipThreshold else {
+                guard case .block(let block) = node,
+                      !block.isPeerBlock,
+                      block.activeSeconds < microBlipThreshold else {
                     return node
                 }
                 return .block(CategoryBlock(id: block.id, purpose: block.purpose,
@@ -324,7 +346,8 @@ struct SessionChronologyTree: Equatable {
                                             activeSeconds: block.activeSeconds,
                                             apps: block.apps, quickHops: block.quickHops,
                                             briefSwitchApps: block.briefSwitchApps,
-                                            isBriefCheck: true))
+                                            isBriefCheck: true,
+                                            isPeerBlock: false))
             }
         }
 
@@ -360,17 +383,21 @@ struct SessionChronologyTree: Equatable {
         var quickHops: [AppVisit]
 
         var primarySeconds: TimeInterval { primaryVisits.reduce(0) { $0 + $1.duration } }
-        var totalActiveSeconds: TimeInterval {
-            primarySeconds + quickHops.reduce(0) { $0 + $1.duration }
-        }
+        var quickHopSeconds: TimeInterval { quickHops.reduce(0) { $0 + $1.duration } }
+        var totalActiveSeconds: TimeInterval { primarySeconds + quickHopSeconds }
     }
 
     private static func buildSegmentBlocks(from visits: [AppVisit],
                                            hopThreshold: TimeInterval,
+                                           maxGlanceVisits: Int,
                                            windowBridge: TimeInterval) -> ([CategoryBlock], Int) {
         // Pass 1: group consecutive visits with the same AppPurpose.
         var runs: [MutableRun] = []
+        var segmentSecondsByPurpose: [AppPurpose: TimeInterval] = [:]
+        var segmentVisitsByPurpose: [AppPurpose: Int] = [:]
         for visit in visits {
+            segmentSecondsByPurpose[visit.purpose, default: 0] += visit.duration
+            segmentVisitsByPurpose[visit.purpose, default: 0] += 1
             if let last = runs.indices.last, runs[last].purpose == visit.purpose {
                 runs[last].end = max(runs[last].end, visit.end)
                 runs[last].primaryVisits.append(visit)
@@ -381,17 +408,39 @@ struct SessionChronologyTree: Equatable {
         }
         let rawCount = runs.count
 
-        // Pass 2: absorb rapid < hopThreshold detours into surrounding blocks.
+        // Only genuinely trivial stray flickers (< hopThreshold total AND <= maxGlanceVisits
+        // across this stretch) may fold into a neighbour; deliberate multi-switch categories
+        // stay first-class peer blocks.
+        func isTrivialGlance(_ purpose: AppPurpose) -> Bool {
+            hopThreshold > 0
+                && segmentSecondsByPurpose[purpose, default: 0] < hopThreshold
+                && segmentVisitsByPurpose[purpose, default: 0] <= maxGlanceVisits
+        }
+
+        // Qualify absorbers strictly by primarySeconds (never totalActiveSeconds, so
+        // absorbed hops cannot compound into a black hole) and cap non-primary share.
+        func canAbsorb(_ hopSeconds: TimeInterval, into target: MutableRun) -> Bool {
+            target.primarySeconds >= hopThreshold
+                && (target.quickHopSeconds + hopSeconds) <= target.primarySeconds * defaultMaxAbsorbedShare
+        }
+
+        // Pass 2: fold genuinely trivial stray flickers into qualifying neighbours.
         if hopThreshold > 0, runs.count > 1 {
             var changed = true
             while changed, runs.count > 1 {
                 changed = false
-                // First prefer sandwich merges (A -> short B -> A) so returning
-                // to the same work category stays one continuous block.
+                // Prefer sandwich merges (A -> trivial glance B -> A) when the
+                // combined primary work covers the absorbed budget cleanly.
                 if let idx = runs.indices.first(where: { i in
-                    i > 0 && i + 1 < runs.count
-                        && runs[i].primarySeconds < hopThreshold
-                        && runs[i - 1].purpose == runs[i + 1].purpose
+                    guard i > 0, i + 1 < runs.count,
+                          isTrivialGlance(runs[i].purpose),
+                          runs[i - 1].purpose == runs[i + 1].purpose else { return false }
+                    let combinedPrimary = runs[i - 1].primarySeconds + runs[i + 1].primarySeconds
+                    let combinedHops = runs[i - 1].quickHopSeconds
+                        + runs[i + 1].quickHopSeconds
+                        + runs[i].totalActiveSeconds
+                    return combinedPrimary >= hopThreshold
+                        && combinedHops <= combinedPrimary * defaultMaxAbsorbedShare
                 }) {
                     var merged = runs[idx - 1]
                     let middle = runs[idx]
@@ -406,20 +455,23 @@ struct SessionChronologyTree: Equatable {
                     continue
                 }
 
-                // Otherwise absorb any short detour into an adjacent major block
-                // (>= hopThreshold), preferring the longer qualifying neighbour.
+                // Otherwise absorb a trivial glance into an adjacent qualifying block
+                // (primarySeconds >= hopThreshold, within the 25% non-primary cap),
+                // preferring the longer qualifying neighbour by primarySeconds.
                 if let idx = runs.indices.first(where: { i in
-                    guard runs[i].primarySeconds < hopThreshold else { return false }
-                    let leftQualifies = i > 0 && runs[i - 1].totalActiveSeconds >= hopThreshold
-                    let rightQualifies = i + 1 < runs.count && runs[i + 1].totalActiveSeconds >= hopThreshold
+                    guard isTrivialGlance(runs[i].purpose) else { return false }
+                    let hopSeconds = runs[i].totalActiveSeconds
+                    let leftQualifies = i > 0 && canAbsorb(hopSeconds, into: runs[i - 1])
+                    let rightQualifies = i + 1 < runs.count && canAbsorb(hopSeconds, into: runs[i + 1])
                     return leftQualifies || rightQualifies
                 }) {
-                    let left = idx > 0 && runs[idx - 1].totalActiveSeconds >= hopThreshold ? idx - 1 : nil
-                    let right = idx + 1 < runs.count && runs[idx + 1].totalActiveSeconds >= hopThreshold ? idx + 1 : nil
+                    let hopSeconds = runs[idx].totalActiveSeconds
+                    let left = idx > 0 && canAbsorb(hopSeconds, into: runs[idx - 1]) ? idx - 1 : nil
+                    let right = idx + 1 < runs.count && canAbsorb(hopSeconds, into: runs[idx + 1]) ? idx + 1 : nil
                     let target: Int
                     switch (left, right) {
                     case let (l?, r?):
-                        target = runs[r].totalActiveSeconds > runs[l].totalActiveSeconds ? r : l
+                        target = runs[r].primarySeconds > runs[l].primarySeconds ? r : l
                     case let (l?, nil):
                         target = l
                     case let (nil, r?):
@@ -433,7 +485,7 @@ struct SessionChronologyTree: Equatable {
                     runs[target].quickHops.append(contentsOf: short.primaryVisits)
                     runs[target].quickHops.append(contentsOf: short.quickHops)
                     runs.remove(at: idx)
-                    // After removing a boundary short hop, merge adjacent same-purpose blocks if they now touch.
+                    // After removing a boundary glance, join adjacent same-purpose runs if they now touch.
                     if idx > 0 && idx < runs.count && runs[idx - 1].purpose == runs[idx].purpose {
                         var joined = runs[idx - 1]
                         let next = runs[idx]
@@ -447,16 +499,161 @@ struct SessionChronologyTree: Equatable {
             }
         }
 
-        let blocks = runs.map { run -> CategoryBlock in
-            let apps = summarizeApps(from: run.primaryVisits, bridge: windowBridge)
-            let hops = run.quickHops.sorted { $0.start < $1.start }
-            let briefSwitchApps = summarizeApps(from: hops, bridge: windowBridge)
-            let id = "\(run.purpose.rawValue)-\(Int(run.start.timeIntervalSinceReferenceDate))-\(Int(run.end.timeIntervalSinceReferenceDate))"
-            return CategoryBlock(id: id, purpose: run.purpose, start: run.start, end: run.end,
-                                 activeSeconds: run.totalActiveSeconds, apps: apps, quickHops: hops,
-                                 briefSwitchApps: briefSwitchApps, isBriefCheck: false)
-        }
+        // Pass 3: group interleaved rapid-switching stretches into peer category
+        // blocks while preserving distinct sustained (>= 4m) sequential phases.
+        let blocks = emitBlocks(from: runs,
+                                isTrivialGlance: isTrivialGlance,
+                                canAbsorb: canAbsorb,
+                                windowBridge: windowBridge)
         return (blocks, rawCount)
+    }
+
+    private static func emitBlocks(from runs: [MutableRun],
+                                   isTrivialGlance: (AppPurpose) -> Bool,
+                                   canAbsorb: (TimeInterval, MutableRun) -> Bool,
+                                   windowBridge: TimeInterval) -> [CategoryBlock] {
+        guard runs.count > 1 else {
+            return runs.map { makeBlock(from: $0, isPeerBlock: false, windowBridge: windowBridge) }
+        }
+
+        var linked = Array(repeating: false, count: runs.count - 1)
+        // Rule 1: link any same-purpose runs separated solely by short (< sustained)
+        // runs of other categories (rapid interleaving rather than a distinct phase).
+        for left in runs.indices {
+            let anchorPurpose = runs[left].purpose
+            var right = left + 1
+            while right < runs.count {
+                if runs[right].purpose == anchorPurpose {
+                    for edge in left..<right { linked[edge] = true }
+                } else if runs[right].primarySeconds >= defaultSustainedBlockSeconds {
+                    break
+                }
+                right += 1
+            }
+        }
+
+        // Rule 2: link bursts of 3+ consecutive short (< sustained) runs so rapid
+        // multi-app switching groups into clean peer categories instead of fragments.
+        var cursor = 0
+        while cursor < runs.count {
+            if runs[cursor].primarySeconds < defaultSustainedBlockSeconds {
+                let lo = cursor
+                while cursor + 1 < runs.count && runs[cursor + 1].primarySeconds < defaultSustainedBlockSeconds {
+                    cursor += 1
+                }
+                if cursor - lo + 1 >= 3 {
+                    for edge in lo..<cursor { linked[edge] = true }
+                }
+            }
+            cursor += 1
+        }
+
+        var blocks: [CategoryBlock] = []
+        var startIdx = 0
+        while startIdx < runs.count {
+            var endIdx = startIdx
+            while endIdx < linked.count && linked[endIdx] { endIdx += 1 }
+
+            if startIdx == endIdx {
+                blocks.append(makeBlock(from: runs[startIdx], isPeerBlock: false, windowBridge: windowBridge))
+            } else {
+                blocks.append(contentsOf: collapseInterleavedCluster(
+                    Array(runs[startIdx...endIdx]),
+                    isTrivialGlance: isTrivialGlance,
+                    canAbsorb: canAbsorb,
+                    windowBridge: windowBridge))
+            }
+            startIdx = endIdx + 1
+        }
+        return blocks
+    }
+
+    private static func collapseInterleavedCluster(_ cluster: [MutableRun],
+                                                   isTrivialGlance: (AppPurpose) -> Bool,
+                                                   canAbsorb: (TimeInterval, MutableRun) -> Bool,
+                                                   windowBridge: TimeInterval) -> [CategoryBlock] {
+        var visitsByPurpose: [AppPurpose: [AppVisit]] = [:]
+        var hopsByPurpose: [AppPurpose: [AppVisit]] = [:]
+        for run in cluster {
+            visitsByPurpose[run.purpose, default: []].append(contentsOf: run.primaryVisits)
+            if !run.quickHops.isEmpty {
+                hopsByPurpose[run.purpose, default: []].append(contentsOf: run.quickHops)
+            }
+        }
+
+        var majorPurposes = visitsByPurpose.keys.filter { !isTrivialGlance($0) }
+        var glancePurposes = visitsByPurpose.keys.filter { isTrivialGlance($0) }
+        if majorPurposes.isEmpty {
+            majorPurposes = Array(visitsByPurpose.keys)
+            glancePurposes = []
+        }
+
+        func makeMutableRun(purpose: AppPurpose, primary: [AppVisit], hops: [AppVisit]) -> MutableRun {
+            let all = primary + hops
+            let start = all.map(\.start).min() ?? Date()
+            let end = all.map(\.end).max() ?? start
+            return MutableRun(purpose: purpose, start: start, end: end, primaryVisits: primary, quickHops: hops)
+        }
+
+        var peerRuns: [MutableRun] = majorPurposes.map { purpose in
+            makeMutableRun(purpose: purpose,
+                           primary: visitsByPurpose[purpose] ?? [],
+                           hops: hopsByPurpose[purpose] ?? [])
+        }
+        peerRuns.sort { lhs, rhs in
+            if lhs.primarySeconds != rhs.primarySeconds { return lhs.primarySeconds > rhs.primarySeconds }
+            if lhs.start != rhs.start { return lhs.start < rhs.start }
+            return lhs.purpose.rawValue < rhs.purpose.rawValue
+        }
+
+        // Fold any remaining trivial glances inside this cluster into the dominant peer
+        // block when they fit inside the 25% non-primary cap; otherwise keep them visible.
+        let sortedGlances = glancePurposes.sorted { lhs, rhs in
+            let lSec = (visitsByPurpose[lhs] ?? []).reduce(0) { $0 + $1.duration }
+            let rSec = (visitsByPurpose[rhs] ?? []).reduce(0) { $0 + $1.duration }
+            if lSec != rSec { return lSec < rSec }
+            return lhs.rawValue < rhs.rawValue
+        }
+        for glancePurpose in sortedGlances {
+            let primary = visitsByPurpose[glancePurpose] ?? []
+            let carried = hopsByPurpose[glancePurpose] ?? []
+            let allGlance = primary + carried
+            let glanceSeconds = allGlance.reduce(0) { $0 + $1.duration }
+            if !peerRuns.isEmpty, canAbsorb(glanceSeconds, peerRuns[0]) {
+                peerRuns[0].quickHops.append(contentsOf: allGlance)
+                if let minStart = allGlance.map(\.start).min() {
+                    peerRuns[0].start = min(peerRuns[0].start, minStart)
+                }
+                if let maxEnd = allGlance.map(\.end).max() {
+                    peerRuns[0].end = max(peerRuns[0].end, maxEnd)
+                }
+            } else {
+                peerRuns.append(makeMutableRun(purpose: glancePurpose, primary: primary, hops: carried))
+            }
+        }
+
+        peerRuns.sort { lhs, rhs in
+            if lhs.totalActiveSeconds != rhs.totalActiveSeconds { return lhs.totalActiveSeconds > rhs.totalActiveSeconds }
+            if lhs.primarySeconds != rhs.primarySeconds { return lhs.primarySeconds > rhs.primarySeconds }
+            if lhs.start != rhs.start { return lhs.start < rhs.start }
+            return lhs.purpose.rawValue < rhs.purpose.rawValue
+        }
+
+        let isPeer = peerRuns.count > 1
+        return peerRuns.map { makeBlock(from: $0, isPeerBlock: isPeer, windowBridge: windowBridge) }
+    }
+
+    private static func makeBlock(from run: MutableRun,
+                                  isPeerBlock: Bool,
+                                  windowBridge: TimeInterval) -> CategoryBlock {
+        let apps = summarizeApps(from: run.primaryVisits, bridge: windowBridge)
+        let hops = run.quickHops.sorted { $0.start < $1.start }
+        let briefSwitchApps = summarizeApps(from: hops, bridge: windowBridge)
+        let id = "\(run.purpose.rawValue)-\(Int(run.start.timeIntervalSinceReferenceDate))-\(Int(run.end.timeIntervalSinceReferenceDate))"
+        return CategoryBlock(id: id, purpose: run.purpose, start: run.start, end: run.end,
+                             activeSeconds: run.totalActiveSeconds, apps: apps, quickHops: hops,
+                             briefSwitchApps: briefSwitchApps, isBriefCheck: false,
+                             isPeerBlock: isPeerBlock)
     }
 
     private static func summarizeApps(from visits: [AppVisit], bridge: TimeInterval) -> [AppSummary] {

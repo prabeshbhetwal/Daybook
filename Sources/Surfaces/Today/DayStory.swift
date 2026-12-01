@@ -106,6 +106,8 @@ struct DayStory: View {
     /// Entries the reader has opened. A reading aid, not state the product
     /// remembers; the column owns it so its header can open them all.
     @ObservedObject var opened: StoryDisclosureState
+    /// Optional deep-link into Settings › App categories for a given app name.
+    var onManageAppCategory: ((String) -> Void)? = nil
     @Environment(\.storyEntryInitiallyOpen) private var entryInitiallyOpen
     @Environment(\.focusExpandsEntryDetails) private var expandsDetails
     @Environment(\.focusShowsTimelineLabels) private var showsTimes
@@ -401,8 +403,8 @@ struct DayStory: View {
                 nestedBreaks: sessionBreaks,
                 purpose: { store.appPurpose($0) }) : nil
             let recordIDs = session.recordIDs.isEmpty ? [session.id] : session.recordIDs
-            let power = store.powerSummary(for: recordIDs,
-                interval: DateInterval(start: session.start, end: max(session.start, session.end)))
+            let sessionSpan = DateInterval(start: session.start, end: max(session.start, session.end))
+            let power = store.powerSummary(for: recordIDs, interval: sessionSpan)
             let canRemove = !isHistory && store.canRemoveSession(session)
             let removeBlockReason = isHistory ? nil : store.removalBlockReason(for: session)
             let noteFacts = SessionCardSignature.noteFacts(of: recordIDs, in: store)
@@ -429,7 +431,9 @@ struct DayStory: View {
             SessionSpineContainer(tree: chronologyTree, store: store,
                                   timeColumn: timeColumn, railColumn: railColumn,
                                   showsTimes: showsTimes, isHistory: isHistory,
-                                  isLastDayRow: isLast) { treeState, purposeChanges, hasBranches in
+                                  isLastDayRow: isLast,
+                                  sessionSpan: sessionSpan,
+                                  onManageAppCategory: onManageAppCategory) { treeState, hasBranches in
                 storyRow(time: session.start,
                          tint: Tokens.Palette.workType(session.workType),
                          dotSize: session.isRunning ? 13.zoomed : 11.zoomed,
@@ -472,7 +476,7 @@ struct DayStory: View {
                                          chronologyTree: chronologyTree,
                                          treeState: treeState,
                                          nestedBreaks: sessionBreaks,
-                                         externalPurposeChanges: purposeChanges)
+                                         onManageAppCategory: onManageAppCategory)
                     }).equatable()
                 }
             }
@@ -630,14 +634,12 @@ struct SessionEntryCard: View {
     var chronologyTree: SessionChronologyTree? = nil
     var treeState: SessionTreeState? = nil
     var nestedBreaks: [SessionChronologyTree.BreakNode] = []
-    var externalPurposeChanges: PurposeChangeBox? = nil
+    var onManageAppCategory: ((String) -> Void)? = nil
     /// Renaming happens in the card, in place, rather than in a sheet.
     @StateObject private var editing = BoolBox()
     @StateObject private var draft = TextBox()
     @StateObject private var picking = BoolBox()
     @StateObject private var confirmingRemoval = BoolBox()
-    /// The last app category changed in this card, for its Undo.
-    @StateObject private var purposeChanges = PurposeChangeBox()
     @StateObject private var dontAskRemoval = DontAskAgain(.removeSession)
     @Environment(\.confirmationPolicy) private var confirmations
     @StateObject private var titleWidth = WidthBox()
@@ -647,13 +649,6 @@ struct SessionEntryCard: View {
     @Environment(\.openSessionReport) private var openSessionReport
 
     private var tint: Color { Tokens.Palette.workType(session.workType) }
-
-    /// A tiny interval should remain readable as factual text. A chart shorter
-    /// than two minutes turns a few seconds of evidence into visual noise.
-    private var showsActivityStrip: Bool {
-        guard let activity else { return false }
-        return activity.hasRecordedActivity && activity.elapsed >= SessionPhaseStrip.minimumElapsed
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -690,7 +685,7 @@ struct SessionEntryCard: View {
                         }
                         if let threadSummary {
                             Text(threadSummary)
-                                .font(Tokens.Typography.body)
+                                .font(Tokens.Typography.caption)
                                 .foregroundStyle(StoryStyle.supportingInk)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -737,40 +732,32 @@ struct SessionEntryCard: View {
                     }
                 }
                 Button(action: onToggle) {
-                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
+                    HStack(alignment: .center, spacing: Tokens.Space.s) {
                         Spacer(minLength: Tokens.Space.s)
-                        VStack(alignment: .trailing, spacing: 2.zoomed) {
-                            // Live, the clock is ClockText: its seconds change every
-                            // second and, under the numeric transition, each change
-                            // kept its glyphs (see ClockText). A finished total changes
-                            // rarely and rolls.
-                            withDepth(Group {
-                                if clock != nil {
-                                    if let liveStore = metadataStore,
-                                       liveStore.state != .idle,
-                                       session.recordIDs.contains(liveStore.engine.activeRecordID) {
-                                        LiveSessionCardClockText(clock: liveStore.clock,
-                                                                 isMergedThread: session.stretches > 1,
-                                                                 fallback: session.worked)
-                                    } else {
-                                        ClockText(seconds: session.worked)
-                                    }
+                        // Live, the clock is ClockText: its seconds change every
+                        // second and, under the numeric transition, each change
+                        // kept its glyphs (see ClockText). A finished total changes
+                        // rarely and rolls.
+                        Group {
+                            if clock != nil {
+                                if let liveStore = metadataStore,
+                                   liveStore.state != .idle,
+                                   session.recordIDs.contains(liveStore.engine.activeRecordID) {
+                                    LiveSessionCardClockText(clock: liveStore.clock,
+                                                             isMergedThread: session.stretches > 1,
+                                                             fallback: session.worked)
                                 } else {
-                                    Text(Tokens.preciseDuration(session.worked))
-                                        .contentTransition(.numericText())
+                                    ClockText(seconds: session.worked)
                                 }
+                            } else {
+                                Text(Tokens.preciseDuration(session.worked))
+                                    .contentTransition(.numericText())
                             }
-                            .font(Tokens.Typography.body.weight(clock == nil ? .regular : .semibold)
-                                .monospacedDigit())
-                            .foregroundStyle(clock == nil ? AnyShapeStyle(StoryStyle.supportingInk)
-                                                          : AnyShapeStyle(StoryStyle.workTypeInk(session.workType))))
-                            if let powerSummary {
-                                Label(powerSummary.headline, systemImage: powerSummary.symbolName)
-                                    .font(Tokens.Typography.caption).foregroundStyle(StoryStyle.supportingInk)
-                            }
-                            // Under the duration, where the left column's room is spent on the title and times.
-                            if let origin { OriginMark(text: origin) }
                         }
+                        .font(Tokens.Typography.body.weight(clock == nil ? .regular : .semibold)
+                            .monospacedDigit())
+                        .foregroundStyle(clock == nil ? AnyShapeStyle(StoryStyle.supportingInk)
+                                                      : AnyShapeStyle(StoryStyle.workTypeInk(session.workType)))
                         // One glyph turned, as History's rows do: the two
                         // glyphs differ in width and moved the time beside them.
                         Image(systemName: "chevron.right")
@@ -884,23 +871,12 @@ struct SessionEntryCard: View {
                 inlineEditor
             }
             Divider()
-            if let tree = chronologyTree, !tree.isEmpty, let treeState, let metadataStore {
-                SessionHybridSummaryBar(tree: tree,
-                                        totalDuration: session.worked,
-                                        store: metadataStore,
-                                        state: treeState,
-                                        changes: externalPurposeChanges ?? purposeChanges)
-                if showsActivityStrip {
-                    SessionTreeFooterLinks(caption: shapeCaption,
-                                           showsStripToggle: true,
-                                           state: treeState,
-                                           strips: { activityDetail },
-                                           reportLink: { reportLink() })
-                } else {
-                    factualCaption
-                    reportLink()
+            if let tree = chronologyTree, !tree.isEmpty {
+                if tree.categories.count > 1 {
+                    SessionProportionBar(tree: tree)
                 }
-            } else if apps.isEmpty && !showsActivityStrip {
+                cardFooter(reportPrefix: nil)
+            } else if apps.isEmpty {
                 // With detail loaded and nothing to add (recording off: the
                 // day's banner says so), keep a quiet line on a fresh live card.
                 if let message = shapeCaption ?? (clock != nil && activity == nil
@@ -909,20 +885,12 @@ struct SessionEntryCard: View {
                         .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                reportLink()
+                cardFooter(reportPrefix: nil)
             } else {
-                HStack(alignment: .top, spacing: 20.zoomed) {
-                    if !apps.isEmpty {
-                        appsDetail.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
-                    }
-                    if showsActivityStrip {
-                        activityDetail.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
-                    }
-                }
-                if !showsActivityStrip { factualCaption }
-                if hiddenAppCount == 0 { reportLink() }
+                appsDetail.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+                cardFooter(reportPrefix: hiddenAppCount > 0
+                    ? "\(hiddenAppCount) more app\(hiddenAppCount == 1 ? "" : "s")" : nil)
             }
-            actions
             metadataDetail
         }
         .padding(.horizontal, 15.zoomed)
@@ -943,16 +911,12 @@ struct SessionEntryCard: View {
             if !apps.isEmpty {
                 sectionLabel(clock != nil ? "Apps so far" : "Apps in this stretch")
                 if let appGroups, let metadataStore {
-                    StoryAppGroups(groups: appGroups, store: metadataStore, changes: purposeChanges)
+                    StoryAppGroups(groups: appGroups, store: metadataStore,
+                                   onManageAppCategory: onManageAppCategory)
                 } else {
                     ForEach(Array(apps.prefix(4).enumerated()), id: \.element.id) { _, app in
                         StoryAppRow(app: app)
                     }
-                }
-                if hiddenAppCount > 0 {
-                    // The one door to the report, put where the question
-                    // comes up: what were the other nine?
-                    reportLink(prefix: "\(hiddenAppCount) more app\(hiddenAppCount == 1 ? "" : "s")")
                 }
             }
         }
@@ -989,7 +953,7 @@ struct SessionEntryCard: View {
 
     /// Name and category editor opened by the pencil button (or Rename in the
     /// context menu). Placed directly beneath the session title header, above
-    /// the divider and app/phase breakdown, so editing stays next to the title.
+    /// the divider and app breakdown, so editing stays next to the title.
     private var inlineEditor: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if onRename != nil { renameField }
@@ -1003,39 +967,58 @@ struct SessionEntryCard: View {
         .padding(.bottom, Tokens.Space.xs)
     }
 
-    /// The corrections that belong to this entry. Each one writes to the
-    /// record, so only the actions the record can actually carry are offered.
-    @ViewBuilder private var actions: some View {
-        if !editing.value, onRename != nil || onWorkType != nil || onContinue != nil || noteTargetID != nil {
-            Color.clear.frame(height: 2.zoomed)
+    /// Calm, understated footer strip replacing heavy stacked action buttons:
+    /// `See Full Report`, `Add Note` (when empty), `Continue This` (when eligible),
+    /// and a quiet `•••` menu reusing `SessionCardMenu.items` for Rename, Start Again,
+    /// Edit Note, and Remove.
+    @ViewBuilder private func cardFooter(reportPrefix: String?) -> some View {
+        let canAddNote: Bool = {
+            guard let recordID = noteTargetID, let metadataStore else { return false }
+            return metadataStore.sessionMetadata(for: recordID)?.note == nil
+                && !metadataStore.expandedNoteEditorIDs.contains(recordID)
+        }()
+        let showsContinue = onContinue != nil && canContinue
+        if !editing.value,
+           openSessionReport != nil || canAddNote || showsContinue || !menuItems.isEmpty {
             HStack(spacing: Tokens.Space.m) {
-                if let onContinue, canContinue {
-                    actionButton("Continue This", action: onContinue)
-                } else if let onStartNewSession, canStartNewSession {
-                    actionButton("Start Again", action: onStartNewSession)
-                        .help("Starts a fresh session with this name and category.")
-                }
-                // A written note carries its own Edit beside it; a second
-                // "Edit note" here opened the same editor.
-                if let recordID = noteTargetID, let metadataStore,
-                   metadataStore.sessionMetadata(for: recordID)?.note == nil {
-                    actionButton("Add Note") {
+                reportLink(prefix: reportPrefix)
+                if canAddNote, let recordID = noteTargetID, let metadataStore {
+                    Button("Add Note") {
                         metadataStore.beginNoteEditing(for: recordID)
                     }
+                    .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
                 }
-                if onRemove != nil || removeBlockReason != nil {
-                    Button("Remove", role: .destructive, action: requestRemoval)
-                        .buttonStyle(StoryActionStyle(tint: Tokens.Colour.danger))
-                        .disabled(onRemove == nil)
-                        .help(removeBlockReason
-                              ?? "Removes this session. Its time counts as outside sessions.")
-                        .accessibilityHint(removeBlockReason ?? "Removes this session; Undo is offered in the story.")
+                if showsContinue, let onContinue {
+                    Button("Continue This", action: onContinue)
+                        .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
                 }
-                // Pause and Stop are in the bar, a few hundred points up;
-                // the card does not repeat them.
-                Spacer(minLength: 0)
+                Spacer(minLength: Tokens.Space.s)
+                if !menuItems.isEmpty {
+                    moreMenu
+                }
             }
         }
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            RowContextMenu(items: menuItems, perform: perform)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(Tokens.Typography.control)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .frame(width: AccessibilityMetrics.minimumTargetSize,
+                       height: AccessibilityMetrics.minimumTargetSize)
+                .hoverHighlight(cornerRadius: Tokens.Radius.well)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More Actions")
+        .accessibilityLabel("More actions for \(session.workType.sessionTitle(named: session.name))")
     }
 
     private func beginEditing() {
@@ -1056,11 +1039,6 @@ struct SessionEntryCard: View {
                 .foregroundStyle(Tokens.Colour.danger)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Power readings error. \(error)")
-        }
-        if let detail = powerSummary?.detail {
-            Text(detail).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("Recorded power readings. \(detail)")
         }
         if let metadataStore {
             ForEach(noteRecordIDs, id: \.self) { recordID in
@@ -1152,12 +1130,6 @@ struct SessionEntryCard: View {
         editing.value = false
         picking.value = false
         DispatchQueue.main.async { renameActionFocused = true }
-    }
-
-    private func actionButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(StoryActionStyle(tint: title == pauseTitle && onPause != nil
-                                          ? StoryStyle.workTypeInk(session.workType) : nil))
     }
 }
 
