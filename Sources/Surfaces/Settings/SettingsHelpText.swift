@@ -240,8 +240,12 @@ enum SettingsHelpText {
 
     static let appCategories: [HelpEntry] = [
         HelpEntry("App categories", """
-            Daybook sorts every app by the kind of work it is, such as Coding or Chat & email. Session cards \
-            group their apps this way, and activity goals count from it.
+            Daybook sorts every app you use by the kind of work it is, such as Coding or Chat & email. \
+            Sessions and goals follow these categories.
+            """),
+        HelpEntry("Recently used", """
+            Shows apps you used in the past two weeks first, so you can change their category without \
+            scrolling through every app on this Mac. Changed by you lists your overrides.
             """),
         HelpEntry("Use Daybook's choice", """
             Click an app's category to change it. The change applies to past days too. Use Daybook's choice \

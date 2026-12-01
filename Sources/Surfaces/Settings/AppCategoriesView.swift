@@ -8,36 +8,88 @@ extension SettingsGroups {
     }
 }
 
-/// Every app on this Mac by the kind of work it is, each with its pill and
-/// where its category came from. "Everything else" folds away: it is the
-/// long tail, and the categories that matter sit above it.
+/// Every app Daybook knows — installed, observed on this Mac, or previously
+/// overridden — grouped by the kind of work it is. This is the single home
+/// for assigning app categories; timeline rows and session reports link here
+/// instead of scattering inline dropdowns across every row.
 struct AppCategoriesView: View {
+    enum Filter: String, CaseIterable, Identifiable {
+        case recentlyUsed
+        case changedByYou
+        case allApps
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .recentlyUsed: return "Recently used"
+            case .changedByYou: return "Changed by you"
+            case .allApps: return "All apps"
+            }
+        }
+    }
+
     @ObservedObject var model: SettingsModel
+    @Environment(\.appCategorySearchRequest) private var searchRequest
+    @Environment(\.syncAppCategorySearch) private var syncSearch
+    @Environment(\.recentAppCategoryApps) private var recentApps
     @State private var query = ""
+    @State private var filter: Filter = .recentlyUsed
     @State private var showsEverythingElse = false
+    @State private var consumedSearchID: UInt64 = 0
+    @State private var initializedFilter = false
 
     private var overrides: [String: String] { model.purposeOverrides }
 
-    private var applications: [InstalledApplication] {
-        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let all = model.installedAppCatalog.applications.filter(\.isInstalled)
-        return value.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(value) }
+    private var recentBundleIDs: Set<String> {
+        Set(recentApps.map { Self.normalisedID($0.bundleID) })
+    }
+
+    private var mergedApps: [InstalledApplication] {
+        Self.mergedApplications(catalog: model.installedAppCatalog.applications,
+                                recent: recentApps,
+                                overrides: overrides)
+    }
+
+    private var filteredApps: [InstalledApplication] {
+        Self.filteredApplications(merged: mergedApps,
+                                  recentApps: recentApps,
+                                  overrides: overrides,
+                                  filter: filter,
+                                  query: query)
+    }
+
+    private var isSearching: Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
-        let byPurpose = Dictionary(grouping: applications) {
+        let shown = filteredApps
+        let byPurpose = Dictionary(grouping: shown) {
             PurposeMap.shownPurpose(for: $0.bundleID, overrides: overrides)
         }
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Text("Daybook sorts each app by the kind of work it is. Change any that look wrong; past days follow.")
+            Text("Daybook sorts every app you use by the kind of work it is. Change any that look wrong here; sessions and past days follow.")
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
-            TextField("Search apps", text: $query).textFieldStyle(.roundedBorder)
-            if applications.isEmpty {
-                EmptyState(query.isEmpty ? "Looking for apps" : "No matching apps",
-                           detail: query.isEmpty ? nil : "Try part of the app's name.",
-                           icon: "magnifyingglass")
+            Picker("Filter apps", selection: Binding(
+                get: { filter },
+                set: { next in
+                    filter = next
+                    if !query.isEmpty { query = "" }
+                }
+            )) {
+                ForEach(Filter.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityLabel("Filter apps")
+            searchField
+            if shown.isEmpty {
+                emptyState
             }
             ForEach(AppPurpose.allCases, id: \.self) { purpose in
                 if let apps = byPurpose[purpose], !apps.isEmpty {
@@ -45,19 +97,71 @@ struct AppCategoriesView: View {
                 }
             }
         }
-        .onAppear { model.installedAppCatalog.refresh() }
+        .onAppear {
+            model.installedAppCatalog.refresh()
+            applyInitialState()
+        }
+        .onChange(of: searchRequest) { _, next in
+            applySearchRequest(next)
+        }
+        .onChange(of: query) { _, next in
+            syncSearch?(next)
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: Tokens.Space.xs) {
+            TextField("Search apps", text: $query)
+                .textFieldStyle(.roundedBorder)
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .frame(width: AccessibilityMetrics.minimumTargetSize,
+                               height: AccessibilityMetrics.minimumTargetSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Clear app search")
+                .accessibilityLabel("Clear app search")
+            }
+        }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if isSearching {
+            EmptyState("No matching apps",
+                       detail: "Try part of the app's name.",
+                       icon: "magnifyingglass")
+        } else {
+            switch filter {
+            case .recentlyUsed:
+                EmptyState("No recently used apps",
+                           detail: "Apps you use in Daybook appear here. Switch to All apps to see every app on this Mac.",
+                           icon: "clock")
+            case .changedByYou:
+                EmptyState("No custom categories yet",
+                           detail: "Change any app's category and it will appear here so you can review or reset your choices.",
+                           icon: "slider.horizontal.3")
+            case .allApps:
+                EmptyState("Looking for apps",
+                           detail: nil,
+                           icon: "magnifyingglass")
+            }
+        }
     }
 
     private func section(_ purpose: AppPurpose, _ apps: [InstalledApplication]) -> some View {
-        // A search shows every match; otherwise the long tail waits behind a button.
-        let folded = purpose == .utility && query.isEmpty && !showsEverythingElse
+        // In All apps with no search, fold the Everything else long tail behind a button.
+        let folded = purpose == .utility && filter == .allApps && !isSearching && !showsEverythingElse
         return VStack(alignment: .leading, spacing: 2.zoomed) {
             HStack(spacing: Tokens.Space.s) {
                 AppPurposeLabel(purpose: purpose).font(Tokens.Typography.label)
                 Text("\(apps.count)").monospacedDigit()
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                 Spacer(minLength: 0)
-                if purpose == .utility && query.isEmpty {
+                if purpose == .utility && filter == .allApps && !isSearching {
                     Button(showsEverythingElse ? "Hide" : "Show") { showsEverythingElse.toggle() }
                         .buttonStyle(StoryLinkStyle())
                         .accessibilityLabel(showsEverythingElse ? "Hide everything else" : "Show everything else")
@@ -76,7 +180,7 @@ struct AppCategoriesView: View {
         let source = PurposeMap.source(for: app.bundleID, overrides: overrides)
         return HStack(spacing: Tokens.Space.s) {
             AppIcon(bundleID: app.bundleID, size: 22.zoomed, appName: app.name)
-            VStack(alignment: .leading, spacing: 1.zoomed) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(app.name).font(Tokens.Typography.control).lineLimit(1)
                 Text(source.label).font(Tokens.Typography.caption)
                     .foregroundStyle(StoryStyle.supportingInk)
@@ -88,5 +192,112 @@ struct AppCategoriesView: View {
         }
         .padding(.vertical, 3.zoomed)
         .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+    }
+
+    // MARK: - Deep-link search & default filter
+
+    private func applyInitialState() {
+        if let request = searchRequest {
+            if request.id != consumedSearchID {
+                consumedSearchID = request.id
+                query = request.query
+                if !request.query.isEmpty {
+                    filter = .allApps
+                    initializedFilter = true
+                    return
+                }
+            } else if !initializedFilter, !request.query.isEmpty {
+                query = request.query
+                filter = .allApps
+                initializedFilter = true
+                return
+            }
+        }
+        guard !initializedFilter else { return }
+        initializedFilter = true
+        filter = recentBundleIDs.isEmpty ? .allApps : .recentlyUsed
+    }
+
+    private func applySearchRequest(_ request: AppCategorySearchRequest?) {
+        guard let request, request.id != consumedSearchID else { return }
+        consumedSearchID = request.id
+        query = request.query
+        if !request.query.isEmpty {
+            filter = .allApps
+        } else {
+            filter = recentBundleIDs.isEmpty ? .allApps : .recentlyUsed
+        }
+        initializedFilter = true
+    }
+
+    // MARK: - Pure merge & filtering
+
+    /// Combines installed apps, observed usage apps (including non-/Applications
+    /// dev builds and helpers where `isInstalled == false`), recently used apps,
+    /// and any bundle identifiers with active user overrides so no app seen on
+    /// the timeline is ever unreachable in Settings.
+    static func mergedApplications(catalog: [InstalledApplication],
+                                   recent: [InstalledApplication],
+                                   overrides: [String: String]) -> [InstalledApplication] {
+        var combined = InstalledAppCatalog.deduplicated(catalog + recent)
+        var seen = Set(combined.map { normalisedID($0.bundleID) })
+        for (rawKey, rawValue) in overrides {
+            guard AppPurpose(rawValue: rawValue) != nil else { continue }
+            let key = normalisedID(rawKey)
+            guard !key.isEmpty, seen.insert(key).inserted else { continue }
+            combined.append(InstalledApplication(bundleID: key,
+                                                 name: fallbackAppName(for: key),
+                                                 url: nil,
+                                                 isInstalled: false))
+        }
+        return combined.sorted {
+            let names = $0.name.localizedCaseInsensitiveCompare($1.name)
+            return names == .orderedSame ? $0.bundleID < $1.bundleID : names == .orderedAscending
+        }
+    }
+
+    /// Applies search (across all merged apps by name or bundle ID) or the
+    /// active filter tab (`Recently used`, `Changed by you`, `All apps`).
+    static func filteredApplications(merged: [InstalledApplication],
+                                     recentApps: [InstalledApplication],
+                                     overrides: [String: String],
+                                     filter: Filter,
+                                     query: String) -> [InstalledApplication] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !needle.isEmpty {
+            return merged.filter {
+                $0.name.localizedCaseInsensitiveContains(needle)
+                    || $0.bundleID.localizedCaseInsensitiveContains(needle)
+            }
+        }
+        switch filter {
+        case .recentlyUsed:
+            var rankByID: [String: Int] = [:]
+            for (index, app) in recentApps.enumerated() {
+                let key = normalisedID(app.bundleID)
+                if rankByID[key] == nil { rankByID[key] = index }
+            }
+            return merged
+                .filter { rankByID[normalisedID($0.bundleID)] != nil }
+                .sorted { lhs, rhs in
+                    let leftRank = rankByID[normalisedID(lhs.bundleID)] ?? Int.max
+                    let rightRank = rankByID[normalisedID(rhs.bundleID)] ?? Int.max
+                    if leftRank != rightRank { return leftRank < rightRank }
+                    return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+                }
+        case .changedByYou:
+            return merged.filter { PurposeMap.override(for: $0.bundleID, in: overrides) != nil }
+        case .allApps:
+            return merged
+        }
+    }
+
+    private static func normalisedID(_ bundleID: String) -> String {
+        ActivityRule.normalisedBundleID(bundleID) ?? bundleID.lowercased()
+    }
+
+    private static func fallbackAppName(for bundleID: String) -> String {
+        let tail = bundleID.split(separator: ".").last.map(String.init) ?? bundleID
+        return tail.isEmpty ? bundleID : tail
     }
 }

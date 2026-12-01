@@ -91,6 +91,13 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(StoryStyle.canvas)
         .environment(\.categoryEditorRequest, navigation.categoryEditorRequest)
+        .environment(\.appCategorySearchRequest,
+                     AppCategorySearchRequest(id: navigation.appCategorySearchRequest,
+                                              query: navigation.appCategorySearch))
+        .environment(\.syncAppCategorySearch) { query in
+            if navigation.appCategorySearch != query { navigation.appCategorySearch = query }
+        }
+        .environment(\.recentAppCategoryApps, navigation.recentObservedApps)
         .environment(\.panelHelp, SettingsHelpText.groups)
         .environment(\.tipCenter, openHelp)
     }

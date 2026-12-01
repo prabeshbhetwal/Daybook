@@ -14,7 +14,7 @@ enum StorySettingsChecks {
         let expectedPages: [(SettingsPage, [SettingsSection])] = [
             (.general, [.general, .appearance]),
             (.sessions, [.focus, .categories, .automatic]),
-            (.activities, [.activities, .appCategories]),
+            (.activities, [.appCategories, .activities]),
             (.away, [.away]),
             (.breaks, [.breaks]),
             (.privacy, [.tracking, .data]),

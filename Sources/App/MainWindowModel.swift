@@ -197,6 +197,12 @@ struct HistorySessionPick: Hashable {
     /// The session whose full report is open over the story, or nil.
     @Published private(set) var reportSession: DaySession?
     @Published var settingsQuery: String = ""
+    /// Pre-filled search text for Settings › App categories when jumped to from
+    /// a timeline app row or session report.
+    @Published var appCategorySearch: String = ""
+    /// Bumped on every `openAppCategories(search:)` request so clicking the
+    /// same app twice still applies the search and focuses App categories.
+    @Published private(set) var appCategorySearchRequest: UInt64 = 0
     /// Read by `MainWindowModel+Ask.swift`, which cannot see a private one.
     private(set) weak var store: SessionStore?
     /// Live settings model, wired by `AppCoordinator` so Ask confirmation cards
@@ -597,6 +603,46 @@ struct HistorySessionPick: Hashable {
         settingsSection = section
         settingsQuery = ""
         openSheet(.settings)
+    }
+
+    /// Opens Settings › Activities on App categories, optionally pre-filling
+    /// the app search box so jumping from a timeline or report row lands right
+    /// on that app.
+    func openAppCategories(search: String? = nil) {
+        appCategorySearch = search?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        appCategorySearchRequest &+= 1
+        openSettings(section: .appCategories)
+    }
+
+    /// Apps observed in usage during the last 14 days, ordered most recently
+    /// used first, derived from the store's cached snapshot.
+    var recentObservedApps: [InstalledApplication] {
+        guard let store, let snapshot = store.effectiveUsageSnapshot else { return [] }
+        return Self.recentObservedApps(from: snapshot.sessions, now: store.now())
+    }
+
+    nonisolated static func recentObservedApps(from sessions: [AppUsageSession],
+                                               now: Date,
+                                               windowDays: Int = 14) -> [InstalledApplication] {
+        let cutoff = now.addingTimeInterval(-TimeInterval(windowDays) * 86_400)
+        var latestByID: [String: (name: String, lastUsed: Date)] = [:]
+        for session in sessions where session.end >= cutoff {
+            let key = ActivityRule.normalisedBundleID(session.bundleID) ?? session.bundleID.lowercased()
+            guard !key.isEmpty else { continue }
+            if let existing = latestByID[key] {
+                if session.end > existing.lastUsed {
+                    latestByID[key] = (session.appName, session.end)
+                }
+            } else {
+                latestByID[key] = (session.appName, session.end)
+            }
+        }
+        return latestByID
+            .sorted { lhs, rhs in
+                if lhs.value.lastUsed != rhs.value.lastUsed { return lhs.value.lastUsed > rhs.value.lastUsed }
+                return lhs.value.name.localizedCaseInsensitiveCompare(rhs.value.name) == .orderedAscending
+            }
+            .map { InstalledApplication(bundleID: $0.key, name: $0.value.name, url: nil, isInstalled: false) }
     }
 
     /// Settings, on the Categories section, with the editor already open. The
