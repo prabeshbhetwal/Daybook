@@ -169,7 +169,7 @@ Daybook keeps these measures apart and names each one on screen:
   its category share with clickable filter pills and unfold a collapsible
   chronological tree directly beneath it on the timeline: category blocks with
   timed app windows, mid-session breaks nested where they happened, brief
-  switches under 4 minutes folded into expandable hops, and short pauses
+  switches under 4 minutes grouped by app under Brief switches, and short pauses
   bridged quietly without counting them as active time. Long multi-hour days
   group into collapsible chapters (Late night, Morning, Afternoon, Evening) so
   the timeline stays readable in History as well as Today. The Phases and Apps
@@ -487,7 +487,7 @@ Xcode project: one build script compiles every file under `Sources/` with
 
 ## How it is verified
 
-- **2049 headless checks** run from the app binary itself (`--selftest`). They
+- **2050 headless checks** run from the app binary itself (`--selftest`). They
   use an injected clock, isolated preferences and temporary archives, so they
   cover session state transitions, cross-midnight clipping, wake and presence
   handling, persistence failures, accuracy epochs, corrections and Undo,

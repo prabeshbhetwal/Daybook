@@ -51,13 +51,28 @@ struct SessionChronologyTree: Equatable {
         /// Active foreground seconds across primary apps and any absorbed quick hops.
         let activeSeconds: TimeInterval
         let apps: [AppSummary]
-        /// Brief `< hopThreshold` detours into other categories absorbed into this block.
+        /// Raw `< hopThreshold` detours into other categories absorbed into this block.
         let quickHops: [AppVisit]
+        /// Per-app grouped summary of `quickHops` (1 row per app, bridged spans,
+        /// switch counts) so the UI never dumps raw switch-by-switch telemetry.
+        let briefSwitchApps: [AppSummary]
         /// True for isolated brief check-ins (`< microBlipThreshold`) inside a
         /// session that also contains substantial work blocks.
         let isBriefCheck: Bool
 
-        var hasQuickHops: Bool { !quickHops.isEmpty }
+        var hasQuickHops: Bool { !briefSwitchApps.isEmpty }
+        var briefSwitchSeconds: TimeInterval { briefSwitchApps.reduce(0) { $0 + $1.seconds } }
+
+        /// Concise inline preview of the primary app(s) on a collapsed block line,
+        /// e.g. `"Dia"`, `"Dia, Claude"`, or `"Dia, Claude +2"`.
+        var leadAppSummary: String {
+            switch apps.count {
+            case 0: return ""
+            case 1: return apps[0].appName
+            case 2: return "\(apps[0].appName), \(apps[1].appName)"
+            default: return "\(apps[0].appName), \(apps[1].appName) +\(apps.count - 2)"
+            }
+        }
     }
 
     struct BreakNode: Identifiable, Equatable {
@@ -308,6 +323,7 @@ struct SessionChronologyTree: Equatable {
                                             start: block.start, end: block.end,
                                             activeSeconds: block.activeSeconds,
                                             apps: block.apps, quickHops: block.quickHops,
+                                            briefSwitchApps: block.briefSwitchApps,
                                             isBriefCheck: true))
             }
         }
@@ -434,10 +450,11 @@ struct SessionChronologyTree: Equatable {
         let blocks = runs.map { run -> CategoryBlock in
             let apps = summarizeApps(from: run.primaryVisits, bridge: windowBridge)
             let hops = run.quickHops.sorted { $0.start < $1.start }
+            let briefSwitchApps = summarizeApps(from: hops, bridge: windowBridge)
             let id = "\(run.purpose.rawValue)-\(Int(run.start.timeIntervalSinceReferenceDate))-\(Int(run.end.timeIntervalSinceReferenceDate))"
             return CategoryBlock(id: id, purpose: run.purpose, start: run.start, end: run.end,
                                  activeSeconds: run.totalActiveSeconds, apps: apps, quickHops: hops,
-                                 isBriefCheck: false)
+                                 briefSwitchApps: briefSwitchApps, isBriefCheck: false)
         }
         return (blocks, rawCount)
     }

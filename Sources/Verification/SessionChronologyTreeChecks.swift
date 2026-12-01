@@ -11,6 +11,8 @@ enum SessionChronologyTreeChecks: CheckSuite {
          coalescesHopsAndPreservesBarriers),
         ("SessionChronologyTree declutters short gaps, brief checks, app spans, and long-day chapters",
          decluttersLongDayIntoChapters),
+        ("Brief switches group by app without raw switch logs and past-day goals rail drops Today wording",
+         groupedBriefSwitchesAndDailyGoalsTitle),
         ("DayStory nests contained mid-session breaks and keeps outer breaks on the main spine",
          midSessionBreakNesting),
     ]
@@ -226,6 +228,91 @@ enum SessionChronologyTreeChecks: CheckSuite {
         expect(todayState.expandedChapterIDs == Set([chapters.last?.id ?? ""]),
                "Today should auto-open only the latest chapter", &problems)
 
+        return problems
+    }
+
+    private static func groupedBriefSwitchesAndDailyGoalsTitle() -> [String] {
+        var problems: [String] = []
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let start = utc.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 0, minute: 51))!
+
+        // Reproduces Writing & AI (Dia) with 7 short Coding switches (T3 Code) plus
+        // two utility glances (RestInPID 13s, Vorssaint 6s): must collapse into 3
+        // grouped briefSwitchApps instead of 9 raw rows.
+        var segs: [TimelineSegment] = []
+        var cursor = start
+        func add(_ bundle: String, _ name: String, _ seconds: TimeInterval) {
+            let next = cursor.addingTimeInterval(seconds)
+            segs.append(TimelineSegment(id: UUID(), bundleID: bundle, appName: name, start: cursor, end: next))
+            cursor = next
+        }
+        add("company.thebrowser.dia", "Dia", 420)
+        add("com.google.antigravity", "T3 Code (Nightly)", 8)
+        add("company.thebrowser.dia", "Dia", 50)
+        add("com.google.antigravity", "T3 Code (Nightly)", 11)
+        add("com.example.vorssaint", "Vorssaint", 6)
+        add("com.example.restinpid", "RestInPID", 13)
+        add("company.thebrowser.dia", "Dia", 500)
+        add("com.google.antigravity", "T3 Code (Nightly)", 75)
+        add("company.thebrowser.dia", "Dia", 600)
+        add("com.google.antigravity", "T3 Code (Nightly)", 17)
+        add("company.thebrowser.dia", "Dia", 30)
+        add("com.google.antigravity", "T3 Code (Nightly)", 120)
+        add("company.thebrowser.dia", "Dia", 180)
+        add("com.google.antigravity", "T3 Code (Nightly)", 60)
+        add("company.thebrowser.dia", "Dia", 90)
+        add("com.google.antigravity", "T3 Code (Nightly)", 39)
+        add("company.thebrowser.dia", "Dia", 300)
+
+        let activity = RecordedActivity(segments: segs, spans: [DateInterval(start: start, end: cursor)])
+        let tree = SessionChronologyTree.build(activity: activity, purpose: purpose(for:), calendar: utc)
+        expect(tree.nodes.count == 1, "block with brief switches should stay 1 Writing & AI node, got \(tree.nodes.count)", &problems)
+        if case .block(let block)? = tree.nodes.first {
+            expect(block.leadAppSummary == "Dia", "collapsed block should surface primary app Dia, got \(block.leadAppSummary)", &problems)
+            expect(block.briefSwitchApps.count == 3,
+                   "9 raw brief switches across 3 apps should group to 3 rows, got \(block.briefSwitchApps.count)", &problems)
+            if let t3 = block.briefSwitchApps.first {
+                expect(t3.appName == "T3 Code (Nightly)" && t3.visitCount == 7,
+                       "T3 Code should group 7 switches into 1 row, got \(t3.appName) (\(t3.visitCount))", &problems)
+                let expectedT3: TimeInterval = 330
+                SelfTest.expectClose(t3.seconds, expectedT3, "grouped T3 Code seconds should stay exact", &problems)
+                let timing = SessionSpineTreeView.formatBriefSwitchTiming(t3)
+                expect(timing.hasPrefix("7 switches · "), "multi-switch app should show switch count, got \(timing)", &problems)
+            }
+            let preview = SessionSpineTreeView.formatBriefSwitchPreview(block.briefSwitchApps)
+            expect(preview.contains("T3 Code (Nightly)") && preview.contains("RestInPID") && preview.contains("Vorssaint"),
+                   "brief-switch preview should name all 3 apps, got \(preview)", &problems)
+            expect(!preview.lowercased().contains("hop"), "UI copy must not use unexplained 'hop' jargon", &problems)
+        } else {
+            problems.append("expected a single Writing & AI category block")
+        }
+
+        // Partition folds trailing <30s glances only when >5 other apps were touched.
+        let manyApps: [SessionChronologyTree.AppSummary] = [
+            .init(bundleID: "a", appName: "A", purpose: .coding, seconds: 120, windows: [], visitCount: 2, firstStart: start),
+            .init(bundleID: "b", appName: "B", purpose: .coding, seconds: 90, windows: [], visitCount: 1, firstStart: start),
+            .init(bundleID: "c", appName: "C", purpose: .utility, seconds: 60, windows: [], visitCount: 1, firstStart: start),
+            .init(bundleID: "d", appName: "D", purpose: .utility, seconds: 45, windows: [], visitCount: 1, firstStart: start),
+            .init(bundleID: "e", appName: "E", purpose: .utility, seconds: 15, windows: [], visitCount: 1, firstStart: start),
+            .init(bundleID: "f", appName: "F", purpose: .utility, seconds: 8, windows: [], visitCount: 1, firstStart: start),
+        ]
+        let part = SessionSpineTreeView.partitionBriefSwitches(manyApps)
+        expect(part.primary.count == 4 && part.foldedGlances.count == 2,
+               "expected 4 substantial + 2 folded <30s glances, got \(part.primary.count) / \(part.foldedGlances.count)", &problems)
+
+        // Sidebar goals heading: "Today's goals" only for today, "Daily goals" for past dates.
+        expect(StoryRail.goalsTileTitle(isToday: true) == "Today's goals",
+               "today should keep 'Today's goals' heading", &problems)
+        expect(StoryRail.goalsTileTitle(isToday: false) == "Daily goals",
+               "past days in History should show 'Daily goals', not 'Today's goals'", &problems)
+        let pastDay = utc.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 12, minute: 0))!
+        let pastHeading = StoryRail.goalsEquationHeading(for: pastDay, isToday: false,
+                                                         calendar: utc, locale: Locale(identifier: "en_GB"))
+        expect(pastHeading != "Today" && pastHeading.contains("27"),
+               "past-day goals help heading should name the date instead of 'Today', got \(pastHeading)", &problems)
+        expect(StoryRail.goalsEquationHeading(for: pastDay, isToday: true, calendar: utc) == "Today",
+               "today's goals help heading should say 'Today'", &problems)
         return problems
     }
 
