@@ -1,17 +1,19 @@
 import Foundation
 
 /// Regression checks for the Hybrid nested timeline tree:
-/// 1. Hop coalescing merges rapid <4m detours into quickHops without losing seconds or crossing breaks/gaps.
+/// 1. Trivial glance folding (<60s total AND <=2 visits, <=25% non-primary cap) preserves breaks, gaps, and exact totals.
 /// 2. Declutter rules: <15m gaps stay silent without inflating worked time, isolated <2m touches mark as
 ///    brief checks, 5m app-window bridging eliminates log-spam windows, and long days group into chapters.
-/// 3. Mid-session breaks nest strictly inside their enclosing session row without absorbing outer breaks.
+/// 3. Interleaved multi-app work (e.g. WhatsApp 6m + ChatGPT 11x 3m + Dia 3x 2m + Antigravity 3x 42s + Finder 6s)
+///    produces peer category blocks instead of hiding active work under brief switches, folding only stray glances.
+/// 4. Mid-session breaks nest strictly inside their enclosing session row without absorbing outer breaks.
 enum SessionChronologyTreeChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
-        ("SessionChronologyTree coalesces short hops while preserving breaks, gaps, and exact totals",
+        ("SessionChronologyTree folds trivial glances while preserving breaks, gaps, and exact totals",
          coalescesHopsAndPreservesBarriers),
         ("SessionChronologyTree declutters short gaps, brief checks, app spans, and long-day chapters",
          decluttersLongDayIntoChapters),
-        ("Brief switches group by app without raw switch logs and past-day goals rail drops Today wording",
+        ("Interleaved work stays peer categories, trivial glances fold, and past-day goals rail drops Today wording",
          groupedBriefSwitchesAndDailyGoalsTitle),
         ("DayStory nests contained mid-session breaks and keeps outer breaks on the main spine",
          midSessionBreakNesting),
@@ -30,7 +32,7 @@ enum SessionChronologyTreeChecks: CheckSuite {
         var problems: [String] = []
         let t0 = SelfTest.base
         let t1 = t0.addingTimeInterval(25 * 60)       // Antigravity 25m
-        let t2 = t1.addingTimeInterval(2 * 60)        // WhatsApp 2m (quick hop!)
+        let t2 = t1.addingTimeInterval(40)            // WhatsApp 40s (1 visit < 60s -> trivial glance!)
         let t3 = t2.addingTimeInterval(20 * 60)       // ChatGPT 20m (same Coding -> sandwich merge!)
         let t4 = t3.addingTimeInterval(30 * 60)       // Muse 30m (Writing & AI)
         let breakEnd = t4.addingTimeInterval(15 * 60) // Watching break 15m (hard barrier!)
@@ -59,14 +61,15 @@ enum SessionChronologyTreeChecks: CheckSuite {
         expect(!tree.usesChapters, "short 4-node session should render flat without chapters", &problems)
         if case .block(let first)? = tree.nodes.first {
             expect(first.purpose == .coding && first.start == t0 && first.end == t3,
-                   "first Coding block should span across the coalesced 2m hop", &problems)
-            expect(!first.isBriefCheck, "substantial 47m block must not be marked brief check", &problems)
+                   "first Coding block should span across the folded 40s glance", &problems)
+            expect(!first.isBriefCheck && !first.isPeerBlock,
+                   "substantial 45m sequential block must not be marked brief check or peer", &problems)
             expect(first.quickHops.count == 1 && first.quickHops[0].bundleID == "net.whatsapp.WhatsApp",
-                   "2m WhatsApp detour should be preserved in quickHops", &problems)
+                   "40s WhatsApp glance should be preserved in quickHops", &problems)
             expect(first.apps.map(\.bundleID) == ["com.google.antigravity", "com.openai.chat"],
                    "Coding block should list both primary apps sorted by duration", &problems)
-            SelfTest.expectClose(first.activeSeconds, 47 * 60,
-                                 "first Coding block should preserve all 47m active seconds", &problems)
+            SelfTest.expectClose(first.activeSeconds, 45 * 60 + 40,
+                                 "first Coding block should preserve all 45m 40s active seconds", &problems)
         } else {
             problems.append("first node should be a Coding category block")
         }
@@ -83,16 +86,18 @@ enum SessionChronologyTreeChecks: CheckSuite {
             } else { problems.append("fourth node should be Coding after break") }
         }
 
-        // Category totals never lose hop seconds, and exclude time covered by the Watching break.
+        // Category totals never lose glance seconds, and exclude time covered by the Watching break.
         let totalFromCategories = tree.totalActiveSeconds
-        SelfTest.expectClose(totalFromCategories, (25 + 2 + 20 + 30 + 20) * 60,
+        SelfTest.expectClose(totalFromCategories, (25 + 20 + 30 + 20) * 60 + 40,
                              "category totals should equal all non-break foreground seconds", &problems)
         expect(tree.filteredNodes(by: .purpose(.coding)).count == 2,
                "Coding filter should match both chronological Coding blocks", &problems)
+        expect(tree.filteredNodes(by: .purpose(.communication)).count == 1,
+               "Communication filter should also match the block carrying the folded WhatsApp glance", &problems)
         expect(tree.filteredNodes(by: .breaks).count == 1,
                "Breaks filter should match the nested break", &problems)
 
-        // Short live session where all runs are < hopThreshold must NOT collapse to empty or brief check.
+        // Short live session where non-primary would exceed the 25% cap must keep both blocks separate.
         let shortEnd = t0.addingTimeInterval(120)
         let shortAct = RecordedActivity(
             segments: [
@@ -104,7 +109,7 @@ enum SessionChronologyTreeChecks: CheckSuite {
             spans: [DateInterval(start: t0, end: shortEnd)])
         let shortTree = SessionChronologyTree.build(activity: shortAct, purpose: purpose(for:))
         expect(shortTree.nodes.count == 2,
-               "short session under hopThreshold should keep its blocks unmerged, got \(shortTree.nodes.count)",
+               "short session exceeding 25% non-primary share should keep both blocks unmerged, got \(shortTree.nodes.count)",
                &problems)
         if case .block(let b)? = shortTree.nodes.first {
             expect(!b.isBriefCheck, "tiny live session should not demote its only blocks to brief checks", &problems)
@@ -235,13 +240,98 @@ enum SessionChronologyTreeChecks: CheckSuite {
         var problems: [String] = []
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
-        let start = utc.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 0, minute: 51))!
+        let start = utc.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 20, minute: 12))!
 
-        // Reproduces Writing & AI (Dia) with 7 short Coding switches (T3 Code) plus
-        // two utility glances (RestInPID 13s, Vorssaint 6s): must collapse into 3
-        // grouped briefSwitchApps instead of 9 raw rows.
-        var segs: [TimelineSegment] = []
+        // 1. Reproduces the 8:12 pm regression: WhatsApp (6m) interleaved with
+        //    ChatGPT (11 switches, 3m), Dia (3 switches, 2m), Antigravity (3 switches, 42s),
+        //    and a single 6s Finder glance. Active coding & AI apps must render as peer
+        //    CategoryBlocks rather than hiding under Chat & email -> Brief switches.
+        var eveningSegs: [TimelineSegment] = []
         var cursor = start
+        func addEvening(_ bundle: String, _ name: String, _ seconds: TimeInterval) {
+            let next = cursor.addingTimeInterval(seconds)
+            eveningSegs.append(TimelineSegment(id: UUID(), bundleID: bundle, appName: name, start: cursor, end: next))
+            cursor = next
+        }
+        addEvening("com.apple.finder", "Finder", 6)                     // 1 visit, 6s -> trivial glance
+        addEvening("net.whatsapp.WhatsApp", "WhatsApp", 54)
+        addEvening("com.openai.chat", "ChatGPT", 15)                    // 1
+        addEvening("company.thebrowser.dia", "Dia", 40)                 // 1
+        addEvening("com.openai.chat", "ChatGPT", 15)                    // 2
+        addEvening("net.whatsapp.WhatsApp", "WhatsApp", 75)
+        addEvening("com.openai.chat", "ChatGPT", 20)                    // 3
+        addEvening("com.google.antigravity", "Antigravity", 14)         // 1
+        addEvening("net.whatsapp.WhatsApp", "WhatsApp", 50)
+        addEvening("com.openai.chat", "ChatGPT", 15)                    // 4
+        addEvening("company.thebrowser.dia", "Dia", 40)                 // 2
+        addEvening("com.openai.chat", "ChatGPT", 15)                    // 5
+        addEvening("net.whatsapp.WhatsApp", "WhatsApp", 60)
+        addEvening("com.openai.chat", "ChatGPT", 20)                    // 6
+        addEvening("com.google.antigravity", "Antigravity", 14)         // 2
+        addEvening("net.whatsapp.WhatsApp", "WhatsApp", 45)
+        addEvening("com.openai.chat", "ChatGPT", 15)                    // 7
+        addEvening("company.thebrowser.dia", "Dia", 40)                 // 3
+        addEvening("com.openai.chat", "ChatGPT", 15)                    // 8
+        addEvening("net.whatsapp.WhatsApp", "WhatsApp", 40)
+        addEvening("com.openai.chat", "ChatGPT", 15)                    // 9
+        addEvening("com.google.antigravity", "Antigravity", 14)         // 3
+        addEvening("net.whatsapp.WhatsApp", "WhatsApp", 20)
+        addEvening("com.openai.chat", "ChatGPT", 15)                    // 10
+        addEvening("net.whatsapp.WhatsApp", "WhatsApp", 16)
+        addEvening("com.openai.chat", "ChatGPT", 20)                    // 11 (total 180s)
+
+        let eveningActivity = RecordedActivity(segments: eveningSegs, spans: [DateInterval(start: start, end: cursor)])
+        let eveningTree = SessionChronologyTree.build(activity: eveningActivity, purpose: purpose(for:), calendar: utc)
+        let eveningBlocks = eveningTree.nodes.compactMap { node -> SessionChronologyTree.CategoryBlock? in
+            if case .block(let block) = node { return block }
+            return nil
+        }
+        expect(eveningBlocks.count == 3,
+               "8:12 pm interleaved work should yield 3 peer category blocks (Chat & email, Coding, Writing & AI), got \(eveningBlocks.count)",
+               &problems)
+        expect(eveningBlocks.map(\.purpose) == [.communication, .coding, .writingAI],
+               "peer blocks should sort largest first, got \(eveningBlocks.map(\.purpose))", &problems)
+        expect(eveningBlocks.allSatisfy { $0.isPeerBlock && !$0.isBriefCheck },
+               "peer blocks must be marked isPeerBlock and never demoted to brief check", &problems)
+        if eveningBlocks.count == 3 {
+            let chat = eveningBlocks[0]
+            let coding = eveningBlocks[1]
+            let writing = eveningBlocks[2]
+            expect(chat.apps.map(\.appName) == ["WhatsApp"],
+                   "Chat & email peer should list WhatsApp, got \(chat.apps.map(\.appName))", &problems)
+            expect(chat.briefSwitchApps.map(\.appName) == ["Finder"],
+                   "only the 6s Finder stray glance should fold under briefSwitchApps, got \(chat.briefSwitchApps.map(\.appName))",
+                   &problems)
+            expect(coding.apps.map(\.appName) == ["ChatGPT", "Antigravity"],
+                   "Coding peer should list ChatGPT and Antigravity, got \(coding.apps.map(\.appName))", &problems)
+            if let chatGPT = coding.apps.first {
+                expect(chatGPT.visitCount == 11,
+                       "ChatGPT should retain all 11 switches, got \(chatGPT.visitCount)", &problems)
+                SelfTest.expectClose(chatGPT.seconds, 180, "ChatGPT seconds should remain 180s", &problems)
+            }
+            if coding.apps.count > 1 {
+                expect(coding.apps[1].visitCount == 3,
+                       "Antigravity should retain all 3 switches, got \(coding.apps[1].visitCount)", &problems)
+                SelfTest.expectClose(coding.apps[1].seconds, 42, "Antigravity seconds should remain 42s", &problems)
+            }
+            expect(writing.apps.map(\.appName) == ["Dia"] && writing.apps.first?.visitCount == 3,
+                   "Writing & AI peer should list Dia (3 visits), got \(writing.apps.map(\.appName))", &problems)
+        }
+        SelfTest.expectClose(eveningTree.totalActiveSeconds, 360 + 180 + 120 + 42 + 6,
+                             "8:12 pm total active seconds must remain exact (708s)", &problems)
+        expect(eveningTree.filteredNodes(by: .purpose(.utility)).count == 1,
+               "Utility filter should find the peer block holding the folded Finder glance", &problems)
+
+        let peerState = SessionTreeState()
+        peerState.seedIfNeeded(tree: eveningTree, isHistory: false)
+        expect(peerState.expandedBlockIDs == Set(eveningBlocks.map(\.id)),
+               "flat interleaved session should open all 3 peer blocks by default", &problems)
+
+        // 2. Interleaved Dia (36m) + T3 Code (7 switches, 5m 30s) + two utility glances (13s, 6s):
+        //    T3 Code stays a peer Coding block, while ONLY RestInPID & Vorssaint fold as glances.
+        let lateStart = utc.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 0, minute: 51))!
+        var segs: [TimelineSegment] = []
+        cursor = lateStart
         func add(_ bundle: String, _ name: String, _ seconds: TimeInterval) {
             let next = cursor.addingTimeInterval(seconds)
             segs.append(TimelineSegment(id: UUID(), bundleID: bundle, appName: name, start: cursor, end: next))
@@ -265,28 +355,62 @@ enum SessionChronologyTreeChecks: CheckSuite {
         add("com.google.antigravity", "T3 Code (Nightly)", 39)
         add("company.thebrowser.dia", "Dia", 300)
 
-        let activity = RecordedActivity(segments: segs, spans: [DateInterval(start: start, end: cursor)])
+        let activity = RecordedActivity(segments: segs, spans: [DateInterval(start: lateStart, end: cursor)])
         let tree = SessionChronologyTree.build(activity: activity, purpose: purpose(for:), calendar: utc)
-        expect(tree.nodes.count == 1, "block with brief switches should stay 1 Writing & AI node, got \(tree.nodes.count)", &problems)
-        if case .block(let block)? = tree.nodes.first {
-            expect(block.leadAppSummary == "Dia", "collapsed block should surface primary app Dia, got \(block.leadAppSummary)", &problems)
-            expect(block.briefSwitchApps.count == 3,
-                   "9 raw brief switches across 3 apps should group to 3 rows, got \(block.briefSwitchApps.count)", &problems)
-            if let t3 = block.briefSwitchApps.first {
-                expect(t3.appName == "T3 Code (Nightly)" && t3.visitCount == 7,
+        let peerBlocks = tree.nodes.compactMap { node -> SessionChronologyTree.CategoryBlock? in
+            if case .block(let block) = node { return block }
+            return nil
+        }
+        expect(peerBlocks.count == 2,
+               "interleaved Dia + 7-switch T3 Code should stay 2 peer category blocks, got \(peerBlocks.count)",
+               &problems)
+        if peerBlocks.count == 2 {
+            let writing = peerBlocks[0]
+            let coding = peerBlocks[1]
+            expect(writing.purpose == .writingAI && writing.leadAppSummary == "Dia",
+                   "first peer block should be Writing & AI (Dia), got \(writing.purpose) / \(writing.leadAppSummary)",
+                   &problems)
+            expect(writing.briefSwitchApps.map(\.appName) == ["RestInPID", "Vorssaint"],
+                   "only trivial utility glances should fold under Writing & AI, got \(writing.briefSwitchApps.map(\.appName))",
+                   &problems)
+            expect(coding.purpose == .coding && coding.apps.first?.appName == "T3 Code (Nightly)",
+                   "7-switch T3 Code (5m 30s) must be promoted to a peer Coding block", &problems)
+            if let t3 = coding.apps.first {
+                expect(t3.visitCount == 7,
                        "T3 Code should group 7 switches into 1 row, got \(t3.appName) (\(t3.visitCount))", &problems)
-                let expectedT3: TimeInterval = 330
-                SelfTest.expectClose(t3.seconds, expectedT3, "grouped T3 Code seconds should stay exact", &problems)
+                SelfTest.expectClose(t3.seconds, 330, "grouped T3 Code seconds should stay exact", &problems)
                 let timing = SessionSpineTreeView.formatBriefSwitchTiming(t3)
                 expect(timing.hasPrefix("7 switches · "), "multi-switch app should show switch count, got \(timing)", &problems)
             }
-            let preview = SessionSpineTreeView.formatBriefSwitchPreview(block.briefSwitchApps)
-            expect(preview.contains("T3 Code (Nightly)") && preview.contains("RestInPID") && preview.contains("Vorssaint"),
-                   "brief-switch preview should name all 3 apps, got \(preview)", &problems)
+            let preview = SessionSpineTreeView.formatBriefSwitchPreview(writing.briefSwitchApps)
+            expect(preview.contains("RestInPID") && preview.contains("Vorssaint"),
+                   "quick-glance preview should name both utility glances, got \(preview)", &problems)
             expect(!preview.lowercased().contains("hop"), "UI copy must not use unexplained 'hop' jargon", &problems)
-        } else {
-            problems.append("expected a single Writing & AI category block")
         }
+
+        // 3. 25% non-primary cap guard: ChatGPT 2m + WhatsApp 51s + Muse 10s folds only Muse 10s
+        //    and keeps WhatsApp 51s (> 25% of 120s) visible as its own peer block.
+        let capStart = start.addingTimeInterval(3_600)
+        let capAct = RecordedActivity(
+            segments: [
+                TimelineSegment(id: UUID(), bundleID: "com.openai.chat", appName: "ChatGPT",
+                                start: capStart, end: capStart.addingTimeInterval(120)),
+                TimelineSegment(id: UUID(), bundleID: "net.whatsapp.WhatsApp", appName: "WhatsApp",
+                                start: capStart.addingTimeInterval(120), end: capStart.addingTimeInterval(171)),
+                TimelineSegment(id: UUID(), bundleID: "com.museapp.muse", appName: "Muse",
+                                start: capStart.addingTimeInterval(171), end: capStart.addingTimeInterval(181)),
+            ],
+            spans: [DateInterval(start: capStart, end: capStart.addingTimeInterval(181))])
+        let capTree = SessionChronologyTree.build(activity: capAct, purpose: purpose(for:), calendar: utc)
+        let capBlocks = capTree.nodes.compactMap { node -> SessionChronologyTree.CategoryBlock? in
+            if case .block(let block) = node { return block }
+            return nil
+        }
+        expect(capBlocks.map(\.purpose) == [.coding, .communication],
+               "WhatsApp 51s (>25% of 120s) must stay visible while Muse 10s folds, got \(capBlocks.map(\.purpose))",
+               &problems)
+        expect(capBlocks.first?.briefSwitchApps.map(\.appName) == ["Muse"],
+               "Muse 10s should fold cleanly into Coding's quick glance", &problems)
 
         // Partition folds trailing <30s glances only when >5 other apps were touched.
         let manyApps: [SessionChronologyTree.AppSummary] = [

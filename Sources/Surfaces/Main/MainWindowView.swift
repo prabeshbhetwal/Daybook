@@ -136,6 +136,7 @@ struct MainWindowView: View {
         .environment(\.focusExpandsEntryDetails, settings.expandsEntryDetails)
         .environment(\.confirmationPolicy, settings.confirmationPolicy)
         .environment(\.openSessionReport) { session in navigation.openReport(for: session) }
+        .environment(\.openAppCategories) { query in navigation.openAppCategories(search: query) }
         .environment(\.openActivityEditor, openActivityEditor)
         .environment(\.openCategoryEditor, openCategoryEditor)
         .environment(\.haptics) { moment in settings.playHaptic(moment) }
@@ -169,6 +170,7 @@ struct MainWindowView: View {
                 // A native sheet is its own view tree: the panels the window
                 // opens must be reachable from it too, or a category menu in
                 // Settings loses its Add and Edit items.
+                .environment(\.openAppCategories) { query in navigation.openAppCategories(search: query) }
                 .environment(\.openCategoryEditor, openCategoryEditor)
                 .environment(\.openActivityEditor, openActivityEditor)
                 .environment(\.confirmationPolicy, settings.confirmationPolicy)

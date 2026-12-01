@@ -16,6 +16,35 @@ struct StoryRailDay: Equatable {
     var creditByCategory: [String: TimeInterval] = [:]
 }
 
+/// Weak-key taxonomy stamp for `storyRailDayCache` so changes to app categories
+/// or activity rules invalidate cached `creditByCategory` immediately without
+/// altering `SessionStore.swift`'s stored properties.
+private final class RailTaxonomyStampCache {
+    private struct Entry {
+        weak var store: SessionStore?
+        var stamp: String
+    }
+
+    private static let lock = NSLock()
+    private static var entries: [ObjectIdentifier: Entry] = [:]
+
+    static func matches(_ store: SessionStore, stamp: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let key = ObjectIdentifier(store)
+        return entries[key]?.store === store && entries[key]?.stamp == stamp
+    }
+
+    static func record(_ store: SessionStore, stamp: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if entries.count > 16 {
+            entries = entries.filter { $0.value.store != nil }
+        }
+        entries[ObjectIdentifier(store)] = Entry(store: store, stamp: stamp)
+    }
+}
+
 extension SessionStore {
     /// One day's rail figures, cached until the evidence changes (and, for
     /// today or any day the running session reaches into, until the minute
@@ -32,11 +61,12 @@ extension SessionStore {
         let revision = evidenceRevision
         let dailyGoal = engine.store.dailyGoal
         let agentGoalRule = engine.store.agentGoalRule
+        let railTaxonomy = SessionActivityShape.digest(engine.store.purposeOverrides) + "|\(engine.store.activityRuleVersion)"
         let live = isCurrentDay || runningTouchesDay ? liveSessionKey
             : LiveSessionKey(isIdle: true, isRunning: false, workType: .deepWork, start: nil, threadID: nil)
         if let cached = storyRailDayCache, cached.day == day, cached.revision == revision,
            cached.minute == minute, cached.dailyGoal == dailyGoal, cached.agentGoalRule == agentGoalRule,
-           cached.live == live {
+           cached.live == live, RailTaxonomyStampCache.matches(self, stamp: railTaxonomy) {
             return cached.reading
         }
         let reading: StoryRailDay
@@ -64,6 +94,7 @@ extension SessionStore {
                                    apps: [], rhythm: [], rhythmPeak: nil)
         }
         storyRailDayCache = (day, revision, minute, dailyGoal, agentGoalRule, live, reading)
+        RailTaxonomyStampCache.record(self, stamp: railTaxonomy)
         return reading
     }
 
@@ -80,25 +111,138 @@ extension SessionStore {
         }
     }
 
-    /// Each category's credited focus on a day, by the same accounting as the
-    /// day's goal, so a category row can never exceed the ring's figure.
+    /// Each category's unified credited focus on a day, capped at the day's
+    /// focus ring: the deduplicated union of (a) focused active time in
+    /// sessions explicitly filed under that `WorkType` AND (b) active focused
+    /// time in apps mapped to that category (via a matching focused `AppPurpose`
+    /// with user overrides, or via enabled `ActivityRule`s) inside any
+    /// `countsAsFocus` session.
     func categoryCredit(on day: Date, usage: [AppUsageSession],
                         records: [SessionRecord]? = nil) -> [String: TimeInterval] {
         guard let bounds = SessionRecord.dayBounds(day, calendar: Calendar.current) else { return [:] }
         let interval = DateInterval(start: bounds.start, end: bounds.end)
         let sourceRecords = records ?? engine.archive.records.filter { $0.end >= bounds.start && $0.start < bounds.end }
         let running = storyRunningSpan
+        let ring = storyCreditedFocusSeconds(in: interval, records: sourceRecords, usage: usage, running: running)
+        guard ring > 0 else { return [:] }
+
         var types = Set(sourceRecords.filter {
             $0.workSeconds(in: (start: bounds.start, end: bounds.end)) > 0 && $0.workType.countsAsFocus
         }.map(\.workType))
         if running != nil, engine.activeWorkType.countsAsFocus { types.insert(engine.activeWorkType) }
+        // Include startable focus categories in the catalogue so a user's
+        // Coding (or rule-backed) category goal credits matching apps used
+        // inside Deep work sessions even when zero sessions were filed directly under it.
+        types.formUnion(WorkType.goalable)
+
+        let enabledRules = engine.store.activityRules.filter(\.isEnabled)
+        let overrides = engine.store.purposeOverrides
         var credit: [String: TimeInterval] = [:]
+
         for type in types {
-            let seconds = storyCreditedFocusSeconds(
-                in: interval, records: sourceRecords.filter { $0.workType == type }, usage: usage,
-                running: type == engine.activeWorkType ? running : nil)
-            if seconds > 0 { credit[type.rawValue] = seconds }
+            let explicitRecords = sourceRecords.filter { $0.workType == type }
+            let runningIsType = running != nil && engine.activeWorkType == type
+            let explicitSeconds = storyCreditedFocusSeconds(
+                in: interval, records: explicitRecords, usage: usage,
+                running: runningIsType ? running : nil)
+
+            let bridgedPurpose = AppPurpose.matching(workType: type).flatMap { $0.isFocused ? $0 : nil }
+            let ruleBundleIDs = Set(enabledRules.filter { $0.workType == type }.flatMap(\.bundleIDs))
+
+            if bridgedPurpose == nil && ruleBundleIDs.isEmpty {
+                if explicitSeconds > 0 { credit[type.rawValue] = min(ring, explicitSeconds) }
+                continue
+            }
+
+            let explicitSpans = activeIntervals(of: explicitRecords,
+                                                running: runningIsType ? running : nil,
+                                                within: interval)
+            var bridgedSeconds: TimeInterval = 0
+            if let bridgedPurpose {
+                bridgedSeconds = focusByPurpose(on: day, excludingWorkType: type,
+                                                excludingSpans: explicitSpans,
+                                                ringOverride: ring)[bridgedPurpose.rawValue] ?? 0
+            }
+
+            var ruleSeconds: TimeInterval = 0
+            if !ruleBundleIDs.isEmpty {
+                let otherRecords = sourceRecords.filter { $0.workType.countsAsFocus && $0.workType != type }
+                let otherRunning = (running != nil && engine.activeWorkType.countsAsFocus && engine.activeWorkType != type)
+                    ? running : nil
+                if !otherRecords.isEmpty || otherRunning != nil {
+                    let ruleUsage = ruleAttributedUsage(from: usage, ruleBundleIDs: ruleBundleIDs,
+                                                        excludingPurpose: bridgedPurpose,
+                                                        overrides: overrides,
+                                                        excludingSpans: explicitSpans)
+                    if !ruleUsage.isEmpty {
+                        ruleSeconds = storyCreditedFocusSeconds(in: interval, records: otherRecords,
+                                                                usage: ruleUsage, running: otherRunning,
+                                                                agent: .youOnly)
+                    }
+                }
+            }
+
+            let unified = min(ring, explicitSeconds + bridgedSeconds + ruleSeconds)
+            if unified > 0 { credit[type.rawValue] = unified }
         }
         return credit
+    }
+
+    /// Active (non-paused) intervals of explicit `records` and optional running
+    /// span, clipped to `dayBounds`, so overlapping other focus sessions never
+    /// double-count seconds already credited to explicit sessions.
+    private func activeIntervals(of records: [SessionRecord],
+                                 running: (start: Date, end: Date)?,
+                                 within dayBounds: DateInterval) -> [DateInterval] {
+        var spans: [DateInterval] = []
+        for record in records {
+            let start = max(record.start, dayBounds.start), end = min(record.end, dayBounds.end)
+            guard end > start else { continue }
+            let raw = [DateInterval(start: start, end: end)]
+            if let paused = record.exactPausedSpans, !paused.isEmpty {
+                spans += DailyGoalList.subtracting(paused, from: raw)
+            } else {
+                spans += raw
+            }
+        }
+        if let running {
+            let start = max(running.start, dayBounds.start), end = min(running.end, dayBounds.end)
+            if end > start {
+                let raw = [DateInterval(start: start, end: end)]
+                if let paused = engine.runningPausedSpans, !paused.isEmpty {
+                    spans += DailyGoalList.subtracting(paused, from: raw)
+                } else {
+                    spans += raw
+                }
+            }
+        }
+        return spans
+    }
+
+    /// Usage segments belonging to an enabled `ActivityRule`'s apps that are
+    /// not already credited via `excludingPurpose` and fall outside `excludingSpans`.
+    private func ruleAttributedUsage(from usage: [AppUsageSession],
+                                     ruleBundleIDs: Set<String>,
+                                     excludingPurpose: AppPurpose?,
+                                     overrides: [String: String],
+                                     excludingSpans: [DateInterval]) -> [AppUsageSession] {
+        var result: [AppUsageSession] = []
+        for seg in usage {
+            let key = seg.bundleID.lowercased()
+            guard ruleBundleIDs.contains(key), seg.end > seg.start else { continue }
+            if let excludingPurpose,
+               !ActivityCredit.isAmbiguous(seg.bundleID, overrides),
+               PurposeMap.purpose(for: seg.bundleID, activity: .active, overrides: overrides) == excludingPurpose {
+                continue
+            }
+            let pieces = excludingSpans.isEmpty
+                ? [DateInterval(start: seg.start, end: seg.end)]
+                : DailyGoalList.subtracting(excludingSpans, from: [DateInterval(start: seg.start, end: seg.end)])
+            for piece in pieces {
+                result.append(AppUsageSession(bundleID: seg.bundleID, appName: seg.appName,
+                                              start: piece.start, end: piece.end, endReason: seg.endReason))
+            }
+        }
+        return result
     }
 }

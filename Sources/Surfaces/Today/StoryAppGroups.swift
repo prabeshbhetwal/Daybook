@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// An opened card's apps, grouped by category: a bar split by category, one
-/// summary line, then each category with its apps. Each app carries a small
-/// pill that changes its category, with Undo where the change was made.
+/// An opened card's fallback app list, grouped by category: a bar split by
+/// category, one summary line, then each category with its apps. App category
+/// overrides live in Settings; right-clicking any app jumps there cleanly.
 struct StoryAppGroups: View {
     let groups: [AppPurposeGroup]
     let store: SessionStore
-    @ObservedObject var changes: PurposeChangeBox
+    var onManageAppCategory: ((String) -> Void)? = nil
 
     /// Apps shown under each heading; the rest are counted by the card's
     /// "N more apps · See Full Report".
@@ -24,23 +24,18 @@ struct StoryAppGroups: View {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
             }
-            // A notice another edit has since replaced is gone: its Undo would overwrite the newer choice.
-            if let change = changes.last,
-               PurposeMap.override(for: change.bundleID, in: store.purposeOverrides) == change.now {
-                PurposeChangeNotice(change: change) {
-                    store.setAppPurpose(change.previous, for: change.bundleID)
-                    changes.last = nil
-                }
-            }
             ForEach(groups) { group in
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     heading(group)
                     ForEach(group.apps.prefix(Self.appsPerGroup)) { app in
-                        HStack(spacing: Tokens.Space.s) {
-                            StoryAppRow(app: app)
-                            // A folded app keeps its own category: the heading may read Everything else.
-                            pill(for: app, purpose: store.appPurpose(app.bundleID))
-                        }
+                        StoryAppRow(app: app)
+                            .contextMenu {
+                                if let onManageAppCategory {
+                                    Button("Change Category in Settings…") {
+                                        onManageAppCategory(app.appName)
+                                    }
+                                }
+                            }
                     }
                 }
                 .padding(.top, Tokens.Space.xs)
@@ -67,15 +62,6 @@ struct StoryAppGroups: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(group.purpose.displayName), \(Tokens.spent(group.total))")
         .accessibilityAddTraits(.isHeader)
-    }
-
-    private func pill(for app: AppRank, purpose: AppPurpose) -> some View {
-        AppPurposePill(bundleID: app.bundleID, appName: app.appName, purpose: purpose,
-                       source: store.appPurposeSource(app.bundleID), compact: true) { choice in
-            let previous = store.setAppPurpose(choice, for: app.bundleID)
-            changes.last = .init(bundleID: app.bundleID, appName: app.appName, previous: previous,
-                                 now: choice, shown: store.appPurpose(app.bundleID))
-        }
     }
 }
 

@@ -76,7 +76,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: return [.general, .appearance]
         case .sessions: return [.focus, .categories, .automatic]
-        case .activities: return [.activities, .appCategories]
+        case .activities: return [.appCategories, .activities]
         case .away: return [.away]
         case .breaks: return [.breaks]
         case .privacy: return [.tracking, .data]
@@ -183,7 +183,8 @@ extension SettingsSection {
             return ["Use my activity rules", "Activity rules", "New Rule", "Activity name",
                     "Start after", "Use this rule", "Running now", "All apps", "Add App…", "Delete Rule"]
         case .appCategories:
-            return ["App categories", "Search apps", "Use Daybook's choice"] + AppPurpose.allCases.map(\.displayName)
+            return ["App categories", "Search apps", "Recently used", "Changed by you", "All apps",
+                    "Use Daybook's choice"] + AppPurpose.allCases.map(\.displayName)
         case .tracking: return ["Record app use"]
         case .appearance:
             return ["Appearance", "Interface density", "Zoom", "Show Story timestamps",

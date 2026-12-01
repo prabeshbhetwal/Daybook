@@ -50,6 +50,67 @@ extension AppPurpose {
         case .utility: return "Finder, System Settings"
         }
     }
+
+    /// Normalised names that identify this purpose when bridging between an
+    /// `AppPurpose` and a user's `WorkType` category (used by unified goal
+    /// credit, deduplicated goal pickers, and automatic session starts).
+    var canonicalCategoryNames: [String] {
+        switch self {
+        case .coding: return ["coding", "code"]
+        case .writingAI: return ["writing & ai", "writing and ai", "writing"]
+        case .design: return ["design"]
+        case .communication: return ["chat & email", "chat and email", "communication", "chat"]
+        case .research: return ["browsing & research", "browsing and research", "research", "browsing"]
+        case .media: return ["entertainment", "media"]
+        case .utility: return ["everything else", "utility"]
+        }
+    }
+
+    /// Normalises a category name for canonical purpose matching: case- and
+    /// diacritic-folded with collapsed single spaces.
+    private static func foldedCategoryKey(_ text: String) -> String {
+        SearchWords.fold(text).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// The `AppPurpose` named by `categoryName`, if it spells one of a
+    /// purpose's canonical names; nil for broader or unrelated names (such as
+    /// "Deep work", "Meetings", "Admin" or "Client work").
+    static func matching(categoryName name: String) -> AppPurpose? {
+        let key = foldedCategoryKey(name)
+        guard !key.isEmpty else { return nil }
+        for purpose in allCases {
+            if foldedCategoryKey(purpose.displayName) == key
+                || foldedCategoryKey(purpose.modelName) == key
+                || foldedCategoryKey(purpose.rawValue) == key
+                || purpose.canonicalCategoryNames.contains(key) {
+                return purpose
+            }
+        }
+        return nil
+    }
+
+    /// The `AppPurpose` bridged by `workType`, either by raw identifier or by
+    /// canonical display name.
+    static func matching(workType: WorkType) -> AppPurpose? {
+        if let direct = AppPurpose(rawValue: workType.rawValue) { return direct }
+        guard !workType.isBreak, workType != .unsorted else { return nil }
+        return matching(categoryName: workType.displayName)
+    }
+
+    /// The first category in `types` that corresponds to this purpose,
+    /// preferring an exact display-name or raw-value match over an alias.
+    func matchingWorkType(in types: [WorkType] = WorkType.startable) -> WorkType? {
+        let exact = Self.foldedCategoryKey(displayName)
+        let model = Self.foldedCategoryKey(modelName)
+        if let preferred = types.first(where: { type in
+            type.rawValue == rawValue
+                || Self.foldedCategoryKey(type.displayName) == exact
+                || Self.foldedCategoryKey(type.displayName) == model
+        }) {
+            return preferred
+        }
+        return types.first { Self.matching(workType: $0) == self }
+    }
 }
 
 /// Where an app's category came from, in the words Settings shows.

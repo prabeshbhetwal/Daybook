@@ -202,6 +202,45 @@ enum DailyGoalList {
         return seconds
     }
 
+    /// Whether two goal targets represent the same focus concept — either
+    /// identical targets, or a category goal and an activity target that map to
+    /// the same focused `AppPurpose` (for example a custom "Coding" category
+    /// and the `.activity("coding")` target).
+    static func targetsOverlap(_ lhs: DailyGoalTarget, _ rhs: DailyGoalTarget) -> Bool {
+        if lhs == rhs { return true }
+        switch (lhs, rhs) {
+        case (.category(let id), .activity(let raw)), (.activity(let raw), .category(let id)):
+            guard let purpose = AppPurpose(rawValue: raw), purpose.isFocused else { return false }
+            return AppPurpose.matching(workType: WorkType(rawValue: id)) == purpose
+        default:
+            return false
+        }
+    }
+
+    /// Startable focus categories still available to add as goals in Settings:
+    /// omits any category already in `items` or already covered by an activity
+    /// target for its bridged `AppPurpose`.
+    static func availableGoalCategories(for items: [DailyGoalItem],
+                                        goalable: [WorkType] = WorkType.goalable) -> [WorkType] {
+        goalable.filter { type in
+            let target = DailyGoalTarget.category(type.rawValue)
+            return !items.contains { targetsOverlap($0.target, target) }
+        }
+    }
+
+    /// Focused `AppPurpose` targets still available to add as goals in Settings:
+    /// omits any purpose already in `items`, covered by a matching category goal,
+    /// OR already represented by a startable category in `goalable` (so "Coding"
+    /// is never offered twice as both "Coding goal" and "Coding in any session").
+    static func availableTargetPurposes(for items: [DailyGoalItem],
+                                        goalable: [WorkType] = WorkType.goalable) -> [AppPurpose] {
+        targetablePurposes.filter { purpose in
+            guard purpose.matchingWorkType(in: goalable) == nil else { return false }
+            let target = DailyGoalTarget.activity(purpose.rawValue)
+            return !items.contains { targetsOverlap($0.target, target) }
+        }
+    }
+
     /// Where an app limit stands, in the minutes as they are printed, so "45m
     /// of 2h limit" and "1h 15m left" always add up. A limit is never "met":
     /// it is kept, or it is over.

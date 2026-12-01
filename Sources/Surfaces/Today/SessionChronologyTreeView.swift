@@ -1,14 +1,13 @@
 import SwiftUI
 
 /// Per-session UI state for the Hybrid nested timeline tree. Stored in an
-/// `ObservableObject` box (no `@State` in `Today/`) so toggling a filter pill,
-/// chapter, or branch redraws only this session's row.
+/// `ObservableObject` box (no `@State` in `Today/`) so toggling a chapter
+/// or branch redraws only this session's row.
 final class SessionTreeState: ObservableObject {
     @Published var filter: SessionChronologyTree.Filter = .all
     @Published var expandedChapterIDs: Set<String> = []
     @Published var expandedBlockIDs: Set<String> = []
     @Published var expandedSwitchBlockIDs: Set<String> = []
-    @Published var showsStrips = false
     private var seeded = false
 
     func seedIfNeeded(tree: SessionChronologyTree, isHistory: Bool) {
@@ -23,13 +22,19 @@ final class SessionTreeState: ObservableObject {
             }
             return
         }
-        // Flat short session: open the first substantial category block so
-        // Level-3 timed apps are visible right away.
+        // Flat session: when a stretch has interleaved peer categories (up to 4),
+        // expand all peer branches so the nested tree reads cleanly right away;
+        // otherwise open the first substantial category block.
         let blocks = tree.nodes.compactMap { node -> SessionChronologyTree.CategoryBlock? in
             if case .block(let block) = node { return block }
             return nil
         }
-        if let firstBlock = blocks.first(where: { !$0.isBriefCheck }) ?? blocks.first {
+        let majorBlocks = blocks.filter { !$0.isBriefCheck }
+        if majorBlocks.contains(where: \.isPeerBlock), majorBlocks.count <= 4 {
+            for block in majorBlocks { expandedBlockIDs.insert(block.id) }
+            return
+        }
+        if let firstBlock = majorBlocks.first ?? blocks.first {
             expandedBlockIDs.insert(firstBlock.id)
         }
     }
@@ -49,10 +54,6 @@ final class SessionTreeState: ObservableObject {
         expandedSwitchBlockIDs.insert(id)
     }
 
-    func toggleStrips() {
-        showsStrips.toggle()
-    }
-
     func selectFilter(_ next: SessionChronologyTree.Filter) {
         filter = (filter == next) ? .all : next
     }
@@ -62,51 +63,14 @@ private extension Optional {
     var isNil: Bool { self == nil }
 }
 
-/// Compact Hybrid category summary inside the open session card: proportion bar,
-/// clickable filter pills (with totals), and inline Undo notice for app category
-/// overrides made inside the nested tree.
-struct SessionHybridSummaryBar: View {
+/// Calm, button-free category proportion bar shown inside an open session card
+/// directly above its nested timeline tree when multiple categories appear.
+struct SessionProportionBar: View {
     let tree: SessionChronologyTree
-    let totalDuration: TimeInterval
-    let store: SessionStore
-    @ObservedObject var state: SessionTreeState
-    @ObservedObject var changes: PurposeChangeBox
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            if tree.categories.count > 1 {
-                proportionBar
-            }
-            if let change = changes.last,
-               PurposeMap.override(for: change.bundleID, in: store.purposeOverrides) == change.now {
-                PurposeChangeNotice(change: change) {
-                    store.setAppPurpose(change.previous, for: change.bundleID)
-                    changes.last = nil
-                }
-            }
-            ChipFlow(spacing: Tokens.Space.xs) {
-                filterPill(filter: .all, label: "All blocks",
-                           seconds: totalDuration, dot: nil)
-                ForEach(tree.categories) { cat in
-                    filterPill(filter: .purpose(cat.purpose),
-                               label: cat.purpose.displayName,
-                               seconds: cat.seconds,
-                               dot: Tokens.Palette.purpose(cat.purpose))
-                }
-                if tree.breakCount > 0 {
-                    filterPill(filter: .breaks,
-                               label: tree.breakCount == 1 ? "Break" : "Breaks",
-                               seconds: tree.breakSeconds,
-                               dot: Tokens.Palette.workType(.breakTime))
-                }
-            }
-        }
-    }
-
-    private var proportionBar: some View {
         let total = max(1, tree.totalActiveSeconds)
-        return GeometryReader { geometry in
+        GeometryReader { geometry in
             let gaps = 2.zoomed * CGFloat(max(0, tree.categories.count - 1))
             HStack(spacing: 2.zoomed) {
                 ForEach(tree.categories) { cat in
@@ -122,93 +86,6 @@ struct SessionHybridSummaryBar: View {
         .accessibilityLabel(tree.categories.map { "\($0.purpose.displayName) \(Tokens.spent($0.seconds))" }
             .joined(separator: ", "))
     }
-
-    private func filterPill(filter: SessionChronologyTree.Filter,
-                            label: String,
-                            seconds: TimeInterval,
-                            dot: Color?) -> some View {
-        let active = state.filter == filter
-        return Button {
-            withAnimation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion)) {
-                if filter == .all { state.filter = .all } else { state.selectFilter(filter) }
-            }
-        } label: {
-            HStack(spacing: 5.zoomed) {
-                if let dot {
-                    Circle()
-                        .fill(active ? Color.white : dot)
-                        .frame(width: 6.zoomed, height: 6.zoomed)
-                        .accessibilityHidden(true)
-                }
-                Text(label)
-                    .font(active ? Tokens.Typography.label : Tokens.Typography.caption)
-                Text(durations: Tokens.preciseDuration(seconds))
-                    .font(Tokens.Typography.caption.monospacedDigit())
-                    .opacity(active ? 0.9 : 0.8)
-            }
-            .padding(.horizontal, Tokens.Space.s)
-            .padding(.vertical, 4.zoomed)
-            .background(active ? AnyShapeStyle(StoryStyle.action) : AnyShapeStyle(Tokens.Colour.elevated),
-                        in: Capsule())
-            .foregroundStyle(active ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.primary))
-            .overlay(Capsule().strokeBorder(active ? Color.clear : Tokens.Colour.line, lineWidth: 1))
-            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(StoryPressStyle())
-        .accessibilityLabel("\(label), \(Tokens.spent(seconds))")
-        .accessibilityAddTraits(active ? .isSelected : [])
-    }
-}
-
-/// Compact toggle inside an open session card that keeps the Phases and
-/// Apps-used timeline strips tucked away while the Hybrid tree is visible,
-/// so the nested tree starts immediately below the filter pills.
-struct SessionTreeFooterLinks<Strips: View, ReportLink: View>: View {
-    let caption: String?
-    let showsStripToggle: Bool
-    @ObservedObject var state: SessionTreeState
-    let strips: () -> Strips
-    let reportLink: () -> ReportLink
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            if let caption, !caption.isEmpty, !state.showsStrips {
-                Text(caption)
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: Tokens.Space.m) {
-                if showsStripToggle {
-                    Button {
-                        withAnimation(Tokens.Motion.animation(
-                            state.showsStrips ? Tokens.Motion.dismiss : Tokens.Motion.reveal,
-                            reduceMotion: reduceMotion)) {
-                            state.toggleStrips()
-                        }
-                    } label: {
-                        HStack(spacing: 4.zoomed) {
-                            Image(systemName: "chevron.right")
-                                .font(Tokens.Typography.caption)
-                                .rotationEffect(.degrees(state.showsStrips ? 90 : 0))
-                                .accessibilityHidden(true)
-                            Text(state.showsStrips ? "Hide timeline strips" : "Timeline strips")
-                        }
-                    }
-                    .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
-                    .accessibilityValue(state.showsStrips ? "Expanded" : "Collapsed")
-                }
-                reportLink()
-            }
-            if showsStripToggle, state.showsStrips {
-                strips()
-                    .padding(.top, Tokens.Space.xs)
-                    .transition(Tokens.Motion.transition(Tokens.Motion.unfold, reduceMotion: reduceMotion))
-            }
-        }
-    }
 }
 
 /// Calm, borderless Claude-sidebar-style collapsible nested tree rendered
@@ -222,8 +99,9 @@ struct SessionSpineTreeView: View {
     let isHistory: Bool
     /// Whether the main outer spine continues past this session into later rows.
     let continuesOuterSpine: Bool
+    var sessionSpan: DateInterval? = nil
+    var onManageAppCategory: ((String) -> Void)? = nil
     @ObservedObject var state: SessionTreeState
-    @ObservedObject var changes: PurposeChangeBox
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var branchColumn: CGFloat { 16.zoomed }
@@ -406,6 +284,8 @@ struct SessionSpineTreeView: View {
         let isOpen = state.expandedBlockIDs.contains(block.id)
         let tint = Tokens.Palette.purpose(block.purpose)
         let leadApps = block.leadAppSummary
+        let spanLabel = Self.formatSpan(block.start, block.end)
+        let showsSpan = shouldShowSpan(for: block, spanLabel: spanLabel)
         return Button {
             withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
                 state.toggleBlock(block.id)
@@ -428,7 +308,7 @@ struct SessionSpineTreeView: View {
                     .font(Tokens.Typography.label)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                if !leadApps.isEmpty {
+                if !isOpen, !leadApps.isEmpty {
                     Text("·")
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(StoryStyle.supportingInk)
@@ -439,10 +319,12 @@ struct SessionSpineTreeView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                Text(Self.formatSpan(block.start, block.end))
-                    .font(Tokens.Typography.caption.monospacedDigit())
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .lineLimit(1)
+                if showsSpan {
+                    Text(spanLabel)
+                        .font(Tokens.Typography.caption.monospacedDigit())
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: Tokens.Space.xs)
                 Text(durations: Tokens.preciseDuration(block.activeSeconds))
                     .font(Tokens.Typography.caption.monospacedDigit())
@@ -454,8 +336,21 @@ struct SessionSpineTreeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
-        .accessibilityLabel("\(block.purpose.displayName), \(leadApps.isEmpty ? "" : "\(leadApps), ")\(Self.formatSpan(block.start, block.end)), \(Tokens.spent(block.activeSeconds))")
+        .help("\(block.purpose.displayName) · \(spanLabel)")
+        .accessibilityLabel("\(block.purpose.displayName), \(leadApps.isEmpty ? "" : "\(leadApps), ")\(spanLabel), \(Tokens.spent(block.activeSeconds))")
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+    }
+
+    /// Suppresses redundant clock spans on interleaved peer blocks or single-block
+    /// stretches that already match the session card's own time header, while
+    /// keeping spans on sequential multi-phase and chaptered timelines.
+    private func shouldShowSpan(for block: SessionChronologyTree.CategoryBlock, spanLabel: String) -> Bool {
+        if block.isPeerBlock { return false }
+        if tree.nonGapNodeCount <= 1, let sessionSpan,
+           spanLabel == Self.formatSpan(sessionSpan.start, sessionSpan.end) {
+            return false
+        }
+        return true
     }
 
     private func briefCheckRow(_ block: SessionChronologyTree.CategoryBlock) -> some View {
@@ -518,7 +413,8 @@ struct SessionSpineTreeView: View {
     }
 
     private func appRow(app: SessionChronologyTree.AppSummary, isLast: Bool) -> some View {
-        HStack(alignment: .center, spacing: 0) {
+        let timing = Self.formatAppHover(app)
+        return HStack(alignment: .center, spacing: 0) {
             TreeBranchConnector(isLast: isLast, elbowY: 13.zoomed, stroke: Tokens.Colour.line.opacity(0.5))
                 .frame(width: subBranchColumn)
                 .frame(maxHeight: .infinity)
@@ -528,31 +424,31 @@ struct SessionSpineTreeView: View {
                 Text(app.appName)
                     .font(Tokens.Typography.label)
                     .lineLimit(1)
-                Text(Self.formatWindows(app.windows))
-                    .font(Tokens.Typography.caption.monospacedDigit())
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
                 Spacer(minLength: Tokens.Space.xs)
                 Text(durations: Tokens.preciseDuration(app.seconds))
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
-                purposePill(bundleID: app.bundleID, appName: app.appName)
             }
             .padding(.trailing, 6.zoomed)
             .padding(.vertical, 3.zoomed)
+            .contentShape(Rectangle())
+            .help(timing.isEmpty ? app.appName : "\(app.appName) · \(timing)")
+            .contextMenu { appContextMenu(for: app.appName) }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(timing.isEmpty
+                ? "\(app.appName), \(Tokens.spent(app.seconds))"
+                : "\(app.appName), \(Tokens.spent(app.seconds)), \(timing)")
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Plain-English grouped disclosure for brief switches (< 4m) into apps from
-    /// other categories. Groups switches to 1 row per app (never raw switch logs)
-    /// and folds extra sub-30s glances when a block touched more than 5 other apps.
+    /// Quiet grouped disclosure for genuinely trivial quick glances (< 1m total
+    /// and <= 2 visits) into apps from other categories.
     private func briefSwitchesBranch(for block: SessionChronologyTree.CategoryBlock) -> some View {
         let isOpen = state.expandedSwitchBlockIDs.contains(block.id)
         let allApps = block.briefSwitchApps
         let count = allApps.count
-        let headerTitle = count == 1 ? "Brief switch" : "Brief switches · \(count) apps"
+        let headerTitle = count == 1 ? "Quick glance" : "Quick glances · \(count) apps"
         let preview = Self.formatBriefSwitchPreview(allApps)
         let split = Self.partitionBriefSwitches(allApps)
 
@@ -597,7 +493,7 @@ struct SessionSpineTreeView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
-                .help("Apps from other categories you briefly switched to during this block")
+                .help("Brief glances into other apps during this block")
                 .accessibilityLabel("\(headerTitle), \(Tokens.spent(block.briefSwitchSeconds)), \(preview)")
                 .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
 
@@ -620,7 +516,8 @@ struct SessionSpineTreeView: View {
     }
 
     private func briefSwitchAppRow(app: SessionChronologyTree.AppSummary, isLast: Bool) -> some View {
-        HStack(alignment: .center, spacing: 0) {
+        let timing = Self.formatBriefSwitchTiming(app)
+        return HStack(alignment: .center, spacing: 0) {
             TreeBranchConnector(isLast: isLast, elbowY: 13.zoomed, stroke: Tokens.Colour.line.opacity(0.4))
                 .frame(width: subBranchColumn)
                 .frame(maxHeight: .infinity)
@@ -632,21 +529,30 @@ struct SessionSpineTreeView: View {
                     .font(Tokens.Typography.caption)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                Text(Self.formatBriefSwitchTiming(app))
-                    .font(Tokens.Typography.caption.monospacedDigit())
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
                 Spacer(minLength: Tokens.Space.xs)
                 Text(durations: Tokens.preciseDuration(app.seconds))
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
-                purposePill(bundleID: app.bundleID, appName: app.appName)
             }
             .padding(.trailing, 6.zoomed)
             .padding(.vertical, 2.zoomed)
+            .contentShape(Rectangle())
+            .help(timing.isEmpty ? app.appName : "\(app.appName) · \(timing)")
+            .contextMenu { appContextMenu(for: app.appName) }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(timing.isEmpty
+                ? "\(app.appName), \(Tokens.spent(app.seconds))"
+                : "\(app.appName), \(Tokens.spent(app.seconds)), \(timing)")
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private func appContextMenu(for appName: String) -> some View {
+        if let onManageAppCategory {
+            Button("Change Category in Settings…") {
+                onManageAppCategory(appName)
+            }
+        }
     }
 
     private func glancesSummaryRow(_ glances: [SessionChronologyTree.AppSummary]) -> some View {
@@ -696,16 +602,6 @@ struct SessionSpineTreeView: View {
         .accessibilityLabel("\(Tokens.spent(length)) not recorded, \(Self.formatSpan(start, end))")
     }
 
-    private func purposePill(bundleID: String, appName: String) -> some View {
-        AppPurposePill(bundleID: bundleID, appName: appName,
-                       purpose: store.appPurpose(bundleID),
-                       source: store.appPurposeSource(bundleID), compact: true) { choice in
-            let previous = store.setAppPurpose(choice, for: bundleID)
-            changes.last = .init(bundleID: bundleID, appName: appName, previous: previous,
-                                 now: choice, shown: store.appPurpose(bundleID))
-        }
-    }
-
     // MARK: - Human-Readable Time & Switch Formatting
 
     /// Formats a time span cleanly: collapses same-minute endpoints (`3:21 pm`)
@@ -737,8 +633,13 @@ struct SessionSpineTreeView: View {
         }
     }
 
-    /// Inline preview beside a collapsed `Brief switches` row, e.g.
-    /// `T3 Code (Nightly) 6m, RestInPID 13s, Vorssaint 6s`.
+    /// Hover tooltip timing for an app row: switch count (when > 1) plus bridged windows.
+    static func formatAppHover(_ app: SessionChronologyTree.AppSummary, locale: Locale = .current) -> String {
+        formatBriefSwitchTiming(app, locale: locale)
+    }
+
+    /// Inline preview beside a collapsed `Quick glances` row, e.g.
+    /// `Finder 6s, RestInPID 13s`.
     static func formatBriefSwitchPreview(_ apps: [SessionChronologyTree.AppSummary]) -> String {
         guard !apps.isEmpty else { return "" }
         let shown = apps.prefix(3).map { "\($0.appName) \(Tokens.preciseDuration($0.seconds))" }
@@ -747,7 +648,7 @@ struct SessionSpineTreeView: View {
                          : shown.joined(separator: ", ")
     }
 
-    /// Timing label for a grouped brief-switch app row: shows switch count when
+    /// Timing label for an app visited inside a block: shows switch count when
     /// visited more than once, e.g. `7 switches · 12:58 am – 1:34 am`.
     static func formatBriefSwitchTiming(_ app: SessionChronologyTree.AppSummary,
                                         locale: Locale = .current) -> String {
@@ -756,7 +657,7 @@ struct SessionSpineTreeView: View {
         return span.isEmpty ? "\(app.visitCount) switches" : "\(app.visitCount) switches · \(span)"
     }
 
-    /// Keeps up to 5 grouped brief-switch apps directly visible; when more than 5
+    /// Keeps up to 5 grouped glance apps directly visible; when more than 5
     /// other apps were touched, folds trailing `< 30s` glances into one quiet row.
     static func partitionBriefSwitches(_ apps: [SessionChronologyTree.AppSummary])
         -> (primary: [SessionChronologyTree.AppSummary], foldedGlances: [SessionChronologyTree.AppSummary]) {
@@ -795,8 +696,8 @@ private struct TreeBranchConnector: View {
     }
 }
 
-/// Per-session spine container holding local tree expansion/filter state so
-/// clicking a filter pill, chapter, or branch redraws only this session.
+/// Per-session spine container holding local tree expansion state so
+/// toggling a chapter or branch redraws only this session.
 struct SessionSpineContainer<CardRow: View>: View {
     let tree: SessionChronologyTree?
     let store: SessionStore
@@ -805,20 +706,23 @@ struct SessionSpineContainer<CardRow: View>: View {
     let showsTimes: Bool
     let isHistory: Bool
     let isLastDayRow: Bool
+    var sessionSpan: DateInterval? = nil
+    var onManageAppCategory: ((String) -> Void)? = nil
     @StateObject private var treeState = SessionTreeState()
-    @StateObject private var purposeChanges = PurposeChangeBox()
-    let cardRow: (SessionTreeState, PurposeChangeBox, Bool) -> CardRow
+    let cardRow: (SessionTreeState, Bool) -> CardRow
 
     var body: some View {
         let hasTreeBranches = tree.map { !$0.isEmpty } ?? false
         VStack(alignment: .leading, spacing: 0) {
-            cardRow(treeState, purposeChanges, hasTreeBranches)
+            cardRow(treeState, hasTreeBranches)
             if let tree, hasTreeBranches {
                 SessionSpineTreeView(tree: tree, store: store,
                                      timeColumn: timeColumn, railColumn: railColumn,
                                      showsTimes: showsTimes, isHistory: isHistory,
                                      continuesOuterSpine: !isLastDayRow,
-                                     state: treeState, changes: purposeChanges)
+                                     sessionSpan: sessionSpan,
+                                     onManageAppCategory: onManageAppCategory,
+                                     state: treeState)
             }
         }
     }

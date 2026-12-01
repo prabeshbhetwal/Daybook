@@ -268,6 +268,8 @@ extension SelfTest {
             + StretchIsolationAndWatchingChecks.tests
             + SessionChronologyTreeChecks.tests
             + AskHarnessPolishChecks.tests
+            + UnifiedCategoryAndGoalChecks.tests
+            + ReportAndSettingsRedesignChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

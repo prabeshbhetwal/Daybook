@@ -62,14 +62,21 @@ extension SessionStore {
     /// The Agent lane's share of the day's activity goals, by purpose raw value: under Count
     /// with my time, the part inside the unattended limit and inside focus stretches, in the
     /// agent app's own category. Empty under every other choice.
-    func agentFocusByPurpose(_ sessions: [DaySession], on day: Date, rule: AgentGoalRule) -> [String: TimeInterval] {
+    func agentFocusByPurpose(_ sessions: [DaySession],
+                             on day: Date,
+                             rule: AgentGoalRule,
+                             excludingWorkType: WorkType? = nil,
+                             excludingSpans: [DateInterval] = []) -> [String: TimeInterval] {
         guard rule.policy == .countAsWork,
               let bounds = Calendar.current.dateInterval(of: .day, for: day) else { return [:] }
         let overrides = engine.store.purposeOverrides
         var spans: [AppPurpose: [AgentSpan]] = [:]
         var together: [AppPurpose: TimeInterval] = [:]
         for session in sessions {
-            let focus = focusIntervals(of: session)
+            let focus = focusIntervals(of: session,
+                                       excludingWorkType: excludingWorkType,
+                                       excludingSpans: excludingSpans)
+            guard !focus.isEmpty else { continue }
             let phases = sessionActivity(for: session)?.phases ?? []
             for span in rule.goalSpans(agentLane(of: session, in: bounds, at: now()) ?? []) {
                 let purpose = PurposeMap.purpose(for: span.app, activity: .active, overrides: overrides)

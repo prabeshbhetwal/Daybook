@@ -220,9 +220,16 @@ struct AutoSessionDetector {
         }
     }
 
-    /// Focused work starts as Deep work. Anything else names no category of the person's (spec section 6):
-    /// it starts as Unsorted, which never counts as focus, unless they filed this app themselves lately.
-    private static func workType(for purpose: AppPurpose) -> WorkType {
-        purpose.isFocused ? .deepWork : .unsorted
+    /// Maps the dominant observed purpose to a startable category. When the
+    /// person has a matching category in their catalogue (for example a custom
+    /// "Coding" focus category), automatic sessions start there directly instead
+    /// of always collapsing into Deep work. Focused work without a narrower
+    /// category starts as Deep work; unfocused work starts as Unsorted unless a
+    /// matching non-focus category exists, so unfocused apps never fill focus.
+    static func workType(for purpose: AppPurpose) -> WorkType {
+        if purpose.isFocused {
+            return purpose.matchingWorkType(in: WorkType.goalable) ?? .deepWork
+        }
+        return purpose.matchingWorkType(in: WorkType.startable.filter { !$0.countsAsFocus }) ?? .unsorted
     }
 }

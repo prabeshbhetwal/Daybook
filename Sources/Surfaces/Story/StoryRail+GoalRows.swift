@@ -4,8 +4,12 @@ import SwiftUI
 /// count what the ring counts, so a row never outruns it.
 extension StoryRail {
     /// Activity goals for the day shown, each against its focus in any session.
+    /// Omits any purpose already represented by a category goal so Today's goals
+    /// never shows the same focus concept twice.
     var activityTargets: [(id: UUID, purpose: AppPurpose, goal: TimeInterval, achieved: TimeInterval)] {
-        store.activityTargets(on: day ?? store.selectedDay)
+        let targetDay = day ?? store.selectedDay
+        let covered = Set(store.categoryGoals(on: targetDay).compactMap { AppPurpose.matching(workType: $0.type) })
+        return store.activityTargets(on: targetDay).filter { !covered.contains($0.purpose) }
     }
 
     /// One quiet line: mark, name, figure, a thin bar.
@@ -46,9 +50,8 @@ extension StoryRail {
     }
 
     func activityTargetRow(_ item: (id: UUID, purpose: AppPurpose, goal: TimeInterval, achieved: TimeInterval)) -> some View {
-        goalTargetRow(symbol: item.purpose.symbolName, tint: StoryStyle.focus, name: item.purpose.displayName,
-                      goal: item.goal, achieved: item.achieved,
-                      help: "Counts \(item.purpose.displayName.lowercased()) in any focus session, by the apps in front."
-                          + (item.purpose == .coding ? " AI apps such as Claude and ChatGPT count as Writing & AI." : ""))
+        goalTargetRow(symbol: item.purpose.symbolName, tint: Tokens.Palette.purpose(item.purpose),
+                      name: item.purpose.displayName, goal: item.goal, achieved: item.achieved,
+                      help: "Counts \(item.purpose.displayName.lowercased()) in any focus session, following your app categories in Settings.")
     }
 }

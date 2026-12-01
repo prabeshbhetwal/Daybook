@@ -72,27 +72,38 @@ final class EscapeKeyMonitor: ObservableObject {
     deinit { remove() }
 }
 
-/// The full account of a session: what it was, each stretch, every app, the
-/// recorded activity minute by minute, each note under its stretch. Nothing here is
-/// summarised away — that is the point of asking for it.
+/// The full account of a session: clean top summary, stretches with notes,
+/// and every app in the session by default. The raw visit-by-visit timeline
+/// stays tucked behind an explicit "Go deeper" disclosure control.
 struct SessionReportView: View {
     let report: SessionReport
     /// The Recorded activity rows and their column widths, worked out once
     /// with the report rather than with each draw of it.
     let activityList: ReportActivityList
-    /// Where each app's category can be changed; absent in a snapshot.
+    /// Where each app's category is read for quiet badges; absent in a snapshot.
     var purposeStore: SessionStore?
     @Environment(\.focusInterfaceDensity) private var density
+    @Environment(\.openAppCategories) private var openAppCategories
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var showsTimeline = BoolBox()
 
     private var session: DaySession { report.session }
     private var tint: Color { Tokens.Palette.workType(session.workType) }
+
+    /// Progressive-disclosure button copy for the raw visit-by-visit log.
+    static func timelineToggleLabel(entryCount: Int, isExpanded: Bool) -> String {
+        let noun = entryCount == 1 ? "entry" : "entries"
+        return isExpanded
+            ? "Hide visit-by-visit timeline"
+            : "Go deeper · Visit-by-visit timeline (\(entryCount) \(noun))"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
             header
             if !report.stretches.isEmpty { stretches }
             if !report.apps.isEmpty { apps }
-            if report.detail.activity.hasRecordedActivity { activity }
+            if report.detail.activity.hasRecordedActivity, !activityList.rows.isEmpty { activity }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -217,36 +228,127 @@ struct SessionReportView: View {
     private var apps: some View {
         section("Every app in this session") {
             ForEach(Array(report.apps.enumerated()), id: \.element.id) { _, app in
-                if let store = purposeStore {
-                    // Every app, so one a card leaves out under "more apps" can still be corrected here.
-                    HStack(spacing: Tokens.Space.s) {
-                        StoryAppRow(app: app)
-                        AppPurposePill(bundleID: app.bundleID, appName: app.appName,
-                                       purpose: store.appPurpose(app.bundleID),
-                                       source: store.appPurposeSource(app.bundleID), compact: true) { choice in
-                            store.setAppPurpose(choice, for: app.bundleID)
+                reportAppRow(app, purpose: purposeStore?.appPurpose(app.bundleID))
+                    .contextMenu {
+                        if let openAppCategories {
+                            Button("Change Category in Settings…") {
+                                openAppCategories(app.appName)
+                            }
                         }
                     }
-                } else {
-                    StoryAppRow(app: app)
+            }
+            if let openAppCategories {
+                Button("Manage app categories in Settings") {
+                    openAppCategories(nil)
                 }
+                .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                .padding(.top, Tokens.Space.xs)
+                .accessibilityHint("Opens Settings to assign categories for your apps")
             }
         }
     }
 
-    private var activity: some View {
-        section("Recorded activity") {
-            SessionPhaseStrip.ifShown(report.detail.phases, lasted: report.detail.activity.elapsed, tint: tint)
-            StoryShapeChart(activity: report.detail.activity, runsListedBelow: true)
-            // Latest first: the reader opens a report to see where it ended.
-            // The chart above stays left-to-right in time.
-            // Lazy: a session of hundreds of visits builds the rows in view.
-            // The report scrolls in its card, so nothing pins.
-            LazyVStack(spacing: 0) {
-                ForEach(Array(activityList.rows.enumerated()), id: \.element.id) { index, model in
-                    ReportActivityRow(model: model, widths: activityList.widths).equatable()
-                    if index < activityList.rows.count - 1 { Divider() }
+    /// Full-width app bar with the quiet category badge inline beside the app
+    /// name so every row's duration and progress bar share one right edge.
+    private func reportAppRow(_ app: AppRank, purpose: AppPurpose?) -> some View {
+        let spoken = purpose.map {
+            "\(app.appName), \($0.displayName), \(Tokens.spent(app.total)), \(DurationText.percent(app.share, spoken: true))"
+        } ?? "\(app.appName), \(Tokens.spent(app.total)), \(DurationText.percent(app.share, spoken: true))"
+        return VStack(spacing: Tokens.Space.xs) {
+            HStack(spacing: 6.zoomed) {
+                AppIcon(bundleID: app.bundleID, size: 14.zoomed, appName: app.appName)
+                Text(app.appName)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(app.appName)
+                if let purpose {
+                    quietCategoryBadge(purpose)
                 }
+                Spacer(minLength: Tokens.Space.xs)
+                Text(durations: Tokens.preciseDuration(app.total))
+                    .monospacedDigit()
+                    .fixedSize()
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+            .font(Tokens.Typography.body)
+            GeometryReader { geometry in
+                Capsule().fill(StoryStyle.line)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Tokens.Palette.appUse)
+                            .frame(width: geometry.size.width * min(1, max(0, app.share)))
+                    }
+            }
+            .frame(height: 3.zoomed)
+        }
+        .padding(.vertical, 3.zoomed)
+        .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+    }
+
+    /// Quiet, read-only category indicator beside an app row. Category edits
+    /// live in Settings rather than inline dropdowns on every row.
+    private func quietCategoryBadge(_ purpose: AppPurpose) -> some View {
+        HStack(spacing: 4.zoomed) {
+            Image(systemName: purpose.symbolName)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.ink(purpose.hue))
+                .accessibilityHidden(true)
+            Text(purpose.displayName)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 7.zoomed)
+        .padding(.vertical, 2.zoomed)
+        .background(Tokens.Palette.purpose(purpose).opacity(0.08), in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Category: \(purpose.displayName)")
+    }
+
+    private var activity: some View {
+        let entryCount = activityList.rows.count
+        return VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            Button {
+                withAnimation(Tokens.Motion.animation(
+                    showsTimeline.value ? Tokens.Motion.dismiss : Tokens.Motion.reveal,
+                    reduceMotion: reduceMotion)) {
+                    showsTimeline.value.toggle()
+                }
+            } label: {
+                HStack(spacing: Tokens.Space.xs) {
+                    Image(systemName: "chevron.right")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .rotationEffect(.degrees(showsTimeline.value ? 90 : 0))
+                        .accessibilityHidden(true)
+                    Text(Self.timelineToggleLabel(entryCount: entryCount, isExpanded: showsTimeline.value))
+                        .font(Tokens.Typography.label)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, Tokens.Space.xs)
+                .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
+            .accessibilityValue(showsTimeline.value ? "Expanded" : "Collapsed")
+            .accessibilityHint(showsTimeline.value
+                               ? "Hides the visit-by-visit timeline"
+                               : "Shows every recorded app visit and gap in this session")
+
+            if showsTimeline.value {
+                // Latest first: the reader opens the raw log to inspect exact switches.
+                // Lazy: a session of hundreds of visits builds the rows in view.
+                // The report scrolls in its card, so nothing pins.
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(activityList.rows.enumerated()), id: \.element.id) { index, model in
+                        ReportActivityRow(model: model, widths: activityList.widths).equatable()
+                        if index < activityList.rows.count - 1 { Divider() }
+                    }
+                }
+                .transition(Tokens.Motion.transition(Tokens.Motion.unfold, reduceMotion: reduceMotion))
             }
         }
     }

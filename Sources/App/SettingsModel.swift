@@ -354,6 +354,10 @@ final class SettingsModel: ObservableObject {
     let openForms = OpenForms()
     /// The AI category row's switch and label file, handed in by the app (`SettingsModel+AICategories.swift`).
     var aiCategories: AICategorySource?
+    /// Privacy-safe learned app-category suggestions from `SessionStore.appCategorySuggestions()`.
+    /// Wired by the app coordinator; empty when Settings runs standalone.
+    var readAppCategorySuggestions: () -> [AppCategorySuggestion] = { [] }
+    var appCategorySuggestions: [AppCategorySuggestion] { readAppCategorySuggestions() }
 
     init(store: PersistenceStore,
          isTrackingEnabled: Bool,
@@ -398,8 +402,11 @@ final class SettingsModel: ObservableObject {
         self.backupWork = backupWork
         self.installedAppCatalog = installedAppCatalog
         catalogChanges = installedAppCatalog.objectWillChange // and the categories and the AI label file's tally
-            .merge(with: WorkTypeCatalog.shared.objectWillChange, NotificationCenter.default.publisher(for: AILabelStore.didSave).map { _ in },
-                   NotificationCenter.default.publisher(for: SessionStore.appPurposesDidChange).map { _ in })
+            .merge(with: WorkTypeCatalog.shared.objectWillChange,
+                   NotificationCenter.default.publisher(for: AILabelStore.didSave).map { _ in },
+                   NotificationCenter.default.publisher(for: SessionStore.appPurposesDidChange)
+                       .filter { [weak self] note in (note.object as AnyObject?) !== self }
+                       .map { _ in })
             .sink { [weak self] _ in self?.objectWillChange.send() }
         clockChanges = NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)
             .merge(with: NotificationCenter.default.publisher(for: .NSCalendarDayChanged))
@@ -575,7 +582,10 @@ final class SettingsModel: ObservableObject {
     /// session store re-derives every card and total from them on change.
     var purposeOverrides: [String: String] {
         get { store.purposeOverrides }
-        set { write { store.savePurposeOverrides(newValue, at: currentDate()) } }
+        set {
+            write { store.savePurposeOverrides(newValue, at: currentDate()) }
+            NotificationCenter.default.post(name: SessionStore.appPurposesDidChange, object: self)
+        }
     }
 
     func saveActivityRule(_ rule: ActivityRule) {

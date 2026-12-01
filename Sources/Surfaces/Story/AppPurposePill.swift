@@ -16,19 +16,6 @@ struct AppPurposeLabel: View {
     }
 }
 
-/// The last category change made in one place, kept so it can be undone there.
-final class PurposeChangeBox: ObservableObject {
-    struct Change: Equatable {
-        let bundleID: String
-        let appName: String
-        let previous: AppPurpose?
-        let now: AppPurpose?
-        /// What the app shows after the change, for the confirmation.
-        let shown: AppPurpose
-    }
-    @Published var last: Change?
-}
-
 /// An app's category as a pill. Clicking it opens the choices; a choice
 /// changes the app everywhere, past days included.
 struct AppPurposePill: View {
@@ -155,32 +142,5 @@ struct AppPurposePicker: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(purpose.displayName), for example \(purpose.examples)")
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-/// "Claude is now Coding, here and in past days. Undo", where the change was made.
-struct PurposeChangeNotice: View {
-    let change: PurposeChangeBox.Change
-    let onUndo: () -> Void
-
-    var body: some View {
-        HStack(spacing: Tokens.Space.s) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(Tokens.Colour.progress)
-                .accessibilityHidden(true)
-            Text(change.now == nil
-                 ? "\(change.appName) is back to Daybook's choice, \(change.shown.displayName)."
-                 : "\(change.appName) is now \(change.shown.displayName), here and in past days.")
-                .font(Tokens.Typography.body)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button("Undo", action: onUndo)
-                .buttonStyle(StoryLinkStyle())
-                .accessibilityLabel("Undo the category change for \(change.appName)")
-        }
-        .padding(.horizontal, 10.zoomed)
-        .padding(.vertical, 6.zoomed)
-        .background(Tokens.Colour.progress.opacity(0.1), in: RoundedRectangle(cornerRadius: Tokens.Radius.nested))
-        .accessibilityElement(children: .combine)
     }
 }
