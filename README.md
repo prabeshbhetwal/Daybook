@@ -29,7 +29,7 @@ problems. Daybook was built around them.
 | **The forgotten timer** | You start a timer, get pulled into a call or lunch, and it runs for an hour nobody worked. Or you forget to start it at all. | After a quiet spell with no keyboard, mouse or trackpad, the session pauses from your last touch. Daybook can also start a session for you once you have been in your work apps for a few minutes. |
 | **Inflated hours** | The total says eight hours, but you know a good part of that was email, video or an open window you were not looking at. | Time in a session counts towards your goal only while you are actually using the Mac. Session time the Mac could not confirm is shown on its own line, never quietly added in. |
 | **Stepping away** | A coffee, a chat with a colleague, a school pickup: the tracker either counts it as work or throws the whole session away. | A short absence is left out without a question. After a longer one, Daybook asks when you come back: a break, work, away, or a fresh start. Nothing is counted as focus unless you say it was work. |
-| **Context switching** | A "coding" hour that was really half chat and half browsing reads the same as an hour of deep work. | Each session shows what its time was spent on, phase by phase, and how deep the work was. A session that held two pieces of work can be split in two, and merged back. |
+| **Context switching** | A "coding" hour that was really half chat and half browsing reads the same as an hour of deep work. | Each session shows what its time was spent on, category by category, with interleaved work kept visible as peer branches rather than hidden under one app. A session that held two pieces of work can be split in two, and merged back. |
 | **No honest record of the day** | By evening you cannot say where the day went, and a spreadsheet of app names does not help. | Today reads as a story, in order, with breaks and gaps in their places. History keeps every day, week, month and year, and you can search it or ask it questions in plain words. |
 | **Trackers that watch too much** | Many trackers upload everything you do to a server, read window titles or take screenshots. | There is no account and no server. Daybook notes which app is in front and for how long, never what is in it. Its AI features run on your Mac and send nothing away. |
 
@@ -45,10 +45,10 @@ problems. Daybook was built around them.
    offers Undo.
 3. **Every half minute becomes evidence.** Daybook sorts each app into a kind
    of activity (Coding, Writing & AI, Design, Chat & email, Browsing & research,
-   Entertainment or Everything else) and turns a session into phases: what you
-   were doing, in order, and whether the work was Deep, Light or Passive. A
-   browser you are typing and clicking in counts as Browsing & research; a
-   browser you are only watching counts as Entertainment.
+   Entertainment or Everything else) and organises each session into a readable
+   timeline of category blocks and apps. A browser you are typing and clicking
+   in counts as active work; a browser you are only watching counts as
+   Entertainment.
 4. **Quiet time is a question, not a guess.** When you go quiet, the session
    pauses from your last touch. When you return, Daybook asks how to count the
    gap. If an app was working for you while you watched, such as an AI agent, a
@@ -151,10 +151,10 @@ Daybook keeps these measures apart and names each one on screen:
 
 ### See where your attention went
 
-- Each session shows its phases: a strip of what the time was spent on,
-  in order, with focused work drawn solid, other counted time drawn quieter
-  and uncounted time (a pause, time away) drawn as an outline, plus a word for
-  how deep the work was.
+- Open any session to see its category proportion bar and chronological tree,
+  with interleaved work shown as peer category branches rather than buried
+  under one dominant app, and the full report (summary, stretches, every app,
+  and an expandable Go deeper visit-by-visit timeline) one click away.
 - Each session also records how it began: whether you started it, one of
   your Activity Rules did or Daybook did, and where its category came from.
   When the activity contradicts the label, the report says so in one line.
@@ -166,15 +166,15 @@ Daybook keeps these measures apart and names each one on screen:
 
 - Today is told as a story: current work at the top, earlier work and rest
   below, with breaks, gaps and app use in their places. Open any session to see
-  its category share with clickable filter pills and unfold a collapsible
-  chronological tree directly beneath it on the timeline: category blocks with
-  timed app windows, mid-session breaks nested where they happened, brief
-  switches under 4 minutes grouped by app under Brief switches, and short pauses
-  bridged quietly without counting them as active time. Long multi-hour days
-  group into collapsible chapters (Late night, Morning, Afternoon, Evening) so
-  the timeline stays readable in History as well as Today. The Phases and Apps
-  used strips tuck behind a Timeline strips toggle while the tree is open, and
-  the full report stays one click away.
+  its category proportion bar and unfold a collapsible chronological tree
+  directly beneath it on the timeline: category blocks with peer branches for
+  interleaved work, mid-session breaks nested where they happened, trivial
+  flickers under a minute folded into Quick glances, and short pauses bridged
+  quietly without counting them as active time. Long multi-hour days group into
+  collapsible chapters (Late night, Morning, Afternoon, Evening) so the timeline
+  stays readable in History as well as Today. Right-clicking any app row jumps
+  straight to Settings › App categories for that app, and See Full Report stays
+  one click away in the session footer.
 - Click the pencil beside an open session's title to rename it or change its
   category directly underneath the title; edits apply to that stretch without
   rewriting earlier stretches. Expand All opens every entry at once, including
@@ -209,8 +209,12 @@ Daybook keeps these measures apart and names each one on screen:
 - Set a daily focus goal, and add up to eight more on Today's goals: a target
   for a category or activity such as Coding, or a limit to stay under for an
   app, a website, or a kind of activity such as Entertainment or Chat & email.
-  An app limit counts all the time that app was in front that day, in a session
-  or not.
+  Category goals unify explicit sessions, matching app categories and enabled
+  activity rules inside focus sessions without double-counting, and Today's
+  rail and the menu bar panel show the same unified goals. Active browser time
+  stays distinct from passive watching so Entertainment limits are judged
+  honestly; an app limit counts all the time that app was in front that day, in
+  a session or not.
 - A streak counts the days in a row that reach the minimum you set.
 - Awards mark milestones from what was recorded, with their rules shown. A
   day when every goal is kept is a Perfect day, and an award a goal earned
@@ -272,6 +276,12 @@ Daybook keeps these measures apart and names each one on screen:
   Each setting sits on the page named for what it changes: how Daybook looks
   and sounds is General, how a session starts, ends and counts is Sessions,
   and what Daybook records, reads, keeps and backs up is Privacy & Data.
+- Settings › Activities opens on App categories, the single place to review and
+  change what kind of work each app counts as (filtered by Recently used,
+  Changed by you or All apps, including non-`/Applications` apps Daybook
+  observed). When Daybook notices repeated co-usage patterns or confirmed
+  filings, it offers calm Apply or Dismiss suggestions at the top without
+  reading window titles or overriding your choices.
 
 ![The explanation card for the Stepping away panel, saying in plain words what each of its four controls does, with an example for each](docs/screenshots/settings-help.png)
 
@@ -487,7 +497,7 @@ Xcode project: one build script compiles every file under `Sources/` with
 
 ## How it is verified
 
-- **2053 headless checks** run from the app binary itself (`--selftest`). They
+- **2067 headless checks** run from the app binary itself (`--selftest`). They
   use an injected clock, isolated preferences and temporary archives, so they
   cover session state transitions, cross-midnight clipping, wake and presence
   handling, persistence failures, accuracy epochs, corrections and Undo,

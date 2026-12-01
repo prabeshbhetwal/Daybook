@@ -623,6 +623,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         updater.onRelaunch = { [weak self] in self?.machineEvents.markUpdateRelaunch() }
         settings.updater = updater; settings.aiCategories = AICategorySource(setting: AIAssignSetting(defaults: .standard), labels: store.aiLabelStore)
+        settings.readAppCategorySuggestions = { [weak self] in self?.store.appCategorySuggestions() ?? [] }
         // New or not by the welcome's own rule: recorded app use alone makes
         // an install an existing one, so its history is not uploaded unasked.
         let isExistingInstall = !FirstRunGate.shouldWelcome(

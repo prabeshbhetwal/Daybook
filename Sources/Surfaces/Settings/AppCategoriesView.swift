@@ -38,6 +38,7 @@ struct AppCategoriesView: View {
     @State private var showsEverythingElse = false
     @State private var consumedSearchID: UInt64 = 0
     @State private var initializedFilter = false
+    @StateObject private var dismissedSuggestions = DismissedSuggestionsBox()
 
     private var overrides: [String: String] { model.purposeOverrides }
 
@@ -65,6 +66,9 @@ struct AppCategoriesView: View {
 
     var body: some View {
         let shown = filteredApps
+        let suggestions = Self.visibleSuggestions(model.appCategorySuggestions,
+                                                  overrides: overrides,
+                                                  dismissed: dismissedSuggestions.ids)
         let byPurpose = Dictionary(grouping: shown) {
             PurposeMap.shownPurpose(for: $0.bundleID, overrides: overrides)
         }
@@ -73,6 +77,9 @@ struct AppCategoriesView: View {
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
+            if !suggestions.isEmpty {
+                suggestionsBlock(suggestions)
+            }
             Picker("Filter apps", selection: Binding(
                 get: { filter },
                 set: { next in
@@ -127,6 +134,61 @@ struct AppCategoriesView: View {
                 .accessibilityLabel("Clear app search")
             }
         }
+    }
+
+    private func suggestionsBlock(_ suggestions: [AppCategorySuggestion]) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            Text("Suggested from your usage")
+                .font(Tokens.Typography.label)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(suggestions) { suggestion in
+                suggestionRow(suggestion)
+            }
+        }
+        .padding(Tokens.Space.s)
+        .background(StoryStyle.well, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+            .strokeBorder(Tokens.Colour.line, lineWidth: 1))
+    }
+
+    private func suggestionRow(_ suggestion: AppCategorySuggestion) -> some View {
+        HStack(alignment: .center, spacing: Tokens.Space.s) {
+            AppIcon(bundleID: suggestion.bundleID, size: 22.zoomed, appName: suggestion.appName)
+            VStack(alignment: .leading, spacing: 2.zoomed) {
+                HStack(spacing: Tokens.Space.xs) {
+                    Text(suggestion.appName)
+                        .font(Tokens.Typography.control)
+                        .lineLimit(1)
+                    Image(systemName: "arrow.right")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .accessibilityHidden(true)
+                    AppPurposeLabel(purpose: suggestion.suggestedPurpose)
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.ink(suggestion.suggestedPurpose.hue))
+                }
+                Text(suggestion.reason)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: Tokens.Space.s)
+            HStack(spacing: Tokens.Space.m) {
+                Button("Apply") {
+                    model.purposeOverrides = PurposeMap.settingOverride(
+                        suggestion.suggestedPurpose, for: suggestion.bundleID, in: overrides)
+                }
+                .buttonStyle(StoryLinkStyle())
+                .accessibilityLabel("Set \(suggestion.appName) to \(suggestion.suggestedPurpose.displayName)")
+                Button("Dismiss") {
+                    dismissedSuggestions.ids.insert(suggestion.id)
+                }
+                .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                .accessibilityLabel("Dismiss suggestion for \(suggestion.appName)")
+            }
+        }
+        .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -292,6 +354,17 @@ struct AppCategoriesView: View {
         }
     }
 
+    /// Filters learned suggestions to those neither dismissed in this session
+    /// nor already overridden explicitly by the user.
+    static func visibleSuggestions(_ suggestions: [AppCategorySuggestion],
+                                   overrides: [String: String],
+                                   dismissed: Set<String>) -> [AppCategorySuggestion] {
+        suggestions.filter { suggestion in
+            !dismissed.contains(suggestion.id)
+                && PurposeMap.override(for: suggestion.bundleID, in: overrides) == nil
+        }
+    }
+
     private static func normalisedID(_ bundleID: String) -> String {
         ActivityRule.normalisedBundleID(bundleID) ?? bundleID.lowercased()
     }
@@ -300,4 +373,9 @@ struct AppCategoriesView: View {
         let tail = bundleID.split(separator: ".").last.map(String.init) ?? bundleID
         return tail.isEmpty ? bundleID : tail
     }
+}
+
+/// In-session dismissed learned suggestions for `AppCategoriesView`.
+private final class DismissedSuggestionsBox: ObservableObject {
+    @Published var ids: Set<String> = []
 }

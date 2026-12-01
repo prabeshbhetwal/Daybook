@@ -108,6 +108,7 @@ struct DayStory: View {
     @ObservedObject var opened: StoryDisclosureState
     /// Optional deep-link into Settings › App categories for a given app name.
     var onManageAppCategory: ((String) -> Void)? = nil
+    @Environment(\.openAppCategories) private var openAppCategories
     @Environment(\.storyEntryInitiallyOpen) private var entryInitiallyOpen
     @Environment(\.focusExpandsEntryDetails) private var expandsDetails
     @Environment(\.focusShowsTimelineLabels) private var showsTimes
@@ -428,12 +429,14 @@ struct DayStory: View {
                 purposeOverrides: store.purposeOverrides,
                 catalogueGeneration: store.evidenceRevision.catalogue,
                 nestedBreaks: sessionBreaks)
+            let manageAppCategory: ((String) -> Void)? = onManageAppCategory
+                ?? openAppCategories.map { open in { open($0) } }
             SessionSpineContainer(tree: chronologyTree, store: store,
                                   timeColumn: timeColumn, railColumn: railColumn,
                                   showsTimes: showsTimes, isHistory: isHistory,
                                   isLastDayRow: isLast,
                                   sessionSpan: sessionSpan,
-                                  onManageAppCategory: onManageAppCategory) { treeState, hasBranches in
+                                  onManageAppCategory: manageAppCategory) { treeState, hasBranches in
                 storyRow(time: session.start,
                          tint: Tokens.Palette.workType(session.workType),
                          dotSize: session.isRunning ? 13.zoomed : 11.zoomed,
@@ -476,7 +479,7 @@ struct DayStory: View {
                                          chronologyTree: chronologyTree,
                                          treeState: treeState,
                                          nestedBreaks: sessionBreaks,
-                                         onManageAppCategory: onManageAppCategory)
+                                         onManageAppCategory: manageAppCategory)
                     }).equatable()
                 }
             }
