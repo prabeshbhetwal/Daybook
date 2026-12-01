@@ -67,4 +67,30 @@ extension DailyGoalList {
         }
         return total.mapValues { min($0, max(0, ring)) }
     }
+
+    /// Subtracts `excluded` intervals from `spans`, returning the remaining
+    /// positive intervals in start order. Used to deduplicate explicit-category
+    /// sessions against app-attributed time inside overlapping focus sessions.
+    static func subtracting(_ excluded: [DateInterval], from spans: [DateInterval]) -> [DateInterval] {
+        let positive = spans.filter { $0.duration > 0 }
+        guard !positive.isEmpty else { return [] }
+        let cuts = merged(excluded)
+        guard !cuts.isEmpty else { return positive.sorted { $0.start < $1.start } }
+        return positive.flatMap { span in
+            ActivityCredit.cut(span, by: cuts).compactMap { $0.by == nil && $0.part.duration > 0 ? $0.part : nil }
+        }.sorted { $0.start < $1.start }
+    }
+
+    /// Merges overlapping or adjacent positive intervals in start order.
+    private static func merged(_ spans: [DateInterval]) -> [DateInterval] {
+        var result: [DateInterval] = []
+        for span in spans.filter({ $0.duration > 0 }).sorted(by: { $0.start < $1.start }) {
+            if let last = result.last, span.start <= last.end {
+                result[result.count - 1] = DateInterval(start: last.start, end: max(last.end, span.end))
+            } else {
+                result.append(span)
+            }
+        }
+        return result
+    }
 }

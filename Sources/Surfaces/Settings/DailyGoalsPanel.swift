@@ -59,21 +59,17 @@ extension SettingsGroups {
     }
 
     private func addGoalRow(_ items: [DailyGoalItem]) -> some View {
-        let free = WorkType.goalable.filter { type in
-            !items.contains { $0.target == .category(type.rawValue) }
-        }
+        let free = DailyGoalList.availableGoalCategories(for: items)
         let freeActivities = DailyGoalList.limitablePurposes.filter { purpose in
             !items.contains { $0.target == .activity(purpose.rawValue) }
         }
-        let freeTargets = DailyGoalList.targetablePurposes.filter { purpose in
-            !items.contains { $0.target == .activity(purpose.rawValue) }
-        }
+        let freeTargets = DailyGoalList.availableTargetPurposes(for: items)
         let full = items.count >= DailyGoalList.maximum
         // Built in typed pieces: one long `+` chain of mixed `.option` literals times out the compiler.
         var menu: [RowMenuItem<AddChoice>] = [.option(.none, full ? "Full" : "Choose")]
         if !full {
             menu += free.map { RowMenuItem<AddChoice>.option(.category($0.rawValue), "\($0.displayName) goal") }
-            menu += freeTargets.map { RowMenuItem<AddChoice>.option(.activityTarget($0.rawValue), "\($0.displayName) in any session") }
+            menu += freeTargets.map { RowMenuItem<AddChoice>.option(.activityTarget($0.rawValue), "\($0.displayName) goal") }
             menu += freeActivities.map { RowMenuItem<AddChoice>.option(.activityLimit($0.rawValue), "\($0.displayName) limit") }
             menu.append(.option(.appLimit, "App limit"))
         }

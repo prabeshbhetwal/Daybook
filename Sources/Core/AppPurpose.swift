@@ -107,6 +107,8 @@ enum PurposeMap {
         "com.tinyspeck.slackmacgap": .fixed(.communication),
         "com.apple.iChat": .fixed(.communication),
         "com.apple.mail": .fixed(.communication),
+        "net.whatsapp.WhatsApp": .fixed(.communication),
+        "desktop.WhatsApp": .fixed(.communication),
 
         // Media
         "com.netflix.Netflix": .fixed(.media),
@@ -139,6 +141,16 @@ enum PurposeMap {
         "com.vivaldi.Vivaldi": .ambiguous(active: .research, passive: .media),
         "com.kagi.kagimacOS": .ambiguous(active: .research, passive: .media),
         "app.zen-browser.zen": .ambiguous(active: .research, passive: .media)
+    ]
+
+    /// AI chat/assistant desktop clients whose real purpose often varies by
+    /// workflow (coding vs writing/research), making them good candidates for
+    /// privacy-safe co-usage learning when not pinned by the user.
+    static let multiPurposeAIApps: Set<String> = [
+        "com.openai.chat",
+        "com.anthropic.claudefordesktop",
+        "com.google.geminimacos",
+        "com.openai.codex"
     ]
 
     /// Set once by the App layer: bundle id → the category the app declares

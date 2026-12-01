@@ -8,8 +8,20 @@ extension SessionStore {
     /// evidence changes, and for today or a day the running session reaches,
     /// until the minute turns over, like the rail's figures it is drawn beside.
     func focusByPurpose(on requested: Date) -> [String: TimeInterval] {
+        focusByPurpose(on: requested, excludingWorkType: nil, excludingSpans: [], ringOverride: nil)
+    }
+
+    /// The day's focus by purpose raw value, optionally excluding stretches of
+    /// `excludingWorkType` and wall-clock intervals in `excludingSpans` so
+    /// unified category goals can union explicit sessions with app-attributed
+    /// work in other focus sessions without double counting.
+    func focusByPurpose(on requested: Date,
+                        excludingWorkType: WorkType?,
+                        excludingSpans: [DateInterval],
+                        ringOverride: TimeInterval?) -> [String: TimeInterval] {
         let calendar = Calendar.current
         let day = calendar.startOfDay(for: requested)
+        let isFiltered = excludingWorkType != nil || !excludingSpans.isEmpty
         let minute = calendar.isDate(day, inSameDayAs: now()) || engine.runningSpan != nil
             ? Int(now().timeIntervalSinceReferenceDate / 60) : 0
         // A changed app category moves time between activities with no new evidence.
@@ -17,7 +29,7 @@ extension SessionStore {
         let overrides = SessionActivityShape.digest(engine.store.purposeOverrides) + "|\(rule.policy.rawValue)|\(rule.limit)"
         let live = minute != 0 ? liveSessionKey
             : LiveSessionKey(isIdle: true, isRunning: false, workType: .deepWork, start: nil, threadID: nil)
-        if let cached = focusByPurposeCache, cached.day == day, cached.revision == evidenceRevision,
+        if !isFiltered, let cached = focusByPurposeCache, cached.day == day, cached.revision == evidenceRevision,
            cached.minute == minute, cached.overrides == overrides, cached.live == live {
             return cached.value
         }
@@ -33,7 +45,7 @@ extension SessionStore {
         // stretch with a focus one it was continued into counts the focus one.
         let rows = entries.flatMap { entry -> [(span: DateInterval, credited: [String: TimeInterval])] in
             guard case .session(let session) = entry else { return [] }
-            let focus = focusIntervals(of: session)
+            let focus = focusIntervals(of: session, excludingWorkType: excludingWorkType, excludingSpans: excludingSpans)
             guard !focus.isEmpty, let shape = sessionActivity(for: session) else { return [] }
             return DailyGoalList.focusSlices(credited: shape.credited, phases: shape.phases,
                                              span: DateInterval(start: session.start, end: max(session.start, session.end)),
@@ -41,22 +53,29 @@ extension SessionStore {
         }
         // The ring's figure worked out afresh: today's published goal moves only on a tick, and a
         // stale one would cap the rows for the whole minute this is held.
-        let ring = focusedActiveSeconds(on: day)
+        let ring = ringOverride ?? focusedActiveSeconds(on: day)
         let sessions = entries.compactMap { entry -> DaySession? in
             if case .session(let session) = entry { return session } else { return nil }
         }
+        let agentSessions: [DaySession] = excludingWorkType == nil
+            ? sessions
+            : sessions.filter { $0.workType != excludingWorkType }
         let value = DailyGoalList.focusByPurpose(rows: rows, ring: ring)
-            .merging(agentFocusByPurpose(sessions, on: day, rule: rule), uniquingKeysWith: +)
+            .merging(agentFocusByPurpose(agentSessions, on: day, rule: rule), uniquingKeysWith: +)
             .mapValues { min($0, max(0, ring)) }
-        focusByPurposeCache = (day, evidenceRevision, minute, overrides, live, value)
+        if !isFiltered {
+            focusByPurposeCache = (day, evidenceRevision, minute, overrides, live, value)
+        }
         return value
     }
 
     /// The spans of a row's stretches filed under a category that counts as focus. A row's own
     /// category is its first stretch's, so each record is asked for its own.
-    func focusIntervals(of session: DaySession) -> [DateInterval] {
+    func focusIntervals(of session: DaySession,
+                        excludingWorkType: WorkType? = nil,
+                        excludingSpans: [DateInterval] = []) -> [DateInterval] {
         let records = engine.archive.records.filter { session.recordIDs.contains($0.id) }
-        let counted = records.filter { $0.workType.countsAsFocus }
+        let counted = records.filter { $0.workType.countsAsFocus && $0.workType != excludingWorkType }
             .map { DateInterval(start: $0.start, end: max($0.start, $0.end)) }
         // A stretch with no record yet is the running one: it counts as the session now running is filed.
         let recorded = records.map { DateInterval(start: $0.start, end: max($0.start, $0.end)) }
@@ -64,8 +83,10 @@ extension SessionStore {
         let unrecorded = session.spans.filter { span in
             !recorded.contains { ($0.intersection(with: span)?.duration ?? 0) > 0 }
         }
-        let runningCounts = session.isRunning ? engine.activeWorkType.countsAsFocus : session.workType.countsAsFocus
-        return counted + (runningCounts ? unrecorded : [])
+        let liveType = session.isRunning ? engine.activeWorkType : session.workType
+        let runningCounts = liveType.countsAsFocus && liveType != excludingWorkType
+        let combined = counted + (runningCounts ? unrecorded : [])
+        return excludingSpans.isEmpty ? combined : DailyGoalList.subtracting(excludingSpans, from: combined)
     }
 
     /// The activity targets in use, with the day's count of each. A closed day with a saved result
@@ -78,11 +99,16 @@ extension SessionStore {
             ? engine.store.goalResultsByDay[DailyGoalList.dayKey(day, calendar: calendar)] ?? [] : []
         let unsaved = targets.contains { target in !saved.contains { $0.goalID == target.id } }
         let credit = unsaved ? focusByPurpose(on: day) : [:]
+        let categoryCredits = unsaved ? storyRailDay(on: day).creditByCategory : [:]
+        let goalable = WorkType.goalable
         return targets.map { target in
             if let result = saved.first(where: { $0.goalID == target.id }) {
                 return (target.id, target.purpose, result.amount, result.counted)
             }
-            return (target.id, target.purpose, target.goal, credit[target.purpose.rawValue] ?? 0)
+            let byPurpose = credit[target.purpose.rawValue] ?? 0
+            let byCategory = target.purpose.matchingWorkType(in: goalable)
+                .flatMap { categoryCredits[$0.rawValue] } ?? 0
+            return (target.id, target.purpose, target.goal, max(byPurpose, byCategory))
         }
     }
 }

@@ -12,20 +12,115 @@ struct CategoryGoalStatus: Equatable, Identifiable {
     var share: Double { goal > 0 ? min(1, achieved / goal) : 0 }
 }
 
+/// One unified goal row shared by the menu-bar panel (`PopoverGoalsCard`) and
+/// Story rail calculations so both surfaces report identical targets and limits.
+struct UnifiedGoalRow: Equatable, Identifiable {
+    enum Kind: Equatable {
+        case categoryTarget(WorkType)
+        case activityTarget(AppPurpose)
+        case appLimit(bundleID: String)
+        case activityLimit(purpose: AppPurpose, unjudged: Bool)
+    }
+
+    let id: String
+    let name: String
+    let symbolName: String?
+    let hue: WorkTypeHue?
+    let goal: TimeInterval
+    let achieved: TimeInterval
+    let kind: Kind
+
+    var isTarget: Bool {
+        switch kind {
+        case .categoryTarget, .activityTarget: return true
+        case .appLimit, .activityLimit: return false
+        }
+    }
+
+    var isMet: Bool {
+        if isTarget { return achieved >= goal }
+        return !DailyGoalList.limitStatus(used: achieved, limit: goal).isOver
+    }
+
+    /// Capped at 1: a bar, not a percentage.
+    var share: Double { goal > 0 ? min(1, achieved / goal) : 0 }
+}
+
 extension SessionStore {
     /// The goal list as stored, for the card and the settings. Eight at most,
     /// so reading it each redraw is a few microseconds.
     var goalItems: [DailyGoalItem] { engine.store.dailyGoalItems }
 
-    /// Category goals, each against the day's focus with app use recorded:
-    /// the ring's own accounting, so a row never outruns it. Empty when no
-    /// category has a goal.
+    /// Category goals, each against the day's unified focus credit (explicit
+    /// sessions unioned with matching apps inside any focus session, capped at
+    /// the ring). Empty when no category has a goal.
     func categoryGoals(on day: Date) -> [CategoryGoalStatus] {
         let credit = storyRailDay(on: day).creditByCategory
         return WorkType.startable.compactMap { type in
             guard let goal = type.dailyGoal, goal > 0 else { return nil }
             return CategoryGoalStatus(type: type, goal: goal, achieved: credit[type.rawValue] ?? 0)
         }
+    }
+
+    /// Every active goal row for `day` (category targets, activity targets,
+    /// app limits, and activity limits) in the same order and figures as
+    /// `StoryRail`. Deduplicates an activity target when a category target
+    /// already represents the same `AppPurpose`.
+    func unifiedGoalRows(on day: Date) -> [UnifiedGoalRow] {
+        let reading = storyRailDay(on: day)
+        let cats = categoryGoals(on: day)
+        let coveredPurposes = Set(cats.compactMap { AppPurpose.matching(workType: $0.type) })
+        var rows: [UnifiedGoalRow] = cats.map { item in
+            UnifiedGoalRow(id: "cat-\(item.type.rawValue)",
+                           name: item.type.displayName,
+                           symbolName: item.type.symbolName,
+                           hue: item.type.hue,
+                           goal: item.goal,
+                           achieved: item.achieved,
+                           kind: .categoryTarget(item.type))
+        }
+        for target in activityTargets(on: day) where !coveredPurposes.contains(target.purpose) {
+            rows.append(UnifiedGoalRow(id: "act-\(target.id.uuidString)",
+                                       name: target.purpose.displayName,
+                                       symbolName: target.purpose.symbolName,
+                                       hue: target.purpose.hue,
+                                       goal: target.goal,
+                                       achieved: target.achieved,
+                                       kind: .activityTarget(target.purpose)))
+        }
+        let isToday = Calendar.current.isDate(day, inSameDayAs: now())
+        if isToday {
+            for limit in appLimits(ranked: reading.apps) {
+                rows.append(UnifiedGoalRow(id: "app-\(limit.bundleID)",
+                                           name: limit.name,
+                                           symbolName: nil,
+                                           hue: nil,
+                                           goal: limit.limit,
+                                           achieved: limit.used,
+                                           kind: .appLimit(bundleID: limit.bundleID)))
+            }
+            for limit in activityLimits(ranked: reading.apps, on: day) {
+                rows.append(UnifiedGoalRow(id: "lim-\(limit.id.uuidString)",
+                                           name: limit.purpose.displayName,
+                                           symbolName: limit.purpose.symbolName,
+                                           hue: nil,
+                                           goal: limit.limit,
+                                           achieved: limit.used,
+                                           kind: .activityLimit(purpose: limit.purpose, unjudged: limit.unjudged)))
+            }
+        }
+        return rows
+    }
+
+    /// How recorded beats classified ambiguous browsers on `day`, so activity
+    /// limits read real active vs passive browser use instead of marking active
+    /// browser hours as unread.
+    func browserBeatClassification(on day: Date) -> BrowserBeatClassification {
+        guard activityEvidence.enabled,
+              let bounds = Calendar.current.dateInterval(of: .day, for: day) else { return .empty }
+        let beats = activityEvidence.archive.beats(in: bounds)
+        guard !beats.isEmpty else { return .empty }
+        return BrowserBeatClassification.from(beats: beats, overrides: engine.store.purposeOverrides)
     }
 
     /// The app limits that count today, with the day's recorded use of each,
@@ -44,11 +139,14 @@ extension SessionStore {
     }
 
     /// The activity limits that count today, with the day's use of each, from
-    /// the same app totals as `appLimits` and judged as the closed day will be.
-    func activityLimits(ranked apps: [AppRank]) -> [(id: UUID, purpose: AppPurpose, limit: TimeInterval,
+    /// the same app totals as `appLimits` plus beat-classified browser activity,
+    /// judged as the closed day will be.
+    func activityLimits(ranked apps: [AppRank], on day: Date? = nil) -> [(id: UUID, purpose: AppPurpose, limit: TimeInterval,
                                                      used: TimeInterval, unjudged: Bool)] {
-        DailyGoalList.activityLimitStatus(goalItems, apps: apps.map { ($0.bundleID, $0.total) },
-                                          overrides: engine.store.purposeOverrides)
+        let targetDay = day ?? selectedDay
+        return DailyGoalList.activityLimitStatus(goalItems, apps: apps.map { ($0.bundleID, $0.total) },
+                                                 overrides: engine.store.purposeOverrides,
+                                                 browserBeats: browserBeatClassification(on: targetDay))
     }
 
     /// Keeps today's goals in the day's snapshot (as they stood at the day's last
@@ -60,6 +158,7 @@ extension SessionStore {
     /// than judged on no evidence. Called on every refresh and on the day's
     /// rollover, since an app left running across midnight refreshes neither way alone.
     func recordGoalResultsIfNewDay() {
+        notifyIfTaxonomyChanged()
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: now())
         let key = DailyGoalList.dayKey(today, calendar: calendar)
@@ -92,10 +191,17 @@ extension SessionStore {
             let appUse = Dictionary(reading.apps.map { ($0.bundleID, $0.total) }, uniquingKeysWith: +)
             let dayApps = reading.apps.map { ($0.bundleID, $0.total) }
             let overrides = engine.store.purposeOverrides
-            let byPurpose = DailyGoalList.activityTargets(goals).isEmpty ? [:] : focusByPurpose(on: day)
+            let browserBeats = browserBeatClassification(on: day)
+            var byPurpose = DailyGoalList.activityTargets(goals).isEmpty ? [:] : focusByPurpose(on: day)
+            for target in DailyGoalList.activityTargets(goals) {
+                if let matched = target.purpose.matchingWorkType(in: WorkType.goalable),
+                   let unified = reading.creditByCategory[matched.rawValue] {
+                    byPurpose[target.purpose.rawValue] = max(byPurpose[target.purpose.rawValue] ?? 0, unified)
+                }
+            }
             if let results = GoalDayResults.close(goals: goals, credit: reading.creditByCategory, appUse: appUse,
-                                                  purposeUse: DailyGoalList.purposeUse(apps: dayApps, overrides: overrides),
-                                                  unreadUse: DailyGoalList.unreadUse(apps: dayApps, overrides: overrides),
+                                                  purposeUse: DailyGoalList.purposeUse(apps: dayApps, overrides: overrides, browserBeats: browserBeats),
+                                                  unreadUse: DailyGoalList.unreadUse(apps: dayApps, overrides: overrides, browserBeats: browserBeats),
                                                   focusByPurpose: byPurpose) {
                 recorded[dayKey] = results
                 changed = true

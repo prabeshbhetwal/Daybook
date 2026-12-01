@@ -5,9 +5,12 @@ import Foundation
 enum AITrigger {
     /// Asked about: an automatic session whose category is still the app's own guess, with a stored shape
     /// that has a fingerprint, at least `modelMinCounted` of counted time, no remembered correction for its
-    /// kind (the person's earlier word beats the model's), and evidence that is unclear. A session the
-    /// person or a rule filed, or one that began by hand, already carries the person's choice.
-    static func shouldAsk(record: SessionRecord, shape: SessionActivityShape, hasCorrection: Bool) -> Bool {
+    /// kind (the person's earlier word beats the model's), and either unclear evidence OR a clear focused
+    /// session filed under generic Deep work while the person keeps their own focus categories (so coding or
+    /// project sessions can be filed under the user's real categories instead of staying trapped in Deep work).
+    /// A session the person or a rule filed, or one that began by hand, already carries the person's choice.
+    static func shouldAsk(record: SessionRecord, shape: SessionActivityShape, hasCorrection: Bool,
+                          hasCustomFocusCategories: Bool = WorkType.startable.contains { !$0.isBuiltIn && $0.countsAsFocus }) -> Bool {
         guard !hasCorrection, record.effectiveOrigin == .automatic, record.effectiveCategorySource == .builtIn,
               shape.fingerprint != nil, shape.countedSeconds >= AILabelConstants.modelMinCounted else { return false }
         let total = shape.credited.values.reduce(0, +)
@@ -16,8 +19,12 @@ enum AITrigger {
         let ranked = Self.ranked(shape.credited)
         let top = ranked[0]
         let next = ranked.count > 1 ? ranked[1].value : 0
-        return isUnclear(topShare: top.value / total, lead: (top.value - next) / total,
-                         topIsFocused: AppPurpose(rawValue: top.key)?.isFocused ?? false)
+        let topIsFocused = AppPurpose(rawValue: top.key)?.isFocused ?? false
+        if isUnclear(topShare: top.value / total, lead: (top.value - next) / total,
+                     topIsFocused: topIsFocused) {
+            return true
+        }
+        return topIsFocused && record.workType == .deepWork && hasCustomFocusCategories
     }
 
     /// A shape's credited activities, largest first and ties by name, so the same shape always names the same
