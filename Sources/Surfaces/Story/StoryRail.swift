@@ -456,20 +456,18 @@ struct StoryRail: View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             Divider()
             ForEach(categories, id: \.type) { item in
-                // A session named "Coding" under Deep work is not here: the
-                // goal counts the category, and says so. An activity goal counts it.
                 goalTargetRow(symbol: item.type.symbolName, tint: Tokens.Palette.workType(item.type),
                               name: item.type.displayName, goal: item.goal, achieved: item.achieved,
-                              help: "Counts sessions filed under \(item.type.displayName)")
+                              help: "Counts sessions filed under \(item.type.displayName), plus matching apps and activity rules inside other focus sessions.")
             }
             ForEach(activityTargets, id: \.id) { item in activityTargetRow(item) }
             ForEach(appLimits, id: \.bundleID) { limit in limitRow(limit) }
             ForEach(activityLimits, id: \.id) { limit in
                 limitRow((limit.purpose.rawValue, limit.purpose.displayName, limit.limit, limit.used),
                          symbol: limit.purpose.symbolName,
-                         // Browser time with no purpose could break it: the day will not count it as kept.
+                         // Unmeasured browser time could break it: the day will not count it as kept.
                          unread: limit.unjudged,
-                         help: "Counts every app Daybook files under \(limit.purpose.displayName) \(isShowingToday ? "today" : "that day"), in a session or not. Browsers count only with a purpose you set.")
+                         help: "Counts every app under \(limit.purpose.displayName) \(isShowingToday ? "today" : "that day"), in a session or not. Passive browser watching counts as Entertainment; active browsing counts as work unless you set a category in Settings.")
             }
             ForEach(siteLimits, id: \.id) { limit in siteLimitRow(limit) }
         }

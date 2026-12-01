@@ -96,6 +96,38 @@ enum UnifiedCategoryAndGoalChecks: CheckSuite {
                    &problems)
             expect(unified <= ring + 0.01,
                    "unified Coding credit \(unified)s exceeded the daily focus ring \(ring)s", &problems)
+
+            // Merged thread starting as Deep work with a later Coding stretch carrying an Agent lane:
+            // excluding custom.coding must exclude that stretch's agent lane instead of double counting it.
+            persistence.agentQuietPolicy = .countAsWork
+            let mergedThreadID = UUID()
+            let t0 = clock.value
+            let deepStretch = SessionRecord(id: UUID(), name: "Mixed thread", workType: .deepWork,
+                                            start: t0, end: t0.addingTimeInterval(10 * 60),
+                                            workSeconds: 10 * 60, detectedApp: "com.apple.Notes",
+                                            threadID: mergedThreadID, isAuto: false, pausedSpans: [])
+            let codingStretch = SessionRecord(id: UUID(), name: "Mixed thread",
+                                              workType: WorkType(rawValue: "custom.coding"),
+                                              start: t0.addingTimeInterval(15 * 60),
+                                              end: t0.addingTimeInterval(25 * 60),
+                                              workSeconds: 10 * 60, detectedApp: "com.apple.dt.Xcode",
+                                              threadID: mergedThreadID, isAuto: false, pausedSpans: [],
+                                              agentSpans: [AgentSpan(start: t0.addingTimeInterval(15 * 60),
+                                                                     end: t0.addingTimeInterval(25 * 60),
+                                                                     since: t0.addingTimeInterval(15 * 60),
+                                                                     app: "com.apple.dt.Xcode")])
+            engine.archive.append(deepStretch)
+            engine.archive.append(codingStretch)
+            clock.advance(26 * 60)
+            store.refresh()
+
+            let excluded = store.focusByPurpose(on: start,
+                                                excludingWorkType: WorkType(rawValue: "custom.coding"),
+                                                excludingSpans: [],
+                                                ringOverride: nil)["coding"] ?? 0
+            expect(abs(excluded - 3_600) <= 60,
+                   "excluding custom.coding must exclude merged-thread Coding stretch agent lane, got \(excluded)s",
+                   &problems)
             return problems
         }
     }
@@ -527,6 +559,11 @@ enum UnifiedCategoryAndGoalChecks: CheckSuite {
             let storeSuggestions = store.appCategorySuggestions()
             expect(storeSuggestions.contains { $0.id == "com.openai.chat" && $0.suggestedPurpose == .coding },
                    "SessionStore.appCategorySuggestions() missed ChatGPT -> coding: \(storeSuggestions)", &problems)
+            expect(store.appCategorySuggestions() == storeSuggestions,
+                   "cached SessionStore.appCategorySuggestions() differed on repeated call", &problems)
+            store.setAppPurpose(.coding, for: "com.openai.chat")
+            expect(!store.appCategorySuggestions().contains { $0.id == "com.openai.chat" },
+                   "cached SessionStore.appCategorySuggestions() did not invalidate after setting override", &problems)
             return problems
         }
     }

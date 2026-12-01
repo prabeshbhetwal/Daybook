@@ -57,11 +57,11 @@ extension SessionStore {
         let sessions = entries.compactMap { entry -> DaySession? in
             if case .session(let session) = entry { return session } else { return nil }
         }
-        let agentSessions: [DaySession] = excludingWorkType == nil
-            ? sessions
-            : sessions.filter { $0.workType != excludingWorkType }
         let value = DailyGoalList.focusByPurpose(rows: rows, ring: ring)
-            .merging(agentFocusByPurpose(agentSessions, on: day, rule: rule), uniquingKeysWith: +)
+            .merging(agentFocusByPurpose(sessions, on: day, rule: rule,
+                                         excludingWorkType: excludingWorkType,
+                                         excludingSpans: excludingSpans),
+                     uniquingKeysWith: +)
             .mapValues { min($0, max(0, ring)) }
         if !isFiltered {
             focusByPurposeCache = (day, evidenceRevision, minute, overrides, live, value)

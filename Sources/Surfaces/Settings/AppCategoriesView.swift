@@ -66,9 +66,11 @@ struct AppCategoriesView: View {
 
     var body: some View {
         let shown = filteredApps
-        let suggestions = Self.visibleSuggestions(model.appCategorySuggestions,
-                                                  overrides: overrides,
-                                                  dismissed: dismissedSuggestions.ids)
+        let suggestions = isSearching
+            ? []
+            : Self.visibleSuggestions(model.appCategorySuggestions,
+                                      overrides: overrides,
+                                      dismissed: dismissedSuggestions.ids)
         let byPurpose = Dictionary(grouping: shown) {
             PurposeMap.shownPurpose(for: $0.bundleID, overrides: overrides)
         }

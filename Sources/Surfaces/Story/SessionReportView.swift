@@ -228,19 +228,14 @@ struct SessionReportView: View {
     private var apps: some View {
         section("Every app in this session") {
             ForEach(Array(report.apps.enumerated()), id: \.element.id) { _, app in
-                HStack(spacing: Tokens.Space.s) {
-                    StoryAppRow(app: app)
-                    if let store = purposeStore {
-                        quietCategoryBadge(store.appPurpose(app.bundleID))
-                    }
-                }
-                .contextMenu {
-                    if let openAppCategories {
-                        Button("Change Category in Settings…") {
-                            openAppCategories(app.appName)
+                reportAppRow(app, purpose: purposeStore?.appPurpose(app.bundleID))
+                    .contextMenu {
+                        if let openAppCategories {
+                            Button("Change Category in Settings…") {
+                                openAppCategories(app.appName)
+                            }
                         }
                     }
-                }
             }
             if let openAppCategories {
                 Button("Manage app categories in Settings") {
@@ -251,6 +246,45 @@ struct SessionReportView: View {
                 .accessibilityHint("Opens Settings to assign categories for your apps")
             }
         }
+    }
+
+    /// Full-width app bar with the quiet category badge inline beside the app
+    /// name so every row's duration and progress bar share one right edge.
+    private func reportAppRow(_ app: AppRank, purpose: AppPurpose?) -> some View {
+        let spoken = purpose.map {
+            "\(app.appName), \($0.displayName), \(Tokens.spent(app.total)), \(DurationText.percent(app.share, spoken: true))"
+        } ?? "\(app.appName), \(Tokens.spent(app.total)), \(DurationText.percent(app.share, spoken: true))"
+        return VStack(spacing: Tokens.Space.xs) {
+            HStack(spacing: 6.zoomed) {
+                AppIcon(bundleID: app.bundleID, size: 14.zoomed, appName: app.appName)
+                Text(app.appName)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(app.appName)
+                if let purpose {
+                    quietCategoryBadge(purpose)
+                }
+                Spacer(minLength: Tokens.Space.xs)
+                Text(durations: Tokens.preciseDuration(app.total))
+                    .monospacedDigit()
+                    .fixedSize()
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+            .font(Tokens.Typography.body)
+            GeometryReader { geometry in
+                Capsule().fill(StoryStyle.line)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Tokens.Palette.appUse)
+                            .frame(width: geometry.size.width * min(1, max(0, app.share)))
+                    }
+            }
+            .frame(height: 3.zoomed)
+        }
+        .padding(.vertical, 3.zoomed)
+        .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
     }
 
     /// Quiet, read-only category indicator beside an app row. Category edits

@@ -148,6 +148,25 @@ enum ReportAndSettingsRedesignChecks: CheckSuite {
         expect(searchByBundle.map(\.bundleID) == ["company.thebrowser.dia"],
                "search should also match bundle ID, got \(searchByBundle.map(\.bundleID))", &problems)
 
+        let rawSuggestions = [
+            AppCategorySuggestion(bundleID: "com.openai.chat", appName: "ChatGPT",
+                                  currentPurpose: .writingAI, suggestedPurpose: .coding,
+                                  source: .coUsagePattern, confidence: 0.9, sessionCount: 4,
+                                  reason: "Used alongside Xcode in 4 sessions"),
+            AppCategorySuggestion(bundleID: "company.thebrowser.dia", appName: "Dia",
+                                  currentPurpose: .writingAI, suggestedPurpose: .coding,
+                                  source: .coUsagePattern, confidence: 0.85, sessionCount: 3,
+                                  reason: "Used alongside Terminal in 3 sessions"),
+        ]
+        // ChatGPT is already overridden in `overrides`; dismissing Dia hides both.
+        let unDismissed = AppCategoriesView.visibleSuggestions(rawSuggestions, overrides: overrides, dismissed: [])
+        expect(unDismissed.map(\.id) == ["company.thebrowser.dia"],
+               "visibleSuggestions must hide already-overridden apps, got \(unDismissed.map(\.id))", &problems)
+        let afterDismiss = AppCategoriesView.visibleSuggestions(
+            rawSuggestions, overrides: overrides, dismissed: ["company.thebrowser.dia"])
+        expect(afterDismiss.isEmpty,
+               "visibleSuggestions must hide dismissed apps in-session, got \(afterDismiss.map(\.id))", &problems)
+
         return problems
     }
 

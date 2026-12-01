@@ -38,6 +38,51 @@ private final class TaxonomyStampTracker {
     }
 }
 
+/// Weak-key cache for `SessionStore.appCategorySuggestions(lookbackDays:)` so
+/// SwiftUI redraws (such as typing in Settings › App categories) never rescan
+/// the full usage archive while keeping `SessionStore` immediately deallocatable.
+private final class AppCategorySuggestionsCache {
+    struct Key: Equatable {
+        let revision: SessionStore.EvidenceRevision
+        let taxonomyStamp: String
+        let corrections: CategoryCorrections
+        let day: Date
+        let lookbackDays: Int
+    }
+
+    private struct Entry {
+        weak var store: SessionStore?
+        var key: Key
+        var value: [AppCategorySuggestion]
+    }
+
+    private static let lock = NSLock()
+    private static var entries: [ObjectIdentifier: Entry] = [:]
+
+    static func value(for store: SessionStore, key: Key) -> [AppCategorySuggestion]? {
+        lock.lock()
+        defer { lock.unlock() }
+        let id = ObjectIdentifier(store)
+        guard let entry = entries[id], entry.store === store, entry.key == key else { return nil }
+        return entry.value
+    }
+
+    static func store(_ value: [AppCategorySuggestion], for store: SessionStore, key: Key) {
+        lock.lock()
+        defer { lock.unlock() }
+        if entries.count > 16 {
+            entries = entries.filter { $0.value.store != nil }
+        }
+        entries[ObjectIdentifier(store)] = Entry(store: store, key: key, value: value)
+    }
+
+    static func invalidate(_ store: SessionStore) {
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeValue(forKey: ObjectIdentifier(store))
+    }
+}
+
 /// App categories as the story shows and corrects them. A correction is a
 /// `purposeOverrides` entry: it changes the app everywhere, past days
 /// included, because every shape and total is derived from it.
@@ -66,6 +111,7 @@ extension SessionStore {
         engine.store.savePurposeOverrides(PurposeMap.settingOverride(purpose, for: bundleID, in: overrides), at: now())
         storyRailDayCache = nil
         focusByPurposeCache = nil
+        AppCategorySuggestionsCache.invalidate(self)
         TaxonomyStampTracker.record(self, stamp: taxonomyChangeStamp)
         refresh()
         NotificationCenter.default.post(name: Self.appPurposesDidChange, object: self)
@@ -75,15 +121,31 @@ extension SessionStore {
     /// Calm, privacy-safe per-app category suggestions learned from confirmed
     /// session filings and repeated co-usage alongside anchor apps. Never
     /// overwrites explicit Settings overrides and never reads window titles.
+    /// Cached per evidence revision, taxonomy stamp, corrections state, day,
+    /// and lookback window so Settings redraws stay O(1).
     func appCategorySuggestions(lookbackDays: Int = AppCategoryLearner.defaultLookbackDays) -> [AppCategorySuggestion] {
+        let moment = now()
+        let day = Calendar.current.startOfDay(for: moment)
+        let corrections = categoryCorrections.corrections
+        let key = AppCategorySuggestionsCache.Key(
+            revision: evidenceRevision,
+            taxonomyStamp: taxonomyChangeStamp,
+            corrections: corrections,
+            day: day,
+            lookbackDays: lookbackDays)
+        if let cached = AppCategorySuggestionsCache.value(for: self, key: key) {
+            return cached
+        }
         let segments = effectiveUsageSnapshot?.sessions ?? usage?.sessions ?? []
-        return AppCategoryLearner.suggestions(
+        let computed = AppCategoryLearner.suggestions(
             sessions: engine.archive.records,
             usage: segments,
             overrides: engine.store.purposeOverrides,
-            corrections: categoryCorrections.corrections,
-            now: now(),
+            corrections: corrections,
+            now: moment,
             lookbackDays: lookbackDays)
+        AppCategorySuggestionsCache.store(computed, for: self, key: key)
+        return computed
     }
 
     /// Invalidates goal/rail caches and notifies SwiftUI observers whenever
@@ -93,6 +155,7 @@ extension SessionStore {
         guard TaxonomyStampTracker.update(self, to: taxonomyChangeStamp) else { return }
         storyRailDayCache = nil
         focusByPurposeCache = nil
+        AppCategorySuggestionsCache.invalidate(self)
         objectWillChange.send()
     }
 
