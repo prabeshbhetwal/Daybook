@@ -487,7 +487,7 @@ Xcode project: one build script compiles every file under `Sources/` with
 
 ## How it is verified
 
-- **2050 headless checks** run from the app binary itself (`--selftest`). They
+- **2053 headless checks** run from the app binary itself (`--selftest`). They
   use an injected clock, isolated preferences and temporary archives, so they
   cover session state transitions, cross-midnight clipping, wake and presence
   handling, persistence failures, accuracy epochs, corrections and Undo,

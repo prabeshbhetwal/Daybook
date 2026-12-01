@@ -198,9 +198,24 @@ extension SessionEngine {
     }
 
     /// D8 — the first away event wins; later ones are ignored while one is open.
-    func recordAway(_ trigger: AwayTrigger) {
+    /// `startedAt` backdates an automatic sleep/lock to the last confirmed input
+    /// when the person had already stepped away before the Mac went to sleep.
+    func recordAway(_ trigger: AwayTrigger, startedAt: Date? = nil) {
         guard awayInterval == nil else { return }
-        awayInterval = (start: now(), trigger: trigger)
+        let current = now()
+        let start: Date
+        if let startedAt {
+            let floor: Date
+            if case .awaitingUserDecision = state {
+                floor = min(max(awayReturnedAt ?? .distantPast, decisionStartDate ?? .distantPast), current)
+            } else {
+                floor = pauseFloor
+            }
+            start = min(max(startedAt, floor), current)
+        } else {
+            start = current
+        }
+        awayInterval = (start: start, trigger: trigger)
         // Persist immediately so a power loss while locked still knows when the
         // away interval began, rather than falling back to the last transition.
         persist()

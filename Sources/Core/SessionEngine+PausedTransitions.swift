@@ -37,7 +37,7 @@ extension SessionEngine {
                 endWatchingPause(endingAt: ended)
                 enterPause(reason: .idle, at: ended)
             }
-        case (.paused(.watching), .awayBegan(let trigger)):
+        case (.paused(.watching), .awayBegan(let trigger, _)):
             // A lock or sleep during the watching: the watched stretch closes
             // here and the absence begins now, so the question on return is
             // about the time away, not the film before it.
@@ -108,8 +108,8 @@ extension SessionEngine {
             } else {
                 leavePause()
             }
-        case (.paused, .awayBegan(let trigger)):
-            recordAway(trigger)
+        case (.paused, .awayBegan(let trigger, let startedAt)):
+            recordAway(trigger, startedAt: startedAt)
         case (.paused(let reason), .awayEnded):
             // Already paused, so the pause accounts for the away time — unless
             // the absence began *before* the pause did. A lid closed at 15:50

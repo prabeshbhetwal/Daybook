@@ -922,14 +922,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         monitor.onScreenLocked = { [weak self] in
             self?.screenLocked = true
             self?.store.screenLocked = true
-            self?.engine.transition(on: .awayBegan(trigger: .screenLock))
+            self?.store.beginSystemAway(trigger: .screenLock)
             self?.tracker.suspend()
             self?.sampleInput(absent: true)
             self?.scheduleAutomation()
         }
         monitor.onSystemWillSleep = { [weak self] in
             self?.machineSleeping = true
-            self?.engine.transition(on: .awayBegan(trigger: .systemSleep))
+            self?.store.beginSystemAway(trigger: .systemSleep)
             self?.tracker.suspend()
             self?.sampleInput(absent: true)
             self?.scheduleAutomation()

@@ -47,8 +47,16 @@ extension SessionStore {
             return "Not counted. You're in \(engine.currentAppName) now, and "
                 + "\(activeIntent) stays in Continue today."
         }
-        return "Not counted. \(activeIntent) continues, "
-            + "\(Tokens.duration(threadElapsed)) so far."
+        var line = "Not counted. \(activeIntent) continues, \(Tokens.duration(threadElapsed)) so far"
+        if let range = engine.pendingAwayRange ?? pendingAwayRange,
+           let spans = engine.agentSpansSoFar(until: range.start) {
+            let unattended = spans.filter { !$0.isAlongside && $0.end <= range.start.addingTimeInterval(1) }
+            let agentSeconds = AgentLane.seconds(unattended)
+            if agentSeconds >= 60 {
+                line += " (includes \(Tokens.duration(agentSeconds)) agent activity before \(Tokens.timeOfDayOnly(range.start)))"
+            }
+        }
+        return line + "."
     }
 
     /// Whether an app belongs to the running piece of work: its primary app or
