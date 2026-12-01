@@ -342,10 +342,29 @@ struct StoryRail: View {
 
     // MARK: - Daily goal
 
+    /// Card heading for the goals tile: "Today's goals" only when showing
+    /// today, and "Daily goals" beside the date when reading a past day.
+    static func goalsTileTitle(isToday: Bool) -> String {
+        isToday ? "Today's goals" : "Daily goals"
+    }
+
+    /// Label for the goal-accounting line inside the goals info popover.
+    static func goalsEquationHeading(for day: Date, isToday: Bool,
+                                     calendar: Calendar = .current,
+                                     locale: Locale = .current) -> String {
+        isToday ? "Today" : Tokens.dayLabel(day, calendar: calendar, locale: locale)
+    }
+
+    private var isShowingToday: Bool {
+        day == nil ? store.isToday : Calendar.current.isDate(shownDay, inSameDayAs: store.now())
+    }
+
     /// The day's focus total is the headline's; this card is the goal's.
     private func focusTile(_ evidence: StoryUsageBreakdown) -> some View {
         let goal = railGoal
-        return StoryTile(title: "Today's goals", trailing: day.map { Tokens.dayLabel($0) },
+        let trailingLabel = day.map { Tokens.dayLabel($0) } ?? (store.isToday ? nil : store.dayLabel)
+        return StoryTile(title: Self.goalsTileTitle(isToday: isShowingToday),
+                         trailing: trailingLabel,
                          info: goalsHelp(logged: evidence.focused, counted: goal.achieved)) {
             HStack(alignment: .bottom, spacing: Tokens.Space.m) {
                 VStack(alignment: .leading, spacing: Tokens.Space.xs) {
@@ -419,7 +438,8 @@ struct StoryRail: View {
                        HelpEntry("Limits", "A row marked as a limit is an app you want to keep under a time. "
                                  + "It counts all the time the app was in front, in a session or not.")]
         if let equation = StoryRailFigures.goalEquation(logged: logged, counted: counted) {
-            entries.append(HelpEntry("Today", equation + "."))
+            entries.append(HelpEntry(Self.goalsEquationHeading(for: shownDay, isToday: isShowingToday),
+                                     equation + "."))
         }
         return entries
     }
@@ -449,7 +469,7 @@ struct StoryRail: View {
                          symbol: limit.purpose.symbolName,
                          // Browser time with no purpose could break it: the day will not count it as kept.
                          unread: limit.unjudged,
-                         help:"Counts every app Daybook files under \(limit.purpose.displayName) today, in a session or not. Browsers count only with a purpose you set.")
+                         help: "Counts every app Daybook files under \(limit.purpose.displayName) \(isShowingToday ? "today" : "that day"), in a session or not. Browsers count only with a purpose you set.")
             }
             ForEach(siteLimits, id: \.id) { limit in siteLimitRow(limit) }
         }
@@ -513,7 +533,7 @@ struct StoryRail: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(DurationText.spoken(in: "\(item.name): \(status.figure), \(detail)"))
-        .help(help ?? "Counts all the time \(item.name) was in front today, in a session or not")
+        .help(help ?? "Counts all the time \(item.name) was in front \(isShowingToday ? "today" : "that day"), in a session or not")
     }
 
     private var goalShare: Double? {
