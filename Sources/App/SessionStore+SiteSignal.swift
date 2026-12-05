@@ -12,12 +12,26 @@ extension SessionStore {
     /// and that refusal leaves a pending read of the browser alone.
     func requestSiteRead(app: String?, at now: Date) {
         let evidence = activityEvidence
-        guard recordsBeats, evidence.recording, !isOnBreak, let reader = evidence.siteReader, let app else { return }
-        if let pid = evidence.frontPID(app), reader.request(app: app, pid: pid, at: now) { return }
-        // A read that was refused (the signal turned off, the browser unticked, trust gone, the breaker tripped)
-        // says nothing of the tab, so the kind a beat edge carried over is dropped, not kept.
+        guard recordsBeats, evidence.recording, !isOnBreak,
+              let reader = evidence.siteReader, let app else { return }
+        // Never poll Accessibility behind a locked screen, sleeping display,
+        // or unconfirmed wake; drop any carried site kind when unavailable.
+        let canReadNow = !screenLocked && readDisplayAwake() && !presenceGate.isAwaitingConfirmation
+        if canReadNow, let pid = evidence.frontPID(app), reader.request(app: app, pid: pid, at: now) { return }
+        // A read that was refused (the signal turned off, the browser unticked, trust gone, the breaker tripped,
+        // or screen unavailable) says nothing of the tab, so the kind a beat edge carried over is dropped.
         guard evidence.recorder.openSite != nil else { return }
         noteSiteReading(SiteReading(kind: nil, app: app, requestedAt: now), at: now)
+    }
+
+    /// Immediately clears any open carried site kind when Site Signal is
+    /// switched off or disallowed, without waiting for the next 30s beat edge.
+    func clearOpenSiteSignal(at moment: Date? = nil) {
+        let evidence = activityEvidence
+        guard recordsBeats, evidence.recording, evidence.recorder.openSite != nil,
+              let app = evidence.recorder.currentApp ?? engine.currentAppBundleID else { return }
+        let at = moment ?? now()
+        noteSiteReading(SiteReading(kind: nil, app: app, requestedAt: at), at: at)
     }
 
     /// An answer reaches the recorder only while recording goes on; the recorder drops one for another app.

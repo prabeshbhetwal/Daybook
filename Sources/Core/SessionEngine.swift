@@ -12,6 +12,10 @@ final class SessionEngine {
     var onStateChanged: ((SessionState) -> Void)?
     /// Raised when an extended break needs a user decision (D10/D11).
     var onNeedsDecision: ((TimeInterval, String) -> Void)?
+    /// Raised when an already-pending away question needs attention again —
+    /// e.g. returning from a second extended absence or holding the stretch
+    /// at a second absence past `longAwayCap`.
+    var onAwayQuestionNeedsAttention: (() -> Void)?
     /// "Is this app part of the running work?" — supplied by the store, which
     /// knows the thread's apps from the usage archive; the engine knows only
     /// the app in front. Consulted when the user comes back from an absence in
@@ -70,8 +74,21 @@ final class SessionEngine {
     /// resolves an away interval during a decision, and `apply` used to drop it
     /// — so a second lock while the card sat unanswered dissolved into the
     /// successor session as work. Banked here and handed to whichever session
-    /// survives the decision.
+    /// survives the decision (with exact spans preserved in `shadowAwaySpans`).
     var shadowAway: TimeInterval = 0
+    var shadowAwaySpans: [DateInterval] = []
+    /// Read-only helper for surfaces/store: true when an awaiting question has
+    /// already been held at a second absence past `longAwayCap`.
+    var isAwaitingHeldAtSecondAbsence: Bool {
+        if case .awaitingUserDecision = state { return pauseStartDate != nil }
+        return false
+    }
+    /// Read-only helper for beat recording: true when an awaiting decision is
+    /// currently unattended (open second absence or held at second absence).
+    var isAwaitingUnattended: Bool {
+        if case .awaitingUserDecision = state { return awayInterval != nil || pauseStartDate != nil }
+        return false
+    }
     var pendingDwell: DispatchWorkItem?
     /// When the extended-break alert was raised. Time spent deciding is never work.
     var decisionStartDate: Date?
@@ -95,6 +112,11 @@ final class SessionEngine {
                 && $0.threadID == receipt.threadID && $0.sessionStart == receipt.sessionStart) }
             awayDecisions.append(receipt)
         }
+    }
+    /// The newest still-resolved away decision (by sequence), unaffected by
+    /// unresolved receipts appended when an earlier answer is undone.
+    var lastResolvedAwayDecision: AwayDecisionReceipt? {
+        awayDecisions.filter(\.isResolved).max { ($0.sequence ?? 0) < ($1.sequence ?? 0) }
     }
     let decisionHistory: DecisionHistory
     var correctionGeneration = 0

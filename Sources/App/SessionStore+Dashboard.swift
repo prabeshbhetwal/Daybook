@@ -43,14 +43,28 @@ extension SessionStore {
     /// work, that the old thread waits in Continue today. Nil when idle.
     var continuationNote: String? {
         guard state != .idle else { return nil }
+        if engine.isAwaitingHeldAtSecondAbsence {
+            return "Not counted. \(activeIntent) ended at your later absence; answering saves it."
+        }
         if !engine.returnKeepsThread {
             return "Not counted. You're in \(engine.currentAppName) now, and "
                 + "\(activeIntent) stays in Continue today."
         }
-        var line = "Not counted. \(activeIntent) continues, \(Tokens.duration(threadElapsed)) so far"
+        // Keep the quoted elapsed time and agent disclosure in the same scope:
+        // today's thread total when the stretch has work today, or the full
+        // stretch total when the pending stretch sits entirely before midnight.
+        let moment = now()
+        let dayStart = Calendar.current.startOfDay(for: moment)
+        let spansMidnightBeforeToday = engine.sessionStartDate < dayStart && threadElapsed < 60 && elapsed >= 60
+        let shownTotal = spansMidnightBeforeToday ? elapsed : threadElapsed
+        var line = "Not counted. \(activeIntent) continues, \(Tokens.duration(shownTotal)) so far"
         if let range = engine.pendingAwayRange ?? pendingAwayRange,
            let spans = engine.agentSpansSoFar(until: range.start) {
-            let unattended = spans.filter { !$0.isAlongside && $0.end <= range.start.addingTimeInterval(1) }
+            let unattended = spans.compactMap { span -> AgentSpan? in
+                guard !span.isAlongside, span.end <= range.start.addingTimeInterval(1) else { return nil }
+                if spansMidnightBeforeToday { return span }
+                return span.clipped(from: dayStart, to: range.start)
+            }
             let agentSeconds = AgentLane.seconds(unattended)
             if agentSeconds >= 60 {
                 line += " (includes \(Tokens.duration(agentSeconds)) agent activity before \(Tokens.timeOfDayOnly(range.start)))"

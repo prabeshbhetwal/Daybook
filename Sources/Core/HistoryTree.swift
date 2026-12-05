@@ -294,9 +294,13 @@ enum HistoryTreeBuilder {
         let candidate = row(HistoryPlace(level: level, span: unit), byDate: byDate, live: live, calendar: calendar)
         var best = summary.best
         if best?.place == candidate.place {
-            // Today's unit was already the best; focus only grows while a
-            // session runs, so it stays the best at its new figure.
-            best = candidate.focused > 0 ? (candidate.place, candidate.focused) : nil
+            if candidate.focused >= (best?.focused ?? 0) {
+                best = candidate.focused > 0 ? (candidate.place, candidate.focused) : nil
+            } else {
+                // Live focus dropped (e.g. pause backdated or session discarded):
+                // re-scan periods at `level` so another day/month can win.
+                best = Self.best(level, in: top.span, byDate: byDate, live: live, calendar: calendar)
+            }
         } else if candidate.focused > (best?.focused ?? 0) {
             best = (candidate.place, candidate.focused)
         }

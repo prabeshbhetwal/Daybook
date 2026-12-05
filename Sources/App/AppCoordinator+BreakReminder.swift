@@ -10,9 +10,14 @@ extension AppCoordinator {
                                            screenLocked: Bool,
                                            displayAsleep: Bool,
                                            machineSleeping: Bool) -> Bool {
-        breakReminderReachesScreen(screenLocked: screenLocked, displayAsleep: displayAsleep,
-                                   machineSleeping: machineSleeping, away: store.isAway,
-                                   awaitingPresence: store.isAwaitingPresence)
+        let absent: Bool
+        switch store.engine.state {
+        case .paused(.away), .paused(.idle), .paused(.systemSleep): absent = true
+        default: absent = store.isAway
+        }
+        return breakReminderReachesScreen(screenLocked: screenLocked, displayAsleep: displayAsleep,
+                                          machineSleeping: machineSleeping, away: absent,
+                                          awaitingPresence: store.isAwaitingPresence)
     }
 
     /// The HUD for a reminder that answers with buttons (every tier but

@@ -346,6 +346,10 @@ final class AppUsageArchive {
     /// display-only view for this process. Existing bytes are never downgraded
     /// or overwritten after either condition.
     private(set) var isReadOnly = false
+    /// Tracks whether `app-usage.json` exists on disk so fresh installs write
+    /// their initial snapshot (preserving Day 1 `metadata.accurateFrom`) right
+    /// away instead of waiting for 500 journal lines.
+    private var hasSnapshotFile = false
     var onDidChange: (() -> Void)?
 
     init(directory: URL = SessionArchive.defaultDirectory,
@@ -499,6 +503,7 @@ final class AppUsageArchive {
                 Diagnostics.log("app usage schema \(envelope.metadata.schemaVersion) is unsupported; opened read-only")
                 return envelope.sessions
             }
+            hasSnapshotFile = true
             return envelope.sessions
         } catch {
             envelopeError = error
@@ -548,6 +553,7 @@ final class AppUsageArchive {
                                                     withIntermediateDirectories: true)
             let envelope = Envelope(metadata: metadata, sessions: sessions)
             try JSONEncoder().encode(envelope).write(to: fileURL, options: .atomic)
+            hasSnapshotFile = true
             return true
         } catch {
             Diagnostics.log("failed to write app usage: \(error)")
@@ -576,6 +582,11 @@ final class AppUsageArchive {
         }
         guard appendToJournal(change) else { return false }
         mutate(&cache)
+        if !hasSnapshotFile {
+            // Persist Day 1 metadata immediately without deleting the journal
+            // so `accurateFrom` survives even if Day 1 never reaches compaction.
+            _ = save(sessions: [])
+        }
         if journalEntries >= AppUsageConstants.journalCompactionThreshold {
             _ = compact(to: cache)
         }
@@ -682,6 +693,11 @@ final class AppUsageArchive {
             return
         }
         // Starting each launch from one clean snapshot keeps the journal short.
+        // If no snapshot file existed yet, preserve the earliest replayed start
+        // as `accurateFrom` so Day 1 usage is never downgraded to legacy.
+        if !hasSnapshotFile, let earliest = sessions.map(\.start).min(), earliest < metadata.accurateFrom {
+            metadata = AppUsageMetadata(schemaVersion: metadata.schemaVersion, accurateFrom: earliest)
+        }
         if !replay.changes.isEmpty { _ = compact(to: sessions) }
         // The next append must start on a line of its own. A journal that was
         // compacted away or moved aside needs nothing: the next append starts

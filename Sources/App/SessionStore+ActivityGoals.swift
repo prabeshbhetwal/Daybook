@@ -27,8 +27,7 @@ extension SessionStore {
         // A changed app category moves time between activities with no new evidence.
         let rule = engine.store.agentGoalRule
         let overrides = SessionActivityShape.digest(engine.store.purposeOverrides) + "|\(rule.policy.rawValue)|\(rule.limit)"
-        let live = minute != 0 ? liveSessionKey
-            : LiveSessionKey(isIdle: true, isRunning: false, workType: .deepWork, start: nil, threadID: nil)
+        let live = minute != 0 ? liveSessionKey : .idle
         if !isFiltered, let cached = focusByPurposeCache, cached.day == day, cached.revision == evidenceRevision,
            cached.minute == minute, cached.overrides == overrides, cached.live == live {
             return cached.value

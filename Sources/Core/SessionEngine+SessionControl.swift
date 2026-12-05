@@ -41,6 +41,7 @@ extension SessionEngine {
         pauseStartDate = nil
         awayInterval = nil
         shadowAway = 0
+        shadowAwaySpans = []
         decisionStartDate = nil
         awayReturnedAt = nil
         pendingDecisionID = nil
@@ -89,6 +90,7 @@ extension SessionEngine {
         pauseStartDate = nil
         awayInterval = nil
         shadowAway = 0
+        shadowAwaySpans = []
         decisionStartDate = nil
         awayReturnedAt = nil
         activeThreadID = UUID()
@@ -125,6 +127,7 @@ extension SessionEngine {
         pauseStartDate = nil
         awayInterval = nil
         shadowAway = 0
+        shadowAwaySpans = []
         decisionStartDate = nil
         awayReturnedAt = nil
         totalPausedDuration = 0

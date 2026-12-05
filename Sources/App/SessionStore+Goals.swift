@@ -55,8 +55,19 @@ extension SessionStore {
     /// sessions unioned with matching apps inside any focus session, capped at
     /// the ring). Empty when no category has a goal.
     func categoryGoals(on day: Date) -> [CategoryGoalStatus] {
+        let calendar = Calendar.current
+        let isPastDay = calendar.startOfDay(for: day) < calendar.startOfDay(for: now())
+        let saved = isPastDay
+            ? engine.store.goalResultsByDay[DailyGoalList.dayKey(day, calendar: calendar)] ?? []
+            : []
         let credit = storyRailDay(on: day).creditByCategory
         return WorkType.startable.compactMap { type in
+            if let result = saved.first(where: {
+                if case .category(let id) = $0.target, $0.kind == .target { return id == type.rawValue }
+                return false
+            }), result.paused != true {
+                return CategoryGoalStatus(type: type, goal: result.amount, achieved: result.counted)
+            }
             guard let goal = type.dailyGoal, goal > 0 else { return nil }
             return CategoryGoalStatus(type: type, goal: goal, achieved: credit[type.rawValue] ?? 0)
         }
@@ -178,15 +189,28 @@ extension SessionStore {
         // counted until the idle cutoff rolls it back, and a closed day is never revisited.
         guard key != goalResultsDayKey, usage != nil,
               now().timeIntervalSince(today) >= Self.idleSettleSeconds else { return }
-        goalResultsDayKey = key
         let snapshots = engine.store.goalSnapshotsByDay
         var recorded = engine.store.goalResultsByDay
         var changed = false
+        var deferredAny = false
         for offset in 1...13 {
             guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
             let dayKey = DailyGoalList.dayKey(day, calendar: calendar)
             guard recorded[dayKey] == nil, let goals = snapshots[dayKey],
                   !DailyGoalList.usable(goals).isEmpty else { continue }
+            // Defer closing any past day still overlapped by a live session or
+            // an unanswered away decision so discarding/answering later does
+            // not leave a permanently frozen wrong verdict.
+            if let bounds = SessionRecord.dayBounds(day, calendar: calendar) {
+                let liveTouches = engine.runningSpan.map { $0.start < bounds.end && $0.end > bounds.start } ?? false
+                let pendingTouches = (engine.pendingAwayRange ?? pendingAwayRange).map {
+                    $0.start < bounds.end && $0.end > bounds.start
+                } ?? false
+                if liveTouches || pendingTouches {
+                    deferredAny = true
+                    continue
+                }
+            }
             let reading = storyRailDay(on: day)
             let appUse = Dictionary(reading.apps.map { ($0.bundleID, $0.total) }, uniquingKeysWith: +)
             let dayApps = reading.apps.map { ($0.bundleID, $0.total) }
@@ -207,6 +231,7 @@ extension SessionStore {
                 changed = true
             }
         }
+        if !deferredAny { goalResultsDayKey = key }
         if changed {
             engine.store.goalResultsByDay = recorded
             yesterdayPerfectCache = nil

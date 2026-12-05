@@ -55,12 +55,14 @@ extension SessionStore {
         let usage: Int
         let overlay: Int
         let metadata: Int
+        let beats: Int
         /// The category catalogue, whose edit in Settings changes what counts toward focus with no record written.
         let catalogue: UInt64
 
-        /// True when only app use moved: the live overlay, or a checkpoint
-        /// the usage archive can name the days of. Sessions, corrections,
-        /// categories and midnight change any day, so those still rebuild.
+        /// True when only app use or beat evidence moved: the live overlay,
+        /// beats, or a checkpoint the usage archive can name the days of.
+        /// Sessions, corrections, categories and midnight change any day, so
+        /// those still rebuild.
         func sameArchive(as other: EvidenceRevision) -> Bool {
             day == other.day && sessions == other.sessions && usageID == other.usageID
                 && metadata == other.metadata && catalogue == other.catalogue
@@ -71,7 +73,9 @@ extension SessionStore {
                          sessions: engine.archive.revision,
                          usageID: usage.map { ObjectIdentifier($0) },
                          usage: usage?.revision ?? -1, overlay: tracker?.overlayRevision ?? -1,
-                         metadata: metadataArchive.revision, catalogue: WorkTypeCatalog.shared.generation)
+                         metadata: metadataArchive.revision,
+                         beats: activityEvidence.archive.revision,
+                         catalogue: WorkTypeCatalog.shared.generation)
     }
     func noteDashboardReadModelRebuild(full: Bool = true) {
         dashboardReadModelGeneration &+= 1

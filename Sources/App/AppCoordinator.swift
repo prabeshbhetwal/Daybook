@@ -128,6 +128,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// password field, a dark wake — is not the user back; the unlock is.
     private var screenLocked = false
     private var machineSleeping = false
+    private var lastUnlockAt: Date?
     private var foregroundGeneration: UInt64 = 0
     /// Puts the away question where the user is. Lazy for the same reason as
     /// the HUD: main-actor isolated, first touched on the main thread.
@@ -206,10 +207,13 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             store.presentActivityChoice(nil)
         }
 
-        // Nor does it evaluate on a break: its `.resume` is `.manualResume`, which
-        // ends one, and it would time work that is not happening. The reset
-        // below drops whatever it had counted.
-        if engine.store.automationMode == .legacyHeuristic && !decisionPending && !store.isOnBreak {
+        // Nor does it evaluate on a break, while locked/sleeping/awaiting
+        // presence, during Step Away, or while handed off to an agent: the
+        // heuristic must never send `.manualPause` behind a lock or kill a
+        // declared Hand-Off.
+        let absentFromDesk = screenLocked || machineSleeping || store.isAwaitingPresence
+            || store.isAway || engine.isHandedOff
+        if engine.store.automationMode == .legacyHeuristic && !decisionPending && !store.isOnBreak && !absentFromDesk {
             // `state != .idle` rather than `state.isRunning`: a session the
             // detector paused is still its session, and reporting it as gone
             // would make the detector discard the pause it is timing.
@@ -220,12 +224,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                                              enginePaused: engine.state.isPaused)
             apply(decision)
         } else if engine.store.automationMode != .activityRules {
-            // Nothing evaluates while disabled, while a decision is pending or
-            // while on a break, so a qualifying run frozen at switch-off would
-            // fire the instant it is switched back on, backdated arbitrarily
-            // far — in the pending case, across the very gap the user is being
-            // asked about.
-            detector.reset()
+            // While absent during an existing session, leave detector's
+            // ownership state alone so unlocking preserves it; when idle or
+            // disabled/pending/on-break, reset so stale dwell cannot fire later.
+            if !absentFromDesk || engine.state == .idle {
+                detector.reset()
+            }
         }
         evaluateRewards(score: score, at: moment, usageSnapshot: usageSnapshot)
     }
@@ -309,7 +313,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                      })
             haptics.play(.notice)
         case .none, .deadline:
-            break
+            if activityAutomation.pendingChoice == nil && store.pendingActivityChoice != nil {
+                store.presentActivityChoice(nil)
+            }
         }
     }
 
@@ -336,9 +342,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                      undo: { [weak self] in self?.store.undoAutoSession() })
             haptics.play(.notice)
         case .pause(let because):
+            guard engine.state == .running && !engine.isHandedOff else { return }
             engine.transition(on: .manualPause)
             Diagnostics.log("auto-paused: \(because)", level: .info)
         case .resume:
+            guard engine.state == .paused(reason: .manual) else { return }
             engine.transition(on: .manualResume)
         case .end(let at, let because):
             // A refused save leaves the session running: neither kept nor
@@ -375,7 +383,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let context = RewardContext(
             focusedToday: engine.todayTotal,
             sameWeekdayLastWeek: engine.archive.focusedSameWeekdayLastWeek(),
-            streak: engine.archive.currentStreak(includingToday: engine.elapsedToday()),
+            streak: engine.currentStreak(),
             // The record before this session, the one it has to beat. The best
             // the screens show counts the running session, so it is never below
             // the streak and could never be passed.
@@ -612,8 +620,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         store.onAutomationStateChanged = { [weak self] in self?.scheduleAutomation() }
         store.onActivityChoiceSelected = { [weak self] ruleID in
             guard let self else { return }
-            _ = self.activityAutomation.choose(ruleID: ruleID,
-                                                using: self.activityRuleInput())
+            if self.activityAutomation.choose(ruleID: ruleID, using: self.activityRuleInput()) == nil {
+                self.store.presentActivityChoice(nil)
+            }
+        }
+        siteSignal.onSignalConfigurationChanged = { [weak self] in
+            self?.store.clearOpenSiteSignal()
         }
         store.refresh()
         observeWindowRequests()
@@ -645,6 +657,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self.presentWelcomeIfNew()
             self.awayPrompter.start()
             self.openRequestedPreview()
+        }
+        engine.onAwayQuestionNeedsAttention = { [weak self] in
+            Task { @MainActor in self?.awayPrompter.reopenIfPending() }
         }
 
         // A nudge, never a block: it does not pause the session or take focus.
@@ -935,15 +950,31 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self?.sampleInput(absent: true)
             self?.scheduleAutomation()
         }
+        monitor.onDisplayDidSleep = { [weak self] in
+            guard let self else { return }
+            self.store.beginSystemAway(trigger: .displaySleep)
+            if !self.engine.isHandedOff {
+                self.tracker.suspend()
+            }
+            self.sampleInput(absent: true)
+            self.scheduleAutomation()
+        }
         monitor.onScreenUnlocked = { [weak self] in
+            guard let self else { return }
             let moment = Date()
-            self?.screenLocked = false
-            self?.machineSleeping = false
-            self?.store.screenLocked = false
-            self?.engine.transition(on: .awayEnded)
-            let releasedDeferredAutomation = self?.resumeTracking(at: moment) ?? false
-            self?.sampleInput()
-            if !releasedDeferredAutomation { self?.scheduleAutomation() }
+            self.lastUnlockAt = moment
+            self.screenLocked = false
+            self.machineSleeping = false
+            self.store.screenLocked = false
+            let wasAwaiting = self.store.hasUnresolvedAwayDecision
+            self.engine.transition(on: .awayEnded)
+            _ = self.store.applyLongAwayResult()
+            let releasedDeferredAutomation = self.resumeTracking(at: moment)
+            if wasAwaiting && self.store.pendingAway != nil {
+                Task { @MainActor in self.awayPrompter.reopenIfPending() }
+            }
+            self.sampleInput()
+            if !releasedDeferredAutomation { self.scheduleAutomation() }
         }
         monitor.onSystemDidWake = { [weak self] in
             // A wake is the machine's, not the person's. One closed-lid
@@ -960,11 +991,26 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self.store.refresh()
             self.sampleInput()
         }
+        monitor.onDisplayDidWake = { [weak self] in
+            guard let self else { return }
+            // Ignore a trailing screensDidWakeNotification arriving right after
+            // an explicit screen unlock so it does not re-arm wake suppression.
+            if !self.screenLocked, !self.store.isAwaitingPresence,
+               let unlocked = self.lastUnlockAt, Date().timeIntervalSince(unlocked) < 5 {
+                return
+            }
+            self.machineSleeping = false
+            self.store.noteMachineWake()
+            self.prepareTrackingResume()
+            self.store.refresh()
+            self.sampleInput()
+        }
         monitor.onAppActivated = { [weak self] app in
             guard let self else { return }
-            if app.bundleIdentifier == FocusConstants.bundleIdentifier,
-               let choice = self.activityAutomation.freezeChoiceForControls(at: Date()) {
-                self.store.presentActivityChoice(choice)
+            if app.bundleIdentifier == FocusConstants.bundleIdentifier {
+                let frozen = self.activityAutomation.freezeChoiceForControls(
+                    at: Date(), input: self.activityRuleInput())
+                self.store.presentActivityChoice(frozen)
             } else {
                 self.foregroundGeneration &+= 1
             }

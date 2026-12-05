@@ -38,7 +38,10 @@ extension SessionStore {
               engine.store.activityRules.contains(where: {
                 $0.id == action.ruleID && $0.isEnabled && $0.name == action.ruleName
                     && $0.workType == action.workType
-              }) else { return nil }
+              }) else {
+            if pendingActivityChoice != nil { pendingActivityChoice = nil }
+            return nil
+        }
 
         let applied: Bool
         if let expected = action.expectedRecordID {
@@ -49,6 +52,7 @@ extension SessionStore {
         guard applied else {
             activityAutomationError = engine.awayDecisionError
                 ?? "The automatic activity could not be saved. Current work was kept. Try again."
+            if pendingActivityChoice != nil { pendingActivityChoice = nil }
             refresh()
             return nil
         }

@@ -18,7 +18,7 @@ extension SessionRecord {
     /// does not count.
     func canSplit(at moment: Date) -> Bool {
         !workType.isBreak && breakOrigin == nil && start < moment && moment < end
-            && !(pausedSpans ?? []).contains(where: { $0.start <= moment && moment <= $0.end })
+            && !(exactPausedSpans ?? []).contains(where: { $0.start <= moment && moment <= $0.end })
     }
 
     /// Ruling B11: an automatic session the person has neither renamed nor filed splits itself when it ends;
@@ -38,16 +38,24 @@ extension SessionRecord {
         // work (any other split of a double can round the sum one step off): Merge Back restores it bit for bit.
         let step = workSeconds.ulp
         let headWork = (max(0, min(workSeconds, workSeconds(in: (start: start, end: moment)))) / step).rounded() * step
+        let preservedPauses: [DateInterval]? = {
+            guard let raw = pausedSpans else { return nil }
+            // If an untrusted pause straddles the cut, drop untrusted pauses so
+            // neither half inherits a broken span; otherwise partition faithfully
+            // so Merge Back restores the original record bit-for-bit.
+            if raw.contains(where: { $0.start < moment && moment < $0.end }) { return nil }
+            return raw
+        }()
         var head = self
         head.end = moment
         head.workSeconds = headWork
-        head.pausedSpans = pausedSpans.map { $0.filter { $0.end <= moment } }
+        head.pausedSpans = preservedPauses.map { $0.filter { $0.end <= moment } }
         // An agent's run can cross the cut, unlike a pause: each half keeps its own part.
         head.agentSpans = agentSpans.map { $0.compactMap { $0.clipped(from: start, to: moment) } }
         let tail = SessionRecord(id: tailID, name: choice.name, workType: choice.workType, start: moment, end: end,
                                  workSeconds: workSeconds - headWork, detectedApp: choice.detectedApp,
                                  threadID: tailThread, isAuto: isAuto,
-                                 pausedSpans: pausedSpans.map { $0.filter { $0.start >= moment } },
+                                 pausedSpans: preservedPauses.map { $0.filter { $0.start >= moment } },
                                  agentSpans: agentSpans.map { $0.compactMap { $0.clipped(from: moment, to: end) } },
                                  origin: origin, originRuleID: originRuleID, originRuleName: originRuleName,
                                  categorySource: choice.source, nameByApp: choice.nameByApp)

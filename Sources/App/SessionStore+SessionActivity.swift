@@ -96,10 +96,12 @@ extension SessionStore {
            !keptSummaryIsStale(kept, apps: recorded), let joined = SessionActivityShape.joined(kept) {
             return joined.clipped(to: bounds)
         }
-        // Its trusted pauses are not counted: app use goes on through a manual pause. With none of its records
-        // found, its spans count whole.
+        // Its trusted pauses and replacing agent spans are not counted as human
+        // apps-only credit: app use goes on through a manual pause, and agent
+        // lane time is credited separately by `agentFocusByPurpose`.
         return ActivityDerivation.appsOnly(recorded, bounds: bounds, purposeOverrides: engine.store.purposeOverrides,
-                                           counted: records.isEmpty ? nil : CountedTime.spans(records: records, beats: []))
+                                           counted: records.isEmpty ? nil : CountedTime.spans(records: records, beats: []),
+                                           agent: agentLane(of: session, in: bounds, at: moment))
     }
 
     /// A summary kept under other app categories, once its beats are gone, is stale only when the

@@ -53,12 +53,21 @@ enum MainWindowChrome {
         tab: AppTab,
         state: SessionState,
         threadElapsed: TimeInterval,
-        todayTotal: TimeInterval
+        todayTotal: TimeInterval,
+        isHandedOff: Bool = false
     ) -> Context {
         let status: String
         switch state {
         case .running:
-            status = "Focus active · \(Tokens.duration(threadElapsed))"
+            status = isHandedOff
+                ? "Agent active · \(Tokens.duration(threadElapsed))"
+                : "Focus active · \(Tokens.duration(threadElapsed))"
+        case .paused(.away):
+            status = "Away · \(Tokens.duration(threadElapsed))"
+        case .paused(.onBreak):
+            status = "On a break · \(Tokens.duration(threadElapsed))"
+        case .paused(.watching):
+            status = "Watching · \(Tokens.duration(threadElapsed))"
         case .paused:
             status = "Focus paused · \(Tokens.duration(threadElapsed))"
         case .awaitingUserDecision:

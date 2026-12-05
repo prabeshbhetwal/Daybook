@@ -28,6 +28,19 @@ extension SessionEngine {
     @discardableResult
     func startBreak(length: TimeInterval, label: String? = nil) -> Bool {
         guard canStartBreak, length.isFinite, length > 0 else { return false }
+        // Resolve any open lock/sleep away interval first so starting a break
+        // right after wake never archives hours of unattended sleep as work.
+        if awayInterval != nil {
+            resolveAway()
+            guard canStartBreak else {
+                persist()
+                onStateChanged?(state)
+                if case .awaitingUserDecision(let away, let app) = state {
+                    onNeedsDecision?(away, app)
+                }
+                return false
+            }
+        }
         let planned = min(length, BreakLength.maximum)
         // A pause nobody has been at since before the cap is no stretch to
         // resume: that session ended where the person left, as any long

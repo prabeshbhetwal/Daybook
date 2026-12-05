@@ -21,6 +21,10 @@ final class MachineEventRecorder {
     private var timer: Timer?
     private var powerOffAnnounced: Date?
     private var relaunchingForUpdate = false
+    /// Prevents `applicationWillTerminate`'s nil follow-up from overwriting an
+    /// already-recorded `applicationShouldTerminate` exit (e.g. loginwindow's
+    /// `.powerOffUnknown`) with a false manual `.quit`.
+    private var exitRecorded = false
 
     init(directory: URL = SessionArchive.defaultDirectory, now: @escaping () -> Date = Date.init) {
         self.directory = directory
@@ -90,7 +94,9 @@ final class MachineEventRecorder {
     /// call decides, unless it could only say a power-off was announced; a
     /// later call may still name that one.
     func recordExit(_ quit: QuitRequest?) {
-        guard var marker, marker.exit == nil || marker.exit == .powerOffUnknown else { return }
+        guard !exitRecorded, var marker,
+              marker.exit == nil || marker.exit == .powerOffUnknown else { return }
+        exitRecorded = true
         // The quit for a log out, restart or shut down can come well after
         // macOS announced it, while other apps ask to save first. Recording
         // stopped at the announcement, so that is when the event is dated.

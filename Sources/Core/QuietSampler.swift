@@ -18,26 +18,49 @@ struct QuietSampler {
     /// this quiet stretch, as opposed to passive network/CPU heuristics alone.
     private var explicitAgentSeen = false
     /// A film was seen in this quiet stretch. Its end counts as presence
-    /// then, so the cap runs from there, not from the last input before it.
+    /// then, so subsequent passive-cap and long-away-cap timers measure from
+    /// `filmEndedAt` rather than being permanently disabled after a short clip.
     private var filmSeen = false
+    private var filmEndedAt: Date?
 
-    /// Idle in this quiet stretch counts from an agent's last step, with no
-    /// film since: what the long-away cap may move back to the last input.
-    var idleAnchoredToAgent: Bool { lastAgentSeen != nil && !filmSeen }
-    /// Idle counts only from passive network/CPU traffic (no film, no explicit
-    /// agent hook): backdated to the last input once `AgentPresence.passiveCap`
-    /// passes with no human input.
-    var idleAnchoredToPassiveTraffic: Bool { lastAgentSeen != nil && !explicitAgentSeen && !filmSeen }
+    /// Idle in this quiet stretch counts from an agent's last step after any
+    /// film ended: what the long-away cap may move back to the last input (or
+    /// `filmEndedAt` when a film came first).
+    var idleAnchoredToAgent: Bool {
+        guard let seen = lastAgentSeen else { return false }
+        if !filmSeen { return true }
+        guard let filmEnd = filmEndedAt else { return false }
+        return seen > filmEnd
+    }
+    /// Idle counts only from passive network/CPU traffic (no active film, no
+    /// explicit agent hook): backdated once `AgentPresence.passiveCap` passes
+    /// with no human input (or since `filmEndedAt` when a film came earlier).
+    var idleAnchoredToPassiveTraffic: Bool {
+        guard lastAgentSeen != nil, !explicitAgentSeen else { return false }
+        if !filmSeen { return true }
+        guard let filmEnd = filmEndedAt, let seen = lastAgentSeen else { return false }
+        return seen > filmEnd
+    }
+
+    /// Earliest instant an agent-anchored idle pause may backdate to without
+    /// erasing a film that genuinely played earlier in this quiet stretch.
+    func backdateFloor(lastInput: Date) -> Date {
+        if let filmEnd = filmEndedAt { return max(lastInput, filmEnd) }
+        return lastInput
+    }
 
     /// Where an automatic sleep/lock's absence should start when quiet preceded
     /// it. Respects an active film or explicit hooked agent (returning nil so
     /// away begins at the lock/sleep), and backdates pure idle or passive-only
-    /// traffic to the user's real last input.
+    /// traffic to the user's real last input (or `filmEndedAt` after a film).
     func effectiveQuietStart(rawQuiet: TimeInterval, at now: Date) -> Date? {
         if lastSampleWatching, lastSampleFilm || explicitAgentSeen { return nil }
         let inputStart = now.addingTimeInterval(-rawQuiet)
-        if filmSeen || explicitAgentSeen, let anchor = watchingEndedAt ?? lastAgentSeen {
+        if explicitAgentSeen, let anchor = watchingEndedAt ?? lastAgentSeen {
             return min(max(anchor, inputStart), now)
+        }
+        if let filmEnd = filmEndedAt {
+            return min(max(filmEnd, inputStart), now)
         }
         return inputStart
     }
@@ -45,59 +68,72 @@ struct QuietSampler {
     /// Recent input: nothing to tell apart, and any watching is over.
     mutating func noteInput() { self = QuietSampler() }
 
-    /// - Parameters:
-    ///   - quiet: seconds since the last key or click.
-    ///   - film: something on screen holds the display awake (`WatchDetector`).
-    ///   - agentSeen: `AgentPresence.lastSeen`; nil when no agent counts now.
-    ///   - agentIsExplicit: true when `agentSeen` came from an explicit hook ping
-    ///     rather than passive `WorkTraffic`/`WorkLoad` heuristics alone.
-    ///   - idlePaused: the session already paused as idle. Watching that starts
-    ///     then is nobody's — autoplay, an agent left running — and its end
-    ///     read as someone back: a fifteen-minute command between an agent's
-    ///     pings ended an idle pause with the user still out, and asked about
-    ///     25 minutes of an 80-minute absence.
-    ///   - pastCap: quiet has reached the long-away cap. Nobody is here,
-    ///     whatever an agent did meanwhile, so the absence runs from the last
-    ///     input: measured from an agent's last step just before the cap, it
-    ///     kept close to an hour away as work and asked about the rest.
-    ///   - pastPassiveCap: quiet has reached `AgentPresence.passiveCap` with no
-    ///     human input. Passive network/CPU traffic alone (without hooks or a
-    ///     film) stops holding the session open and falls back to the last input.
-    /// - Returns: the engine's event, and the quiet seconds for the usage tracker.
     mutating func read(now: Date, quiet: TimeInterval, film: Bool, agentSeen: Date?,
                        agentIsExplicit: Bool = true,
                        idlePaused: Bool, pastCap: Bool = false,
-                       pastPassiveCap: Bool = false) -> (event: SessionEvent, trackerSeconds: TimeInterval) {
+                       pastPassiveCap: Bool = false,
+                       cap: TimeInterval? = nil,
+                       passiveLimit: TimeInterval? = nil) -> (event: SessionEvent, trackerSeconds: TimeInterval) {
         // A clock stepped back leaves these in the future. They prove nothing,
         // then or once the clock catches up: kept, one came due half an hour
         // later as "the watching just ended" and asked about an absence with
         // nobody back. A negative idle would have read the same way.
         if let end = watchingEndedAt, end > now { watchingEndedAt = nil }
         if let seen = lastAgentSeen, seen > now { lastAgentSeen = nil }
+        if let filmEnd = filmEndedAt, filmEnd > now { filmEndedAt = nil }
         let film = film && !idlePaused
         // Only a film taken as presence spares the stretch: one that starts
         // during an idle pause is nobody's, and must not keep the cap away.
-        if film { filmSeen = true }
-        if pastCap, !filmSeen {
-            self = QuietSampler()
-            return (.idleObserved(seconds: quiet), quiet)
+        if film {
+            filmSeen = true
+            filmEndedAt = nil
+        } else if lastSampleFilm, filmEndedAt == nil {
+            filmEndedAt = now
+        }
+        if !film, pastCap {
+            if !filmSeen {
+                self = QuietSampler()
+                return (.idleObserved(seconds: quiet), quiet)
+            } else if let filmEnd = filmEndedAt {
+                let postFilm = max(0, now.timeIntervalSince(filmEnd))
+                let threshold = cap ?? FocusConstants.defaultLongAwayCap
+                if postFilm >= threshold {
+                    self = QuietSampler()
+                    return (.idleObserved(seconds: postFilm), postFilm)
+                }
+            }
         }
         let agentSeen = idlePaused ? nil : agentSeen
         if agentSeen != nil, agentIsExplicit { explicitAgentSeen = true }
-        if pastPassiveCap, !filmSeen, !explicitAgentSeen {
-            self = QuietSampler()
-            return (.idleObserved(seconds: quiet), quiet)
+        if !film, pastPassiveCap, !explicitAgentSeen {
+            if !filmSeen {
+                self = QuietSampler()
+                return (.idleObserved(seconds: quiet), quiet)
+            } else if let filmEnd = filmEndedAt {
+                let postFilm = max(0, now.timeIntervalSince(filmEnd))
+                let threshold = passiveLimit ?? AgentPresence.passiveCap
+                if postFilm >= threshold {
+                    self = QuietSampler()
+                    return (.idleObserved(seconds: postFilm), postFilm)
+                }
+            }
         }
-        if let agentSeen { lastAgentSeen = agentSeen }
-        if film || agentSeen != nil {
+        // Passive background CPU/network traffic never turns a film into
+        // credited AI agent work; only an explicit agent hook ping does.
+        let activeAgent = agentSeen != nil && (!film || agentIsExplicit)
+        if activeAgent, let agentSeen { lastAgentSeen = agentSeen }
+        if film || activeAgent {
             lastSampleWatching = true
-            lastSampleFilm = film
+            lastSampleFilm = film && !activeAgent
             watchingEndedAt = nil
-            let seconds = agentSeen == nil ? since(lastAgentSeen, quiet: quiet, now: now) : quiet
-            return (.watchingObserved(seconds: seconds, byAgent: agentSeen != nil), quiet)
+            let seconds = !activeAgent ? since(lastAgentSeen, quiet: quiet, now: now) : quiet
+            return (.watchingObserved(seconds: seconds, byAgent: activeAgent), quiet)
         }
-        if lastSampleWatching { watchingEndedAt = lastSampleFilm ? now : lastAgentSeen ?? now }
+        if lastSampleWatching {
+            watchingEndedAt = lastSampleFilm ? (filmEndedAt ?? now) : (lastAgentSeen ?? now)
+        }
         lastSampleWatching = false
+        lastSampleFilm = false
         // Once the watching stops, idle counts from then — not from the last
         // keypress before the film, which would put the film into the absence.
         let effective = since(watchingEndedAt, quiet: quiet, now: now)

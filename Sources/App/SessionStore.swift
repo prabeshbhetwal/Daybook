@@ -341,15 +341,23 @@ final class SessionStore: ObservableObject {
     struct LiveSessionKey: Hashable {
         let isIdle: Bool
         let isRunning: Bool
+        let stateName: String
+        let isHandedOff: Bool
         let workType: WorkType
         let start: Date?
         let threadID: UUID?
+
+        static let idle = LiveSessionKey(
+            isIdle: true, isRunning: false, stateName: SessionState.idle.displayName,
+            isHandedOff: false, workType: .deepWork, start: nil, threadID: nil)
     }
 
     var liveSessionKey: LiveSessionKey {
         LiveSessionKey(
             isIdle: engine.state == .idle,
             isRunning: engine.state.isRunning,
+            stateName: engine.state.displayName,
+            isHandedOff: engine.isHandedOff,
             workType: engine.activeWorkType,
             start: engine.state == .idle ? nil : engine.sessionStartDate,
             threadID: engine.state == .idle ? nil : engine.activeThreadID)

@@ -33,9 +33,17 @@ extension SessionEngine {
         if let saved = decisionHistory.document.checkpoint,
            liveGeneration(of: saved) > liveGeneration(of: snapshot) {
             let receipts = decisionHistory.metadata?.awayDecisions ?? saved.awayDecisions ?? []
-            let replaySavedInitial = original.kind == .awaiting && receipts.contains(where: {
+            let matchingReceipt = receipts.last(where: {
                 $0.id == original.pendingDecisionID && $0.isResolved && $0.decision != .mergeTime
             })
+            // Only keep the stale awaiting snapshot for single-step recovery
+            // replay when the committed checkpoint is still that immediate
+            // running successor (not a later Stop/End, later live edit, or
+            // overnight gap past longAwayCap).
+            let replaySavedInitial = original.kind == .awaiting
+                && saved.kind == .running
+                && matchingReceipt.map({ liveGeneration(of: saved) <= ($0.sequence ?? Int.max) }) == true
+                && interval(from: saved.savedAt) < store.longAwayCap
             if saved.savedAt >= snapshot.savedAt && !replaySavedInitial { snapshot = saved }
             else {
                 // A newer ordinary snapshot owns its live transition. It has
@@ -76,6 +84,9 @@ extension SessionEngine {
         // so was lost, or this is the journal's checkpoint, taken while it
         // ended. It is not live again. Cleared on the snapshot too, which is
         // where its pause reason is read from.
+        let breakAlreadyRecorded = snapshot.activeBreak.map { brk in
+            archive.records.contains { $0.id == brk.id }
+        } ?? false
         snapshot.activeBreak = restorableBreak(in: snapshot)
         activeBreak = snapshot.activeBreak
         defer { if expireBreakIfOutgrown() != nil { onStateChanged?(state) } }
@@ -89,6 +100,7 @@ extension SessionEngine {
         workBeforePendingAway = nil
         awayInterval = nil
         shadowAway = 0
+        shadowAwaySpans = []
         let receiptReconciled = decisionHistory.metadata == nil ? reconcileAwayReceipt() : false
 
         // Stop saves the record first and the idle state second. Killed
@@ -96,7 +108,8 @@ extension SessionEngine {
         // Stop, Reset or Start failed on the record it had already saved, so
         // the session could never end. The saved record is the ending: finish it.
         if snapshot.kind == .running || snapshot.kind == .paused,
-           archive.records.contains(where: { $0.id == activeRecordID }) {
+           archive.records.contains(where: { $0.id == activeRecordID })
+            || (snapshot.kind == .paused && snapshot.pauseReason == "onBreak" && breakAlreadyRecorded) {
             // A break's stretch goes down in one edit with the break's own
             // record, so a stretch on record under a break pause with no
             // record of its own means the break ended too soon to be written.
@@ -140,6 +153,7 @@ extension SessionEngine {
         }
         if leftPastCap, !answerSaved {
             shadowAway = snapshot.shadowAway ?? 0
+            shadowAwaySpans = snapshot.shadowAwaySpans ?? []
             endStretch(leftAt: left)
             persist()
             onStateChanged?(state)
@@ -152,6 +166,21 @@ extension SessionEngine {
             if receiptReconciled { persist() }
             return
         case .paused:
+            let restoredReason = snapshot.restoredPauseReason
+            if restoredReason == .watching,
+               awayAtLaunch || interval(from: snapshot.savedAt) >= FocusConstants.awayDebounce {
+                // The app was closed after `savedAt`, so watching stopped no
+                // later than the last checkpoint — never fabricate a multi-hour
+                // "Watching" rest across closed-app time.
+                endWatchingPause(endingAt: snapshot.savedAt)
+                let gapStart = snapshot.awayStart ?? snapshot.savedAt
+                if awayAtLaunch {
+                    awayInterval = (start: gapStart, trigger: snapshot.awayTrigger ?? .screenLock)
+                } else {
+                    resolve(away: interval(from: gapStart), startedAt: gapStart)
+                }
+                break
+            }
             if let began = snapshot.awayStart {
                 if awayAtLaunch {
                     awayInterval = (start: began, trigger: snapshot.awayTrigger ?? .screenLock)
@@ -161,9 +190,11 @@ extension SessionEngine {
                     // credited as work on resume.
                     pauseStartDate = max(sessionStartDate, began)
                 }
+            } else if awayAtLaunch {
+                awayInterval = (start: snapshot.savedAt, trigger: snapshot.awayTrigger ?? .screenLock)
             }
-            state = .paused(reason: snapshot.restoredPauseReason)
-            if receiptReconciled { persist() }
+            state = .paused(reason: restoredReason)
+            if receiptReconciled || awayAtLaunch { persist() }
             return
         case .awaiting:
             // The app was not running, so none of this gap was observed work.
@@ -178,10 +209,30 @@ extension SessionEngine {
             // they happened and whose span cannot contain them.
             // A question held at a second absence past the cap stopped the
             // stretch at its `pauseStart`; the gap runs from there instead.
-            totalPausedDuration += (snapshot.shadowAway ?? 0)
-                + interval(from: snapshot.pauseStart ?? snapshot.awayStart ?? snapshot.savedAt)
+            let gapStart = snapshot.pauseStart ?? snapshot.awayStart ?? snapshot.savedAt
+            let priorShadow = snapshot.shadowAway ?? 0
+            if snapshot.awayStart != nil || snapshot.pauseStart != nil {
+                if let savedSpans = snapshot.shadowAwaySpans {
+                    shadowAway = priorShadow
+                    shadowAwaySpans = savedSpans
+                    bankShadowAbsence(start: gapStart, end: now())
+                } else if priorShadow == 0 {
+                    bankShadowAbsence(start: gapStart, end: now())
+                } else {
+                    // Legacy snapshot with scalar shadowAway only (no exact spans).
+                    shadowAway = priorShadow + interval(from: gapStart)
+                    shadowAwaySpans = []
+                }
+            } else {
+                // Closed-app time with no open absence is excluded as pause,
+                // not promoted as a second away question; any real absences
+                // banked before quit stay in `shadowAwaySpans`.
+                shadowAway = priorShadow
+                shadowAwaySpans = snapshot.shadowAwaySpans ?? []
+                totalPausedDuration += interval(from: gapStart)
+                addPausedSpan(gapStart, now())
+            }
             pauseStartDate = nil
-            pausedSpans = []
             // `?? 0`, never the threshold: `.mergeTime` subtracts this from the
             // paused total, and a fabricated value would subtract time that was
             // never added — inventing work out of a missing field.
@@ -195,7 +246,7 @@ extension SessionEngine {
             let beforeSpan = max(0, (awayReturnedAt ?? now())
                 .addingTimeInterval(-(snapshot.pendingAway ?? 0)).timeIntervalSince(snapshot.sessionStart))
             let totalAtSnapshot = max(0, snapshot.savedAt.timeIntervalSince(snapshot.sessionStart)
-                - snapshot.totalPaused)
+                - snapshot.totalPaused - priorShadow)
             let afterReturnAtSnapshot = max(0, snapshot.savedAt.timeIntervalSince(awayReturnedAt ?? snapshot.savedAt))
             workBeforePendingAway = snapshot.workBeforePendingAway
                 ?? min(beforeSpan, max(0, totalAtSnapshot - afterReturnAtSnapshot))
@@ -207,7 +258,7 @@ extension SessionEngine {
                recordedBreak.workType == .breakTime, recordedBreak.threadID == id,
                recordedBreak.start == range.start, recordedBreak.end == range.end {
                 pendingAwayLabel = recordedBreak.name
-                apply(.tookBreak)
+                apply(.tookBreak, promoteQueuedAbsence: false)
             }
             if awayAtLaunch {
                 // Offline time was already excluded above. The Mac remains

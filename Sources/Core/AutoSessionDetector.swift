@@ -105,6 +105,12 @@ struct AutoSessionDetector {
             pauseStartedAt = nil
         }
 
+        // Never override, re-pause, resume, or time out a pause this detector
+        // did not create (manual Pause, Step Away, Watching, Distraction, Idle).
+        if enginePaused && !isPaused {
+            return .none
+        }
+
         // A session is in progress, so the start-dwell tracker has nothing
         // to do until this one ends.
         qualifyingRunStart = nil

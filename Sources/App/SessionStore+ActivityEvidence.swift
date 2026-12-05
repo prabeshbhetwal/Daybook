@@ -17,7 +17,9 @@ extension SessionStore {
     func noteBeatReading(_ read: BeatPresence, watched: Set<String>?) {
         switch engine.state {
         case .paused(reason: .watching): activityEvidence.lastPresence = .watchPause
-        case .paused, .awaitingUserDecision, .idle: activityEvidence.lastPresence = .paused
+        case .paused, .idle: activityEvidence.lastPresence = .paused
+        case .awaitingUserDecision:
+            activityEvidence.lastPresence = engine.isAwaitingUnattended ? .paused : read
         case .running: activityEvidence.lastPresence = read
         }
         activityEvidence.lastWatched = watched
@@ -41,8 +43,8 @@ extension SessionStore {
                                             counters: { evidence.reading }, idleSeconds: idle.idleSeconds)
         append(closed)
         // Each edge asks again, whether or not the app changed: an answer the recorder dropped near one
-        // is asked for within a beat.
-        if closed != nil { requestSiteRead(app: engine.currentAppBundleID, at: now) }
+        // is asked for within a beat. Prefer the recorder's active app so beat edges stay in sync.
+        if closed != nil { requestSiteRead(app: evidence.recorder.currentApp ?? engine.currentAppBundleID, at: now) }
     }
 
     /// Recording has ended (the session stopped, a setting went off) or the app is quitting: the partial

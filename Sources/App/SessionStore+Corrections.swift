@@ -111,6 +111,9 @@ extension SessionStore {
     /// Retry of a correction refused before its write: done again, with what it teaches when it is a category change.
     func retryCorrection(threadID: UUID, targetRecordIDs: Set<UUID>? = nil, correction: SessionCorrection,
                          claims: Bool, filing: CategoryFiling?) -> Bool {
+        if case .removed = correction {
+            return retryRemoveThread(threadID)
+        }
         guard let filing else {
             return applyCorrection(threadID: threadID, targetRecordIDs: targetRecordIDs,
                                    correction: correction, claims: claims)

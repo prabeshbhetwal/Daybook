@@ -148,6 +148,7 @@ extension SessionEngine {
     func applyExactCorrectionState(_ checkpoint: PersistedState) {
         // The break restore would drop is not brought back by a checkpoint, and
         // the pause it paused follows, as at launch.
+        cancelDwell()
         var saved = checkpoint
         saved.activeBreak = restorableBreak(in: saved)
         switch saved.kind {
@@ -169,6 +170,7 @@ extension SessionEngine {
         pauseStartDate = saved.pauseStart
         awayInterval = saved.awayStart.map { (start: $0, trigger: saved.awayTrigger ?? .screenLock) }
         shadowAway = saved.shadowAway ?? 0
+        shadowAwaySpans = saved.shadowAwaySpans ?? []
         decisionStartDate = saved.decisionStarted
         awayReturnedAt = saved.awayReturnedAt
         pendingDecisionID = saved.pendingDecisionID
@@ -209,6 +211,7 @@ extension SessionEngine {
             result.agentSpans = spans
         }
         result.awayDecision = lastAwayDecision
+        result.shadowAwaySpans = shadowAwaySpans.isEmpty ? nil : shadowAwaySpans
         result.awayDecisions = awayDecisions
         result.correctionGeneration = correctionGeneration
         result.liveCorrectionGeneration = liveCorrectionGeneration

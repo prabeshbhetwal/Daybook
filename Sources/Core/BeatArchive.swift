@@ -41,7 +41,10 @@ final class BeatArchive {
 
     func append(_ beat: Beat) throws {
         let name = dayName(for: beat.start)
-        var day = beats(onDay: name)
+        guard let loaded = loadDay(name, requireCleanTail: true) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        var day = loaded
         let encoder = JSONEncoder()
         try journal(name).append(encoder.encode(beat))
         day.append(beat)
@@ -131,21 +134,36 @@ final class BeatArchive {
     }
 
     /// A day file is read once. Reading also leaves the file ready for an append: a line
-    /// a cut-short write left is dropped, or ended if it reads.
+    /// a cut-short write left is dropped, or ended if it reads. Transient read errors on an
+    /// existing file or failed tail repairs are never cached as empty.
     private func beats(onDay name: String) -> [Beat] {
+        loadDay(name, requireCleanTail: false) ?? []
+    }
+
+    private func loadDay(_ name: String, requireCleanTail: Bool) -> [Beat]? {
         uses += 1
         lastUse[name] = uses
         if let cached = cache[name] { return cached }
         diskReads += 1
         dayFileReads += 1
-        var beats: [Beat] = []
+        let url = fileURL(name)
         let journal = journal(name)
+        var beats: [Beat] = []
         if let contents = journal.read() {
             let replay = journal.replay(Beat.self, from: contents)
             beats = replay.changes
             if contents.lastWriteCut {
-                _ = replay.skippedTornLine ? journal.dropTornLine(from: contents.data) : journal.endLastLine()
+                let repaired = replay.skippedTornLine
+                    ? journal.dropTornLine(from: contents.data)
+                    : journal.endLastLine()
+                if !repaired {
+                    return requireCleanTail ? nil : beats
+                }
             }
+        } else if FileManager.default.fileExists(atPath: url.path) {
+            // Transient read error on an existing file: never cache `[]` or
+            // append blindly onto unreadable bytes.
+            return nil
         }
         cache[name] = beats
         if cache.count > Self.cachedDayLimit,

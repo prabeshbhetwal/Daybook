@@ -18,7 +18,8 @@ enum GoalDayResults {
                       appUse: [String: TimeInterval],
                       purposeUse: [String: TimeInterval] = [:],
                       unreadUse: TimeInterval = 0,
-                      focusByPurpose: [String: TimeInterval] = [:]) -> [DailyGoalResult] {
+                      focusByPurpose: [String: TimeInterval] = [:],
+                      hasAppEvidence: Bool = true) -> [DailyGoalResult] {
         let minutes = { (DurationText.wholeSeconds($0) ?? 0) / 60 }
         return DailyGoalList.usable(items).compactMap { item in
             // A paused goal is recorded as paused, so the day is known to have skipped it. So is one on a category
@@ -35,6 +36,10 @@ enum GoalDayResults {
                                        met: minutes(counted) >= minutes(item.seconds))
             case .app(let id) where item.kind == .limit:
                 let counted = appUse[id] ?? 0
+                if !hasAppEvidence {
+                    return DailyGoalResult(goalID: item.id, target: item.target, kind: item.kind,
+                                           amount: item.seconds, counted: 0, met: false, unjudged: true)
+                }
                 return DailyGoalResult(goalID: item.id, target: item.target, kind: item.kind,
                                        amount: item.seconds, counted: counted,
                                        met: minutes(counted) <= minutes(item.seconds))
@@ -46,6 +51,10 @@ enum GoalDayResults {
                                        amount: item.seconds, counted: counted,
                                        met: minutes(counted) >= minutes(item.seconds))
             case .activity(let raw) where item.kind == .limit:
+                if !hasAppEvidence {
+                    return DailyGoalResult(goalID: item.id, target: item.target, kind: item.kind,
+                                           amount: item.seconds, counted: 0, met: false, unjudged: true)
+                }
                 // Kept only if it holds even were every unread minute this activity,
                 // broken once it is over; otherwise recorded as unjudged.
                 let counted = purposeUse[raw] ?? 0
@@ -74,9 +83,10 @@ enum GoalDayResults {
                       purposeUse: [String: TimeInterval] = [:],
                       unreadUse: TimeInterval = 0,
                       focusByPurpose: [String: TimeInterval] = [:]) -> [DailyGoalResult]? {
-        guard appUse.values.contains(where: { $0 > 0 }) || credit.values.contains(where: { $0 > 0 }) else { return nil }
+        let hasAppEvidence = appUse.values.contains(where: { $0 > 0 })
+        guard hasAppEvidence || credit.values.contains(where: { $0 > 0 }) else { return nil }
         let results = judge(goals, credit: credit, appUse: appUse, purposeUse: purposeUse, unreadUse: unreadUse,
-                            focusByPurpose: focusByPurpose)
+                            focusByPurpose: focusByPurpose, hasAppEvidence: hasAppEvidence)
         return results.isEmpty ? nil : results
     }
 

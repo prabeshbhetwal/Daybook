@@ -96,6 +96,12 @@ enum StoryChronology {
                 SessionDigest.entries(records: [record], running: nil, now: now,
                                       day: day, calendar: calendar)
             }
+            .filter { entry in
+                // A stretch that was 100% paused on this day carries 0s of work:
+                // never render a phantom 0m Story card or erase loose app usage.
+                if case .session(let session) = entry { return session.worked > 0 }
+                return true
+            }
         if let running {
             entries += SessionDigest.entries(records: [], running: running, now: now,
                                               day: day, calendar: calendar)

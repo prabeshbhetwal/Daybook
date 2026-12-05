@@ -241,6 +241,10 @@ extension SessionStore {
     }
 
     func refreshSessionMetadataRetention() {
+        // Never prune sidecar metadata when history or the correction journal
+        // could not be read — a transient I/O error leaves `archive.records`
+        // empty and pruning would permanently delete notes/power/splits.
+        guard !engine.archive.isReadOnly, engine.decisionHistory.error == nil else { return }
         var retained = Set(engine.archive.records.map(\.id))
         retained.formUnion(engine.retainedCorrectionRecordIDs)
         retained.formUnion(engine.decisionHistory.owedRecordIDs)

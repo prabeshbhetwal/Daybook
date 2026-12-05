@@ -4,7 +4,7 @@ extension SessionEngine {
     /// Undo affects the absence classification only. The session already begun
     /// on return is kept; neither its elapsed work nor later sessions is rewound.
     var canUndoAwayDecision: Bool {
-        guard lastAwayDecision?.isResolved == true else { return false }
+        guard lastResolvedAwayDecision != nil else { return false }
         if case .awaitingUserDecision = state { return false }
         return true
     }
@@ -41,7 +41,7 @@ extension SessionEngine {
     @discardableResult
     func undoAwayDecision(expectedID: UUID? = nil) -> Bool {
         guard prepareCorrection(), !isAwaitingCorrection,
-              var receipt = expectedID.flatMap({ awayDecision(id: $0) }) ?? (expectedID == nil ? lastAwayDecision : nil),
+              var receipt = expectedID.flatMap({ awayDecision(id: $0) }) ?? (expectedID == nil ? lastResolvedAwayDecision : nil),
               receipt.isResolved else { return false }
         let before = snapshot()
         var removals: [SessionRecord] = []
@@ -78,11 +78,26 @@ extension SessionEngine {
                 }
                 var corrected = record
                 corrected.workSeconds = max(0, expected.workSeconds - receipt.creditedSeconds)
+                if var spans = record.exactPausedSpans {
+                    spans.append(receipt.range)
+                    spans.sort { $0.start < $1.start }
+                    corrected.pausedSpans = PauseAllocation.isTrusted(
+                        spans, start: corrected.start, end: corrected.end,
+                        pausedTotal: max(0, corrected.span - corrected.workSeconds)) ? spans : nil
+                } else {
+                    corrected.pausedSpans = nil
+                }
                 removals.append(record); additions.append(corrected)
             }
         }
-        totalPausedDuration += liveCredit
-        pausedSpans = []
+        if liveCredit > 0 {
+            totalPausedDuration += liveCredit
+            addPausedSpan(receipt.range.start, receipt.range.end)
+            if !PauseAllocation.isTrusted(pausedSpans, start: sessionStartDate, end: now(),
+                                          pausedTotal: totalPausedDuration) {
+                pausedSpans = []
+            }
+        }
         receipt.decision = nil
         // This is a new review action. Old buttons/retries must not target a
         // subsequent answer to the same physical interval.

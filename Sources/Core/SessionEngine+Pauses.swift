@@ -38,6 +38,7 @@ extension SessionEngine {
         pauseStartDate = nil
         awayInterval = nil
         shadowAway = 0
+        shadowAwaySpans = []
         decisionStartDate = nil
         awayReturnedAt = nil
         pendingDecisionID = nil
@@ -89,12 +90,14 @@ extension SessionEngine {
     }
 
     func trustedPausedSpans(until end: Date) -> [DateInterval]? {
-        var spans = pausedSpans
-        if let pauseStartDate, end > pauseStartDate {
-            spans.append(DateInterval(start: pauseStartDate, end: end))
-        }
-        let paused = max(0, end.timeIntervalSince(sessionStartDate) - elapsed(endingAt: end))
-        return PauseAllocation.isTrusted(spans, start: sessionStartDate, end: end, pausedTotal: paused)
+        let clampedEnd = min(max(end, sessionStartDate), now())
+        let spans = allNonCountingSpans(until: clampedEnd).compactMap { span -> DateInterval? in
+            let low = max(sessionStartDate, span.start)
+            let high = min(clampedEnd, span.end)
+            return high > low ? DateInterval(start: low, end: high) : nil
+        }.sorted { $0.start < $1.start }
+        let paused = max(0, clampedEnd.timeIntervalSince(sessionStartDate) - elapsed(endingAt: clampedEnd))
+        return PauseAllocation.isTrusted(spans, start: sessionStartDate, end: clampedEnd, pausedTotal: paused)
             ? spans : nil
     }
 
@@ -182,9 +185,15 @@ extension SessionEngine {
     /// live sampler knows where a pause began: a pause restored at launch, or
     /// one that began when a film ended, keeps its saved start, or a relaunch
     /// after a long film took the film's credited time back.
-    func backdateAgentIdlePause(toLastInput lastInput: Date) {
-        guard state == .paused(reason: .idle), let began = pauseStartDate, lastInput < began else { return }
-        enterPause(reason: .idle, at: lastInput)
+    func backdateAgentIdlePause(toLastInput lastInput: Date, convertPassiveWatching: Bool = false) {
+        if state == .paused(reason: .idle), let began = pauseStartDate, lastInput < began {
+            enterPause(reason: .idle, at: lastInput)
+        } else if convertPassiveWatching, state == .paused(reason: .watching),
+                  let began = pauseStartDate, lastInput <= began.addingTimeInterval(2) {
+            // Passive-only traffic under `.pauseQuietly` never commits a
+            // synthetic "Watching" rest once the passive cap falls back to idle.
+            enterPause(reason: .idle, at: min(lastInput, began))
+        }
     }
 
     /// Ends an idle pause because input has returned.

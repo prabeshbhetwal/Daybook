@@ -18,6 +18,7 @@ final class AwayPrompter {
                                            onRetry: { [weak self] in self?.retry() },
                                            onLater: { [weak self] in self?.dismiss() })
     private var subscription: AnyCancellable?
+    private var liveUpdateSubscription: AnyCancellable?
     private var wasPending = false
     private var presentedID: UUID?
     private var presentedTier: AwayPromptTier?
@@ -31,21 +32,20 @@ final class AwayPrompter {
     }
 
     /// Follows the store from now on. A question already pending — including
-    /// one restored at launch — is presented by the same rule as any other:
-    /// the user asked for a long absence to be put to them on a blurred screen,
-    /// and a relaunch in the middle of one does not make it shorter.
+    /// one restored at launch or a queued follow-up absence promoted after the
+    /// first question is answered — is presented by the same rule.
     func start() {
         subscription = store.$pendingAway
-            .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] pending in
                 guard let self else { return }
                 if let away = pending {
-                    // A question you did not ask for pulses; one you
-                    // reopened with the hotkey (`presentPendingDecision`) does not.
-                    if !self.wasPending {
+                    let currentID = self.store.engine.pendingDecisionID
+                    if !self.wasPending || (currentID != nil && currentID != self.presentedID) {
                         self.present(away: away)
                         self.playHaptic(.awayQuestion)
+                    } else {
+                        self.refreshVisiblePrompt()
                     }
                     self.wasPending = true
                 } else {
@@ -53,6 +53,34 @@ final class AwayPrompter {
                     self.dismiss()
                 }
             }
+        // Keep open quick/full prompts in sync when app switches flip
+        // `returnKeepsThread` or live elapsed/error state changes.
+        liveUpdateSubscription = store.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshVisiblePrompt()
+            }
+    }
+
+    /// Re-surfaces the pending away prompt when attention is needed again —
+    /// e.g. returning from a second extended absence or unlocking while a
+    /// question is still unanswered.
+    func reopenIfPending() {
+        guard let away = store.pendingAway else { return }
+        present(away: away, takesFocus: false)
+        playHaptic(.awayQuestion)
+        wasPending = true
+    }
+
+    private func refreshVisiblePrompt() {
+        guard !isPreview, presentedTier != nil, store.pendingAway != nil else { return }
+        let note = store.continuationNote
+        let error = store.pendingAwaySaveError
+        switch presentedTier {
+        case .quick: quick.update(note: note, error: error)
+        case .full: full.update(note: note, error: error)
+        case nil: break
+        }
     }
 
     /// `takesFocus` when the person asked for the question; the full prompt
@@ -65,8 +93,12 @@ final class AwayPrompter {
         presentedID = store.engine.pendingDecisionID
         presentedTier = tier
         switch tier {
-        case .quick: quick.show(away: away, range: range, note: note, takesFocus: takesFocus)
-        case .full: full.show(away: away, range: range, note: note)
+        case .quick:
+            full.dismiss()
+            quick.show(away: away, range: range, note: note, takesFocus: takesFocus)
+        case .full:
+            quick.dismiss()
+            full.show(away: away, range: range, note: note)
         }
         if let error = store.pendingAwaySaveError {
             switch tier {
@@ -107,7 +139,17 @@ final class AwayPrompter {
     /// Failure is not dismissal. Keep the user's answer surface and reason
     /// draft visible, and stop the quick prompt's automatic fade while retrying.
     private func finish(_ saved: Bool) -> Bool {
-        if saved { dismiss(); return true }
+        if saved {
+            if let nextAway = store.pendingAway,
+               let nextID = store.engine.pendingDecisionID,
+               nextID != presentedID {
+                present(away: nextAway)
+                playHaptic(.awayQuestion)
+            } else {
+                dismiss()
+            }
+            return true
+        }
         let error = store.correctionError ?? "This stretch changed. Reopen its question from session controls."
         showError(error)
         return false

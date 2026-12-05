@@ -10,8 +10,11 @@ extension ActivityDerivation {
     /// whole): app use outside it, such as through a manual pause, credits nothing and is uncounted.
     /// `countedSeconds` is the counted time inside `bounds`, gaps included.
     static func appsOnly(_ activity: RecordedActivity, bounds: DateInterval,
-                         purposeOverrides: [String: String], counted: [DateInterval]? = nil) -> SessionActivityShape {
-        let spans = counted ?? activity.bounds
+                         purposeOverrides: [String: String], counted: [DateInterval]? = nil,
+                         agent: [AgentSpan]? = nil) -> SessionActivityShape {
+        let baseSpans = counted ?? activity.bounds
+        let agentCover = AgentLane.replacing(agent)?.map { DateInterval(start: $0.start, end: max($0.start, $0.end)) } ?? []
+        let spans = agentCover.isEmpty ? baseSpans : AgentLane.subtracting(agentCover, from: baseSpans)
         let recorded: [(interval: DateInterval, key: PhaseActivity, purpose: AppPurpose?)] =
             activity.intervals.flatMap { item -> [(interval: DateInterval, key: PhaseActivity, purpose: AppPurpose?)] in
                 guard let app = item.bundleID, item.end > item.start else { return [] }

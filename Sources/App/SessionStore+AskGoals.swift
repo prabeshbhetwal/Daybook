@@ -32,16 +32,19 @@ extension SessionStore {
     }
 
     /// The days of the range, from the first day on record to today, whose
-    /// goal credit reached today's goal: counted as the notes count them.
+    /// goal credit reached today's goal: counted as the notes count them,
+    /// without building full StoryDayProjections or thrashing the 96-day cache.
     private func askGoalPeriod(_ range: AskRange, goal: TimeInterval) -> AskGoalPeriod {
         let calendar = periodCalendar
         let interval = askInterval(range)
         let today = calendar.startOfDay(for: now())
+        let snapshot = effectiveUsageSnapshot
         var cursor = calendar.startOfDay(for: max(interval.start, historyTop().firstDay))
         var met = 0, days = 0
         while cursor < interval.end, cursor <= today {
             days += 1
-            if storyDayProjection(on: cursor, calendar: calendar).goalCredit >= goal { met += 1 }
+            let daySnapshot = snapshot?.restricted(to: cursor)
+            if focusedActiveSeconds(on: cursor, usageSnapshot: daySnapshot) >= goal { met += 1 }
             cursor = HistoryTreeBuilder.dayAfter(cursor, calendar: calendar)
         }
         return AskGoalPeriod(label: askTitled(range), met: met, days: days)

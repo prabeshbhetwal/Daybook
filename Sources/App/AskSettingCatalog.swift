@@ -8,15 +8,15 @@ import Foundation
 /// strictly inside `apply(_:store:settings:)` / `undo(_:store:settings:)` after
 /// the user clicks the confirmation card in `AskTurnView`.
 enum AskSettingCatalog {
-    private static let idleOptions: [TimeInterval] = [0, 120, 300, 600, 900, 1_200, 1_800]
-    private static let awayPromptOptions: [TimeInterval] = [0, 300, 600, 900, 1_800, 3_600]
-    private static let longAwayOptions: [TimeInterval] = [0, 3_600, 7_200, 10_800, 14_400, 21_600, 28_800]
-    private static let fullPromptOptions: [TimeInterval] = [0, 1_200, 1_800, 2_700, 3_600, 5_400, 7_200]
-    private static let autoStopOptions: [TimeInterval] = [0, 300, 600, 900, 1_200, 1_800, 2_700, 3_600]
+    private static let idleOptions: [TimeInterval] = [120, 300, 600, 900, 1_200, 1_800]
+    private static let awayPromptOptions: [TimeInterval] = [300, 600, 900, 1_800, 3_600]
+    private static let longAwayOptions: [TimeInterval] = [3_600, 7_200, 10_800, 14_400, 21_600, 28_800]
+    private static let fullPromptOptions: [TimeInterval] = [1_200, 1_800, 2_700, 3_600, 5_400, 7_200]
+    private static let autoStopOptions: [TimeInterval] = [300, 600, 900, 1_200, 1_800, 2_700, 3_600]
     private static let streakOptions: [TimeInterval] = [300, 600, 900, 1_500, 1_800, 2_700, 3_600]
     private static let minSessionOptions: [TimeInterval] = [10, 30, 60, 120, 300]
     private static let continueOptions: [TimeInterval] = [3_600, 7_200, 14_400, 21_600, 43_200, 86_400]
-    private static let agentLimitOptions: [TimeInterval] = [0, 1_800, 3_600, 7_200, 14_400]
+    private static let agentLimitOptions: [TimeInterval] = [1_800, 3_600, 7_200, 14_400]
     private static let quietFoldOptions: [Int] = [0, 2, 3, 5, 8]
     private static let paceWindowOptions: [Int] = [7, 14, 21, 30]
     private static let zoomOptions: [Int] = [80, 90, 100, 110, 120, 130, 140, 150, 160]
@@ -100,9 +100,9 @@ enum AskSettingCatalog {
             return openOnly(title: "Hand off to agent", section: .labs, sectionTitle: "Labs",
                             reason: "Experimental Labs features must be opted into directly in Settings › Labs.")
         }
-        if matches(key, ["activity rule"]) && !matches(key, ["use my activity", "enable", "toggle"]) {
+        if matches(key, ["activity rule"]) {
             return openOnly(title: "Activity rules", section: .activities, sectionTitle: "Activities",
-                            reason: "Creating or editing individual activity rules is done in Settings › Activities.")
+                            reason: "Activity rules and rule automation are managed in Settings › Activities.")
         }
 
         // 2. Safe, reversible settings
@@ -239,7 +239,7 @@ enum AskSettingCatalog {
         }
 
         if matches(key, ["idle pause", "pause after no input", "no input"]) {
-            guard let seconds = parseDurationOrNever(valFold), let snapped = nearest(seconds, in: idleOptions) else {
+            guard let snapped = resolveDurationOrNever(valFold, in: idleOptions, neverValue: FocusConstants.never) else {
                 return AskLookupResult(text: "Pause after no input supports 2m, 5m, 10m, 15m, 20m, 30m, or Never.", links: [settingsLink(.away, "Away")])
             }
             return propose(idKey: "idlePauseThreshold", title: "Pause after no input", section: .away, sectionTitle: "Away",
@@ -248,8 +248,20 @@ enum AskSettingCatalog {
                            proposedLabel: AskDaybookGuide.durationOrNever(snapped))
         }
 
+        // Specific full-screen prompt matcher must run before the broad "away prompt" matcher.
+        if matches(key, ["full screen prompt", "full-screen prompt", "full prompt", "full screen away", "full-screen away"]) {
+            guard let snapped = resolveDurationOrNever(valFold, in: fullPromptOptions, neverValue: 0) else {
+                return AskLookupResult(text: "Full-screen prompt after supports 20m, 30m, 45m, 60m, 90m, 120m, or Never.", links: [settingsLink(.away, "Away")])
+            }
+            let current = prefs.fullPromptAfter ?? 0
+            return propose(idKey: "fullPromptAfter", title: "Full-screen prompt after", section: .away, sectionTitle: "Away",
+                           currentRaw: String(Int(current)), proposedRaw: String(Int(snapped)),
+                           currentLabel: AskDaybookGuide.durationOrNever(current),
+                           proposedLabel: AskDaybookGuide.durationOrNever(snapped))
+        }
+
         if matches(key, ["away prompt", "ask me after", "break threshold", "away threshold"]) {
-            guard let seconds = parseDurationOrNever(valFold), let snapped = nearest(seconds, in: awayPromptOptions) else {
+            guard let snapped = resolveDurationOrNever(valFold, in: awayPromptOptions, neverValue: FocusConstants.never) else {
                 return AskLookupResult(text: "Ask me after (away prompt) supports 5m, 10m, 15m, 30m, 60m, or Never.", links: [settingsLink(.away, "Away")])
             }
             return propose(idKey: "breakThreshold", title: "Ask me after (away prompt)", section: .away, sectionTitle: "Away",
@@ -259,23 +271,12 @@ enum AskSettingCatalog {
         }
 
         if matches(key, ["long away", "stop session after"]) {
-            guard let seconds = parseDurationOrNever(valFold), let snapped = nearest(seconds, in: longAwayOptions) else {
+            guard let snapped = resolveDurationOrNever(valFold, in: longAwayOptions, neverValue: FocusConstants.never) else {
                 return AskLookupResult(text: "Stop session after supports 1h, 2h, 3h, 4h, 6h, 8h, or Never.", links: [settingsLink(.away, "Away")])
             }
             return propose(idKey: "longAwayCap", title: "Stop session after", section: .away, sectionTitle: "Away",
                            currentRaw: String(Int(prefs.longAwayCap)), proposedRaw: String(Int(snapped)),
                            currentLabel: AskDaybookGuide.durationOrNever(prefs.longAwayCap),
-                           proposedLabel: AskDaybookGuide.durationOrNever(snapped))
-        }
-
-        if matches(key, ["full screen prompt", "full-screen prompt", "full prompt"]) {
-            guard let seconds = parseDurationOrNever(valFold), let snapped = nearest(seconds, in: fullPromptOptions) else {
-                return AskLookupResult(text: "Full-screen prompt after supports 20m, 30m, 45m, 60m, 90m, 120m, or Never.", links: [settingsLink(.away, "Away")])
-            }
-            let current = prefs.fullPromptAfter ?? 0
-            return propose(idKey: "fullPromptAfter", title: "Full-screen prompt after", section: .away, sectionTitle: "Away",
-                           currentRaw: String(Int(current)), proposedRaw: String(Int(snapped)),
-                           currentLabel: AskDaybookGuide.durationOrNever(current),
                            proposedLabel: AskDaybookGuide.durationOrNever(snapped))
         }
 
@@ -296,13 +297,27 @@ enum AskSettingCatalog {
         }
 
         if matches(key, ["agent limit", "unattended agent"]) {
-            guard let seconds = parseDurationOrNever(valFold), let snapped = nearest(seconds, in: agentLimitOptions) else {
+            guard let snapped = resolveDurationOrNever(valFold, in: agentLimitOptions, neverValue: FocusConstants.never) else {
                 return AskLookupResult(text: "Unattended agent limit supports 30m, 1h, 2h, 4h, or No limit.", links: [settingsLink(.away, "Away")])
             }
+            let currentLabel = (prefs.agentUnattendedLimit <= 0 || FocusConstants.isNever(prefs.agentUnattendedLimit))
+                ? "No limit" : DurationText.compact(prefs.agentUnattendedLimit)
+            let proposedLabel = (snapped <= 0 || FocusConstants.isNever(snapped))
+                ? "No limit" : DurationText.compact(snapped)
             return propose(idKey: "agentUnattendedLimit", title: "Unattended agent limit", section: .away, sectionTitle: "Away",
                            currentRaw: String(Int(prefs.agentUnattendedLimit)), proposedRaw: String(Int(snapped)),
-                           currentLabel: prefs.agentUnattendedLimit <= 0 ? "No limit" : DurationText.compact(prefs.agentUnattendedLimit),
-                           proposedLabel: snapped <= 0 ? "No limit" : DurationText.compact(snapped))
+                           currentLabel: currentLabel, proposedLabel: proposedLabel)
+        }
+
+        // Specific auto-session pause limit matcher must run before the broad "automatic session" matcher.
+        if matches(key, ["stop a paused automatic", "stop paused automatic", "paused automatic session", "automatic pause", "auto pause"]) {
+            guard let snapped = resolveDurationOrNever(valFold, in: autoStopOptions, neverValue: FocusConstants.never) else {
+                return AskLookupResult(text: "Stop paused automatic session after supports 5m, 10m, 15m, 20m, 30m, 45m, 60m, or Never.", links: [settingsLink(.automatic, "Sessions")])
+            }
+            return propose(idKey: "autoSessionPauseLimit", title: "Stop paused automatic session after", section: .automatic, sectionTitle: "Sessions",
+                           currentRaw: String(Int(prefs.autoSessionPauseLimit)), proposedRaw: String(Int(snapped)),
+                           currentLabel: AskDaybookGuide.durationOrNever(prefs.autoSessionPauseLimit),
+                           proposedLabel: AskDaybookGuide.durationOrNever(snapped))
         }
 
         if matches(key, ["auto session", "automatic session", "guess session"]) {
@@ -314,14 +329,14 @@ enum AskSettingCatalog {
                            currentLabel: flagLabel(prefs.autoSessionsEnabled), proposedLabel: flagLabel(flag))
         }
 
-        if matches(key, ["stop a paused automatic", "automatic pause", "auto pause"]) {
-            guard let seconds = parseDurationOrNever(valFold), let snapped = nearest(seconds, in: autoStopOptions) else {
-                return AskLookupResult(text: "Stop paused automatic session after supports 5m, 10m, 15m, 20m, 30m, 45m, 60m, or Never.", links: [settingsLink(.automatic, "Sessions")])
+        // Specific eye-reminder matcher must run before the broad "reminders" matcher.
+        if matches(key, ["eye reminder", "eyes"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "20-minute eye reminders supports On or Off.", links: [settingsLink(.breaks, "Breaks")])
             }
-            return propose(idKey: "autoSessionPauseLimit", title: "Stop paused automatic session after", section: .automatic, sectionTitle: "Sessions",
-                           currentRaw: String(Int(prefs.autoSessionPauseLimit)), proposedRaw: String(Int(snapped)),
-                           currentLabel: AskDaybookGuide.durationOrNever(prefs.autoSessionPauseLimit),
-                           proposedLabel: AskDaybookGuide.durationOrNever(snapped))
+            return propose(idKey: "breakEyes", title: "20-minute eye reminders", section: .breaks, sectionTitle: "Breaks",
+                           currentRaw: flagRaw(prefs.breakEyes), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.breakEyes), proposedLabel: flagLabel(flag))
         }
 
         if matches(key, ["break reminder", "remind me to take breaks", "reminders"]) {
@@ -356,15 +371,6 @@ enum AskSettingCatalog {
             return propose(idKey: "workingHoursEnabled", title: "Working hours", section: .breaks, sectionTitle: "Breaks",
                            currentRaw: flagRaw(current), proposedRaw: flagRaw(flag),
                            currentLabel: flagLabel(current), proposedLabel: flagLabel(flag))
-        }
-
-        if matches(key, ["eye reminder", "eyes"]) {
-            guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "20-minute eye reminders supports On or Off.", links: [settingsLink(.breaks, "Breaks")])
-            }
-            return propose(idKey: "breakEyes", title: "20-minute eye reminders", section: .breaks, sectionTitle: "Breaks",
-                           currentRaw: flagRaw(prefs.breakEyes), proposedRaw: flagRaw(flag),
-                           currentLabel: flagLabel(prefs.breakEyes), proposedLabel: flagLabel(flag))
         }
 
         if matches(key, ["long-stretch guard", "long stretch guard", "break guard"]) {
@@ -445,7 +451,7 @@ enum AskSettingCatalog {
             .replacingOccurrences(of: "category", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if !appQuery.isEmpty,
-           let matchedApp = store.historyAppNames.first(where: { SearchWords.fold($0.value).contains(appQuery) }) {
+           let matchedApp = deterministicAppMatch(appQuery, in: store.historyAppNames) {
             let currentPurpose = store.appPurpose(matchedApp.key)
             let previousOverride = PurposeMap.override(for: matchedApp.key, in: store.purposeOverrides)?.rawValue ?? ""
             if valFold == "reset" || valFold == "default" || valFold == "auto" {
@@ -642,9 +648,29 @@ enum AskSettingCatalog {
         return nil
     }
 
-    private static func parseDurationOrNever(_ folded: String) -> TimeInterval? {
-        if folded.contains("never") || folded.contains("no limit") || folded == "off" || folded == "0" { return 0 }
-        return parseDuration(folded)
+    private static func resolveDurationOrNever(_ folded: String,
+                                               in options: [TimeInterval],
+                                               neverValue: TimeInterval) -> TimeInterval? {
+        if folded.contains("never") || folded.contains("no limit") || folded == "off" || folded == "0" {
+            return neverValue
+        }
+        guard let parsed = parseDuration(folded) else { return nil }
+        return nearest(parsed, in: options)
+    }
+
+    private static func deterministicAppMatch(_ query: String,
+                                              in appNames: [String: String]) -> (key: String, value: String)? {
+        let sorted = appNames.sorted { lhs, rhs in
+            let lName = SearchWords.fold(lhs.value), rName = SearchWords.fold(rhs.value)
+            return lName == rName ? lhs.key < rhs.key : lName < rName
+        }
+        if let exact = sorted.first(where: { SearchWords.fold($0.value) == query }) {
+            return (exact.key, exact.value)
+        }
+        if let prefixed = sorted.first(where: { SearchWords.fold($0.value).hasPrefix(query) }) {
+            return (prefixed.key, prefixed.value)
+        }
+        return sorted.first(where: { SearchWords.fold($0.value).contains(query) }).map { ($0.key, $0.value) }
     }
 
     private static func parseDuration(_ folded: String) -> TimeInterval? {

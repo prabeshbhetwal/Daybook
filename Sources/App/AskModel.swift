@@ -41,7 +41,7 @@ import FoundationModels
     /// Where today's turns begin in `turns`: the first one asked since a session
     /// was dropped for a new day. Earlier turns stay on screen, but they are never
     /// carried, because their "today" and "yesterday" mean other days now.
-    private var firstTurnToday = 0
+    var firstTurnToday = 0
     /// Checks only: stands in for the model's session. It gets the question and
     /// a callback for the answer so far, may call `lookup` as a tool would, and
     /// may throw. Nothing in the app sets it.
@@ -251,7 +251,7 @@ import FoundationModels
         return format.string(from: store?.now() ?? Date())
     }
 
-    private func dayStart() -> Date {
+    func dayStart() -> Date {
         (store?.periodCalendar ?? Calendar.current.forPeriods).startOfDay(for: store?.now() ?? Date())
     }
 
