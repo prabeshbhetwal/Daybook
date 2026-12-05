@@ -3,12 +3,12 @@ import SwiftUI
 extension StoryRail {
     /// Today's activity limits only, as with app limits: a past day shows what it recorded.
     var activityLimits: [(id: UUID, purpose: AppPurpose, limit: TimeInterval, used: TimeInterval, unjudged: Bool)] {
-        day == nil ? store.activityLimits(ranked: apps) : []
+        isShowingToday ? store.activityLimits(ranked: apps) : []
     }
 
     /// Today's site limits only, as with app limits: a past day shows what it recorded.
     var siteLimits: [(id: UUID, name: String, limit: TimeInterval)] {
-        day == nil ? DailyGoalList.siteLimits(store.goalItems) : []
+        isShowingToday ? DailyGoalList.siteLimits(store.goalItems) : []
     }
 
     /// A kind of site kept under a limit. Nothing can count it yet, so it says

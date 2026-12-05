@@ -8,6 +8,12 @@ final class EventMonitor {
     var onScreenUnlocked: (() -> Void)?
     var onSystemWillSleep: (() -> Void)?
     var onSystemDidWake: (() -> Void)?
+    /// Display-only sleep/wake (distinct from full machine sleep so declared
+    /// cloud Hand-Off survives display dimming and trailing display wakes after
+    /// an unlock do not re-arm wake suppression). Falls back to system closures
+    /// when unset.
+    var onDisplayDidSleep: (() -> Void)?
+    var onDisplayDidWake: (() -> Void)?
     var onAppActivated: ((NSRunningApplication) -> Void)?
     var onWillPowerOff: (() -> Void)?
     /// Every notification above, named for the machine event log. Display
@@ -46,28 +52,32 @@ final class EventMonitor {
             })
 
         // Sleep / wake — workspace notification centre (never NotificationCenter.default).
-        let sleeps: [(Notification.Name, MachineEvent.Kind)] = [
-            (NSWorkspace.willSleepNotification, .systemSleep),
-            (NSWorkspace.screensDidSleepNotification, .displaySleep),
-        ]
-        for (name, kind) in sleeps {
-            workspaceTokens.append(
-                workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                    self?.onSystemWillSleep?()
-                    self?.onMachineEvent?(kind)
-                })
-        }
-        let wakes: [(Notification.Name, MachineEvent.Kind)] = [
-            (NSWorkspace.didWakeNotification, .wake),
-            (NSWorkspace.screensDidWakeNotification, .displayWake),
-        ]
-        for (name, kind) in wakes {
-            workspaceTokens.append(
-                workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                    self?.onSystemDidWake?()
-                    self?.onMachineEvent?(kind)
-                })
-        }
+        workspaceTokens.append(
+            workspace.addObserver(forName: NSWorkspace.willSleepNotification,
+                                  object: nil, queue: .main) { [weak self] _ in
+                self?.onSystemWillSleep?()
+                self?.onMachineEvent?(.systemSleep)
+            })
+        workspaceTokens.append(
+            workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification,
+                                  object: nil, queue: .main) { [weak self] _ in
+                if let handler = self?.onDisplayDidSleep { handler() }
+                else { self?.onSystemWillSleep?() }
+                self?.onMachineEvent?(.displaySleep)
+            })
+        workspaceTokens.append(
+            workspace.addObserver(forName: NSWorkspace.didWakeNotification,
+                                  object: nil, queue: .main) { [weak self] _ in
+                self?.onSystemDidWake?()
+                self?.onMachineEvent?(.wake)
+            })
+        workspaceTokens.append(
+            workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification,
+                                  object: nil, queue: .main) { [weak self] _ in
+                if let handler = self?.onDisplayDidWake { handler() }
+                else { self?.onSystemDidWake?() }
+                self?.onMachineEvent?(.displayWake)
+            })
 
         // Fast user switching behaves like a lock for our purposes.
         workspaceTokens.append(

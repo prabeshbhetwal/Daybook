@@ -293,8 +293,9 @@ extension SessionStore {
         return ThreadStats(sessions: engine.archive, usage: usage,
                            usageSnapshot: effectiveUsageSnapshot,
                            purposeOverrides: engine.store.purposeOverrides,
+                           now: now,
                            continueWindow: engine.store.continueWindow)
-            .apps(for: thread, on: Date())
+            .apps(for: thread, on: now())
     }
 
     /// One archive-wide continuation projection per refresh. The grouped
@@ -562,6 +563,42 @@ extension SessionStore {
                                       fields: corrections + [receipt]) else {
             publishCorrectionError(engine.awayDecisionError)
             correctionRetry = .correction(threadID: session.threadID, correction: .removed)
+            return false
+        }
+        publishCanUndoCorrection(true)
+        publishCorrectionError(nil)
+        correctionRetry = nil
+        refresh()
+        return true
+    }
+
+    /// Retries a previously refused Remove Session for `threadID`.
+    @discardableResult
+    func retryRemoveThread(_ threadID: UUID) -> Bool {
+        if engine.state != .idle && engine.activeThreadID == threadID {
+            publishCorrectionError("This session is running or waiting on an answer, so it cannot be removed yet. Stop it or answer first.")
+            return false
+        }
+        guard engine.prepareCorrection() else {
+            publishCorrectionError(engine.awayDecisionError); return false
+        }
+        let before = engine.snapshot()
+        let removed = engine.archive.records.filter { $0.threadID == threadID }
+        guard let first = removed.first else {
+            publishCorrectionError(nil)
+            correctionRetry = nil
+            return false
+        }
+        var receipt = SessionStoreCorrectionState(
+            sequence: (before.correctionGeneration ?? 0) + 1,
+            threadID: threadID, correction: .removed, archiveSnapshot: nil,
+            originalFields: .init(name: first.name, workType: first.workType),
+            archiveRecordIDs: Set(removed.map(\.id)))
+        receipt.removedRecords = removed
+        guard engine.commitCorrection(before: before, removing: removed, adding: [],
+                                      fields: corrections + [receipt]) else {
+            publishCorrectionError(engine.awayDecisionError)
+            correctionRetry = .correction(threadID: threadID, correction: .removed)
             return false
         }
         publishCanUndoCorrection(true)

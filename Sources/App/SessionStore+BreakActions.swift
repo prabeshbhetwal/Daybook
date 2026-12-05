@@ -13,7 +13,8 @@ extension SessionStore {
     /// silence. Watching is left out: a film is not a stretch to interrupt,
     /// though the engine would take a break from one.
     var canTakeBreak: Bool {
-        engine.canStartBreak && !hasUnresolvedAwayDecision && engine.state != .paused(reason: .watching)
+        engine.canStartBreak && !hasUnresolvedAwayDecision && !isAwaitingPresence
+            && engine.state != .paused(reason: .watching)
     }
 
     /// `length` raised to the shortest recorded session, so a break that was
@@ -134,14 +135,14 @@ extension SessionStore {
         breakRemaining = remaining
         guard remaining <= 0 else { return }
         // Neither the prompt nor input counts where no one could be: a wake
-        // resets the idle clock with nobody there, and a locked screen has no
-        // one in front of it.
-        guard !screenLocked, !presenceGate.isAwaitingConfirmation else { return }
+        // resets the idle clock with nobody there, a sleeping display or locked
+        // screen has no one in front of it, and uncounted HID resets aren't input.
+        guard !screenLocked, readDisplayAwake(), !presenceGate.isAwaitingConfirmation else { return }
         if !brk.overNoticed, onBreakOver?(brk) == true {
             engine.markBreakOverNoticed()
             publishBreakChange()
         }
-        guard mayEnd, idle.idleSeconds() <= 1,
+        guard mayEnd, !presenceGate.isQuietWithoutInput, idle.idleSeconds() <= 1,
               let began = sustained.record(activeAt: moment) else { return }
         // Reset only by an end that was saved: a refused one keeps the window
         // it met, and is tried again on the five-second gate.
@@ -201,8 +202,11 @@ extension SessionStore {
     private func resumeTrackingAfterBreak(_ ended: EndedBreak) {
         if let front = frontmostApplication() {
             prepareTrackingResume(bundleID: front.bundleID, name: front.name)
-            // Activations were not delivered during the break; the beats go on with this app.
-            noteBeatActivation(bundleID: front.bundleID, at: now())
+            // Only activate beats immediately when a person actually ended the
+            // break; an expired break waits for presence confirmation.
+            if ended.byPerson {
+                noteBeatActivation(bundleID: front.bundleID, at: now())
+            }
         }
         if ended.byPerson { _ = confirmPresence(at: ended.end) }
     }

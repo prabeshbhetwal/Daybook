@@ -16,16 +16,19 @@ extension SessionEngine {
         if isAwaitingCorrection { holdSecondAbsence() }
         // A question held at a second absence past the cap already stopped
         // the stretch there; Stop or Reset must not stretch it to now.
+        // Likewise, a declared hand-off past its unattended limit stops at the
+        // limit so overflow is never silently credited to the "You" lane.
         let held = isAwaitingCorrection ? pauseStartDate : nil
-        let end = min(max(endMoment ?? held ?? now(), sessionStartDate), now())
-        let extraShadow: TimeInterval
-        if isAwaitingCorrection {
-            let openAway = awayInterval.map { interval(from: $0.start) } ?? 0
-            extraShadow = shadowAway + openAway
-        } else {
-            extraShadow = 0
-        }
-        let worked = max(0, elapsed(endingAt: end) - extraShadow)
+        let handOffLimitEnd: Date? = {
+            guard isHandedOff, let since = handOffSince,
+                  !FocusConstants.isNever(store.agentUnattendedLimit) else { return nil }
+            return since.addingTimeInterval(store.agentUnattendedLimit)
+        }()
+        let defaultEnd = handOffLimitEnd.map { min($0, now()) } ?? now()
+        let end = min(max(endMoment ?? held ?? defaultEnd, sessionStartDate), now())
+        // `elapsed(endingAt:)` and `trustedPausedSpans(until:)` already account
+        // for `shadowAway` / `shadowAwaySpans` and any open `awayInterval`.
+        let worked = elapsed(endingAt: end)
         let record: SessionRecord? = worked < store.minimumRecordedSession ? nil : SessionRecord(id: activeRecordID,
                                      name: sessionName,
                                      workType: activeWorkType,
@@ -40,7 +43,7 @@ extension SessionEngine {
                                      detectedApp: activeDetectedApp,
                                      threadID: activeThreadID,
                                      isAuto: activeIsAuto,
-                                     pausedSpans: extraShadow > 0 ? nil : trustedPausedSpans(until: end),
+                                     pausedSpans: trustedPausedSpans(until: end),
                                      agentSpans: agentSpansSoFar(until: end)).stamped(activeProvenance)
         let additions = (record.map { [$0] } ?? []) + (rest.map { [$0] } ?? [])
         if decisionHistory.requiresTerminalCheckpoint || awayDecisions.contains(where: {
@@ -62,6 +65,7 @@ extension SessionEngine {
             after.pendingDecisionID = nil
             after.workBeforePendingAway = nil
             after.shadowAway = 0
+            after.shadowAwaySpans = nil
             after.isAuto = false
             after.correctionGeneration = correctionGeneration + 1
             after.liveCorrectionGeneration = after.correctionGeneration
@@ -201,6 +205,7 @@ extension SessionEngine {
         pauseStartDate = nil
         awayInterval = nil
         shadowAway = 0
+        shadowAwaySpans = []
         decisionStartDate = nil
         awayReturnedAt = nil
         pendingDecisionID = nil

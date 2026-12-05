@@ -252,9 +252,20 @@ struct ThreadStats {
 
     private func segmentRanges(for thread: ThreadSummary,
                                on day: Date) -> [(start: Date, end: Date)] {
-        var ranges = sessions.records(on: day)
-            .filter { $0.threadID == thread.threadID }
+        // Use the thread's own full time span (`firstStart ... lastEnd`) instead
+        // of restricting to a single calendar day, so continuable threads begun
+        // before midnight keep their apps right after 00:00.
+        var ranges = sessions.records
+            .filter {
+                $0.threadID == thread.threadID && !$0.workType.isBreak
+                    && $0.end >= thread.firstStart && $0.start <= thread.lastEnd
+            }
             .map { (start: $0.start, end: $0.end) }
+        if ranges.isEmpty {
+            ranges = sessions.records(on: day)
+                .filter { $0.threadID == thread.threadID && !$0.workType.isBreak }
+                .map { (start: $0.start, end: $0.end) }
+        }
         if thread.isRunning {
             let liveStart = thread.runningStart ?? ranges.last?.end ?? thread.firstStart
             ranges.append((start: liveStart, end: max(liveStart, now())))

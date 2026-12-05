@@ -138,7 +138,7 @@ extension SessionRecord {
     /// itself. Nil for a record from before the lane.
     var agentLane: [AgentSpan]? {
         agentSpans.map { AgentLane.counted($0, in: DateInterval(start: start, end: max(start, end)),
-                                           paused: pausedSpans ?? []) }
+                                           paused: exactPausedSpans ?? []) }
     }
 
     /// Seconds an agent held this record, inside `bounds` when given.

@@ -128,7 +128,8 @@ enum SessionDigest {
             let clippedEnd = min(now, bounds.end)
             if clippedEnd >= clippedStart {
                 let worked = running.workSeconds(in: bounds, now: now)
-                if clippedEnd > clippedStart || worked > 0 {
+                let startedToday = running.start >= bounds.start && running.start < bounds.end
+                if worked > 0 || startedToday {
                     let active: (start: Date, end: Date) = worked > 0
                         ? activeBounds(start: clippedStart, end: clippedEnd,
                                        pausedSpans: running.pausedSpans, trimTrailing: false)

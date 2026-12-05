@@ -355,7 +355,7 @@ struct StoryRail: View {
         isToday ? "Today" : Tokens.dayLabel(day, calendar: calendar, locale: locale)
     }
 
-    private var isShowingToday: Bool {
+    var isShowingToday: Bool {
         day == nil ? store.isToday : Calendar.current.isDate(shownDay, inSameDayAs: store.now())
     }
 
@@ -406,7 +406,7 @@ struct StoryRail: View {
             }
             // The Yesterday notice says it when it is offered; without one (no focus
             // session, or the on-device model unavailable) the card does.
-            if day == nil, noteOffers.yesterday == nil, store.yesterdayWasPerfect {
+            if isShowingToday, noteOffers.yesterday == nil, store.yesterdayWasPerfect {
                 Label("Yesterday was a perfect day", systemImage: "checkmark.seal.fill")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.successInk)
@@ -414,7 +414,7 @@ struct StoryRail: View {
                     .accessibilityLabel("Yesterday was a perfect day: every goal met or kept")
             }
             // Today's tile only: the tidy-up is about the record as it is now.
-            if day == nil {
+            if isShowingToday {
                 NameCategoryNotice(store: store, settings: settings)
                 if let suggester = navigation.nameSuggester {
                     NameSuggestionNotice(suggester: suggester, store: store)
@@ -476,7 +476,7 @@ struct StoryRail: View {
     /// Today's limits only: a past day is shown by what it recorded, and a limit
     /// added, changed or removed since would otherwise rewrite it.
     private var appLimits: [(bundleID: String, name: String, limit: TimeInterval, used: TimeInterval)] {
-        day == nil ? store.appLimits(ranked: apps) : []
+        isShowingToday ? store.appLimits(ranked: apps) : []
     }
 
     /// An app kept under a limit: icon, name, "45m of 2h limit", a neutral bar

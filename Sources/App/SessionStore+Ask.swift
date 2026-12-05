@@ -249,9 +249,9 @@ extension SessionStore {
             (sorted.uniqueUse(within: $0.spans)[match.id]?.total ?? 0) >= HistoryAppLens.minimumUse
         }
         var sessionThreads = Set(used.map(\.hit.threadID))
-        // Also count the currently running session if this app has >= minimumUse inside it,
+        // Also count the currently running focus session if this app has >= minimumUse inside it,
         // matching `SessionStore.appLens` so appTime never contradicts live usage.
-        if engine.state != .idle, let run = engine.runningSpan {
+        if engine.state != .idle, engine.activeWorkType.countsAsFocus, let run = engine.runningSpan {
             let clippedStart = max(run.start, interval.start)
             let clippedEnd = min(run.end, interval.end)
             if clippedEnd > clippedStart {

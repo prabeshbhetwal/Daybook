@@ -203,6 +203,12 @@ final class AwayQuickPanel {
         scheduleFade()
     }
 
+    func update(note: String?, error: String?) {
+        guard isShowing else { return }
+        if model.note != note { model.note = note }
+        if model.error != error { model.error = error }
+    }
+
     func showError(_ error: String) {
         generation += 1
         fade?.cancel()
@@ -240,8 +246,8 @@ final class AwayQuickPanel {
         fade?.cancel()
         fade = nil
         isShowing = false
-        guard panel.alphaValue > 0 else { return }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        guard panel.isVisible || panel.alphaValue > 0 else { return }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || panel.alphaValue == 0 {
             panel.alphaValue = 0
             panel.orderOut(nil)
             return

@@ -8,6 +8,7 @@ extension SessionEngine {
         transitionRevision &+= 1
         lastLongAwayTransition = nil
         let previous = state
+        let previousDecisionID = pendingDecisionID
         var forceEmit = false
 
         // Each handler returns whether to emit without a state change, or nil
@@ -22,10 +23,11 @@ extension SessionEngine {
         guard let emits else { return }
         forceEmit = emits
         // Anything that stops the clock, or takes the person from the Mac
-        // (a lock, a sleep), ends a hand-off where it happened.
+        // (a lock, a real machine sleep), ends a hand-off where it happened.
+        // Display dimming alone leaves a declared cloud hand-off running.
         if handOffSince != nil {
             var leaves = state != .running
-            if case .awayBegan = event { leaves = true }
+            if case .awayBegan(let trigger, _) = event, trigger != .displaySleep { leaves = true }
             if leaves {
                 endHandOff(at: now())
                 forceEmit = true
@@ -33,11 +35,12 @@ extension SessionEngine {
         }
 
         if case .refused = lastLongAwayTransition?.outcome { forceEmit = true }
-        if state != previous || forceEmit {
+        if state != previous || pendingDecisionID != previousDecisionID || forceEmit {
             persist()
             onStateChanged?(state)
         }
-        if case .awaitingUserDecision(let away, let app) = state, state != previous {
+        if case .awaitingUserDecision(let away, let app) = state,
+           state != previous || pendingDecisionID != previousDecisionID {
             onNeedsDecision?(away, app)
         }
     }
@@ -78,6 +81,7 @@ extension SessionEngine {
 
         // .running
         case (.running, .awayBegan(let trigger, let startedAt)):
+            if isHandedOff, trigger == .displaySleep { break }
             recordAway(trigger, startedAt: startedAt)
         case (.running, .awayEnded):
             resolveAway()
@@ -85,11 +89,11 @@ extension SessionEngine {
             if isSelf(bundleID) { break }   // our own alert must not cancel a dwell
             recordApp(bundleID: bundleID, name: name)
             cancelDwell()
-            if !isHandedOff, categories.category(for: bundleID) == .breakTime, let bundleID {
+            if !isHandedOff, awayInterval == nil, categories.category(for: bundleID) == .breakTime, let bundleID {
                 scheduleDwell(for: bundleID)
             }
         case (.running, .dwellExpired(let bundleID)):
-            if !isHandedOff, currentAppBundleID == bundleID,
+            if !isHandedOff, awayInterval == nil, currentAppBundleID == bundleID,
                categories.category(for: bundleID) == .breakTime {
                 enterPause(reason: .distractionApp(bundleID: bundleID))
             }
@@ -159,6 +163,8 @@ extension SessionEngine {
         case (.awaitingUserDecision, .appActivated(let bundleID, let name)):
             if isSelf(bundleID) { break }
             recordApp(bundleID: bundleID, name: name)
+            // Switching apps can flip `returnKeepsThread` while the prompt is open.
+            forceEmit = true
         case (.awaitingUserDecision, .awayBegan(let trigger, let startedAt)):
             // Once the stretch is held at a second absence past the cap,
             // nothing after it belongs to the session.
@@ -166,26 +172,30 @@ extension SessionEngine {
         case (.awaitingUserDecision, .awayEnded):
             // The card owns the pending question, but a second absence that
             // ends while it is up is a fact about time, not about the question
-            // — bank it so `apply` can exclude it from whichever session
-            // continues. Past the cap there is no session left to continue:
-            // it is held there until the answer, which is still kept.
+            // — bank it so `apply` can exclude it (and promote it as a follow-up
+            // question once the first is answered). Past the cap there is no
+            // session left to continue: it is held there until the answer.
             if secondAbsenceOutgrewCap() != nil {
                 holdSecondAbsence()
             } else if let interval = awayInterval {
-                shadowAway += self.interval(from: interval.start)
+                let duration = self.interval(from: interval.start)
+                bankShadowAbsence(start: interval.start, end: now())
                 awayInterval = nil
                 persist()
+                if duration >= breakThreshold {
+                    onAwayQuestionNeedsAttention?()
+                }
             }
         case (.awaitingUserDecision, .markedAway):
             // Saying "I am away" answers the pending question in the same breath:
             // the gap was a break, and this one is too.
-            apply(.continueSession)
+            apply(.continueSession, promoteQueuedAbsence: false)
             if state == .running { enterPause(reason: .away) }
         case (.awaitingUserDecision, .manualResume):
             // Manual escape hatch: if the alert was suppressed (D10) or dismissed
             // without an answer, the menu must still be able to free the session.
             // Resuming by hand is the conservative reading — the break is discarded.
-            apply(.continueSession)
+            apply(.continueSession, promoteQueuedAbsence: false)
         case (.awaitingUserDecision, .idleObserved(let seconds)):
             noteQuietWhileAwaiting(seconds)
         case (.awaitingUserDecision, .watchingObserved(let seconds, let byAgent)):

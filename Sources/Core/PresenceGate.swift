@@ -18,6 +18,10 @@ struct PresenceGate {
     private static let resetNeedsInputAfter: TimeInterval = 10
 
     private var lastConfirmedActive: Date?
+    /// Last instant counted human input (or an explicit unlock/confirm) moved.
+    /// Used so periodic `< 10s` uncounted HID resets cannot defeat idle forever
+    /// and pre-sleep HID resets cannot hide real idle time.
+    private var lastInputMovedAt: Date?
     private var suppressingWakeReset = false
     private var lastPostWakeIdle: TimeInterval?
     /// A drop after a wake with no counted input yet: input landing between the
@@ -44,6 +48,20 @@ struct PresenceGate {
     /// finishing its task); such an activation is not a return.
     var isQuietWithoutInput: Bool { lastInputCount != nil && latestQuiet >= Self.activeThreshold }
 
+    /// Live read-only check for when the ticker is stopped (e.g. during Step Away)
+    /// so `latestQuiet` may still be 0 from before the user stepped away.
+    func isQuietWithoutInput(rawIdleSeconds raw: TimeInterval,
+                             inputCount: UInt64?,
+                             at moment: Date) -> Bool {
+        guard let previousCount = lastInputCount else { return false }
+        if let inputCount, inputCount != previousCount { return false }
+        if latestQuiet >= Self.activeThreshold { return true }
+        let idle = max(0, raw)
+        let carried = (carriedQuiet ?? 0) + idle
+        let sinceInput = (lastInputMovedAt ?? lastConfirmedActive).map { max(0, moment.timeIntervalSince($0)) } ?? 0
+        return max(carried, sinceInput) >= Self.activeThreshold
+    }
+
     /// Read-only check when macOS delivers a screen lock or sleep notice: if no
     /// new human input arrived (e.g. an automatic display sleep/lock after the
     /// user walked away) and quiet is at least `backdateSleepAfter`, returns the
@@ -56,7 +74,11 @@ struct PresenceGate {
             return nil
         }
         let idle = max(0, raw)
-        let quiet = (carriedQuiet ?? 0) + idle
+        var quiet = (carriedQuiet ?? 0) + idle
+        if inputCount != nil, lastInputCount != nil,
+           let lastInput = lastInputMovedAt ?? lastConfirmedActive {
+            quiet = max(quiet, max(0, moment.timeIntervalSince(lastInput)))
+        }
         guard quiet >= Self.backdateSleepAfter else { return nil }
         return moment.addingTimeInterval(-quiet)
     }
@@ -69,6 +91,7 @@ struct PresenceGate {
 
     mutating func confirm(at moment: Date) {
         lastConfirmedActive = moment
+        lastInputMovedAt = moment
         suppressingWakeReset = false
         lastPostWakeIdle = nil
         wakeDropAwaitingCount = false
@@ -98,13 +121,22 @@ struct PresenceGate {
         let idle = max(0, raw)
         let previousCount = lastInputCount
         if let inputCount { lastInputCount = inputCount }
-        let inputMoved = inputCount == nil || previousCount == nil || inputCount != previousCount
+        let hasCounters = inputCount != nil && previousCount != nil
+        let counterMoved = hasCounters && inputCount != previousCount
+        let inputMoved = !hasCounters || counterMoved
         let before = (carriedQuiet ?? 0) + lastRawIdle
+        let prevRawIdle = lastRawIdle
         lastRawIdle = idle
         if inputMoved {
             carriedQuiet = nil
-        } else if idle + 1 < before - (carriedQuiet ?? 0), before >= Self.resetNeedsInputAfter {
-            carriedQuiet = before
+            if counterMoved || lastInputMovedAt == nil {
+                lastInputMovedAt = moment.addingTimeInterval(-idle)
+            }
+        } else if idle + 1 < prevRawIdle {
+            let sinceInput = lastInputMovedAt.map { max(0, moment.timeIntervalSince($0)) } ?? 0
+            if before >= Self.resetNeedsInputAfter || sinceInput >= Self.resetNeedsInputAfter {
+                carriedQuiet = max(before, max(0, sinceInput - idle))
+            }
         }
         let quiet = (carriedQuiet ?? 0) + idle
 
@@ -113,6 +145,14 @@ struct PresenceGate {
         }
 
         if suppressingWakeReset {
+            // Counted human input after a wake is direct proof of return even on
+            // the first post-wake sample or when raw idle did not drop below
+            // the previous sample.
+            if counterMoved {
+                let since = moment.addingTimeInterval(-idle)
+                confirm(at: moment)
+                return .active(since: since)
+            }
             guard let previous = lastPostWakeIdle else {
                 lastPostWakeIdle = idle
                 return .quiet(seconds: quietSeconds(raw: quiet, at: moment))
@@ -135,16 +175,21 @@ struct PresenceGate {
             return .quiet(seconds: quietSeconds(raw: quiet, at: moment))
         }
         let since = moment.addingTimeInterval(-idle)
+        let savedInputMovedAt = lastInputMovedAt
         confirm(at: moment)
+        // Preserve the real counted-input timestamp when counters exist and
+        // did not move, so repeated <10s uncounted resets still accumulate.
+        if hasCounters, !counterMoved, let savedInputMovedAt {
+            lastInputMovedAt = savedInputMovedAt
+        }
         return .active(since: since)
     }
 
     private func quietSeconds(raw: TimeInterval, at moment: Date) -> TimeInterval {
-        if let lastConfirmedActive {
-            return max(raw, moment.timeIntervalSince(lastConfirmedActive))
-        }
-        // Without any confirmed baseline, a wake-suppressed or locked sample
-        // must still stay outside the engine's under-five-second return branch.
-        return max(raw, Self.activeThreshold)
+        let sinceActive = lastConfirmedActive.map { max(0, moment.timeIntervalSince($0)) } ?? 0
+        // A quiet sample (locked, asleep, wake-suppressed, or >= 5s idle) must
+        // always stay at or above `activeThreshold` so it never triggers the
+        // engine's under-five-second human-return branch.
+        return max(raw, sinceActive, Self.activeThreshold)
     }
 }

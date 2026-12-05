@@ -156,10 +156,13 @@ final class AwayFullPrompt {
             ?? NSScreen.main ?? NSScreen.screens.first
         guard let screen else { return }
 
+        let wasVisible = self.window?.isVisible == true
         let window = self.window ?? makeWindow()
         window.lock(to: screen.frame)
-        let front = NSWorkspace.shared.frontmostApplication
-        previousApp = front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front
+        if !wasVisible {
+            let front = NSWorkspace.shared.frontmostApplication
+            previousApp = front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front
+        }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -171,6 +174,12 @@ final class AwayFullPrompt {
                 window.animator().alphaValue = 1
             }
         }
+    }
+
+    func update(note: String?, error: String?) {
+        guard window?.isVisible == true else { return }
+        if model.note != note { model.note = note }
+        if model.error != error { model.error = error }
     }
 
     func showError(_ error: String) {

@@ -57,15 +57,14 @@ extension SessionStore {
             silenceBreakReminders()
             return
         }
-        // `evaluate` ignores a Later that belongs to a break that is over, but
-        // only in its own copy. The drop is made here too, or the next Later of
-        // a new run would be counted on top of the old ones.
-        if kept.snooze != nil, result.clock.snooze == nil {
-            var cleared = kept
-            cleared.snooze = nil
-            engine.store.breakClock = cleared
-            // The break it put off is over and never came back.
-            if let tier = kept.snooze?.tier { breakLog.closeLater(of: BreakPromptKind.kinds(of: tier), at: moment) }
+        // `evaluate` clears an expired Later and sanitizes any future
+        // floors/credits in its copy; persist every change so cleaned fields
+        // never resurrect on the next tick.
+        if result.clock != kept {
+            engine.store.breakClock = result.clock
+            if kept.snooze != nil, result.clock.snooze == nil, let tier = kept.snooze?.tier {
+                breakLog.closeLater(of: BreakPromptKind.kinds(of: tier), at: moment)
+            }
         }
         let nextCountdown = result.next?.seconds ?? 0
         if breakCountdown != nextCountdown { breakCountdown = nextCountdown }

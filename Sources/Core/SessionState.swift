@@ -60,6 +60,9 @@ enum PauseReason: Equatable {
 enum AwayTrigger: String, Codable, Equatable {
     case screenLock
     case systemSleep
+    /// Display dimmed/slept while the Mac remained awake (distinct from full
+    /// system sleep so a declared cloud Hand-Off is not ended prematurely).
+    case displaySleep
     /// Quiet past the idle threshold while a question is pending — an absence
     /// the card sat through, banked like a lock would be.
     case idle
@@ -519,6 +522,10 @@ struct PersistedState: Codable, Equatable {
     /// session. Optional so blobs written before it existed still decode; a
     /// missing value means nothing was owed, which is what `?? 0` says.
     var shadowAway: TimeInterval?
+    /// Exact non-counting intervals banked in `shadowAway`, preserved across
+    /// midnight and into surviving sessions (or promoted as follow-up away
+    /// questions once the first prompt is answered).
+    var shadowAwaySpans: [DateInterval]? = nil
     /// Optional for snapshots written before reversible absence decisions.
     var awayDecision: AwayDecisionReceipt? = nil
     var awayDecisions: [AwayDecisionReceipt]? = nil

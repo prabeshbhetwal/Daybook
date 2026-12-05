@@ -293,7 +293,9 @@ extension SessionStore {
                 if case .rest = entry { moments.removeAll { $0.id == match.id } }
             }
         }
-        if Calendar.current.isDate(selectedDate, inSameDayAs: now()), let range = pendingAwayRange,
+        // Show any pending away decision on whichever day its absence overlaps
+        // (including yesterday when an unanswered card crosses midnight).
+        if let range = engine.pendingAwayRange ?? pendingAwayRange,
            let visible = clipped(DateInterval(start: range.start, end: max(range.start, range.end))) {
             notices.append(.pending(visible))
         }

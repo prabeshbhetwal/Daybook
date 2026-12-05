@@ -47,6 +47,7 @@ extension SessionEngine {
         }
         if lastInput > graceEnd {
             endHandOff(at: lastInput)
+            scheduleBreakDwellIfNeeded()
             persist()
             onStateChanged?(state)
             return
@@ -66,17 +67,32 @@ extension SessionEngine {
     func takeBackFromAgent() {
         guard isHandedOff else { return }
         endHandOff(at: now())
+        scheduleBreakDwellIfNeeded()
         persist()
         onStateChanged?(state)
     }
 
-    /// Ends the hand-off at `moment`: its declared span closes there.
+    private func scheduleBreakDwellIfNeeded() {
+        guard state == .running, awayInterval == nil, let bundleID = currentAppBundleID,
+              categories.category(for: bundleID) == .breakTime else { return }
+        scheduleDwell(for: bundleID)
+    }
+
+    /// Ends the hand-off at `moment`: its declared span closes there, never
+    /// exceeding the configured unattended limit.
     func endHandOff(at moment: Date) {
-        guard handOffSince != nil else { return }
+        guard let since = handOffSince else { return }
+        let limit = store.agentUnattendedLimit
+        let cappedMoment: Date
+        if !FocusConstants.isNever(limit) {
+            cappedMoment = min(moment, now(), since.addingTimeInterval(limit))
+        } else {
+            cappedMoment = min(moment, now())
+        }
         handOffSince = nil
-        handOffClosedAt = min(moment, now())
+        handOffClosedAt = cappedMoment
         guard var spans = agentSpans, let last = spans.indices.last, spans[last].isDeclared else { return }
-        spans[last].end = max(spans[last].start, min(moment, now()))
+        spans[last].end = max(spans[last].start, cappedMoment)
         agentSpans = spans
     }
 

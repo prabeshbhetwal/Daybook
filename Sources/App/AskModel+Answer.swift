@@ -137,8 +137,10 @@ extension AskModel {
     /// is asked the same question once more, without telling the reader.
     @available(macOS 26, *)
     private func retry(_ id: UUID, question: String) {
+        let sameDay = (sessionDay ?? dayStart()) == dayStart()
         closeRun()
-        dropSession(carrying: true)
+        dropSession(carrying: sameDay)
+        if !sameDay { firstTurnToday = max(0, turns.count - 1) }
         update(id) {
             $0.answer = ""
             $0.provenance = []

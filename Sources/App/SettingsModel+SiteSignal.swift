@@ -68,6 +68,9 @@ final class SiteSignalModel: ObservableObject {
     private let promptForTrust: () -> Void
     private let open: (URL) -> Void
     private let webLinkApps: () -> [(bundleID: String, name: String)]
+    /// Called immediately when the user turns Site Signal off or edits its
+    /// confirmed apps so any in-flight beat drops carried site kinds right away.
+    var onSignalConfigurationChanged: (() -> Void)?
 
     /// Read when the panel appears, when the app becomes active and after Turn On; never on a timer.
     @Published private(set) var trusted: Bool
@@ -116,6 +119,7 @@ final class SiteSignalModel: ObservableObject {
             guard newValue != isOn else { return }
             if !newValue {
                 change { settings.turnOff() }
+                onSignalConfigurationChanged?()
             } else if gateOn {
                 present(.turnOn)
             }
@@ -148,6 +152,7 @@ final class SiteSignalModel: ObservableObject {
         // Save Apps changes a list; only Turn On gives consent, so withdrawn consent is not given again.
         guard gateOn, canConfirm, let choice = appChoice, choice.purpose == .turnOn || settings.isConsented else { return }
         change { settings.turnOn(apps: choice.candidates.filter(\.ticked).map(\.bundleID)) }
+        onSignalConfigurationChanged?()
         appChoice = nil
         refreshTrust()
         if choice.purpose == .turnOn, !trusted { promptForTrust() }

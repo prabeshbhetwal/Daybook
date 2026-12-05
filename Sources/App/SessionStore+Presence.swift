@@ -44,7 +44,7 @@ extension SessionStore {
     func prepareTrackingResume(bundleID: String?, name: String) {
         withRefreshTransaction {
             tracker?.prepareToResume(bundleID: bundleID, name: name)
-            if presenceGate.isAwaitingConfirmation {
+            if presenceGate.isAwaitingConfirmation || screenLocked || !readDisplayAwake() {
                 pendingWakeActivation = (bundleID, name)
             }
         }
@@ -57,15 +57,14 @@ extension SessionStore {
         var releasesAutomation = false
         withRefreshTransaction {
             presenceGate.confirm(at: moment)
-            // A break records nothing, whoever is at the keys: the app in front
-            // starts to record when the break ends.
-            if !isOnBreak { tracker?.confirmPresence(at: moment) }
+            // A break or Step Away records nothing, whoever is at the keys.
+            if !isOnBreak && !isAway { tracker?.confirmPresence(at: moment) }
             if let pendingWakeActivation {
                 engine.transition(on: .appActivated(bundleID: pendingWakeActivation.bundleID,
                                                     name: pendingWakeActivation.name))
                 _ = applyLongAwayResult()
-                // The engine drops it during a break; the break's end reads the app in front.
-                if !isOnBreak {
+                // The engine drops it during a break or neutral Step Away.
+                if !isOnBreak && !isAway {
                     // A tracker still recording the app from before the pause
                     // moves to the one that came to the front; the same app is
                     // a no-op, as after a wake.
@@ -93,9 +92,18 @@ extension SessionStore {
         withRefreshTransaction {
             // A pause with nobody here ends with a person, and an app coming to
             // the front by itself is not one: it waits, like an activation
-            // after a wake, for the first counted input.
-            let unattended = engine.isPausedWithNobodyHere && presenceGate.isQuietWithoutInput
-            if presenceGate.isAwaitingConfirmation || unattended {
+            // after a wake, for the first counted input. When the ticker is
+            // stopped (e.g. Step Away), consult live idle counters so a stale
+            // `latestQuiet == 0` cannot defeat the check.
+            let unattended = engine.isPausedWithNobodyHere && (
+                presenceGate.isQuietWithoutInput
+                || (ticker == nil && presenceGate.isQuietWithoutInput(
+                    rawIdleSeconds: idle.idleSeconds(),
+                    inputCount: idle.inputCount(),
+                    at: now()))
+            )
+            let screenUnavailable = screenLocked || !readDisplayAwake()
+            if presenceGate.isAwaitingConfirmation || screenUnavailable || unattended {
                 tracker?.prepareToResume(bundleID: bundleID, name: name)
                 pendingWakeActivation = (bundleID, name)
                 // Only a sample can deliver it, so the ticker runs while it waits,
@@ -105,16 +113,17 @@ extension SessionStore {
                 // Delivered now, so it replaces any that was waiting: the
                 // first input must not replay an older app over this one.
                 pendingWakeActivation = nil
-                // The same during a break: the app only waits as the one to
-                // record when it ends.
-                if isOnBreak {
+                engine.transition(on: .appActivated(bundleID: bundleID, name: name))
+                _ = applyLongAwayResult()
+                // Deliver to tracker/beats AFTER engine.transition so activating
+                // a neutral/break app during Step Away (keeping `isAway == true`)
+                // never resumes background recording while Step Away is active.
+                if isOnBreak || isAway {
                     tracker?.prepareToResume(bundleID: bundleID, name: name)
                 } else {
                     tracker?.appActivated(bundleID: bundleID, name: name)
                     noteBeatActivation(bundleID: bundleID, at: now())
                 }
-                engine.transition(on: .appActivated(bundleID: bundleID, name: name))
-                _ = applyLongAwayResult()
                 delivered = true
             }
         }
@@ -169,8 +178,11 @@ extension SessionStore {
         engine.observeHandOff(lastInput: lastInput)
         if wasHandedOff, engine.state == .paused(reason: .idle) {
             // Drop any stale agent anchor so the idle pause stays paused until
-            // real input arrives.
+            // real input arrives, and return early so raw pre-hand-off quiet
+            // does not immediately trip longAwayCap on the hand-off expiry tick.
             quietSampler.noteInput()
+            noteBeatReading(.quiet, watched: nil)
+            return
         }
         let explicitPing = lastAgentPing
         let passiveSignal = [workTraffic.lastBusy, workLoad.lastBusy].compactMap { $0 }.max()
@@ -189,7 +201,9 @@ extension SessionStore {
             return
         }
         let holders: WatchDetector.Reading
-        if let cache = watchingCache, now.timeIntervalSince(cache.at) < 5 {
+        if !screenInUse {
+            holders = WatchDetector.Reading()
+        } else if let cache = watchingCache, now.timeIntervalSince(cache.at) < 5 {
             holders = cache.value
         } else {
             holders = readWatching()
@@ -228,12 +242,16 @@ extension SessionStore {
         // was here since the last input: backdate any agent-anchored idle pause.
         if (pastCap && quietSampler.idleAnchoredToAgent)
             || (pastPassiveCap && quietSampler.idleAnchoredToPassiveTraffic) {
-            engine.backdateAgentIdlePause(toLastInput: now.addingTimeInterval(-quiet))
+            let floor = quietSampler.backdateFloor(lastInput: now.addingTimeInterval(-quiet))
+            engine.backdateAgentIdlePause(
+                toLastInput: floor,
+                convertPassiveWatching: pastPassiveCap && quietSampler.idleAnchoredToPassiveTraffic)
         }
-        let reading = quietSampler.read(now: now, quiet: quiet, film: holders.watching,
+        let reading = quietSampler.read(now: now, quiet: quiet, film: screenInUse && holders.watching,
                                         agentSeen: agentSeen, agentIsExplicit: agentIsExplicit,
                                         idlePaused: engine.state == .paused(reason: .idle),
-                                        pastCap: pastCap, pastPassiveCap: pastPassiveCap)
+                                        pastCap: pastCap, pastPassiveCap: pastPassiveCap,
+                                        cap: engine.store.longAwayCap, passiveLimit: passiveLimit)
         tracker?.observeIdle(seconds: reading.trackerSeconds)
         engine.transition(on: reading.event)
         if case .watchingObserved(_, true) = reading.event, let agentSeen {

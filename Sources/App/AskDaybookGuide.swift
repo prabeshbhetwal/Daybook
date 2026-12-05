@@ -166,7 +166,7 @@ enum AskDaybookGuide {
     }
 
     static func durationOrNever(_ seconds: TimeInterval) -> String {
-        seconds <= 0 ? "Never" : DurationText.compact(seconds)
+        seconds <= 0 || FocusConstants.isNever(seconds) ? "Never" : DurationText.compact(seconds)
     }
 
     static func appearanceLabel(_ raw: String) -> String {

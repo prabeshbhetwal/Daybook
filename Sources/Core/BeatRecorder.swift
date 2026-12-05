@@ -215,6 +215,12 @@ extension BeatRecorder {
     /// The kind of site the open slice carries, if any: what a refused read must clear.
     var openSite: SiteKind? { beat?.slice.site }
 
+    /// The bundle identifier of the currently open beat slice (or active front app).
+    var currentApp: String? {
+        let app = beat?.slice.app ?? frontApp
+        return app.isEmpty ? nil : app
+    }
+
     /// A read of the browser tab. `kind` is what it showed at `requestedAt`; `app` is the bundle
     /// identifier it was made for. An open slice of that app that began at or after the request
     /// takes the kind whole; one that began earlier ends where the answer came, and a slice of the

@@ -155,6 +155,9 @@ extension SessionStore {
         guard TaxonomyStampTracker.update(self, to: taxonomyChangeStamp) else { return }
         storyRailDayCache = nil
         focusByPurposeCache = nil
+        insightReadingCache.removeAll()
+        storyProjectionCache.removeAll()
+        yesterdayPerfectCache = nil
         AppCategorySuggestionsCache.invalidate(self)
         objectWillChange.send()
     }

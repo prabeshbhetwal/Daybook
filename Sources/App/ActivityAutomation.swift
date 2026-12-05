@@ -48,6 +48,10 @@ final class ActivityAutomation {
     }
 
     func observe(_ input: ActivityRuleInput) {
+        if let choice = pendingChoice, !choiceStillValid(choice, under: input) {
+            pendingChoice = nil
+            applyResult(.none)
+        }
         let result = detector.evaluate(input)
         switch result {
         case .deadline(let deadline):
@@ -58,7 +62,9 @@ final class ActivityAutomation {
                 guard let self, self.scheduledDeadline == deadline else { return }
                 self.cancellation = nil
                 self.scheduledDeadline = nil
-                self.consume(self.detector.evaluate(self.inputProvider()))
+                // Re-enter `observe` so an early timer wakeup or backward clock
+                // slew that returns another `.deadline` reschedules cleanly.
+                self.observe(self.inputProvider())
             }
         case .none:
             cancellation?.cancel()
@@ -72,15 +78,31 @@ final class ActivityAutomation {
         }
     }
 
+    private func choiceStillValid(_ choice: ActivityQuietChoice, under input: ActivityRuleInput) -> Bool {
+        input.automationEnabled && input.trackingEnabled && input.presence == .present
+            && !input.pendingManualState && input.ruleVersion == choice.ruleVersion
+            && input.foregroundGeneration == choice.foregroundGeneration
+            && input.ownership == .none
+    }
+
     private func consume(_ result: ActivityRuleResult) {
-        if case .ambiguous(let choice) = result { pendingChoice = choice }
+        if case .ambiguous(let choice) = result {
+            pendingChoice = choice
+        } else if case .start = result {
+            pendingChoice = nil
+        }
         if result != .none { applyResult(result) }
     }
 
     /// Daybook's own foreground time is not evidence for either
     /// candidate. The already-observed external interval is frozen verbatim.
-    func freezeChoiceForControls(at date: Date) -> ActivityQuietChoice? {
+    func freezeChoiceForControls(at date: Date, input: ActivityRuleInput? = nil) -> ActivityQuietChoice? {
         guard let choice = pendingChoice else { return nil }
+        if let input, !choiceStillValid(choice, under: input) {
+            pendingChoice = nil
+            applyResult(.none)
+            return nil
+        }
         cancellation?.cancel()
         cancellation = nil
         scheduledDeadline = nil
@@ -95,14 +117,17 @@ final class ActivityAutomation {
 
     func choose(ruleID: UUID, using input: ActivityRuleInput) -> ActivityRuleResult? {
         guard let choice = pendingChoice,
-              input.automationEnabled, input.trackingEnabled, input.presence == .present,
-              !input.pendingManualState, input.ruleVersion == choice.ruleVersion,
+              choiceStillValid(choice, under: input),
               input.controlsAreForeground,
-              input.foregroundGeneration == choice.foregroundGeneration,
-              input.ownership == .none,
               choice.candidates.contains(where: { $0.ruleID == ruleID }),
               let rule = input.rules.first(where: { $0.id == ruleID && $0.isEnabled })
-        else { return nil }
+        else {
+            if pendingChoice != nil {
+                pendingChoice = nil
+                applyResult(.none)
+            }
+            return nil
+        }
         let result = ActivityRuleResult.start(ActivityAutomaticAction(
             ruleID: rule.id, ruleName: rule.name, workType: rule.workType,
             evidence: choice.evidence,

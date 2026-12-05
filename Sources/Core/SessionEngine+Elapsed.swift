@@ -3,25 +3,66 @@ import Foundation
 extension SessionEngine {
     // MARK: - Derived values (D1, D2)
 
-    /// `elapsed = (now - sessionStart) - totalPaused - currentPauseSoFar`.
-    /// The in-flight pause is subtracted live; it only lands in
-    /// `totalPausedDuration` on exit from the paused state.
+    /// Open non-counting interval (in-flight pause and/or open away interval),
+    /// merged so overlapping pause + lock intervals are never subtracted twice.
+    func openNonCountingInterval(until end: Date) -> DateInterval? {
+        let start: Date?
+        switch (pauseStartDate, awayInterval?.start) {
+        case (let p?, let a?): start = min(p, a)
+        case (let p?, nil): start = p
+        case (nil, let a?): start = a
+        case (nil, nil): start = nil
+        }
+        guard let start, end > start else { return nil }
+        let floor = max(sessionStartDate,
+                        pausedSpans.map(\.end).max() ?? sessionStartDate,
+                        shadowAwaySpans.map(\.end).max() ?? sessionStartDate)
+        let clampedStart = max(start, floor)
+        return end > clampedStart ? DateInterval(start: clampedStart, end: end) : nil
+    }
+
+    /// All known non-counting intervals up to `end`, including closed pauses,
+    /// shadow absences banked while awaiting a decision, and any open pause/away.
+    func allNonCountingSpans(until end: Date) -> [DateInterval] {
+        var spans = pausedSpans + shadowAwaySpans
+        if let open = openNonCountingInterval(until: end) {
+            spans.append(open)
+        }
+        return spans
+    }
+
+    /// Total non-counting seconds up to `end`, matching `allNonCountingSpans`.
+    func allNonCountingTotal(until end: Date) -> TimeInterval {
+        totalPausedDuration + shadowAway + (openNonCountingInterval(until: end)?.duration ?? 0)
+    }
+
+    /// `elapsed = (now - sessionStart) - totalPaused - shadowAway - openPauseOrAway`.
+    /// In-flight pauses, shadow absences, and open lock/sleep intervals are
+    /// excluded live so clocks, goals, and Story never over-report work.
     var elapsed: TimeInterval {
+        let moment = now()
         let gross = interval(from: sessionStartDate)
-        let live = pauseStartDate.map { interval(from: $0) } ?? 0
-        return max(0, gross - totalPausedDuration - live)
+        return max(0, gross - allNonCountingTotal(until: moment))
     }
 
     func elapsed(endingAt end: Date) -> TimeInterval {
-        let clampedEnd = min(max(end, sessionStartDate), now())
+        let moment = now()
+        let clampedEnd = min(max(end, sessionStartDate), moment)
         let gross = max(0, clampedEnd.timeIntervalSince(sessionStartDate))
-        let livePause: TimeInterval
-        if let pauseStartDate, clampedEnd > pauseStartDate {
-            livePause = clampedEnd.timeIntervalSince(pauseStartDate)
-        } else {
-            livePause = 0
+        guard gross > 0 else { return 0 }
+        let fullSpans = allNonCountingSpans(until: moment)
+        let fullPaused = allNonCountingTotal(until: moment)
+        if PauseAllocation.isTrusted(fullSpans, start: sessionStartDate, end: moment,
+                                     pausedTotal: fullPaused) {
+            let pausedBeforeEnd = fullSpans.reduce(0.0) { total, span in
+                let low = max(sessionStartDate, span.start)
+                let high = min(clampedEnd, span.end)
+                return total + max(0, high.timeIntervalSince(low))
+            }
+            return max(0, gross - pausedBeforeEnd)
         }
-        return max(0, gross - totalPausedDuration - livePause)
+        let livePause = openNonCountingInterval(until: clampedEnd)?.duration ?? 0
+        return max(0, gross - totalPausedDuration - shadowAway - livePause)
     }
 
     /// Counts the running session. Showing "42m focused" beside "0 sessions" is
@@ -139,15 +180,11 @@ extension SessionEngine {
         let moment = now()
         let span = moment.timeIntervalSince(sessionStartDate)
         guard span > 0 else { return 0 }
-        var spans = pausedSpans
-        if let pauseStartDate, moment > pauseStartDate {
-            spans.append(DateInterval(start: pauseStartDate, end: moment))
-        }
+        let spans = allNonCountingSpans(until: moment)
         if let allocated = PauseAllocation.workSeconds(elapsed, start: sessionStartDate, end: moment,
                                                        range: range,
                                                        pausedSpans: spans,
-                                                       pausedTotal: totalPausedDuration
-                                                        + (pauseStartDate.map { interval(from: $0) } ?? 0)) {
+                                                       pausedTotal: allNonCountingTotal(until: moment)) {
             return allocated
         }
         let low = max(sessionStartDate, range.start), high = min(moment, range.end)

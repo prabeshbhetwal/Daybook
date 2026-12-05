@@ -147,6 +147,9 @@ final class SessionArchive {
 
     func validateEdit(removing expected: [SessionRecord] = [], adding additions: [SessionRecord] = [],
                       allowsEviction: Bool = false) -> String? {
+        if isReadOnly {
+            return "Session history is read-only right now. Nothing was changed. Reopen Daybook to try again."
+        }
         let expectedIDs = Set(expected.map(\.id))
         guard expectedIDs.count == expected.count,
               Set(additions.map(\.id)).count == additions.count else {

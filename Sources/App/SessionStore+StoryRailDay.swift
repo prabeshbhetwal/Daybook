@@ -62,8 +62,7 @@ extension SessionStore {
         let dailyGoal = engine.store.dailyGoal
         let agentGoalRule = engine.store.agentGoalRule
         let railTaxonomy = SessionActivityShape.digest(engine.store.purposeOverrides) + "|\(engine.store.activityRuleVersion)"
-        let live = isCurrentDay || runningTouchesDay ? liveSessionKey
-            : LiveSessionKey(isIdle: true, isRunning: false, workType: .deepWork, start: nil, threadID: nil)
+        let live = isCurrentDay || runningTouchesDay ? liveSessionKey : .idle
         if let cached = storyRailDayCache, cached.day == day, cached.revision == revision,
            cached.minute == minute, cached.dailyGoal == dailyGoal, cached.agentGoalRule == agentGoalRule,
            cached.live == live, RailTaxonomyStampCache.matches(self, stamp: railTaxonomy) {
@@ -170,10 +169,18 @@ extension SessionStore {
                 let otherRunning = (running != nil && engine.activeWorkType.countsAsFocus && engine.activeWorkType != type)
                     ? running : nil
                 if !otherRecords.isEmpty || otherRunning != nil {
+                    // Exclude intervals already credited via `bridgedPurpose`
+                    // (including beat-classified ambiguous browsers such as Dia)
+                    // so an enabled ActivityRule never double-counts (2x) them.
+                    let bridgedSpans = bridgedPurpose.map { purpose in
+                        bridgedCreditedSpans(on: day, purpose: purpose,
+                                             excludingWorkType: type,
+                                             excludingSpans: explicitSpans)
+                    } ?? []
                     let ruleUsage = ruleAttributedUsage(from: usage, ruleBundleIDs: ruleBundleIDs,
                                                         excludingPurpose: bridgedPurpose,
                                                         overrides: overrides,
-                                                        excludingSpans: explicitSpans)
+                                                        excludingSpans: explicitSpans + bridgedSpans)
                     if !ruleUsage.isEmpty {
                         ruleSeconds = storyCreditedFocusSeconds(in: interval, records: otherRecords,
                                                                 usage: ruleUsage, running: otherRunning,
@@ -217,6 +224,38 @@ extension SessionStore {
             }
         }
         return spans
+    }
+
+    /// Phase spans inside other focus sessions already credited to `purpose`
+    /// by beat/activity derivation, so rule-attributed usage for ambiguous
+    /// browsers (Dia, Safari) never counts those same minutes a second time.
+    private func bridgedCreditedSpans(on day: Date,
+                                      purpose: AppPurpose,
+                                      excludingWorkType: WorkType,
+                                      excludingSpans: [DateInterval]) -> [DateInterval] {
+        let calendar = Calendar.current
+        let runningTouchesDay = calendar.dateInterval(of: .day, for: day).map { bounds in
+            engine.runningSpan.map { $0.end > bounds.start && $0.start < bounds.end } ?? false
+        } ?? false
+        let entries = SessionDigest.entries(records: engine.archive.records,
+                                            running: runningTouchesDay ? runningThread() : nil,
+                                            now: now(), day: day, calendar: calendar)
+        var spans: [DateInterval] = []
+        for entry in entries {
+            guard case .session(let session) = entry else { continue }
+            let focus = focusIntervals(of: session, excludingWorkType: excludingWorkType,
+                                       excludingSpans: excludingSpans)
+            guard !focus.isEmpty, let shape = sessionActivity(for: session) else { continue }
+            for phase in shape.phases where phase.counted && phase.end > phase.start && (phase.credited[purpose.rawValue] ?? 0) > 0 {
+                let phaseSpan = DateInterval(start: phase.start, end: phase.end)
+                for allowed in focus {
+                    if let overlap = phaseSpan.intersection(with: allowed), overlap.duration > 0 {
+                        spans.append(overlap)
+                    }
+                }
+            }
+        }
+        return AgentLane.merged(spans)
     }
 
     /// Usage segments belonging to an enabled `ActivityRule`'s apps that are

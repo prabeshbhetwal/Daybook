@@ -44,6 +44,7 @@ extension SessionEngine {
         pauseStartDate = nil
         awayInterval = nil
         shadowAway = 0
+        shadowAwaySpans = []
         decisionStartDate = nil
         awayReturnedAt = nil
         activeIsAuto = false
@@ -91,8 +92,14 @@ extension SessionEngine {
     func endStretch(leftAt left: Date) {
         // Second absences the card already sat through stay excluded, as any
         // answer would have excluded them.
+        let clampedLeft = min(left, now())
+        for span in shadowAwaySpans {
+            let high = min(clampedLeft, span.end)
+            if high > span.start { addPausedSpan(span.start, high) }
+        }
         totalPausedDuration += shadowAway
         shadowAway = 0
+        shadowAwaySpans = []
         awayInterval = nil
         decisionStartDate = nil
         awayReturnedAt = nil
@@ -100,7 +107,7 @@ extension SessionEngine {
         workBeforePendingAway = nil
         departureApp = nil
         pendingAwayLabel = nil
-        pauseStartDate = min(left, now())
+        pauseStartDate = clampedLeft
         state = .paused(reason: .away)
         completeLongAway(intent: .endOnly)
     }
@@ -126,6 +133,7 @@ extension SessionEngine {
         awayInterval = nil
         pauseStartDate = left
         persist()
+        onAwayQuestionNeedsAttention?()
     }
 
     @discardableResult
@@ -171,29 +179,60 @@ extension SessionEngine {
     /// whichever session the answer continues cannot count it. Input closes
     /// it. Without this, a question left up over a forty-minute errand handed
     /// the errand to the session that started when the user came back.
+    /// Records a closed second absence while awaiting a decision, keeping both
+    /// the scalar total (for snapshot compatibility) and exact span boundaries.
+    func bankShadowAbsence(start: Date, end: Date) {
+        let clampedStart = max(sessionStartDate, start)
+        let clampedEnd = max(clampedStart, end)
+        let duration = clampedEnd.timeIntervalSince(clampedStart)
+        guard duration > 0 else { return }
+        shadowAway += duration
+        shadowAwaySpans.append(DateInterval(start: clampedStart, end: clampedEnd))
+    }
+
     func noteQuietWhileAwaiting(_ seconds: TimeInterval) {
         // Judged first, whatever this sample says, as for a paused stretch.
         if secondAbsenceOutgrewCap() != nil { holdSecondAbsence() }
         // Held: the stretch already stops there, so later quiet is nobody's.
         guard pauseStartDate == nil else { return }
+        let floor = min(
+            max(awayReturnedAt ?? .distantPast,
+                decisionStartDate ?? .distantPast,
+                shadowAwaySpans.map(\.end).max() ?? .distantPast),
+            now())
         if seconds >= store.idlePauseThreshold {
             guard awayInterval == nil else { return }
-            // Never before the return the card asks about: the quiet can be
-            // measured from inside the first absence (from where an agent's
-            // counting stopped), and that absence is already banked. On 20
-            // November 2026 starting there took it off the session twice.
-            // The later of the return and the restore's accounting anchor (a
-            // relaunch banks its offline gap and restamps the decision start),
-            // never later than now after a clock step.
-            let returned = min(max(awayReturnedAt ?? .distantPast, decisionStartDate ?? .distantPast), now())
-            awayInterval = (start: max(now().addingTimeInterval(-seconds), returned), trigger: .idle)
-            persist()
-        } else if let interval = awayInterval {
-            // Confirmed input closes whatever absence the card sat through —
-            // idle-opened or a sleep whose wake was only ever the machine's.
-            shadowAway += self.interval(from: interval.start)
+            // Never before the return the card asks about (or any prior banked
+            // shadow absence): the quiet can be measured from inside the first
+            // absence, which is already banked.
+            awayInterval = (start: max(now().addingTimeInterval(-seconds), floor), trigger: .idle)
+            if secondAbsenceOutgrewCap() != nil {
+                holdSecondAbsence()
+            } else {
+                persist()
+            }
+        } else if seconds >= store.longAwayCap {
+            // Matches `transitionFromRunning` when `idlePauseThreshold` is Never
+            // or above `longAwayCap`: an absence past the cap still holds the stretch.
+            if awayInterval == nil {
+                awayInterval = (start: max(now().addingTimeInterval(-seconds), floor), trigger: .idle)
+            }
+            if secondAbsenceOutgrewCap() != nil {
+                holdSecondAbsence()
+            } else {
+                persist()
+            }
+        } else if seconds < FocusConstants.awayDebounce, let interval = awayInterval {
+            // Confirmed input (< awayDebounce) closes whatever absence the card
+            // sat through — idle-opened or a sleep whose wake was only ever the
+            // machine's. Locked/idle ticks above awayDebounce never close it.
+            let duration = self.interval(from: interval.start)
+            bankShadowAbsence(start: interval.start, end: now())
             awayInterval = nil
             persist()
+            if duration >= breakThreshold {
+                onAwayQuestionNeedsAttention?()
+            }
         }
     }
 
@@ -202,12 +241,17 @@ extension SessionEngine {
     /// when the person had already stepped away before the Mac went to sleep.
     func recordAway(_ trigger: AwayTrigger, startedAt: Date? = nil) {
         guard awayInterval == nil else { return }
+        cancelDwell()
         let current = now()
         let start: Date
         if let startedAt {
             let floor: Date
             if case .awaitingUserDecision = state {
-                floor = min(max(awayReturnedAt ?? .distantPast, decisionStartDate ?? .distantPast), current)
+                floor = min(
+                    max(awayReturnedAt ?? .distantPast,
+                        decisionStartDate ?? .distantPast,
+                        shadowAwaySpans.map(\.end).max() ?? .distantPast),
+                    current)
             } else {
                 floor = pauseFloor
             }

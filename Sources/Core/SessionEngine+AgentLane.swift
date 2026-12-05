@@ -41,8 +41,7 @@ extension SessionEngine {
             let cappedEnd = FocusConstants.isNever(limit) ? end : min(end, since.addingTimeInterval(limit))
             spans[last].end = max(spans[last].end, max(spans[last].start, cappedEnd))
         }
-        var paused = pausedSpans
-        if let pauseStartDate, end > pauseStartDate { paused.append(DateInterval(start: pauseStartDate, end: end)) }
+        let paused = allNonCountingSpans(until: end)
         return AgentLane.counted(spans, in: DateInterval(start: sessionStartDate, end: max(sessionStartDate, end)),
                                  paused: paused)
     }

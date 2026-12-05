@@ -128,8 +128,13 @@ extension SessionStore {
                 $0.end > bounds.start && $0.start < bounds.end
             }
         } ?? false
+        let pendingAwayTouchesDay = dayBounds.map { bounds in
+            (engine.pendingAwayRange ?? pendingAwayRange).map {
+                $0.end > bounds.start && $0.start < bounds.end
+            } ?? false
+        } ?? false
         let isCurrent = calendar.isDate(day, inSameDayAs: now())
-        if !isCurrent, !runningTouchesDay, !overlayTouchesDay,
+        if !isCurrent, !runningTouchesDay, !overlayTouchesDay, !pendingAwayTouchesDay,
            let cached = storyProjectionCache[key] {
             return cached
         }
@@ -190,7 +195,7 @@ extension SessionStore {
             sessions: entries, apps: apps, sessionDetails: details,
             stretchDetails: stretchDetails,
             integrityNote: integrityNote, isCurrentDay: isCurrent)
-        if !isCurrent, !runningTouchesDay, !overlayTouchesDay {
+        if !isCurrent, !runningTouchesDay, !overlayTouchesDay, !pendingAwayTouchesDay {
             storyProjectionCache[key] = projection
             storyProjectionCacheOrder.removeAll { $0 == key }
             storyProjectionCacheOrder.append(key)

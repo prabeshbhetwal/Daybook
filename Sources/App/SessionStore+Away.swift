@@ -113,7 +113,7 @@ extension SessionStore {
         }
         correctionRetry = nil
         publishCorrectionError(nil)
-        publishCanUndoCorrection(engine.lastAwayDecision?.isResolved == true)
+        publishCanUndoCorrection(engine.lastResolvedAwayDecision != nil)
         apply(engine.state)
         return true
     }
@@ -121,7 +121,7 @@ extension SessionStore {
     @discardableResult
     func undoAwayDecision(expectedID: UUID? = nil) -> Bool {
         guard let id = expectedID.flatMap({ engine.awayDecision(id: $0)?.id })
-            ?? (expectedID == nil ? engine.lastAwayDecision?.id : nil) else {
+            ?? (expectedID == nil ? engine.lastResolvedAwayDecision?.id : nil) else {
             if expectedID != nil {
                 publishCorrectionError("That Undo belongs to an earlier action. The current record was not changed. Use the Undo shown now.")
                 correctionRetry = nil

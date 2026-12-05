@@ -65,8 +65,8 @@ extension SessionStore {
     }
 
     var lastUndo: LastUndo? {
-        if engine.lastAwayDecision?.isResolved == true,
-           (engine.lastAwayDecision?.sequence ?? 0) >= (lastCorrection?.sequence ?? 0) { return .awayAnswer }
+        if let resolved = engine.lastResolvedAwayDecision,
+           (resolved.sequence ?? 0) >= (lastCorrection?.sequence ?? 0) { return .awayAnswer }
         return lastCorrection.map(LastUndo.field)
     }
 
@@ -78,7 +78,7 @@ extension SessionStore {
         guard canUndoCorrection, !engine.archive.isReadOnly else { return nil }
         switch lastUndo {
         case .awayAnswer?:
-            guard engine.canUndoAwayDecision, let decision = engine.lastAwayDecision?.decision else { return nil }
+            guard engine.canUndoAwayDecision, let decision = engine.lastResolvedAwayDecision?.decision else { return nil }
             return .awayAnswer(decision)
         case .field(let state)?:
             return EditUndoKind(state)

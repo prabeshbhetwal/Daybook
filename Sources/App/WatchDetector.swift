@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import IOKit.pwr_mgt
 
 /// Who is holding the display awake right now, read from powerd's public
@@ -23,22 +24,48 @@ enum WatchDetector {
     ]
 
     /// Generic Electron / Chromium power-save blocker assertion names that
-    /// non-media apps routinely hold while idle.
+    /// non-media apps (IDEs, chat apps, browsers) routinely hold while idle.
     private static let keepAwakeAssertNames: Set<String> = [
         "electron", "powersaveblocker"
     ]
 
+    /// Explicit media-playback assertion substrings (browsers, WebKit, players)
+    /// that indicate active video playback even if the user overrode the app's
+    /// default purpose to coding or utility.
+    private static let mediaAssertSubstrings: [String] = [
+        "video wake lock", "playing video", "video playback", "media playback"
+    ]
+
     /// Whether a regular (Dock) app holding a display-sleep assertion represents
-    /// watching/attending (video, call, presentation) rather than a work tool
-    /// keeping the screen awake (such as Antigravity, VS Code, or Cursor holding
-    /// an `"Electron"` `NoDisplaySleepAssertion`).
+    /// watching/attending (video, call, presentation) rather than a work tool or
+    /// idle Electron app keeping the screen awake.
     static func classifiesAsWatching(bundleID: String?,
                                      assertNames: [String],
                                      overrides: [String: String] = [:]) -> Bool {
+        if hasExplicitMediaAssertion(assertNames) {
+            return true
+        }
+        // Check generic keep-awake assertion names before built-in purposes so
+        // idle Slack/Discord/browser Electron powerSaveBlockers never count as
+        // watching; explicit user media overrides still win.
+        if isOnlyKeepAwakeAssertion(assertNames) {
+            if let bundleID, let raw = overrides[bundleID],
+               let overridden = AppPurpose(rawValue: raw) {
+                return overridden.canBeWatched
+            }
+            return false
+        }
         if let known = PurposeMap.knownPurpose(for: bundleID, activity: .passive, overrides: overrides) {
             return known.canBeWatched
         }
-        return !isOnlyKeepAwakeAssertion(assertNames)
+        return true
+    }
+
+    private static func hasExplicitMediaAssertion(_ assertNames: [String]) -> Bool {
+        assertNames.contains { raw in
+            let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return mediaAssertSubstrings.contains { lowered.contains($0) }
+        }
     }
 
     private static func isOnlyKeepAwakeAssertion(_ assertNames: [String]) -> Bool {
@@ -47,6 +74,25 @@ enum WatchDetector {
             .filter { !$0.isEmpty }
         guard !trimmed.isEmpty else { return false }
         return trimmed.allSatisfy { keepAwakeAssertNames.contains($0) }
+    }
+
+    /// Resolves a process (or a WebKit/Chromium helper subprocess) to its
+    /// owning regular Dock application, walking up `pbi_ppid` when needed.
+    private static func owningRegularApp(for pid: Int32) -> NSRunningApplication? {
+        var current = pid
+        for _ in 0..<16 {
+            if let app = NSRunningApplication(processIdentifier: current),
+               app.activationPolicy == .regular {
+                return app
+            }
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, size) == size else { break }
+            let parent = Int32(info.pbi_ppid)
+            if parent <= 1 || parent == current { break }
+            current = parent
+        }
+        return nil
     }
 
     static func read(overrides: [String: String] = [:]) -> Reading {
@@ -64,13 +110,12 @@ enum WatchDetector {
             }
             guard !matching.isEmpty else { continue }
             let assertNames = matching.compactMap { $0["AssertName"] as? String }
-            let app = NSRunningApplication(processIdentifier: pid)
-            if app?.activationPolicy == .regular,
-               classifiesAsWatching(bundleID: app?.bundleIdentifier,
+            if let app = owningRegularApp(for: pid),
+               classifiesAsWatching(bundleID: app.bundleIdentifier,
                                     assertNames: assertNames,
                                     overrides: overrides) {
                 reading.watching = true
-                if let bundleID = app?.bundleIdentifier { reading.watchedApps.insert(bundleID) }
+                if let bundleID = app.bundleIdentifier { reading.watchedApps.insert(bundleID) }
             } else {
                 reading.keptAwake = true
             }

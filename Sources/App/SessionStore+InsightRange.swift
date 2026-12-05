@@ -26,6 +26,7 @@ struct InsightReadingKey: Hashable {
     let minute: Int
     let agentGoalRule: AgentGoalRule
     let purposeOverridesDigest: String
+    let activityRuleVersion: UInt64
     let live: SessionStore.LiveSessionKey
 }
 
@@ -93,14 +94,16 @@ extension SessionStore {
                                  calendar: Calendar) -> InsightReadingKey {
         let day = calendar.startOfDay(for: anchor)
         let today = calendar.startOfDay(for: now())
-        let minute = day >= today
+        let anchorEnd = calendar.date(byAdding: .day, value: 1, to: day) ?? day
+        let liveTouchesAnchor = engine.runningSpan.map { $0.start < anchorEnd } ?? false
+        let minute = (day >= today || liveTouchesAnchor)
             ? Int(now().timeIntervalSinceReferenceDate / 60) : 0
-        let live = minute != 0 ? liveSessionKey
-            : LiveSessionKey(isIdle: true, isRunning: false, workType: .deepWork, start: nil, threadID: nil)
+        let live = minute != 0 ? liveSessionKey : .idle
         return InsightReadingKey(scope: scope, anchor: day, limit: limit,
                                  evidence: evidenceRevision, minute: minute,
                                  agentGoalRule: engine.store.agentGoalRule,
                                  purposeOverridesDigest: SessionActivityShape.digest(engine.store.purposeOverrides),
+                                 activityRuleVersion: engine.store.activityRuleVersion,
                                  live: live)
     }
 

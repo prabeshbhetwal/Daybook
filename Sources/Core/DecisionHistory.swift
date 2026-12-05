@@ -110,6 +110,9 @@ final class DecisionHistory {
     /// touches. Newer ordinary work is never replaced or removed by recovery.
     func reconcile(archive: SessionArchive) -> String? {
         if let error { return error }
+        if archive.isReadOnly {
+            return "Session history is read-only right now. No records were changed. Reopen Daybook to try again."
+        }
         guard let pending = document.pending else { return nil }
         let ids = Set((pending.removed + pending.added).map(\.id))
         let actual = archive.records.filter { ids.contains($0.id) }

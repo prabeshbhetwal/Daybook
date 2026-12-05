@@ -24,10 +24,13 @@ extension SessionEngine {
         case (.paused(.watching), .watchingObserved):
             break // still watching
         case (.paused(.watching), .idleObserved(let seconds)):
-            if seconds < store.idlePauseThreshold {
-                // Input is back, or the watching has only just ended.
-                endWatchingPause()
-            } else {
+            if seconds < store.idlePauseThreshold && seconds < store.longAwayCap {
+                // Input is back, or the watching has just ended. Close the
+                // watched stretch where it ended so a later idle pause can
+                // back-date cleanly without leaking post-film seconds.
+                let endAt = seconds < FocusConstants.awayDebounce ? now() : now().addingTimeInterval(-seconds)
+                endWatchingPause(endingAt: endAt)
+            } else if seconds >= store.idlePauseThreshold {
                 // The watching ended a while ago and nobody has touched the
                 // machine since. From here it is an ordinary idle pause,
                 // measured from when the watching ended — not from the last
@@ -36,6 +39,12 @@ extension SessionEngine {
                 let ended = now().addingTimeInterval(-seconds)
                 endWatchingPause(endingAt: ended)
                 enterPause(reason: .idle, at: ended)
+            } else {
+                // `idlePauseThreshold` is Never or above `longAwayCap`, and the
+                // quiet since watching ended has already reached the cap.
+                let ended = now().addingTimeInterval(-seconds)
+                endWatchingPause(endingAt: ended)
+                endStretch(leftAt: max(ended, pauseFloor))
             }
         case (.paused(.watching), .awayBegan(let trigger, _)):
             // A lock or sleep during the watching: the watched stretch closes
@@ -44,8 +53,15 @@ extension SessionEngine {
             endWatchingPause()
             recordAway(trigger)
         case (.paused(.watching), .awayEnded):
-            // A display waking mid-film says the user was there all along.
-            endWatchingPause()
+            if let interval = awayInterval {
+                awayInterval = nil
+                let absent = self.interval(from: interval.start)
+                endWatchingPause(endingAt: interval.start)
+                resolve(away: absent, startedAt: interval.start)
+            } else {
+                // A display waking mid-film with no open away says the user was there all along.
+                endWatchingPause()
+            }
         case (.paused(.watching), .manualResume):
             endWatchingPause()
 
@@ -159,28 +175,26 @@ extension SessionEngine {
             // An absence opened by a lock or a sleep and never closed by a
             // wake folds in first, so the cap and the question measure from
             // where it truly began.
-            let unattended = max(seconds, awayInterval.map { self.interval(from: $0.start) } ?? 0)
+            // Raw idle seconds from before a declared Hand-Off must never reach
+            // across `handOffClosedAt` to kill the post-limit idle pause early.
+            let declaredEnd = [handOffClosedAt,
+                               agentSpans?.filter(\.isDeclared).map(\.end).max()].compactMap { $0 }.max()
+            let boundedSeconds = declaredEnd.map { min(seconds, max(0, now().timeIntervalSince($0))) } ?? seconds
+            let unattended = max(boundedSeconds, awayInterval.map { self.interval(from: $0.start) } ?? 0)
             if seconds < FocusConstants.awayDebounce, let interval = awayInterval {
                 if let began = pauseStartDate, interval.start < began {
                     pauseStartDate = interval.start
                 }
                 awayInterval = nil
             }
-            // The cap is judged first, whatever this sample says. By the time
-            // the first sample after a long absence arrives the user has
-            // usually already touched the machine — that is often what woke
-            // the ticker — so a "they are back, resume" rule evaluated first
-            // folded the whole absence into a surviving session. The absence
-            // is measured from the pause's own start, and past the cap the
-            // session ended where input stopped, as the lock path rules in
-            // `resolve(away:)`. This is also the lid-open overnight: no lock,
-            // no wake event, only samples.
             if absenceOutgrewCap() {
                 _ = completeLongAway(intent: .endOnly)
             } else if unattended >= store.longAwayCap, let began = pauseStartDate {
-                // A break-app pause with nobody touching the machine, or a
-                // lock never closed by a wake, past the cap: the user left.
-                endStretch(leftAt: began)
+                // A break-app pause with nobody touching the machine, a lock
+                // never closed by a wake, or a restored idle pause whose raw
+                // quiet passed the cap: the user left.
+                let leftAt = awayInterval.map { min(began, $0.start) } ?? began
+                endStretch(leftAt: leftAt)
             } else if reason == .idle, seconds < FocusConstants.awayDebounce {
                 // Only an idle pause lifts itself on real input (under the away debounce).
                 // A pause the user pressed stays pressed until they say otherwise — the

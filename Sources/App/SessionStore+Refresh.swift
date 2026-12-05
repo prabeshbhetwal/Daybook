@@ -287,7 +287,10 @@ extension SessionStore {
                 reviewLiveTailRefreshPending = true
             }
             if minuteChanged && hasLiveTail { liveMinuteTick &+= 1 }
-            if minuteChanged && insightsVisible { refreshInsights() }
+            if minuteChanged {
+                if insightsVisible { refreshInsights() }
+                else if hasLiveTail { insightsRefreshPending = true }
+            }
         }
     }
 }
