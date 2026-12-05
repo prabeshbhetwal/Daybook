@@ -11,7 +11,7 @@ import sys
 
 
 def inline(text):
-    text = html.escape(text, quote=False)
+    text = html.escape(text, quote=True).replace("]]>", "]]&gt;")
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
     return re.sub(r"`(.+?)`", r"<code>\1</code>", text)
 
@@ -26,7 +26,10 @@ def close():
         open_list = None
 
 
-for line in open(sys.argv[1], encoding="utf-8").read().splitlines():
+with open(sys.argv[1], encoding="utf-8") as handle:
+    lines = handle.read().splitlines()
+
+for line in lines:
     line = line.rstrip()
     bullet = re.match(r"^\s*[-*] (.+)", line)
     number = re.match(r"^\s*\d+\. (.+)", line)

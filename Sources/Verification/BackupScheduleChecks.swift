@@ -163,6 +163,14 @@ enum BackupScheduleChecks: CheckSuite {
         settings.chooseBackupFolder(data.appendingPathComponent("inside"))
         expect(settings.backupDestination == .folder(unplugged), "a folder inside the data folder is refused", &problems)
 
+        let symlink = data.deletingLastPathComponent().appendingPathComponent("link-to-data-\(UUID().uuidString)")
+        if (try? FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: data)) != nil {
+            defer { try? FileManager.default.removeItem(at: symlink) }
+            settings.chooseBackupFolder(symlink)
+            expect(settings.backupDestination == .folder(unplugged),
+                   "a symlink pointing to the data folder is refused", &problems)
+        }
+
         let reloaded = model()
         expect(reloaded.backupSchedule == .off && reloaded.backupRetention == .oneWeek
                && reloaded.backupDestination == .folder(unplugged) && reloaded.backupLog == settings.backupLog,

@@ -11,6 +11,7 @@ enum CompactControlsChecks {
         ("The line under the chrome exists only while a question or a note does", underlineOnlyWithContent),
         ("Menu-bar controls remain a clamped single column", popoverBounds),
         ("Popover owns one real overflow region and excludes current continuations", popoverComposition),
+        ("Popover stays within 340pt width with Labs Hand Off enabled", popoverHandOffFitsWidth),
         ("Settings keeps one bounded frame across pages and search", settingsFrame),
         ("Settings fixtures retain a real editable search field", settingsSearchField),
         ("Rail ordering is gated, one-step and deliberately dismissible", railArrangement),
@@ -146,6 +147,75 @@ enum CompactControlsChecks {
             }
             return failures
         }
+    }
+
+    private static func popoverHandOffFitsWidth() -> [String] {
+        MainActor.assumeIsolated {
+            var failures: [String] = []
+            let screens: [(String, CGSize, InterfaceDensity)] = [
+                ("dense 14\"", CGSize(width: 1_000, height: 680), .compact),
+                ("comfortable", CGSize(width: 1_440, height: 1_100), .comfortable),
+            ]
+            for (label, screen, density) in screens {
+                for handedOff in [false, true] {
+                    let store = FixtureFactory.store(for: .running, accurateUsage: true)
+                    defer { FixtureFactory.cleanUp() }
+                    store.engine.store.offersHandOff = true
+                    store.refresh()
+                    if handedOff {
+                        store.handOffToAgent()
+                    }
+                    let settings = SettingsModel(store: store.engine.store,
+                                                 isTrackingEnabled: true,
+                                                 onChange: {}, onTrackingChanged: { _ in })
+                    settings.interfaceDensity = density
+                    let metrics = PopoverMetrics.fitting(screen)
+                    let outerPadding = density == .compact
+                        ? max(Tokens.Space.m, metrics.outerPadding - 4.zoomed)
+                        : metrics.outerPadding
+                    let cardBudget = metrics.width - (outerPadding * 2)
+
+                    let heroHost = NSHostingView(rootView: HeroCardProbe(store: store, dense: metrics.dense))
+                    let heroWidth = heroHost.fittingSize.width
+                    let stateName = handedOff ? "handed off" : "running"
+                    if heroWidth > cardBudget + 0.5 {
+                        failures.append("HeroCard (\(label), \(stateName)) needed \(Int(ceil(heroWidth)))pt, exceeding its \(Int(cardBudget))pt popover measure")
+                    }
+
+                    let popoverHost = NSHostingView(rootView: PopoverView(store: store,
+                                                                          settings: settings,
+                                                                          metricsOverride: metrics,
+                                                                          scrolls: true))
+                    popoverHost.frame = NSRect(x: 0, y: 0, width: metrics.width, height: metrics.maxHeight)
+                    popoverHost.layoutSubtreeIfNeeded()
+                    if let scroll = firstDescendant(in: popoverHost, matching: { $0 is NSScrollView }) as? NSScrollView,
+                       let docWidth = scroll.documentView?.frame.width,
+                       docWidth > metrics.width + 0.5 {
+                        failures.append("Popover scroll document (\(label), \(stateName)) grew to \(Int(ceil(docWidth)))pt inside a \(Int(metrics.width))pt panel")
+                    }
+                }
+            }
+            return failures
+        }
+    }
+
+    private struct HeroCardProbe: View {
+        @ObservedObject var store: SessionStore
+        @FocusState private var focused: Bool
+        let dense: Bool
+
+        var body: some View {
+            HeroCard(store: store, intentFocused: $focused, dense: dense)
+        }
+    }
+
+    @MainActor private static func firstDescendant(in view: NSView,
+                                                   matching: (NSView) -> Bool) -> NSView? {
+        if matching(view) { return view }
+        for subview in view.subviews {
+            if let hit = firstDescendant(in: subview, matching: matching) { return hit }
+        }
+        return nil
     }
 
     @MainActor private static func descendantCount(in view: NSView,
