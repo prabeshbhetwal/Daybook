@@ -50,6 +50,7 @@ private struct PopoverGoalRow: View {
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(tint)
                     .frame(width: 16.zoomed)
+                    .accessibilityHidden(true)
                 Text(row.name)
                     .font(Tokens.Typography.body)
                     .lineLimit(1)
@@ -59,6 +60,7 @@ private struct PopoverGoalRow: View {
                     Image(systemName: "checkmark.circle.fill")
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(StoryStyle.successInk)
+                        .accessibilityHidden(true)
                 }
                 Text("\(achieved) / \(target)")
                     .font(Tokens.Typography.body.monospacedDigit())

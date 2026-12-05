@@ -1152,14 +1152,16 @@ final class SettingsModel: ObservableObject {
         chooseBackupFolder(url)
     }
 
-    /// A folder inside the data folder would copy into itself; it is refused.
+    /// A folder inside the data folder (including via a symlink) would copy into itself; it is refused.
     func chooseBackupFolder(_ url: URL) {
-        let chosen = url.standardizedFileURL.path, data = dataDirectoryURL.standardizedFileURL.path
+        let chosen = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let data = dataDirectoryURL.resolvingSymlinksInPath().standardizedFileURL.path
         if chosen == data || chosen.hasPrefix(data + "/") {
             backupStatus = "Choose a folder outside Daybook's own data folder."
             return
         }
-        backupDestination = chosen == backupRoot.standardizedFileURL.path ? .iCloudDrive : .folder(url)
+        let iCloudRoot = backupRoot.resolvingSymlinksInPath().standardizedFileURL.path
+        backupDestination = chosen == iCloudRoot ? .iCloudDrive : .folder(url)
     }
 
     /// Opens the backups folder in Finder, or its parent while it is empty.

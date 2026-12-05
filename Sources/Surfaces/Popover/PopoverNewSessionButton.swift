@@ -15,6 +15,7 @@ struct PopoverNewSessionButton: View {
                 .frame(minWidth: AccessibilityMetrics.minimumTargetSize,
                        minHeight: AccessibilityMetrics.minimumTargetSize)
                 .contentShape(Rectangle())
+                .accessibilityHidden(true)
         }
         .buttonStyle(StoryPressStyle(hovers: true))
         .foregroundStyle(StoryStyle.supportingInk)

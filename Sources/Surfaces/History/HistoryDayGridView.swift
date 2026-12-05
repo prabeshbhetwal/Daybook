@@ -127,6 +127,11 @@ struct HistoryDayGridView: View {
         .accessibilityLabel(HistoryGridWords.blockLabel(block, calendar: calendar))
         .accessibilityValue(HistoryGridWords.blockValue(block))
         .accessibilityChildren {
+            if let onPickMonth {
+                Button("Open \(HistoryGridWords.blockLabel(block, calendar: calendar))") {
+                    onPickMonth(block.month)
+                }
+            }
             ForEach(Self.recordedCells(block), id: \.day) { cell in
                 Button(HistoryGridWords.spokenDay(cell, calendar: calendar)) { onPickDay(cell.day) }
             }
@@ -139,7 +144,9 @@ struct HistoryDayGridView: View {
             .font(Tokens.Typography.caption)
             .foregroundStyle(StoryStyle.supportingInk)
         if let onPickMonth {
-            label.contentShape(Rectangle()).onTapGesture { onPickMonth(block.month) }
+            label.contentShape(Rectangle())
+                .onTapGesture { onPickMonth(block.month) }
+                .accessibilityAddTraits(.isButton)
         } else {
             label
         }
