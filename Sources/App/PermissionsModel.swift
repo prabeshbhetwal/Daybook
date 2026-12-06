@@ -165,17 +165,17 @@ final class PermissionsModel: ObservableObject {
 
     /// Reads every permission status without prompting. Called on appear and
     /// when Daybook becomes active again after visiting System Settings.
+    /// A concrete `.notPermitted` failure from testing the mouse overrides a
+    /// stale Input Monitoring probe until a subsequent mouse test succeeds.
     func refresh() {
+        let probedInput = checkInputMonitoring()
         statuses = [
-            .inputMonitoring: checkInputMonitoring(),
+            .inputMonitoring: mouseVerifyResult == .notPermitted ? .denied : probedInput,
             .microphone: checkMicrophone(),
             .speechRecognition: checkSpeech(),
             .loginItem: checkLoginItem()
         ]
         mxMaster4Connected = isMouseConnected()
-        if statuses[.inputMonitoring] == .granted, mouseVerifyResult == .notPermitted {
-            mouseVerifyResult = nil
-        }
     }
 
     /// Requests one permission using macOS's native prompt, or opens the right

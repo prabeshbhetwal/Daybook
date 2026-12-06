@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ServiceManagement
 import SwiftUI
 
 /// Regression checks for customisable haptic profiles (strength, style, length),
@@ -129,6 +130,19 @@ enum HapticsAndPermissionsChecks: CheckSuite {
         func rediscover(completion: @escaping (MouseLinkStatus) -> Void) { completion(status) }
     }
 
+    private final class DelayedMouseLink: MouseHapticLink {
+        var played: [UInt8] = []
+        var pendingCompletions: [(Bool) -> Void] = []
+        func open() {}
+        func close() {}
+        func play(_ waveform: UInt8) { played.append(waveform) }
+        func play(_ waveform: UInt8, completion: @escaping (Bool) -> Void) {
+            played.append(waveform)
+            pendingCompletions.append(completion)
+        }
+        func rediscover(completion: @escaping (MouseLinkStatus) -> Void) { completion(.ready) }
+    }
+
     private static func playerMultiStepScheduling() -> [String] {
         var problems: [String] = []
         var enabled = true
@@ -147,26 +161,79 @@ enum HapticsAndPermissionsChecks: CheckSuite {
         expect(mouse.played == [MouseWaveform.knock] && trackpadEvents == [.generic],
                "first pulse of strong double-tap fires immediately, got \(mouse.played) \(trackpadEvents)",
                &problems)
-        expect(scheduled.map(\.delay) == [0.14, 0.52, 0.66],
-               "remaining pulses scheduled at [0.14, 0.52, 0.66], got \(scheduled.map(\.delay))", &problems)
+        expect(scheduled.map(\.delay) == [0.14, 0.52, 0.66, 0.14, 0.52, 0.66],
+               "remaining trackpad and mouse pulses scheduled at [0.14, 0.52, 0.66] each, got \(scheduled.map(\.delay))",
+               &problems)
 
         // A zoom drag tick does NOT cancel the active break alert.
         player.play(.zoomStep)
         expect(mouse.played == [MouseWaveform.knock, MouseWaveform.sharpCollision],
                "zoom step fires immediately without cancelling pending break pulses", &problems)
 
-        // Fire second beat of the break alert.
+        // Fire second beat of the break alert (trackpad index 0, mouse index 3).
         scheduled[0].work()
-        expect(mouse.played.count == 3 && mouse.played.last == MouseWaveform.knock,
-               "second beat fires after zoom step, got \(mouse.played)", &problems)
+        scheduled[3].work()
+        expect(mouse.played.count == 3 && mouse.played.last == MouseWaveform.knock && trackpadEvents.count == 3,
+               "second beat fires after zoom step, got \(mouse.played) \(trackpadEvents)", &problems)
 
         // Turning haptics off cancels remaining scheduled beats.
         enabled = false
         player.setEnabled(false)
         scheduled[1].work()
         scheduled[2].work()
-        expect(mouse.played.count == 3,
-               "disabling haptics must cancel remaining scheduled beats, got \(mouse.played)", &problems)
+        scheduled[4].work()
+        scheduled[5].work()
+        expect(mouse.played.count == 3 && trackpadEvents.count == 3,
+               "disabling haptics must cancel remaining scheduled beats, got \(mouse.played) \(trackpadEvents)",
+               &problems)
+
+        // Slow mouse discovery must NOT collapse double-tap beats back-to-back.
+        var delayedEnabled = true
+        var delayedTrackpad: [TrackpadPattern] = []
+        var delayedScheduled: [(delay: TimeInterval, work: () -> Void)] = []
+        let delayedMouse = DelayedMouseLink()
+        let delayedPlayer = HapticPlayer(
+            isEnabled: { delayedEnabled },
+            mouse: delayedMouse,
+            profile: { HapticProfile(strength: .medium, style: .doubleTap, duration: .short) },
+            trackpad: { delayedTrackpad.append($0) },
+            schedule: { delay, work in delayedScheduled.append((delay, work)) })
+        delayedPlayer.play(.breakDue)
+        expect(delayedMouse.played.count == 1
+               && delayedMouse.pendingCompletions.count == 1
+               && delayedScheduled.map(\.delay) == [0.14],
+               "while mouse discovery is in flight, only trackpad's follow-up beat is scheduled, got \(delayedScheduled.map(\.delay))",
+               &problems)
+        // Trackpad beat 2 fires at 0.14s while mouse discovery is still running.
+        delayedScheduled[0].work()
+        expect(delayedTrackpad.count == 2 && delayedMouse.played.count == 1,
+               "mouse must not enqueue beat 2 before discovery finishes, got \(delayedMouse.played.count)",
+               &problems)
+        // Mouse finishes discovery and delivers beat 1 -> beat 2 is now scheduled at +0.14s relative to delivery.
+        delayedMouse.pendingCompletions.removeFirst()(true)
+        expect(delayedScheduled.count == 2 && delayedScheduled[1].delay == 0.14,
+               "after discovery delivers beat 1, mouse beat 2 schedules at +0.14s, got \(delayedScheduled.map(\.delay))",
+               &problems)
+        delayedScheduled[1].work()
+        expect(delayedMouse.played.count == 2,
+               "firing mouse beat 2 delivers the second pulse, got \(delayedMouse.played.count)", &problems)
+
+        // Failed discovery or disabling mid-discovery schedules zero follow-up mouse beats.
+        delayedScheduled = []
+        delayedPlayer.play(.breakDue)
+        let afterFailStart = delayedScheduled.count
+        delayedMouse.pendingCompletions.removeFirst()(false)
+        expect(delayedScheduled.count == afterFailStart,
+               "failed mouse discovery must not schedule follow-up mouse beats", &problems)
+
+        delayedScheduled = []
+        delayedPlayer.play(.breakDue)
+        let afterCancelStart = delayedScheduled.count
+        delayedEnabled = false
+        delayedPlayer.setEnabled(false)
+        delayedMouse.pendingCompletions.removeFirst()(true)
+        expect(delayedScheduled.count == afterCancelStart,
+               "disabling haptics during mouse discovery must cancel follow-up mouse beats", &problems)
 
         // Try previews the configured profile on both devices even while a new sequence starts.
         mouse.played = []
@@ -240,15 +307,25 @@ enum HapticsAndPermissionsChecks: CheckSuite {
         expect(registeredLogin == 1 && openedLoginItems == 1 && model.status(for: .loginItem) == .needsApproval,
                "Login item needing approval should open Login Items settings", &problems)
 
-        // Verifying mouse when TCC rejects (stale ad-hoc build) marks Input Monitoring denied and reveals fix guide.
-        inputStatus = .notRequested
+        // Stale ad-hoc grant: OS probe reports .granted while opening the mouse returns .notPermitted.
+        // Subsequent refresh() calls (e.g. returning from System Settings) must keep the failure and fix guide
+        // visible until a later mouse verification succeeds.
+        inputStatus = .granted
         mouseResult = .notPermitted
         model.verifyMouse(enableHapticsFirst: true)
         expect(hapticsEnabled
+               && model.mouseVerifyResult == .notPermitted
                && model.status(for: .inputMonitoring) == .denied
                && model.inputMonitoringNeedsAttention
                && model.showsInputMonitoringFixGuide,
-               "A .notPermitted mouse probe must surface Input Monitoring fix guidance", &problems)
+               "A .notPermitted mouse probe under a stale .granted probe must surface Input Monitoring fix guidance",
+               &problems)
+        model.refresh()
+        expect(model.mouseVerifyResult == .notPermitted
+               && model.status(for: .inputMonitoring) == .denied
+               && model.inputMonitoringNeedsAttention
+               && model.showsInputMonitoringFixGuide,
+               "refresh() must preserve a failed mouse verification until a subsequent test succeeds", &problems)
         expect(DaybookPermission.inputMonitoring.fixSteps.count == 4
                && DaybookPermission.inputMonitoring.fixSteps.joined(separator: " ").contains("−"),
                "Input Monitoring fix guide must include the 4-step remove-and-re-add recovery", &problems)
@@ -257,10 +334,58 @@ enum HapticsAndPermissionsChecks: CheckSuite {
         inputStatus = .granted
         mouseResult = .ready
         model.verifyMouse()
-        expect(model.status(for: .inputMonitoring) == .granted
+        expect(model.mouseVerifyResult == .ready
+               && model.status(for: .inputMonitoring) == .granted
                && !model.inputMonitoringNeedsAttention
                && !model.showsInputMonitoringFixGuide,
                "A .ready mouse probe must clear Input Monitoring attention and fix guide", &problems)
+
+        // Toggling SettingsModel.opensAtLogin immediately synchronises PermissionsModel's loginItem row.
+        MainActor.assumeIsolated {
+            let suite = "fc-selftest-login-sync-\(UUID().uuidString)"
+            defer { MemoryDefaults.remove(named: suite) }
+            guard let defaults = MemoryDefaults.suite(named: suite) else { return }
+            var serviceStatus: SMAppService.Status = .notRegistered
+            let syncedPermissions = PermissionsModel(
+                checkInputMonitoring: { .notRequested },
+                requestInputMonitoring: { false },
+                checkMicrophone: { .notRequested },
+                requestMicrophone: { $0() },
+                checkSpeech: { .notRequested },
+                requestSpeech: { $0() },
+                checkLoginItem: {
+                    switch serviceStatus {
+                    case .enabled: return .granted
+                    case .requiresApproval: return .needsApproval
+                    default: return .notEnabled
+                    }
+                },
+                registerLoginItem: { serviceStatus = .enabled },
+                isMouseConnected: { false },
+                isHapticsEnabled: { false },
+                enableHaptics: {},
+                verifyMousePulse: { $0(.noMouse) },
+                openURL: { _ in },
+                openLoginItemsPane: {})
+            let apps = InstalledAppCatalog(discoverStandard: { [] }, discoverSpotlight: { [] }, observed: { [] })
+            let settings = SettingsModel(
+                store: PersistenceStore(defaults: defaults),
+                isTrackingEnabled: true,
+                onChange: {},
+                onTrackingChanged: { _ in },
+                onLoginItemChanged: { syncedPermissions.refresh() },
+                readLoginItemStatus: { serviceStatus },
+                setLoginItemEnabled: { enable in serviceStatus = enable ? .enabled : .notRegistered },
+                installedAppCatalog: apps)
+            expect(syncedPermissions.status(for: .loginItem) == .notEnabled,
+                   "login item starts notEnabled", &problems)
+            settings.opensAtLogin = true
+            expect(settings.opensAtLogin && syncedPermissions.status(for: .loginItem) == .granted,
+                   "turning Open at login on must refresh PermissionsModel to granted", &problems)
+            settings.opensAtLogin = false
+            expect(!settings.opensAtLogin && syncedPermissions.status(for: .loginItem) == .notEnabled,
+                   "turning Open at login off must refresh PermissionsModel to notEnabled", &problems)
+        }
 
         return problems
     }

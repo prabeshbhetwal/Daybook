@@ -35,7 +35,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// The Site signal panel's model, on the preferences the store's reader was installed with above.
     private(set) lazy var siteSignal = SiteSignalModel.live(defaults: .standard)
     /// Live permission status and guided repair for onboarding and Settings.
-    private(set) lazy var permissions = PermissionsModel.live(
+    private(set) lazy var permissions: PermissionsModel = PermissionsModel.live(
         haptics: haptics,
         isHapticsEnabled: { [weak self] in self?.engine.store.hapticsEnabled ?? false },
         enableHaptics: { [weak self] in self?.settings.hapticsEnabled = true })
@@ -52,7 +52,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         profile: { [weak self] in self?.engine.store.hapticProfile ?? .standard })
     /// The Settings window's model. Writes go to the same preferences the
     /// engine reads; `onChange` refreshes every surface that shows them.
-    private(set) lazy var settings = SettingsModel(
+    private(set) lazy var settings: SettingsModel = SettingsModel(
         store: engine.store,
         isTrackingEnabled: engine.store.isUsageTrackingEnabled,
         onChange: { [weak self] in self?.store.refresh() },
@@ -60,6 +60,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         onAppearanceChanged: { [weak self] in self?.applyApplicationAppearance($0) },
         onPresenceChanged: { [weak self] in self?.applyPresence() },
         onActivityRulesChanged: { [weak self] in self?.ruleConfigurationChanged() },
+        onLoginItemChanged: { [weak self] in self?.permissions.refresh() },
         // A method, not a closure that reads `mainWindow`, so the two lazy
         // properties never become each other's dependency.
         replayWelcome: { [weak self] in self?.replayWelcome() },

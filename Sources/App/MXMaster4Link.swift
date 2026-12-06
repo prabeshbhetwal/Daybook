@@ -84,9 +84,20 @@ final class MXMaster4Link: MouseHapticLink {
     }
 
     func play(_ waveform: UInt8) {
+        play(waveform, completion: nil)
+    }
+
+    func play(_ waveform: UInt8, completion: @escaping (Bool) -> Void) {
+        play(waveform, completion: Optional(completion))
+    }
+
+    private func play(_ waveform: UInt8, completion: ((Bool) -> Void)?) {
         work.async {
             if self.status != .ready { self.discover(force: false) }
-            guard self.status == .ready else { return }
+            guard self.status == .ready else {
+                if let completion { DispatchQueue.main.async { completion(false) } }
+                return
+            }
             let delivered = MouseHaptics.sendRetryingOnce({ self.sendPlay(waveform) }, reconnect: {
                 self.discover(force: true)
                 return self.status == .ready
@@ -99,6 +110,7 @@ final class MXMaster4Link: MouseHapticLink {
                 if self.status == .ready { self.status = .closed }
                 Diagnostics.log("MX Master 4 pulse not delivered (status: \(self.status))", level: .info)
             }
+            if let completion { DispatchQueue.main.async { completion(delivered) } }
         }
     }
 

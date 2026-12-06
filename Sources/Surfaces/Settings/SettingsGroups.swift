@@ -39,7 +39,7 @@ struct SettingsGroups: View {
     private var general: some View {
         VStack(alignment: .leading, spacing: layout.panelSpacing) {
             SurfacePanel(title: "Menu bar, Dock and login", layout: layout) {
-                toggleRow("Open at login", isOn: $model.opensAtLogin)
+                toggleRow("Open at login", isOn: openAtLoginBinding)
                 if let message = loginItemMessage {
                     explanation(message)
                 }
@@ -113,6 +113,22 @@ struct SettingsGroups: View {
             model.refreshSystemStatus()
             permissions.refresh()
         }
+        .onChange(of: permissions.status(for: .loginItem)) { _, _ in
+            model.refreshSystemStatus()
+        }
+    }
+
+    /// Keeps the top-level login switch and the Permissions panel below it in sync
+    /// immediately — including transitions to `requiresApproval` where `opensAtLogin`
+    /// remains false.
+    private var openAtLoginBinding: Binding<Bool> {
+        Binding(
+            get: { model.opensAtLogin },
+            set: {
+                model.opensAtLogin = $0
+                permissions.refresh()
+            }
+        )
     }
 
     private static let loginApproval = "Approve Daybook in System Settings › General › Login Items."
