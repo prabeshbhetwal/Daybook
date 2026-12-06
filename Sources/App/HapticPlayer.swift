@@ -22,6 +22,8 @@ enum MouseLinkStatus: Equatable {
             return "The MX Master 4 did not answer. Move it to wake it, then try again."
         }
     }
+    /// True when macOS Input Monitoring refused access to the mouse.
+    var isPermissionBlocked: Bool { self == .notPermitted }
 }
 
 /// The mouse half of the player: the MX Master 4 in the app, a fake in checks.
@@ -30,8 +32,18 @@ protocol MouseHapticLink: AnyObject {
     func close()
     /// Fire and forget; silent when the mouse cannot play it.
     func play(_ waveform: UInt8)
+    /// Plays `waveform` and invokes `completion` with whether it was delivered
+    /// once the serial work queue finishes (after any discovery or reconnect).
+    func play(_ waveform: UInt8, completion: @escaping (Bool) -> Void)
     /// Reads the mouse afresh, then reports on the main thread.
     func rediscover(completion: @escaping (MouseLinkStatus) -> Void)
+}
+
+extension MouseHapticLink {
+    func play(_ waveform: UInt8, completion: @escaping (Bool) -> Void) {
+        play(waveform)
+        completion(true)
+    }
 }
 
 /// Sends each haptic moment to the trackpad and the mouse while the setting
@@ -40,35 +52,138 @@ protocol MouseHapticLink: AnyObject {
 /// that is already on screen, they never carry it alone.
 final class HapticPlayer {
     private let isEnabled: () -> Bool
+    private let profile: () -> HapticProfile
     private let mouse: MouseHapticLink
     private let trackpad: (TrackpadPattern) -> Void
+    private let schedule: (TimeInterval, @escaping () -> Void) -> Void
+    private let sequenceLock = NSLock()
+    private var sequence: UInt64 = 0
 
     init(isEnabled: @escaping () -> Bool, mouse: MouseHapticLink,
-         trackpad: @escaping (TrackpadPattern) -> Void = HapticPlayer.performOnTrackpad) {
+         profile: @escaping () -> HapticProfile = { .standard },
+         trackpad: @escaping (TrackpadPattern) -> Void = HapticPlayer.performOnTrackpad,
+         schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = HapticPlayer.scheduleOnMain) {
         self.isEnabled = isEnabled
+        self.profile = profile
         self.mouse = mouse
         self.trackpad = trackpad
+        self.schedule = schedule
     }
 
     /// Opening when the switch turns on puts any macOS permission prompt
     /// beside the switch, not at a random notice later.
     func setEnabled(_ on: Bool) {
-        if on { mouse.open() } else { mouse.close() }
+        if on {
+            mouse.open()
+        } else {
+            _ = nextSequence()
+            mouse.close()
+        }
     }
 
     func play(_ moment: HapticMoment) {
         guard isEnabled() else { return }
-        trackpad(moment.trackpadPattern)
-        mouse.play(moment.mouseWaveform)
+        let steps = moment.steps(profile: profile())
+        guard let first = steps.first else { return }
+        let token = moment.isAlert ? nextSequence() : currentSequence()
+        let remaining = Array(steps.dropFirst())
+
+        runSteps(steps, isAlert: moment.isAlert, requireEnabled: true, token: token) { [weak self] step in
+            self?.trackpad(step.trackpadPattern)
+        }
+
+        guard !remaining.isEmpty else {
+            let fireMouse = { [weak self] in
+                guard let self, self.isEnabled() else { return }
+                if moment.isAlert, self.currentSequence() != token { return }
+                self.mouse.play(first.mouseWaveform)
+            }
+            if first.delay <= 0 {
+                fireMouse()
+            } else {
+                schedule(first.delay, fireMouse)
+            }
+            return
+        }
+
+        // Schedule follow-up mouse beats relative to when the first pulse finishes
+        // (after any discovery or reconnect) so a slow Bluetooth wake cannot
+        // collapse later beats back-to-back behind the serial HID queue.
+        let startMouse = { [weak self] in
+            guard let self, self.isEnabled() else { return }
+            if moment.isAlert, self.currentSequence() != token { return }
+            self.mouse.play(first.mouseWaveform) { [weak self] delivered in
+                guard let self, delivered, self.isEnabled() else { return }
+                if moment.isAlert, self.currentSequence() != token { return }
+                let shifted = remaining.map {
+                    HapticPulseStep(delay: max(0, $0.delay - first.delay),
+                                    mouseWaveform: $0.mouseWaveform,
+                                    trackpadPattern: $0.trackpadPattern)
+                }
+                self.runSteps(shifted, isAlert: moment.isAlert, requireEnabled: true, token: token) { [weak self] step in
+                    self?.mouse.play(step.mouseWaveform)
+                }
+            }
+        }
+        if first.delay <= 0 {
+            startMouse()
+        } else {
+            schedule(first.delay, startMouse)
+        }
     }
 
-    /// The Try button: the goal pulse on both devices, and what the mouse said.
-    func tryPulse(completion: @escaping (MouseLinkStatus) -> Void) {
-        trackpad(HapticMoment.goalReached.trackpadPattern)
-        mouse.rediscover { [mouse] status in
-            if status == .ready { mouse.play(MouseWaveform.completed) }
+    /// The Try button: plays the current profile on both devices and reports
+    /// what the mouse said.
+    func tryPulse(for moment: HapticMoment = .goalReached,
+                  completion: @escaping (MouseLinkStatus) -> Void) {
+        let steps = moment.steps(profile: profile())
+        let token = nextSequence()
+        runSteps(steps, token: token) { [weak self] step in
+            self?.trackpad(step.trackpadPattern)
+        }
+        mouse.rediscover { [weak self] status in
+            if status == .ready {
+                self?.runSteps(steps, token: token) { [weak self] step in
+                    self?.mouse.play(step.mouseWaveform)
+                }
+            }
             completion(status)
         }
+    }
+
+    private func runSteps(_ steps: [HapticPulseStep],
+                          isAlert: Bool = true,
+                          requireEnabled: Bool = false,
+                          token: UInt64,
+                          perform: @escaping (HapticPulseStep) -> Void) {
+        for step in steps {
+            let fire = { [weak self] in
+                guard let self else { return }
+                if requireEnabled, !self.isEnabled() { return }
+                if isAlert, self.currentSequence() != token { return }
+                perform(step)
+            }
+            if step.delay <= 0 {
+                fire()
+            } else {
+                schedule(step.delay, fire)
+            }
+        }
+    }
+
+    private func nextSequence() -> UInt64 {
+        sequenceLock.withLock {
+            sequence &+= 1
+            return sequence
+        }
+    }
+
+    private func currentSequence() -> UInt64 {
+        sequenceLock.withLock { sequence }
+    }
+
+    static func scheduleOnMain(_ delay: TimeInterval, _ work: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// Felt only while a finger rests on the trackpad: the system drops the

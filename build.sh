@@ -394,13 +394,16 @@ printf 'APPL????' > "${APP_DIR}/Contents/PkgInfo"
 
 # Filesystem metadata can be re-applied by a file provider. Clear it both
 # immediately before signing and immediately before strict verification.
+# Default is ad-hoc (`-`) so CI and public releases stay identical; set
+# DAYBOOK_SIGN_IDENTITY to sign local builds with a persistent identity.
+SIGN_IDENTITY="${DAYBOOK_SIGN_IDENTITY:--}"
 signed=0
 SIGNING_LOG="${STAGE_ROOT}/codesign-attempt.log"
 SIGNING_FAILURE=""
 for attempt in 1 2 3 4 5 6; do
   : > "${SIGNING_LOG}"
   xattr -cr "${APP_DIR}"
-  if codesign --force --deep --sign - "${APP_DIR}" 2>"${SIGNING_LOG}"; then
+  if codesign --force --deep --sign "${SIGN_IDENTITY}" "${APP_DIR}" 2>"${SIGNING_LOG}"; then
     xattr -cr "${APP_DIR}"
     if codesign --verify --deep --strict "${APP_DIR}" 2>>"${SIGNING_LOG}"; then
       signed=1

@@ -113,6 +113,7 @@ struct WelcomeCoachCard: View {
     let onJump: (FirstRunChapter) -> Void
     let onSkip: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.permissions) private var permissions
     @StateObject private var listShown = BoolBox()
     /// Where the keyboard goes when the card changes: onto the way forward,
     /// or onto the chapter list when it opens. Only Full Keyboard Access
@@ -281,6 +282,13 @@ struct WelcomeCoachCard: View {
                     .font(Tokens.Typography.control)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
+                if card.showsPermissions {
+                    ScrollView {
+                        PermissionsChecklistView(permissions: permissions, compact: true)
+                            .padding(.trailing, Tokens.Space.xs)
+                    }
+                    .frame(maxHeight: 280.zoomed)
+                }
                 if let note = card.note { self.note(note) }
             }
         }

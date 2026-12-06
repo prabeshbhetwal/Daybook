@@ -11,6 +11,7 @@ struct SettingsGroups: View {
     @State var choosingGoalApp = false
     let section: SettingsSection
     @Environment(\.focusInterfaceDensity) private var density
+    @Environment(\.permissions) var permissions
     /// What the last Try reached, shown under its button until the next one.
     @State var hapticTryResult: MouseLinkStatus?
 
@@ -38,7 +39,7 @@ struct SettingsGroups: View {
     private var general: some View {
         VStack(alignment: .leading, spacing: layout.panelSpacing) {
             SurfacePanel(title: "Menu bar, Dock and login", layout: layout) {
-                toggleRow("Open at login", isOn: $model.opensAtLogin)
+                toggleRow("Open at login", isOn: openAtLoginBinding)
                 if let message = loginItemMessage {
                     explanation(message)
                 }
@@ -71,6 +72,9 @@ struct SettingsGroups: View {
             askPanel
             keyboard
             hapticsPanel
+            SurfacePanel(title: "Permissions", layout: layout) {
+                PermissionsChecklistView(permissions: permissions, compact: false)
+            }
             SurfacePanel(title: "Confirmations", layout: layout) {
                 toggleRow("Ask before changing how a break counts", isOn: asks(.changeBreak))
                 rowDivider
@@ -101,10 +105,30 @@ struct SettingsGroups: View {
                 }
             }
         }
-        .onAppear(perform: model.refreshSystemStatus)
+        .onAppear {
+            model.refreshSystemStatus()
+            permissions.refresh()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshSystemStatus()
+            permissions.refresh()
         }
+        .onChange(of: permissions.status(for: .loginItem)) { _, _ in
+            model.refreshSystemStatus()
+        }
+    }
+
+    /// Keeps the top-level login switch and the Permissions panel below it in sync
+    /// immediately — including transitions to `requiresApproval` where `opensAtLogin`
+    /// remains false.
+    private var openAtLoginBinding: Binding<Bool> {
+        Binding(
+            get: { model.opensAtLogin },
+            set: {
+                model.opensAtLogin = $0
+                permissions.refresh()
+            }
+        )
     }
 
     private static let loginApproval = "Approve Daybook in System Settings › General › Login Items."
@@ -150,9 +174,13 @@ struct SettingsGroups: View {
 
             agentsPanel
         }
-        .onAppear(perform: model.refreshSystemStatus)
+        .onAppear {
+            model.refreshSystemStatus()
+            permissions.refresh()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshSystemStatus()
+            permissions.refresh()
         }
     }
 

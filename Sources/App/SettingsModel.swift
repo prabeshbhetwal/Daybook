@@ -28,6 +28,9 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
     case automaticGap
     case rewards
     case haptics
+    case hapticStrength
+    case hapticStyle
+    case hapticDuration
     case appleIntelligence
     case sessionsPerApp
     case usageRecording
@@ -86,6 +89,9 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
         case .automaticGap: return \SettingsModel.autoSessionPauseLimit
         case .rewards: return \SettingsModel.rewardsEnabled
         case .haptics: return \SettingsModel.hapticsEnabled
+        case .hapticStrength: return \SettingsModel.hapticStrength
+        case .hapticStyle: return \SettingsModel.hapticStyle
+        case .hapticDuration: return \SettingsModel.hapticDuration
         case .appleIntelligence: return \SettingsModel.useAppleIntelligence
         case .sessionsPerApp: return \SettingsModel.menuSessionCount
         case .usageRecording: return \SettingsModel.isTrackingEnabled
@@ -314,6 +320,9 @@ final class SettingsModel: ObservableObject {
     private let onAppearanceChanged: (AppearancePreference) -> Void
     private let onPresenceChanged: () -> Void
     private let onActivityRulesChanged: () -> Void
+    private let onLoginItemChanged: () -> Void
+    private let readLoginItemStatus: () -> SMAppService.Status
+    private let setLoginItemEnabled: (Bool) throws -> Void
     private let onRevealDataFolder: (() -> Void)?
     private let onReplayWelcome: (() -> Void)?
     private let onOpenAsk: (() -> Void)?
@@ -366,6 +375,11 @@ final class SettingsModel: ObservableObject {
          onAppearanceChanged: @escaping (AppearancePreference) -> Void = { _ in },
          onPresenceChanged: @escaping () -> Void = {},
          onActivityRulesChanged: @escaping () -> Void = {},
+         onLoginItemChanged: @escaping () -> Void = {},
+         readLoginItemStatus: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status },
+         setLoginItemEnabled: @escaping (Bool) throws -> Void = {
+             if $0 { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+         },
          revealDataFolder: (() -> Void)? = nil,
          replayWelcome: (() -> Void)? = nil,
          resumeWelcome: ((FirstRunChapter) -> Void)? = nil,
@@ -390,6 +404,9 @@ final class SettingsModel: ObservableObject {
         self.onAppearanceChanged = onAppearanceChanged
         self.onPresenceChanged = onPresenceChanged
         self.onActivityRulesChanged = onActivityRulesChanged
+        self.onLoginItemChanged = onLoginItemChanged
+        self.readLoginItemStatus = readLoginItemStatus
+        self.setLoginItemEnabled = setLoginItemEnabled
         self.onRevealDataFolder = revealDataFolder
         self.onReplayWelcome = replayWelcome
         self.onResumeWelcome = resumeWelcome
@@ -612,6 +629,21 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    var hapticStrength: HapticStrength {
+        get { store.hapticStrength }
+        set { write { store.hapticStrength = newValue } }
+    }
+
+    var hapticStyle: HapticStyle {
+        get { store.hapticStyle }
+        set { write { store.hapticStyle = newValue } }
+    }
+
+    var hapticDuration: HapticDuration {
+        get { store.hapticDuration }
+        set { write { store.hapticDuration = newValue } }
+    }
+
     func playHaptic(_ moment: HapticMoment) {
         haptics?.play(moment)
     }
@@ -620,7 +652,7 @@ final class SettingsModel: ObservableObject {
     func tryHaptics() async -> MouseLinkStatus? {
         guard let haptics else { return nil }
         return await withCheckedContinuation { continuation in
-            haptics.tryPulse { continuation.resume(returning: $0) }
+            haptics.tryPulse(for: .breakDue) { continuation.resume(returning: $0) }
         }
     }
 
@@ -719,15 +751,16 @@ final class SettingsModel: ObservableObject {
 
     /// Registered with the system, not stored here: launchd is the truth.
     var opensAtLogin: Bool {
-        get { SMAppService.mainApp.status == .enabled }
+        get { readLoginItemStatus() == .enabled }
         set {
             objectWillChange.send()
             do {
-                if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                try setLoginItemEnabled(newValue)
                 loginItemError = nil
             } catch {
                 loginItemError = error.localizedDescription
             }
+            onLoginItemChanged()
         }
     }
     @Published var loginItemError: String?
@@ -763,7 +796,7 @@ final class SettingsModel: ObservableObject {
     /// Registered, but macOS will not open the app at login until the user
     /// approves it. The switch reads off then, since that is the truth, and
     /// the page says where to approve it rather than flipping back silently.
-    var loginItemNeedsApproval: Bool { SMAppService.mainApp.status == .requiresApproval }
+    var loginItemNeedsApproval: Bool { readLoginItemStatus() == .requiresApproval }
 
     func openLoginItemsSettings() { SMAppService.openSystemSettingsLoginItems() }
 

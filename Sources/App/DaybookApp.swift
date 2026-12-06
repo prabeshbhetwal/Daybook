@@ -126,6 +126,7 @@ struct DaybookApp: App {
                 navigation: coordinator.mainWindow,
                 firstRun: coordinator.firstRun
             )
+            .environment(\.permissions, coordinator.permissions)
             // A closed window is kept whole by SwiftUI and would go on
             // re-rendering the story every second; it rests until reopened.
             .background(WindowDormancy(onOpenChange: { coordinator.mainWindowOpen = $0 }))
@@ -147,6 +148,7 @@ struct DaybookApp: App {
             SettingsWindowContent(settings: coordinator.settings, navigation: coordinator.mainWindow,
                                   store: coordinator.store)
                 .environment(\.siteSignal, coordinator.siteSignal)
+                .environment(\.permissions, coordinator.permissions)
         }
         .windowResizability(.contentSize)
         .defaultPosition(.center)

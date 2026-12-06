@@ -106,7 +106,7 @@ extension SelfTest {
             .dailyGoal, .categories, .breakThreshold, .longAwayCap, .fullPromptAfter,
             .reminders, .breakRhythm, .breakWeekdays, .breakOverrides, .workingHours, .breakEyes, .breakGuard,
             .breakOverSound, .menuBarShowsBreakCountdown, .activityRuleAutomation, .activityRules,
-            .automaticSessions, .automaticGap, .rewards, .haptics, .appleIntelligence, .sessionsPerApp,
+            .automaticSessions, .automaticGap, .rewards, .haptics, .hapticStrength, .hapticStyle, .hapticDuration, .appleIntelligence, .sessionsPerApp,
             .usageRecording, .appearance, .density, .zoom, .timelineLabels, .entryDetails,
             .idlePause, .streakMinimum, .minimumSession, .continueWindow, .defaultCategory,
             .openAtLogin, .menuBarTime, .menuBarIcon, .dockIcon, .updateChecks, .updateFrequency,

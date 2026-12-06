@@ -1,0 +1,262 @@
+import AppKit
+import AVFoundation
+import ServiceManagement
+import Speech
+import SwiftUI
+
+/// Live macOS permission checks, request triggers and verification for
+/// onboarding and Settings. Every OS boundary is injected so self-checks test
+/// every path without touching real TCC, microphone or System Settings.
+final class PermissionsModel: ObservableObject {
+    @Published private(set) var statuses: [DaybookPermission: PermissionStatus] = [:]
+    @Published private(set) var mxMaster4Connected = false
+    @Published private(set) var mouseVerifyResult: MouseLinkStatus?
+    @Published private(set) var isVerifyingMouse = false
+
+    private let checkInputMonitoring: () -> PermissionStatus
+    private let requestInputMonitoring: () -> Bool
+    private let checkMicrophone: () -> PermissionStatus
+    private let requestMicrophone: (@escaping () -> Void) -> Void
+    private let checkSpeech: () -> PermissionStatus
+    private let requestSpeech: (@escaping () -> Void) -> Void
+    private let checkLoginItem: () -> PermissionStatus
+    private let registerLoginItem: () -> Void
+    private let isMouseConnected: () -> Bool
+    private let isHapticsEnabled: () -> Bool
+    private let enableHaptics: () -> Void
+    private let verifyMousePulse: (@escaping (MouseLinkStatus) -> Void) -> Void
+    private let openURL: (URL) -> Void
+    private let openLoginItemsPane: () -> Void
+
+    init(
+        checkInputMonitoring: @escaping () -> PermissionStatus,
+        requestInputMonitoring: @escaping () -> Bool,
+        checkMicrophone: @escaping () -> PermissionStatus,
+        requestMicrophone: @escaping (@escaping () -> Void) -> Void,
+        checkSpeech: @escaping () -> PermissionStatus,
+        requestSpeech: @escaping (@escaping () -> Void) -> Void,
+        checkLoginItem: @escaping () -> PermissionStatus,
+        registerLoginItem: @escaping () -> Void,
+        isMouseConnected: @escaping () -> Bool,
+        isHapticsEnabled: @escaping () -> Bool,
+        enableHaptics: @escaping () -> Void,
+        verifyMousePulse: @escaping (@escaping (MouseLinkStatus) -> Void) -> Void,
+        openURL: @escaping (URL) -> Void,
+        openLoginItemsPane: @escaping () -> Void
+    ) {
+        self.checkInputMonitoring = checkInputMonitoring
+        self.requestInputMonitoring = requestInputMonitoring
+        self.checkMicrophone = checkMicrophone
+        self.requestMicrophone = requestMicrophone
+        self.checkSpeech = checkSpeech
+        self.requestSpeech = requestSpeech
+        self.checkLoginItem = checkLoginItem
+        self.registerLoginItem = registerLoginItem
+        self.isMouseConnected = isMouseConnected
+        self.isHapticsEnabled = isHapticsEnabled
+        self.enableHaptics = enableHaptics
+        self.verifyMousePulse = verifyMousePulse
+        self.openURL = openURL
+        self.openLoginItemsPane = openLoginItemsPane
+        refresh()
+    }
+
+    /// Inert model for offscreen snapshots, previews and checks that do not
+    /// supply their own probes. Never calls TCC, IOKit or System Settings.
+    static let preview = PermissionsModel(
+        checkInputMonitoring: { .notRequested },
+        requestInputMonitoring: { false },
+        checkMicrophone: { .notRequested },
+        requestMicrophone: { $0() },
+        checkSpeech: { .notRequested },
+        requestSpeech: { $0() },
+        checkLoginItem: { .notEnabled },
+        registerLoginItem: {},
+        isMouseConnected: { false },
+        isHapticsEnabled: { false },
+        enableHaptics: {},
+        verifyMousePulse: { $0(.noMouse) },
+        openURL: { _ in },
+        openLoginItemsPane: {}
+    )
+
+    static func live(haptics: HapticPlayer,
+                     isHapticsEnabled: @escaping () -> Bool,
+                     enableHaptics: @escaping () -> Void) -> PermissionsModel {
+        PermissionsModel(
+            checkInputMonitoring: { MXMaster4Link.inputMonitoringAccess() },
+            requestInputMonitoring: { MXMaster4Link.requestInputMonitoringAccess() },
+            checkMicrophone: {
+                switch AVCaptureDevice.authorizationStatus(for: .audio) {
+                case .authorized: return .granted
+                case .denied: return .denied
+                case .restricted: return .restricted
+                case .notDetermined: return .notRequested
+                @unknown default: return .notRequested
+                }
+            },
+            requestMicrophone: { done in
+                AVCaptureDevice.requestAccess(for: .audio) { _ in
+                    DispatchQueue.main.async { done() }
+                }
+            },
+            checkSpeech: {
+                switch SFSpeechRecognizer.authorizationStatus() {
+                case .authorized: return .granted
+                case .denied: return .denied
+                case .restricted: return .restricted
+                case .notDetermined: return .notRequested
+                @unknown default: return .notRequested
+                }
+            },
+            requestSpeech: { done in
+                SFSpeechRecognizer.requestAuthorization { _ in
+                    DispatchQueue.main.async { done() }
+                }
+            },
+            checkLoginItem: {
+                switch SMAppService.mainApp.status {
+                case .enabled: return .granted
+                case .requiresApproval: return .needsApproval
+                case .notRegistered, .notFound: return .notEnabled
+                @unknown default: return .notEnabled
+                }
+            },
+            registerLoginItem: {
+                do { try SMAppService.mainApp.register() }
+                catch { Diagnostics.log("login item registration failed: \(error.localizedDescription)", level: .info) }
+            },
+            isMouseConnected: { MXMaster4Link.isMouseConnected() },
+            isHapticsEnabled: isHapticsEnabled,
+            enableHaptics: enableHaptics,
+            verifyMousePulse: { completion in
+                haptics.tryPulse(for: .breakDue, completion: completion)
+            },
+            openURL: { NSWorkspace.shared.open($0) },
+            openLoginItemsPane: { SMAppService.openSystemSettingsLoginItems() }
+        )
+    }
+
+    func status(for permission: DaybookPermission) -> PermissionStatus {
+        statuses[permission] ?? .notRequested
+    }
+
+    var inputMonitoringNeedsAttention: Bool {
+        DaybookPermissions.inputMonitoringNeedsAttention(
+            hapticsEnabled: isHapticsEnabled(),
+            mouseConnected: mxMaster4Connected,
+            status: status(for: .inputMonitoring),
+            mouseBlocked: mouseVerifyResult?.isPermissionBlocked == true)
+    }
+
+    var showsInputMonitoringFixGuide: Bool {
+        DaybookPermissions.showsInputMonitoringFixGuide(
+            status: status(for: .inputMonitoring),
+            mouseBlocked: mouseVerifyResult?.isPermissionBlocked == true)
+    }
+
+    var summaryText: String {
+        DaybookPermissions.summary(
+            statuses: statuses,
+            hapticsEnabled: isHapticsEnabled(),
+            mouseConnected: mxMaster4Connected,
+            mouseBlocked: mouseVerifyResult?.isPermissionBlocked == true)
+    }
+
+    /// Reads every permission status without prompting. Called on appear and
+    /// when Daybook becomes active again after visiting System Settings.
+    /// A concrete `.notPermitted` failure from testing the mouse overrides a
+    /// stale Input Monitoring probe until a subsequent mouse test succeeds.
+    func refresh() {
+        let probedInput = checkInputMonitoring()
+        statuses = [
+            .inputMonitoring: mouseVerifyResult == .notPermitted ? .denied : probedInput,
+            .microphone: checkMicrophone(),
+            .speechRecognition: checkSpeech(),
+            .loginItem: checkLoginItem()
+        ]
+        mxMaster4Connected = isMouseConnected()
+    }
+
+    /// Requests one permission using macOS's native prompt, or opens the right
+    /// System Settings pane when macOS does not allow prompting again.
+    func request(_ permission: DaybookPermission) {
+        switch permission {
+        case .inputMonitoring:
+            let current = checkInputMonitoring()
+            if current == .notRequested {
+                let granted = requestInputMonitoring()
+                refresh()
+                if !granted {
+                    openSettings(for: .inputMonitoring)
+                }
+            } else if current != .granted {
+                openSettings(for: .inputMonitoring)
+            }
+        case .microphone:
+            if checkMicrophone() == .notRequested {
+                requestMicrophone { [weak self] in self?.refresh() }
+            } else {
+                openSettings(for: .microphone)
+            }
+        case .speechRecognition:
+            if checkSpeech() == .notRequested {
+                requestSpeech { [weak self] in self?.refresh() }
+            } else {
+                openSettings(for: .speechRecognition)
+            }
+        case .loginItem:
+            let current = checkLoginItem()
+            if current == .notEnabled {
+                registerLoginItem()
+                refresh()
+                if status(for: .loginItem) == .needsApproval {
+                    openSettings(for: .loginItem)
+                }
+            } else if current == .needsApproval {
+                openSettings(for: .loginItem)
+            }
+        }
+    }
+
+    func openSettings(for permission: DaybookPermission) {
+        if permission == .loginItem {
+            openLoginItemsPane()
+            return
+        }
+        guard let url = URL(string: permission.settingsURLString) else { return }
+        openURL(url)
+    }
+
+    func verifyMouse(enableHapticsFirst: Bool = false) {
+        if enableHapticsFirst, !isHapticsEnabled() {
+            enableHaptics()
+        }
+        isVerifyingMouse = true
+        verifyMousePulse { [weak self] result in
+            let finish = {
+                guard let self else { return }
+                self.isVerifyingMouse = false
+                self.mouseVerifyResult = result
+                self.refresh()
+                if result == .notPermitted {
+                    self.statuses[.inputMonitoring] = .denied
+                } else if result == .ready || result == .hapticsOff {
+                    self.statuses[.inputMonitoring] = .granted
+                }
+            }
+            if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
+        }
+    }
+}
+
+private struct PermissionsModelKey: EnvironmentKey {
+    static let defaultValue = PermissionsModel.preview
+}
+
+extension EnvironmentValues {
+    var permissions: PermissionsModel {
+        get { self[PermissionsModelKey.self] }
+        set { self[PermissionsModelKey.self] = newValue }
+    }
+}

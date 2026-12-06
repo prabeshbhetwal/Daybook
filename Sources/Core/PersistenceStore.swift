@@ -14,6 +14,9 @@ final class PersistenceStore {
         static let autoSessions = "fc.autoSessions"
         static let rewardsEnabled = "fc.rewardsEnabled"
         static let hapticsEnabled = "fc.hapticsEnabled"
+        static let hapticStrength = "fc.hapticStrength"
+        static let hapticStyle = "fc.hapticStyle"
+        static let hapticDuration = "fc.hapticDuration"
         static let useAppleIntelligence = "fc.useAppleIntelligence"
         static let yesterdayNoteDismissedDay = "fc.yesterdayNoteDismissedDay"
         static let rewardLog = "fc.rewardLog"
@@ -481,6 +484,31 @@ final class PersistenceStore {
     var hapticsEnabled: Bool {
         get { defaults.object(forKey: Key.hapticsEnabled) as? Bool ?? false }
         set { defaults.set(newValue, forKey: Key.hapticsEnabled) }
+    }
+
+    var hapticStrength: HapticStrength {
+        get {
+            (defaults.string(forKey: Key.hapticStrength).flatMap(HapticStrength.init(rawValue:))) ?? .medium
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.hapticStrength) }
+    }
+
+    var hapticStyle: HapticStyle {
+        get {
+            (defaults.string(forKey: Key.hapticStyle).flatMap(HapticStyle.init(rawValue:))) ?? .tap
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.hapticStyle) }
+    }
+
+    var hapticDuration: HapticDuration {
+        get {
+            (defaults.string(forKey: Key.hapticDuration).flatMap(HapticDuration.init(rawValue:))) ?? .short
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.hapticDuration) }
+    }
+
+    var hapticProfile: HapticProfile {
+        HapticProfile(strength: hapticStrength, style: hapticStyle, duration: hapticDuration)
     }
 
     /// Notes and suggestions written by Apple's on-device model, where this Mac
@@ -1097,7 +1125,7 @@ final class PersistenceStore {
         let keys = [Key.state, Key.overrides, Key.threshold, Key.name,
                     Key.menuSessions, Key.menuApps, Key.trackingDisabled,
                     Key.purposeOverrides, Key.purposeOverrideChanges, Key.dailyGoal, Key.autoSessions,
-                    Key.rewardsEnabled, Key.hapticsEnabled, Key.rewardLog, Key.learning,
+                    Key.rewardsEnabled, Key.hapticsEnabled, Key.hapticStrength, Key.hapticStyle, Key.hapticDuration, Key.rewardLog, Key.learning,
                     Key.useAppleIntelligence, Key.yesterdayNoteDismissedDay,
                     Key.logGrouping,
                     Key.remindersDisabled, Key.retiredWorkInterval, Key.autoSessionPauseLimit, Key.breakOverSound, Key.menuBarShowsBreakCountdown, Key.breakClock,

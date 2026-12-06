@@ -63,12 +63,59 @@ extension SettingsGroups {
         SurfacePanel(title: "Haptics", layout: layout) {
             toggleRow("Haptic feedback", detail: "Trackpad or MX Master 4.", isOn: $model.hapticsEnabled)
             rowDivider
-            preferenceRow("Try haptic feedback", detail: hapticTryResult?.tryMessage) {
-                Button("Try") {
-                    Task { @MainActor in hapticTryResult = await model.tryHaptics() }
+            preferenceRow("Strength", detail: "Gentler or firmer pulses without changing your mouse app.") {
+                RowMenu("Strength", selection: $model.hapticStrength, options: HapticStrength.allCases) {
+                    $0.title
                 }
                 .disabled(!model.hapticsEnabled)
             }
+            rowDivider
+            preferenceRow("Style", detail: "Pattern for break reminders and notices.") {
+                RowMenu("Style", selection: $model.hapticStyle, options: HapticStyle.allCases) {
+                    $0.title
+                }
+                .disabled(!model.hapticsEnabled)
+            }
+            rowDivider
+            preferenceRow("Length", detail: "How long break and notice cues repeat.") {
+                RowMenu("Length", selection: $model.hapticDuration, options: HapticDuration.allCases) {
+                    $0.title
+                }
+                .disabled(!model.hapticsEnabled)
+            }
+            rowDivider
+            preferenceRow("Try haptic feedback", detail: hapticTryDetail) {
+                Button("Try") {
+                    Task { @MainActor in
+                        hapticTryResult = await model.tryHaptics()
+                        permissions.refresh()
+                    }
+                }
+                .disabled(!model.hapticsEnabled)
+            }
+            if model.hapticsEnabled && (permissions.inputMonitoringNeedsAttention || hapticTryResult == .notPermitted) {
+                rowDivider
+                if permissions.showsInputMonitoringFixGuide || hapticTryResult == .notPermitted {
+                    InputMonitoringFixBox(
+                        onOpenSettings: { permissions.openSettings(for: .inputMonitoring) },
+                        onTestMouse: {
+                            Task { @MainActor in
+                                hapticTryResult = await model.tryHaptics()
+                                permissions.refresh()
+                            }
+                        })
+                } else {
+                    systemSettingsRow(
+                        "MX Master 4 haptics need Input Monitoring permission in System Settings.",
+                        button: "Allow Input Monitoring") {
+                        permissions.request(.inputMonitoring)
+                    }
+                }
+            }
         }
+    }
+
+    private var hapticTryDetail: String? {
+        hapticTryResult?.tryMessage ?? permissions.mouseVerifyResult?.tryMessage
     }
 }
