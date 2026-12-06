@@ -12,10 +12,14 @@ extension StoryRail {
         return store.activityTargets(on: targetDay).filter { !covered.contains($0.purpose) }
     }
 
-    /// One quiet line: mark, name, figure, a thin bar.
+    /// One quiet line: mark, name, figure, a thin bar, and remaining time while
+    /// today's target is still in progress.
     func goalTargetRow(symbol: String, tint: Color, name: String, goal: TimeInterval,
                        achieved: TimeInterval, help: String) -> some View {
         let share = goal > 0 ? min(1, achieved / goal) : 0
+        let detail = isShowingToday
+            ? DailyGoalList.targetStatus(achieved: achieved, goal: goal).detail
+            : nil
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.xs) {
                 Image(systemName: symbol)
@@ -42,9 +46,17 @@ extension StoryRail {
                     }
             }
             .frame(height: 3.zoomed)
+            if let detail {
+                Text(durations: detail)
+                    .font(Tokens.Typography.caption.monospacedDigit())
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(DurationText.spoken(in: "\(name): \(Tokens.duration(achieved)) of a \(Tokens.duration(goal)) goal"))
+        .accessibilityLabel(DurationText.spoken(
+            in: "\(name): \(Tokens.duration(achieved)) of a \(Tokens.duration(goal)) goal"
+                + (share >= 1 ? ". Goal met" : detail.map { ", \($0)" } ?? "")))
         .help(help)
         .accessibilityHint(help)
     }

@@ -241,19 +241,52 @@ enum DailyGoalList {
         }
     }
 
-    /// Where an app limit stands, in the minutes as they are printed, so "45m
-    /// of 2h limit" and "1h 15m left" always add up. A limit is never "met":
-    /// it is kept, or it is over.
+    /// Where a focus target stands, in the minutes as they are printed, so
+    /// "48m / 2h" (or "48m of 2h") and "1h 12m to go" always add up.
+    struct TargetStatus: Equatable {
+        let achieved: Int
+        let goal: Int
+        let isMet: Bool
+        var remaining: Int { max(0, goal - achieved) }
+        /// "1h 12m to go" while incomplete with printed minutes left; nil once met.
+        var detail: String? {
+            guard !isMet, goal > 0, remaining > 0 else { return nil }
+            return "\(Self.text(remaining)) to go"
+        }
+
+        private static func text(_ minutes: Int) -> String {
+            minutes == 0 ? "0m" : DurationText.precise(TimeInterval(minutes * 60))
+        }
+    }
+
+    static func targetStatus(achieved: TimeInterval, goal: TimeInterval) -> TargetStatus {
+        let minutes = { (DurationText.wholeSeconds($0) ?? 0) / 60 }
+        return TargetStatus(achieved: minutes(achieved),
+                            goal: minutes(goal),
+                            isMet: goal > 0 && achieved >= goal)
+    }
+
+    /// Where an app or activity limit stands, in the minutes as they are printed,
+    /// so "48m of 1h limit" and "12m remaining" always add up. A limit is never
+    /// "met": it stays quiet well under the cap, offers a gentle heads-up from
+    /// 80% used, and notes time past the limit once crossed.
     struct LimitStatus: Equatable {
         let used: Int
         let limit: Int
         var isOver: Bool { used > limit }
+        /// True from 80% of the limit up to (and including) the cap, without crossing it.
+        var isNearLimit: Bool { limit > 0 && !isOver && used * 5 >= limit * 4 }
         var remaining: Int { max(0, limit - used) }
         var excess: Int { max(0, used - limit) }
         /// "45m of 2h limit".
         var figure: String { "\(Self.text(used)) of \(Self.text(limit)) limit" }
-        /// "1h 15m left", or "15m over".
-        var detail: String { isOver ? "\(Self.text(excess)) over" : "\(Self.text(remaining)) left" }
+        /// Quiet below 80%; "12m remaining" from 80% up to the cap; "Limit reached"
+        /// at the cap; "15m past limit" once crossed.
+        var detail: String? {
+            if isOver { return "\(Self.text(excess)) past limit" }
+            guard isNearLimit else { return nil }
+            return remaining == 0 ? "Limit reached" : "\(Self.text(remaining)) remaining"
+        }
 
         private static func text(_ minutes: Int) -> String {
             minutes == 0 ? "0m" : DurationText.precise(TimeInterval(minutes * 60))

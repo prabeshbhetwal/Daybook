@@ -42,6 +42,7 @@ private struct PopoverGoalRow: View {
     private var targetRow: some View {
         let achieved = Tokens.duration(row.achieved)
         let target = Tokens.duration(row.goal)
+        let status = DailyGoalList.targetStatus(achieved: row.achieved, goal: row.goal)
         let tint = row.hue.map(Tokens.Palette.hue) ?? StoryStyle.focus
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.xs) {
@@ -77,18 +78,26 @@ private struct PopoverGoalRow: View {
                     }
             }
             .frame(height: 4.zoomed)
+            if let detail = status.detail {
+                Text(detail)
+                    .font(Tokens.Typography.caption.monospacedDigit())
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(DurationText.spoken(
             in: "\(row.name): \(achieved) of a \(target) goal"
-                + (row.isMet ? ". Goal met" : "")))
+                + (row.isMet ? ". Goal met" : status.detail.map { ", \($0)" } ?? "")))
     }
 
     private func limitRow(bundleID: String?, symbol: String?, unjudged: Bool) -> some View {
         let status = DailyGoalList.limitStatus(used: row.achieved, limit: row.goal)
-        let detail = unjudged ? "Can't tell: browser time" : status.detail
         let figure = trackingEnabled ? status.figure : "\(Tokens.duration(row.goal)) limit"
-        let spokenDetail = trackingEnabled ? detail : "App recording is off"
+        let detail: String? = trackingEnabled
+            ? (unjudged ? "Can't tell: browser time" : status.detail)
+            : "App recording is off"
+        let spoken = detail.map { "\(row.name): \(figure), \($0)" } ?? "\(row.name): \(figure)"
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.xs) {
                 if let bundleID {
@@ -121,10 +130,12 @@ private struct PopoverGoalRow: View {
                         }
                 }
                 .frame(height: 4.zoomed)
-                Text(detail)
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(status.isOver ? StoryStyle.attentionInk : StoryStyle.supportingInk)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                if let detail {
+                    Text(detail)
+                        .font(Tokens.Typography.caption.monospacedDigit())
+                        .foregroundStyle(status.isOver && !unjudged ? StoryStyle.attentionInk : StoryStyle.supportingInk)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             } else {
                 Text("App recording is off")
                     .font(Tokens.Typography.caption)
@@ -133,6 +144,6 @@ private struct PopoverGoalRow: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(DurationText.spoken(in: "\(row.name): \(figure), \(spokenDetail)"))
+        .accessibilityLabel(DurationText.spoken(in: spoken))
     }
 }

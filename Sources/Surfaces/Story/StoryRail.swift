@@ -479,14 +479,19 @@ struct StoryRail: View {
         isShowingToday ? store.appLimits(ranked: apps) : []
     }
 
-    /// An app kept under a limit: icon, name, "45m of 2h limit", a neutral bar
-    /// and what is left. Past the limit it reads "15m over" in the attention
-    /// ink, with no alarm: a limit is information, not a verdict.
+    /// An app kept under a limit: icon, name, "45m of 2h limit", and a neutral bar.
+    /// Quiet well under the cap; from 80% used it surfaces a gentle heads-up
+    /// ("12m remaining"), and past the cap it reads "15m past limit" in the
+    /// attention ink, with no alarm: a limit is information, not a verdict.
     private func limitRow(_ item: (bundleID: String, name: String, limit: TimeInterval, used: TimeInterval),
                           symbol: String? = nil, unread: Bool = false, help: String? = nil)
         -> some View {
         let status = DailyGoalList.limitStatus(used: item.used, limit: item.limit)
-        let detail = unread ? "Can't tell: browser time" : status.detail
+        let figure = store.isTrackingEnabled ? status.figure : "\(Tokens.duration(item.limit)) limit"
+        let detail: String? = store.isTrackingEnabled
+            ? (unread ? "Can't tell: browser time" : status.detail)
+            : "App recording is off"
+        let spoken = detail.map { "\(item.name): \(figure), \($0)" } ?? "\(item.name): \(figure)"
         let share = min(1, item.used / max(1, item.limit))
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.xs) {
@@ -503,7 +508,7 @@ struct StoryRail: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: Tokens.Space.s)
-                Text(store.isTrackingEnabled ? status.figure : "\(Tokens.duration(item.limit)) limit")
+                Text(figure)
                     .font(Tokens.Typography.body.monospacedDigit())
                     .fixedSize()
                     .foregroundStyle(StoryStyle.supportingInk)
@@ -517,10 +522,12 @@ struct StoryRail: View {
                         }
                 }
                 .frame(height: 3.zoomed)
-                Text(detail)
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(status.isOver ? StoryStyle.attentionInk : StoryStyle.supportingInk)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                if let detail {
+                    Text(durations: detail)
+                        .font(Tokens.Typography.caption.monospacedDigit())
+                        .foregroundStyle(status.isOver && !unread ? StoryStyle.attentionInk : StoryStyle.supportingInk)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             } else {
                 // Nothing is being recorded, so no allowance can be worked out.
                 Text("App recording is off")
@@ -530,7 +537,7 @@ struct StoryRail: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(DurationText.spoken(in: "\(item.name): \(status.figure), \(detail)"))
+        .accessibilityLabel(DurationText.spoken(in: spoken))
         .help(help ?? "Counts all the time \(item.name) was in front \(isShowingToday ? "today" : "that day"), in a session or not")
     }
 
