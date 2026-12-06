@@ -31,7 +31,9 @@ enum SettingsHelpText {
         // The version, the build and a recovery report, to read; nothing to set.
         "Diagnostics",
         // Labs: the switch's own line and the line under it say what a hand-off does and how it ends.
-        "Hand off to agent"
+        "Hand off to agent",
+        // Each permission row states its live status, what feature uses it and how to fix it.
+        "Permissions"
     ]
 
     // MARK: - General
@@ -127,11 +129,23 @@ enum SettingsHelpText {
     static let haptics: [HelpEntry] = [
         HelpEntry("Haptic feedback", """
             Your trackpad, or a Logitech MX Master 4 mouse, gives a small tap at moments such as a session \
-            starting or stopping, a break being due or your goal being reached.
+            starting or stopping, a break being due or over, or your goal being reached.
+            """),
+        HelpEntry("Strength", """
+            Chooses how gentle or firm alerts feel, from a light whisper tap to a sharper knock. Your mouse \
+            app keeps control of its own hardware level.
+            """),
+        HelpEntry("Style", """
+            Picks the pattern used for break reminders and notices: one crisp tap, a quick double tap or a \
+            longer rolling pulse. Small interface taps stay single.
+            """),
+        HelpEntry("Length", """
+            Sets how long break and notice cues repeat, from one short beat to a longer sequence that is \
+            harder to miss while typing or moving the pointer.
             """),
         HelpEntry("Try haptic feedback", """
-            Try plays one tap now, so you know what to feel for. It works while Haptic feedback is on, and \
-            says so if the mouse could not be reached.
+            Try plays a break pulse now using your chosen strength, style and length, and says so if macOS \
+            blocked access to the mouse.
             """)
     ]
 

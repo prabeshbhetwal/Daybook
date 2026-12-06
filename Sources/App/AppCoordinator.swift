@@ -34,6 +34,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }()
     /// The Site signal panel's model, on the preferences the store's reader was installed with above.
     private(set) lazy var siteSignal = SiteSignalModel.live(defaults: .standard)
+    /// Live permission status and guided repair for onboarding and Settings.
+    private(set) lazy var permissions = PermissionsModel.live(
+        haptics: haptics,
+        isHapticsEnabled: { [weak self] in self?.engine.store.hapticsEnabled ?? false },
+        enableHaptics: { [weak self] in self?.settings.hapticsEnabled = true })
     private var engineRestored = false
     /// The status item's view of the store: republishes only what it shows.
     private(set) lazy var menuBarLabel = MenuBarLabelModel(store: store)
@@ -43,7 +48,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// is on. Reads the setting at each pulse, so the switch takes effect at once.
     private(set) lazy var haptics = HapticPlayer(
         isEnabled: { [weak self] in self?.engine.store.hapticsEnabled ?? false },
-        mouse: MXMaster4Link())
+        mouse: MXMaster4Link(),
+        profile: { [weak self] in self?.engine.store.hapticProfile ?? .standard })
     /// The Settings window's model. Writes go to the same preferences the
     /// engine reads; `onChange` refreshes every surface that shows them.
     private(set) lazy var settings = SettingsModel(
@@ -774,6 +780,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             title: copy.title, detail: copy.detail, symbolName: "cup.and.saucer.fill",
             buttons: buttons, duration: FocusConstants.breakHUDSeconds, onTimeout: nil))
         if engine.store.breakOverSound { NSSound(named: FocusConstants.breakOverSoundName)?.play() }
+        haptics.play(.breakOver)
     }
 
     /// `--preview-away quick|full|card|past`: shows the away prompt, or the main

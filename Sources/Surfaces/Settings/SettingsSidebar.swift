@@ -159,7 +159,8 @@ extension SettingsSection {
                                "Start or end a session from any app", "Confirmations",
                                "Ask before changing how a break counts", "Ask before removing a session",
                                "Ask Daybook", "Show Ask in the toolbar", "Open Ask", "Open Ask in",
-                               "Haptic feedback", "Try haptic feedback"]
+                               "Haptic feedback", "Strength", "Style", "Length", "Try haptic feedback",
+                               "Permissions"]
         case .focus: return ["Daily goal", "Daily goals", "Add Goal", "App limit", "Usual pace compares with",
                              "Streak counts a day after", "Celebrate milestones", "New sessions start as",
                              "Suggest activities from", "Keep sessions longer than", "Offer to continue for"]
@@ -206,7 +207,7 @@ extension SettingsSection {
     var mutableControlKeys: [SettingsControlKey] {
         switch self {
         case .general: return [.openAtLogin, .menuBarIcon, .menuBarTime, .dockIcon, .confirmations, .askButton,
-                              .askPlacement, .haptics]
+                              .askPlacement, .haptics, .hapticStrength, .hapticStyle, .hapticDuration]
         case .focus: return [.dailyGoal, .paceWindow, .suggestionWindow, .streakMinimum, .rewards, .defaultCategory,
                              .minimumSession, .continueWindow]
         case .categories: return [.categories]
@@ -244,6 +245,10 @@ extension SettingsControlKey {
     var searchTerms: [String] {
         switch self {
         case .zoom: return ["Text size", "Bigger", "Smaller", "Scale"]
+        case .haptics: return ["MX Master 4", "Mouse", "Trackpad", "Input Monitoring", "Vibration", "Permissions"]
+        case .hapticStrength: return ["Subtle", "Balanced", "Strong", "Intensity", "Haptic"]
+        case .hapticStyle: return ["Single tap", "Double tap", "Long roll", "Pattern", "Haptic"]
+        case .hapticDuration: return ["Short", "Medium", "Long", "Duration", "Haptic"]
         case .confirmations: return ["Don't ask again", "Warnings", "Dialogs"]
         case .agentQuiet: return ["AI", "Agent", "Claude", "Codex", "Cursor", "Gemini", "Antigravity", "Hooks",
                                    "Render", "Export", "Build", "Track separately", "Count with my time"]

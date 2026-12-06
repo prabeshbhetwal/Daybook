@@ -11,6 +11,7 @@ struct SettingsGroups: View {
     @State var choosingGoalApp = false
     let section: SettingsSection
     @Environment(\.focusInterfaceDensity) private var density
+    @Environment(\.permissions) var permissions
     /// What the last Try reached, shown under its button until the next one.
     @State var hapticTryResult: MouseLinkStatus?
 
@@ -71,6 +72,9 @@ struct SettingsGroups: View {
             askPanel
             keyboard
             hapticsPanel
+            SurfacePanel(title: "Permissions", layout: layout) {
+                PermissionsChecklistView(permissions: permissions, compact: false)
+            }
             SurfacePanel(title: "Confirmations", layout: layout) {
                 toggleRow("Ask before changing how a break counts", isOn: asks(.changeBreak))
                 rowDivider
@@ -101,9 +105,13 @@ struct SettingsGroups: View {
                 }
             }
         }
-        .onAppear(perform: model.refreshSystemStatus)
+        .onAppear {
+            model.refreshSystemStatus()
+            permissions.refresh()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshSystemStatus()
+            permissions.refresh()
         }
     }
 
@@ -150,9 +158,13 @@ struct SettingsGroups: View {
 
             agentsPanel
         }
-        .onAppear(perform: model.refreshSystemStatus)
+        .onAppear {
+            model.refreshSystemStatus()
+            permissions.refresh()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshSystemStatus()
+            permissions.refresh()
         }
     }
 

@@ -37,8 +37,44 @@ final class MXMaster4Link: MouseHapticLink {
     private var pendingReply: HIDPP.Reply?
     private let replySignal = DispatchSemaphore(value: 0)
 
+    /// Whether an MX Master 4 is currently visible over Bluetooth LE. Reads
+    /// the IOKit registry only and never calls `IOHIDDeviceOpen`, so it never
+    /// triggers a macOS permission check or prompt.
+    static func isMouseConnected() -> Bool {
+        let matching = IOServiceMatching(kIOHIDDeviceKey) as NSMutableDictionary
+        matching[kIOHIDVendorIDKey] = vendorID
+        matching[kIOHIDProductIDKey] = productID
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, matching)
+        guard service != IO_OBJECT_NULL else { return false }
+        IOObjectRelease(service)
+        return true
+    }
+
+    /// Current macOS Input Monitoring status without prompting.
+    static func inputMonitoringAccess() -> PermissionStatus {
+        switch IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) {
+        case kIOHIDAccessTypeGranted: return .granted
+        case kIOHIDAccessTypeDenied: return .denied
+        default: return .notRequested
+        }
+    }
+
+    /// Registers Daybook with Input Monitoring and asks macOS to prompt when
+    /// access has not been decided yet.
+    @discardableResult
+    static func requestInputMonitoringAccess() -> Bool {
+        IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+    }
+
     /// Opening when the switch turns on puts any permission prompt beside it.
-    func open() { work.async { self.discover(force: true) } }
+    func open() {
+        work.async {
+            if Self.isMouseConnected(), IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeUnknown {
+                _ = Self.requestInputMonitoringAccess()
+            }
+            self.discover(force: true)
+        }
+    }
 
     func close() {
         work.async {
@@ -56,9 +92,12 @@ final class MXMaster4Link: MouseHapticLink {
                 return self.status == .ready
             })
             // Gone for good: a later pulse looks again, after the retry wait.
+            // Keep any concrete discovery failure (.notPermitted, .hapticsOff,
+            // .noReply, .noMouse) instead of masking it as .closed.
             if !delivered {
                 self.release()
-                self.status = .closed
+                if self.status == .ready { self.status = .closed }
+                Diagnostics.log("MX Master 4 pulse not delivered (status: \(self.status))", level: .info)
             }
         }
     }
@@ -100,11 +139,20 @@ final class MXMaster4Link: MouseHapticLink {
         guard let device = IOHIDDeviceCreate(kCFAllocatorDefault, service) else { return .noMouse }
         switch IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone)) {
         case kIOReturnSuccess: break
-        case kIOReturnNotPermitted: return .notPermitted
-        default: return .noMouse
+        case kIOReturnNotPermitted:
+            Diagnostics.log("MX Master 4 open refused by Input Monitoring (kIOReturnNotPermitted)", level: .info)
+            return .notPermitted
+        default:
+            return .noMouse
         }
-        self.device = device
-        return readHaptics(from: service)
+        let result = readHaptics(from: service)
+        if result == .ready {
+            self.device = device
+        } else {
+            IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
+            Diagnostics.log("MX Master 4 discovery ended with \(result)", level: .info)
+        }
+        return result
     }
 
     private func release() {

@@ -137,8 +137,8 @@ enum HapticsChecks: CheckSuite {
     private static func momentTable() -> [String] {
         var problems: [String] = []
         let expected: [(HapticMoment, UInt8, TrackpadPattern)] = [
-            (.breakDue, 5, .generic), (.awayQuestion, 5, .generic), (.goalReached, 7, .generic),
-            (.notice, 1, .generic), (.sessionToggled, 1, .generic),
+            (.breakDue, 5, .generic), (.breakOver, 5, .generic), (.awayQuestion, 5, .generic),
+            (.goalReached, 7, .generic), (.notice, 1, .generic), (.sessionToggled, 1, .generic),
             (.zoomStep, 4, .levelChange), (.tileDropped, 4, .alignment),
         ]
         expect(expected.count == HapticMoment.allCases.count, "every moment is in the table", &problems)

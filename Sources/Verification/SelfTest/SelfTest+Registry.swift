@@ -271,6 +271,7 @@ extension SelfTest {
             + UnifiedCategoryAndGoalChecks.tests
             + ReportAndSettingsRedesignChecks.tests
             + FullLogicAuditChecks.tests
+            + HapticsAndPermissionsChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

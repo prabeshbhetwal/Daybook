@@ -28,6 +28,9 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
     case automaticGap
     case rewards
     case haptics
+    case hapticStrength
+    case hapticStyle
+    case hapticDuration
     case appleIntelligence
     case sessionsPerApp
     case usageRecording
@@ -86,6 +89,9 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
         case .automaticGap: return \SettingsModel.autoSessionPauseLimit
         case .rewards: return \SettingsModel.rewardsEnabled
         case .haptics: return \SettingsModel.hapticsEnabled
+        case .hapticStrength: return \SettingsModel.hapticStrength
+        case .hapticStyle: return \SettingsModel.hapticStyle
+        case .hapticDuration: return \SettingsModel.hapticDuration
         case .appleIntelligence: return \SettingsModel.useAppleIntelligence
         case .sessionsPerApp: return \SettingsModel.menuSessionCount
         case .usageRecording: return \SettingsModel.isTrackingEnabled
@@ -612,6 +618,21 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    var hapticStrength: HapticStrength {
+        get { store.hapticStrength }
+        set { write { store.hapticStrength = newValue } }
+    }
+
+    var hapticStyle: HapticStyle {
+        get { store.hapticStyle }
+        set { write { store.hapticStyle = newValue } }
+    }
+
+    var hapticDuration: HapticDuration {
+        get { store.hapticDuration }
+        set { write { store.hapticDuration = newValue } }
+    }
+
     func playHaptic(_ moment: HapticMoment) {
         haptics?.play(moment)
     }
@@ -620,7 +641,7 @@ final class SettingsModel: ObservableObject {
     func tryHaptics() async -> MouseLinkStatus? {
         guard let haptics else { return nil }
         return await withCheckedContinuation { continuation in
-            haptics.tryPulse { continuation.resume(returning: $0) }
+            haptics.tryPulse(for: .breakDue) { continuation.resume(returning: $0) }
         }
     }
 

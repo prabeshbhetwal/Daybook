@@ -255,6 +255,8 @@ enum FirstRunScript {
         var waiting: String? = nil
         /// What the app does while this card shows.
         var effect: FirstRunEffect? = nil
+        /// Shows the live permissions checklist inside this card.
+        var showsPermissions = false
     }
 
     struct Chapter: Equatable {
@@ -419,7 +421,13 @@ enum FirstRunScript {
                      + "dictation may send audio to Apple when this Mac can't recognise "
                      + "your language itself. Settings › Privacy & Data sets the backups, shows "
                      + "you the folder and lets you turn recording off entirely.",
-                 anchor: .settings)
+                 anchor: .settings),
+            Card(sentence: "Set up optional Mac permissions.",
+                 body: "Core tracking, breaks and trackpad taps need no permissions. Allow "
+                     + "any below if you want MX Master 4 mouse haptics, dictated notes or "
+                     + "automatic login.",
+                 anchor: .settings,
+                 showsPermissions: true)
         ]),
 
         Chapter(id: .finish, cards: [
