@@ -24,13 +24,15 @@ struct SettingsSearchHit: Identifiable, Equatable {
 /// Dynamic, multi-token, synonym-aware, typo-tolerant search engine for Settings.
 enum SettingsSearchEngine {
 
-    static func search(_ rawQuery: String) -> [SettingsSearchHit] {
+    static func search(_ rawQuery: String,
+                       siteSignalAvailable: Bool = currentSiteSignalAvailable) -> [SettingsSearchHit] {
         let tokens = tokenise(rawQuery)
         guard !tokens.isEmpty else { return [] }
         let fullFolded = normalise(rawQuery)
+        let entries = catalog(siteSignalAvailable: siteSignalAvailable)
 
         var hits: [SettingsSearchHit] = []
-        for entry in catalog {
+        for entry in entries {
             if let score = score(entry: entry, fullQuery: fullFolded, tokens: tokens, includeHelpProse: false) {
                 hits.append(SettingsSearchHit(entry: entry, score: score))
             }
@@ -38,7 +40,7 @@ enum SettingsSearchEngine {
         // Fall back to searching info-popover prose only when primary metadata has no match,
         // keeping short queries ("goal", "sound", "backup") crisp and focused.
         if hits.isEmpty {
-            for entry in catalog {
+            for entry in entries {
                 if let score = score(entry: entry, fullQuery: fullFolded, tokens: tokens, includeHelpProse: true) {
                     hits.append(SettingsSearchHit(entry: entry, score: score))
                 }
@@ -55,10 +57,11 @@ enum SettingsSearchEngine {
         }
     }
 
-    static func matchingSections(_ query: String) -> [SettingsSection] {
+    static func matchingSections(_ query: String,
+                                 siteSignalAvailable: Bool = currentSiteSignalAvailable) -> [SettingsSection] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return SettingsSection.allCases }
-        let hits = search(trimmed)
+        let hits = search(trimmed, siteSignalAvailable: siteSignalAvailable)
         var seen = Set<SettingsSection>()
         var ordered: [SettingsSection] = []
         for hit in hits where seen.insert(hit.entry.section).inserted {

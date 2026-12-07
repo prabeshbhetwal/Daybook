@@ -274,6 +274,7 @@ extension SelfTest {
             + HapticsAndPermissionsChecks.tests
             + AgentActivityChecks.tests
             + SettingsRedesignChecks.tests
+            + PrivacyAndSiteSignalPermissionsChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

@@ -118,8 +118,9 @@ extension SettingsSection {
         }
     }
 
-    static func matching(_ query: String) -> [SettingsSection] {
-        SettingsSearchEngine.matchingSections(query)
+    static func matching(_ query: String,
+                         siteSignalAvailable: Bool = SettingsSearchEngine.currentSiteSignalAvailable) -> [SettingsSection] {
+        SettingsSearchEngine.matchingSections(query, siteSignalAvailable: siteSignalAvailable)
     }
 }
 

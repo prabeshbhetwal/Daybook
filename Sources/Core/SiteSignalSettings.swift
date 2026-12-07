@@ -106,8 +106,14 @@ final class SiteSignalSettings {
     }
 
     /// Known browsers first, ticked; every other candidate unticked; Daybook itself left out.
-    static func candidates(_ apps: [(bundleID: String, name: String)]) -> [(bundleID: String, name: String, ticked: Bool)] {
-        let others = apps.filter { $0.bundleID != FocusConstants.bundleIdentifier }
+    /// When `allowedBrowsers` is non-nil (a macOS major where only verified browsers passed
+    /// the probe), unverified apps are excluded so they are never pre-ticked or offered.
+    static func candidates(_ apps: [(bundleID: String, name: String)],
+                           allowedBrowsers: Set<String>? = nil) -> [(bundleID: String, name: String, ticked: Bool)] {
+        let others = apps.filter { app in
+            app.bundleID != FocusConstants.bundleIdentifier
+                && (allowedBrowsers?.contains(app.bundleID) ?? true)
+        }
         let browsers = others.filter { SiteSignalConstants.knownBrowsers.contains($0.bundleID) }
         let rest = others.filter { !SiteSignalConstants.knownBrowsers.contains($0.bundleID) }
         return browsers.map { ($0.bundleID, $0.name, true) } + rest.map { ($0.bundleID, $0.name, false) }

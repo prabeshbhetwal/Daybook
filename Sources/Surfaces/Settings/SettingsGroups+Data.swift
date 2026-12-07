@@ -10,10 +10,10 @@ extension SettingsGroups {
                 readOnlyRow("Storage",
                             value: hasICloudBackup ? "On this Mac, backed up to iCloud" : "Local only")
                 // The full disclosure, once, folded: the row above answers
-                // the usual question; this is for whoever wants the detail.
+                // the usual question; this opens cleanly into scannable groups.
                 DisclosureGroup("What is stored, and what leaves this Mac") {
-                    explanation(SettingsPrivacyDisclosure.current.storageDetail)
-                        .padding(.top, Tokens.Space.xs)
+                    PrivacyDisclosureView(sections: SettingsPrivacyDisclosure.current.sections)
+                        .padding(.top, Tokens.Space.s)
                 }
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
@@ -227,5 +227,60 @@ extension SettingsGroups {
                 }
             }
         }
+    }
+}
+
+/// Scannable multi-section privacy breakdown rendered inside Settings › Privacy & Data.
+struct PrivacyDisclosureView: View {
+    let sections: [SettingsPrivacyDisclosure.Section]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
+                if index > 0 { Divider() }
+                VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                        Text(section.title)
+                            .font(Tokens.Typography.rowTitle)
+                            .foregroundStyle(.primary)
+                            .accessibilityAddTraits(.isHeader)
+                        if let subtitle = section.subtitle {
+                            Text(subtitle)
+                                .font(Tokens.Typography.caption)
+                                .foregroundStyle(StoryStyle.supportingInk)
+                                .padding(.horizontal, Tokens.Space.xs)
+                                .padding(.vertical, 2.zoomed)
+                                .background(StoryStyle.canvas, in: Capsule())
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                        ForEach(section.items) { item in
+                            HStack(alignment: .top, spacing: Tokens.Space.s) {
+                                Text("•")
+                                    .font(Tokens.Typography.body)
+                                    .foregroundStyle(StoryStyle.supportingInk)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 2.zoomed) {
+                                    if let lead = item.lead {
+                                        Text(lead)
+                                            .font(Tokens.Typography.label)
+                                            .foregroundStyle(.primary)
+                                    }
+                                    Text(item.text)
+                                        .font(Tokens.Typography.body)
+                                        .foregroundStyle(StoryStyle.supportingInk)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(Tokens.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(StoryStyle.well,
+                    in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
     }
 }

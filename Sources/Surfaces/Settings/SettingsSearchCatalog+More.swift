@@ -1,7 +1,8 @@
 import Foundation
 
 extension SettingsSearchEngine {
-    static let secondaryCatalog: [SettingsSearchEntry] = [
+    static func secondaryCatalog(siteSignalAvailable: Bool) -> [SettingsSearchEntry] {
+        [
         // App Categories
         SettingsSearchEntry(
             id: "appcat.browser", title: "App categories",
@@ -149,7 +150,8 @@ extension SettingsSearchEngine {
             id: "privacy.sitesignal", title: "Site signal",
             subtitle: "Read the kind of site in your front browser tab and remember sites.",
             panelTitle: "Site signal", section: .data,
-            keywords: ["browser", "tabs", "remember sites", "domains", "accessibility", "youtube", "safari", "chrome", "arc"]),
+            keywords: (siteSignalAvailable ? ["accessibility"] : [])
+                + ["browser", "tabs", "remember sites", "domains", "youtube", "safari", "dia"]),
         SettingsSearchEntry(
             id: "privacy.backups", title: "Backups",
             subtitle: "Automatic iCloud or folder backups, retention and Back Up Now.",
@@ -181,5 +183,6 @@ extension SettingsSearchEngine {
             subtitle: "Daybook version, build number, file recovery and accuracy date.",
             panelTitle: "Diagnostics", section: .advanced,
             keywords: ["version", "build", "recovery", "app use measured precisely since", "about", "info", "diagnostics"]),
-    ]
+        ]
+    }
 }

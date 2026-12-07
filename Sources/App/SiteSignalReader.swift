@@ -8,6 +8,7 @@ final class SiteSignalReader {
     private let settings: SiteSignalSettings
     private let reader: SiteAddressReading
     private let gateOn: () -> Bool
+    private let allowsApp: (String) -> Bool
     private let trusted: () -> Bool
     private let bundleID: (pid_t) -> String?
     private let run: (@escaping () -> Void) -> Void
@@ -22,7 +23,9 @@ final class SiteSignalReader {
     private let newestLock = NSLock()
 
     init(settings: SiteSignalSettings, reader: SiteAddressReading,
-         gateOn: @escaping () -> Bool, trusted: @escaping () -> Bool,
+         gateOn: @escaping () -> Bool,
+         allowsApp: @escaping (String) -> Bool = { _ in true },
+         trusted: @escaping () -> Bool,
          bundleID: @escaping (pid_t) -> String?,
          run: @escaping (@escaping () -> Void) -> Void,
          deliver: @escaping (@escaping () -> Void) -> Void,
@@ -30,6 +33,7 @@ final class SiteSignalReader {
         self.settings = settings
         self.reader = reader
         self.gateOn = gateOn
+        self.allowsApp = allowsApp
         self.trusted = trusted
         self.bundleID = bundleID
         self.run = run
@@ -90,7 +94,7 @@ final class SiteSignalReader {
     }
 
     private func allows(_ app: String) -> Bool {
-        gateOn() && settings.isConsented && trusted() && settings.apps.contains(app)
+        gateOn() && allowsApp(app) && settings.isConsented && trusted() && settings.apps.contains(app)
     }
 
     @discardableResult private func bumpNewest() -> Int {

@@ -15,6 +15,13 @@ final class SiteSignalModel: ObservableObject {
         var confirmTitle: String { self == .turnOn ? "Turn On" : "Save Apps" }
     }
 
+    /// Which surface opened the consent sheet, so Main (Onboarding) and
+    /// Settings windows never pop duplicate sheets simultaneously.
+    enum ConsentHost: Equatable {
+        case siteSignalPanel
+        case permissionsChecklist(compact: Bool)
+    }
+
     struct Candidate: Identifiable, Equatable {
         let bundleID: String
         let name: String
@@ -25,6 +32,7 @@ final class SiteSignalModel: ObservableObject {
     /// The consent sheet's list while it is open.
     struct AppChoice: Equatable {
         let purpose: Purpose
+        let host: ConsentHost
         var candidates: [Candidate]
     }
 
@@ -52,6 +60,7 @@ final class SiteSignalModel: ObservableObject {
         return SiteSignalModel(
             settings: SiteSignalSettings(defaults: defaults),
             gateOn: SignalGate.isOn(.siteKind, macOSMajor: macOSMajor),
+            allowedBrowsers: SignalGate.allowedBrowsers(for: macOSMajor),
             isTrusted: { AXIsProcessTrusted() },
             // Only after the person chose Turn On in the consent sheet.
             promptForTrust: {
@@ -64,6 +73,7 @@ final class SiteSignalModel: ObservableObject {
 
     private let settings: SiteSignalSettings
     private let gateOn: Bool
+    private let allowedBrowsers: Set<String>?
     private let isTrusted: () -> Bool
     private let promptForTrust: () -> Void
     private let open: (URL) -> Void
@@ -81,11 +91,13 @@ final class SiteSignalModel: ObservableObject {
     /// The sites switching Remember sites off would delete, while that question is open.
     @Published private(set) var pendingForgetCount: Int?
 
-    init(settings: SiteSignalSettings, gateOn: Bool, isTrusted: @escaping () -> Bool,
+    init(settings: SiteSignalSettings, gateOn: Bool, allowedBrowsers: Set<String>? = nil,
+         isTrusted: @escaping () -> Bool,
          promptForTrust: @escaping () -> Void, open: @escaping (URL) -> Void,
          webLinkApps: @escaping () -> [(bundleID: String, name: String)]) {
         self.settings = settings
         self.gateOn = gateOn
+        self.allowedBrowsers = allowedBrowsers
         self.isTrusted = isTrusted
         self.promptForTrust = promptForTrust
         self.open = open
@@ -121,24 +133,33 @@ final class SiteSignalModel: ObservableObject {
                 change { settings.turnOff() }
                 onSignalConfigurationChanged?()
             } else if gateOn {
-                present(.turnOn)
+                present(.turnOn, on: .siteSignalPanel)
             }
         }
     }
 
-    func changeApps() {
+    func beginTurnOn(from host: ConsentHost) {
+        guard gateOn, !settings.isConsented else { return }
+        present(.turnOn, on: host)
+    }
+
+    func changeApps(from host: ConsentHost = .siteSignalPanel) {
         guard canChangeApps else { return }
-        present(.changeApps)
+        present(.changeApps, on: host)
+    }
+
+    func isPresentingSheet(on host: ConsentHost) -> Bool {
+        appChoice?.host == host
     }
 
     /// Known browsers ticked, or the last confirmed apps when there are some.
-    private func present(_ purpose: Purpose) {
+    private func present(_ purpose: Purpose, on host: ConsentHost) {
         let last = Set(settings.apps)
-        let candidates = SiteSignalSettings.candidates(webLinkApps()).map {
+        let candidates = SiteSignalSettings.candidates(webLinkApps(), allowedBrowsers: allowedBrowsers).map {
             Candidate(bundleID: $0.bundleID, name: $0.name,
                       ticked: last.isEmpty ? $0.ticked : last.contains($0.bundleID))
         }
-        appChoice = AppChoice(purpose: purpose, candidates: candidates)
+        appChoice = AppChoice(purpose: purpose, host: host, candidates: candidates)
     }
 
     func setTicked(_ bundleID: String, _ ticked: Bool) {
@@ -151,10 +172,15 @@ final class SiteSignalModel: ObservableObject {
     func confirmApps() {
         // Save Apps changes a list; only Turn On gives consent, so withdrawn consent is not given again.
         guard gateOn, canConfirm, let choice = appChoice, choice.purpose == .turnOn || settings.isConsented else { return }
-        change { settings.turnOn(apps: choice.candidates.filter(\.ticked).map(\.bundleID)) }
-        onSignalConfigurationChanged?()
+        let selected = choice.candidates
+            .filter(\.ticked)
+            .map(\.bundleID)
+            .filter { allowedBrowsers?.contains($0) ?? true }
+        guard !selected.isEmpty else { return }
+        change { settings.turnOn(apps: selected) }
         appChoice = nil
         refreshTrust()
+        onSignalConfigurationChanged?()
         if choice.purpose == .turnOn, !trusted { promptForTrust() }
     }
 
@@ -225,9 +251,21 @@ final class SiteSignalModel: ObservableObject {
 }
 
 extension SettingsPrivacyDisclosure {
-    /// The site signal in the words of its consent sheet, for the Privacy disclosure.
-    static let siteSignalDetail = " The site signal is off unless you turn it on; it then reads the address of"
-        + " the front tab in the apps you confirm, keeps only the kind of site, discards the address, never"
-        + " reads page titles or page content, and keeps a site's name only when you add it under Remember sites,"
-        + " never one Daybook knows as banking, health, government, sign-in or adult."
+    /// The site signal in the words of its consent sheet, split into scannable points for the Privacy disclosure.
+    static let siteSignalItems: [Item] = [
+        Item(
+            id: "site-signal-front-tab",
+            lead: "Front tab only",
+            text: "The site signal is off unless you turn it on; it then reads the address of the front tab in "
+                + "the apps you confirm, keeps only the kind of site, discards the address and never reads "
+                + "page titles or page content."),
+        Item(
+            id: "site-signal-remember",
+            lead: "Remember sites",
+            text: "Keeps a site's name only when you add it under Remember sites, never one Daybook knows as "
+                + "banking, health, government, sign-in or adult.")
+    ]
+
+    /// Combined prose form of the site signal items.
+    static let siteSignalDetail = " " + siteSignalItems.map(\.text).joined(separator: " ")
 }
