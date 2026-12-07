@@ -198,10 +198,14 @@ final class AgentEventReceiver {
                 continue
             }
 
+            // Capture the semaphore directly so deallocating `self` while a
+            // client block is in flight never releases a DispatchSemaphore with
+            // its count below the initial value (which traps in libdispatch).
+            let semaphore = clientSemaphore
             clientQueue.async { [weak self] in
                 defer {
                     close(clientFD)
-                    self?.clientSemaphore.signal()
+                    semaphore.signal()
                 }
                 self?.handleClient(clientFD)
             }
