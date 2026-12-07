@@ -39,6 +39,7 @@ private struct SiteSignalPanel: View {
                 groups.systemSettingsRow("Nothing is read until Daybook is allowed in Privacy & Security › Accessibility.",
                                          button: "Open Accessibility Settings",
                                          action: model.openAccessibilitySettings)
+                AccessibilityFixBox(onOpenSettings: model.openAccessibilitySettings, compact: false)
             }
             if model.canChangeApps {
                 groups.rowDivider
@@ -104,12 +105,36 @@ private struct SiteSignalPanel: View {
     }
 
     private var whatDaybookSees: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
             Text("What Daybook can see now")
                 .font(Tokens.Typography.label)
                 .accessibilityAddTraits(.isHeader)
-            ForEach(model.tiers(onDeviceAI: onDeviceAI), id: \.title) { tier in
-                groups.readOnlyRow(tier.title, value: tier.on ? "On" : "Off")
+            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                ForEach(model.tiers(onDeviceAI: onDeviceAI), id: \.title) { tier in
+                    HStack(alignment: .center, spacing: Tokens.Space.m) {
+                        Text(tier.title)
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: Tokens.Space.m)
+                        HStack(spacing: 3.zoomed) {
+                            if tier.on {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(Tokens.Typography.micro)
+                            }
+                            Text(tier.on ? "On" : "Off")
+                                .font(Tokens.Typography.caption)
+                        }
+                        .foregroundStyle(tier.on ? StoryStyle.successInk : StoryStyle.supportingInk)
+                        .padding(.horizontal, Tokens.Space.xs)
+                        .padding(.vertical, 2.zoomed)
+                        .background(StoryStyle.well, in: Capsule())
+                        .fixedSize()
+                    }
+                    .padding(.vertical, 2.zoomed)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(tier.title), \(tier.on ? "On" : "Off")")
+                }
             }
         }
     }

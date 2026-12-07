@@ -1,11 +1,21 @@
 import Foundation
 
 extension SettingsSearchEngine {
-    static var catalog: [SettingsSearchEntry] {
-        primaryCatalog + secondaryCatalog
+    static var currentSiteSignalAvailable: Bool {
+        SignalGate.isOn(.siteKind, macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
     }
 
-    private static let primaryCatalog: [SettingsSearchEntry] = [
+    static var catalog: [SettingsSearchEntry] {
+        catalog(siteSignalAvailable: currentSiteSignalAvailable)
+    }
+
+    static func catalog(siteSignalAvailable: Bool) -> [SettingsSearchEntry] {
+        primaryCatalog(siteSignalAvailable: siteSignalAvailable)
+            + secondaryCatalog(siteSignalAvailable: siteSignalAvailable)
+    }
+
+    private static func primaryCatalog(siteSignalAvailable: Bool) -> [SettingsSearchEntry] {
+        [
         // General
         SettingsSearchEntry(
             id: "general.login", title: "Open at login",
@@ -46,9 +56,12 @@ extension SettingsSearchEngine {
         // Permissions
         SettingsSearchEntry(
             id: "permissions.checklist", title: "Permissions",
-            subtitle: "Manage optional macOS access for Login Items, mouse haptics, Accessibility and dictation.",
+            subtitle: siteSignalAvailable
+                ? "Manage optional macOS access for Login Items, mouse haptics, Accessibility and dictation."
+                : "Manage optional macOS access for Login Items, mouse haptics and dictation.",
             panelTitle: "Permissions", section: .permissions,
-            keywords: ["accessibility", "input monitoring", "microphone", "speech", "dictation", "login items", "system settings", "allow"]),
+            keywords: (siteSignalAvailable ? ["accessibility"] : [])
+                + ["input monitoring", "microphone", "speech", "dictation", "login items", "system settings", "allow"]),
 
         // Keyboard
         SettingsSearchEntry(
@@ -164,5 +177,6 @@ extension SettingsSearchEngine {
             subtitle: "Create and edit custom rules linking Mac apps to activities.",
             panelTitle: "Rules", section: .activities,
             keywords: ["new rule", "activity name", "start after", "add app", "delete rule"]),
-    ]
+        ]
+    }
 }

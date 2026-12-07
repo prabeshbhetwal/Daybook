@@ -40,7 +40,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     private(set) lazy var permissions: PermissionsModel = PermissionsModel.live(
         haptics: haptics,
         isHapticsEnabled: { [weak self] in self?.engine.store.hapticsEnabled ?? false },
-        enableHaptics: { [weak self] in self?.settings.hapticsEnabled = true })
+        enableHaptics: { [weak self] in self?.settings.hapticsEnabled = true },
+        siteSignalState: { [weak self] in self?.siteSignal.state ?? .unavailable })
     private var engineRestored = false
     /// The status item's view of the store: republishes only what it shows.
     private(set) lazy var menuBarLabel = MenuBarLabelModel(store: store)
@@ -636,6 +637,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         siteSignal.onSignalConfigurationChanged = { [weak self] in
             self?.store.clearOpenSiteSignal()
+            self?.permissions.refresh()
         }
         store.refresh()
         observeWindowRequests()

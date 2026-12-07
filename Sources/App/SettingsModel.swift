@@ -240,14 +240,28 @@ struct SettingsDiagnostics {
 }
 
 /// Explicitly separates passive app-usage observation from text the user
-/// chooses to enter into Daybook. A single disclosure feeds both
-/// Tracking and Data so those surfaces cannot drift into contradictory claims.
+/// chooses to enter into Daybook. A single structured disclosure feeds both
+/// Tracking, Data and self-checks so those surfaces cannot drift into
+/// contradictory claims.
 struct SettingsPrivacyDisclosure {
     enum FocusInput: Hashable {
         case sessionName
         case intent
         case note
         case power
+    }
+
+    struct Item: Identifiable, Equatable {
+        let id: String
+        let lead: String?
+        let text: String
+    }
+
+    struct Section: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let subtitle: String?
+        let items: [Item]
     }
 
     let appUsageMonitoringCapturesTextInOtherApps: Bool
@@ -262,16 +276,74 @@ struct SettingsPrivacyDisclosure {
         + "bundle identifiers and activity times locally."
     }
 
+    /// Scannable disclosure groups shown under Settings › Privacy & Data.
+    /// `storageDetail` is built from these exact items so prose and layout never drift.
+    var sections: [Section] {
+        [
+            Section(
+                id: "stored-locally",
+                title: "Stored on this Mac",
+                subtitle: nil,
+                items: [
+                    Item(id: "app-use", lead: "App use", text: appUsageDetail),
+                    Item(
+                        id: "sessions",
+                        lead: "Sessions",
+                        text: "Session names, intent and notes entered into Daybook are stored locally, "
+                            + "with the power source, battery level, charging state and charger wattage "
+                            + "seen during each session."),
+                    sessionOriginItem
+                ]
+            ),
+            Section(
+                id: "learning-and-files",
+                title: "Learning and automatic files",
+                subtitle: nil,
+                items: learningAndAutomaticItems
+            ),
+            Section(
+                id: "leaves-this-mac",
+                title: "What can leave this Mac",
+                subtitle: "Three things only",
+                items: [
+                    Item(
+                        id: "icloud-backups",
+                        lead: "iCloud Drive backups",
+                        text: "Backups kept in iCloud Drive, which iCloud uploads to your own account "
+                            + "on the schedule set under Backups."),
+                    Item(
+                        id: "update-check",
+                        lead: "Update check",
+                        text: "Asks GitHub for the latest version and sends the app's own."),
+                    Item(
+                        id: "dictation",
+                        lead: "Dictation",
+                        text: "Uses Apple's speech recognition and may send the audio to Apple when "
+                            + "this Mac cannot recognise your language itself.")
+                ]
+            ),
+            Section(
+                id: "site-signal",
+                title: "Site signal",
+                subtitle: "Optional, off by default",
+                items: Self.siteSignalItems
+            ),
+            Section(
+                id: "ai-coding-tools",
+                title: "AI coding tools",
+                subtitle: "Optional, off by default",
+                items: [
+                    Item(
+                        id: "agent-activity",
+                        lead: "Local tool tracking",
+                        text: Self.agentActivityDetail.trimmingCharacters(in: .whitespaces))
+                ]
+            )
+        ]
+    }
+
     var storageDetail: String {
-        appUsageDetail
-        + " Session names, intent and notes entered into Daybook are stored locally,"
-        + " with the power source, battery level, charging state and charger wattage"
-        + " seen during each session." + sessionOriginDetail + " Three things can reach a server: backups kept"
-        + " in iCloud Drive, which iCloud uploads to your own account on the schedule"
-        + " set under Backups; the update check, which asks GitHub for the latest"
-        + " version and sends the app's own; and dictation, which uses Apple's speech"
-        + " recognition and may send the audio to Apple when this Mac cannot"
-        + " recognise your language itself." + Self.siteSignalDetail + Self.agentActivityDetail
+        sections.flatMap(\.items).map(\.text).joined(separator: " ")
     }
 
     static let agentActivityDetail = " Optional AI coding tool tracking is off by default; when you connect a tool,"

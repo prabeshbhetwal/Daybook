@@ -152,9 +152,9 @@ final class SiteSignalModel: ObservableObject {
         // Save Apps changes a list; only Turn On gives consent, so withdrawn consent is not given again.
         guard gateOn, canConfirm, let choice = appChoice, choice.purpose == .turnOn || settings.isConsented else { return }
         change { settings.turnOn(apps: choice.candidates.filter(\.ticked).map(\.bundleID)) }
-        onSignalConfigurationChanged?()
         appChoice = nil
         refreshTrust()
+        onSignalConfigurationChanged?()
         if choice.purpose == .turnOn, !trusted { promptForTrust() }
     }
 
@@ -225,9 +225,21 @@ final class SiteSignalModel: ObservableObject {
 }
 
 extension SettingsPrivacyDisclosure {
-    /// The site signal in the words of its consent sheet, for the Privacy disclosure.
-    static let siteSignalDetail = " The site signal is off unless you turn it on; it then reads the address of"
-        + " the front tab in the apps you confirm, keeps only the kind of site, discards the address, never"
-        + " reads page titles or page content, and keeps a site's name only when you add it under Remember sites,"
-        + " never one Daybook knows as banking, health, government, sign-in or adult."
+    /// The site signal in the words of its consent sheet, split into scannable points for the Privacy disclosure.
+    static let siteSignalItems: [Item] = [
+        Item(
+            id: "site-signal-front-tab",
+            lead: "Front tab only",
+            text: "The site signal is off unless you turn it on; it then reads the address of the front tab in "
+                + "the apps you confirm, keeps only the kind of site, discards the address and never reads "
+                + "page titles or page content."),
+        Item(
+            id: "site-signal-remember",
+            lead: "Remember sites",
+            text: "Keeps a site's name only when you add it under Remember sites, never one Daybook knows as "
+                + "banking, health, government, sign-in or adult.")
+    ]
+
+    /// Combined prose form of the site signal items.
+    static let siteSignalDetail = " " + siteSignalItems.map(\.text).joined(separator: " ")
 }

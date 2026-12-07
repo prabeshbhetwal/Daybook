@@ -4,29 +4,55 @@ import SwiftUI
 /// Reusable live checklist for every optional macOS permission Daybook uses.
 /// Shown inside onboarding (`compact: true`) and in Settings › General
 /// (`compact: false`) so new and updating users get the exact same checks,
-/// live status and Input Monitoring recovery steps.
+/// live status and stale-grant recovery steps.
 struct PermissionsChecklistView: View {
     @ObservedObject var permissions: PermissionsModel
     var compact = false
-    @State private var showFixSteps = false
+    @Environment(\.siteSignal) private var siteSignal
+
+    var body: some View {
+        PermissionsChecklistBody(permissions: permissions, siteSignal: siteSignal, compact: compact)
+    }
+}
+
+private struct PermissionsChecklistBody: View {
+    @ObservedObject var permissions: PermissionsModel
+    @ObservedObject var siteSignal: SiteSignalModel
+    let compact: Bool
+    @State private var showInputFixSteps = false
+    @State private var showAccessibilityFixSteps = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? Tokens.Space.s : Tokens.Space.m) {
             Text(permissions.summaryText)
                 .font(Tokens.Typography.body)
-                .foregroundStyle(permissions.inputMonitoringNeedsAttention
+                .foregroundStyle(permissions.needsAttention
                                  ? StoryStyle.attentionInk : StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: compact ? Tokens.Space.xs : Tokens.Space.s) {
-                ForEach(Array(DaybookPermission.allCases.enumerated()), id: \.element.id) { index, permission in
+                ForEach(Array(permissions.visiblePermissions.enumerated()), id: \.element.id) { index, permission in
                     if index > 0 { Divider() }
                     permissionRow(permission)
                 }
             }
         }
-        .onAppear { permissions.refresh() }
+        .sheet(isPresented: Binding(get: { siteSignal.appChoice != nil },
+                                    set: { if !$0 { siteSignal.cancelAppChoice() } })) {
+            SiteSignalConsentSheet(model: siteSignal)
+        }
+        .onAppear {
+            siteSignal.refreshTrust()
+            permissions.refresh()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            siteSignal.refreshTrust()
+            permissions.refresh()
+        }
+        .onChange(of: siteSignal.trusted) { _, _ in
+            permissions.refresh()
+        }
+        .onChange(of: siteSignal.isOn) { _, _ in
             permissions.refresh()
         }
     }
@@ -60,14 +86,23 @@ struct PermissionsChecklistView: View {
                                          : StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if permissions.showsInputMonitoringFixGuide || showFixSteps {
+                if permissions.showsInputMonitoringFixGuide || showInputFixSteps {
                     InputMonitoringFixBox(
                         onOpenSettings: { permissions.openSettings(for: .inputMonitoring) },
                         onTestMouse: { permissions.verifyMouse(enableHapticsFirst: true) },
                         isTesting: permissions.isVerifyingMouse,
                         compact: compact)
                 } else if status != .granted || permissions.mxMaster4Connected {
-                    Button("Not working? How to fix") { showFixSteps = true }
+                    Button("Not working? How to fix") { showInputFixSteps = true }
+                        .buttonStyle(StoryLinkStyle())
+                }
+            } else if permission == .accessibility {
+                if (!compact && permissions.showsAccessibilityFixGuide) || showAccessibilityFixSteps {
+                    AccessibilityFixBox(
+                        onOpenSettings: { permissions.openSettings(for: .accessibility) },
+                        compact: compact)
+                } else if permissions.showsAccessibilityFixGuide {
+                    Button("Not working? How to fix") { showAccessibilityFixSteps = true }
                         .buttonStyle(StoryLinkStyle())
                 }
             }
@@ -81,6 +116,11 @@ struct PermissionsChecklistView: View {
                 ? "MX Master 4 detected over Bluetooth."
                 : "Needed only for Logitech MX Master 4 mouse haptics."
             return compact ? mouseNote : "\(permission.feature). \(mouseNote)"
+        }
+        if permission == .accessibility {
+            return compact
+                ? "Reads only the kind of site in confirmed browsers (optional)."
+                : permission.purpose
         }
         return compact ? permission.feature : permission.purpose
     }
@@ -126,6 +166,25 @@ struct PermissionsChecklistView: View {
                     Button("Open Settings") { permissions.openSettings(for: .inputMonitoring) }
                         .controlSize(Tokens.Zoom.controlSize(.small))
                 }
+            } else if permission == .accessibility {
+                switch status {
+                case .granted:
+                    if !compact && siteSignal.canChangeApps {
+                        Button("Change Apps…", action: siteSignal.changeApps)
+                            .controlSize(Tokens.Zoom.controlSize(.small))
+                    }
+                case .needsApproval, .denied:
+                    Button("Turn Off") { siteSignal.isOn = false }
+                        .controlSize(Tokens.Zoom.controlSize(.small))
+                    Button("Open Settings") { permissions.openSettings(for: .accessibility) }
+                        .controlSize(Tokens.Zoom.controlSize(.small))
+                case .notEnabled, .notRequested:
+                    Button("Set Up…") { siteSignal.isOn = true }
+                        .controlSize(Tokens.Zoom.controlSize(.small))
+                        .disabled(!siteSignal.canChangeSwitch)
+                case .restricted:
+                    EmptyView()
+                }
             } else {
                 switch status {
                 case .granted:
@@ -157,8 +216,52 @@ struct InputMonitoringFixBox: View {
     var compact = false
 
     var body: some View {
+        PermissionFixBox(
+            title: "How to fix Input Monitoring",
+            steps: DaybookPermission.inputMonitoring.fixSteps,
+            openSettingsTitle: "Open Input Monitoring",
+            onOpenSettings: onOpenSettings,
+            compact: compact
+        ) {
+            if let onTestMouse {
+                Button(isTesting ? "Testing…" : "Test Mouse", action: onTestMouse)
+                    .controlSize(Tokens.Zoom.controlSize(.small))
+                    .disabled(isTesting)
+            }
+        }
+    }
+}
+
+/// Step-by-step repair instructions for Accessibility when macOS keeps a stale
+/// grant after an app update.
+struct AccessibilityFixBox: View {
+    let onOpenSettings: () -> Void
+    var compact = false
+
+    var body: some View {
+        PermissionFixBox(
+            title: "How to fix Accessibility",
+            steps: DaybookPermission.accessibility.fixSteps,
+            openSettingsTitle: "Open Accessibility Settings",
+            onOpenSettings: onOpenSettings,
+            compact: compact
+        ) {
+            EmptyView()
+        }
+    }
+}
+
+private struct PermissionFixBox<ExtraAction: View>: View {
+    let title: String
+    let steps: [String]
+    let openSettingsTitle: String
+    let onOpenSettings: () -> Void
+    let compact: Bool
+    @ViewBuilder let extraAction: () -> ExtraAction
+
+    var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            Text("How to fix Input Monitoring")
+            Text(title)
                 .font(Tokens.Typography.label)
                 .foregroundStyle(StoryStyle.attentionInk)
             Text("After a Daybook update, macOS can keep Daybook's switch looking on while still blocking the new build.")
@@ -166,7 +269,7 @@ struct InputMonitoringFixBox: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 3.zoomed) {
-                ForEach(Array(DaybookPermission.inputMonitoring.fixSteps.enumerated()), id: \.offset) { index, step in
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                     HStack(alignment: .top, spacing: Tokens.Space.xs) {
                         Text("\(index + 1).")
                             .font(Tokens.Typography.body)
@@ -180,13 +283,9 @@ struct InputMonitoringFixBox: View {
                 }
             }
             HStack(spacing: Tokens.Space.s) {
-                Button("Open Input Monitoring", action: onOpenSettings)
+                Button(openSettingsTitle, action: onOpenSettings)
                     .controlSize(Tokens.Zoom.controlSize(.small))
-                if let onTestMouse {
-                    Button(isTesting ? "Testing…" : "Test Mouse", action: onTestMouse)
-                        .controlSize(Tokens.Zoom.controlSize(.small))
-                        .disabled(isTesting)
-                }
+                extraAction()
             }
             .padding(.top, 2.zoomed)
         }

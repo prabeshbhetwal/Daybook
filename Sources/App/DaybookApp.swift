@@ -126,6 +126,7 @@ struct DaybookApp: App {
                 navigation: coordinator.mainWindow,
                 firstRun: coordinator.firstRun
             )
+            .environment(\.siteSignal, coordinator.siteSignal)
             .environment(\.permissions, coordinator.permissions)
             .environment(\.agentActivity, coordinator.agentActivity)
             // A closed window is kept whole by SwiftUI and would go on

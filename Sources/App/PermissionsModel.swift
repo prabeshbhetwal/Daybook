@@ -12,6 +12,7 @@ final class PermissionsModel: ObservableObject {
     @Published private(set) var mxMaster4Connected = false
     @Published private(set) var mouseVerifyResult: MouseLinkStatus?
     @Published private(set) var isVerifyingMouse = false
+    @Published private(set) var siteSignalState: SiteSignalState = .unavailable
 
     private let checkInputMonitoring: () -> PermissionStatus
     private let requestInputMonitoring: () -> Bool
@@ -21,6 +22,7 @@ final class PermissionsModel: ObservableObject {
     private let requestSpeech: (@escaping () -> Void) -> Void
     private let checkLoginItem: () -> PermissionStatus
     private let registerLoginItem: () -> Void
+    private let checkSiteSignalState: () -> SiteSignalState
     private let isMouseConnected: () -> Bool
     private let isHapticsEnabled: () -> Bool
     private let enableHaptics: () -> Void
@@ -37,6 +39,7 @@ final class PermissionsModel: ObservableObject {
         requestSpeech: @escaping (@escaping () -> Void) -> Void,
         checkLoginItem: @escaping () -> PermissionStatus,
         registerLoginItem: @escaping () -> Void,
+        checkSiteSignalState: @escaping () -> SiteSignalState = { .unavailable },
         isMouseConnected: @escaping () -> Bool,
         isHapticsEnabled: @escaping () -> Bool,
         enableHaptics: @escaping () -> Void,
@@ -52,6 +55,7 @@ final class PermissionsModel: ObservableObject {
         self.requestSpeech = requestSpeech
         self.checkLoginItem = checkLoginItem
         self.registerLoginItem = registerLoginItem
+        self.checkSiteSignalState = checkSiteSignalState
         self.isMouseConnected = isMouseConnected
         self.isHapticsEnabled = isHapticsEnabled
         self.enableHaptics = enableHaptics
@@ -82,7 +86,8 @@ final class PermissionsModel: ObservableObject {
 
     static func live(haptics: HapticPlayer,
                      isHapticsEnabled: @escaping () -> Bool,
-                     enableHaptics: @escaping () -> Void) -> PermissionsModel {
+                     enableHaptics: @escaping () -> Void,
+                     siteSignalState: @escaping () -> SiteSignalState = { .unavailable }) -> PermissionsModel {
         PermissionsModel(
             checkInputMonitoring: { MXMaster4Link.inputMonitoringAccess() },
             requestInputMonitoring: { MXMaster4Link.requestInputMonitoringAccess() },
@@ -126,6 +131,7 @@ final class PermissionsModel: ObservableObject {
                 do { try SMAppService.mainApp.register() }
                 catch { Diagnostics.log("login item registration failed: \(error.localizedDescription)", level: .info) }
             },
+            checkSiteSignalState: siteSignalState,
             isMouseConnected: { MXMaster4Link.isMouseConnected() },
             isHapticsEnabled: isHapticsEnabled,
             enableHaptics: enableHaptics,
@@ -141,6 +147,10 @@ final class PermissionsModel: ObservableObject {
         statuses[permission] ?? .notRequested
     }
 
+    var visiblePermissions: [DaybookPermission] {
+        DaybookPermissions.visiblePermissions(siteSignalAvailable: siteSignalState != .unavailable)
+    }
+
     var inputMonitoringNeedsAttention: Bool {
         DaybookPermissions.inputMonitoringNeedsAttention(
             hapticsEnabled: isHapticsEnabled(),
@@ -149,10 +159,22 @@ final class PermissionsModel: ObservableObject {
             mouseBlocked: mouseVerifyResult?.isPermissionBlocked == true)
     }
 
+    var accessibilityNeedsAttention: Bool {
+        DaybookPermissions.accessibilityNeedsAttention(siteSignalState: siteSignalState)
+    }
+
+    var needsAttention: Bool {
+        inputMonitoringNeedsAttention || accessibilityNeedsAttention
+    }
+
     var showsInputMonitoringFixGuide: Bool {
         DaybookPermissions.showsInputMonitoringFixGuide(
             status: status(for: .inputMonitoring),
             mouseBlocked: mouseVerifyResult?.isPermissionBlocked == true)
+    }
+
+    var showsAccessibilityFixGuide: Bool {
+        DaybookPermissions.showsAccessibilityFixGuide(siteSignalState: siteSignalState)
     }
 
     var summaryText: String {
@@ -160,7 +182,8 @@ final class PermissionsModel: ObservableObject {
             statuses: statuses,
             hapticsEnabled: isHapticsEnabled(),
             mouseConnected: mxMaster4Connected,
-            mouseBlocked: mouseVerifyResult?.isPermissionBlocked == true)
+            mouseBlocked: mouseVerifyResult?.isPermissionBlocked == true,
+            siteSignalState: siteSignalState)
     }
 
     /// Reads every permission status without prompting. Called on appear and
@@ -169,8 +192,17 @@ final class PermissionsModel: ObservableObject {
     /// stale Input Monitoring probe until a subsequent mouse test succeeds.
     func refresh() {
         let probedInput = checkInputMonitoring()
+        let currentSiteState = checkSiteSignalState()
+        siteSignalState = currentSiteState
+        let accessibilityStatus: PermissionStatus
+        switch currentSiteState {
+        case .on: accessibilityStatus = .granted
+        case .awaitingPermission: accessibilityStatus = .needsApproval
+        case .off, .unavailable: accessibilityStatus = .notEnabled
+        }
         statuses = [
             .inputMonitoring: mouseVerifyResult == .notPermitted ? .denied : probedInput,
+            .accessibility: accessibilityStatus,
             .microphone: checkMicrophone(),
             .speechRecognition: checkSpeech(),
             .loginItem: checkLoginItem()
@@ -180,6 +212,7 @@ final class PermissionsModel: ObservableObject {
 
     /// Requests one permission using macOS's native prompt, or opens the right
     /// System Settings pane when macOS does not allow prompting again.
+    /// Accessibility never prompts blindly here: opt-in flows through `SiteSignalConsentSheet`.
     func request(_ permission: DaybookPermission) {
         switch permission {
         case .inputMonitoring:
@@ -192,6 +225,11 @@ final class PermissionsModel: ObservableObject {
                 }
             } else if current != .granted {
                 openSettings(for: .inputMonitoring)
+            }
+        case .accessibility:
+            refresh()
+            if siteSignalState == .awaitingPermission {
+                openSettings(for: .accessibility)
             }
         case .microphone:
             if checkMicrophone() == .notRequested {

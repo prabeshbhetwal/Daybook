@@ -4,6 +4,7 @@ import Foundation
 /// break timers, global shortcuts and trackpad haptics need none of these.
 enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
     case inputMonitoring
+    case accessibility
     case microphone
     case speechRecognition
     case loginItem
@@ -13,6 +14,7 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
     var title: String {
         switch self {
         case .inputMonitoring: return "Input Monitoring"
+        case .accessibility: return "Accessibility"
         case .microphone: return "Microphone"
         case .speechRecognition: return "Speech Recognition"
         case .loginItem: return "Open at Login"
@@ -22,6 +24,7 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
     var feature: String {
         switch self {
         case .inputMonitoring: return "MX Master 4 mouse haptics"
+        case .accessibility: return "Browser site signal"
         case .microphone: return "Dictating session notes"
         case .speechRecognition: return "Turning voice notes into text"
         case .loginItem: return "Starting automatically when you sign in"
@@ -32,6 +35,8 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
         switch self {
         case .inputMonitoring:
             return "Lets Daybook send haptic pulses to a Logitech MX Master 4 over Bluetooth. Trackpad haptics work without this."
+        case .accessibility:
+            return "Reads only the kind of site in the front tab of confirmed browsers and discards the address immediately. Never reads page titles or page content."
         case .microphone:
             return "Used only while you press the microphone button to dictate a session note."
         case .speechRecognition:
@@ -44,6 +49,7 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
     var settingsPath: String {
         switch self {
         case .inputMonitoring: return "System Settings › Privacy & Security › Input Monitoring"
+        case .accessibility: return "System Settings › Privacy & Security › Accessibility"
         case .microphone: return "System Settings › Privacy & Security › Microphone"
         case .speechRecognition: return "System Settings › Privacy & Security › Speech Recognition"
         case .loginItem: return "System Settings › General › Login Items"
@@ -54,6 +60,8 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
         switch self {
         case .inputMonitoring:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
+        case .accessibility:
+            return "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
         case .microphone:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
         case .speechRecognition:
@@ -64,8 +72,8 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
     }
 
     /// Concrete recovery steps shown when macOS blocks or ignores a grant.
-    /// Input Monitoring has a well-known macOS quirk after app updates: an old
-    /// entry still looks turned on even though macOS rejects the new build.
+    /// Input Monitoring and Accessibility share a well-known macOS quirk after
+    /// app updates: an old entry still looks turned on while macOS rejects the new build.
     var fixSteps: [String] {
         switch self {
         case .inputMonitoring:
@@ -74,6 +82,13 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
                 "If Daybook is already listed (even if its switch looks on after an update), select it and click − to remove the old entry.",
                 "Click + and add Daybook from /Applications/Daybook.app.",
                 "Quit and reopen Daybook, then click Test Mouse."
+            ]
+        case .accessibility:
+            return [
+                "Open System Settings › Privacy & Security › Accessibility.",
+                "If Daybook is already listed (even if its switch looks on after an update), select it and click − to remove the old entry.",
+                "Click + and add Daybook from /Applications/Daybook.app.",
+                "Quit and reopen Daybook so macOS recognises the new grant."
             ]
         case .microphone:
             return [
@@ -145,11 +160,32 @@ enum DaybookPermissions {
         mouseBlocked || status == .denied
     }
 
+    /// Permissions surfaced in the checklist. Accessibility appears only on
+    /// macOS majors where the Site signal gate is open.
+    static func visiblePermissions(siteSignalAvailable: Bool) -> [DaybookPermission] {
+        siteSignalAvailable
+            ? DaybookPermission.allCases
+            : DaybookPermission.allCases.filter { $0 != .accessibility }
+    }
+
+    /// True only when the person consented to Site signal and macOS has not
+    /// granted (or has invalidated) Accessibility. Leaving Site signal off is
+    /// never an error or warning.
+    static func accessibilityNeedsAttention(siteSignalState: SiteSignalState) -> Bool {
+        siteSignalState == .awaitingPermission
+    }
+
+    /// True when the Accessibility stale-grant recovery guide should be offered.
+    static func showsAccessibilityFixGuide(siteSignalState: SiteSignalState) -> Bool {
+        siteSignalState == .awaitingPermission
+    }
+
     /// Short plain-language summary for the permissions checklist header.
     static func summary(statuses: [DaybookPermission: PermissionStatus],
                         hapticsEnabled: Bool,
                         mouseConnected: Bool,
-                        mouseBlocked: Bool) -> String {
+                        mouseBlocked: Bool,
+                        siteSignalState: SiteSignalState = .unavailable) -> String {
         let inputStatus = statuses[.inputMonitoring] ?? .notRequested
         if inputMonitoringNeedsAttention(hapticsEnabled: hapticsEnabled,
                                          mouseConnected: mouseConnected,
@@ -157,7 +193,11 @@ enum DaybookPermissions {
                                          mouseBlocked: mouseBlocked) {
             return "Input Monitoring needs attention before Daybook can nudge your MX Master 4."
         }
-        if DaybookPermission.allCases.allSatisfy({ statuses[$0] == .granted }) {
+        if accessibilityNeedsAttention(siteSignalState: siteSignalState) {
+            return "Accessibility needs attention before Daybook can read browser site kinds."
+        }
+        let shown = visiblePermissions(siteSignalAvailable: siteSignalState != .unavailable)
+        if shown.allSatisfy({ statuses[$0] == .granted }) {
             return "Every optional permission is allowed."
         }
         return "Core tracking, breaks and trackpad taps need no permissions. Allow any below that you plan to use."
