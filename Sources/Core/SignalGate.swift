@@ -12,12 +12,33 @@ extension SignalKind {
 
 /// A signal claims nothing until a committed probe report shows it reads true
 /// on a macOS major. Evidence, not hope, turns one on: a line is added to
-/// `passing` in the same commit as its passing report under `docs/debug/`.
+/// `passing` (and `verifiedSiteBrowsers` when only a verified subset passed) in
+/// the same commit as its passing report under `docs/debug/`.
 enum SignalGate {
-    /// Signal to the macOS majors a committed probe report passed on. Empty until one does.
-    static let passing: [SignalKind: Set<Int>] = [:]
+    /// Signal to the macOS majors a committed probe report passed on.
+    static let passing: [SignalKind: Set<Int>] = [
+        .siteKind: [27],
+    ]
+
+    /// Verified browser bundle identifiers per macOS major for `.siteKind`.
+    /// When a macOS major has an entry here, only those verified browsers may
+    /// be offered in Site signal setup or read at runtime.
+    static let verifiedSiteBrowsers: [Int: Set<String>] = [
+        27: ["com.apple.Safari", "company.thebrowser.dia"],
+    ]
 
     static func isOn(_ signal: SignalKind, macOSMajor: Int) -> Bool {
         passing[signal]?.contains(macOSMajor) ?? false
+    }
+
+    static func allowedBrowsers(for macOSMajor: Int) -> Set<String>? {
+        guard isOn(.siteKind, macOSMajor: macOSMajor) else { return [] }
+        return verifiedSiteBrowsers[macOSMajor]
+    }
+
+    static func allowsSiteBrowser(_ bundleID: String, macOSMajor: Int) -> Bool {
+        guard isOn(.siteKind, macOSMajor: macOSMajor) else { return false }
+        guard let verified = verifiedSiteBrowsers[macOSMajor] else { return true }
+        return verified.contains(bundleID)
     }
 }

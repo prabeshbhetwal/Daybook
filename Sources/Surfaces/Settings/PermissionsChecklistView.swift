@@ -22,6 +22,10 @@ private struct PermissionsChecklistBody: View {
     @State private var showInputFixSteps = false
     @State private var showAccessibilityFixSteps = false
 
+    private var consentHost: SiteSignalModel.ConsentHost {
+        .permissionsChecklist(compact: compact)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? Tokens.Space.s : Tokens.Space.m) {
             Text(permissions.summaryText)
@@ -37,7 +41,7 @@ private struct PermissionsChecklistBody: View {
                 }
             }
         }
-        .sheet(isPresented: Binding(get: { siteSignal.appChoice != nil },
+        .sheet(isPresented: Binding(get: { siteSignal.isPresentingSheet(on: consentHost) },
                                     set: { if !$0 { siteSignal.cancelAppChoice() } })) {
             SiteSignalConsentSheet(model: siteSignal)
         }
@@ -170,7 +174,7 @@ private struct PermissionsChecklistBody: View {
                 switch status {
                 case .granted:
                     if !compact && siteSignal.canChangeApps {
-                        Button("Change Apps…", action: siteSignal.changeApps)
+                        Button("Change Apps…") { siteSignal.changeApps(from: consentHost) }
                             .controlSize(Tokens.Zoom.controlSize(.small))
                     }
                 case .needsApproval, .denied:
@@ -179,7 +183,7 @@ private struct PermissionsChecklistBody: View {
                     Button("Open Settings") { permissions.openSettings(for: .accessibility) }
                         .controlSize(Tokens.Zoom.controlSize(.small))
                 case .notEnabled, .notRequested:
-                    Button("Set Up…") { siteSignal.isOn = true }
+                    Button("Set Up…") { siteSignal.beginTurnOn(from: consentHost) }
                         .controlSize(Tokens.Zoom.controlSize(.small))
                         .disabled(!siteSignal.canChangeSwitch)
                 case .restricted:

@@ -44,7 +44,7 @@ private struct SiteSignalPanel: View {
             if model.canChangeApps {
                 groups.rowDivider
                 groups.preferenceRow("Apps Daybook reads") {
-                    Button("Change Apps…", action: model.changeApps)
+                    Button("Change Apps…") { model.changeApps(from: .siteSignalPanel) }
                         .accessibilityHint("Chooses the apps whose front tab Daybook reads")
                 }
             }
@@ -64,7 +64,7 @@ private struct SiteSignalPanel: View {
             groups.rowDivider
             whatDaybookSees
         }
-        .sheet(isPresented: Binding(get: { model.appChoice != nil },
+        .sheet(isPresented: Binding(get: { model.isPresentingSheet(on: .siteSignalPanel) },
                                     set: { if !$0 { model.cancelAppChoice() } })) {
             SiteSignalConsentSheet(model: model)
         }

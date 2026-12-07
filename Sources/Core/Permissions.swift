@@ -85,7 +85,7 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
             ]
         case .accessibility:
             return [
-                "Open System Settings › Privacy & Security › Accessibility.",
+                "Open System Settings › Privacy & Security › Accessibility (or System & App Protection Override on macOS 27.3+).",
                 "If Daybook is already listed (even if its switch looks on after an update), select it and click − to remove the old entry.",
                 "Click + and add Daybook from /Applications/Daybook.app.",
                 "Quit and reopen Daybook so macOS recognises the new grant."

@@ -13,6 +13,8 @@ enum PrivacyAndSiteSignalPermissionsChecks: CheckSuite {
          accessibilityPermissionLifecycle),
         ("Accessibility Settings search follows Site signal availability and updated Privacy/Permissions views render cleanly",
          gatedSearchAndSurfacesRender),
+        ("Per-browser SignalGate restricts macOS 27 setup and reads strictly to verified browsers",
+         perBrowserSignalGateEnforced),
     ]
 
     private static func structuredPrivacyDisclosure() -> [String] {
@@ -222,5 +224,81 @@ enum PrivacyAndSiteSignalPermissionsChecks: CheckSuite {
 
             return problems
         }
+    }
+
+    private static func perBrowserSignalGateEnforced() -> [String] {
+        var problems: [String] = []
+        let allowed27 = SignalGate.allowedBrowsers(for: 27)
+        expect(allowed27 == ["com.apple.Safari", "company.thebrowser.dia"],
+               "macOS 27 verified browsers must be Safari and Dia, got \(String(describing: allowed27))", &problems)
+        expect(SignalGate.allowedBrowsers(for: 26) == [],
+               "unprobed macOS majors must fail closed with an empty allowed browser set", &problems)
+
+        let installed: [(bundleID: String, name: String)] = [
+            ("com.apple.Safari", "Safari"),
+            ("company.thebrowser.dia", "Dia"),
+            ("com.google.Chrome", "Google Chrome"),
+            ("com.example.reader", "Reader"),
+        ]
+        let filtered = SiteSignalSettings.candidates(installed, allowedBrowsers: allowed27)
+        expect(filtered.map(\.bundleID) == ["com.apple.Safari", "company.thebrowser.dia"]
+               && filtered.allSatisfy(\.ticked),
+               "macOS 27 candidates must offer only verified browsers Safari and Dia, got \(filtered)", &problems)
+
+        let suite = "fc-selftest-browser-gate-\(UUID().uuidString)"
+        defer { MemoryDefaults.remove(named: suite) }
+        guard let defaults = MemoryDefaults.suite(named: suite) else { return ["no memory suite"] }
+        let settings = SiteSignalSettings(defaults: defaults)
+        let model = SiteSignalModel(
+            settings: settings,
+            gateOn: true,
+            allowedBrowsers: allowed27,
+            isTrusted: { true },
+            promptForTrust: {},
+            open: { _ in },
+            webLinkApps: { installed })
+        model.beginTurnOn(from: .permissionsChecklist(compact: true))
+        expect(model.isPresentingSheet(on: .permissionsChecklist(compact: true))
+               && !model.isPresentingSheet(on: .siteSignalPanel),
+               "consent sheet launched from onboarding must not simultaneously open on Settings", &problems)
+        expect(model.appChoice?.candidates.map(\.bundleID) == ["com.apple.Safari", "company.thebrowser.dia"],
+               "consent sheet on macOS 27 must not list unverified Chrome", &problems)
+        model.confirmApps()
+        expect(Set(settings.apps) == ["com.apple.Safari", "company.thebrowser.dia"],
+               "confirmed apps must contain only Safari and Dia, got \(settings.apps)", &problems)
+
+        // Defense in depth: even if Chrome is manually stored in defaults, SiteSignalReader refuses to read it.
+        settings.turnOn(apps: ["com.apple.Safari", "company.thebrowser.dia", "com.google.Chrome"])
+        let fake = SiteSignalChecks.FakeReader()
+        fake.answer = .address("https://www.youtube.com/watch?v=x")
+        var delivered: [SiteReading] = []
+        let pids: [pid_t: String] = [
+            101: "com.apple.Safari",
+            102: "company.thebrowser.dia",
+            103: "com.google.Chrome",
+        ]
+        let reader = SiteSignalReader(
+            settings: settings,
+            reader: fake,
+            gateOn: { SignalGate.isOn(.siteKind, macOSMajor: 27) },
+            allowsApp: { SignalGate.allowsSiteBrowser($0, macOSMajor: 27) },
+            trusted: { true },
+            bundleID: { pids[$0] },
+            run: { $0() },
+            deliver: { $0() },
+            onReading: { delivered.append($0) })
+
+        expect(reader.request(app: "com.apple.Safari", pid: 101, at: SelfTest.base),
+               "Safari must be allowed on macOS 27", &problems)
+        expect(reader.request(app: "company.thebrowser.dia", pid: 102, at: SelfTest.base.addingTimeInterval(5)),
+               "Dia must be allowed on macOS 27", &problems)
+        expect(!reader.request(app: "com.google.Chrome", pid: 103, at: SelfTest.base.addingTimeInterval(10)),
+               "unverified Chrome must be refused on macOS 27 even if present in stored apps", &problems)
+        expect(fake.asked == [101, 102] && delivered.map(\.app) == ["com.apple.Safari", "company.thebrowser.dia"]
+               && delivered.allSatisfy { $0.kind == .video },
+               "only Safari and Dia may be queried and delivered, got asked=\(fake.asked) delivered=\(delivered)",
+               &problems)
+
+        return problems
     }
 }
