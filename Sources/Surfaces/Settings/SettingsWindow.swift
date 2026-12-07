@@ -23,20 +23,34 @@ enum SettingsWindow {
 /// The edges still resize it, and the page scrolls when it is short.
 private struct SettingsWindowChrome: NSViewRepresentable {
     final class Probe: NSView {
+        private var clearedInitialFocus = false
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             apply()
+            guard !clearedInitialFocus, let window else { return }
+            clearedInitialFocus = true
+            DispatchQueue.main.async { [weak window] in
+                guard let window,
+                      let editor = window.firstResponder as? NSTextView,
+                      editor.string.isEmpty else { return }
+                window.makeFirstResponder(nil)
+            }
         }
 
         /// Again on every update: SwiftUI can re-enable the button when it
         /// resets the window's size limits.
         func apply() {
             guard let window else { return }
+            if !window.styleMask.contains(.fullSizeContentView) {
+                window.styleMask.insert(.fullSizeContentView)
+            }
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = true
             window.standardWindowButton(.zoomButton)?.isEnabled = false
             window.collectionBehavior.remove(.fullScreenPrimary)
             window.collectionBehavior.insert(.fullScreenNone)
-            window.titlebarAppearsTransparent = true
-            window.isMovableByWindowBackground = true
         }
     }
 
@@ -62,6 +76,7 @@ struct SettingsWindowContent: View {
                    maxHeight: .infinity)
             .background(StoryStyle.canvas)
             .background(SettingsWindowChrome())
+            .ignoresSafeArea(.container, edges: .top)
             .environment(\.focusInterfaceDensity, settings.interfaceDensity)
             .zoomRoot()
             .environment(\.focusShowsTimelineLabels, settings.showsTimelineLabels)

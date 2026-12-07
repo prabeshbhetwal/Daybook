@@ -4,37 +4,43 @@ import SwiftUI
 /// and Tessera-style Restore Defaults footer for `SettingsView`.
 extension SettingsView {
     func topChromeBar(hits: [SettingsSearchHit]) -> some View {
-        HStack(spacing: Tokens.Space.m) {
-            HStack(spacing: Tokens.Space.s) {
-                Spacer().frame(width: 68.zoomed)
+        ZStack {
+            HStack(spacing: Tokens.Space.xs) {
+                TrafficLightGap()
                 Button {
                     withAnimation(.easeInOut(duration: 0.18)) {
                         sidebarVisible.toggle()
                     }
                 } label: {
                     Image(systemName: "sidebar.left")
-                        .font(Tokens.Typography.body)
+                        .font(Tokens.Typography.control)
                         .foregroundStyle(StoryStyle.supportingInk)
-                        .frame(width: AccessibilityMetrics.minimumTargetSize,
-                               height: AccessibilityMetrics.minimumTargetSize)
+                        .frame(width: 28.zoomed, height: 24.zoomed)
+                        .background(
+                            RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
+                                .fill(StoryStyle.well.opacity(0.65))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
+                                .strokeBorder(Tokens.Colour.line, lineWidth: 1)
+                        )
+                        .frame(minWidth: AccessibilityMetrics.minimumTargetSize,
+                               minHeight: AccessibilityMetrics.minimumTargetSize)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
                 .accessibilityLabel(sidebarVisible ? "Hide sidebar" : "Show sidebar")
+                Spacer(minLength: 0)
             }
-            .frame(minWidth: 112.zoomed, alignment: .leading)
 
-            Spacer(minLength: Tokens.Space.s)
             searchPill(hits: hits)
                 .frame(maxWidth: 320.zoomed)
-            Spacer(minLength: Tokens.Space.s)
-
-            Spacer()
-                .frame(minWidth: 112.zoomed)
         }
-        .padding(.horizontal, Tokens.Space.m)
-        .frame(height: 44.zoomed)
+        .frame(maxWidth: .infinity)
+        .frame(height: 42.zoomed)
+        .background(StoryStyle.canvas)
+        .background(GeometryReader { TrafficLightCentre(height: $0.size.height) })
     }
 
     func searchPill(hits: [SettingsSearchHit]) -> some View {
