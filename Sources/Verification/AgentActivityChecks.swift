@@ -831,8 +831,55 @@ enum AgentActivityChecks: CheckSuite {
                    && !MenuBarDisplay(store).needsAttention,
                    "disabling all adapters clears live waits and removes socket", &problems)
 
+            // Stopping and deallocating the receiver while a client connection is still
+            // open in flight must never trap in libdispatch's DispatchSemaphore deinit.
+            let raceSock = sockDir.appendingPathComponent("race.sock")
+            var transientReceiver: AgentEventReceiver? = AgentEventReceiver(
+                socketURL: raceSock, now: { clock.value }, onEvents: { _ in })
+            if transientReceiver?.start() == true {
+                let clientFD = openUnixClient(raceSock.path)
+                if clientFD >= 0 {
+                    usleep(40_000)
+                    transientReceiver?.stop()
+                    transientReceiver = nil
+                    close(clientFD)
+                    usleep(40_000)
+                } else {
+                    transientReceiver?.stop()
+                    transientReceiver = nil
+                    problems.append("could not open Unix socket for shutdown race check")
+                }
+            } else {
+                problems.append("could not start transient receiver for shutdown race check")
+            }
+
             return problems
         }
+    }
+
+    private static func openUnixClient(_ path: String) -> Int32 {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return -1 }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
+        guard bytes.count < maxLen else { close(fd); return -1 }
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: maxLen) { cPtr in
+                for (i, b) in bytes.enumerated() { cPtr[i] = CChar(bitPattern: b) }
+                cPtr[bytes.count] = 0
+            }
+        }
+        let addrLen = socklen_t(MemoryLayout.offset(of: \sockaddr_un.sun_path)! + bytes.count + 1)
+        addr.sun_len = UInt8(addrLen)
+        let connected = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                connect(fd, sockPtr, addrLen)
+            }
+        }
+        guard connected == 0 else { close(fd); return -1 }
+        return fd
     }
 
     private static func sendUnixLine(_ path: String, _ line: String, delayBeforeWriteMs: UInt32 = 0) -> String? {
