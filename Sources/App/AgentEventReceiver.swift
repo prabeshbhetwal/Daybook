@@ -16,9 +16,9 @@ import Foundation
 final class AgentEventReceiver {
     let socketURL: URL
 
-    private let queue = DispatchQueue(label: "com.prabesh.daybook.agent-event-receiver", qos: .utility)
+    private let queue = DispatchQueue(label: "com.prabesh.daybook.agent-event-receiver", qos: .userInitiated)
     private let clientQueue = DispatchQueue(label: "com.prabesh.daybook.agent-event-clients",
-                                            qos: .utility,
+                                            qos: .userInitiated,
                                             attributes: .concurrent)
     private let maxConcurrentClients = 16
     private let clientSemaphore: DispatchSemaphore
@@ -107,6 +107,7 @@ final class AgentEventReceiver {
         }
 
         let addrLen = socklen_t(MemoryLayout.offset(of: \sockaddr_un.sun_path)! + pathBytes.count + 1)
+        addr.sun_len = UInt8(addrLen)
         let bindResult = withUnsafePointer(to: &addr) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
                 bind(fd, sockPtr, addrLen)
@@ -218,8 +219,10 @@ final class AgentEventReceiver {
         }
         var noSigPipe: Int32 = 1
         setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-        // Short receive deadline so a slow or stalled sender cannot hold a slot.
-        var timeout = timeval(tv_sec: 0, tv_usec: 250_000)
+        // Short receive deadline so a slow or stalled sender cannot hold a slot,
+        // while allowing async clients (Node/Bun) and loaded CI VMs enough headroom
+        // between connect() and the first write().
+        var timeout = timeval(tv_sec: 1, tv_usec: 0)
         setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
         let hardCap = AgentEventValidator.maxPayloadBytes + 1

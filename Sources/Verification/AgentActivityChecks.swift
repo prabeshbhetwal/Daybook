@@ -794,18 +794,23 @@ enum AgentActivityChecks: CheckSuite {
             // Send one valid normalized wait_opened event with an async-style
             // post-connect delay (matching Bun/Node net.createConnection), plus
             // one malformed frame over the real Unix socket.
-            let validFrame = #"{"schemaVersion":1,"provider":"codex","providerDisplayName":"Codex","adapterID":"custom","mode":"app_server","sourceInstance":"sock-test","sessionID":"live-1","requestID":"r1","eventType":"wait_opened","waitKind":"approval","timestamp":"2026-12-07T09:13:00Z","workspace":{"path":"/Users/dev/Daybook","displayName":"Daybook"},"capabilities":{"provenWaitKinds":["approval"],"supportsParallelRequests":true}}"#
-            sendUnixLine(sockURL.path, validFrame + "\n", delayBeforeWriteMs: 25)
-            sendUnixLine(sockURL.path, "{malformed\n")
+            let tsISO = AgentTimestampParser.format(clock.value)
+            let validFrame = #"{"schemaVersion":1,"provider":"codex","providerDisplayName":"Codex","adapterID":"custom","mode":"app_server","sourceInstance":"sock-test","sessionID":"live-1","requestID":"r1","eventType":"wait_opened","waitKind":"approval","timestamp":""# + tsISO + #"","workspace":{"path":"/Users/dev/Daybook","displayName":"Daybook"},"capabilities":{"provenWaitKinds":["approval"],"supportsParallelRequests":true}}"#
+            if let err = sendUnixLine(sockURL.path, validFrame + "\n", delayBeforeWriteMs: 25) {
+                problems.append("sendUnixLine(valid) failed: \(err)")
+            }
+            if let err = sendUnixLine(sockURL.path, "{malformed\n") {
+                problems.append("sendUnixLine(malformed) failed: \(err)")
+            }
 
             // Spin main run loop briefly so async dispatch delivers the event.
-            let deadline = Date().addingTimeInterval(2.0)
+            let deadline = Date().addingTimeInterval(5.0)
             while store.agentAttentionItems.isEmpty && Date() < deadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             }
 
             expect(store.agentAttentionItems.count == 1,
-                   "Unix socket delivered wait_opened into SessionStore, got \(store.agentAttentionItems.count)", &problems)
+                   "Unix socket delivered wait_opened into SessionStore, got \(store.agentAttentionItems.count) (rejected=\(model.rejectedEventCount), listening=\(model.isListening))", &problems)
             expect(SessionUnderline.hasContent(store),
                    "SessionUnderline activates for waiting agent", &problems)
             let display = MenuBarDisplay(store)
@@ -830,15 +835,15 @@ enum AgentActivityChecks: CheckSuite {
         }
     }
 
-    private static func sendUnixLine(_ path: String, _ line: String, delayBeforeWriteMs: UInt32 = 0) {
+    private static func sendUnixLine(_ path: String, _ line: String, delayBeforeWriteMs: UInt32 = 0) -> String? {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { return }
+        guard fd >= 0 else { return "socket() errno=\(errno)" }
         defer { close(fd) }
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
         let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
-        guard bytes.count < maxLen else { return }
+        guard bytes.count < maxLen else { return "path too long (\(bytes.count) bytes)" }
         withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
             ptr.withMemoryRebound(to: CChar.self, capacity: maxLen) { cPtr in
                 for (i, b) in bytes.enumerated() { cPtr[i] = CChar(bitPattern: b) }
@@ -846,19 +851,31 @@ enum AgentActivityChecks: CheckSuite {
             }
         }
         let addrLen = socklen_t(MemoryLayout.offset(of: \sockaddr_un.sun_path)! + bytes.count + 1)
+        addr.sun_len = UInt8(addrLen)
         let connected = withUnsafePointer(to: &addr) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
                 connect(fd, sockPtr, addrLen)
             }
         }
-        guard connected == 0 else { return }
+        guard connected == 0 else { return "connect() errno=\(errno)" }
         if delayBeforeWriteMs > 0 {
             usleep(delayBeforeWriteMs * 1_000)
         }
         let data = Array(line.utf8)
-        _ = data.withUnsafeBytes { buf in
-            write(fd, buf.baseAddress, buf.count)
+        var writtenTotal = 0
+        while writtenTotal < data.count {
+            let n = data.withUnsafeBytes { buf -> Int in
+                guard let base = buf.baseAddress else { return -1 }
+                return write(fd, base.advanced(by: writtenTotal), data.count - writtenTotal)
+            }
+            if n < 0 {
+                if errno == EINTR { continue }
+                return "write() errno=\(errno)"
+            }
+            if n == 0 { break }
+            writtenTotal += n
         }
+        return nil
     }
 
     // MARK: - Auto-Installer, Consent Sheet & Onboarding
