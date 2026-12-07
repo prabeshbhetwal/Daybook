@@ -154,7 +154,8 @@ enum SettingsRedesignChecks: CheckSuite {
                    && !settings.offersHandOff,
                    "Restore Defaults resets every configurable page cleanly", &problems)
 
-            // Render Tessera SettingsView in both normal and Hybrid Search modes.
+            // Render Tessera SettingsView in both normal and Hybrid Search modes,
+            // and verify unified full-size titlebar chrome + centred search pill in a real NSWindow.
             let nav = MainWindowModel(opening: .story)
             for query in ["", "dark mode"] {
                 nav.settingsQuery = query
@@ -164,7 +165,49 @@ enum SettingsRedesignChecks: CheckSuite {
                 host.layoutSubtreeIfNeeded()
                 expect(host.fittingSize.height > 0, "SettingsView failed layout for query '\(query)'", &problems)
             }
+
+            // Real NSWindow check: Settings chrome must enable fullSizeContentView,
+            // align the search field horizontally dead-centre and on the same top row
+            // as the traffic lights (never pushed down to a second bar).
+            let fixtureStore = FixtureFactory.store(for: .running)
+            defer { FixtureFactory.cleanUp() }
+            let winNav = MainWindowModel(store: fixtureStore)
+            let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 1_020, height: 720),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: SettingsWindowContent(
+                settings: settings, navigation: winNav, store: fixtureStore))
+            window.contentView?.layoutSubtreeIfNeeded()
+            _ = InstalledAppCatalog.turnRunLoop(until: { false }, timeout: 0.15)
+            expect(window.styleMask.contains(.fullSizeContentView)
+                   && window.titleVisibility == .hidden
+                   && window.titlebarAppearsTransparent,
+                   "Settings window uses fullSizeContentView hidden transparent titlebar", &problems)
+            if let root = window.contentView,
+               let field = findTextField(in: root) {
+                let frameInWindow = field.convert(field.bounds, to: nil)
+                let windowMidX = window.frame.width / 2
+                let fieldMidX = frameInWindow.midX
+                expect(abs(fieldMidX - windowMidX) <= 24,
+                       "Search field should be centred horizontally (midX=\(fieldMidX), windowMidX=\(windowMidX))",
+                       &problems)
+                let distanceFromTop = window.frame.height - frameInWindow.midY
+                expect(distanceFromTop <= 30,
+                       "Search field should sit in the unified top titlebar row (distanceFromTop=\(distanceFromTop))",
+                       &problems)
+            } else {
+                problems.append("Could not find Settings search NSTextField in window hierarchy")
+            }
             return problems
         }
+    }
+
+    private static func findTextField(in view: NSView) -> NSTextField? {
+        if let tf = view as? NSTextField, tf.isEditable { return tf }
+        for child in view.subviews {
+            if let found = findTextField(in: child) { return found }
+        }
+        return nil
     }
 }

@@ -64,6 +64,8 @@ struct SettingsView: View {
 
         VStack(spacing: 0) {
             topChromeBar(hits: hits)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider()
             HStack(spacing: Tokens.Space.m) {
                 if sidebarVisible {
                     floatingSidebar(pages: pages, matchCounts: matchCounts)
@@ -72,10 +74,12 @@ struct SettingsView: View {
                 }
                 detailCanvas(page: activePage, hits: hits)
             }
-            .padding(.horizontal, Tokens.Space.m)
-            .padding(.bottom, Tokens.Space.m)
+            .padding(Tokens.Space.m)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        // Sit inside the hidden titlebar band so traffic lights, sidebar toggle
+        // and centred search share one unified top bar (matching MainWindowView).
+        .ignoresSafeArea(.container, edges: .top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(StoryStyle.canvas)
         .background {
