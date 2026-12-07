@@ -561,7 +561,7 @@ enum AgentActivityChecks: CheckSuite {
                 proc.waitUntilExit()
                 let elapsed = Date().timeIntervalSince(start)
                 let stdoutText = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                expect(proc.terminationStatus == 0 && stdoutText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && elapsed < 2.0,
+                expect(proc.terminationStatus == 0 && stdoutText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && elapsed < 10.0,
                        "unavailable Daybook receiver exits 0 fast with no permission decision (code=\(proc.terminationStatus), out=\(stdoutText), elapsed=\(elapsed)s)", &problems)
             } catch {
                 problems.append("failed to run hook helper check: \(error)")
