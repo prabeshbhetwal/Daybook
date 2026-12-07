@@ -69,20 +69,20 @@ enum AskSettingCatalog {
                             reason: "Open at login registers a macOS login item, so it must be toggled directly in Settings › General.")
         }
         if matches(key, ["shortcut", "hotkey", "keyboard"]) {
-            return openOnly(title: "Global shortcut", section: .general, sectionTitle: "General",
-                            reason: "The global keyboard shortcut needs a key-chord capture in Settings › General.")
+            return openOnly(title: "Global shortcut", section: .keyboard, sectionTitle: "Keyboard",
+                            reason: "The global keyboard shortcut needs a key-chord capture in Settings › Keyboard.")
         }
         if matches(key, ["haptic", "mx master", "vibration"]) {
-            return openOnly(title: "Haptic feedback", section: .general, sectionTitle: "General",
-                            reason: "Haptic feedback can request macOS hardware permissions, so toggle it in Settings › General.")
+            return openOnly(title: "Haptic feedback", section: .haptics, sectionTitle: "Haptics",
+                            reason: "Haptic feedback can request macOS hardware permissions, so toggle it in Settings › Haptics.")
         }
         if matches(key, ["record app", "tracking", "usage recording"]) {
             return openOnly(title: "Record app use", section: .tracking, sectionTitle: "Privacy & Data",
                             reason: "Record app use controls privacy and disables goals and rules when turned off, so change it in Settings › Privacy & Data.")
         }
         if matches(key, ["apple intelligence", "on-device ai", "on device ai"]) {
-            return openOnly(title: "Use on-device AI", section: .tracking, sectionTitle: "Privacy & Data",
-                            reason: "On-device AI controls privacy features across Daybook, so change it in Settings › Privacy & Data.")
+            return openOnly(title: "Use on-device AI", section: .aiAgents, sectionTitle: "AI & Agents",
+                            reason: "On-device AI controls privacy features across Daybook, so change it in Settings › AI & Agents.")
         }
         if matches(key, ["site signal", "browser tab", "remember site"]) {
             return openOnly(title: "Site signal", section: .tracking, sectionTitle: "Privacy & Data",
@@ -93,16 +93,16 @@ enum AskSettingCatalog {
                             reason: "Backup schedules, folders, and pruning affect your saved archives, so configure them in Settings › Privacy & Data.")
         }
         if matches(key, ["update", "sparkle"]) {
-            return openOnly(title: "Updates", section: .updates, sectionTitle: "About & Updates",
-                            reason: "Automatic update settings are managed in Settings › About & Updates.")
+            return openOnly(title: "Updates", section: .updates, sectionTitle: "Updates",
+                            reason: "Automatic update settings are managed in Settings › Updates.")
         }
         if matches(key, ["hand off", "handoff", "labs"]) {
             return openOnly(title: "Hand off to agent", section: .labs, sectionTitle: "Labs",
                             reason: "Experimental Labs features must be opted into directly in Settings › Labs.")
         }
         if matches(key, ["activity rule"]) {
-            return openOnly(title: "Activity rules", section: .activities, sectionTitle: "Activities",
-                            reason: "Activity rules and rule automation are managed in Settings › Activities.")
+            return openOnly(title: "Activity rules", section: .activities, sectionTitle: "Automation",
+                            reason: "Activity rules and rule automation are managed in Settings › Automation.")
         }
 
         // 2. Safe, reversible settings
@@ -125,9 +125,9 @@ enum AskSettingCatalog {
             else { target = nil }
             guard let target else {
                 return AskLookupResult(text: "Appearance supports System, Light, or Dark.",
-                                       links: [settingsLink(.appearance, "General")])
+                                       links: [settingsLink(.appearance, "Appearance")])
             }
-            return propose(idKey: "appearance", title: "Appearance", section: .appearance, sectionTitle: "General",
+            return propose(idKey: "appearance", title: "Appearance", section: .appearance, sectionTitle: "Appearance",
                            currentRaw: prefs.appearanceRawValue, proposedRaw: target.rawValue,
                            currentLabel: AskDaybookGuide.appearanceLabel(prefs.appearanceRawValue),
                            proposedLabel: AskDaybookGuide.appearanceLabel(target.rawValue))
@@ -138,9 +138,9 @@ enum AskSettingCatalog {
                 : (valFold.contains("comfort") || valFold.contains("normal") || valFold.contains("regular")) ? .comfortable : nil
             guard let target else {
                 return AskLookupResult(text: "Interface density supports Comfortable or Compact.",
-                                       links: [settingsLink(.appearance, "General")])
+                                       links: [settingsLink(.appearance, "Appearance")])
             }
-            return propose(idKey: "density", title: "Interface density", section: .appearance, sectionTitle: "General",
+            return propose(idKey: "density", title: "Interface density", section: .appearance, sectionTitle: "Appearance",
                            currentRaw: prefs.interfaceDensityRawValue, proposedRaw: target.rawValue,
                            currentLabel: prefs.interfaceDensityRawValue == "compact" ? "Compact" : "Comfortable",
                            proposedLabel: target == .compact ? "Compact" : "Comfortable")
@@ -149,9 +149,9 @@ enum AskSettingCatalog {
         if matches(key, ["zoom", "scale", "text size"]) {
             guard let pct = parseZoomPercent(valFold), let snapped = nearestInt(pct, in: zoomOptions) else {
                 return AskLookupResult(text: "Zoom supports 80% to 160% in 10% steps (e.g. 90%, 100%, 110%, 120%).",
-                                       links: [settingsLink(.appearance, "General")])
+                                       links: [settingsLink(.appearance, "Appearance")])
             }
-            return propose(idKey: "zoom", title: "Interface zoom", section: .appearance, sectionTitle: "General",
+            return propose(idKey: "zoom", title: "Interface zoom", section: .appearance, sectionTitle: "Appearance",
                            currentRaw: "\(prefs.interfaceZoomPercent)", proposedRaw: "\(snapped)",
                            currentLabel: "\(prefs.interfaceZoomPercent)%", proposedLabel: "\(snapped)%")
         }
@@ -161,9 +161,9 @@ enum AskSettingCatalog {
                 : valFold.contains("sheet") ? .sheet : nil
             guard let target else {
                 return AskLookupResult(text: "Open Ask in supports Sheet or Side panel.",
-                                       links: [settingsLink(.general, "General")])
+                                       links: [settingsLink(.aiAgents, "AI & Agents")])
             }
-            return propose(idKey: "askPlacement", title: "Open Ask in", section: .general, sectionTitle: "General",
+            return propose(idKey: "askPlacement", title: "Open Ask in", section: .aiAgents, sectionTitle: "AI & Agents",
                            currentRaw: prefs.askPlacement.rawValue, proposedRaw: target.rawValue,
                            currentLabel: prefs.askPlacement == .panel ? "Side panel" : "Sheet",
                            proposedLabel: target == .panel ? "Side panel" : "Sheet")
@@ -171,27 +171,27 @@ enum AskSettingCatalog {
 
         if matches(key, ["ask button", "show ask"]) {
             guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "Show Ask in toolbar supports On or Off.", links: [settingsLink(.general, "General")])
+                return AskLookupResult(text: "Show Ask in toolbar supports On or Off.", links: [settingsLink(.aiAgents, "AI & Agents")])
             }
-            return propose(idKey: "showsAskButton", title: "Show Ask in toolbar", section: .general, sectionTitle: "General",
+            return propose(idKey: "showsAskButton", title: "Show Ask in toolbar", section: .aiAgents, sectionTitle: "AI & Agents",
                            currentRaw: flagRaw(prefs.showsAskButton), proposedRaw: flagRaw(flag),
                            currentLabel: flagLabel(prefs.showsAskButton), proposedLabel: flagLabel(flag))
         }
 
         if matches(key, ["timeline label", "story timestamp", "timestamp"]) {
             guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "Show Story timestamps supports On or Off.", links: [settingsLink(.appearance, "General")])
+                return AskLookupResult(text: "Show Story timestamps supports On or Off.", links: [settingsLink(.story, "Story & History")])
             }
-            return propose(idKey: "showsTimelineLabels", title: "Show Story timestamps", section: .appearance, sectionTitle: "General",
+            return propose(idKey: "showsTimelineLabels", title: "Show Story timestamps", section: .story, sectionTitle: "Story & History",
                            currentRaw: flagRaw(prefs.showsTimelineLabels), proposedRaw: flagRaw(flag),
                            currentLabel: flagLabel(prefs.showsTimelineLabels), proposedLabel: flagLabel(flag))
         }
 
         if matches(key, ["expand entry", "expand detail", "expand by default"]) {
             guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "Expand entry details by default supports On or Off.", links: [settingsLink(.appearance, "General")])
+                return AskLookupResult(text: "Expand entry details by default supports On or Off.", links: [settingsLink(.story, "Story & History")])
             }
-            return propose(idKey: "expandsEntryDetails", title: "Expand entry details by default", section: .appearance, sectionTitle: "General",
+            return propose(idKey: "expandsEntryDetails", title: "Expand entry details by default", section: .story, sectionTitle: "Story & History",
                            currentRaw: flagRaw(prefs.expandsEntryDetails), proposedRaw: flagRaw(flag),
                            currentLabel: flagLabel(prefs.expandsEntryDetails), proposedLabel: flagLabel(flag))
         }
@@ -199,9 +199,9 @@ enum AskSettingCatalog {
         if matches(key, ["quiet fold", "fold quiet"]) {
             let parsed: Int? = valFold.contains("never") || valFold == "off" || valFold == "0" ? 0 : Int(valFold.filter(\.isNumber))
             guard let parsed, let snapped = nearestInt(parsed, in: quietFoldOptions) else {
-                return AskLookupResult(text: "Fold quiet stretches supports Never, 2, 3, 5, or 8 rows.", links: [settingsLink(.appearance, "General")])
+                return AskLookupResult(text: "Fold quiet stretches supports Never, 2, 3, 5, or 8 rows.", links: [settingsLink(.story, "Story & History")])
             }
-            return propose(idKey: "quietFold", title: "Fold quiet stretches", section: .appearance, sectionTitle: "General",
+            return propose(idKey: "quietFold", title: "Fold quiet stretches", section: .story, sectionTitle: "Story & History",
                            currentRaw: "\(prefs.quietFold)", proposedRaw: "\(snapped)",
                            currentLabel: prefs.quietFold == 0 ? "Never" : "After \(prefs.quietFold) rows",
                            proposedLabel: snapped == 0 ? "Never" : "After \(snapped) rows")
@@ -288,9 +288,9 @@ enum AskSettingCatalog {
             else if valFold.contains("ignore") || valFold == "off" { target = .ignore }
             else { target = nil }
             guard let target else {
-                return AskLookupResult(text: "Agent at work supports Track separately, Count as work, Pause quietly, or Ignore.", links: [settingsLink(.away, "Away")])
+                return AskLookupResult(text: "Agent at work supports Track separately, Count as work, Pause quietly, or Ignore.", links: [settingsLink(.aiAgents, "AI & Agents")])
             }
-            return propose(idKey: "agentQuietPolicy", title: "Agent at work", section: .away, sectionTitle: "Away",
+            return propose(idKey: "agentQuietPolicy", title: "Agent at work", section: .aiAgents, sectionTitle: "AI & Agents",
                            currentRaw: prefs.agentQuietPolicy.rawValue, proposedRaw: target.rawValue,
                            currentLabel: AskDaybookGuide.agentPolicyLabel(prefs.agentQuietPolicy),
                            proposedLabel: AskDaybookGuide.agentPolicyLabel(target))
@@ -298,13 +298,13 @@ enum AskSettingCatalog {
 
         if matches(key, ["agent limit", "unattended agent"]) {
             guard let snapped = resolveDurationOrNever(valFold, in: agentLimitOptions, neverValue: FocusConstants.never) else {
-                return AskLookupResult(text: "Unattended agent limit supports 30m, 1h, 2h, 4h, or No limit.", links: [settingsLink(.away, "Away")])
+                return AskLookupResult(text: "Unattended agent limit supports 30m, 1h, 2h, 4h, or No limit.", links: [settingsLink(.aiAgents, "AI & Agents")])
             }
             let currentLabel = (prefs.agentUnattendedLimit <= 0 || FocusConstants.isNever(prefs.agentUnattendedLimit))
                 ? "No limit" : DurationText.compact(prefs.agentUnattendedLimit)
             let proposedLabel = (snapped <= 0 || FocusConstants.isNever(snapped))
                 ? "No limit" : DurationText.compact(snapped)
-            return propose(idKey: "agentUnattendedLimit", title: "Unattended agent limit", section: .away, sectionTitle: "Away",
+            return propose(idKey: "agentUnattendedLimit", title: "Unattended agent limit", section: .aiAgents, sectionTitle: "AI & Agents",
                            currentRaw: String(Int(prefs.agentUnattendedLimit)), proposedRaw: String(Int(snapped)),
                            currentLabel: currentLabel, proposedLabel: proposedLabel)
         }
@@ -312,9 +312,9 @@ enum AskSettingCatalog {
         // Specific auto-session pause limit matcher must run before the broad "automatic session" matcher.
         if matches(key, ["stop a paused automatic", "stop paused automatic", "paused automatic session", "automatic pause", "auto pause"]) {
             guard let snapped = resolveDurationOrNever(valFold, in: autoStopOptions, neverValue: FocusConstants.never) else {
-                return AskLookupResult(text: "Stop paused automatic session after supports 5m, 10m, 15m, 20m, 30m, 45m, 60m, or Never.", links: [settingsLink(.automatic, "Sessions")])
+                return AskLookupResult(text: "Stop paused automatic session after supports 5m, 10m, 15m, 20m, 30m, 45m, 60m, or Never.", links: [settingsLink(.automatic, "Automation")])
             }
-            return propose(idKey: "autoSessionPauseLimit", title: "Stop paused automatic session after", section: .automatic, sectionTitle: "Sessions",
+            return propose(idKey: "autoSessionPauseLimit", title: "Stop paused automatic session after", section: .automatic, sectionTitle: "Automation",
                            currentRaw: String(Int(prefs.autoSessionPauseLimit)), proposedRaw: String(Int(snapped)),
                            currentLabel: AskDaybookGuide.durationOrNever(prefs.autoSessionPauseLimit),
                            proposedLabel: AskDaybookGuide.durationOrNever(snapped))
@@ -322,9 +322,9 @@ enum AskSettingCatalog {
 
         if matches(key, ["auto session", "automatic session", "guess session"]) {
             guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "Automatic sessions supports On or Off.", links: [settingsLink(.automatic, "Sessions")])
+                return AskLookupResult(text: "Automatic sessions supports On or Off.", links: [settingsLink(.automatic, "Automation")])
             }
-            return propose(idKey: "autoSessionsEnabled", title: "Automatic sessions", section: .automatic, sectionTitle: "Sessions",
+            return propose(idKey: "autoSessionsEnabled", title: "Automatic sessions", section: .automatic, sectionTitle: "Automation",
                            currentRaw: flagRaw(prefs.autoSessionsEnabled), proposedRaw: flagRaw(flag),
                            currentLabel: flagLabel(prefs.autoSessionsEnabled), proposedLabel: flagLabel(flag))
         }

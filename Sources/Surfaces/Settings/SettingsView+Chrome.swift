@@ -1,0 +1,231 @@
+import SwiftUI
+
+/// Top bar, floating sidebar container, rounded detail canvas, hero header,
+/// and Tessera-style Restore Defaults footer for `SettingsView`.
+extension SettingsView {
+    func topChromeBar(hits: [SettingsSearchHit]) -> some View {
+        HStack(spacing: Tokens.Space.m) {
+            HStack(spacing: Tokens.Space.s) {
+                Spacer().frame(width: 68.zoomed)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        sidebarVisible.toggle()
+                    }
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .frame(width: AccessibilityMetrics.minimumTargetSize,
+                               height: AccessibilityMetrics.minimumTargetSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
+                .accessibilityLabel(sidebarVisible ? "Hide sidebar" : "Show sidebar")
+            }
+            .frame(minWidth: 112.zoomed, alignment: .leading)
+
+            Spacer(minLength: Tokens.Space.s)
+            searchPill(hits: hits)
+                .frame(maxWidth: 320.zoomed)
+            Spacer(minLength: Tokens.Space.s)
+
+            Spacer()
+                .frame(minWidth: 112.zoomed)
+        }
+        .padding(.horizontal, Tokens.Space.m)
+        .frame(height: 44.zoomed)
+    }
+
+    func searchPill(hits: [SettingsSearchHit]) -> some View {
+        HStack(spacing: Tokens.Space.xs) {
+            Image(systemName: "magnifyingglass")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .accessibilityHidden(true)
+            TextField("Search Daybook", text: $navigation.settingsQuery)
+                .textFieldStyle(.plain)
+                .font(Tokens.Typography.control)
+                .focused($searchFocused)
+                .onSubmit {
+                    guard !hits.isEmpty else { return }
+                    let idx = min(selectedHitIndex, hits.count - 1)
+                    jump(to: hits[idx])
+                }
+                .onMoveCommand { direction in
+                    let maxCount = min(hits.count, 6)
+                    guard maxCount > 0 else { return }
+                    if direction == .down {
+                        selectedHitIndex = min(maxCount - 1, selectedHitIndex + 1)
+                    } else if direction == .up {
+                        selectedHitIndex = max(0, selectedHitIndex - 1)
+                    }
+                }
+                .onExitCommand {
+                    if !navigation.settingsQuery.isEmpty {
+                        navigation.settingsQuery = ""
+                    }
+                }
+            if navigation.settingsQuery.isEmpty {
+                Text("⌘F")
+                    .font(Tokens.Typography.micro)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .padding(.horizontal, 5.zoomed)
+                    .padding(.vertical, 2.zoomed)
+                    .background(StoryStyle.well,
+                                in: RoundedRectangle(cornerRadius: 4.zoomed, style: .continuous))
+                    .accessibilityHidden(true)
+            } else {
+                Button { navigation.settingsQuery = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .frame(width: AccessibilityMetrics.minimumTargetSize,
+                               height: AccessibilityMetrics.minimumTargetSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Clear Search")
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.leading, Tokens.Space.s)
+        .padding(.trailing, navigation.settingsQuery.isEmpty ? Tokens.Space.s : 0)
+        .frame(height: 28.zoomed)
+        .fieldFocusChrome(searchFocused, cornerRadius: Tokens.Radius.well, fill: StoryStyle.card)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Search settings")
+        .accessibilitySortPriority(2)
+    }
+
+    func floatingSidebar(pages: [SettingsPage], matchCounts: [SettingsPage: Int]) -> some View {
+        let displayPages = pages.isEmpty ? SettingsPage.allCases : pages
+        return SettingsSidebarList(
+            pages: displayPages,
+            matchCounts: trimmedQuery.isEmpty ? [:] : matchCounts,
+            appVersion: model.diagnostics.version,
+            selected: pageBinding(in: displayPages))
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(StoryStyle.rail,
+                    in: RoundedRectangle(cornerRadius: 12.zoomed, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12.zoomed, style: .continuous)
+                .strokeBorder(Tokens.Colour.line, lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder func detailCanvas(page: SettingsPage, hits: [SettingsSearchHit]) -> some View {
+        Group {
+            if !trimmedQuery.isEmpty {
+                if hits.isEmpty {
+                    EmptyState("No matching settings",
+                               detail: "Try a term such as dark mode, haptics, claude, backup or pomodoro.",
+                               icon: "magnifyingglass")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    scrollableContainer(id: "search:\(trimmedQuery)") {
+                        SettingsSearchResultsView(
+                            model: model,
+                            query: trimmedQuery,
+                            hits: hits,
+                            selectedHitIndex: selectedHitIndex,
+                            onJump: jump(to:),
+                            onClear: { navigation.settingsQuery = "" })
+                    }
+                }
+            } else {
+                scrollableContainer(id: "page:\(page.rawValue)") {
+                    pageContent(for: page)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Tokens.Colour.surface,
+                    in: RoundedRectangle(cornerRadius: 12.zoomed, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12.zoomed, style: .continuous)
+                .strokeBorder(Tokens.Colour.line, lineWidth: 1)
+        )
+        .accessibilitySortPriority(1)
+    }
+
+    @ViewBuilder
+    func scrollableContainer<Content: View>(id: String, @ViewBuilder content: () -> Content) -> some View {
+        let body = content()
+            .padding(Tokens.Space.xl)
+            .frame(maxWidth: SettingsLayout.detailMeasure + Tokens.Space.xl * 2, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .top)
+
+        if scrolls {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    body
+                }
+                .id(id)
+                .onChange(of: navigation.settingsHighlightToken) { _, _ in
+                    guard let target = navigation.highlightedSettingsPanel else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo(target, anchor: .top)
+                    }
+                }
+            }
+        } else {
+            body.frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    func pageContent(for page: SettingsPage) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.l) {
+            HStack(alignment: .center, spacing: Tokens.Space.m) {
+                SettingsPageIconTile(page: page, size: .hero)
+                VStack(alignment: .leading, spacing: 2.zoomed) {
+                    Text(page.title)
+                        .font(Tokens.Typography.title)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(page.subtitle)
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
+                Spacer(minLength: 0)
+            }
+
+            Divider()
+
+            ForEach(page.sections) { section in
+                SettingsGroups(model: model, section: section)
+            }
+
+            if page.supportsRestoreDefaults {
+                restoreDefaultsFooter(for: page)
+            }
+        }
+    }
+
+    func restoreDefaultsFooter(for page: SettingsPage) -> some View {
+        HStack {
+            Spacer(minLength: 0)
+            Button("Restore Defaults…") {
+                confirmingRestore = true
+            }
+            .buttonStyle(.bordered)
+            .accessibilityHint("Resets settings on \(page.title) back to Daybook's defaults")
+        }
+        .padding(Tokens.Space.m)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .background(StoryStyle.well,
+                    in: RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous)
+                .strokeBorder(Tokens.Colour.line, lineWidth: 1)
+        )
+        .confirmationDialog("Restore \(page.title) defaults?",
+                            isPresented: $confirmingRestore,
+                            titleVisibility: .visible) {
+            Button("Restore Defaults", role: .destructive) {
+                model.restoreDefaults(for: page.sections)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(page.restoreDefaultsMessage)
+        }
+    }
+}

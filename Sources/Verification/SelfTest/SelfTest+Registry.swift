@@ -272,6 +272,8 @@ extension SelfTest {
             + ReportAndSettingsRedesignChecks.tests
             + FullLogicAuditChecks.tests
             + HapticsAndPermissionsChecks.tests
+            + AgentActivityChecks.tests
+            + SettingsRedesignChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

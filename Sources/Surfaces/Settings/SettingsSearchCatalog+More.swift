@@ -1,0 +1,185 @@
+import Foundation
+
+extension SettingsSearchEngine {
+    static let secondaryCatalog: [SettingsSearchEntry] = [
+        // App Categories
+        SettingsSearchEntry(
+            id: "appcat.browser", title: "App categories",
+            subtitle: "Sort Mac apps into Coding, Communication, Media, Research and more.",
+            panelTitle: "App categories", section: .appCategories,
+            keywords: ["search apps", "recently used", "changed by you", "all apps", "coding", "browser", "messaging", "media", "utility", "purpose", "override"]),
+
+        // Away
+        SettingsSearchEntry(
+            id: "away.idle", title: "Pause after no input for",
+            subtitle: "How long without typing or pointer movement before pausing.",
+            panelTitle: "Stepping away", section: .away,
+            keywords: ["idle", "inactivity", "pause", "away", "reading"]),
+        SettingsSearchEntry(
+            id: "away.ask", title: "Ask me after",
+            subtitle: "Minimum time away before Daybook asks how to file it.",
+            panelTitle: "Stepping away", section: .away,
+            keywords: ["absence", "away prompt", "question", "break threshold"]),
+        SettingsSearchEntry(
+            id: "away.stop", title: "Stop session after",
+            subtitle: "End a session automatically after a long absence.",
+            panelTitle: "Stepping away", section: .away,
+            keywords: ["long away", "cap", "overnight", "sleep", "end session"]),
+        SettingsSearchEntry(
+            id: "away.fullscreen", title: "Full-screen prompt after",
+            subtitle: "Show the away question over the full screen after long absences.",
+            panelTitle: "Stepping away", section: .away,
+            keywords: ["full screen", "overlay", "prompt", "blur"]),
+
+        // Breaks
+        SettingsSearchEntry(
+            id: "breaks.reminders", title: "Remind me to take breaks",
+            subtitle: "Turn break, eye and long-stretch reminders on or off.",
+            panelTitle: "Reminders", section: .breaks,
+            keywords: ["break reminders", "rest", "pomodoro", "rhythm", "steady", "flow", "deep work", "custom", "long break"]),
+        SettingsSearchEntry(
+            id: "breaks.weekday", title: "Weekday plan",
+            subtitle: "Pick a different break rhythm for each day of the week.",
+            panelTitle: "Weekday plan", section: .breaks,
+            keywords: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "schedule", "usual rhythm"]),
+        SettingsSearchEntry(
+            id: "breaks.overrides", title: "Overrides",
+            subtitle: "Temporarily change break reminders for today, this week, month or dates.",
+            panelTitle: "Overrides", section: .breaks,
+            keywords: ["today", "this week", "this month", "dates", "holiday", "snooze"]),
+        SettingsSearchEntry(
+            id: "breaks.hours", title: "Working hours",
+            subtitle: "Limit break reminders to your chosen hours of the day.",
+            panelTitle: "Working hours", section: .breaks,
+            keywords: ["schedule", "quiet hours", "from", "to", "9 to 5"]),
+        SettingsSearchEntry(
+            id: "breaks.eyes", title: "Eyes and long stretches",
+            subtitle: "20-minute eye glance reminders and long-stretch break guard.",
+            panelTitle: "Eyes and long stretches", section: .breaks,
+            keywords: ["eyes", "20-20-20", "eye strain", "long-stretch guard", "guard comes after"]),
+        SettingsSearchEntry(
+            id: "breaks.ends", title: "When a break ends",
+            subtitle: "Play a chime when break time is up and show countdown in menu bar.",
+            panelTitle: "When a break ends", section: .breaks,
+            keywords: ["sound", "chime", "audio", "tink", "play a sound", "countdown", "menu bar"]),
+
+        // AI & Agents
+        SettingsSearchEntry(
+            id: "ai.codingtools", title: "Watch AI coding tools",
+            subtitle: "One-click setup to see when AI agents are working or waiting for approval.",
+            panelTitle: "AI coding tools", section: .aiAgents,
+            keywords: ["claude", "claude code", "codex", "opencode", "cursor", "antigravity", "gemini", "copilot", "pi", "agents", "handoff", "approval", "waiting", "hooks", "connected tools", "manual setup", "clear agent history"]),
+        SettingsSearchEntry(
+            id: "ai.agentpolicy", title: "Agent at work",
+            subtitle: "Decide how sessions behave while an AI agent works without your typing.",
+            panelTitle: "Apps working for you", section: .aiAgents,
+            keywords: ["track separately", "count with my time", "pause quietly", "unattended agent", "notice apps working", "render", "build", "export", "agent time"]),
+        SettingsSearchEntry(
+            id: "ai.ask", title: "Ask Daybook",
+            subtitle: "Toolbar shortcut and Sheet or Side panel placement for ⌘K Ask.",
+            panelTitle: "Ask Daybook", section: .aiAgents,
+            keywords: ["show ask in the toolbar", "open ask in", "open ask", "side panel", "sheet", "sidebar", "inspector", "command-k", "⌘k", "assistant", "sparkles", "question"]),
+        SettingsSearchEntry(
+            id: "ai.ondevice", title: "Use on-device AI",
+            subtitle: "Local on-device AI summaries, suggestions and Ask search.",
+            panelTitle: "On-device AI", section: .aiAgents,
+            keywords: ["apple intelligence", "local ai", "ai", "on device", "notes", "suggestions"]), // name: Apple's
+        SettingsSearchEntry(
+            id: "ai.categories", title: "Let AI assign categories to automatic sessions",
+            subtitle: "Automatically file automatic sessions using on-device AI.",
+            panelTitle: "On-device AI", section: .aiAgents,
+            keywords: ["automatic categories", "ai categories", "auto categorise", "auto categorize", "sparkle"]),
+
+        // Appearance
+        SettingsSearchEntry(
+            id: "appearance.theme", title: "Appearance",
+            subtitle: "Switch between System, Light and Dark appearance.",
+            panelTitle: "Interface", section: .appearance,
+            keywords: ["dark mode", "light mode", "theme", "night mode", "system", "colour scheme"]),
+        SettingsSearchEntry(
+            id: "appearance.density", title: "Interface density",
+            subtitle: "Choose Comfortable spacing or Compact high-density layout.",
+            panelTitle: "Interface", section: .appearance,
+            keywords: ["compact", "comfortable", "spacing", "layout", "dense"]),
+        SettingsSearchEntry(
+            id: "appearance.zoom", title: "Zoom",
+            subtitle: "Scale text and controls from 80% to 160%.",
+            panelTitle: "Interface", section: .appearance,
+            keywords: ["text size", "font size", "bigger", "smaller", "scale", "magnify"]),
+
+        // Story & History
+        SettingsSearchEntry(
+            id: "story.timestamps", title: "Show Story timestamps",
+            subtitle: "Show or hide entry timestamps down the left side of Story.",
+            panelTitle: "Story", section: .story,
+            keywords: ["timeline labels", "times", "timestamps", "story"]),
+        SettingsSearchEntry(
+            id: "story.expand", title: "Expand entry details by default",
+            subtitle: "Open Story rows with app details already expanded.",
+            panelTitle: "Story", section: .story,
+            keywords: ["details", "collapse", "open rows", "story"]),
+        SettingsSearchEntry(
+            id: "story.fold", title: "Fold quiet stretches after",
+            subtitle: "Group consecutive gaps and loose app visits into one line.",
+            panelTitle: "Story", section: .story,
+            keywords: ["quiet fold", "gaps", "group", "collapse"]),
+        SettingsSearchEntry(
+            id: "story.cardapps", title: "Apps shown in a card",
+            subtitle: "How many top apps appear in Story and History cards.",
+            panelTitle: "Story", section: .story,
+            keywords: ["top apps", "rail apps", "card", "count"]),
+        SettingsSearchEntry(
+            id: "story.visits", title: "Recent app visits",
+            subtitle: "How many latest visits list when clicking an app.",
+            panelTitle: "Story", section: .story,
+            keywords: ["sessions per app", "visits", "history"]),
+
+        // Privacy & Data
+        SettingsSearchEntry(
+            id: "privacy.record", title: "Record app use",
+            subtitle: "Record foreground app timing and input counts locally on this Mac.",
+            panelTitle: "App use", section: .tracking,
+            keywords: ["tracking", "recording", "usage", "privacy", "off"]),
+        SettingsSearchEntry(
+            id: "privacy.storage", title: "Privacy",
+            subtitle: "See what Daybook stores locally and what ever leaves this Mac.",
+            panelTitle: "Privacy", section: .data,
+            keywords: ["storage", "local only", "icloud", "disclosure", "data"]),
+        SettingsSearchEntry(
+            id: "privacy.sitesignal", title: "Site signal",
+            subtitle: "Read the kind of site in your front browser tab and remember sites.",
+            panelTitle: "Site signal", section: .data,
+            keywords: ["browser", "tabs", "remember sites", "domains", "accessibility", "youtube", "safari", "chrome", "arc"]),
+        SettingsSearchEntry(
+            id: "privacy.backups", title: "Backups",
+            subtitle: "Automatic iCloud or folder backups, retention and Back Up Now.",
+            panelTitle: "Backups", section: .data,
+            keywords: ["back up automatically", "back up to", "icloud drive", "folder", "external disk", "keep automatic backups", "back up now", "show backups", "export"]),
+        SettingsSearchEntry(
+            id: "privacy.folder", title: "Data folder",
+            subtitle: "Inspect and reveal Daybook's local data directory in Finder.",
+            panelTitle: "Data folder", section: .data,
+            keywords: ["reveal data folder", "location", "finder", "json", "files"]),
+
+        // Updates
+        SettingsSearchEntry(
+            id: "updates.auto", title: "Check for updates automatically",
+            subtitle: "Look for new versions of Daybook on a schedule.",
+            panelTitle: "Automatic updates", section: .updates,
+            keywords: ["sparkle", "how often", "frequency", "daily", "weekly", "fortnightly", "monthly", "when an update is found", "install automatically", "ask first", "check now", "last checked", "check for updates"]),
+
+        // Labs
+        SettingsSearchEntry(
+            id: "labs.handoff", title: "Hand off to agent",
+            subtitle: "Experimental Hand Off button beside Step Away for cloud agent runs.",
+            panelTitle: "Hand off to agent", section: .labs,
+            keywords: ["experimental", "labs", "cloud task", "step back", "agent", "handoff"]),
+
+        // About
+        SettingsSearchEntry(
+            id: "about.diagnostics", title: "Diagnostics",
+            subtitle: "Daybook version, build number, file recovery and accuracy date.",
+            panelTitle: "Diagnostics", section: .advanced,
+            keywords: ["version", "build", "recovery", "app use measured precisely since", "about", "info", "diagnostics"]),
+    ]
+}

@@ -94,6 +94,11 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case updates
     case advanced
     case labs
+    case permissions
+    case keyboard
+    case haptics
+    case aiAgents
+    case story
 
     var id: String { rawValue }
 }
@@ -197,6 +202,12 @@ struct HistorySessionPick: Hashable {
     /// The session whose full report is open over the story, or nil.
     @Published private(set) var reportSession: DaySession?
     @Published var settingsQuery: String = ""
+    /// Panel title briefly pulse-highlighted after jumping from a smart search result.
+    @Published var highlightedSettingsPanel: String?
+    /// Counter bumped on every jump-to-panel request so repeated jumps re-scroll cleanly.
+    @Published private(set) var settingsHighlightToken: UInt64 = 0
+    /// Counter bumped when ⌘F asks the Settings top search bar for focus.
+    @Published private(set) var settingsSearchFocusRequest: UInt64 = 0
     /// Pre-filled search text for Settings › App categories when jumped to from
     /// a timeline app row or session report.
     @Published var appCategorySearch: String = ""
@@ -602,7 +613,26 @@ struct HistorySessionPick: Hashable {
     func openSettings(section: SettingsSection) {
         settingsSection = section
         settingsQuery = ""
+        highlightedSettingsPanel = nil
         openSheet(.settings)
+    }
+
+    func jumpToSettingsPanel(section: SettingsSection, panelTitle: String?) {
+        settingsSection = section
+        settingsQuery = ""
+        highlightedSettingsPanel = panelTitle
+        settingsHighlightToken &+= 1
+        openSheet(.settings)
+    }
+
+    func clearHighlightedSettingsPanel() {
+        if highlightedSettingsPanel != nil {
+            highlightedSettingsPanel = nil
+        }
+    }
+
+    func focusSettingsSearch() {
+        settingsSearchFocusRequest &+= 1
     }
 
     /// Opens Settings › Activities on App categories, optionally pre-filling

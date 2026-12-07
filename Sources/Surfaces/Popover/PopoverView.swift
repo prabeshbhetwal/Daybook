@@ -72,6 +72,9 @@ struct PopoverView: View {
         let content = VStack(alignment: .leading, spacing: metrics.stackSpacing) {
             HeroCard(store: store, intentFocused: $intentFocused,
                      dense: metrics.dense)
+            if store.hasAgentActivitySurfaceContent {
+                AgentAttentionCard(store: store, dense: metrics.dense)
+            }
             if let choice = store.pendingActivityChoice {
                 ActivityQuietChoiceView(store: store, choice: choice)
             }

@@ -176,8 +176,8 @@ enum ReportAndSettingsRedesignChecks: CheckSuite {
             let navigation = MainWindowModel(opening: .story)
             navigation.settingsQuery = "something"
 
-            expect(SettingsPage.activities.sections == [.appCategories, .activities],
-                   "App categories must sit first (above the fold) on Settings › Activities", &problems)
+            expect(SettingsPage.appCategories.sections == [.appCategories],
+                   "App categories sits above the fold on its dedicated page", &problems)
 
             navigation.openAppCategories(search: "  ChatGPT  ")
             expect(navigation.sheet == .settings, "openAppCategories must open Settings", &problems)

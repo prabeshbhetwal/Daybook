@@ -1,0 +1,152 @@
+import SwiftUI
+
+extension SettingsSection {
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .permissions: return "Permissions"
+        case .keyboard: return "Keyboard"
+        case .haptics: return "Haptics"
+        case .focus: return "Sessions"
+        case .categories: return "Categories"
+        case .away: return "Away"
+        case .breaks: return "Breaks"
+        case .automatic: return "Automatic sessions"
+        case .activities: return "Activity rules"
+        case .appCategories: return "App categories"
+        case .aiAgents: return "AI & Agents"
+        case .tracking: return "Recording"
+        case .appearance: return "Appearance"
+        case .story: return "Story & History"
+        case .data: return "Privacy and data"
+        case .updates: return "Updates"
+        case .advanced: return "About"
+        case .labs: return "Labs"
+        }
+    }
+
+    var symbol: String { SettingsPage(section: self).symbol }
+
+    var controlLabels: [String] {
+        switch self {
+        case .general:
+            return ["Open at login", "Show the icon in the menu bar",
+                    "Show the session time in the menu bar", "Dock icon",
+                    "Confirmations", "Ask before changing how a break counts",
+                    "Ask before removing a session", "Getting started"]
+        case .permissions:
+            return ["Permissions"]
+        case .keyboard:
+            return ["Keyboard", "Start or end a session from any app"]
+        case .haptics:
+            return ["Haptic feedback", "Strength", "Style", "Length", "Try haptic feedback"]
+        case .focus:
+            return ["Daily goal", "Daily goals", "Add Goal", "App limit", "Usual pace compares with",
+                    "Streak counts a day after", "Celebrate milestones", "New sessions start as",
+                    "Suggest activities from", "Keep sessions longer than", "Offer to continue for"]
+        case .categories:
+            return ["Categories", "New Category", "Category name", "Icon", "Colour", "Daily goal", "Retire", "Restore",
+                    "Remind me to take breaks during this category", "Counts while watching", "Reset to Default"]
+        case .away:
+            return ["Pause after no input for", "Ask me after", "Stop session after", "Full-screen prompt after"]
+        case .breaks:
+            return ["Remind me to take breaks", "Rhythm", "Work", "Break", "Long break every", "Long break length",
+                    "Weekday plan", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+                    "Usual rhythm", "No reminders", "Overrides", "Today", "This week", "This month", "Dates",
+                    "Working hours", "Eyes", "Long-stretch guard", "Guard comes after",
+                    "Play a sound when a break is over", "Show break countdown in the menu bar"]
+        case .automatic:
+            return ["Guess sessions from the app in front", "Stop a paused automatic session after"]
+        case .activities:
+            return ["Use my activity rules", "Activity rules", "New Rule", "Activity name",
+                    "Start after", "Use this rule", "Running now", "All apps", "Add App…", "Delete Rule"]
+        case .appCategories:
+            return ["App categories", "Search apps", "Recently used", "Changed by you", "All apps",
+                    "Use Daybook's choice"] + AppPurpose.allCases.map(\.displayName)
+        case .aiAgents:
+            return ["Watch AI coding tools", "Connected tools", "Manual setup & other tools", "Clear Agent History",
+                    "Agent at work", "Unattended agent time counts for",
+                    "Notice apps working for you by themselves", "Let your agent tell Daybook when it works",
+                    "Ask Daybook", "Show Ask in the toolbar", "Open Ask", "Open Ask in",
+                    "Let AI assign categories to automatic sessions"]
+                + (ModelGate.modelAvailable ? ["Use on-device AI"] : [])
+        case .tracking:
+            return ["Record app use"]
+        case .appearance:
+            return ["Appearance", "Interface density", "Zoom"]
+        case .story:
+            return ["Show Story timestamps", "Expand entry details by default",
+                    "Fold quiet stretches after", "Apps shown in a card", "Recent app visits"]
+        case .data:
+            return ["Privacy", "Storage", "Backups", "Back up automatically",
+                    "Back up to", "Keep automatic backups", "Last backup", "Next backup", "Back Up Now",
+                    "Show Backups", "Reveal Data Folder", "Site signal", "Read the kind of site in the front browser tab",
+                    "Remember sites"]
+        case .updates:
+            return ["Check for updates automatically", "How often", "When an update is found",
+                    "Check for Updates", "Last checked"]
+        case .advanced:
+            return ["Version", "Build", "Recovery", "App use measured precisely since"]
+        case .labs:
+            return ["Labs", "Hand off to agent"]
+        }
+    }
+
+    var mutableControlKeys: [SettingsControlKey] {
+        switch self {
+        case .general: return [.openAtLogin, .menuBarIcon, .menuBarTime, .dockIcon, .confirmations]
+        case .permissions: return []
+        case .keyboard: return []
+        case .haptics: return [.haptics, .hapticStrength, .hapticStyle, .hapticDuration]
+        case .focus: return [.dailyGoal, .paceWindow, .suggestionWindow, .streakMinimum, .rewards, .defaultCategory,
+                             .minimumSession, .continueWindow]
+        case .categories: return [.categories]
+        case .away: return [.idlePause, .breakThreshold, .longAwayCap, .fullPromptAfter]
+        case .breaks: return [.reminders, .breakRhythm, .breakWeekdays, .breakOverrides, .workingHours, .breakEyes,
+                              .breakGuard, .breakOverSound, .menuBarShowsBreakCountdown]
+        case .automatic: return [.automaticSessions, .automaticGap]
+        case .activities: return [.activityRuleAutomation, .activityRules]
+        case .appCategories: return [.appCategories]
+        case .aiAgents: return [.agentQuiet, .agentLimit, .appsAtWork, .askButton, .askPlacement, .appleIntelligence]
+        case .tracking: return [.usageRecording]
+        case .appearance: return [.appearance, .density, .zoom]
+        case .story: return [.timelineLabels, .entryDetails, .quietFold, .railApps, .sessionsPerApp]
+        case .data: return [.backupSchedule, .backupDestination, .backupRetention]
+        case .updates: return [.updateChecks, .updateFrequency, .updateInstall]
+        case .advanced: return []
+        case .labs: return [.handOff]
+        }
+    }
+
+    static func matching(_ query: String) -> [SettingsSection] {
+        SettingsSearchEngine.matchingSections(query)
+    }
+}
+
+extension SettingsControlKey {
+    var searchTerms: [String] {
+        switch self {
+        case .zoom: return ["Text size", "Bigger", "Smaller", "Scale"]
+        case .appearance: return ["Dark mode", "Light mode", "Theme"]
+        case .haptics: return ["MX Master 4", "Mouse", "Trackpad", "Input Monitoring", "Vibration", "Permissions"]
+        case .hapticStrength: return ["Subtle", "Balanced", "Strong", "Intensity", "Haptic"]
+        case .hapticStyle: return ["Single tap", "Double tap", "Long roll", "Pattern", "Haptic"]
+        case .hapticDuration: return ["Short", "Medium", "Long", "Duration", "Haptic"]
+        case .confirmations: return ["Don't ask again", "Warnings", "Dialogs"]
+        case .agentQuiet: return ["AI", "Agent", "Claude", "Codex", "OpenCode", "Cursor", "Gemini", "Antigravity", "Hooks",
+                                   "Render", "Export", "Build", "Track separately", "Count with my time"]
+        case .agentLimit: return ["Unattended", "Agent limit", "No limit"]
+        case .handOff: return ["Experimental", "Agent", "Step back", "Cloud task", "Hand off"]
+        case .breakRhythm: return BreakPreset.allCases.map(\.title)
+        case .backupSchedule: return ["iCloud", "Schedule", "Copy"]
+        case .backupDestination: return ["iCloud Drive", "Folder", "External disk"]
+        // Rows say "on-device AI"; Apple's name for its model still finds them.
+        case .askButton: return ["Apple Intelligence", "On-device AI", "Question", "Command-K", "Sparkles", "Assistant"] // name: Apple's
+        case .appleIntelligence: return ["Apple Intelligence"] // name: Apple's
+        case .askPlacement: return ["Side panel", "Sheet", "Sidebar", "Inspector", "Panel"]
+        case .appCategories: return ["Coding", "AI", "Browser", "Messaging", "Communication", "Research", "Media",
+                                     "Utility", "Purpose", "Kind of work"]
+        default: return []
+        }
+    }
+}

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Settings → Privacy & Data and About & Updates: what is kept and where, its
@@ -16,12 +17,6 @@ extension SettingsGroups {
                 }
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
-                // Without a usable on-device model there is nothing to switch.
-                if ModelGate.modelAvailable {
-                    rowDivider
-                    toggleRow("Use on-device AI", detail: "For notes and suggestions. Nothing leaves this Mac.",
-                              isOn: $model.useAppleIntelligence)
-                }
             }
             SiteSignalSection(groups: self, onDeviceAI: ModelGate.modelAvailable && model.useAppleIntelligence)
 
@@ -135,60 +130,101 @@ extension SettingsGroups {
     }
 
     /// Sparkle reads the release feed on GitHub; only the version is sent.
+    /// Layout mirrors Tessera's Updates screen: top status/action card followed
+    /// by Automatic updates with segmented frequency and calm footnote below.
     var updates: some View {
-        SurfacePanel(title: "Updates", layout: layout) {
-            if model.updater == nil {
-                explanation("Only the installed app checks for updates.")
-            } else {
-                toggleRow("Check for updates automatically", detail: "Sends only the version number.",
+        VStack(alignment: .leading, spacing: layout.panelSpacing) {
+            SurfacePanel(layout: layout, showsHeader: false) {
+                if model.updater == nil {
+                    readOnlyRow("Last checked", value: "Local build")
+                    explanation("Only the installed app checks for updates.")
+                } else {
+                    readOnlyRow("Last checked", value: lastUpdateCheckShort)
+                    HStack {
+                        Button("Check Now") { model.updater?.checkForUpdates() }
+                            .buttonStyle(.bordered)
+                            .disabled(model.updater?.canCheckForUpdates != true)
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+
+            SurfacePanel(title: "Automatic updates",
+                         footnote: "Sends only your version number.",
+                         layout: layout) {
+                toggleRow("Check for updates automatically",
                           isOn: $model.checksForUpdatesAutomatically)
+                    .disabled(model.updater == nil)
                 rowDivider
                 preferenceRow("How often") {
-                    RowMenu("How often to check for updates", selection: $model.updateFrequency,
-                            options: UpdateFrequency.allCases) { $0.title }
-                        .disabled(!model.checksForUpdatesAutomatically)
+                    Picker("How often", selection: $model.updateFrequency) {
+                        ForEach(UpdateFrequency.allCases) { freq in
+                            Text(freq.title).tag(freq)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(Tokens.Zoom.controlSize(.regular))
+                    .frame(minWidth: 280.zoomed)
+                    .disabled(model.updater == nil || !model.checksForUpdatesAutomatically)
+                    .accessibilityLabel("How often to check for updates")
                 }
                 rowDivider
                 preferenceRow("When an update is found", detail: model.updateInstallMode.detail) {
                     RowMenu("When an update is found", selection: $model.updateInstallMode,
                             options: UpdateInstallMode.allCases) { $0.title }
-                }
-                rowDivider
-                preferenceRow("Check for Updates", detail: lastUpdateCheck) {
-                    Button("Check Now") { model.updater?.checkForUpdates() }
-                        .disabled(model.updater?.canCheckForUpdates != true)
+                        .disabled(model.updater == nil)
                 }
             }
         }
     }
 
-    private var lastUpdateCheck: String {
-        guard let date = model.updater?.lastCheck else { return "Not checked yet." }
+    private var lastUpdateCheckShort: String {
+        guard let date = model.updater?.lastCheck else { return "Not checked yet" }
         let day = Tokens.dayLabel(date)
         let when = ["Today", "Yesterday"].contains(day) ? day.lowercased() : "on \(day)"
-        return "Last checked \(when) at \(Tokens.timeOfDayOnly(date))."
+        return "\(when.capitalized) at \(Tokens.timeOfDayOnly(date))"
     }
 
     var advanced: some View {
-        SurfacePanel(title: "Diagnostics", layout: layout) {
-            readOnlyRow("Version", value: model.diagnostics.version)
-            rowDivider
-            readOnlyRow("Build", value: model.diagnostics.build)
-            rowDivider
-            readOnlyRow("Recovery", value: model.diagnostics.recoverySummary,
-                        detail: "Unreadable files are set aside, never overwritten.",
-                        valueLayout: .statusBlock)
-            rowDivider
-            readOnlyRow("App use measured precisely since",
-                        value: model.diagnostics.usageAccuracyEpoch.map(
-                            SettingsDiagnostics.accuracyEpochLabel)
-                            ?? "Not established",
-                        detail: "Earlier records may include time away.")
-            // Only an upgrade from the oldest format leaves this copy;
-            // without one the row said nothing worth reading.
-            if let backup = model.diagnostics.legacyBackupURL {
+        VStack(alignment: .leading, spacing: layout.panelSpacing) {
+            SurfacePanel(layout: layout, showsHeader: false) {
+                HStack(spacing: Tokens.Space.m) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 44.zoomed, height: 44.zoomed)
+                        .clipShape(RoundedRectangle(cornerRadius: 10.zoomed, style: .continuous))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2.zoomed) {
+                        Text("Daybook")
+                            .font(Tokens.Typography.heading)
+                        Text("Version \(model.diagnostics.version) (Build \(model.diagnostics.build))")
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+
+            SurfacePanel(title: "Diagnostics", layout: layout) {
+                readOnlyRow("Version", value: model.diagnostics.version)
                 rowDivider
-                readOnlyRow("Backup of older app use", value: backup.path, valueLayout: .statusBlock)
+                readOnlyRow("Build", value: model.diagnostics.build)
+                rowDivider
+                readOnlyRow("Recovery", value: model.diagnostics.recoverySummary,
+                            detail: "Unreadable files are set aside, never overwritten.",
+                            valueLayout: .statusBlock)
+                rowDivider
+                readOnlyRow("App use measured precisely since",
+                            value: model.diagnostics.usageAccuracyEpoch.map(
+                                SettingsDiagnostics.accuracyEpochLabel)
+                                ?? "Not established",
+                            detail: "Earlier records may include time away.")
+                if let backup = model.diagnostics.legacyBackupURL {
+                    rowDivider
+                    readOnlyRow("Backup of older app use", value: backup.path, valueLayout: .statusBlock)
+                }
             }
         }
     }

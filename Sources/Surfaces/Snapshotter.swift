@@ -18,6 +18,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case awayQuick, awayFull, awayQuickFailure, awayFullFailure, rewardEarned, settingsHelp, storyPhases
     case storyOrigin, storySplit, storyAI
     case focusHandedOff, settingsLabs
+    case settingsPermissions, settingsKeyboard, settingsHaptics, settingsAIAgents, settingsStory
 
     var id: String { rawValue }
 
@@ -33,6 +34,11 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .focusAgentLane: return "Focus — an agent worked while you were away"
         case .focusHandedOff: return "Focus — handed off to an agent"
         case .settingsLabs: return "Settings — Labs"
+        case .settingsPermissions: return "Settings — Permissions"
+        case .settingsKeyboard: return "Settings — Keyboard"
+        case .settingsHaptics: return "Settings — Haptics"
+        case .settingsAIAgents: return "Settings — AI & Agents"
+        case .settingsStory: return "Settings — Story & History"
         case .todayHistory: return "Today — history"
         case .todayHistoryExpanded: return "Today — history expanded recap"
         case .reviewHistorySelection: return "History — a day open"
@@ -110,6 +116,11 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .settingsLabs: return .labs
         case .settingsActivityRules: return .activities
         case .settingsAppCategories: return .appCategories
+        case .settingsPermissions: return .permissions
+        case .settingsKeyboard: return .keyboard
+        case .settingsHaptics: return .haptics
+        case .settingsAIAgents: return .aiAgents
+        case .settingsStory: return .story
         default: return nil
         }
     }
@@ -155,7 +166,8 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
             return .story
         case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsAutomatic,
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
-             .settingsActivityRules, .settingsAppCategories, .settingsLabs:
+             .settingsActivityRules, .settingsAppCategories, .settingsLabs,
+             .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory:
             return .settings
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
              .storyOrigin, .storySplit, .storyAI:
@@ -529,7 +541,8 @@ enum Snapshotter {
             return nameSuggestionStore(earlier: scenario == .storyNameSuggestionEarlier)
         case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsAutomatic,
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
-             .settingsActivityRules, .settingsAppCategories, .settingsLabs:
+             .settingsActivityRules, .settingsAppCategories, .settingsLabs,
+             .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory:
             return FixtureFactory.store(for: .running)
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
              .storyOrigin, .storySplit, .storyAI:

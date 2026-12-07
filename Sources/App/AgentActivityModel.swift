@@ -1,0 +1,559 @@
+import AppKit
+import Combine
+import Foundation
+
+/// App-layer owner for AI Agent Activity & Human Handoffs.
+///
+/// Owns the Core engine, daily archive, per-adapter opt-in preferences, local
+/// Unix socket receiver, and optional reversible auto-installer for supported
+/// AI coding tools.
+///
+/// When every adapter is off (default):
+/// - The Unix socket is not created or bound.
+/// - Zero background activity runs.
+/// - No external tool configuration files are touched until the user explicitly
+///   confirms in the Connect AI Tools sheet.
+final class AgentActivityModel: ObservableObject {
+
+    enum SetupPurpose: Equatable {
+        case turnOn
+        case chooseTools
+
+        var title: String {
+            switch self {
+            case .turnOn: return "Connect AI coding tools"
+            case .chooseTools: return "Choose AI coding tools"
+            }
+        }
+
+        var confirmTitle: String {
+            switch self {
+            case .turnOn: return "Connect"
+            case .chooseTools: return "Save"
+            }
+        }
+    }
+
+    struct SetupCandidate: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let capability: String
+        let detectedOnMac: Bool
+        var ticked: Bool
+        let alreadyConfigured: Bool
+    }
+
+    struct SetupSession: Equatable {
+        let purpose: SetupPurpose
+        var candidates: [SetupCandidate]
+    }
+
+    static let unavailable = AgentActivityModel(
+        preferences: AgentActivityPreferences(defaults: MemoryDefaults.suite(named: "fc-agent-unavailable") ?? .standard),
+        archive: AgentActivityArchive(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("daybook-agent-unavailable", isDirectory: true)),
+        socketURL: nil,
+        installer: nil,
+        startsReceiver: false)
+
+    let preferences: AgentActivityPreferences
+    let archive: AgentActivityArchive
+    let engine: AgentActivityEngine
+    let socketURL: URL?
+    let installer: AgentAdapterInstaller?
+
+    private let now: () -> Date
+    private let calendar: () -> Calendar
+    private let startsReceiver: Bool
+    private var receiver: AgentEventReceiver?
+    private var lastPruneDay: Date?
+    private var lastTickSecond: Int = 0
+    private var calendarObserver: NSObjectProtocol?
+
+    @Published private(set) var enabledAdapterIDs: Set<String>
+    @Published private(set) var attentionItems: [AgentAttentionItem] = []
+    @Published private(set) var workingItems: [AgentWorkingItem] = []
+    @Published private(set) var todayAccounting: AgentDayAccounting = .empty
+    @Published private(set) var isListening: Bool = false
+    @Published private(set) var rejectedEventCount: Int = 0
+    @Published private(set) var detectedTools: [AgentAdapterInstaller.DetectedTool] = []
+    @Published private(set) var installErrors: [String: String] = [:]
+    @Published var setupSession: SetupSession?
+    /// Bumped when live or archived agent state changes so `SessionStore` observers
+    /// (MenuBarLabelModel, SessionUnderline, PopoverView) stay in sync.
+    var onStateChanged: (() -> Void)?
+
+    init(preferences: AgentActivityPreferences,
+         archive: AgentActivityArchive,
+         socketURL: URL?,
+         installer: AgentAdapterInstaller? = nil,
+         startsReceiver: Bool = true,
+         policy: AgentActivityEngine.Policy = .default,
+         now: @escaping () -> Date = Date.init,
+         calendar: @escaping () -> Calendar = { Calendar.current }) {
+        self.preferences = preferences
+        self.archive = archive
+        self.socketURL = socketURL
+        self.installer = installer
+        self.startsReceiver = startsReceiver
+        self.now = now
+        self.calendar = calendar
+
+        let enabled = preferences.enabledAdapterIDs
+        self.enabledAdapterIDs = enabled
+        self.engine = AgentActivityEngine(now: now, policy: policy, enabledAdapterIDs: enabled)
+
+        self.engine.onIntervalRecorded = { [weak self] interval in
+            guard let self else { return }
+            do {
+                try self.archive.append(interval)
+            } catch {
+                Diagnostics.log("failed to persist agent activity interval: \(error)")
+            }
+        }
+
+        // Load today's already-recorded intervals so historical agent/wait totals survive relaunch
+        // without restoring stale live alerts.
+        if let bounds = SessionRecord.dayBounds(now(), calendar: calendar()) {
+            let todayClosed = archive.intervals(in: DateInterval(start: bounds.start, end: bounds.end))
+            engine.loadRecordedIntervals(todayClosed)
+        }
+
+        if let installer {
+            if !enabled.isEmpty {
+                _ = installer.stageBundledHelpers()
+            }
+            self.detectedTools = installer.detectAll()
+        }
+
+        syncReceiverState()
+        publishState()
+
+        if startsReceiver {
+            calendarObserver = NotificationCenter.default.addObserver(
+                forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+                self?.refresh(pruneIfNeeded: true)
+            }
+        }
+    }
+
+    deinit {
+        if let observer = calendarObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        receiver?.stop()
+    }
+
+    static func live(defaults: UserDefaults = .standard,
+                     dataDirectory: URL = SessionArchive.defaultDirectory) -> AgentActivityModel {
+        let installer = AgentAdapterInstaller(
+            adaptersRoot: dataDirectory.appendingPathComponent(AgentAdapterInstaller.folderName, isDirectory: true))
+        return AgentActivityModel(
+            preferences: AgentActivityPreferences(defaults: defaults),
+            archive: AgentActivityArchive(directory: dataDirectory.appendingPathComponent(AgentActivityArchive.folderName)),
+            socketURL: dataDirectory.appendingPathComponent(AgentAdapterRegistry.socketFileName),
+            installer: installer,
+            startsReceiver: true)
+    }
+
+    // MARK: - Plain-English Read Models (Settings & Onboarding)
+
+    var isMasterEnabled: Bool { !enabledAdapterIDs.isEmpty }
+
+    var connectedDescriptors: [AgentAdapterDescriptor] {
+        AgentAdapterRegistry.descriptors.filter { enabledAdapterIDs.contains($0.id) }
+    }
+
+    var manualDescriptors: [AgentAdapterDescriptor] {
+        AgentAdapterRegistry.descriptors.filter { !$0.supportsAutomaticSetup }
+    }
+
+    var detectedAutomaticDescriptors: [AgentAdapterDescriptor] {
+        let installedIDs = Set(detectedTools.filter { $0.installed && $0.supportsAutomaticSetup }.map(\.id))
+        return AgentAdapterRegistry.descriptors.filter { installedIDs.contains($0.id) }
+    }
+
+    /// Plain comma-separated list of supported tools detected on this Mac.
+    var detectedNamesSummary: String? {
+        let names = detectedAutomaticDescriptors.map(\.plainTitle)
+        guard !names.isEmpty else { return nil }
+        return names.joined(separator: ", ")
+    }
+
+    var masterStatusText: String {
+        if !attentionItems.isEmpty {
+            return attentionItems.count == 1
+                ? "1 tool needs your attention"
+                : "\(attentionItems.count) tools need your attention"
+        }
+        guard isMasterEnabled else {
+            if let names = detectedNamesSummary {
+                return "Off. Found on this Mac: \(names)."
+            }
+            return "Off. See when an AI coding tool is working or waiting for you."
+        }
+        let autoCount = connectedDescriptors.filter(\.supportsAutomaticSetup).count
+        let manualCount = connectedDescriptors.count - autoCount
+        let total = connectedDescriptors.count
+        if autoCount > 0 && manualCount == 0 {
+            return total == 1 ? "Connected to 1 tool" : "Connected to \(total) tools"
+        }
+        if autoCount == 0 && manualCount > 0 {
+            return manualCount == 1 ? "Listening for 1 manual tool" : "Listening for \(manualCount) manual tools"
+        }
+        return "Connected to \(total) tools"
+    }
+
+    func plainStatusText(for id: String, at moment: Date? = nil) -> String {
+        guard isAdapterEnabled(id) else { return "Off" }
+        if installErrors[id] != nil {
+            return "Needs manual setup"
+        }
+        let waiting = engine.waitingSessionCount(forAdapterID: id)
+        if waiting > 0 {
+            let needsInput = attentionItems.contains { $0.adapterID == id && $0.primaryWaitKind == .input }
+            return needsInput ? "Waiting for reply" : "Waiting for approval"
+        }
+        let active = engine.activeSessionCount(forAdapterID: id)
+        if active > 0 {
+            return active == 1 ? "Working" : "\(active) working"
+        }
+        if let last = engine.lastEventDate(forAdapterID: id) {
+            let age = max(0, (moment ?? now()).timeIntervalSince(last))
+            if age < 60 { return "Connected" }
+            return "Ready"
+        }
+        return "Ready"
+    }
+
+    // MARK: - One-Click Setup Sheet Flow
+
+    func refreshDetectedTools() {
+        guard let installer else { return }
+        let fresh = installer.detectAll()
+        if fresh != detectedTools {
+            detectedTools = fresh
+        }
+    }
+
+    func beginSetup(purpose: SetupPurpose) {
+        refreshDetectedTools()
+        let detectedByID = Dictionary(uniqueKeysWithValues: detectedTools.map { ($0.id, $0) })
+        let candidates = AgentAdapterRegistry.descriptors
+            .filter(\.supportsAutomaticSetup)
+            .map { desc -> SetupCandidate in
+                let info = detectedByID[desc.id]
+                let installed = info?.installed ?? false
+                let configured = info?.configuredInTool ?? false
+                let ticked: Bool
+                if purpose == .turnOn && enabledAdapterIDs.isEmpty {
+                    ticked = installed
+                } else {
+                    ticked = enabledAdapterIDs.contains(desc.id)
+                }
+                return SetupCandidate(
+                    id: desc.id,
+                    title: desc.plainTitle,
+                    capability: desc.plainCapabilitySummary,
+                    detectedOnMac: installed,
+                    ticked: ticked,
+                    alreadyConfigured: configured)
+            }
+        setupSession = SetupSession(purpose: purpose, candidates: candidates)
+    }
+
+    func setCandidateTicked(_ id: String, _ ticked: Bool) {
+        guard var session = setupSession,
+              let idx = session.candidates.firstIndex(where: { $0.id == id }) else { return }
+        session.candidates[idx].ticked = ticked
+        setupSession = session
+    }
+
+    var canConfirmSetup: Bool {
+        guard let session = setupSession else { return false }
+        if session.purpose == .turnOn {
+            return session.candidates.contains(where: \.ticked)
+        }
+        return true
+    }
+
+    func cancelSetup() {
+        setupSession = nil
+    }
+
+    /// Applies the user's explicit selection in the Connect sheet: automatically
+    /// installs Daybook's read-only observer for ticked tools and cleanly removes
+    /// it from unticked tools.
+    func confirmSetup() {
+        guard let session = setupSession else { return }
+        var errors = installErrors
+
+        for candidate in session.candidates {
+            if candidate.ticked {
+                if let installer {
+                    switch installer.install(adapterID: candidate.id) {
+                    case .success:
+                        errors.removeValue(forKey: candidate.id)
+                    case .failure(let err):
+                        errors[candidate.id] = err.plainMessage
+                    }
+                }
+                preferences.setEnabled(true, for: candidate.id)
+            } else {
+                let wasActive = enabledAdapterIDs.contains(candidate.id) || candidate.alreadyConfigured
+                if wasActive, let installer {
+                    _ = installer.uninstall(adapterID: candidate.id)
+                }
+                errors.removeValue(forKey: candidate.id)
+                preferences.setEnabled(false, for: candidate.id)
+                engine.clearLiveState(forAdapterID: candidate.id)
+            }
+        }
+
+        installErrors = errors
+        let updated = preferences.enabledAdapterIDs
+        enabledAdapterIDs = updated
+        engine.enabledAdapterIDs = updated
+        setupSession = nil
+        refreshDetectedTools()
+        syncReceiverState()
+        publishState()
+    }
+
+    /// Turns off every AI tool observer, cleanly removing Daybook's entries from
+    /// all auto-configured tools and unlinking the local Unix socket.
+    func turnOffAll() {
+        let autoIDs = AgentAdapterRegistry.descriptors.filter(\.supportsAutomaticSetup).map(\.id)
+        for id in autoIDs {
+            if let installer, enabledAdapterIDs.contains(id) || installer.isConfigured(adapterID: id) {
+                _ = installer.uninstall(adapterID: id)
+            }
+        }
+        for id in enabledAdapterIDs {
+            preferences.setEnabled(false, for: id)
+            engine.clearLiveState(forAdapterID: id)
+        }
+        installErrors = [:]
+        enabledAdapterIDs = []
+        engine.enabledAdapterIDs = []
+        setupSession = nil
+        refreshDetectedTools()
+        syncReceiverState()
+        publishState()
+    }
+
+    // MARK: - Opt-in Adapter Controls (Direct & Manual Tools)
+
+    func isAdapterEnabled(_ id: String) -> Bool {
+        enabledAdapterIDs.contains(id)
+    }
+
+    func setAdapterEnabled(_ enabled: Bool, id: String) {
+        preferences.setEnabled(enabled, for: id)
+        let updated = preferences.enabledAdapterIDs
+        enabledAdapterIDs = updated
+        engine.enabledAdapterIDs = updated
+        if !enabled {
+            engine.clearLiveState(forAdapterID: id)
+            installErrors.removeValue(forKey: id)
+        }
+        syncReceiverState()
+        publishState()
+    }
+
+    /// Enables or disables a manual-setup adapter (`codex-app-server`, `pi`, `custom`),
+    /// staging bundled helpers onto disk immediately so copied commands work right away.
+    func setManualAdapterEnabled(_ enabled: Bool, id: String) {
+        if enabled {
+            _ = installer?.stageBundledHelpers()
+        }
+        setAdapterEnabled(enabled, id: id)
+    }
+
+    /// Descriptive live status for one adapter row (preserved for tests & diagnostics).
+    func adapterStatusText(for id: String, at moment: Date? = nil) -> String {
+        guard isAdapterEnabled(id) else { return "Off" }
+        let at = moment ?? now()
+        let waiting = engine.waitingSessionCount(forAdapterID: id)
+        let active = engine.activeSessionCount(forAdapterID: id)
+        if waiting > 0 {
+            return waiting == 1 ? "Needs attention (1 waiting)" : "Needs attention (\(waiting) waiting)"
+        }
+        if active > 0 {
+            return active == 1 ? "1 session working" : "\(active) sessions working"
+        }
+        if let last = engine.lastEventDate(forAdapterID: id) {
+            let age = max(0, at.timeIntervalSince(last))
+            if age < 60 { return "Active · last event just now" }
+            return "Ready · last event \(Tokens.duration(age)) ago"
+        }
+        return isListening ? "Listening · no events yet" : "Enabled"
+    }
+
+    func manualCommand(for id: String) -> String {
+        let resolvedInstaller = installer ?? AgentAdapterInstaller()
+        return AgentAdapterRegistry.descriptor(for: id)?.manualCopyCommand(installer: resolvedInstaller) ?? ""
+    }
+
+    func manualSteps(for id: String) -> [String] {
+        let resolvedInstaller = installer ?? AgentAdapterInstaller()
+        return AgentAdapterRegistry.descriptor(for: id)?.plainManualSteps(installer: resolvedInstaller) ?? []
+    }
+
+    func copyManualCommand(for id: String) {
+        _ = installer?.stageBundledHelpers()
+        let command = manualCommand(for: id)
+        guard !command.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(command, forType: .string)
+    }
+
+    func copySetupInstructions(for id: String) {
+        copyManualCommand(for: id)
+    }
+
+    func clearRecordedActivity() {
+        archive.clearAll()
+        engine.clearRecordedIntervals()
+        publishState()
+    }
+
+    // MARK: - Event Ingestion & Lifecycle
+
+    @discardableResult
+    func ingest(_ event: AgentActivityEvent) -> AgentActivityEngine.IngestOutcome {
+        let outcome = engine.ingest(event)
+        if outcome == .applied {
+            publishState()
+        }
+        return outcome
+    }
+
+    @discardableResult
+    func ingestRawData(_ data: Data) -> Int {
+        switch AgentAdapterRawEnvelope.normalizeIncoming(data, fallbackTimestamp: now()) {
+        case .success(let events):
+            var applied = 0
+            for event in events {
+                if engine.ingest(event) == .applied { applied += 1 }
+            }
+            if applied > 0 { publishState() }
+            return applied
+        case .failure:
+            rejectedEventCount += 1
+            return 0
+        }
+    }
+
+    /// Called from Daybook's single existing 1 Hz ticker (`SessionStore.runTick`).
+    /// Never spawns its own repeating timer.
+    func tick(step: Int) {
+        guard !enabledAdapterIDs.isEmpty else { return }
+        if step - lastTickSecond >= 5 || step < lastTickSecond {
+            lastTickSecond = step
+            let expired = engine.expireStale(at: now())
+            if expired > 0 { publishState() }
+        }
+        pruneOncePerDayIfNeeded()
+    }
+
+    func handleSleepWake() {
+        guard !enabledAdapterIDs.isEmpty else { return }
+        engine.handleSleepWake(at: now())
+        publishState()
+    }
+
+    func refresh(pruneIfNeeded: Bool = false) {
+        if pruneIfNeeded { pruneOncePerDayIfNeeded() }
+        publishState()
+    }
+
+    func shutdown() {
+        receiver?.stop()
+        if isListening { isListening = false }
+    }
+
+    // MARK: - Day Summary (strictly separate from human totals)
+
+    /// Returns agent work and wait totals for `day`, keeping human coding spans
+    /// strictly separate and never altering Daybook's human accounting.
+    func accounting(on day: Date, humanSpans: [HumanCodingSpan] = []) -> AgentDayAccounting {
+        guard let bounds = SessionRecord.dayBounds(day, calendar: calendar()) else { return .empty }
+        let window = DateInterval(start: bounds.start, end: bounds.end)
+        let archived = archive.intervals(in: window)
+        let live = engine.intervals(at: now()).filter { $0.start < window.end && $0.end > window.start }
+        var byID: [UUID: AgentActivityInterval] = [:]
+        for item in archived { byID[item.id] = item }
+        for item in live { byID[item.id] = item }
+        return AgentAttribution.summarize(in: window, humanSpans: humanSpans, agentIntervals: Array(byID.values))
+    }
+
+    // MARK: - Private
+
+    private func syncReceiverState() {
+        guard startsReceiver, let socketURL else {
+            if isListening { isListening = false }
+            return
+        }
+        if enabledAdapterIDs.isEmpty {
+            receiver?.stop()
+            receiver = nil
+            if isListening { isListening = false }
+            return
+        }
+        if receiver == nil {
+            let created = AgentEventReceiver(
+                socketURL: socketURL,
+                now: now,
+                onEvents: { [weak self] events in
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        var changed = false
+                        for event in events {
+                            if self.engine.ingest(event) == .applied { changed = true }
+                        }
+                        if changed { self.publishState() }
+                    }
+                },
+                onRejected: { [weak self] _ in
+                    DispatchQueue.main.async { [weak self] in
+                        self?.rejectedEventCount += 1
+                    }
+                })
+            let started = created.start()
+            receiver = started ? created : nil
+            isListening = started
+        }
+    }
+
+    private func pruneOncePerDayIfNeeded() {
+        let cal = calendar()
+        let today = cal.startOfDay(for: now())
+        guard lastPruneDay != today else { return }
+        lastPruneDay = today
+        archive.prune(olderThan: ActivityConstants.defaultBeatRetentionDays, now: now())
+    }
+
+    private func publishState() {
+        let nextAttention = engine.attentionItems
+        let nextWorking = engine.workingItems
+        let nextToday = accounting(on: now())
+
+        var changed = false
+        if attentionItems != nextAttention {
+            attentionItems = nextAttention
+            changed = true
+        }
+        if workingItems != nextWorking {
+            workingItems = nextWorking
+            changed = true
+        }
+        if todayAccounting != nextToday {
+            todayAccounting = nextToday
+            changed = true
+        }
+        if changed {
+            onStateChanged?()
+        }
+    }
+}

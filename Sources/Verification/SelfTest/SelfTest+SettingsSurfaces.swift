@@ -89,18 +89,18 @@ extension SelfTest {
         var problems: [String] = []
         let expectedTitles = [
             "General", "Sessions", "Categories", "Away", "Breaks", "Automatic sessions",
-            "Activity rules", "App categories", "Recording", "Appearance", "Privacy and data", "Updates", "Advanced",
-            "Labs"
+            "Activity rules", "App categories", "Recording", "Appearance", "Privacy and data", "Updates", "About",
+            "Labs", "Permissions", "Keyboard", "Haptics", "AI & Agents", "Story & History"
         ]
         expect(SettingsSection.allCases.map(\.title) == expectedTitles,
-               "all fourteen Settings groups retain their approved order and titles", &problems)
+               "all nineteen Settings sections retain their approved order and titles", &problems)
         expect(SettingsSection.allCases.allSatisfy {
             !$0.symbol.isEmpty && !$0.controlLabels.isEmpty
-        }, "every Settings group exposes a symbol and searchable control labels", &problems)
-        expect(SettingsSection.matching("goal").map(\.title) == ["Sessions"],
-               "searching goal returns Sessions", &problems)
-        expect(SettingsSection.matching("privacy").map(\.title) == ["Privacy and data"],
-               "searching privacy returns Privacy and data", &problems)
+        }, "every Settings section exposes a symbol and searchable control labels", &problems)
+        expect(SettingsSection.matching("goal").first?.title == "Sessions",
+               "searching goal ranks Sessions first", &problems)
+        expect(SettingsPage.matching("privacy").map(\.title) == ["Privacy & Data"],
+               "searching privacy returns Privacy & Data", &problems)
 
         let expectedControls: Set<SettingsControlKey> = [
             .dailyGoal, .categories, .breakThreshold, .longAwayCap, .fullPromptAfter,

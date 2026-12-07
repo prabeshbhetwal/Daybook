@@ -1,0 +1,190 @@
+import AppKit
+import SwiftUI
+
+/// Pure presentation helpers for Daybook's compact agent status surfaces.
+/// Keeps formatting testable and guarantees zero hard-coded provider switches.
+enum AgentAttentionPresentation {
+    static func title(for item: AgentAttentionItem) -> String {
+        if let workspace = item.workspaceName, !workspace.isEmpty {
+            return "\(item.providerDisplayName) · \(workspace)"
+        }
+        return item.providerDisplayName
+    }
+
+    static func detail(for item: AgentAttentionItem, now: Date) -> String {
+        let elapsed = max(0, now.timeIntervalSince(item.waitingSince))
+        let waitText = elapsed >= 60 ? Tokens.duration(elapsed) : "just now"
+        var parts = [item.primaryWaitKind.displayName, waitText]
+        if item.pendingCount > 1 {
+            parts.append("\(item.pendingCount) pending")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    static func sourceCaption(for item: AgentAttentionItem) -> String {
+        if item.workspaceName == nil {
+            return "\(item.mode.displayName) · Workspace unknown"
+        }
+        return item.mode.displayName
+    }
+
+    static func workingSummary(_ items: [AgentWorkingItem]) -> String? {
+        guard !items.isEmpty else { return nil }
+        let labels = items.prefix(2).map { item -> String in
+            if let ws = item.workspaceName, !ws.isEmpty {
+                return "\(item.providerDisplayName) (\(ws))"
+            }
+            return item.providerDisplayName
+        }
+        let remainder = items.count - labels.count
+        let suffix = remainder > 0 ? " +\(remainder)" : ""
+        let prefix = items.count == 1 ? "Working: " : "Working (\(items.count)): "
+        return prefix + labels.joined(separator: ", ") + suffix
+    }
+
+    /// Separate summary of recorded agent waits today (never added to or
+    /// subtracted from human coding time).
+    static func todayWaitFootnote(_ accounting: AgentDayAccounting) -> String? {
+        let confirmed = accounting.confirmedWaitSeconds
+        let uncertain = accounting.uncertainWaitSeconds
+        guard confirmed >= 60 || uncertain >= 60 else { return nil }
+        var parts: [String] = []
+        if confirmed >= 60 {
+            parts.append("Confirmed agent waits today: \(Tokens.duration(confirmed))")
+        }
+        if uncertain >= 60 {
+            parts.append("unconfirmed after disconnect: \(Tokens.duration(uncertain))")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Compact operational status card shown inside the menu-bar popover ONLY when
+/// opted-in adapters report waiting or active AI coding agents.
+struct AgentAttentionCard: View {
+    @ObservedObject var store: SessionStore
+    var dense = false
+
+    var body: some View {
+        let _ = store.liveMinuteTick
+        let now = store.now()
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            if !store.agentAttentionItems.isEmpty {
+                HStack(spacing: Tokens.Space.xs) {
+                    Circle()
+                        .fill(StoryStyle.attentionInk)
+                        .frame(width: 7.zoomed, height: 7.zoomed)
+                        .accessibilityHidden(true)
+                    Text("Needs your attention")
+                        .font(Tokens.Typography.label)
+                        .foregroundStyle(StoryStyle.attentionInk)
+                    Spacer(minLength: Tokens.Space.xs)
+                    if store.agentAttentionItems.count > 1 {
+                        Text("\(store.agentAttentionItems.count)")
+                            .font(Tokens.Typography.caption.monospacedDigit())
+                            .foregroundStyle(StoryStyle.supportingInk)
+                    }
+                }
+                ForEach(store.agentAttentionItems) { item in
+                    waitingRow(item, now: now)
+                }
+            }
+            if let working = AgentAttentionPresentation.workingSummary(store.agentWorkingItems) {
+                if !store.agentAttentionItems.isEmpty {
+                    Divider()
+                }
+                Text(working)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .lineLimit(2)
+            }
+            if let footnote = AgentAttentionPresentation.todayWaitFootnote(store.agentTodayAccounting) {
+                Text(durations: footnote)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(padding: dense ? Tokens.Space.m : Tokens.Space.l,
+              radius: Tokens.Radius.popoverCard)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Agent activity")
+    }
+
+    private func waitingRow(_ item: AgentAttentionItem, now: Date) -> some View {
+        HStack(alignment: .top, spacing: Tokens.Space.s) {
+            VStack(alignment: .leading, spacing: 2.zoomed) {
+                Text(AgentAttentionPresentation.title(for: item))
+                    .font(Tokens.Typography.rowTitle)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(durations: AgentAttentionPresentation.detail(for: item, now: now))
+                    .font(Tokens.Typography.caption.monospacedDigit())
+                    .foregroundStyle(StoryStyle.supportingInk)
+                Text(AgentAttentionPresentation.sourceCaption(for: item))
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+            Spacer(minLength: Tokens.Space.xs)
+            if let link = item.sessionLink, let url = URL(string: link.url) {
+                Button(link.label ?? "Open") {
+                    NSWorkspace.shared.open(url)
+                }
+                .buttonStyle(StoryLinkStyle())
+                .accessibilityHint("Opens the documented session link for \(item.providerDisplayName)")
+            }
+        }
+    }
+}
+
+/// Compact horizontal attention banner inside the main window's existing
+/// `SessionUnderline` surface. Hidden completely when no agent waits on the user.
+struct AgentAttentionStrip: View {
+    @ObservedObject var store: SessionStore
+
+    var body: some View {
+        let _ = store.liveMinuteTick
+        let now = store.now()
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            HStack(spacing: Tokens.Space.s) {
+                Circle()
+                    .fill(StoryStyle.attentionInk)
+                    .frame(width: 7.zoomed, height: 7.zoomed)
+                    .accessibilityHidden(true)
+                Text("Needs your attention")
+                    .font(Tokens.Typography.label)
+                    .foregroundStyle(StoryStyle.attentionInk)
+                Spacer(minLength: Tokens.Space.s)
+                Text("Tracked separately from your coding time")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+            ForEach(store.agentAttentionItems) { item in
+                HStack(spacing: Tokens.Space.m) {
+                    Text(AgentAttentionPresentation.title(for: item))
+                        .font(Tokens.Typography.rowTitle)
+                    Text(durations: AgentAttentionPresentation.detail(for: item, now: now))
+                        .font(Tokens.Typography.body.monospacedDigit())
+                        .foregroundStyle(StoryStyle.supportingInk)
+                    Spacer(minLength: Tokens.Space.s)
+                    if let link = item.sessionLink, let url = URL(string: link.url) {
+                        Button(link.label ?? "Open") {
+                            NSWorkspace.shared.open(url)
+                        }
+                        .buttonStyle(StoryLinkStyle())
+                    } else {
+                        Text(AgentAttentionPresentation.sourceCaption(for: item))
+                            .font(Tokens.Typography.caption)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                    }
+                }
+            }
+        }
+        .padding(Tokens.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(StoryStyle.well, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Agents waiting for your attention")
+    }
+}

@@ -52,10 +52,10 @@ enum AskPanelChecks: CheckSuite {
         store.removeAll()
         expect(store.askPlacement == .sheet, "resetting every setting kept the side panel", &problems)
         let found = SettingsSection.matching("Side panel").map(\.title)
-        expect(found.contains("General"), "searching “Side panel” finds \(found), not General", &problems)
+        expect(found.contains("AI & Agents"), "searching “Side panel” finds \(found), not AI & Agents", &problems)
         for words in ["Open Ask in", "Inspector", "Sidebar"] {
             let found = SettingsSection.matching(words).map(\.title)
-            expect(found.contains("General"), "searching “\(words)” finds \(found), not General", &problems)
+            expect(found.contains("AI & Agents"), "searching “\(words)” finds \(found), not AI & Agents", &problems)
         }
         return problems
     }

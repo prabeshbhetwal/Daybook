@@ -34,6 +34,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }()
     /// The Site signal panel's model, on the preferences the store's reader was installed with above.
     private(set) lazy var siteSignal = SiteSignalModel.live(defaults: .standard)
+    /// Opt-in structured AI agent activity & handoff model (off by default).
+    private(set) lazy var agentActivity = AgentActivityModel.live(defaults: .standard)
     /// Live permission status and guided repair for onboarding and Settings.
     private(set) lazy var permissions: PermissionsModel = PermissionsModel.live(
         haptics: haptics,
@@ -617,6 +619,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         store.readWorkTraffic = WorkTrafficReader.read
         AgentPings.listen { [weak store] in store?.lastAgentPing = Date() }
+        store.attach(agentActivity: agentActivity)
         // Apps the purpose rules do not know fall back to what they declare
         // about themselves.
         PurposeMap.declaredCategory = { AppCategoryReader.shared.category(for: $0) }
@@ -829,6 +832,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         store.endBeatRecording(at: store.now())
         engine.persist()
         tracker.suspend()
+        agentActivity.shutdown()
         monitor.stop()
         hotKey.unregister()
     }

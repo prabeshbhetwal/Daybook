@@ -109,10 +109,12 @@ enum HapticsAndPermissionsChecks: CheckSuite {
                    && SettingsControlKey.hapticDuration.modelKeyPath == \SettingsModel.hapticDuration,
                    "new haptic SettingsControlKeys must map to SettingsModel properties", &problems)
 
-            for query in ["double tap", "long roll", "input monitoring", "permissions", "subtle"] {
-                expect(SettingsSection.matching(query).contains(.general),
-                       "Settings search for \"\(query)\" must return General", &problems)
+            for query in ["double tap", "long roll", "input monitoring", "subtle"] {
+                expect(SettingsSection.matching(query).contains(.haptics),
+                       "Settings search for \"\(query)\" must return Haptics", &problems)
             }
+            expect(SettingsSection.matching("permissions").contains(.permissions),
+                   "Settings search for \"permissions\" must return Permissions", &problems)
 
             store.removeAll()
             expect(store.hapticProfile == .standard,

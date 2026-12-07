@@ -114,6 +114,7 @@ struct WelcomeCoachCard: View {
     let onSkip: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.permissions) private var permissions
+    @Environment(\.agentActivity) private var agentActivity
     @StateObject private var listShown = BoolBox()
     /// Where the keyboard goes when the card changes: onto the way forward,
     /// or onto the chapter list when it opens. Only Full Keyboard Access
@@ -288,6 +289,9 @@ struct WelcomeCoachCard: View {
                             .padding(.trailing, Tokens.Space.xs)
                     }
                     .frame(maxHeight: 280.zoomed)
+                }
+                if card.showsAgentSetup {
+                    OnboardingAgentSetupCard(agentActivity: agentActivity)
                 }
                 if let note = card.note { self.note(note) }
             }

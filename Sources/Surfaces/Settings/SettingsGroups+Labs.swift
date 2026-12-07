@@ -20,7 +20,7 @@ extension SettingsGroups {
     static func handOffEnds(limit: TimeInterval) -> String {
         let start = "Touching the keyboard or mouse brings you back. "
         if FocusConstants.isNever(limit) { return start + "With no unattended limit set, it runs until you return." }
-        return start + "It ends on its own after \(Tokens.duration(limit)), your unattended agent limit in Away."
+        return start + "It ends on its own after \(Tokens.duration(limit)), your unattended agent limit in AI & Agents."
     }
 }
 

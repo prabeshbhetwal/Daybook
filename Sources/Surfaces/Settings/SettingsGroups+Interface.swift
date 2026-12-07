@@ -1,40 +1,46 @@
 import SwiftUI
 
-/// Settings → General, below the menu bar: how Daybook looks and what it
-/// shows, then how it feels. Every row here changes the app's own
-/// presentation, never what is recorded or kept.
+/// Appearance, Story & History, and Haptics panels with Tessera segmented pickers.
 extension SettingsGroups {
     var appearance: some View {
-        VStack(alignment: .leading, spacing: layout.panelSpacing) {
-            interfacePanel
-            storyPanel
-        }
+        interfacePanel
+    }
+
+    var storySection: some View {
+        storyPanel
     }
 
     private var interfacePanel: some View {
         SurfacePanel(title: "Interface", layout: layout) {
             preferenceRow("Appearance") {
-                RowMenu("Appearance", selection: $model.appearancePreference,
-                        options: [.system, .light, .dark]) { preference in
-                    switch preference {
-                    case .system: return "System"
-                    case .light: return "Light"
-                    case .dark: return "Dark"
-                    }
+                Picker("Appearance", selection: $model.appearancePreference) {
+                    Text("System").tag(AppearancePreference.system)
+                    Text("Light").tag(AppearancePreference.light)
+                    Text("Dark").tag(AppearancePreference.dark)
                 }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(Tokens.Zoom.controlSize(.regular))
+                .frame(minWidth: 210.zoomed)
+                .accessibilityLabel("Appearance")
             }
             rowDivider
             preferenceRow("Interface density") {
-                RowMenu("Interface density", selection: $model.interfaceDensity,
-                        options: [.comfortable, .compact]) { $0 == .compact ? "Compact" : "Comfortable" }
+                Picker("Interface density", selection: $model.interfaceDensity) {
+                    Text("Comfortable").tag(InterfaceDensity.comfortable)
+                    Text("Compact").tag(InterfaceDensity.compact)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(Tokens.Zoom.controlSize(.regular))
+                .frame(minWidth: 210.zoomed)
+                .accessibilityLabel("Interface density")
             }
             rowDivider
             preferenceRow("Zoom") { ZoomControl(model: model) }
         }
     }
 
-    /// What the Story and its Top apps card show. The recording they draw
-    /// from is a switch in Privacy & Data.
     private var storyPanel: some View {
         SurfacePanel(title: "Story", layout: layout) {
             toggleRow("Show Story timestamps", isOn: $model.showsTimelineLabels)
@@ -64,24 +70,45 @@ extension SettingsGroups {
             toggleRow("Haptic feedback", detail: "Trackpad or MX Master 4.", isOn: $model.hapticsEnabled)
             rowDivider
             preferenceRow("Strength", detail: "Gentler or firmer pulses without changing your mouse app.") {
-                RowMenu("Strength", selection: $model.hapticStrength, options: HapticStrength.allCases) {
-                    $0.title
+                Picker("Strength", selection: $model.hapticStrength) {
+                    ForEach(HapticStrength.allCases, id: \.self) { level in
+                        Text(level.title).tag(level)
+                    }
                 }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(Tokens.Zoom.controlSize(.regular))
+                .frame(minWidth: 210.zoomed)
                 .disabled(!model.hapticsEnabled)
+                .accessibilityLabel("Strength")
             }
             rowDivider
             preferenceRow("Style", detail: "Pattern for break reminders and notices.") {
-                RowMenu("Style", selection: $model.hapticStyle, options: HapticStyle.allCases) {
-                    $0.title
+                Picker("Style", selection: $model.hapticStyle) {
+                    ForEach(HapticStyle.allCases, id: \.self) { style in
+                        Text(style.title).tag(style)
+                    }
                 }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(Tokens.Zoom.controlSize(.regular))
+                .frame(minWidth: 240.zoomed)
                 .disabled(!model.hapticsEnabled)
+                .accessibilityLabel("Style")
             }
             rowDivider
             preferenceRow("Length", detail: "How long break and notice cues repeat.") {
-                RowMenu("Length", selection: $model.hapticDuration, options: HapticDuration.allCases) {
-                    $0.title
+                Picker("Length", selection: $model.hapticDuration) {
+                    ForEach(HapticDuration.allCases, id: \.self) { length in
+                        Text(length.title).tag(length)
+                    }
                 }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(Tokens.Zoom.controlSize(.regular))
+                .frame(minWidth: 210.zoomed)
                 .disabled(!model.hapticsEnabled)
+                .accessibilityLabel("Length")
             }
             rowDivider
             preferenceRow("Try haptic feedback", detail: hapticTryDetail) {
@@ -91,6 +118,7 @@ extension SettingsGroups {
                         permissions.refresh()
                     }
                 }
+                .buttonStyle(.bordered)
                 .disabled(!model.hapticsEnabled)
             }
             if model.hapticsEnabled && (permissions.inputMonitoringNeedsAttention || hapticTryResult == .notPermitted) {

@@ -1,20 +1,36 @@
 import SwiftUI
 
+private struct HighlightedSettingsPanelKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+    /// Panel title briefly pulse-highlighted after jumping from Settings Search.
+    var highlightedSettingsPanel: String? {
+        get { self[HighlightedSettingsPanelKey.self] }
+        set { self[HighlightedSettingsPanelKey.self] = newValue }
+    }
+}
+
 struct SurfacePanel<Content: View>: View {
     @Environment(\.focusInterfaceDensity) private var density
     @Environment(\.panelHelp) private var help
+    @Environment(\.highlightedSettingsPanel) private var highlightedPanel
     let title: String?
+    let footnote: String?
     let layoutOverride: InterfaceDensity.Layout?
     let showsHeader: Bool
     @ViewBuilder let content: Content
 
     init(
         title: String? = nil,
+        footnote: String? = nil,
         layout: InterfaceDensity.Layout? = nil,
         showsHeader: Bool = true,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
+        self.footnote = footnote
         self.layoutOverride = layout
         self.showsHeader = showsHeader
         self.content = content()
@@ -24,27 +40,54 @@ struct SurfacePanel<Content: View>: View {
         layoutOverride ?? density.layout
     }
 
+    private var isHighlighted: Bool {
+        guard let title, let highlightedPanel else { return false }
+        return title == highlightedPanel
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: layout.sectionSpacing) {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             if let title, showsHeader {
-                // On the title's line at the card's corner, as on the rail's
-                // tiles. An overlay, so a panel with the mark is no taller.
-                SectionHeader(title: title)
-                    .overlay(alignment: .trailing) {
-                        if let entries = help[title] { InfoMark(title: title, entries: entries) }
+                // Tessera / macOS System Settings style: title and info mark sit
+                // cleanly above the grouped form card so rows stay calm inside.
+                HStack(alignment: .center, spacing: Tokens.Space.s) {
+                    Text(title)
+                        .font(Tokens.Typography.label)
+                        .foregroundStyle(.primary)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: Tokens.Space.s)
+                    if let entries = help[title] {
+                        InfoMark(title: title, entries: entries)
                     }
+                }
+                .padding(.horizontal, Tokens.Space.xs)
+                .padding(.bottom, 2.zoomed)
             }
-            content
+            VStack(alignment: .leading, spacing: layout.sectionSpacing) {
+                content
+            }
+            .padding(layout.insetPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(StoryStyle.well,
+                        in: RoundedRectangle(cornerRadius: Tokens.Radius.panel,
+                                             style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous)
+                    .strokeBorder(isHighlighted ? Tokens.Colour.focus : Tokens.Colour.line,
+                                  lineWidth: isHighlighted ? 2 : 1)
+            )
+            .animation(.easeInOut(duration: 0.25), value: isHighlighted)
+            if let footnote {
+                Text(footnote)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Tokens.Space.xs)
+                    .padding(.top, 2.zoomed)
+            }
         }
-        .padding(layout.insetPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Tokens.Colour.surface,
-                    in: RoundedRectangle(cornerRadius: Tokens.Radius.panel,
-                                         style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous)
-                .strokeBorder(Tokens.Colour.line, lineWidth: 1)
-        )
+        .id(title ?? "")
         .transformPreference(PanelHelpEvidenceKey.self) { drawn in
             if let title, showsHeader { drawn[title] = help[title] != nil }
         }

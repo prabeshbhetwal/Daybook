@@ -1,0 +1,168 @@
+import Foundation
+
+extension SettingsSearchEngine {
+    static var catalog: [SettingsSearchEntry] {
+        primaryCatalog + secondaryCatalog
+    }
+
+    private static let primaryCatalog: [SettingsSearchEntry] = [
+        // General
+        SettingsSearchEntry(
+            id: "general.login", title: "Open at login",
+            subtitle: "Launch Daybook automatically when you sign in to your Mac.",
+            panelTitle: "Menu bar, Dock and login", section: .general,
+            keywords: ["startup", "launch", "boot", "login item", "autostart"]),
+        SettingsSearchEntry(
+            id: "general.menubar.icon", title: "Show the icon in the menu bar",
+            subtitle: "Keep Daybook's timer icon in the top macOS menu bar.",
+            panelTitle: "Menu bar, Dock and login", section: .general,
+            keywords: ["status bar", "menubar", "top bar", "icon"]),
+        SettingsSearchEntry(
+            id: "general.menubar.time", title: "Show the session time in the menu bar",
+            subtitle: "Display live elapsed time beside the menu bar icon.",
+            panelTitle: "Menu bar, Dock and login", section: .general,
+            keywords: ["clock", "timer", "menubar", "elapsed", "countdown"]),
+        SettingsSearchEntry(
+            id: "general.dock", title: "Dock icon",
+            subtitle: "Choose when Daybook appears in the Dock and app menus.",
+            panelTitle: "Menu bar, Dock and login", section: .general,
+            keywords: ["hide dock", "dock", "menus", "always", "never"]),
+        SettingsSearchEntry(
+            id: "general.confirm.break", title: "Ask before changing how a break counts",
+            subtitle: "Confirm before switching a recorded break to focus or uncounted.",
+            panelTitle: "Confirmations", section: .general,
+            keywords: ["warnings", "dialogs", "don't ask again", "prompt"]),
+        SettingsSearchEntry(
+            id: "general.confirm.remove", title: "Ask before removing a session",
+            subtitle: "Confirm before deleting a session from your day.",
+            panelTitle: "Confirmations", section: .general,
+            keywords: ["delete", "warnings", "dialogs", "don't ask again"]),
+        SettingsSearchEntry(
+            id: "general.welcome", title: "Getting started",
+            subtitle: "Replay or continue Daybook's interactive welcome tour.",
+            panelTitle: "Getting started", section: .general,
+            keywords: ["onboarding", "welcome", "tour", "guide", "tutorial"]),
+
+        // Permissions
+        SettingsSearchEntry(
+            id: "permissions.checklist", title: "Permissions",
+            subtitle: "Manage optional macOS access for Login Items, mouse haptics, Accessibility and dictation.",
+            panelTitle: "Permissions", section: .permissions,
+            keywords: ["accessibility", "input monitoring", "microphone", "speech", "dictation", "login items", "system settings", "allow"]),
+
+        // Keyboard
+        SettingsSearchEntry(
+            id: "keyboard.global", title: "Start or end a session from any app",
+            subtitle: "Record a global keyboard shortcut to toggle focus from anywhere.",
+            panelTitle: "Keyboard", section: .keyboard,
+            keywords: ["hotkey", "global shortcut", "keybinding", "chord", "control option space", "shortcuts"]),
+        SettingsSearchEntry(
+            id: "keyboard.reference", title: "Keyboard",
+            subtitle: "View all window, navigation, Story, History and zoom keyboard shortcuts.",
+            panelTitle: "Keyboard", section: .keyboard,
+            keywords: ["shortcuts", "keys", "cheatsheet", "commands", "⌘k", "⌘f", "⌘,"]),
+
+        // Haptics
+        SettingsSearchEntry(
+            id: "haptics.toggle", title: "Haptic feedback",
+            subtitle: "Gentle tactile taps on your trackpad or Logitech MX Master 4 mouse.",
+            panelTitle: "Haptics", section: .haptics,
+            keywords: ["mx master 4", "mouse", "trackpad", "vibration", "tactile", "input monitoring", "logitech"]),
+        SettingsSearchEntry(
+            id: "haptics.strength", title: "Strength",
+            subtitle: "Choose subtle, balanced or strong haptic pulse intensity.",
+            panelTitle: "Haptics", section: .haptics,
+            keywords: ["subtle", "balanced", "strong", "intensity", "haptic", "mouse"]),
+        SettingsSearchEntry(
+            id: "haptics.style", title: "Style",
+            subtitle: "Pick single tap, double tap or long roll for break and notice pulses.",
+            panelTitle: "Haptics", section: .haptics,
+            keywords: ["single tap", "double tap", "long roll", "pattern", "haptic"]),
+        SettingsSearchEntry(
+            id: "haptics.length", title: "Length",
+            subtitle: "Set how long break and notice haptic cues repeat.",
+            panelTitle: "Haptics", section: .haptics,
+            keywords: ["short", "medium", "long", "duration", "haptic"]),
+        SettingsSearchEntry(
+            id: "haptics.try", title: "Try haptic feedback",
+            subtitle: "Preview your chosen haptic pattern right now.",
+            panelTitle: "Haptics", section: .haptics,
+            keywords: ["test mouse", "preview", "haptic", "mx master"]),
+
+        // Sessions & Goals
+        SettingsSearchEntry(
+            id: "focus.goal", title: "Daily goal",
+            subtitle: "Set how much focus time you aim for each day.",
+            panelTitle: "Goal", section: .focus,
+            keywords: ["target", "hours", "ring", "focus goal"]),
+        SettingsSearchEntry(
+            id: "focus.pace", title: "Usual pace compares with",
+            subtitle: "Choose how many past days build your usual daily pace.",
+            panelTitle: "Goal", section: .focus,
+            keywords: ["median", "pace", "average", "days", "compare"]),
+        SettingsSearchEntry(
+            id: "focus.streak", title: "Streak counts a day after",
+            subtitle: "Minimum focus needed for a day to extend your streak.",
+            panelTitle: "Goal", section: .focus,
+            keywords: ["streak", "minimum", "consecutive"]),
+        SettingsSearchEntry(
+            id: "focus.milestones", title: "Celebrate milestones",
+            subtitle: "Show quiet celebrations for goals, streaks and pace.",
+            panelTitle: "Goal", section: .focus,
+            keywords: ["rewards", "awards", "confetti", "badges"]),
+        SettingsSearchEntry(
+            id: "focus.dailygoals", title: "Daily goals",
+            subtitle: "Add category goals and app time limits.",
+            panelTitle: "Daily goals", section: .focus,
+            keywords: ["add goal", "app limit", "category goal", "coding goal", "screen time"]),
+        SettingsSearchEntry(
+            id: "focus.startas", title: "New sessions start as",
+            subtitle: "Default category chosen when you start a focus session.",
+            panelTitle: "Starting and ending", section: .focus,
+            keywords: ["default category", "deep work", "start"]),
+        SettingsSearchEntry(
+            id: "focus.suggest", title: "Suggest activities from",
+            subtitle: "How far back to look when offering recent session names.",
+            panelTitle: "Starting and ending", section: .focus,
+            keywords: ["quick start", "suggestions", "recent names"]),
+        SettingsSearchEntry(
+            id: "focus.minlength", title: "Keep sessions longer than",
+            subtitle: "Discard accidental sessions shorter than this duration.",
+            panelTitle: "Starting and ending", section: .focus,
+            keywords: ["minimum session", "short sessions", "discard"]),
+        SettingsSearchEntry(
+            id: "focus.continue", title: "Offer to continue for",
+            subtitle: "How long after ending a session you can pick it back up.",
+            panelTitle: "Starting and ending", section: .focus,
+            keywords: ["resume", "continue today", "window"]),
+
+        // Categories
+        SettingsSearchEntry(
+            id: "categories.list", title: "Categories",
+            subtitle: "Create, rename, colour, icon, retire or restore work categories.",
+            panelTitle: "Categories", section: .categories,
+            keywords: ["new category", "category name", "colour", "color", "icon", "retire", "restore", "counts while watching", "work type"]),
+
+        // Automation
+        SettingsSearchEntry(
+            id: "auto.guess", title: "Guess sessions from the app in front",
+            subtitle: "Start focus automatically in work apps and pause in break apps.",
+            panelTitle: "Automatic sessions", section: .automatic,
+            keywords: ["automatic sessions", "auto start", "detect", "front app"]),
+        SettingsSearchEntry(
+            id: "auto.limit", title: "Stop a paused automatic session after",
+            subtitle: "End an automatic session once paused for this long.",
+            panelTitle: "Automatic sessions", section: .automatic,
+            keywords: ["paused automatic", "auto stop", "timeout"]),
+        SettingsSearchEntry(
+            id: "activities.toggle", title: "Use my activity rules",
+            subtitle: "Let your own app rules start named sessions automatically.",
+            panelTitle: "Activity rules", section: .activities,
+            keywords: ["rules", "automation", "triggers"]),
+        SettingsSearchEntry(
+            id: "activities.rules", title: "Activity rules",
+            subtitle: "Create and edit custom rules linking Mac apps to activities.",
+            panelTitle: "Rules", section: .activities,
+            keywords: ["new rule", "activity name", "start after", "add app", "delete rule"]),
+    ]
+}

@@ -12,11 +12,14 @@ extension SettingsGroups {
                 .disabled(!AskModel.isOffered)
             rowDivider
             preferenceRow("Open Ask in", detail: "Small screens always use a sheet.") {
-                // A pop-up like every other choice here: a segmented control
-                // belongs in a toolbar, and its text did not follow the zoom.
-                RowMenu("Open Ask in", selection: $model.askPlacement, options: [.sheet, .panel]) {
-                    $0 == .sheet ? "Sheet" : "Side panel"
+                Picker("Open Ask in", selection: $model.askPlacement) {
+                    Text("Sheet").tag(AskPlacement.sheet)
+                    Text("Side panel").tag(AskPlacement.panel)
                 }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(Tokens.Zoom.controlSize(.regular))
+                .frame(minWidth: 180.zoomed)
                 .disabled(!AskModel.isOffered)
                 .accessibilityLabel("Open Ask in")
             }
