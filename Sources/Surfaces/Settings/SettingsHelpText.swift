@@ -10,13 +10,14 @@ enum SettingsHelpText {
             "Menu bar, Dock and login": menuBar, "Ask Daybook": ask, "Keyboard": keyboard,
             "Haptics": haptics, "Confirmations": confirmations, "Interface": interface, "Story": story,
             "Goal": goal, "Starting and ending": startingAndEnding, "Categories": categories,
-            "Automatic categories": automaticCategories, "Automatic sessions": automatic,
+            "On-device AI": onDeviceAIPanel, "Automatic sessions": automatic,
             "Activity rules": activityRules, "App categories": appCategories, "Rules": rules, "New rule": ruleForm, "Edit rule": ruleForm,
             "Stepping away": steppingAway, "Apps working for you": appsWorking,
+            "AI coding tools": aiCodingTools,
             "Reminders": reminders, "Weekday plan": weekdayPlan, "Overrides": overrides,
             "Working hours": workingHours, "Eyes and long stretches": eyesAndStretches,
             "When a break ends": breakEnds,
-            "App use": appUse, "Daily goals": dailyGoals, "Privacy": privacy, "Backups": backups, "Updates": updates
+            "App use": appUse, "Daily goals": dailyGoals, "Privacy": privacy, "Backups": backups, "Automatic updates": updates
         ]
     }
 

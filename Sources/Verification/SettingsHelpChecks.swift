@@ -110,9 +110,9 @@ enum SettingsHelpChecks: CheckSuite {
                         }
                         expect(card.insetBy(dx: -0.5, dy: -0.5).contains(mark),
                                "\(label) the mark \(mark) leaves its card \(card)", &problems)
-                        expect(abs(card.maxX - mark.maxX - layout.insetPadding) <= 1,
-                               "\(label) the mark ends \(card.maxX - mark.maxX) pt from the card's edge, "
-                               + "not \(layout.insetPadding)", &problems)
+                        expect(abs(card.maxX - mark.maxX - Tokens.Space.xs) <= 1,
+                               "\(label) the mark ends \(card.maxX - mark.maxX) pt from the header's edge, "
+                               + "not \(Tokens.Space.xs)", &problems)
                         expect(mark.midY < layout.insetPadding + AccessibilityMetrics.minimumTargetSize,
                                "\(label) the mark's centre is \(mark.midY) pt down, below the title's line",
                                &problems)

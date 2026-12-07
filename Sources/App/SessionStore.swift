@@ -68,6 +68,15 @@ final class SessionStore: ObservableObject {
     @Published var isHandedOff = false
     /// Hand off to agent is turned on in Settings › Labs.
     @Published var offersHandOff = false
+    /// Live AI agent handoffs waiting for human approval, input or review.
+    /// Empty when every adapter is off; strictly separate from human coding totals.
+    @Published var agentAttentionItems: [AgentAttentionItem] = []
+    /// Live AI agent sessions actively working (shown separately from human coding).
+    @Published var agentWorkingItems: [AgentWorkingItem] = []
+    /// Today's recorded agent work and wait intervals, never folded into human totals.
+    @Published var agentTodayAccounting: AgentDayAccounting = .empty
+    /// Optional owner for structured agent adapters; nil in tests that do not attach one.
+    var agentActivity: AgentActivityModel?
     /// The clock the user sees: this piece of work today, across its
     /// stretches. A break or an absence splits the record — the timeline stays
     /// honest — but not the clock, so coming back from the kitchen picks up at

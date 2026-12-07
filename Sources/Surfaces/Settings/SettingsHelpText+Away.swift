@@ -47,6 +47,27 @@ extension SettingsHelpText {
             """)
     ]
 
+    static let aiCodingTools: [HelpEntry] = [
+        HelpEntry("Watch AI coding tools", """
+            Shows in the menu bar when an AI coding tool is working or waiting for your approval or reply. \
+            Waiting time never adds to or takes away from your own coding time. Turning this off disconnects \
+            every tool cleanly.
+            """),
+        HelpEntry("Connected tools", """
+            Choose Tools lets you pick which coding tools on this Mac Daybook connects to automatically. \
+            Daybook adds a small read-only observer to each tool you tick and never reads your prompts, code \
+            or replies.
+            """),
+        HelpEntry("Manual setup & other tools", """
+            For tools launched by another app, such as Codex App Server or Pi, where automatic setup is not \
+            possible. Turn one on and copy the short command if you want Daybook to listen for it.
+            """),
+        HelpEntry("Clear Agent History", """
+            Removes locally recorded AI tool work and wait times from this Mac. Your own focus sessions and \
+            coding history stay untouched.
+            """)
+    ]
+
     // MARK: - Breaks
 
     static let reminders: [HelpEntry] = [
@@ -142,7 +163,6 @@ extension SettingsHelpText {
             """)
     ]
 
-    /// The on-device AI row is drawn only on a Mac that can run the model.
     static var privacy: [HelpEntry] {
         [
             HelpEntry("Storage", """
@@ -150,10 +170,14 @@ extension SettingsHelpText {
                 backups go to iCloud Drive. Each session notes how it began and where its category came from. \
                 A remembered category choice lapses after 90 days unused.
                 """)
-        ] + (ModelGate.modelAvailable ? [onDeviceAI] : [])
+        ]
     }
 
-    static let automaticCategories = [aiAssign]
+    /// On-device AI panel on AI & Agents: combines the model toggle (when available)
+    /// and automatic session category assignment.
+    static var onDeviceAIPanel: [HelpEntry] {
+        (ModelGate.modelAvailable ? [onDeviceAI] : []) + [aiAssign]
+    }
 
     static let aiAssign = HelpEntry("Let AI assign categories to automatic sessions", """
         It sees minutes per activity, depth, up to two app names, the site kind if the site signal is on and \
@@ -163,8 +187,8 @@ extension SettingsHelpText {
 
     static let onDeviceAI = HelpEntry("Use on-device AI", """
         Lets on-device AI write day notes, suggest names and categories and help History search. Each question \
-        runs on this Mac in a fresh session, and nothing leaves it. Ask opens with ⌘K and has a toolbar \
-        setting in General.
+        runs on this Mac in a fresh session, and nothing leaves it. Ask opens with ⌘K and can be configured \
+        above.
         """)
 
     static let backups: [HelpEntry] = [

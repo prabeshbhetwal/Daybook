@@ -1,0 +1,9 @@
+{
+  "name": "daybook-opencode-plugin",
+  "version": "1.0.0",
+  "description": "Read-only OpenCode v2 server plugin forwarding sanitized session, permission, and form handoff events to Daybook over a local per-user Unix domain socket.",
+  "type": "module",
+  "exports": {
+    "./server": "./server.mjs"
+  }
+}

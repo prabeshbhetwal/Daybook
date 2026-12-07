@@ -11,6 +11,7 @@ struct SessionUnderline: View {
 
     static func hasContent(_ store: SessionStore) -> Bool {
         FocusHero.underlineHasContent(store)
+            || !store.agentAttentionItems.isEmpty
             || store.pendingActivityChoice != nil
             || store.activityAutomationError != nil
     }
@@ -19,6 +20,9 @@ struct SessionUnderline: View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             FocusHero(store: store, intentFocused: $intentFocused, compact: true, wide: true,
                       showsGoal: false, chromePart: .underline)
+            if !store.agentAttentionItems.isEmpty {
+                AgentAttentionStrip(store: store)
+            }
             if let choice = store.pendingActivityChoice {
                 ActivityQuietChoiceView(store: store, choice: choice)
             }

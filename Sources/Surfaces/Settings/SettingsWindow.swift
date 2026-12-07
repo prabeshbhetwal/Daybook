@@ -35,6 +35,8 @@ private struct SettingsWindowChrome: NSViewRepresentable {
             window.standardWindowButton(.zoomButton)?.isEnabled = false
             window.collectionBehavior.remove(.fullScreenPrimary)
             window.collectionBehavior.insert(.fullScreenNone)
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = true
         }
     }
 

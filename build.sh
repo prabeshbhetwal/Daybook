@@ -392,6 +392,22 @@ PLIST
 
 printf 'APPL????' > "${APP_DIR}/Contents/PkgInfo"
 
+# Bundle the read-only AI agent adapter helpers as plain resource files so
+# strict code signing stays clean; Daybook stages executable copies into its
+# per-user Application Support folder when a user explicitly connects a tool.
+ADAPTER_RES_DIR="${RESOURCES_DIR}/AgentAdapters"
+mkdir -p "${ADAPTER_RES_DIR}/opencode"
+if [ -f "scripts/daybook-agent-hook.py" ]; then
+  install -m 0644 "scripts/daybook-agent-hook.py" "${ADAPTER_RES_DIR}/daybook-agent-hook.py"
+fi
+if [ -f "scripts/daybook-codex-bridge.py" ]; then
+  install -m 0644 "scripts/daybook-codex-bridge.py" "${ADAPTER_RES_DIR}/daybook-codex-bridge.py"
+fi
+if [ -f "adapters/opencode/package.json" ] && [ -f "adapters/opencode/server.mjs" ]; then
+  install -m 0644 "adapters/opencode/package.json" "${ADAPTER_RES_DIR}/opencode/package.json"
+  install -m 0644 "adapters/opencode/server.mjs" "${ADAPTER_RES_DIR}/opencode/server.mjs"
+fi
+
 # Filesystem metadata can be re-applied by a file provider. Clear it both
 # immediately before signing and immediately before strict verification.
 # Default is ad-hoc (`-`) so CI and public releases stay identical; set

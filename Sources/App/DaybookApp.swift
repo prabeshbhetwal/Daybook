@@ -127,6 +127,7 @@ struct DaybookApp: App {
                 firstRun: coordinator.firstRun
             )
             .environment(\.permissions, coordinator.permissions)
+            .environment(\.agentActivity, coordinator.agentActivity)
             // A closed window is kept whole by SwiftUI and would go on
             // re-rendering the story every second; it rests until reopened.
             .background(WindowDormancy(onOpenChange: { coordinator.mainWindowOpen = $0 }))
@@ -148,9 +149,11 @@ struct DaybookApp: App {
             SettingsWindowContent(settings: coordinator.settings, navigation: coordinator.mainWindow,
                                   store: coordinator.store)
                 .environment(\.siteSignal, coordinator.siteSignal)
+                .environment(\.agentActivity, coordinator.agentActivity)
                 .environment(\.permissions, coordinator.permissions)
         }
         .windowResizability(.contentSize)
+        .windowStyle(.hiddenTitleBar)
         .defaultPosition(.center)
         // ⌘, opens it; a second entry in the Window menu would only repeat that.
         .commandsRemoved()

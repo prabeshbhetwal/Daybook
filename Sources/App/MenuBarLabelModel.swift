@@ -8,6 +8,8 @@ struct MenuBarDisplay: Equatable {
     let isIdle: Bool
     let isPaused: Bool
     let needsAttention: Bool
+    /// Number of opted-in AI coding agents genuinely waiting for human action.
+    let agentWaitingCount: Int
     /// Goal share, rounded to steps far below a pixel of the 16pt ring.
     let progress: Double
     let isMet: Bool
@@ -27,10 +29,12 @@ struct MenuBarDisplay: Equatable {
     /// beside a cup would read as the break's.
     init(state: SessionState, elapsed: TimeInterval, needsAttention: Bool,
          goal: GoalProgress, showsTime: Bool,
-         breakRemaining: TimeInterval? = nil, showsBreakCountdown: Bool = true) {
+         breakRemaining: TimeInterval? = nil, showsBreakCountdown: Bool = true,
+         agentWaitingCount: Int = 0) {
         isIdle = state == .idle
         isPaused = state.isPaused
-        self.needsAttention = needsAttention
+        self.agentWaitingCount = max(0, agentWaitingCount)
+        self.needsAttention = needsAttention || self.agentWaitingCount > 0
         progress = (min(1, max(0, goal.share)) * Self.progressSteps).rounded() / Self.progressSteps
         isMet = goal.isMet
         isOnBreak = breakRemaining != nil
@@ -40,6 +44,11 @@ struct MenuBarDisplay: Equatable {
         // met goal were drawn but never spoken.
         var spoken = ["Daybook"]
         if needsAttention { spoken.append("Away question waiting") }
+        if self.agentWaitingCount > 0 {
+            spoken.append(self.agentWaitingCount == 1
+                          ? "1 agent needs your attention"
+                          : "\(self.agentWaitingCount) agents need your attention")
+        }
         if let breakRemaining {
             let left = BreakCountdown.spoken(remaining: breakRemaining)
             spoken.append(breakRemaining > 0 ? "On a break, \(left)" : left)
@@ -65,7 +74,8 @@ struct MenuBarDisplay: Equatable {
                   goal: store.goal,
                   showsTime: store.menuBarShowsTime,
                   breakRemaining: store.isOnBreak ? store.breakRemaining : nil,
-                  showsBreakCountdown: store.menuBarShowsBreakCountdown)
+                  showsBreakCountdown: store.menuBarShowsBreakCountdown,
+                  agentWaitingCount: store.agentWaitingCount)
     }
 
     /// "5m" while more than a minute is left, "45s" in the last, "Over", then

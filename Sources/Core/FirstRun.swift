@@ -257,6 +257,8 @@ enum FirstRunScript {
         var effect: FirstRunEffect? = nil
         /// Shows the live permissions checklist inside this card.
         var showsPermissions = false
+        /// Shows the compact one-click AI coding tools setup card inside this step.
+        var showsAgentSetup = false
     }
 
     struct Chapter: Equatable {
@@ -427,7 +429,14 @@ enum FirstRunScript {
                      + "any below if you want MX Master 4 mouse haptics, dictated notes or "
                      + "automatic login.",
                  anchor: .settings,
-                 showsPermissions: true)
+                 showsPermissions: true),
+            Card(sentence: "See when AI coding tools need you.",
+                 body: "If you use AI coding tools, Daybook can show when one is working "
+                     + "or waiting for your approval, without counting wait time as your "
+                     + "own work. Connect the tools on this Mac in one click, or set it up "
+                     + "later in Settings › AI & Agents.",
+                 anchor: .settings,
+                 showsAgentSetup: true)
         ]),
 
         Chapter(id: .finish, cards: [

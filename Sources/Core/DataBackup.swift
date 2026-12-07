@@ -138,6 +138,9 @@ enum DataBackup {
         try? fileManager.removeItem(at: clone.appendingPathComponent(RunMarker.fileName))
         // Evidence expires after 90 days; a backup in iCloud Drive would keep it for good.
         try? fileManager.removeItem(at: clone.appendingPathComponent(BeatArchive.folderName))
+        try? fileManager.removeItem(at: clone.appendingPathComponent(AgentActivityArchive.folderName))
+        try? fileManager.removeItem(at: clone.appendingPathComponent("agent-events.sock"))
+        try? fileManager.removeItem(at: clone.appendingPathComponent("adapters"))
         return clone
     }
 

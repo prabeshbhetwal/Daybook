@@ -271,8 +271,14 @@ struct SettingsPrivacyDisclosure {
         + " set under Backups; the update check, which asks GitHub for the latest"
         + " version and sends the app's own; and dictation, which uses Apple's speech"
         + " recognition and may send the audio to Apple when this Mac cannot"
-        + " recognise your language itself." + Self.siteSignalDetail
+        + " recognise your language itself." + Self.siteSignalDetail + Self.agentActivityDetail
     }
+
+    static let agentActivityDetail = " Optional AI coding tool tracking is off by default; when you connect a tool,"
+        + " Daybook adds a small read-only observer to that tool's local config (removed when turned off), listens on a"
+        + " local per-user Unix socket, and stores only tool name, opaque session identifiers, state timestamps and"
+        + " optional workspace paths locally for 90 days (excluded from backups), discarding prompts, commands, tool"
+        + " inputs or outputs, transcripts, screenshots and credentials."
 }
 
 /// Preferences projected into the SwiftUI surface tree. Keeping the density

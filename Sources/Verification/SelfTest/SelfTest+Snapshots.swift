@@ -60,7 +60,8 @@ extension SelfTest {
                 .settingsUpdates, .settingsAdvanced,
                 .activityRuleAmbiguity, .activityRuleAutomatic,
                 .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
-                .storyOrigin, .storySplit, .storyAI, .focusHandedOff, .settingsLabs
+                .storyOrigin, .storySplit, .storyAI, .focusHandedOff, .settingsLabs,
+                .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory
             ]
 
             expect(SnapshotScenario.allCases == required,

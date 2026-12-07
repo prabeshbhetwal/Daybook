@@ -12,44 +12,58 @@ enum StorySettingsChecks {
     private static func pagesAndSearch() -> [String] {
         var failures: [String] = []
         let expectedPages: [(SettingsPage, [SettingsSection])] = [
-            (.general, [.general, .appearance]),
-            (.sessions, [.focus, .categories, .automatic]),
-            (.activities, [.appCategories, .activities]),
+            (.general, [.general]),
+            (.permissions, [.permissions]),
+            (.keyboard, [.keyboard]),
+            (.haptics, [.haptics]),
+            (.sessions, [.focus]),
+            (.categories, [.categories]),
+            (.automation, [.automatic, .activities]),
+            (.appCategories, [.appCategories]),
             (.away, [.away]),
             (.breaks, [.breaks]),
+            (.aiAgents, [.aiAgents]),
+            (.appearance, [.appearance]),
+            (.story, [.story]),
             (.privacy, [.tracking, .data]),
-            (.about, [.updates, .advanced]),
-            (.labs, [.labs])
+            (.updates, [.updates]),
+            (.labs, [.labs]),
+            (.about, [.advanced])
         ]
-        if SettingsPage.allCases.map(\.title) != ["General", "Sessions", "Activities", "Away", "Breaks",
-                                                  "Privacy & Data", "About & Updates", "Labs"] {
-            failures.append("Settings did not expose the eight page groups in their required order")
+        if SettingsPage.allCases.map(\.title) != [
+            "General", "Permissions", "Keyboard", "Haptics",
+            "Sessions & Goals", "Categories", "Automation", "App Categories", "Away", "Breaks",
+            "AI & Agents",
+            "Appearance", "Story & History",
+            "Privacy & Data", "Updates", "Labs", "About"
+        ] {
+            failures.append("Settings did not expose the seventeen grouped pages in their required order")
         }
         for (page, sections) in expectedPages where page.sections != sections {
             failures.append("\(page.title) no longer contains its intended logical settings sections")
         }
-        // Each setting is found on the page named for what it changes, not for where it once sat.
+        // Each setting is found on the page named for what it changes.
         let homes: [(String, SettingsPage)] = [
-            ("recent app visits", .general), ("apps shown in a card", .general), ("haptic feedback", .general),
+            ("recent app visits", .story), ("apps shown in a card", .story), ("haptic feedback", .haptics),
             ("celebrate milestones", .sessions), ("suggest activities from", .sessions),
-            ("let ai assign categories", .sessions), ("stop a paused automatic session", .sessions),
+            ("let ai assign categories", .aiAgents), ("stop a paused automatic session", .automation),
             ("record app use", .privacy), ("back up automatically", .privacy), ("reveal data folder", .privacy),
             ("remember sites", .privacy), ("app use measured precisely since", .about)
         ]
-        for (query, page) in homes where SettingsPage.matching(query) != [page] {
-            failures.append("Searching \"\(query)\" did not land only on \(page.title)")
+        for (query, page) in homes where SettingsPage.matching(query).first != page {
+            failures.append("Searching \"\(query)\" did not rank \(page.title) first (got \(SettingsPage.matching(query).map(\.title)))")
         }
-        if SettingsPage.matching("Story timestamps") != [.general] {
-            failures.append("Searching Story timestamps did not retain General context")
+        if SettingsPage.matching("Story timestamps") != [.story] {
+            failures.append("Searching Story timestamps did not land on Story & History")
         }
         if SettingsPage.matching("recovery") != [.about] {
-            failures.append("Searching recovery did not retain About & Updates context")
+            failures.append("Searching recovery did not land on About")
         }
-        if SettingsPage.matching("how often") != [.about] {
-            failures.append("Searching how often did not find the update frequency")
+        if SettingsPage.matching("how often") != [.updates] {
+            failures.append("Searching how often did not find Updates")
         }
-        if SettingsPage.matching("new category") != [.sessions] {
-            failures.append("Searching new category did not retain Sessions context")
+        if SettingsPage.matching("new category").first != .categories {
+            failures.append("Searching new category did not land on Categories")
         }
         let listed = SettingsPage.allCases.flatMap(\.sections).flatMap(\.mutableControlKeys)
         if Set(listed) != Set(SettingsControlKey.allCases) || Set(listed).count != listed.count {

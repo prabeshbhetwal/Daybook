@@ -2,8 +2,6 @@ import SwiftUI
 
 /// The selected Settings group. Every interactive row binds directly to the
 /// coordinator-owned model; read-only rows come from its live diagnostics.
-/// A row's title and control say what it does; a detail line is added only
-/// when they leave something unsaid.
 struct SettingsGroups: View {
     @ObservedObject var model: SettingsModel
     @State var copiedAgentSetup = false
@@ -20,6 +18,9 @@ struct SettingsGroups: View {
     @ViewBuilder var body: some View {
         switch section {
         case .general: general
+        case .permissions: permissionsSection
+        case .keyboard: keyboard
+        case .haptics: hapticsSection
         case .focus: focus
         case .categories: categories
         case .away: away
@@ -27,8 +28,10 @@ struct SettingsGroups: View {
         case .automatic: automatic
         case .activities: activities
         case .appCategories: appCategoriesPanel
+        case .aiAgents: aiAgentsSection
         case .tracking: tracking
         case .appearance: appearance
+        case .story: storySection
         case .data: data
         case .updates: updates
         case .advanced: advanced
@@ -66,25 +69,19 @@ struct SettingsGroups: View {
                     .disabled(!model.showsMenuBarIcon)
                 }
             }
-            // A switch that flips back by itself is otherwise silent.
             .announcesChanges(to: loginItemMessage)
             .announcesChanges(to: model.loginItemNeedsApproval ? Self.loginApproval : nil)
-            askPanel
-            keyboard
-            hapticsPanel
-            SurfacePanel(title: "Permissions", layout: layout) {
-                PermissionsChecklistView(permissions: permissions, compact: false)
-            }
-            SurfacePanel(title: "Confirmations", layout: layout) {
+
+            SurfacePanel(title: "Confirmations",
+                         footnote: "Undo works either way. Permanent actions like clearing history or deleting rules always ask first.",
+                         layout: layout) {
                 toggleRow("Ask before changing how a break counts", isOn: asks(.changeBreak))
                 rowDivider
                 toggleRow("Ask before removing a session", isOn: asks(.removeSession))
-                explanation("Undo works either way. Permanent actions like clearing history or deleting rules always ask first.")
             }
+
             if model.canReplayWelcome {
                 SurfacePanel(title: "Getting started", layout: layout) {
-                    // A tour ended by a quit or a crash, not by Skip or its
-                    // last card, can be picked up where it was left.
                     explanation(model.interruptedWelcomeChapter.map {
                         "Stopped at chapter \($0.number), \($0.title)."
                     } ?? "Seven short chapters, a few minutes.")
@@ -118,9 +115,48 @@ struct SettingsGroups: View {
         }
     }
 
-    /// Keeps the top-level login switch and the Permissions panel below it in sync
-    /// immediately — including transitions to `requiresApproval` where `opensAtLogin`
-    /// remains false.
+    private var permissionsSection: some View {
+        SurfacePanel(title: "Permissions", layout: layout) {
+            PermissionsChecklistView(permissions: permissions, compact: false)
+        }
+        .onAppear { permissions.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permissions.refresh()
+        }
+    }
+
+    private var hapticsSection: some View {
+        hapticsPanel
+            .onAppear { permissions.refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                permissions.refresh()
+            }
+    }
+
+    private var aiAgentsSection: some View {
+        VStack(alignment: .leading, spacing: layout.panelSpacing) {
+            agentsPanel
+            askPanel
+            SurfacePanel(title: "On-device AI", layout: layout) {
+                if ModelGate.modelAvailable {
+                    toggleRow("Use on-device AI",
+                              detail: "For notes and suggestions. Nothing leaves this Mac.",
+                              isOn: $model.useAppleIntelligence)
+                    rowDivider
+                }
+                aiCategoryRows
+            }
+        }
+        .onAppear {
+            model.refreshSystemStatus()
+            permissions.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshSystemStatus()
+            permissions.refresh()
+        }
+    }
+
     private var openAtLoginBinding: Binding<Bool> {
         Binding(
             get: { model.opensAtLogin },
@@ -137,56 +173,38 @@ struct SettingsGroups: View {
         model.loginItemError.map { "The login item couldn't be changed. \($0.endingInFullStop) Try again, or use System Settings › General › Login Items." }
     }
 
-    /// Said only where the menu leaves it unclear: the app's menus come and
-    /// go with the Dock icon.
     private var dockIconDetail: String? {
         guard model.showsMenuBarIcon else { return "Always shown while the menu bar icon is hidden." }
         return model.dockIconMode == .never ? "No Dock icon or app menus." : nil
     }
 
     private var away: some View {
-        VStack(alignment: .leading, spacing: layout.panelSpacing) {
-            SurfacePanel(title: "Stepping away", layout: layout) {
-                preferenceRow("Pause after no input for",
-                              detail: "Leave room for reading and thinking.") {
-                    ThresholdControl(label: "Pause after no input for", selection: $model.idlePauseThreshold,
-                                     options: FocusConstants.idlePauseOptions, allowsNever: true)
-                }
-                rowDivider
-                preferenceRow("Ask me after", detail: "Shorter absences are left out without asking.") {
-                    ThresholdControl(label: "Ask me after", selection: $model.breakThreshold,
-                                     options: FocusConstants.thresholdOptions, allowsNever: true)
-                }
-                rowDivider
-                preferenceRow("Stop session after") {
-                    ThresholdControl(label: "Stop session after", selection: $model.longAwayCap,
-                                     options: FocusConstants.longAwayCapOptions, allowsNever: true)
-                }
-                rowDivider
-                preferenceRow("Full-screen prompt after",
-                              detail: "Until then the question waits in the menu bar.") {
-                    ThresholdControl(label: "Full-screen prompt after", selection: $model.fullPromptAfter,
-                                     options: FocusConstants.fullPromptAfterOptions, allowsNever: true,
-                                     neverValue: 0)
-                }
-                explanation(awayExplanation)
+        SurfacePanel(title: "Stepping away", footnote: awayExplanation, layout: layout) {
+            preferenceRow("Pause after no input for",
+                          detail: "Leave room for reading and thinking.") {
+                ThresholdControl(label: "Pause after no input for", selection: $model.idlePauseThreshold,
+                                 options: FocusConstants.idlePauseOptions, allowsNever: true)
             }
-
-            agentsPanel
-        }
-        .onAppear {
-            model.refreshSystemStatus()
-            permissions.refresh()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.refreshSystemStatus()
-            permissions.refresh()
+            rowDivider
+            preferenceRow("Ask me after", detail: "Shorter absences are left out without asking.") {
+                ThresholdControl(label: "Ask me after", selection: $model.breakThreshold,
+                                 options: FocusConstants.thresholdOptions, allowsNever: true)
+            }
+            rowDivider
+            preferenceRow("Stop session after") {
+                ThresholdControl(label: "Stop session after", selection: $model.longAwayCap,
+                                 options: FocusConstants.longAwayCapOptions, allowsNever: true)
+            }
+            rowDivider
+            preferenceRow("Full-screen prompt after",
+                          detail: "Until then the question waits in the menu bar.") {
+                ThresholdControl(label: "Full-screen prompt after", selection: $model.fullPromptAfter,
+                                 options: FocusConstants.fullPromptAfterOptions, allowsNever: true,
+                                 neverValue: 0)
+            }
         }
     }
 
-    /// What the rows above leave unsaid: a pause also ends at the cap, Away
-    /// is never questioned, watching is not an absence, and any threshold
-    /// combination where one setting overrides another is called out plainly.
     private var awayExplanation: String {
         var parts: [String] = []
         let capNever = FocusConstants.isNever(model.longAwayCap)
@@ -208,11 +226,8 @@ struct SettingsGroups: View {
     }
 
     private var categories: some View {
-        VStack(alignment: .leading, spacing: layout.panelSpacing) {
-            SurfacePanel(title: "Categories", layout: layout) {
-                CategoriesView(model: model)
-            }
-            SurfacePanel(title: "Automatic categories", layout: layout) { aiCategoryRows }
+        SurfacePanel(title: "Categories", layout: layout) {
+            CategoriesView(model: model)
         }
     }
 
@@ -230,7 +245,6 @@ struct SettingsGroups: View {
         }
     }
 
-    /// On while the app still asks this question; off is "Don't ask again".
     private func asks(_ confirmation: Confirmation) -> Binding<Bool> {
         Binding(get: { !model.skippedConfirmations.contains(confirmation) },
                 set: { on in

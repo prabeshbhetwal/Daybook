@@ -89,8 +89,8 @@ enum SettingsAccessibilityChecks {
                 failures.append("\(entry.keys) is \(width) pt wide, past the \(SettingsGroups.keyColumnWidth) pt key column")
             }
         }
-        if SettingsSection.matching("Keyboard") != [.general] {
-            failures.append("searching Keyboard does not find the General page's panel")
+        if SettingsSection.matching("Keyboard") != [.keyboard] {
+            failures.append("searching Keyboard does not find the Keyboard page's panel")
         }
         return failures
     }
@@ -122,8 +122,8 @@ enum SettingsAccessibilityChecks {
         if all.last?.neighbour(in: all, by: 1) != nil {
             failures.append("down from the last page wrapped or moved")
         }
-        if SettingsPage.general.neighbour(in: all, by: 1) != .sessions {
-            failures.append("down from General did not open Sessions")
+        if SettingsPage.general.neighbour(in: all, by: 1) != .permissions {
+            failures.append("down from General did not open Permissions")
         }
         // A search that hides pages moves between the pages still listed.
         let filtered: [SettingsPage] = [.general, .breaks, .privacy]
@@ -159,8 +159,8 @@ enum SettingsAccessibilityChecks {
     private static func plainWordsSearch() -> [String] {
         var failures: [String] = []
         let expectations: [(String, SettingsPage)] = [
-            ("Guess sessions", .sessions),
-            ("paused automatic session", .sessions),
+            ("Guess sessions", .automation),
+            ("paused automatic session", .automation),
             ("measured precisely", .about),
             ("backup", .privacy)
         ]

@@ -65,7 +65,7 @@ enum AskEntryChecks: CheckSuite {
         var problems: [String] = []
         for words in ["Apple Intelligence", "On-device AI", "Command-K", "Show Ask in the toolbar", "Open Ask"] {
             let found = SettingsSection.matching(words).map(\.title)
-            expect(found.contains("General"), "searching “\(words)” finds \(found), not General", &problems)
+            expect(found.contains("AI & Agents"), "searching “\(words)” finds \(found), not AI & Agents", &problems)
         }
         let store = FixtureFactory.insightsStore(withEvidence: false)
         defer { FixtureFactory.cleanUp() }

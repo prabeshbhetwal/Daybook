@@ -36,6 +36,7 @@ extension SessionStore {
         powerCoverageLapsed = true
         presenceGate.noteMachineWake()
         deferredAutomationPending = true
+        handleAgentActivitySleepWake()
     }
 
     /// Captures the current frontmost app without delivering an activation. A
@@ -326,6 +327,7 @@ extension SessionStore {
     func runTick() {
         tick += 1
         observeIdle()
+        tickAgentActivity()
         recordBeatTick(at: now())
         // A break under way is timed, ended and announced from here, after the
         // idle reading above has told the presence gate what it needs to know.
