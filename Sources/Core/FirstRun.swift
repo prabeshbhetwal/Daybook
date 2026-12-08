@@ -435,6 +435,7 @@ enum FirstRunScript {
                      + "or waiting for your approval, without counting wait time as your "
                      + "own work. Connect the tools on this Mac in one click, or set it up "
                      + "later in Settings › AI & Agents.",
+                 note: AgentPresence.timeBreakdownExplanation,
                  anchor: .settings,
                  showsAgentSetup: true)
         ]),

@@ -66,6 +66,11 @@ enum AgentPresence {
         appBundleIDs.contains(bundleID) || PurposeMap.purpose(for: bundleID, activity: .active) == .coding
     }
 
+    static let timeBreakdownExplanation =
+        "“You” is your time. “Agent” is time Daybook saw an agent working. "
+        + "“At once” is time you were both active. Those minutes appear in both totals "
+        + "and count once in the session."
+
     /// Pasted into any agent that supports hooks, it sets the agent up to
     /// ping Daybook.
     static let setupMessage = """
