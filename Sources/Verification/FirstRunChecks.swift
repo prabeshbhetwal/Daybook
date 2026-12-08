@@ -335,6 +335,10 @@ enum FirstRunChecks {
         if Set(FirstRunScript.chapters.map(\.id)).count != FirstRunScript.chapters.count {
             failures.append("Two entries claim the same chapter")
         }
+        let agentSetup = FirstRunScript.chapter(.menuBar).cards.first(where: \.showsAgentSetup)
+        if agentSetup?.note != AgentPresence.timeBreakdownExplanation {
+            failures.append("The AI tools onboarding card must explain the agent time readout")
+        }
         let tasks = FirstRunScript.taskCards
         if tasks.count != 3 { failures.append("Expected three steps, got \(tasks.count)") }
         if Set(tasks.map(\.task)).count != tasks.count { failures.append("Two steps wait on the same thing") }
