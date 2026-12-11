@@ -63,7 +63,7 @@ extension SessionStore {
     /// the hop landed later than the wait. Call it on the main thread,
     /// outside a main-queue block.
     @discardableResult
-    func catchUpWithEngine(timeout: TimeInterval = 2) -> Bool {
+    func catchUpWithEngine(timeout: TimeInterval = 10) -> Bool {
         let landed = RunLoopFlag()
         DispatchQueue.main.async { landed.isSet = true }
         return InstalledAppCatalog.turnRunLoop(until: { landed.isSet && state == engine.state },

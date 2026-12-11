@@ -188,7 +188,7 @@ enum PomodoroChecks: CheckSuite {
         h.clock.advance(1_200)
         h.engine.transition(on: .awayEnded)
         _ = h.store.confirmPresence(at: h.clock.value)
-        _ = h.store.catchUpWithEngine()
+        expect(h.store.catchUpWithEngine(), "store catches up after 20m absence", &problems)
         expect(h.store.pendingAway != nil, "20m absence opens away decision", &problems)
         expect(h.store.resolve(.mergeTime), "mergeTime resolves", &problems)
         expect(h.store.activePomodoro?.phase == .workOvertime,
@@ -698,7 +698,7 @@ enum PomodoroChecks: CheckSuite {
         h.store.beginSystemAway(trigger: .screenLock)
         h.clock.advance(1_200) // 20m away
         h.engine.transition(on: .awayEnded)
-        _ = h.store.catchUpWithEngine()
+        expect(h.store.catchUpWithEngine(), "store catches up before mergeTime", &problems)
         expect(h.store.pendingAway != nil, "away question is pending", &problems)
         expect(h.store.resolve(.mergeTime), "mergeTime succeeds", &problems)
         expect(h.store.pendingAway == nil && h.store.isOnBreak && h.store.activeBreakIsPomodoro,
