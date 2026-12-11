@@ -28,6 +28,7 @@ extension SessionStore {
             startedAt = nil
         }
         engine.transition(on: .awayBegan(trigger: trigger, startedAt: startedAt))
+        notePomodoroSystemAwayBegan(trigger: trigger, at: startedAt ?? moment)
     }
 
     /// Wakes are machine events. Keep sampling on the existing ticker, but do
@@ -79,6 +80,7 @@ extension SessionStore {
                 deferredAutomationPending = false
                 releasesAutomation = true
             }
+            notePomodoroSystemPresenceConfirmed(at: moment)
         }
         if releasesAutomation { onDeferredAutomationReady?() }
         return releasesAutomation
@@ -170,6 +172,7 @@ extension SessionStore {
                                                screenLocked: screenLocked,
                                                inputCount: inputCount)
         let quiet = applyPresenceObservation(observation)
+        observeStandalonePomodoroIdle(quiet: quiet, now: now)
         let lastInput: Date
         switch observation {
         case .active(let since): lastInput = since
@@ -332,6 +335,7 @@ extension SessionStore {
         // A break under way is timed, ended and announced from here, after the
         // idle reading above has told the presence gate what it needs to know.
         tickBreak()
+        tickPomodoro()
         // Nothing else writes the open stretch to disk on a schedule, so a
         // crash, a Force Quit or a `kill` took everything since the last app
         // switch with it — `applicationWillTerminate` does not run for any
@@ -345,6 +349,7 @@ extension SessionStore {
             // last app switch, and a relaunch reads everything since it as
             // an absence. A heartbeat bounds that to a minute too.
             if engine.state != .idle { engine.persist() }
+            heartbeatPomodoro()
             writeActivitySnapshots()
         }
         // Breaks are timed from continuous use, which nothing else observes

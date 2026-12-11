@@ -131,6 +131,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     @MainActor private lazy var hud = RewardHUD()
     /// Break reminders and the break-over moment, which carry buttons.
     @MainActor private lazy var breakHUD = BreakHUD()
+    /// True while `breakHUD` currently shows a Pomodoro work-complete notice,
+    /// so `onPomodoroHUDDismiss` never dismisses an unrelated break HUD.
+    @MainActor private var showingPomodoroHUD = false
     /// Holds the `--preview-away card` window so it is not released.
     @MainActor private var previewWindow: NSWindow?
     /// Whether the screen is locked, as the notifications have told us. A
@@ -710,20 +713,29 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // accrue as app use while the person is on one.
         store.onBreakBegan = { [weak self] in
             self?.tracker.suspend()
-            MainActor.assumeIsolated { self?.breakHUD.dismiss() }
+            MainActor.assumeIsolated {
+                self?.showingPomodoroHUD = false
+                self?.breakHUD.dismiss()
+            }
         }
         // The store has already started recording again, or left the app
         // waiting for the person if no one ended the break.
         store.onBreakEnded = { [weak self] in
             self?.store.refresh()
-            MainActor.assumeIsolated { self?.breakHUD.dismiss() }
+            MainActor.assumeIsolated {
+                self?.showingPomodoroHUD = false
+                self?.breakHUD.dismiss()
+            }
         }
         // Shown only where it would be seen. Away from the screen nothing is
         // shown and the store asks again: the log keeps what reached it, and
         // a reminder that waited is not stale when the person is back.
         store.onBreakDue = { [weak self] prompt in
             guard let self, self.breakReachesScreen else { return false }
-            MainActor.assumeIsolated { self.showBreakReminder(prompt) }
+            MainActor.assumeIsolated {
+                self.showingPomodoroHUD = false
+                self.showBreakReminder(prompt)
+            }
             return true
         }
         // The person must also be back at the keys: a break is over while they
@@ -732,8 +744,35 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             guard let self, AppCoordinator.breakOverReachesPerson(
                 reachesScreen: self.breakReachesScreen,
                 idleSeconds: self.densityIdle.idleSeconds()) else { return false }
-            MainActor.assumeIsolated { self.showBreakOver(brk) }
+            MainActor.assumeIsolated {
+                self.showingPomodoroHUD = false
+                self.showBreakOver(brk)
+            }
             return true
+        }
+        store.onPomodoroWorkDone = { [weak self] pomo in
+            guard let self, self.breakReachesScreen else { return false }
+            MainActor.assumeIsolated { self.showPomodoroWorkDone(pomo) }
+            return true
+        }
+        store.onPomodoroWorkDoneAutoBreak = { [weak self] in
+            guard let self, self.breakReachesScreen else { return }
+            MainActor.assumeIsolated {
+                if self.engine.store.pomodoroWorkEndSound {
+                    NSSound(named: FocusConstants.pomodoroWorkEndSoundName)?.play()
+                }
+                self.haptics.play(.breakDue)
+            }
+        }
+        store.onPomodoroHUDDismiss = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.showingPomodoroHUD else { return }
+                self.showingPomodoroHUD = false
+                self.breakHUD.dismiss()
+            }
+        }
+        store.onPomodoroPreferenceChanged = { [weak self] in
+            self?.settings.objectWillChange.send()
         }
     }
 
@@ -789,6 +828,17 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         haptics.play(.breakOver)
     }
 
+    @MainActor private func showPomodoroWorkDone(_ pomo: ActivePomodoro) {
+        showingPomodoroHUD = true
+        breakHUD.show(AppCoordinator.pomodoroWorkDoneContent(pomo, store: store) { [weak self] in
+            MainActor.assumeIsolated { self?.showingPomodoroHUD = false }
+        })
+        if engine.store.pomodoroWorkEndSound {
+            NSSound(named: FocusConstants.pomodoroWorkEndSoundName)?.play()
+        }
+        haptics.play(.breakDue)
+    }
+
     /// `--preview-away quick|full|card|past`: shows the away prompt, or the main
     /// window at a pending card or a past day, without clicking through the
     /// menu-bar extra first.
@@ -832,6 +882,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         store.saveNoteDraftsBeforeQuit()
         // The beat in progress is written, not dropped with up to 29 seconds.
         store.endBeatRecording(at: store.now())
+        store.heartbeatPomodoro()
         engine.persist()
         tracker.suspend()
         agentActivity.shutdown()
@@ -1036,6 +1087,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         monitor.onMachineEvent = { [weak self] in self?.machineEvents.record($0) }
         monitor.onWillPowerOff = { [weak self] in
+            self?.store.heartbeatPomodoro()
             self?.engine.persist()
             self?.tracker.suspend()
         }

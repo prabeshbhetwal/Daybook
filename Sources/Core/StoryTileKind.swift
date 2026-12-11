@@ -4,11 +4,12 @@ import Foundation
 /// stored, so a saved arrangement survives a release that adds or removes a
 /// tile: unknown names are dropped and missing ones are appended.
 enum StoryTileKind: String, CaseIterable, Codable {
-    case focus, mac, apps, rhythm, streak
+    case focus, pomodoro, mac, apps, rhythm, streak
 
     var title: String {
         switch self {
         case .focus: return "Today's goals"
+        case .pomodoro: return "Pomodoro"
         case .mac: return "On this Mac"
         case .apps: return "Top apps"
         case .rhythm: return "Time of day"

@@ -75,8 +75,9 @@ enum BreakSettingsPageChecks: CheckSuite {
                "the Breaks rows run top to bottom as designed, got \(keys)", &problems)
         expect(Set(keys.map(\.modelKeyPath)).count == keys.count,
                "each Breaks row names its own SettingsModel property", &problems)
-        expect(SettingsSection.matching("Pomodoro") == [.breaks],
-               "Pomodoro finds only Breaks, got \(SettingsSection.matching("Pomodoro"))", &problems)
+        let pomoMatches = SettingsSection.matching("Pomodoro")
+        expect(pomoMatches.contains(.pomodoro) && pomoMatches.contains(.breaks),
+               "Pomodoro finds both Pomodoro and Breaks, got \(pomoMatches)", &problems)
         expect(SettingsSection.matching("Working hours").contains(.breaks),
                "Working hours finds Breaks", &problems)
         expect(SettingsSection.matching("Stop session after").first == .away

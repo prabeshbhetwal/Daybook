@@ -327,6 +327,8 @@ struct MenuBarLabelView: View {
 /// The menu bar's ambient state: a goal ring always, elapsed while a session
 /// runs, a pause mark when paused, a dot when a question is waiting. On a
 /// break the cup and the time left take the ring's and the clock's place.
+/// When Pomodoro is active it can replace the session clock, sit to its left
+/// or right, or stay quiet in the background.
 struct MenuBarLabel: View {
     let display: MenuBarDisplay
 
@@ -339,21 +341,82 @@ struct MenuBarLabel: View {
                     Text(breakText)
                         .font(Tokens.Typography.menuBar)
                 }
-            } else if let glyph = MenuBarGlyph.image(progress: display.progress,
-                                              paused: display.isPaused,
-                                              attention: display.needsAttention,
-                                              isMet: display.isMet) {
-                Image(nsImage: glyph)
             } else {
-                Image(systemName: display.needsAttention ? "exclamationmark.circle.fill" : "infinity")
-            }
-            if let time = display.time {
-                Text(time)
-                    .font(Tokens.Typography.menuBar)
+                leadingGlyph
+                timerSegments
             }
         }
-        // Not dimmed on a break: the cup is the mark, and the countdown is read.
-        .foregroundStyle(display.isPaused && !display.isOnBreak ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)) // ink: quiet, the system menu bar's own paused look
+    }
+
+    @ViewBuilder private var leadingGlyph: some View {
+        let ringProgress = display.pomodoroUsesDepletingRing ? display.pomodoroRingProgress : display.progress
+        let ringPaused = display.pomodoroUsesDepletingRing ? display.isPomodoroPaused : display.isPaused
+        let ringMet = display.pomodoroUsesDepletingRing ? false : display.isMet
+        if let glyph = MenuBarGlyph.image(progress: ringProgress,
+                                          paused: ringPaused,
+                                          attention: display.needsAttention,
+                                          isMet: ringMet,
+                                          isPomodoroRing: display.pomodoroUsesDepletingRing,
+                                          isPomodoroComplete: display.pomodoroUsesDepletingRing && display.isPomodoroOvertime) {
+            Image(nsImage: glyph)
+                .foregroundStyle(ringPaused ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)) // ink: quiet, the system menu bar's own paused look
+        } else {
+            Image(systemName: display.needsAttention ? "exclamationmark.circle.fill" : "infinity")
+                .foregroundStyle(ringPaused ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)) // ink: quiet, the system menu bar's own paused look
+        }
+    }
+
+    @ViewBuilder private var timerSegments: some View {
+        switch display.pomodoroPlacement {
+        case .pomodoroOnly:
+            if let pomoText = display.pomodoroText {
+                pomodoroSegment(pomoText)
+            }
+        case .pomodoroLeftSessionRight:
+            if let pomoText = display.pomodoroText {
+                pomodoroSegment(pomoText)
+                if display.time != nil { separatorDot }
+            }
+            if let time = display.time {
+                sessionSegment(time)
+            }
+        case .sessionLeftPomodoroRight:
+            if let time = display.time {
+                sessionSegment(time)
+                if display.pomodoroText != nil { separatorDot }
+            }
+            if let pomoText = display.pomodoroText {
+                pomodoroSegment(pomoText)
+            }
+        case .sessionOnly:
+            if let time = display.time {
+                sessionSegment(time)
+            }
+        }
+    }
+
+    private func pomodoroSegment(_ text: String) -> some View {
+        HStack(spacing: 2) { // zoom: fixed, compact menu bar timer pair
+            if display.pomodoroShowsTimerMark {
+                Image(systemName: "timer")
+                    .font(Tokens.Typography.menuBar)
+            }
+            Text(text)
+                .font(Tokens.Typography.menuBar)
+        }
+        .foregroundStyle(display.isPomodoroPaused ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)) // ink: quiet, the system menu bar's own paused look
+    }
+
+    private func sessionSegment(_ text: String) -> some View {
+        Text(text)
+            .font(Tokens.Typography.menuBar)
+            .foregroundStyle(display.isPaused ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)) // ink: quiet, the system menu bar's own paused look
+    }
+
+    private var separatorDot: some View {
+        Text("·")
+            .font(Tokens.Typography.menuBar)
+            .foregroundStyle(.secondary) // ink: quiet, subtle separator between menu bar timers
     }
 }
 

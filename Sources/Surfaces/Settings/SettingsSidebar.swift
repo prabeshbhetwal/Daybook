@@ -23,7 +23,7 @@ enum SettingsSidebarGroup: String, CaseIterable, Identifiable {
     var pages: [SettingsPage] {
         switch self {
         case .app: return [.general, .permissions, .keyboard, .haptics]
-        case .focus: return [.sessions, .categories, .automation, .appCategories, .away, .breaks]
+        case .focus: return [.sessions, .categories, .automation, .appCategories, .away, .breaks, .pomodoro]
         case .intelligence: return [.aiAgents]
         case .presentation: return [.appearance, .story]
         case .daybook: return [.privacy, .updates, .labs, .about]
@@ -43,6 +43,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case appCategories
     case away
     case breaks
+    case pomodoro
     case aiAgents
     case appearance
     case story
@@ -56,7 +57,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var group: SettingsSidebarGroup {
         switch self {
         case .general, .permissions, .keyboard, .haptics: return .app
-        case .sessions, .categories, .automation, .appCategories, .away, .breaks: return .focus
+        case .sessions, .categories, .automation, .appCategories, .away, .breaks, .pomodoro: return .focus
         case .aiAgents: return .intelligence
         case .appearance, .story: return .presentation
         case .privacy, .updates, .labs, .about: return .daybook
@@ -75,6 +76,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appCategories: return "App Categories"
         case .away: return "Away"
         case .breaks: return "Breaks"
+        case .pomodoro: return "Pomodoro"
         case .aiAgents: return "AI & Agents"
         case .appearance: return "Appearance"
         case .story: return "Story & History"
@@ -97,6 +99,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appCategories: return "Choose what kind of work each Mac app belongs to."
         case .away: return "How Daybook handles idle pauses and time away."
         case .breaks: return "Break rhythms, weekday plans, overrides and reminders."
+        case .pomodoro: return "Countdown pacing, presets, menu bar layout and session behaviour."
         case .aiAgents: return "AI coding tools, agent time rules and on-device AI."
         case .appearance: return "Theme, interface density and zoom level."
         case .story: return "Timestamps, entry details and card layout."
@@ -119,6 +122,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appCategories: return "square.grid.2x2"
         case .away: return "moon.zzz"
         case .breaks: return "cup.and.saucer"
+        case .pomodoro: return "timer"
         case .aiAgents: return "sparkles"
         case .appearance: return "circle.lefthalf.filled"
         case .story: return "text.alignleft"
@@ -141,6 +145,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appCategories: return .indigo
         case .away: return .indigo
         case .breaks: return .green
+        case .pomodoro: return .orange
         case .aiAgents: return .purple
         case .appearance: return .teal
         case .story: return .blue
@@ -158,7 +163,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     var supportsRestoreDefaults: Bool {
         switch self {
-        case .general, .keyboard, .haptics, .sessions, .automation, .away, .breaks,
+        case .general, .keyboard, .haptics, .sessions, .automation, .away, .breaks, .pomodoro,
              .aiAgents, .appearance, .story, .updates, .labs:
             return true
         case .permissions, .categories, .appCategories, .privacy, .about:
@@ -196,6 +201,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appCategories: return [.appCategories]
         case .away: return [.away]
         case .breaks: return [.breaks]
+        case .pomodoro: return [.pomodoro]
         case .aiAgents: return [.aiAgents]
         case .appearance: return [.appearance]
         case .story: return [.story]
@@ -218,6 +224,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appCategories: self = .appCategories
         case .away: self = .away
         case .breaks: self = .breaks
+        case .pomodoro: self = .pomodoro
         case .aiAgents: self = .aiAgents
         case .appearance: self = .appearance
         case .story: self = .story

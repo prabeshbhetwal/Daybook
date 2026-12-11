@@ -1,6 +1,21 @@
 import Combine
 import Foundation
 
+/// Pomodoro fields projected into `MenuBarDisplay`. Pure value type so
+/// `MenuBarLabelModel` only republishes when visible text or glyph state changes.
+struct MenuBarPomodoroSnapshot: Equatable {
+    let phase: PomodoroPhase
+    let isPaused: Bool
+    let remaining: TimeInterval
+    let overtime: TimeInterval
+    let remainingShare: Double
+    let mode: PomodoroMenuBarMode
+    let format: PomodoroMenuBarFormat
+    let icon: PomodoroMenuBarIcon
+    let overtimeDisplay: PomodoroOvertimeDisplay
+    let isBreakPomodoro: Bool
+}
+
 /// Everything the status item shows, reduced to what a person can see. The
 /// store publishes every second while anything is in front; the menu bar only
 /// changes when a minute ticks over or the ring moves by a visible amount.
@@ -20,9 +35,22 @@ struct MenuBarDisplay: Equatable {
     /// The break's time left beside the cup, or nil when the setting hides it
     /// (or no break is running). It changes once a minute until the last.
     let breakText: String?
+    /// Active Pomodoro text in the menu bar, or nil when hidden / inactive / on break.
+    let pomodoroText: String?
+    /// Order / visibility preference governing how Pomodoro and session time sit together.
+    let pomodoroPlacement: PomodoroMenuBarMode
+    /// True when Pomodoro replaces the daily-goal ring with a depleting timer ring.
+    let pomodoroUsesDepletingRing: Bool
+    /// Remaining share of the active Pomodoro block, quantised to 100 steps.
+    let pomodoroRingProgress: Double
+    /// True when the compact timer symbol sits beside `pomodoroText`.
+    let pomodoroShowsTimerMark: Bool
+    let isPomodoroPaused: Bool
+    let isPomodoroOvertime: Bool
     let accessibilityLabel: String
 
     static let progressSteps = 1_000.0
+    static let pomodoroRingSteps = 100.0
 
     /// `breakRemaining` is nil unless a break is under way. The break takes
     /// the place of the session's time: a paused session's frozen minutes
@@ -30,7 +58,8 @@ struct MenuBarDisplay: Equatable {
     init(state: SessionState, elapsed: TimeInterval, needsAttention: Bool,
          goal: GoalProgress, showsTime: Bool,
          breakRemaining: TimeInterval? = nil, showsBreakCountdown: Bool = true,
-         agentWaitingCount: Int = 0) {
+         agentWaitingCount: Int = 0,
+         pomodoro: MenuBarPomodoroSnapshot? = nil) {
         isIdle = state == .idle
         isPaused = state.isPaused
         self.agentWaitingCount = max(0, agentWaitingCount)
@@ -38,8 +67,61 @@ struct MenuBarDisplay: Equatable {
         progress = (min(1, max(0, goal.share)) * Self.progressSteps).rounded() / Self.progressSteps
         isMet = goal.isMet
         isOnBreak = breakRemaining != nil
-        time = !isIdle && showsTime && breakRemaining == nil ? Tokens.duration(elapsed) : nil
-        breakText = breakRemaining.flatMap { showsBreakCountdown ? Self.breakText(remaining: $0) : nil }
+
+        let visiblePomodoro: MenuBarPomodoroSnapshot? = {
+            guard breakRemaining == nil, let pomodoro, pomodoro.mode.showsPomodoro else { return nil }
+            if case .onBreak = pomodoro.phase { return nil }
+            return pomodoro
+        }()
+
+        let placement = visiblePomodoro?.mode ?? .sessionOnly
+        pomodoroPlacement = placement
+        if let vp = visiblePomodoro {
+            switch vp.phase {
+            case .working:
+                pomodoroText = PomodoroCountdown.workText(remaining: vp.remaining, format: vp.format)
+            case .workOvertime:
+                pomodoroText = PomodoroCountdown.overtimeText(overtime: vp.overtime,
+                                                              display: vp.overtimeDisplay,
+                                                              format: vp.format)
+            case .awaitingNextRound:
+                pomodoroText = "Next"
+            case .onBreak:
+                pomodoroText = nil
+            }
+            pomodoroUsesDepletingRing = vp.icon == .depletingPomodoroRing
+            pomodoroRingProgress = (min(1, max(0, vp.remainingShare)) * Self.pomodoroRingSteps).rounded()
+                / Self.pomodoroRingSteps
+            pomodoroShowsTimerMark = pomodoroText != nil && !pomodoroUsesDepletingRing
+            isPomodoroPaused = vp.isPaused
+            isPomodoroOvertime = vp.phase == .workOvertime
+        } else {
+            pomodoroText = nil
+            pomodoroUsesDepletingRing = false
+            pomodoroRingProgress = 0
+            pomodoroShowsTimerMark = false
+            isPomodoroPaused = false
+            isPomodoroOvertime = false
+        }
+
+        let hidesSessionForPomodoro = visiblePomodoro?.mode == .pomodoroOnly
+        time = !isIdle && showsTime && breakRemaining == nil && !hidesSessionForPomodoro
+            ? Tokens.duration(elapsed) : nil
+
+        if let breakRemaining {
+            if showsBreakCountdown {
+                if let pomodoro, pomodoro.isBreakPomodoro {
+                    breakText = PomodoroCountdown.breakText(remaining: breakRemaining, format: pomodoro.format)
+                } else {
+                    breakText = Self.breakText(remaining: breakRemaining)
+                }
+            } else {
+                breakText = nil
+            }
+        } else {
+            breakText = nil
+        }
+
         // Says what the glyph shows: the waiting dot, the pause mark and a
         // met goal were drawn but never spoken.
         var spoken = ["Daybook"]
@@ -52,22 +134,51 @@ struct MenuBarDisplay: Equatable {
         if let breakRemaining {
             let left = BreakCountdown.spoken(remaining: breakRemaining)
             spoken.append(breakRemaining > 0 ? "On a break, \(left)" : left)
-        } else if isIdle {
-            spoken.append("\(DurationText.percent(goal.share, spoken: true)) "
-                          + "of today's goal, no session running")
         } else {
-            let elapsedText = Tokens.spokenElapsed(elapsed)
-            switch state {
-            case .running: spoken.append("Running, \(elapsedText)")
-            case .paused: spoken.append("Paused, \(elapsedText)")
-            default: spoken.append("\(elapsedText) so far")
+            if let pomodoro {
+                switch pomodoro.phase {
+                case .working:
+                    let left = PomodoroCountdown.spokenWork(remaining: pomodoro.remaining)
+                    spoken.append(pomodoro.isPaused ? "Pomodoro paused, \(left)" : "Pomodoro, \(left)")
+                case .workOvertime:
+                    spoken.append(PomodoroCountdown.spokenOvertime(overtime: pomodoro.overtime))
+                case .awaitingNextRound:
+                    spoken.append("Pomodoro ready for next round")
+                case .onBreak:
+                    break
+                }
             }
-            if isMet { spoken.append("Daily goal met") }
+            if isIdle {
+                spoken.append("\(DurationText.percent(goal.share, spoken: true)) "
+                              + "of today's goal, no session running")
+            } else {
+                let elapsedText = Tokens.spokenElapsed(elapsed)
+                switch state {
+                case .running: spoken.append("Running, \(elapsedText)")
+                case .paused: spoken.append("Paused, \(elapsedText)")
+                default: spoken.append("\(elapsedText) so far")
+                }
+                if isMet { spoken.append("Daily goal met") }
+            }
         }
         accessibilityLabel = spoken.joined(separator: ". ")
     }
 
     init(_ store: SessionStore) {
+        let pomoSnapshot: MenuBarPomodoroSnapshot? = store.activePomodoro.map { pomo in
+            MenuBarPomodoroSnapshot(
+                phase: pomo.phase,
+                isPaused: pomo.isPaused,
+                remaining: store.pomodoroRemaining,
+                overtime: store.pomodoroOvertime,
+                remainingShare: store.pomodoroRemainingShare,
+                mode: store.pomodoroMenuBarMode,
+                format: store.pomodoroMenuBarFormat,
+                icon: store.pomodoroMenuBarIcon,
+                overtimeDisplay: store.pomodoroOvertimeDisplay,
+                isBreakPomodoro: store.activeBreakIsPomodoro
+            )
+        }
         self.init(state: store.state,
                   elapsed: store.elapsed,
                   needsAttention: store.pendingAway != nil,
@@ -75,7 +186,8 @@ struct MenuBarDisplay: Equatable {
                   showsTime: store.menuBarShowsTime,
                   breakRemaining: store.isOnBreak ? store.breakRemaining : nil,
                   showsBreakCountdown: store.menuBarShowsBreakCountdown,
-                  agentWaitingCount: store.agentWaitingCount)
+                  agentWaitingCount: store.agentWaitingCount,
+                  pomodoro: pomoSnapshot)
     }
 
     /// "5m" while more than a minute is left, "45s" in the last, "Over", then

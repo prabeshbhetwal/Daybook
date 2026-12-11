@@ -348,6 +348,108 @@ enum AskSettingCatalog {
                            currentLabel: flagLabel(prefs.remindersEnabled), proposedLabel: flagLabel(flag))
         }
 
+        // Pomodoro timer settings (checked before broad break-rhythm matcher)
+        if matches(key, ["pomodoro menu bar", "pomodoro display", "pomodoro layout", "pomodoro side"]) {
+            let target: PomodoroMenuBarMode?
+            if valFold.contains("session only") || valFold.contains("hide") || valFold == "off" {
+                target = .sessionOnly
+            } else if valFold.contains("pomodoro only") || valFold.contains("replace") {
+                target = .pomodoroOnly
+            } else if valFold.contains("pomodoro left") || (valFold.contains("left") && !valFold.contains("session left")) {
+                target = .pomodoroLeftSessionRight
+            } else if valFold.contains("session left") || valFold.contains("right") || valFold.contains("both") || valFold.contains("side") {
+                target = .sessionLeftPomodoroRight
+            } else {
+                target = nil
+            }
+            guard let target else {
+                return AskLookupResult(text: "Pomodoro menu bar display supports Pomodoro only, Pomodoro left · Session right, Session left · Pomodoro right, or Session only.",
+                                       links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroMenuBarMode", title: "Pomodoro in menu bar", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: prefs.pomodoroMenuBarMode.rawValue, proposedRaw: target.rawValue,
+                           currentLabel: prefs.pomodoroMenuBarMode.title, proposedLabel: target.title)
+        }
+
+        if matches(key, ["pomodoro format", "countdown format"]) {
+            let target: PomodoroMenuBarFormat?
+            if valFold.contains("second") || valFold.contains("24:35") || valFold.contains("mm:ss") {
+                target = .minutesAndSeconds
+            } else if valFold.contains("minute") || valFold.contains("calm") || valFold.contains("25m") {
+                target = .calmMinutes
+            } else {
+                target = nil
+            }
+            guard let target else {
+                return AskLookupResult(text: "Pomodoro countdown format supports 24:35 (minutes and seconds) or 25m (calm minutes).",
+                                       links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroMenuBarFormat", title: "Pomodoro countdown format", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: prefs.pomodoroMenuBarFormat.rawValue, proposedRaw: target.rawValue,
+                           currentLabel: prefs.pomodoroMenuBarFormat.title, proposedLabel: target.title)
+        }
+
+        if matches(key, ["pomodoro icon", "pomodoro ring"]) {
+            let target: PomodoroMenuBarIcon?
+            if valFold.contains("deplet") || valFold.contains("pomodoro ring") {
+                target = .depletingPomodoroRing
+            } else if valFold.contains("goal") || valFold.contains("timer") {
+                target = .goalRingAndTimerMark
+            } else {
+                target = nil
+            }
+            guard let target else {
+                return AskLookupResult(text: "Pomodoro menu bar icon supports Goal ring + timer or Pomodoro ring.",
+                                       links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroMenuBarIcon", title: "Pomodoro menu bar icon", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: prefs.pomodoroMenuBarIcon.rawValue, proposedRaw: target.rawValue,
+                           currentLabel: prefs.pomodoroMenuBarIcon.title, proposedLabel: target.title)
+        }
+
+        if matches(key, ["pomodoro preset"]) {
+            let target: PomodoroPreset?
+            if valFold.contains("classic") || valFold.contains("25") { target = .classic }
+            else if valFold.contains("extend") || valFold.contains("50") { target = .extended }
+            else if valFold.contains("sprint") || valFold.contains("15") { target = .sprint }
+            else if valFold.contains("custom") { target = .custom }
+            else { target = nil }
+            guard let target else {
+                return AskLookupResult(text: "Pomodoro preset supports Classic (25/5), Extended (50/10), Short sprint (15/3), or Custom.",
+                                       links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroPreset", title: "Pomodoro preset", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: prefs.pomodoroPreset.rawValue, proposedRaw: target.rawValue,
+                           currentLabel: prefs.pomodoroPreset.pickerTitle, proposedLabel: target.pickerTitle)
+        }
+
+        if matches(key, ["pomodoro auto-start break", "pomodoro auto start break", "auto-start break", "auto start break"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Auto-start breaks supports On or Off.", links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroAutoStartBreak", title: "Auto-start breaks", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: flagRaw(prefs.pomodoroAutoStartBreak), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.pomodoroAutoStartBreak), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["pomodoro auto-start next", "auto-start next round", "auto start next round"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Auto-start next round supports On or Off.", links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroAutoStartNextRound", title: "Auto-start next round after break", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: flagRaw(prefs.pomodoroAutoStartNextRound), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.pomodoroAutoStartNextRound), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["pomodoro sound", "round end sound"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Pomodoro round-end sound supports On or Off.", links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroWorkEndSound", title: "Play a sound when a round ends", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: flagRaw(prefs.pomodoroWorkEndSound), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.pomodoroWorkEndSound), proposedLabel: flagLabel(flag))
+        }
+
         if matches(key, ["break rhythm", "rhythm", "pomodoro"]) {
             let target: BreakPreset?
             if valFold.contains("pomodoro") { target = .pomodoro }
@@ -602,6 +704,34 @@ enum AskSettingCatalog {
         case "breakOverSound":
             let v = rawValue == "1"
             if let settings { settings.breakOverSound = v } else { prefs.breakOverSound = v; store.refresh() }
+            return true
+        case "pomodoroPreset":
+            guard let v = PomodoroPreset(rawValue: rawValue) else { return false }
+            if let settings { settings.pomodoroPreset = v } else { prefs.pomodoroPreset = v; store.refresh() }
+            return true
+        case "pomodoroMenuBarMode":
+            guard let v = PomodoroMenuBarMode(rawValue: rawValue) else { return false }
+            if let settings { settings.pomodoroMenuBarMode = v } else { prefs.pomodoroMenuBarMode = v; store.refresh() }
+            return true
+        case "pomodoroMenuBarFormat":
+            guard let v = PomodoroMenuBarFormat(rawValue: rawValue) else { return false }
+            if let settings { settings.pomodoroMenuBarFormat = v } else { prefs.pomodoroMenuBarFormat = v; store.refresh() }
+            return true
+        case "pomodoroMenuBarIcon":
+            guard let v = PomodoroMenuBarIcon(rawValue: rawValue) else { return false }
+            if let settings { settings.pomodoroMenuBarIcon = v } else { prefs.pomodoroMenuBarIcon = v; store.refresh() }
+            return true
+        case "pomodoroAutoStartBreak":
+            let v = rawValue == "1"
+            if let settings { settings.pomodoroAutoStartBreak = v } else { prefs.pomodoroAutoStartBreak = v; store.refresh() }
+            return true
+        case "pomodoroAutoStartNextRound":
+            let v = rawValue == "1"
+            if let settings { settings.pomodoroAutoStartNextRound = v } else { prefs.pomodoroAutoStartNextRound = v; store.refresh() }
+            return true
+        case "pomodoroWorkEndSound":
+            let v = rawValue == "1"
+            if let settings { settings.pomodoroWorkEndSound = v } else { prefs.pomodoroWorkEndSound = v; store.refresh() }
             return true
         case "streakMinimum":
             guard let v = Double(rawValue) else { return false }

@@ -13,6 +13,10 @@ final class SessionStore: ObservableObject {
     let ambientPower: AmbientPowerLog
     /// Every break reminder shown and what became of it, and each day's rhythm.
     let breakLog: BreakLog
+    /// Completed and early-stopped Pomodoro rounds (`pomodoro-log.json`).
+    let pomodoroLog: PomodoroLog
+    /// Pure Core state machine for the optional Pomodoro layer.
+    let pomodoroEngine: PomodoroEngine
     lazy var categoryCorrections = CorrectionsStore(directory: engine.archive.dataDirectoryURL)
     /// Which app had the hands and the screen, beat by beat, while a session ran.
     let activityEvidence: ActivityEvidence
@@ -131,6 +135,17 @@ final class SessionStore: ObservableObject {
     @Published var menuBarShowsTime = true
     /// The same for the break countdown beside the menu bar's cup.
     @Published var menuBarShowsBreakCountdown = true
+    /// Active Pomodoro run layered on top of (or standalone from) focus sessions.
+    @Published var activePomodoro: ActivePomodoro?
+    /// Runtime mirrors of Pomodoro preferences so menu bar, popover and chrome
+    /// redraw immediately when Settings change.
+    @Published var pomodoroMenuBarMode: PomodoroMenuBarMode = .pomodoroOnly
+    @Published var pomodoroMenuBarFormat: PomodoroMenuBarFormat = .minutesAndSeconds
+    @Published var pomodoroMenuBarIcon: PomodoroMenuBarIcon = .goalRingAndTimerMark
+    @Published var pomodoroOvertimeDisplay: PomodoroOvertimeDisplay = .countUp
+    @Published var pomodoroPreset: PomodoroPreset = .classic
+    @Published var pomodoroCycleMode: PomodoroCycleMode = .repeating
+    @Published var pomodoroIdleStartBehavior: PomodoroIdleStartBehavior = .startFocusSession
 
     @Published var isTrackingEnabled = true
     @Published var pendingActivityChoice: ActivityQuietChoice?
@@ -289,6 +304,40 @@ final class SessionStore: ObservableObject {
         get { clock.breakRemaining }
         set { clock.breakRemaining = newValue }
     }
+    var pomodoroRemaining: TimeInterval {
+        get { clock.pomodoroRemaining }
+        set { clock.pomodoroRemaining = newValue }
+    }
+    var pomodoroOvertime: TimeInterval {
+        get { clock.pomodoroOvertime }
+        set { clock.pomodoroOvertime = newValue }
+    }
+    var pomodoroRemainingShare: Double {
+        get { clock.pomodoroRemainingShare }
+        set { clock.pomodoroRemainingShare = newValue }
+    }
+    var pomodoroProgress: Double {
+        get { clock.pomodoroProgress }
+        set { clock.pomodoroProgress = newValue }
+    }
+    /// Raised when a Pomodoro work block reaches 0:00 in prompt mode. Returns
+    /// true when the HUD reached the screen.
+    var onPomodoroWorkDone: ((ActivePomodoro) -> Bool)?
+    /// Fired when auto-start breaks transitions straight into a break, so the
+    /// coordinator can play the optional work-end sound and haptic cue.
+    var onPomodoroWorkDoneAutoBreak: (() -> Void)?
+    /// Fired when Pomodoro ends or starts a break, letting the coordinator dismiss
+    /// any visible Pomodoro completion HUD.
+    var onPomodoroHUDDismiss: (() -> Void)?
+    /// Fired when Pomodoro preferences mutate from a quick menu (e.g. popover/chrome)
+    /// so an open Settings window redraws in sync.
+    var onPomodoroPreferenceChanged: (() -> Void)?
+    /// Internal tracking for Pomodoro coordination across session switches and transitions.
+    var isReplacingSessionForPomodoro = false
+    var skipAdvancingBreakToNextRound = false
+    var previousSessionStateForPomodoro: SessionState = .idle
+    var previousHandedOffForPomodoro = false
+    var previousSessionThreadForPomodoro: UUID?
     /// The planned time is up. True when the break-over HUD reached the
     /// screen; until then it is offered again each second.
     var onBreakOver: ((ActiveBreak) -> Bool)?
@@ -518,6 +567,8 @@ final class SessionStore: ObservableObject {
          metadataArchive: SessionMetadataArchive? = nil,
          ambientPower: AmbientPowerLog? = nil,
          breakLog: BreakLog? = nil,
+         pomodoroLog: PomodoroLog? = nil,
+         pomodoroEngine: PomodoroEngine? = nil,
          activityEvidence: ActivityEvidence? = nil,
          powerMonitor: PowerSourceMonitoring? = nil,
          applicationIsRunning: @escaping (String) -> Bool = {
@@ -554,6 +605,18 @@ final class SessionStore: ObservableObject {
             ?? AmbientPowerLog(directory: engine.archive.dataDirectoryURL)
         self.breakLog = breakLog
             ?? BreakLog(directory: engine.archive.dataDirectoryURL)
+        let resolvedPomodoroLog = pomodoroLog
+            ?? PomodoroLog(directory: engine.archive.dataDirectoryURL)
+        self.pomodoroLog = resolvedPomodoroLog
+        self.pomodoroEngine = pomodoroEngine
+            ?? PomodoroEngine(store: engine.store, log: resolvedPomodoroLog, now: now)
+        self.pomodoroMenuBarMode = engine.store.pomodoroMenuBarMode
+        self.pomodoroMenuBarFormat = engine.store.pomodoroMenuBarFormat
+        self.pomodoroMenuBarIcon = engine.store.pomodoroMenuBarIcon
+        self.pomodoroOvertimeDisplay = engine.store.pomodoroOvertimeDisplay
+        self.pomodoroPreset = engine.store.pomodoroPreset
+        self.pomodoroCycleMode = engine.store.pomodoroCycleMode
+        self.pomodoroIdleStartBehavior = engine.store.pomodoroIdleStartBehavior
         self.activityEvidence = activityEvidence ?? ActivityEvidence(
             archive: BeatArchive(directory: engine.archive.dataDirectoryURL.appendingPathComponent(BeatArchive.folderName)))
         self.powerMonitor = powerMonitor
@@ -595,6 +658,7 @@ final class SessionStore: ObservableObject {
             // today or the running stretch, and the cache never holds either.
             self.objectWillChange.send()
         }
+        restorePomodoroOnInit()
         apply(engine.state)
         if schedulesTicker {
             dayChangeObserver = NotificationCenter.default.addObserver(

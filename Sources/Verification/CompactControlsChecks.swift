@@ -276,7 +276,7 @@ enum CompactControlsChecks {
         }
         arrangement.begin()
         if !arrangement.allowsDrag || !arrangement.move(.apps, by: -1)
-            || arrangement.order != [.focus, .apps, .mac, .rhythm, .streak] {
+            || arrangement.order != [.focus, .pomodoro, .apps, .mac, .rhythm, .streak] {
             failures.append("Arranging mode did not move Apps exactly one position")
         }
         arrangement.finish()

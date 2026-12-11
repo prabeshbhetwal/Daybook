@@ -275,6 +275,7 @@ extension SelfTest {
             + AgentActivityChecks.tests
             + SettingsRedesignChecks.tests
             + PrivacyAndSiteSignalPermissionsChecks.tests
+            + PomodoroChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

@@ -16,4 +16,6 @@ struct StorySessionDetail {
     /// The row reads them here and never works them out. The day's projection leaves them nil; an open
     /// card adds them (`openSessionDetail`).
     var phases: SessionActivityShape?
+    /// Factual Pomodoro round count overlapping this session's stretches, nil when none.
+    var pomodoroSummary: String? = nil
 }

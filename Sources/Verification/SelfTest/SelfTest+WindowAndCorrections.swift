@@ -132,7 +132,7 @@ extension SelfTest {
         expect(StoryTileKind.order(from: "") == StoryTileKind.allCases,
                "no stored order yields the shipped order", &problems)
         expect(StoryTileKind.order(from: "streak,apps") ==
-               [.streak, .apps, .focus, .mac, .rhythm],
+               [.streak, .apps, .focus, .pomodoro, .mac, .rhythm],
                "a partial order keeps its choices and appends the rest", &problems)
         expect(StoryTileKind.order(from: "apps,ghost,apps,mac").count
                == StoryTileKind.allCases.count,
@@ -142,10 +142,10 @@ extension SelfTest {
 
         let order = StoryTileKind.allCases
         expect(StoryTileKind.moving(.streak, before: .focus, in: order)
-               == [.streak, .focus, .mac, .apps, .rhythm],
+               == [.streak, .focus, .pomodoro, .mac, .apps, .rhythm],
                "a tile dropped on the first one takes first place", &problems)
         expect(StoryTileKind.moving(.focus, before: nil, in: order)
-               == [.mac, .apps, .rhythm, .streak, .focus],
+               == [.pomodoro, .mac, .apps, .rhythm, .streak, .focus],
                "a tile dropped past the end takes last place", &problems)
         expect(StoryTileKind.moving(.mac, before: .mac, in: order) == order,
                "a tile dropped on itself changes nothing", &problems)

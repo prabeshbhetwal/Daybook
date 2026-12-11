@@ -17,6 +17,7 @@ struct SessionCardSignature: Equatable {
     var shapeCaption: String?
     var activity: RecordedActivity?
     var phases: SessionActivityShape?
+    var pomodoroSummary: String? = nil
     var canContinue: Bool
     var canStartNewSession: Bool
     var isOpen: Bool

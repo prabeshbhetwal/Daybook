@@ -156,6 +156,8 @@ def check():
         f"cp /tmp/a.json {data}/sessions.json",
         f"echo '{{}}' > {data}/break-log.json",
         f"rm {data}/break-log.json",
+        f"echo '{{}}' > {data}/pomodoro-log.json",
+        f"rm {data}/pomodoro-log.json",
         f"cd /tmp && rm -rf {data}",
         f"sed -i '' s/a/b/ {data}/sessions.json",
         "find ~/Library/Application\\ Support -name '*.json' -delete",

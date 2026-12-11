@@ -1,0 +1,459 @@
+import SwiftUI
+
+/// Compact Pomodoro control surface for the menu-bar popover.
+/// Visually framed as a lightweight pacing bar beneath `HeroCard` so Pomodoro
+/// actions (`Pause`, `End`) are never confused with the focus session's own controls.
+struct PopoverPomodoroSection: View {
+    @ObservedObject var store: SessionStore
+    var dense = false
+    var onOpenSettings: () -> Void = {}
+
+    var body: some View {
+        Group {
+            if let pomo = store.activePomodoro {
+                activeView(pomo)
+            } else {
+                inactiveBar
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(padding: dense ? Tokens.Space.s : Tokens.Space.m,
+              radius: Tokens.Radius.popoverCard)
+    }
+
+    // MARK: - Inactive start row
+
+    private var inactiveBar: some View {
+        let config = store.currentPomodoroConfig
+        let workMinutes = PomodoroConfig.wholeMinutes(config.workLength)
+        return HStack(spacing: Tokens.Space.s) {
+            HStack(spacing: Tokens.Space.xs) {
+                Image(systemName: "timer")
+                    .font(Tokens.Typography.label)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Pomodoro")
+                        .font(Tokens.Typography.label)
+                    Text("\(workMinutes)m · \(config.cycleMode.title)")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: Tokens.Space.xs)
+            HStack(spacing: Tokens.Space.xs) {
+                FocusActionButton(title: "Start \(workMinutes)m", symbol: "play.fill") {
+                    store.startPomodoro()
+                }
+                .disabled(!store.canStartPomodoro)
+                .help(store.pomodoroStartDisabledReason ?? "Starts Pomodoro (\(SessionShortcut.pomodoro.glyphs))")
+
+                PomodoroQuickMenu(store: store, onOpenSettings: onOpenSettings)
+            }
+        }
+    }
+
+    // MARK: - Active states
+
+    @ViewBuilder private func activeView(_ pomo: ActivePomodoro) -> some View {
+        if case .onBreak(let isLong) = pomo.phase {
+            onBreakFooter(pomo, isLong: isLong)
+        } else {
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                headerRow(pomo)
+                if pomo.phase == .working || pomo.phase == .workOvertime {
+                    LivePomodoroCountdownBlock(store: store, pomo: pomo)
+                }
+                actionRow(pomo)
+            }
+        }
+    }
+
+    private func headerRow(_ pomo: ActivePomodoro) -> some View {
+        HStack(spacing: Tokens.Space.xs) {
+            Label("Pomodoro", systemImage: "timer")
+                .font(Tokens.Typography.label)
+                .foregroundStyle(StoryStyle.supportingInk)
+            Text("·")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .accessibilityHidden(true)
+            Text(pomo.roundBadge)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+            if pomo.isStandalone {
+                Text("· Standalone")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+            Spacer(minLength: Tokens.Space.xs)
+            if let status = store.pomodoroStatusText {
+                Text(status)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .lineLimit(1)
+            }
+            PomodoroLayoutMenu(store: store, onOpenSettings: onOpenSettings)
+        }
+    }
+
+    @ViewBuilder private func actionRow(_ pomo: ActivePomodoro) -> some View {
+        switch pomo.phase {
+        case .working:
+            HStack(spacing: Tokens.Space.xs) {
+                FocusActionButton(title: pomo.isPaused ? "Resume" : "Pause",
+                                  symbol: pomo.isPaused ? "play.fill" : "pause.fill",
+                                  spoken: pomo.isPaused ? "Resume Pomodoro" : "Pause Pomodoro") {
+                    store.togglePausePomodoro()
+                }
+                .disabled(!store.canTogglePausePomodoro)
+                .help(pomo.isPaused
+                      ? (store.canResumePomodoro
+                         ? "Resumes the Pomodoro timer (\(SessionShortcut.pausePomodoro.glyphs))"
+                         : "Resume your focus session to continue Pomodoro")
+                      : "Pauses only Pomodoro; your session keeps running (\(SessionShortcut.pausePomodoro.glyphs))")
+
+                FocusActionButton(title: "+5m", symbol: "plus",
+                                  spoken: "Add 5 minutes to Pomodoro") {
+                    store.extendPomodoro()
+                }
+                .help("Adds 5 minutes to this Pomodoro block")
+
+                if store.canTakeBreak {
+                    FocusActionButton(title: "Break", symbol: "cup.and.saucer",
+                                      spoken: "Take Pomodoro break now") {
+                        store.startPomodoroBreak()
+                    }
+                    .help("Starts your Pomodoro break now")
+                }
+
+                Spacer(minLength: 0)
+
+                FocusActionButton(title: "End", symbol: "xmark",
+                                  spoken: "End Pomodoro") {
+                    store.stopPomodoro()
+                }
+                .help("Ends Pomodoro; your focus session keeps running (\(SessionShortcut.pomodoro.glyphs))")
+            }
+        case .workOvertime:
+            let breakMin = PomodoroConfig.wholeMinutes(pomo.nextBreakLength)
+            HStack(spacing: Tokens.Space.xs) {
+                if store.canTakeBreak {
+                    FocusActionButton(title: "Break \(breakMin)m", symbol: "cup.and.saucer.fill",
+                                      spoken: "Start \(breakMin)-minute Pomodoro break",
+                                      prominent: true) {
+                        store.startPomodoroBreak()
+                    }
+                    .help("Starts your \(breakMin)-minute Pomodoro break")
+                }
+                FocusActionButton(title: "+5m", symbol: "plus",
+                                  spoken: "Add 5 minutes to Pomodoro") {
+                    store.extendPomodoro()
+                }
+                .help("Adds 5 more minutes to this work block")
+
+                if pomo.config.cycleMode == .repeating {
+                    FocusActionButton(title: "Skip", symbol: "forward.end",
+                                      spoken: "Skip break and start next round") {
+                        store.skipPomodoroBreak()
+                    }
+                    .help("Skips the break and starts the next round")
+                }
+
+                Spacer(minLength: 0)
+
+                FocusActionButton(title: "End", symbol: "xmark",
+                                  spoken: "End Pomodoro") {
+                    store.stopPomodoro()
+                }
+                .help("Ends Pomodoro; your focus session keeps running (\(SessionShortcut.pomodoro.glyphs))")
+            }
+        case .awaitingNextRound:
+            HStack(spacing: Tokens.Space.s) {
+                FocusActionButton(title: "Start Round \(pomo.round)", symbol: "play.fill",
+                                  prominent: true) {
+                    store.startNextPomodoroRound()
+                }
+                .help("Starts round \(pomo.round)")
+                Spacer(minLength: 0)
+                FocusActionButton(title: "End", symbol: "xmark",
+                                  spoken: "End Pomodoro") {
+                    store.stopPomodoro()
+                }
+                .help("Ends Pomodoro; your focus session keeps running")
+            }
+        case .onBreak:
+            EmptyView()
+        }
+    }
+
+    private func onBreakFooter(_ pomo: ActivePomodoro, isLong: Bool) -> some View {
+        let nextText: String = {
+            if pomo.config.cycleMode == .singleBlock { return "Single block break" }
+            let nextRound = isLong ? 1 : (pomo.round + 1)
+            if let every = pomo.config.longBreakEvery {
+                return "Round \(nextRound) of \(every) next"
+            }
+            return "Round \(nextRound) next"
+        }()
+        return HStack(spacing: Tokens.Space.s) {
+            Label("Pomodoro · \(nextText)", systemImage: "timer")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .lineLimit(1)
+            Spacer(minLength: Tokens.Space.xs)
+            Button("End Pomodoro") { store.stopPomodoro() }
+                .buttonStyle(StoryLinkStyle())
+                .font(Tokens.Typography.caption)
+                .help("Ends the Pomodoro cycle while letting your current break finish")
+        }
+    }
+}
+
+/// Isolated 1 Hz leaf inside the popover card so sibling views never redraw every second.
+private struct LivePomodoroCountdownBlock: View {
+    @ObservedObject var store: SessionStore
+    @ObservedObject private var clock: SessionClockModel
+    let pomo: ActivePomodoro
+
+    init(store: SessionStore, pomo: ActivePomodoro) {
+        self.store = store
+        self.clock = store.clock
+        self.pomo = pomo
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            Text(PomodoroCountdown.cardText(phase: pomo.phase,
+                                            remaining: clock.pomodoroRemaining,
+                                            overtime: clock.pomodoroOvertime,
+                                            format: store.pomodoroMenuBarFormat,
+                                            overtimeDisplay: store.pomodoroOvertimeDisplay))
+                .font(Tokens.Typography.clock.monospacedDigit())
+                .foregroundStyle(pomo.isPaused ? StoryStyle.supportingInk : .primary)
+                .accessibilityLabel("Pomodoro timer")
+                .accessibilityValue(spokenValue)
+                .accessibilityAddTraits(.updatesFrequently)
+
+            GeometryReader { proxy in
+                let width = max(0, proxy.size.width)
+                let fill = width * min(1, max(0, clock.pomodoroProgress))
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Tokens.Colour.elevated)
+                    Capsule()
+                        .fill(pomo.phase == .workOvertime ? Tokens.Colour.attention : Tokens.Colour.focus)
+                        .frame(width: fill)
+                }
+            }
+            .frame(height: 4.zoomed)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var spokenValue: String {
+        switch pomo.phase {
+        case .working:
+            return PomodoroCountdown.spokenWork(remaining: clock.pomodoroRemaining)
+        case .workOvertime:
+            return PomodoroCountdown.spokenOvertime(overtime: clock.pomodoroOvertime)
+        case .onBreak:
+            return "On break"
+        case .awaitingNextRound:
+            return "Ready for next round"
+        }
+    }
+}
+
+/// Quick preset, single-block, standalone, and menu-bar layout dropdown beside Start Pomodoro.
+private struct PomodoroQuickMenu: View {
+    @ObservedObject var store: SessionStore
+    var onOpenSettings: () -> Void
+
+    var body: some View {
+        Menu {
+            Section("Presets") {
+                ForEach(PomodoroPreset.allCases, id: \.self) { preset in
+                    Button(preset.pickerTitle) {
+                        store.startPomodoro(presetOverride: preset)
+                    }
+                    .disabled(!store.canStartPomodoro)
+                }
+            }
+            Section("Run mode") {
+                Button("Start Single Block") {
+                    store.startPomodoro(cycleModeOverride: .singleBlock)
+                }
+                .disabled(!store.canStartPomodoro)
+
+                Button("Start Repeating Cycle") {
+                    store.startPomodoro(cycleModeOverride: .repeating)
+                }
+                .disabled(!store.canStartPomodoro)
+
+                if store.isIdle && store.canStartStandalonePomodoro {
+                    Button("Start Standalone (No Session)") {
+                        store.startPomodoro(standaloneOverride: true)
+                    }
+                }
+            }
+            Section("Menu bar display") {
+                ForEach(PomodoroMenuBarMode.allCases, id: \.self) { mode in
+                    Button {
+                        store.setPomodoroMenuBarMode(mode)
+                    } label: {
+                        if store.pomodoroMenuBarMode == mode {
+                            Label(mode.title, systemImage: "checkmark")
+                        } else {
+                            Text(mode.title)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Pomodoro Settings…", action: onOpenSettings)
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(Tokens.Typography.label)
+                .padding(.horizontal, Tokens.Space.xs)
+                .frame(minWidth: AccessibilityMetrics.minimumTargetSize,
+                       minHeight: AccessibilityMetrics.minimumTargetSize)
+                .background(Tokens.Colour.elevated,
+                            in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+                .foregroundStyle(.primary)
+        }
+        .menuStyle(.button)
+        .buttonStyle(PressableStyle())
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Pomodoro options and presets")
+        .accessibilityLabel("Pomodoro options")
+    }
+}
+
+/// Compact layout-switcher menu while Pomodoro is running.
+private struct PomodoroLayoutMenu: View {
+    @ObservedObject var store: SessionStore
+    var onOpenSettings: () -> Void
+
+    var body: some View {
+        Menu {
+            Section("Menu bar display") {
+                ForEach(PomodoroMenuBarMode.allCases, id: \.self) { mode in
+                    Button {
+                        store.setPomodoroMenuBarMode(mode)
+                    } label: {
+                        if store.pomodoroMenuBarMode == mode {
+                            Label(mode.title, systemImage: "checkmark")
+                        } else {
+                            Text(mode.title)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Pomodoro Settings…", action: onOpenSettings)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(Tokens.Typography.label)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .frame(minWidth: AccessibilityMetrics.minimumTargetSize,
+                       minHeight: AccessibilityMetrics.minimumTargetSize)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Menu bar layout and Pomodoro settings")
+        .accessibilityLabel("Pomodoro layout options")
+    }
+}
+
+// MARK: - Main Window Chrome Control
+
+/// Compact Pomodoro control in `StoryChromeBar`.
+/// When off, stays a single toolbar-sized timer icon opening a lightweight
+/// quick-start popover; when active, renders a compact live countdown pill
+/// observing `store.clock` in its own leaf view so the toolbar stays off 1 Hz.
+struct PomodoroChromeControl: View {
+    @ObservedObject var store: SessionStore
+    var onOpenSettings: () -> Void
+    @State private var popoverOpen = false
+
+    var body: some View {
+        Button { popoverOpen.toggle() } label: {
+            if let pomo = store.activePomodoro {
+                LivePomodoroChromePill(store: store, pomo: pomo)
+            } else {
+                Image(systemName: "timer")
+                    .font(Tokens.Typography.control)
+                    .frame(width: AccessibilityMetrics.minimumTargetSize,
+                           height: AccessibilityMetrics.minimumTargetSize)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .hoverHighlight(cornerRadius: Tokens.Radius.well)
+            }
+        }
+        .buttonStyle(PressableStyle())
+        .help(store.isPomodoroActive
+              ? "Pomodoro controls (\(SessionShortcut.pomodoro.glyphs))"
+              : "Start Pomodoro (\(SessionShortcut.pomodoro.glyphs))")
+        .accessibilityLabel(store.isPomodoroActive ? "Pomodoro controls" : "Start Pomodoro")
+        .popover(isPresented: $popoverOpen, arrowEdge: .bottom) {
+            PopoverPomodoroSection(store: store, dense: true, onOpenSettings: {
+                popoverOpen = false
+                onOpenSettings()
+            })
+            .frame(width: 310.zoomed)
+            .padding(Tokens.Space.s)
+        }
+    }
+}
+
+private struct LivePomodoroChromePill: View {
+    @ObservedObject var store: SessionStore
+    @ObservedObject private var clock: SessionClockModel
+    let pomo: ActivePomodoro
+
+    init(store: SessionStore, pomo: ActivePomodoro) {
+        self.store = store
+        self.clock = store.clock
+        self.pomo = pomo
+    }
+
+    private var pillText: String {
+        switch pomo.phase {
+        case .working:
+            return PomodoroCountdown.workText(remaining: clock.pomodoroRemaining,
+                                              format: store.pomodoroMenuBarFormat)
+        case .workOvertime:
+            return PomodoroCountdown.overtimeText(overtime: clock.pomodoroOvertime,
+                                                  display: store.pomodoroOvertimeDisplay,
+                                                  format: store.pomodoroMenuBarFormat)
+        case .onBreak:
+            return PomodoroCountdown.breakText(remaining: clock.breakRemaining,
+                                               format: store.pomodoroMenuBarFormat)
+        case .awaitingNextRound:
+            return "Next"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.xs) {
+            Image(systemName: pomo.phase == .onBreak(isLong: false) || pomo.phase == .onBreak(isLong: true)
+                  ? "cup.and.saucer.fill" : "timer")
+                .font(Tokens.Typography.caption)
+            Text(pillText)
+                .font(Tokens.Typography.label.monospacedDigit())
+            Text(pomo.compactRoundBadge)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, Tokens.Space.s)
+        .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+        .background(Tokens.Colour.elevated, in: Capsule())
+        .foregroundStyle(pomo.isPaused ? StoryStyle.supportingInk : .primary)
+    }
+}

@@ -283,6 +283,8 @@ struct StoryRail: View {
             // Week and Month headlines already give the total, the focused
             // days and the average; only a day has a goal to show.
             case .focus: return true
+            case .pomodoro:
+                return !store.pomodoroStats(on: shownDay).isEmpty || (isShowingToday && store.isPomodoroActive)
             case .mac: return evidence.tracked > 0
             case .apps: return !apps.isEmpty
             case .rhythm: return !rhythmHours.isEmpty
@@ -295,6 +297,7 @@ struct StoryRail: View {
                                    evidence: StoryUsageBreakdown) -> some View {
         switch kind {
         case .focus: focusTile(evidence)
+        case .pomodoro: pomodoroTile
         case .mac: macTile(evidence)
         case .apps: appsTile
         case .rhythm: rhythmTile
@@ -333,6 +336,7 @@ struct StoryRail: View {
     static func coachAnchor(for kind: StoryTileKind) -> CoachAnchor {
         switch kind {
         case .focus: return .focusTile
+        case .pomodoro: return .pomodoroTile
         case .mac: return .macTile
         case .apps: return .appsTile
         case .rhythm: return .rhythmTile
@@ -357,6 +361,39 @@ struct StoryRail: View {
 
     var isShowingToday: Bool {
         day == nil ? store.isToday : Calendar.current.isDate(shownDay, inSameDayAs: store.now())
+    }
+
+    // MARK: - Pomodoro
+
+    private var pomodoroTile: some View {
+        let stats = store.pomodoroStats(on: shownDay)
+        let activeToday = isShowingToday ? store.activePomodoro : nil
+        let trailing: String? = activeToday.map { $0.roundBadge }
+        return StoryTile(title: "Pomodoro", trailing: trailing) {
+            if stats.completedCount > 0 {
+                Text(PomodoroStats.roundsPhrase(stats.completedCount))
+                    .font(Tokens.Typography.figure)
+                if stats.totalWorkSeconds > 0 {
+                    Text(durations: "\(Tokens.duration(stats.totalWorkSeconds)) in Pomodoro rounds")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
+            } else if let activeToday {
+                Text("In progress")
+                    .font(Tokens.Typography.heading)
+                Text(activeToday.config.shortLabel)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            } else if stats.totalWorkSeconds > 0 {
+                Text(durations: Tokens.duration(stats.totalWorkSeconds))
+                    .font(Tokens.Typography.figure)
+            }
+            if stats.stoppedEarlyCount > 0 {
+                Text(stats.stoppedEarlyCount == 1 ? "1 ended early" : "\(stats.stoppedEarlyCount) ended early")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+        }
     }
 
     /// The day's focus total is the headline's; this card is the goal's.

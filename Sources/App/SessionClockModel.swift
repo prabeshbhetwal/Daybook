@@ -24,4 +24,12 @@ final class SessionClockModel: ObservableObject {
     @Published var breakCountdown: TimeInterval = 0
     /// Time left on the break under way; negative once it is up.
     @Published var breakRemaining: TimeInterval = 0
+    /// Remaining seconds in the active Pomodoro work block; 0 outside `.working`.
+    @Published var pomodoroRemaining: TimeInterval = 0
+    /// Active overtime seconds past 0:00 while waiting in `.workOvertime`.
+    @Published var pomodoroOvertime: TimeInterval = 0
+    /// Remaining fraction `0...1` of the active Pomodoro work block (depleting ring).
+    @Published var pomodoroRemainingShare: Double = 0
+    /// Elapsed progress fraction `0...1` of the active Pomodoro work block.
+    @Published var pomodoroProgress: Double = 0
 }

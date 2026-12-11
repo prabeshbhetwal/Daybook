@@ -49,6 +49,26 @@ enum AskDaybookGuide {
                 links: [settingsLink(.away, "Settings · Away", names: ["Away"])])
         }
 
+        // 2b. Pomodoro timer, menu bar layout, coupling and rounds
+        if matches(query, anyOf: ["pomodoro", "pomo", "countdown"]) && !matches(query, anyOf: ["break rhythm", "working hour", "eye"]) {
+            let preset = prefs.pomodoroPreset.pickerTitle
+            let cycle = prefs.pomodoroCycleMode.title
+            let menuBar = prefs.pomodoroMenuBarMode.title
+            let format = prefs.pomodoroMenuBarFormat.title
+            let icon = prefs.pomodoroMenuBarIcon.title
+            let pause = prefs.pomodoroPauseBehavior.title
+            let autoBreak = prefs.pomodoroAutoStartBreak ? "on" : "off"
+            let autoNext = prefs.pomodoroAutoStartNextRound ? "on" : "off"
+            let todayPomo = store.pomodoroStats(on: store.now())
+            let todayNote = todayPomo.askSummarySentence.map { " Today: \($0)." } ?? ""
+            let text = "Pomodoro layers a backwards countdown on top of any running focus session (or runs standalone) without changing how sessions are recorded. "
+                + "Current settings: preset is \(preset) (\(cycle)); menu bar shows \(menuBar) in \(format) format with \(icon); "
+                + "pause behaviour is \(pause); auto-start breaks is \(autoBreak); auto-start next round is \(autoNext).\(todayNote)"
+            return AskLookupResult(
+                text: AskFacts.capped(text),
+                links: [settingsLink(.pomodoro, "Settings · Pomodoro", names: ["Pomodoro"])])
+        }
+
         // 3. Breaks, reminders, rhythms, working hours
         if matches(query, anyOf: ["break", "remind", "rhythm", "pomodoro", "working hour", "eye", "guard", "sound"]) {
             let reminders = prefs.remindersEnabled ? "on" : "off"

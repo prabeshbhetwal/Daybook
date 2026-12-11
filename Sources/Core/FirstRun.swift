@@ -101,6 +101,7 @@ enum CoachAnchor: String, CaseIterable, Hashable {
     case measured
     case rail
     case focusTile
+    case pomodoroTile
     case macTile
     case appsTile
     case rhythmTile

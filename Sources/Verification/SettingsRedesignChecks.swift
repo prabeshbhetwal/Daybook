@@ -68,7 +68,7 @@ enum SettingsRedesignChecks: CheckSuite {
             ("appearence", .appearance),
             ("haptcs", .haptics),
             ("keybord", .keyboard),
-            ("pomodro", .breaks),
+            ("pomodro", .pomodoro),
             ("claud", .aiAgents),
         ]
         for (query, expectedPage) in typos {

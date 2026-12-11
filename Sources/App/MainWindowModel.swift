@@ -85,6 +85,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case categories
     case away
     case breaks
+    case pomodoro
     case automatic
     case activities
     case appCategories

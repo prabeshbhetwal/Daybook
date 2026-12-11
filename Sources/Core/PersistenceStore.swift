@@ -105,6 +105,23 @@ final class PersistenceStore {
         static let backupFolder = "fc.backupFolder"
         static let backupLog = "fc.backupLog"
         static let backupOfferPending = "fc.backupOfferPending"
+        static let activePomodoro = "fc.activePomodoro"
+        static let pomodoroPreset = "fc.pomodoroPreset"
+        static let pomodoroCustom = "fc.pomodoroCustom"
+        static let pomodoroCycleMode = "fc.pomodoroCycleMode"
+        static let pomodoroMenuBarMode = "fc.pomodoroMenuBarMode"
+        static let pomodoroMenuBarFormat = "fc.pomodoroMenuBarFormat"
+        static let pomodoroMenuBarIcon = "fc.pomodoroMenuBarIcon"
+        static let pomodoroOvertimeDisplay = "fc.pomodoroOvertimeDisplay"
+        static let pomodoroIdleStartBehavior = "fc.pomodoroIdleStartBehavior"
+        static let pomodoroOnSessionStop = "fc.pomodoroOnSessionStop"
+        static let pomodoroPauseBehavior = "fc.pomodoroPauseBehavior"
+        static let pomodoroAwayBehavior = "fc.pomodoroAwayBehavior"
+        static let pomodoroHandOffBehavior = "fc.pomodoroHandOffBehavior"
+        static let pomodoroAutoStartBreak = "fc.pomodoroAutoStartBreak"
+        static let pomodoroAutoStartNextRound = "fc.pomodoroAutoStartNextRound"
+        static let pomodoroWorkEndSound = "fc.pomodoroWorkEndSound"
+        static let pomodoroBreakReminderPolicy = "fc.pomodoroBreakReminderPolicy"
     }
 
     private let defaults: UserDefaults
@@ -673,6 +690,103 @@ final class PersistenceStore {
         set { defaults.set(newValue, forKey: Key.menuBarShowsBreakCountdown) }
     }
 
+    // MARK: - Pomodoro
+
+    var activePomodoro: ActivePomodoro? {
+        get { decode(ActivePomodoro.self, forKey: Key.activePomodoro) }
+        set {
+            guard let newValue else {
+                defaults.removeObject(forKey: Key.activePomodoro)
+                return
+            }
+            _ = encodeAndStore(newValue, forKey: Key.activePomodoro)
+        }
+    }
+
+    var pomodoroPreset: PomodoroPreset {
+        get { defaults.string(forKey: Key.pomodoroPreset).flatMap(PomodoroPreset.init(rawValue:)) ?? .classic }
+        set { defaults.set(newValue.rawValue, forKey: Key.pomodoroPreset) }
+    }
+
+    var pomodoroCustom: PomodoroCustomConfig {
+        get { (decode(PomodoroCustomConfig.self, forKey: Key.pomodoroCustom) ?? PomodoroCustomConfig()).clamped() }
+        set { _ = encodeAndStore(newValue.clamped(), forKey: Key.pomodoroCustom) }
+    }
+
+    var pomodoroCycleMode: PomodoroCycleMode {
+        get { defaults.string(forKey: Key.pomodoroCycleMode).flatMap(PomodoroCycleMode.init(rawValue:)) ?? .repeating }
+        set { defaults.set(newValue.rawValue, forKey: Key.pomodoroCycleMode) }
+    }
+
+    var pomodoroConfig: PomodoroConfig {
+        PomodoroConfig(preset: pomodoroPreset, custom: pomodoroCustom, cycleMode: pomodoroCycleMode)
+    }
+
+    var pomodoroMenuBarMode: PomodoroMenuBarMode {
+        get { defaults.string(forKey: Key.pomodoroMenuBarMode).flatMap(PomodoroMenuBarMode.init(rawValue:)) ?? .pomodoroOnly }
+        set { defaults.set(newValue.rawValue, forKey: Key.pomodoroMenuBarMode) }
+    }
+
+    var pomodoroMenuBarFormat: PomodoroMenuBarFormat {
+        get { defaults.string(forKey: Key.pomodoroMenuBarFormat).flatMap(PomodoroMenuBarFormat.init(rawValue:)) ?? .minutesAndSeconds }
+        set { defaults.set(newValue.rawValue, forKey: Key.pomodoroMenuBarFormat) }
+    }
+
+    var pomodoroMenuBarIcon: PomodoroMenuBarIcon {
+        get { defaults.string(forKey: Key.pomodoroMenuBarIcon).flatMap(PomodoroMenuBarIcon.init(rawValue:)) ?? .goalRingAndTimerMark }
+        set { defaults.set(newValue.rawValue, forKey: Key.pomodoroMenuBarIcon) }
+    }
+
+    var pomodoroOvertimeDisplay: PomodoroOvertimeDisplay {
+        get { defaults.string(forKey: Key.pomodoroOvertimeDisplay).flatMap(PomodoroOvertimeDisplay.init(rawValue:)) ?? .countUp }
+        set { defaults.set(newValue.rawValue, forKey: Key.pomodoroOvertimeDisplay) }
+    }
+
+    var pomodoroIdleStartBehavior: PomodoroIdleStartBehavior {
+        get { defaults.string(forKey: Key.pomodoroIdleStartBehavior).flatMap(PomodoroIdleStartBehavior.init(rawValue:)) ?? .startFocusSession }
+        set { defaults.set(newValue.rawValue, forKey: Key.pomodoroIdleStartBehavior) }
+    }
+
+    var pomodoroOnSessionStop: PomodoroOnSessionStop {
+        get { defaults.string(forKey: Key.pomodoroOnSessionStop).flatMap(PomodoroOnSessionStop.init(rawValue:)) ?? .endPomodoro }
+        set { defaults.set(newValue.rawValue, forKey: Key.pomodoroOnSessionStop) }
+    }
+
+    var pomodoroPauseBehavior: PomodoroPauseBehavior {
+        get { defaults.string(forKey: Key.pomodoroPauseBehavior).flatMap(PomodoroPauseBehavior.init(rawValue:)) ?? .pauseWithSession }
+        set { defaults.set(newValue.rawValue, forKey: Key.pomodoroPauseBehavior) }
+    }
+
+    var pomodoroAwayBehavior: PomodoroAwayBehavior {
+        get { defaults.string(forKey: Key.pomodoroAwayBehavior).flatMap(PomodoroAwayBehavior.init(rawValue:)) ?? .followSessionHonestly }
+        set { defaults.set(newValue.rawValue, forKey: Key.pomodoroAwayBehavior) }
+    }
+
+    var pomodoroHandOffBehavior: PomodoroHandOffBehavior {
+        get { defaults.string(forKey: Key.pomodoroHandOffBehavior).flatMap(PomodoroHandOffBehavior.init(rawValue:)) ?? .pauseWhileHandedOff }
+        set { defaults.set(newValue.rawValue, forKey: Key.pomodoroHandOffBehavior) }
+    }
+
+    var pomodoroAutoStartBreak: Bool {
+        get { defaults.object(forKey: Key.pomodoroAutoStartBreak) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Key.pomodoroAutoStartBreak) }
+    }
+
+    var pomodoroAutoStartNextRound: Bool {
+        get { defaults.object(forKey: Key.pomodoroAutoStartNextRound) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Key.pomodoroAutoStartNextRound) }
+    }
+
+    var pomodoroWorkEndSound: Bool {
+        get { defaults.object(forKey: Key.pomodoroWorkEndSound) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.pomodoroWorkEndSound) }
+    }
+
+    var pomodoroBreakReminderPolicy: PomodoroBreakReminderPolicy {
+        get { defaults.string(forKey: Key.pomodoroBreakReminderPolicy).flatMap(PomodoroBreakReminderPolicy.init(rawValue:)) ?? .muteMainRhythm }
+        set { defaults.set(newValue.rawValue, forKey: Key.pomodoroBreakReminderPolicy) }
+    }
+
     var autoSessionPauseLimit: TimeInterval {
         get {
             let stored = defaults.double(forKey: Key.autoSessionPauseLimit)
@@ -1151,7 +1265,13 @@ final class PersistenceStore {
                     Key.paceWindowDays, Key.suggestionWindowDays, Key.breakTiersDisabled,
                     Key.quietFold, Key.welcomeLeftAt, Key.globalShortcut, Key.skippedConfirmations,
                     Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupLog,
-                    Key.backupOfferPending, Key.recentActivities, Key.onboarded] + SiteSignalSettings.keys + AIAssignSetting.keys
+                    Key.backupOfferPending, Key.recentActivities, Key.onboarded,
+                    Key.activePomodoro, Key.pomodoroPreset, Key.pomodoroCustom, Key.pomodoroCycleMode,
+                    Key.pomodoroMenuBarMode, Key.pomodoroMenuBarFormat, Key.pomodoroMenuBarIcon,
+                    Key.pomodoroOvertimeDisplay, Key.pomodoroIdleStartBehavior, Key.pomodoroOnSessionStop,
+                    Key.pomodoroPauseBehavior, Key.pomodoroAwayBehavior, Key.pomodoroHandOffBehavior,
+                    Key.pomodoroAutoStartBreak, Key.pomodoroAutoStartNextRound, Key.pomodoroWorkEndSound,
+                    Key.pomodoroBreakReminderPolicy] + SiteSignalSettings.keys + AIAssignSetting.keys
         for key in keys { defaults.removeObject(forKey: key) }
         // And the unreadable values kept aside from those keys, but nothing else.
         for stored in defaults.dictionaryRepresentation().keys

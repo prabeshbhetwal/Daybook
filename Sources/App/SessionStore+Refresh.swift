@@ -51,6 +51,7 @@ extension SessionStore {
             pendingAwayRange = nil
             pendingAway = nil
         }
+        syncPomodoroWithSessionState()
         refresh()
         onAutomationStateChanged?()
     }
@@ -82,6 +83,8 @@ extension SessionStore {
         // A break counts down, and ends, on this ticker, with a session
         // paused beneath it or none at all.
         if isOnBreak { return true }
+        // A Pomodoro timer counts down on this ticker even when standalone.
+        if activePomodoro != nil { return true }
         // An idle or watching pause ends by itself, on input or at the
         // long-away cap, and only the ticker's samples can see either. With
         // app-use recording off nothing else keeps it running, and such a
@@ -211,6 +214,7 @@ extension SessionStore {
                                                 windowDays: engine.store.paceWindowDays)
                                 .achievedToday(),
                             typical: cachedTypical))
+        syncPomodoroClock(at: moment)
         lastLiveFrame = consumedFrame
     }
 
@@ -221,6 +225,7 @@ extension SessionStore {
         engine.archive.quickStartWindowDays = engine.store.suggestionWindowDays
         publish(\.menuBarShowsTime, engine.store.menuBarShowsTime)
         publish(\.menuBarShowsBreakCountdown, engine.store.menuBarShowsBreakCountdown)
+        applyPomodoroPreferences()
         // Only while idle: during a session the picker shows that session's
         // category, and a new default waits until the session ends.
         let defaultWorkType = engine.store.defaultWorkType

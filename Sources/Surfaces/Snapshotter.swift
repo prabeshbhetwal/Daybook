@@ -12,7 +12,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case reviewNotes, reviewNotesHistory, storyDay, storyDayEntry
     case storyShape, storyMeeting, storyLive, storyDecision, storyReport, storyNameSuggestion, storyNameSuggestionEarlier
     case welcomeOpening, welcomeStep
-    case settingsGeneral, settingsFocus, settingsCategories, settingsAway, settingsBreaks, settingsAutomatic
+    case settingsGeneral, settingsFocus, settingsCategories, settingsAway, settingsBreaks, settingsPomodoro, settingsAutomatic
     case settingsActivityRules, settingsAppCategories, settingsTracking, settingsAppearance, settingsData, settingsUpdates, settingsAdvanced
     case activityRuleAmbiguity, activityRuleAutomatic
     case awayQuick, awayFull, awayQuickFailure, awayFullFailure, rewardEarned, settingsHelp, storyPhases
@@ -79,6 +79,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .settingsCategories: return "Settings — Categories"
         case .settingsAway: return "Settings — Away"
         case .settingsBreaks: return "Settings — Breaks"
+        case .settingsPomodoro: return "Settings — Pomodoro"
         case .settingsAutomatic: return "Settings — Automatic and rewards"
         case .settingsTracking: return "Settings — Tracking and apps"
         case .settingsAppearance: return "Settings — Appearance"
@@ -107,6 +108,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .settingsCategories: return .categories
         case .settingsAway: return .away
         case .settingsBreaks: return .breaks
+        case .settingsPomodoro: return .pomodoro
         case .settingsAutomatic: return .automatic
         case .settingsTracking: return .tracking
         case .settingsAppearance: return .appearance
@@ -164,7 +166,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
              .askPanelGoals, .reviewNotes, .storyShape, .storyMeeting, .storyLive, .storyDecision, .storyReport,
              .storyNameSuggestion, .storyNameSuggestionEarlier, .welcomeOpening, .welcomeStep:
             return .story
-        case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsAutomatic,
+        case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
              .settingsActivityRules, .settingsAppCategories, .settingsLabs,
              .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory:
@@ -539,7 +541,7 @@ enum Snapshotter {
             return FixtureFactory.storyInteractionStore(for: scenario)
         case .storyNameSuggestion, .storyNameSuggestionEarlier:
             return nameSuggestionStore(earlier: scenario == .storyNameSuggestionEarlier)
-        case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsAutomatic,
+        case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
              .settingsActivityRules, .settingsAppCategories, .settingsLabs,
              .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory:

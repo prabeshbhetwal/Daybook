@@ -145,6 +145,11 @@ struct SessionReportView: View {
                 figure("\(report.visitCount)", report.visitCount == 1 ? "app visit" : "app visits")
             }
             if let origin = report.origin { OriginMark(text: origin, stacked: true) }
+            if let pomodoroSummary = report.detail.pomodoroSummary {
+                Label(pomodoroSummary, systemImage: "timer")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
             if let text = report.detail.text {
                 Text(text)
                     .font(Tokens.Typography.body)

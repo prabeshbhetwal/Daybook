@@ -21,6 +21,21 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
     case breakGuard
     case breakOverSound
     case menuBarShowsBreakCountdown
+    case pomodoroPreset
+    case pomodoroCycleMode
+    case pomodoroMenuBarMode
+    case pomodoroMenuBarFormat
+    case pomodoroMenuBarIcon
+    case pomodoroOvertimeDisplay
+    case pomodoroIdleStartBehavior
+    case pomodoroOnSessionStop
+    case pomodoroPauseBehavior
+    case pomodoroAwayBehavior
+    case pomodoroHandOffBehavior
+    case pomodoroAutoStartBreak
+    case pomodoroAutoStartNextRound
+    case pomodoroWorkEndSound
+    case pomodoroBreakReminderPolicy
     case automaticSessions
     case activityRuleAutomation
     case activityRules
@@ -82,6 +97,21 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
         case .breakGuard: return \SettingsModel.breakGuardEnabled
         case .breakOverSound: return \SettingsModel.breakOverSound
         case .menuBarShowsBreakCountdown: return \SettingsModel.menuBarShowsBreakCountdown
+        case .pomodoroPreset: return \SettingsModel.pomodoroPreset
+        case .pomodoroCycleMode: return \SettingsModel.pomodoroCycleMode
+        case .pomodoroMenuBarMode: return \SettingsModel.pomodoroMenuBarMode
+        case .pomodoroMenuBarFormat: return \SettingsModel.pomodoroMenuBarFormat
+        case .pomodoroMenuBarIcon: return \SettingsModel.pomodoroMenuBarIcon
+        case .pomodoroOvertimeDisplay: return \SettingsModel.pomodoroOvertimeDisplay
+        case .pomodoroIdleStartBehavior: return \SettingsModel.pomodoroIdleStartBehavior
+        case .pomodoroOnSessionStop: return \SettingsModel.pomodoroOnSessionStop
+        case .pomodoroPauseBehavior: return \SettingsModel.pomodoroPauseBehavior
+        case .pomodoroAwayBehavior: return \SettingsModel.pomodoroAwayBehavior
+        case .pomodoroHandOffBehavior: return \SettingsModel.pomodoroHandOffBehavior
+        case .pomodoroAutoStartBreak: return \SettingsModel.pomodoroAutoStartBreak
+        case .pomodoroAutoStartNextRound: return \SettingsModel.pomodoroAutoStartNextRound
+        case .pomodoroWorkEndSound: return \SettingsModel.pomodoroWorkEndSound
+        case .pomodoroBreakReminderPolicy: return \SettingsModel.pomodoroBreakReminderPolicy
         case .automaticSessions: return \SettingsModel.autoSessionsEnabled
         case .activityRuleAutomation: return \SettingsModel.activityRuleAutomationEnabled
         case .activityRules: return \SettingsModel.activityRules
@@ -747,6 +777,88 @@ final class SettingsModel: ObservableObject {
     var menuBarShowsBreakCountdown: Bool {
         get { store.menuBarShowsBreakCountdown }
         set { write { store.menuBarShowsBreakCountdown = newValue } }
+    }
+
+    // MARK: - Pomodoro
+
+    var pomodoroPreset: PomodoroPreset {
+        get { store.pomodoroPreset }
+        set { write { store.pomodoroPreset = newValue } }
+    }
+
+    var pomodoroCustom: PomodoroCustomConfig {
+        get { store.pomodoroCustom }
+        set { write { store.pomodoroCustom = newValue } }
+    }
+
+    var pomodoroCycleMode: PomodoroCycleMode {
+        get { store.pomodoroCycleMode }
+        set { write { store.pomodoroCycleMode = newValue } }
+    }
+
+    var pomodoroMenuBarMode: PomodoroMenuBarMode {
+        get { store.pomodoroMenuBarMode }
+        set { write { store.pomodoroMenuBarMode = newValue } }
+    }
+
+    var pomodoroMenuBarFormat: PomodoroMenuBarFormat {
+        get { store.pomodoroMenuBarFormat }
+        set { write { store.pomodoroMenuBarFormat = newValue } }
+    }
+
+    var pomodoroMenuBarIcon: PomodoroMenuBarIcon {
+        get { store.pomodoroMenuBarIcon }
+        set { write { store.pomodoroMenuBarIcon = newValue } }
+    }
+
+    var pomodoroOvertimeDisplay: PomodoroOvertimeDisplay {
+        get { store.pomodoroOvertimeDisplay }
+        set { write { store.pomodoroOvertimeDisplay = newValue } }
+    }
+
+    var pomodoroIdleStartBehavior: PomodoroIdleStartBehavior {
+        get { store.pomodoroIdleStartBehavior }
+        set { write { store.pomodoroIdleStartBehavior = newValue } }
+    }
+
+    var pomodoroOnSessionStop: PomodoroOnSessionStop {
+        get { store.pomodoroOnSessionStop }
+        set { write { store.pomodoroOnSessionStop = newValue } }
+    }
+
+    var pomodoroPauseBehavior: PomodoroPauseBehavior {
+        get { store.pomodoroPauseBehavior }
+        set { write { store.pomodoroPauseBehavior = newValue } }
+    }
+
+    var pomodoroAwayBehavior: PomodoroAwayBehavior {
+        get { store.pomodoroAwayBehavior }
+        set { write { store.pomodoroAwayBehavior = newValue } }
+    }
+
+    var pomodoroHandOffBehavior: PomodoroHandOffBehavior {
+        get { store.pomodoroHandOffBehavior }
+        set { write { store.pomodoroHandOffBehavior = newValue } }
+    }
+
+    var pomodoroAutoStartBreak: Bool {
+        get { store.pomodoroAutoStartBreak }
+        set { write { store.pomodoroAutoStartBreak = newValue } }
+    }
+
+    var pomodoroAutoStartNextRound: Bool {
+        get { store.pomodoroAutoStartNextRound }
+        set { write { store.pomodoroAutoStartNextRound = newValue } }
+    }
+
+    var pomodoroWorkEndSound: Bool {
+        get { store.pomodoroWorkEndSound }
+        set { write { store.pomodoroWorkEndSound = newValue } }
+    }
+
+    var pomodoroBreakReminderPolicy: PomodoroBreakReminderPolicy {
+        get { store.pomodoroBreakReminderPolicy }
+        set { write { store.pomodoroBreakReminderPolicy = newValue } }
     }
 
     var useAppleIntelligence: Bool {

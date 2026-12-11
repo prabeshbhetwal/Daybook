@@ -73,6 +73,9 @@ struct StoryChromeBar: View {
                         .opacity.combined(with: .scale(scale: 0.9)), reduceMotion: reduceMotion))
                     .coachAnchor(.sessionControl)
             }
+            PomodoroChromeControl(store: store) {
+                navigation.openSettings(section: .pomodoro)
+            }
             if showsAsk {
                 AskChromeButton(isActive: navigation.askPanelOpen && navigation.askPlacement == .panel) {
                     navigation.openAsk()

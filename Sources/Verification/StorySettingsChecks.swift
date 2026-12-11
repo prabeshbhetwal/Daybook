@@ -22,6 +22,7 @@ enum StorySettingsChecks {
             (.appCategories, [.appCategories]),
             (.away, [.away]),
             (.breaks, [.breaks]),
+            (.pomodoro, [.pomodoro]),
             (.aiAgents, [.aiAgents]),
             (.appearance, [.appearance]),
             (.story, [.story]),
@@ -32,12 +33,12 @@ enum StorySettingsChecks {
         ]
         if SettingsPage.allCases.map(\.title) != [
             "General", "Permissions", "Keyboard", "Haptics",
-            "Sessions & Goals", "Categories", "Automation", "App Categories", "Away", "Breaks",
+            "Sessions & Goals", "Categories", "Automation", "App Categories", "Away", "Breaks", "Pomodoro",
             "AI & Agents",
             "Appearance", "Story & History",
             "Privacy & Data", "Updates", "Labs", "About"
         ] {
-            failures.append("Settings did not expose the seventeen grouped pages in their required order")
+            failures.append("Settings did not expose the eighteen grouped pages in their required order")
         }
         for (page, sections) in expectedPages where page.sections != sections {
             failures.append("\(page.title) no longer contains its intended logical settings sections")
