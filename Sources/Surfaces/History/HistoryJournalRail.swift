@@ -194,6 +194,7 @@ struct HistoryPeriodRail: View {
                 }
             }
             bestTile(store.historySummary(for: place))
+            pomodoroPeriodTile(span: place?.span ?? top.span, calendar: calendar)
             if !facts.goalRates.isEmpty { goalsTile(facts.goalRates) }
             if !facts.apps.isEmpty { appsTile(facts.apps, tracked: tracked) }
             if isCurrentMonth { soFar(surface) }
@@ -213,6 +214,30 @@ struct HistoryPeriodRail: View {
                 Text(durations: "\(Tokens.duration(best.focused)) focused")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
+            }
+        }
+    }
+
+    /// Factual Pomodoro totals for the selected History period; hidden when zero.
+    @ViewBuilder private func pomodoroPeriodTile(span: DateInterval, calendar: Calendar) -> some View {
+        let stats = store.pomodoroStats(in: span, calendar: calendar)
+        if !stats.isEmpty {
+            StoryTile(title: "Pomodoro",
+                      trailing: stats.daysWithPomodoro == 1 ? "1 day" : "\(stats.daysWithPomodoro) days") {
+                if stats.completedCount > 0 {
+                    Text(PomodoroStats.roundsPhrase(stats.completedCount))
+                        .font(Tokens.Typography.heading)
+                }
+                if stats.totalWorkSeconds > 0 {
+                    Text(durations: "\(Tokens.duration(stats.totalWorkSeconds)) in Pomodoro rounds")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
+                if stats.stoppedEarlyCount > 0 {
+                    Text(stats.stoppedEarlyCount == 1 ? "1 ended early" : "\(stats.stoppedEarlyCount) ended early")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
             }
         }
     }
@@ -321,6 +346,11 @@ struct HistorySessionRail: View {
                 Text(Tokens.timeRange(session.start, session.end))
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
+                if let pomoSummary = pomodoroSummary {
+                    Label(pomoSummary, systemImage: "timer")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
                 if session.spans.count > 1 {
                     VStack(alignment: .leading, spacing: 2.zoomed) {
                         Text("\(session.spans.count) stretches")
@@ -353,6 +383,17 @@ struct HistorySessionRail: View {
                 }
             }
         }
+    }
+
+    private var pomodoroSummary: String? {
+        let intervals: [DateInterval] = {
+            let fromSpans = session.spans
+                .filter { $0.end > $0.start }
+                .map { DateInterval(start: $0.start, end: $0.end) }
+            if !fromSpans.isEmpty { return fromSpans }
+            return session.end > session.start ? [DateInterval(start: session.start, end: session.end)] : []
+        }()
+        return store.pomodoroSummary(for: intervals)
     }
 
     private var notes: [String] {

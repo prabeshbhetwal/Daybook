@@ -25,6 +25,7 @@ struct SettingsGroups: View {
         case .categories: categories
         case .away: away
         case .breaks: breaks
+        case .pomodoro: pomodoro
         case .automatic: automatic
         case .activities: activities
         case .appCategories: appCategoriesPanel

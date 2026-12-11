@@ -34,7 +34,12 @@ extension SettingsPrivacyDisclosure {
                 lead: "Outside watching",
                 text: "With automatic sessions on, watching or listening for 10 minutes or more outside a session "
                     + "is kept in leisure.json (the app and the times only) and shown on the timeline; it never "
-                    + "counts as focus or as a break, and backups include it.")
+                    + "counts as focus or as a break, and backups include it."),
+            Item(
+                id: "pomodoro-history",
+                lead: "Pomodoro rounds",
+                text: "Completed and early-stopped Pomodoro rounds are stored locally in pomodoro-log.json "
+                    + "(timestamps, preset and active duration only) to summarise Story and History; backups include it.")
         ]
     }
 

@@ -17,6 +17,10 @@ enum SettingsHelpText {
             "Reminders": reminders, "Weekday plan": weekdayPlan, "Overrides": overrides,
             "Working hours": workingHours, "Eyes and long stretches": eyesAndStretches,
             "When a break ends": breakEnds,
+            "Timer and presets": pomodoroTimer,
+            "Pomodoro in the menu bar": pomodoroMenuBar,
+            "Pomodoro sessions and pauses": pomodoroSessions,
+            "Pomodoro breaks and alerts": pomodoroBreaks,
             "App use": appUse, "Daily goals": dailyGoals, "Privacy": privacy, "Backups": backups, "Automatic updates": updates
         ]
     }

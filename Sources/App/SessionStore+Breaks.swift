@@ -30,19 +30,24 @@ extension SessionStore {
         // next) whether or not a reminder may speak. Only the code below the
         // guards acts on it.
         let kept = engine.store.breakClock
-        let evaluated = effectiveUsageSnapshot.map {
-            BreakReminder.evaluate($0.sessions, now: moment, last: engine.store.lastBreakNotice,
-                                   plan: plan, clock: kept, endOrdered: $0.isEndOrdered)
+        let effectivePlan = effectiveBreakPlanForPomodoro(plan)
+        let evaluated = effectivePlan.flatMap { activePlan in
+            effectiveUsageSnapshot.map {
+                BreakReminder.evaluate($0.sessions, now: moment, last: engine.store.lastBreakNotice,
+                                       plan: activePlan, clock: kept, endOrdered: $0.isEndOrdered)
+            }
         }
-        let suggested = recordableBreakLength(evaluated?.breakLength ?? plan.rhythm?.breakLength
-                                              ?? BreakLength.standard)
+        let suggested = activePomodoroSuggestedBreakLength
+            ?? recordableBreakLength(evaluated?.breakLength ?? plan.rhythm?.breakLength
+                                     ?? BreakLength.standard)
         if suggestedBreakLength != suggested { suggestedBreakLength = suggested }
         // Published when this returns, whichever way, and only when changed.
         var outsideHours = false
         defer { if isOutsideWorkingHours != outsideHours { isOutsideWorkingHours = outsideHours } }
         // A break being taken is the answer to a reminder, and nothing is due
-        // while one runs.
+        // while one runs. When Pomodoro mutes all reminders, stay quiet too.
         guard !isOnBreak,
+              effectivePlan != nil,
               let result = evaluated,
               remindersEnabled,
               remindersPausedByCategory == nil else {

@@ -49,8 +49,11 @@ enum AskFacts {
             + (totals.noteLine.map { " A matching note: “\($0)”." } ?? "")
         let phrase = placed(range, totals.dates)
         guard totals.sessions > 0 else {
+            let pomoNote = words == nil
+                ? (totals.pomodoro?.askSummarySentence.map { " Pomodoro: \($0)." } ?? "")
+                : ""
             return capped((words.map { "No sessions match “\($0)” \(phrase)." }
-                           ?? "No focus recorded \(phrase).") + (app ?? "") + found, keeping: tail)
+                           ?? "No focus recorded \(phrase).") + pomoNote + (app ?? "") + found, keeping: tail)
         }
         let lead = words.map { "Sessions matching “\($0)” \(phrase)" } ?? sentenceStart(phrase)
         let verb = words == nil ? "focused over" : "over"
@@ -80,6 +83,9 @@ enum AskFacts {
         if let parts = totals.parts, !parts.items.isEmpty {
             let items = parts.items.map { "\($0.label) \(DurationText.compact($0.focused))" }
             text += " By \(parts.name): \(items.joined(separator: ", "))."
+        }
+        if let pomoLine = totals.pomodoro?.askSummarySentence {
+            text += " Pomodoro: \(pomoLine)."
         }
         return capped(text, keeping: tail)
     }

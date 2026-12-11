@@ -89,6 +89,8 @@ struct AskTotals {
     var appHours: String?
     /// The first note line that holds a word of the search.
     var noteLine: String?
+    /// Factual Pomodoro totals for the range, nil when none were recorded.
+    var pomodoro: PomodoroStats? = nil
 
     /// The text names the longest session only when there is more than one to choose from.
     var namesLongest: Bool { sessions > 1 }

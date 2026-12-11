@@ -146,9 +146,17 @@ extension SessionStore {
             isRunning: session.isRunning,
             isTrackingEnabled: isTrackingEnabled,
             conflicting: activity.hasConflictingForegroundEvidence)
+        let stretchIntervals: [DateInterval] = {
+            let fromSpans = session.spans
+                .filter { $0.end > $0.start }
+                .map { DateInterval(start: $0.start, end: $0.end) }
+            if !fromSpans.isEmpty { return fromSpans }
+            return session.end > session.start ? [DateInterval(start: session.start, end: session.end)] : []
+        }()
         return StorySessionDetail(apps: apps, text: text, caption: notes.card, reportNote: notes.report,
                                   activity: activity, bins: bins,
-                                  phases: withPhases ? sessionActivity(for: session, apps: activity) : nil)
+                                  phases: withPhases ? sessionActivity(for: session, apps: activity) : nil,
+                                  pomodoroSummary: pomodoroSummary(for: stretchIntervals))
     }
 
     /// What a session's recording says beyond the figures beside it. The card

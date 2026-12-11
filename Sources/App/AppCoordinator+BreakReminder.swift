@@ -38,4 +38,50 @@ extension AppCoordinator {
             onTimeout: { [weak store] in store?.breakPromptUnanswered(prompt) },
             mentionsMenuBar: canStart)
     }
+
+    /// The HUD for a completed Pomodoro work block when auto-start breaks is off.
+    static func pomodoroWorkDoneContent(_ pomo: ActivePomodoro,
+                                        store: SessionStore,
+                                        onDismiss: @escaping () -> Void = {}) -> BreakHUDContent {
+        let breakMinutes = PomodoroConfig.wholeMinutes(pomo.nextBreakLength)
+        let minuteWord = breakMinutes == 1 ? "1 minute" : "\(breakMinutes) minutes"
+        let title: String
+        if pomo.isNextBreakLong, let every = pomo.config.longBreakEvery {
+            title = "\(every) rounds done — take \(minuteWord)"
+        } else {
+            title = "Pomodoro complete — take \(minuteWord)"
+        }
+        let workMinutes = PomodoroConfig.wholeMinutes(pomo.targetDuration)
+        let detail = "\(pomo.roundBadge) · \(workMinutes)m focused."
+        let canStart = store.canTakeBreak
+        var buttons: [BreakHUDButton] = []
+        if canStart {
+            buttons.append(BreakHUDButton(title: "Start Break", isPrimary: true) { [weak store] in
+                onDismiss()
+                store?.startPomodoroBreak()
+            })
+        }
+        buttons.append(BreakHUDButton(title: "+5 min", isPrimary: !canStart) { [weak store] in
+            onDismiss()
+            store?.extendPomodoro()
+        })
+        if pomo.config.cycleMode == .repeating {
+            buttons.append(BreakHUDButton(title: "Skip Break", isPrimary: false) { [weak store] in
+                onDismiss()
+                store?.skipPomodoroBreak()
+            })
+        }
+        buttons.append(BreakHUDButton(title: "End Pomodoro", isPrimary: false) { [weak store] in
+            onDismiss()
+            store?.stopPomodoro()
+        })
+        return BreakHUDContent(
+            title: title,
+            detail: detail,
+            symbolName: "timer",
+            buttons: buttons,
+            duration: FocusConstants.breakHUDSeconds,
+            onTimeout: onDismiss,
+            mentionsMenuBar: canStart)
+    }
 }

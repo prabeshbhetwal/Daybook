@@ -88,12 +88,12 @@ extension SelfTest {
     static func testSettingsGroupsContainOnlyBackedControls() -> [String] {
         var problems: [String] = []
         let expectedTitles = [
-            "General", "Sessions", "Categories", "Away", "Breaks", "Automatic sessions",
+            "General", "Sessions", "Categories", "Away", "Breaks", "Pomodoro", "Automatic sessions",
             "Activity rules", "App categories", "Recording", "Appearance", "Privacy and data", "Updates", "About",
             "Labs", "Permissions", "Keyboard", "Haptics", "AI & Agents", "Story & History"
         ]
         expect(SettingsSection.allCases.map(\.title) == expectedTitles,
-               "all nineteen Settings sections retain their approved order and titles", &problems)
+               "all twenty Settings sections retain their approved order and titles", &problems)
         expect(SettingsSection.allCases.allSatisfy {
             !$0.symbol.isEmpty && !$0.controlLabels.isEmpty
         }, "every Settings section exposes a symbol and searchable control labels", &problems)
@@ -105,7 +105,13 @@ extension SelfTest {
         let expectedControls: Set<SettingsControlKey> = [
             .dailyGoal, .categories, .breakThreshold, .longAwayCap, .fullPromptAfter,
             .reminders, .breakRhythm, .breakWeekdays, .breakOverrides, .workingHours, .breakEyes, .breakGuard,
-            .breakOverSound, .menuBarShowsBreakCountdown, .activityRuleAutomation, .activityRules,
+            .breakOverSound, .menuBarShowsBreakCountdown,
+            .pomodoroPreset, .pomodoroCycleMode, .pomodoroMenuBarMode, .pomodoroMenuBarFormat,
+            .pomodoroMenuBarIcon, .pomodoroOvertimeDisplay, .pomodoroIdleStartBehavior,
+            .pomodoroOnSessionStop, .pomodoroPauseBehavior, .pomodoroAwayBehavior,
+            .pomodoroHandOffBehavior, .pomodoroAutoStartBreak, .pomodoroAutoStartNextRound,
+            .pomodoroWorkEndSound, .pomodoroBreakReminderPolicy,
+            .activityRuleAutomation, .activityRules,
             .automaticSessions, .automaticGap, .rewards, .haptics, .hapticStrength, .hapticStyle, .hapticDuration, .appleIntelligence, .sessionsPerApp,
             .usageRecording, .appearance, .density, .zoom, .timelineLabels, .entryDetails,
             .idlePause, .streakMinimum, .minimumSession, .continueWindow, .defaultCategory,

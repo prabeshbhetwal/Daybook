@@ -3,6 +3,11 @@ import Foundation
 extension SessionEngine {
     // MARK: - Derived values (D1, D2)
 
+    /// Start of any open pause or lock/sleep away interval, or nil when active.
+    var currentNonCountingStart: Date? {
+        openNonCountingInterval(until: now())?.start
+    }
+
     /// Open non-counting interval (in-flight pause and/or open away interval),
     /// merged so overlapping pause + lock intervals are never subtracted twice.
     func openNonCountingInterval(until end: Date) -> DateInterval? {

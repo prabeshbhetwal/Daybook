@@ -35,10 +35,11 @@ extension SessionStore {
     /// question waits, while the session is paused because nobody was here,
     /// and while watching, so a Start pressed on an old reminder does nothing.
     func startBreak(length: TimeInterval? = nil, label: String? = nil, from prompt: BreakPrompt? = nil) {
+        let resolvedLabel = label ?? activePomodoroBreakLabelIfLinking
         let planned = recordableBreakLength(length
             ?? prompt.map { $0.kind == .eyes ? suggestedBreakLength : $0.breakLength }
             ?? suggestedBreakLength)
-        guard canTakeBreak, engine.startBreak(length: planned, label: label) else {
+        guard canTakeBreak, engine.startBreak(length: planned, label: resolvedLabel) else {
             // The reminder was pressed and nothing began (a film started while
             // it was up): it is spent, so the log says no one answered it.
             if let prompt { breakPromptUnanswered(prompt) }
@@ -49,6 +50,9 @@ extension SessionStore {
         breakEndRetryAfter = nil
         if let prompt { breakLog.setOutcome(.started, for: prompt.id, at: moment) }
         markRecentPromptStarted(except: prompt?.id, at: moment)
+        if let activeBreakID = engine.activeBreak?.id {
+            linkStartedBreakToPomodoroIfActive(breakID: activeBreakID)
+        }
         publishBreakChange()
         onBreakBegan?()
     }
@@ -187,6 +191,7 @@ extension SessionStore {
             publishCorrectionError(nil)
         }
         resumeTrackingAfterBreak(ended)
+        handlePomodoroBreakEnded(ended)
         onBreakEnded?()
     }
 

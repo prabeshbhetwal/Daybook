@@ -163,6 +163,28 @@ extension SettingsSearchEngine {
             panelTitle: "Data folder", section: .data,
             keywords: ["reveal data folder", "location", "finder", "json", "files"]),
 
+        // Pomodoro
+        SettingsSearchEntry(
+            id: "pomodoro.presets", title: "Pomodoro presets and cycle mode",
+            subtitle: "Classic 25/5, Extended 50/10, Short sprint 15/3, custom durations and single block mode.",
+            panelTitle: "Timer and presets", section: .pomodoro,
+            keywords: ["pomodoro", "countdown", "timer", "25/5", "50/10", "15/3", "classic", "extended", "sprint", "custom", "cycle", "single block", "repeating", "long break"]),
+        SettingsSearchEntry(
+            id: "pomodoro.menubar", title: "Pomodoro in the menu bar",
+            subtitle: "Show Pomodoro only, side by side left or right of session, or session only, plus format and ring style.",
+            panelTitle: "Pomodoro in the menu bar", section: .pomodoro,
+            keywords: ["pomodoro", "side by side", "left", "right", "countdown format", "depleting ring", "overtime", "00:00", "24:35", "backwards"]),
+        SettingsSearchEntry(
+            id: "pomodoro.sessions", title: "Pomodoro sessions and pauses",
+            subtitle: "Standalone start, stopping with session, pausing on away and Agent Hand-Off.",
+            panelTitle: "Pomodoro sessions and pauses", section: .pomodoro,
+            keywords: ["pomodoro", "standalone", "idle", "pause with session", "wall clock", "away", "hand off", "handoff"]),
+        SettingsSearchEntry(
+            id: "pomodoro.breaks", title: "Pomodoro breaks and alerts",
+            subtitle: "Auto-start breaks, auto-start next round, round-end sound and break reminder muting.",
+            panelTitle: "Pomodoro breaks and alerts", section: .pomodoro,
+            keywords: ["pomodoro", "auto-start", "autostart", "sound", "chime", "mute break reminders", "alerts"]),
+
         // Updates
         SettingsSearchEntry(
             id: "updates.auto", title: "Check for updates automatically",

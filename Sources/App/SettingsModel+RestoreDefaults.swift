@@ -59,6 +59,24 @@ extension SettingsModel {
             breakOverSound = true
             menuBarShowsBreakCountdown = true
 
+        case .pomodoro:
+            pomodoroPreset = .classic
+            pomodoroCustom = PomodoroCustomConfig()
+            pomodoroCycleMode = .repeating
+            pomodoroMenuBarMode = .pomodoroOnly
+            pomodoroMenuBarFormat = .minutesAndSeconds
+            pomodoroMenuBarIcon = .goalRingAndTimerMark
+            pomodoroOvertimeDisplay = .countUp
+            pomodoroIdleStartBehavior = .startFocusSession
+            pomodoroOnSessionStop = .endPomodoro
+            pomodoroPauseBehavior = .pauseWithSession
+            pomodoroAwayBehavior = .followSessionHonestly
+            pomodoroHandOffBehavior = .pauseWhileHandedOff
+            pomodoroAutoStartBreak = false
+            pomodoroAutoStartNextRound = false
+            pomodoroWorkEndSound = true
+            pomodoroBreakReminderPolicy = .muteMainRhythm
+
         case .aiAgents:
             agentQuietPolicy = .trackSeparately
             agentUnattendedLimit = FocusConstants.defaultAgentUnattendedLimit

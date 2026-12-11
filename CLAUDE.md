@@ -119,7 +119,7 @@ open-ended bug hunt over an area, use the `probe-hunter` agent.
 
 `~/Library/Application Support/Daybook/` (`sessions.json`,
 `app-usage.json`, `app-usage-journal.jsonl`, `session-metadata.json`,
-`session-metadata-journal.jsonl`, `break-log.json`, `machine-events.jsonl`,
+`session-metadata-journal.jsonl`, `break-log.json`, `pomodoro-log.json`, `machine-events.jsonl`,
 `ambient-power.json`, `correction-history.json`, `beats/`) and the `com.prabesh.daybook` defaults domain are the
 user's real history. `.claude/hooks/guard-live-data.py` blocks Claude from
 changing them. `FC_LIVE_DATA_OK=1` in a command lets one through; use it only

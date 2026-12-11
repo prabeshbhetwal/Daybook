@@ -418,6 +418,7 @@ struct DayStory: View {
             let signature = SessionCardSignature(
                 session: session, apps: detail?.apps ?? [], shape: detail?.text,
                 shapeCaption: detail?.caption, activity: detail?.activity, phases: detail?.phases,
+                pomodoroSummary: detail?.pomodoroSummary,
                 canContinue: canContinueSession, canStartNewSession: canStartNew, isOpen: isOpen,
                 clock: live.clock, liveStatus: live.liveStatus, isAnalysing: isAnalysing,
                 threadSummary: live.threadSummary,
@@ -451,6 +452,7 @@ struct DayStory: View {
                                          shapeCaption: detail?.caption,
                                          gapNote: detail?.reportNote,
                                          activity: detail?.activity, phases: detail?.phases,
+                                         pomodoroSummary: detail?.pomodoroSummary,
                                          canContinue: canContinueSession,
                                          // A stretch of the thread running now is neither continued
                                          // nor started again: it is already going.
@@ -607,6 +609,7 @@ struct SessionEntryCard: View {
     var gapNote: String?
     var activity: RecordedActivity?
     var phases: SessionActivityShape?
+    var pomodoroSummary: String?
     var canContinue = false
     var canStartNewSession = false
     let isOpen: Bool
@@ -863,6 +866,7 @@ struct SessionEntryCard: View {
         if let threadSummary { parts.append(threadSummary) }
         parts.append(Tokens.spent(session.worked))
         if session.stretches > 1 { parts.append("\(session.stretches) stretches") }
+        if let pomodoroSummary { parts.append(pomodoroSummary) }
         if let powerSummary { parts.append(powerSummary.headline) }
         if let origin { parts.append(origin.sentence) }
         return parts.joined(separator: ", ")
@@ -893,6 +897,11 @@ struct SessionEntryCard: View {
                 appsDetail.frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
                 cardFooter(reportPrefix: hiddenAppCount > 0
                     ? "\(hiddenAppCount) more app\(hiddenAppCount == 1 ? "" : "s")" : nil)
+            }
+            if let pomodoroSummary {
+                Label(pomodoroSummary, systemImage: "timer")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
             }
             metadataDetail
         }

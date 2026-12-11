@@ -11,6 +11,7 @@ extension SettingsSection {
         case .categories: return "Categories"
         case .away: return "Away"
         case .breaks: return "Breaks"
+        case .pomodoro: return "Pomodoro"
         case .automatic: return "Automatic sessions"
         case .activities: return "Activity rules"
         case .appCategories: return "App categories"
@@ -55,6 +56,13 @@ extension SettingsSection {
                     "Usual rhythm", "No reminders", "Overrides", "Today", "This week", "This month", "Dates",
                     "Working hours", "Eyes", "Long-stretch guard", "Guard comes after",
                     "Play a sound when a break is over", "Show break countdown in the menu bar"]
+        case .pomodoro:
+            return ["Preset", "Work", "Short break", "Long break every", "Long break length", "Cycle mode",
+                    "Show in menu bar", "Countdown format", "Menu bar icon", "When work finishes",
+                    "Starting while idle", "When focus session stops", "When session pauses",
+                    "After returning from away", "During Agent Hand-Off",
+                    "Auto-start breaks", "Auto-start next round after break",
+                    "Play a sound when a round ends", "Break reminders during Pomodoro"]
         case .automatic:
             return ["Guess sessions from the app in front", "Stop a paused automatic session after"]
         case .activities:
@@ -104,6 +112,11 @@ extension SettingsSection {
         case .away: return [.idlePause, .breakThreshold, .longAwayCap, .fullPromptAfter]
         case .breaks: return [.reminders, .breakRhythm, .breakWeekdays, .breakOverrides, .workingHours, .breakEyes,
                               .breakGuard, .breakOverSound, .menuBarShowsBreakCountdown]
+        case .pomodoro: return [.pomodoroPreset, .pomodoroCycleMode, .pomodoroMenuBarMode,
+                                .pomodoroMenuBarFormat, .pomodoroMenuBarIcon, .pomodoroOvertimeDisplay,
+                                .pomodoroIdleStartBehavior, .pomodoroOnSessionStop, .pomodoroPauseBehavior,
+                                .pomodoroAwayBehavior, .pomodoroHandOffBehavior, .pomodoroAutoStartBreak,
+                                .pomodoroAutoStartNextRound, .pomodoroWorkEndSound, .pomodoroBreakReminderPolicy]
         case .automatic: return [.automaticSessions, .automaticGap]
         case .activities: return [.activityRuleAutomation, .activityRules]
         case .appCategories: return [.appCategories]

@@ -680,6 +680,9 @@ enum FocusConstants {
     /// The system sound the "Break's over" prompt plays, and Settings plays
     /// when asked to let you hear it first.
     static let breakOverSoundName = "Tink"
+    /// The system sound a finished Pomodoro work block plays, and Settings plays
+    /// when asked to let you hear it first.
+    static let pomodoroWorkEndSoundName = "Glass"
     /// Sessions shorter than this are never written. A misclick is not history.
     static let minimumRecordedSession: TimeInterval = 30
     /// D9 — selectable extended-break thresholds, in seconds.

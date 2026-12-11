@@ -9,12 +9,28 @@ enum SessionShortcut {
     case pauseOrResume
     case stepAway
     case takeBreak
+    case pomodoro
+    case pausePomodoro
     case stop
 
-    var shortcut: KeyboardShortcut { KeyboardShortcut(key, modifiers: [.command, .option]) }
+    var shortcut: KeyboardShortcut {
+        switch self {
+        case .pausePomodoro:
+            return KeyboardShortcut(key, modifiers: [.command, .option, .shift])
+        default:
+            return KeyboardShortcut(key, modifiers: [.command, .option])
+        }
+    }
 
     /// As the menu draws it, for tooltips.
-    var glyphs: String { "⌥⌘" + String(key.character).uppercased() }
+    var glyphs: String {
+        switch self {
+        case .pausePomodoro:
+            return "⇧⌥⌘" + String(key.character).uppercased()
+        default:
+            return "⌥⌘" + String(key.character).uppercased()
+        }
+    }
 
     private var key: KeyEquivalent {
         switch self {
@@ -22,6 +38,8 @@ enum SessionShortcut {
         case .pauseOrResume: return "p"
         case .stepAway: return "a"
         case .takeBreak: return "b"
+        case .pomodoro: return "t"
+        case .pausePomodoro: return "t"
         case .stop: return "s"
         }
     }
@@ -36,12 +54,20 @@ final class SessionCommandState: ObservableObject {
         let isAway: Bool
         /// The hero's own question: is a Take a break control shown?
         let offersTakeBreak: Bool
+        let isPomodoroActive: Bool
+        let isPomodoroPaused: Bool
+        let canStartPomodoro: Bool
+        let canPausePomodoro: Bool
 
         init(_ store: SessionStore) {
             let composition = store.focusSurfaceComposition
             mode = composition.mode
             isAway = store.isAway
             offersTakeBreak = composition.offersTakeBreak
+            isPomodoroActive = store.isPomodoroActive
+            isPomodoroPaused = store.activePomodoro?.isPaused == true
+            canStartPomodoro = store.canStartPomodoro
+            canPausePomodoro = store.canTogglePausePomodoro
         }
 
         /// The item is enabled exactly where the hero shows its button, and
@@ -103,6 +129,17 @@ struct SessionCommands: Commands {
             }
             .keyboardShortcut(SessionShortcut.takeBreak.shortcut)
             .disabled(!state.snapshot.takeBreakEnabled)
+            Divider()
+            Button(state.snapshot.isPomodoroActive ? "End Pomodoro" : "Start Pomodoro") {
+                if store.isPomodoroActive { store.stopPomodoro() } else { store.startPomodoro() }
+            }
+            .keyboardShortcut(SessionShortcut.pomodoro.shortcut)
+            .disabled(!state.snapshot.isPomodoroActive && !state.snapshot.canStartPomodoro)
+            Button(state.snapshot.isPomodoroPaused ? "Resume Pomodoro" : "Pause Pomodoro") {
+                store.togglePausePomodoro()
+            }
+            .keyboardShortcut(SessionShortcut.pausePomodoro.shortcut)
+            .disabled(!state.snapshot.canPausePomodoro)
             Divider()
             // A break stops with the session it paused, or alone.
             Button("Stop") { store.stop() }

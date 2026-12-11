@@ -105,6 +105,7 @@ struct DaybookApp: App {
                 settings: coordinator.settings,
                 onOpenApplication: { openMainWindow() },
                 onOpenSettings: { openSettingsWindow() },
+                onOpenPomodoroSettings: { openSettingsWindow(section: .pomodoro) },
                 onOpenCategoryEditor: { request in
                     CategoryEditorPanel.shared.show(request, model: coordinator.settings) { definition, wasNew in
                         if wasNew { coordinator.store.workType = definition.workType }
@@ -182,8 +183,12 @@ struct DaybookApp: App {
     }
 
     /// Settings opens in its own window and leaves the main window as it is.
-    private func openSettingsWindow() {
-        coordinator.mainWindow.openSettings()
+    private func openSettingsWindow(section: SettingsSection? = nil) {
+        if let section {
+            coordinator.mainWindow.openSettings(section: section)
+        } else {
+            coordinator.mainWindow.openSettings()
+        }
         SettingsWindow.open(openWindow)
     }
 }

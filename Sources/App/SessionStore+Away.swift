@@ -95,6 +95,9 @@ extension SessionStore {
             }
             return false
         }
+        let pendingRange = !reviewing ? engine.pendingAwayRange.map {
+            DateInterval(start: $0.start, end: max($0.start, $0.end))
+        } : nil
         let saved = reviewing ? engine.reviseAwayDecision(decision, label: label, expectedID: id)
             : engine.decide(decision, label: label)
         guard saved else {
@@ -114,7 +117,11 @@ extension SessionStore {
         correctionRetry = nil
         publishCorrectionError(nil)
         publishCanUndoCorrection(engine.lastResolvedAwayDecision != nil)
+        let pomodoroReachedZero = !reviewing ? notePomodoroAwayDecision(decision, range: pendingRange) : false
         apply(engine.state)
+        if pomodoroReachedZero && engine.state == .running {
+            completePomodoroWorkReachedZeroIfNeeded()
+        }
         return true
     }
 

@@ -77,6 +77,8 @@ struct StoryDayProjectionCacheKey: Hashable {
     let machineEventLogStart: Date?
     /// Leisure blocks are only ever added, so their count is their revision.
     let leisureCount: Int
+    /// Pomodoro log revisions invalidate cached day projections when a round finishes.
+    var pomodoroRevision: Int = 0
     /// The person's app categories: a changed one regroups cards and redraws phases with no record written.
     var purposeOverridesDigest = ""
     /// Whether unattended agent time counts toward the goal credit figure.
@@ -117,6 +119,7 @@ extension SessionStore {
             machineEventCount: machineEventLog?.events.count ?? 0,
             machineEventLogStart: machineEventLog?.events.first?.at,
             leisureCount: leisureStore.blocks.count,
+            pomodoroRevision: pomodoroLog.revision,
             purposeOverridesDigest: SessionActivityShape.digest(engine.store.purposeOverrides),
             agentGoalRule: engine.store.agentGoalRule,
             isTrackingEnabled: isTrackingEnabled)

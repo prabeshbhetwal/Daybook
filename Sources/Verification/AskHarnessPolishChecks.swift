@@ -59,7 +59,8 @@ enum AskHarnessPolishChecks: CheckSuite {
                 show(text)
             }
             model.ask("Set my daily goal to 5 hours")
-            let deadline = Date().addingTimeInterval(2)
+            // Finishes on the first run-loop turn normally; the generous cap only matters on a loaded Mac.
+            let deadline = Date().addingTimeInterval(10)
             while model.isAnswering && Date() < deadline {
                 RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
             }

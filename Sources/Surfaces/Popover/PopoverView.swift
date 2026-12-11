@@ -14,6 +14,7 @@ struct PopoverView: View {
     @StateObject private var contentHeight = HeightBox()
     var onOpenApplication: () -> Void = {}
     var onOpenSettings: () -> Void = {}
+    var onOpenPomodoroSettings: (() -> Void)? = nil
     /// Nil when nothing can route to Settings — the snapshot harness — so the
     /// pickers do not offer a door that opens on nothing.
     var onOpenCategoryEditor: ((CategoryEditorRequest) -> Void)? = nil
@@ -72,6 +73,9 @@ struct PopoverView: View {
         let content = VStack(alignment: .leading, spacing: metrics.stackSpacing) {
             HeroCard(store: store, intentFocused: $intentFocused,
                      dense: metrics.dense)
+            PopoverPomodoroSection(store: store,
+                                   dense: metrics.dense,
+                                   onOpenSettings: onOpenPomodoroSettings ?? onOpenSettings)
             if store.hasAgentActivitySurfaceContent {
                 AgentAttentionCard(store: store, dense: metrics.dense)
             }

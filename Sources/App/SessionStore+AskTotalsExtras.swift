@@ -39,10 +39,14 @@ extension SessionStore {
         return nil
     }
 
-    /// The parts of a plain total the headline does not hold: its work types
-    /// and, for all time, the streak.
+    /// The parts of a plain total the headline does not hold: its work types,
+    /// Pomodoro summary when non-empty and, for all time, the streak.
     func askAddExtras(_ range: AskRange, to totals: inout AskTotals) {
         totals.workTypes = askWorkTypes(range)
+        let pomo = pomodoroStats(in: askInterval(range))
+        if !pomo.isEmpty {
+            totals.pomodoro = pomo
+        }
         if range == .allTime, let streak = askStreak() {
             totals.streak = (days: streak.days, since: askDay(streak.since))
         }

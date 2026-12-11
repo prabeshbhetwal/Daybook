@@ -153,6 +153,8 @@ extension SessionStore {
                         nameByApp: Bool = false) -> Bool {
         // Whichever way a session starts, a break under way is over first.
         guard endBreakIfNeeded() else { return false }
+        isReplacingSessionForPomodoro = true
+        defer { isReplacingSessionForPomodoro = false }
         let origin = (engine.activeThreadID, engine.sessionStartDate)
         let started = engine.start(workType: workType, intent: intent, threadID: threadID, isAuto: isAuto,
                                    nameByApp: nameByApp)
@@ -160,6 +162,7 @@ extension SessionStore {
         let unfinishedEnding = engine.awayDecisionError != nil
             && engine.decisionHistory.document.pending.map { retry.matches($0) } == true
         if !started || unfinishedEnding { retainEndingRetry(origin: origin) }
+        if started { rebindPomodoroToActiveSession() }
         if !started { refresh() }
         return started
     }
@@ -171,6 +174,7 @@ extension SessionStore {
         let resumable = !engine.state.isRunning && engine.state != .idle
         engine.transition(on: resumable ? .manualResume : .manualPause)
         _ = applyLongAwayResult()
+        syncPomodoroWithSessionState()
     }
 
     // MARK: - Presentation helpers
