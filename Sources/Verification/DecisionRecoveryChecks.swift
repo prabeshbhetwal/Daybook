@@ -29,7 +29,8 @@ enum DecisionRecoveryChecks {
         lazy var engine = SessionEngine(store: PersistenceStore(defaults: defaults), archive: archive,
             ownBundleID: "fc.recovery.fixture", schedulesDwell: false,
             correctionWriteOverride: { self.journalFailure?() }, now: { self.time })
-        lazy var store = SessionStore(engine: engine, schedulesTicker: false, now: { self.time })
+        lazy var store = SessionStore(engine: engine, schedulesTicker: false, now: { self.time },
+                                      readDisplayAwake: { true })
         init(capacity: Int) { self.capacity = capacity }
         func close() {
             defaults.removePersistentDomain(forName: suite)

@@ -128,7 +128,8 @@ struct AppCategoriesView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: .infinity)
+                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel("Filter apps")
                 searchField
                 if shown.isEmpty {

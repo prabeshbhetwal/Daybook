@@ -76,24 +76,31 @@ struct SettingsSidebarList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                    ForEach(visibleGroups, id: \.group.id) { bucket in
-                        VStack(alignment: .leading, spacing: 2.zoomed) {
-                            Text(bucket.group.title)
-                                .font(Tokens.Typography.groupLabel)
-                                .foregroundStyle(StoryStyle.supportingInk)
-                                .padding(.horizontal, Tokens.Space.s)
-                                .padding(.bottom, 2.zoomed)
-                                .accessibilityAddTraits(.isHeader)
-                            ForEach(bucket.pages) { page in
-                                row(for: page)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                        ForEach(visibleGroups, id: \.group.id) { bucket in
+                            VStack(alignment: .leading, spacing: 2.zoomed) {
+                                Text(bucket.group.title)
+                                    .font(Tokens.Typography.groupLabel)
+                                    .foregroundStyle(StoryStyle.supportingInk)
+                                    .padding(.horizontal, Tokens.Space.s)
+                                    .padding(.bottom, 2.zoomed)
+                                    .accessibilityAddTraits(.isHeader)
+                                ForEach(bucket.pages) { page in
+                                    row(for: page)
+                                        .id(page)
+                                }
                             }
                         }
                     }
+                    .padding(.horizontal, Tokens.Space.s)
+                    .padding(.vertical, Tokens.Space.m)
                 }
-                .padding(.horizontal, Tokens.Space.s)
-                .padding(.vertical, Tokens.Space.m)
+                .onAppear { proxy.scrollTo(selected) }
+                .onChange(of: selected) { _, next in
+                    proxy.scrollTo(next)
+                }
             }
             Divider()
                 .padding(.horizontal, Tokens.Space.s)

@@ -124,6 +124,7 @@ enum BreakStoreChecks: CheckSuite {
                                  applicationIsRunning: { _ in appRunning.value },
                                  activateApplication: { _, _ in }, now: { clock.value },
                                  idle: IdleMonitor(idleSeconds: { idle.value }),
+                                 readDisplayAwake: { true },
                                  frontmostApplication: { front.value })
         let usage = AppUsageArchive(directory: SelfTest.scratchDirectory(), now: { clock.value })
         store.usage = usage
