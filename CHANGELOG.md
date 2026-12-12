@@ -5,6 +5,8 @@ This file drives both GitHub Release notes and in-app update descriptions.
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-12
+
 ### Added
 - **Custom App Categories:** Create, edit and delete your own App Categories with a custom name, icon, colour and assigned apps in **Settings › App Categories**, and choose whether each category counts towards Focus Score (for daily goals) or carries a daily limit.
 - **Customisable window shortcuts:** Click any in-app command in **Settings › Keyboard** to record a new key combination, clear it or reset it to default, with conflict and macOS reserved-shortcut checks.
