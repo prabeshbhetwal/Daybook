@@ -43,14 +43,14 @@ struct AppPurposePill: View {
                     AppPurposeLabel(purpose: purpose)
                 }
                 Image(systemName: "chevron.down")
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.micro)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .accessibilityHidden(true)
             }
-            .font(Tokens.Typography.caption)
+            .font(Tokens.Typography.pill)
             .foregroundStyle(.primary)
-            .padding(.horizontal, 8.zoomed)
-            .padding(.vertical, 3.zoomed)
+            .padding(.horizontal, 9.zoomed)
+            .padding(.vertical, 4.zoomed)
             .background(Tokens.Palette.hue(definition.hue).opacity(0.14), in: Capsule())
             .contentShape(Capsule())
         }

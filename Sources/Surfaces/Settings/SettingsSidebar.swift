@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// Sidebar groups in Tessera's clean System Settings organisation.
+/// Sidebar groups following native macOS Settings conventions:
+/// App (with Appearance right after General) → Focus → Intelligence → Daybook (Permissions, Privacy, Updates).
 enum SettingsSidebarGroup: String, CaseIterable, Identifiable {
     case app
     case focus
     case intelligence
-    case presentation
     case daybook
 
     var id: String { rawValue }
@@ -15,18 +15,16 @@ enum SettingsSidebarGroup: String, CaseIterable, Identifiable {
         case .app: return "App"
         case .focus: return "Focus"
         case .intelligence: return "Intelligence"
-        case .presentation: return "Presentation"
         case .daybook: return "Daybook"
         }
     }
 
     var pages: [SettingsPage] {
         switch self {
-        case .app: return [.general, .permissions, .keyboard, .haptics]
-        case .focus: return [.sessions, .categories, .automation, .appCategories, .away, .breaks, .pomodoro]
+        case .app: return [.general, .appearance, .story, .keyboard, .haptics]
+        case .focus: return [.sessions, .categories, .appCategories, .automation, .away, .breaks, .pomodoro]
         case .intelligence: return [.aiAgents]
-        case .presentation: return [.appearance, .story]
-        case .daybook: return [.privacy, .about]
+        case .daybook: return [.permissions, .privacy, .about]
         }
     }
 }
@@ -34,19 +32,19 @@ enum SettingsSidebarGroup: String, CaseIterable, Identifiable {
 /// Focused Settings pages grouped down the floating sidebar.
 enum SettingsPage: String, CaseIterable, Identifiable {
     case general
-    case permissions
+    case appearance
+    case story
     case keyboard
     case haptics
     case sessions
     case categories
-    case automation
     case appCategories
+    case automation
     case away
     case breaks
     case pomodoro
     case aiAgents
-    case appearance
-    case story
+    case permissions
     case privacy
     case about
 
@@ -54,11 +52,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
 
     var group: SettingsSidebarGroup {
         switch self {
-        case .general, .permissions, .keyboard, .haptics: return .app
-        case .sessions, .categories, .automation, .appCategories, .away, .breaks, .pomodoro: return .focus
+        case .general, .appearance, .story, .keyboard, .haptics: return .app
+        case .sessions, .categories, .appCategories, .automation, .away, .breaks, .pomodoro: return .focus
         case .aiAgents: return .intelligence
-        case .appearance, .story: return .presentation
-        case .privacy, .about: return .daybook
+        case .permissions, .privacy, .about: return .daybook
         }
     }
 

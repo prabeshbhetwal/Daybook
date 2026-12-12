@@ -269,14 +269,19 @@ enum AppCategoryLearner {
     }
 
     /// Anchor apps whose purpose is firm enough to teach co-occurring apps:
-    /// explicit user overrides, or built-in single-purpose apps (excluding
-    /// multi-purpose AI assistants).
+    /// specialist single-purpose apps or non-browser user overrides.
+    /// Browsers, multi-purpose AI tools, and broad generalist categories
+    /// (`.research`, `.utility`) sit open alongside every kind of work and
+    /// must never anchor co-usage suggestions even when pinned by the user.
     private static func firmAnchorPurpose(for lowercasedBundleID: String, overrides: [String: String]) -> AppPurpose? {
+        guard !PurposeMap.isAmbiguous(lowercasedBundleID),
+              !PurposeMap.multiPurposeAIApps.contains(lowercasedBundleID) else { return nil }
         if let override = PurposeMap.override(for: lowercasedBundleID, in: overrides) {
+            guard override != .research, override != .utility else { return nil }
             return override
         }
-        guard !PurposeMap.multiPurposeAIApps.contains(lowercasedBundleID) else { return nil }
         if case .fixed(let purpose) = PurposeMap.rule(for: lowercasedBundleID) {
+            guard purpose != .research, purpose != .utility else { return nil }
             return purpose
         }
         return nil

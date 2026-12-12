@@ -57,7 +57,7 @@ struct ZoomControl: View {
                 if !editing { commit() }
             }
             .labelsHidden()
-            .frame(width: 200.zoomed)
+            .frame(width: 176.zoomed)
             .accessibilityLabel("Zoom")
             .accessibilityValue("\(percent) percent")
             // A change outside a drag (a click, an arrow key, VoiceOver) applies at once.

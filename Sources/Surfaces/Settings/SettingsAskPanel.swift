@@ -18,8 +18,7 @@ extension SettingsGroups {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .controlSize(Tokens.Zoom.controlSize(.regular))
-                .frame(minWidth: 180.zoomed)
+                .fixedSize()
                 .disabled(!AskModel.isOffered)
                 .accessibilityLabel("Open Ask in")
             }

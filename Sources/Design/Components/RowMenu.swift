@@ -83,19 +83,20 @@ struct RowMenu<Value: Hashable>: View {
     }
 
     private var label: some View {
-        HStack(spacing: Tokens.Space.xs) {
+        HStack(spacing: Tokens.Space.s) {
             if let systemImage = chosen.systemImage { Image(systemName: systemImage) }
             Text(chosen.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            Spacer(minLength: Tokens.Space.xs)
             Image(systemName: "chevron.up.chevron.down")
-                .font(Tokens.Typography.caption)
+                .font(Tokens.Typography.micro)
+                .foregroundStyle(StoryStyle.supportingInk)
         }
-        // The pop-up's own 13pt at 100%, but following the zoom, as the
-        // width does; the platform's label stayed small at 140%.
+        // Size naturally to the chosen item like native macOS System Settings
+        // pop-ups, capped at `rowMenuLabelWidth` so long items never push rows out.
         .font(Tokens.Typography.control)
-        .frame(width: Tokens.Control.rowMenuLabelWidth)
+        .padding(.horizontal, 2.zoomed)
+        .frame(minWidth: 48.zoomed, maxWidth: Tokens.Control.rowMenuLabelWidth, alignment: .leading)
     }
 }
 

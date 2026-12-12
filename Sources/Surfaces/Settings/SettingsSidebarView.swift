@@ -15,7 +15,7 @@ struct SettingsPageIconTile: View {
             case .mini: return 18.zoomed
             case .sidebar: return 22.zoomed
             case .result: return 24.zoomed
-            case .hero: return 36.zoomed
+            case .hero: return 32.zoomed
             }
         }
 
@@ -24,7 +24,7 @@ struct SettingsPageIconTile: View {
             case .mini: return 5.zoomed
             case .sidebar: return 6.zoomed
             case .result: return 6.zoomed
-            case .hero: return 9.zoomed
+            case .hero: return 8.zoomed
             }
         }
 
@@ -81,7 +81,7 @@ struct SettingsSidebarList: View {
                     ForEach(visibleGroups, id: \.group.id) { bucket in
                         VStack(alignment: .leading, spacing: 2.zoomed) {
                             Text(bucket.group.title)
-                                .font(Tokens.Typography.caption)
+                                .font(Tokens.Typography.groupLabel)
                                 .foregroundStyle(StoryStyle.supportingInk)
                                 .padding(.horizontal, Tokens.Space.s)
                                 .padding(.bottom, 2.zoomed)
@@ -164,10 +164,10 @@ struct SettingsSidebarList: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Daybook")
-                    .font(Tokens.Typography.label)
+                    .font(Tokens.Typography.settingsRow)
                 if !appVersion.isEmpty {
                     Text(appVersion)
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.meta)
                         .foregroundStyle(StoryStyle.supportingInk)
                 }
             }

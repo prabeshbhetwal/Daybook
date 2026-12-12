@@ -12,6 +12,31 @@ extension SettingsModel {
         }
     }
 
+    /// Lowercased bundle identifiers whose learned category suggestions were dismissed.
+    var dismissedAppCategorySuggestions: Set<String> {
+        get { store.dismissedAppCategorySuggestions }
+        set { write { store.dismissedAppCategorySuggestions = newValue } }
+    }
+
+    func dismissAppCategorySuggestion(bundleID: String) {
+        let key = ActivityRule.normalisedBundleID(bundleID) ?? bundleID.lowercased()
+        guard !key.isEmpty else { return }
+        var dismissed = store.dismissedAppCategorySuggestions
+        guard dismissed.insert(key).inserted else { return }
+        write { store.dismissedAppCategorySuggestions = dismissed }
+    }
+
+    func dismissAppCategorySuggestions(_ bundleIDs: [String]) {
+        var dismissed = store.dismissedAppCategorySuggestions
+        var changed = false
+        for id in bundleIDs {
+            let key = ActivityRule.normalisedBundleID(id) ?? id.lowercased()
+            if !key.isEmpty, dismissed.insert(key).inserted { changed = true }
+        }
+        guard changed else { return }
+        write { store.dismissedAppCategorySuggestions = dismissed }
+    }
+
     /// Lowercased bundle identifiers explicitly assigned to `purpose`.
     func assignedBundleIDs(for purpose: AppPurpose) -> Set<String> {
         var result = Set<String>()

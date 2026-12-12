@@ -122,8 +122,8 @@ enum SettingsAccessibilityChecks {
         if all.last?.neighbour(in: all, by: 1) != nil {
             failures.append("down from the last page wrapped or moved")
         }
-        if SettingsPage.general.neighbour(in: all, by: 1) != .permissions {
-            failures.append("down from General did not open Permissions")
+        if SettingsPage.general.neighbour(in: all, by: 1) != .appearance {
+            failures.append("down from General did not open Appearance")
         }
         // A search that hides pages moves between the pages still listed.
         let filtered: [SettingsPage] = [.general, .breaks, .privacy]

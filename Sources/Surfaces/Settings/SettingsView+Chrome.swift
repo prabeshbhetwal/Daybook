@@ -185,7 +185,7 @@ extension SettingsView {
                 SettingsPageIconTile(page: page, size: .hero)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text(page.title)
-                        .font(Tokens.Typography.title)
+                        .font(Tokens.Typography.headline)
                         .accessibilityAddTraits(.isHeader)
                     Text(page.subtitle)
                         .font(Tokens.Typography.body)
@@ -215,14 +215,8 @@ extension SettingsView {
             .buttonStyle(.bordered)
             .accessibilityHint("Resets settings on \(page.title) back to Daybook's defaults")
         }
-        .padding(Tokens.Space.m)
+        .padding(.top, Tokens.Space.xs)
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .background(StoryStyle.well,
-                    in: RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous)
-                .strokeBorder(Tokens.Colour.line, lineWidth: 1)
-        )
         .confirmationDialog("Restore \(page.title) defaults?",
                             isPresented: $confirmingRestore,
                             titleVisibility: .visible) {

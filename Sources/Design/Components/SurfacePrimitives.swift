@@ -52,7 +52,7 @@ struct SurfacePanel<Content: View>: View {
                 // cleanly above the grouped form card so rows stay calm inside.
                 HStack(alignment: .center, spacing: Tokens.Space.s) {
                     Text(title)
-                        .font(Tokens.Typography.label)
+                        .font(Tokens.Typography.settingsHeading)
                         .foregroundStyle(.primary)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: Tokens.Space.s)
@@ -79,7 +79,7 @@ struct SurfacePanel<Content: View>: View {
             .animation(.easeInOut(duration: 0.25), value: isHighlighted)
             if let footnote {
                 Text(footnote)
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.meta)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Tokens.Space.xs)

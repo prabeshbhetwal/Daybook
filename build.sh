@@ -410,16 +410,76 @@ fi
 
 # Filesystem metadata can be re-applied by a file provider. Clear it both
 # immediately before signing and immediately before strict verification.
-# Default is ad-hoc (`-`) so CI and public releases stay identical; set
-# DAYBOOK_SIGN_IDENTITY to sign local builds with a persistent identity.
-SIGN_IDENTITY="${DAYBOOK_SIGN_IDENTITY:--}"
+# Signing identity priority:
+#   1. Explicit DAYBOOK_SIGN_IDENTITY environment variable
+#   2. Valid Apple "Developer ID Application" certificate in Keychain
+#   3. Persistent local "Daybook Local Signing" certificate in Keychain
+#      (keeps the designated requirement pinned to the same certificate leaf
+#      across updates so macOS TCC preserves Input Monitoring & Accessibility)
+#   4. Ad-hoc (`-`) fallback for GitHub CI runners and fresh contributor machines.
+SIGN_IDENTITY=""
+SIGN_LABEL=""
+SIGN_IS_DEVELOPER_ID=0
+if [ -n "${DAYBOOK_SIGN_IDENTITY:-}" ]; then
+  SIGN_IDENTITY="${DAYBOOK_SIGN_IDENTITY}"
+  SIGN_LABEL="${DAYBOOK_SIGN_IDENTITY}"
+  case "${DAYBOOK_SIGN_IDENTITY}" in
+    "Developer ID Application:"*) SIGN_IS_DEVELOPER_ID=1 ;;
+  esac
+else
+  DEV_ID_LINE="$(security find-identity -v -p codesigning 2>/dev/null \
+    | grep '"Developer ID Application:' | head -1 || true)"
+  if [ -n "${DEV_ID_LINE}" ]; then
+    SIGN_IDENTITY="$(echo "${DEV_ID_LINE}" | sed -n 's/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([0-9A-Fa-f]\{40\}\)[[:space:]]*".*/\1/p')"
+    SIGN_LABEL="$(echo "${DEV_ID_LINE}" | sed -n 's/.*"\([^"]*\)".*/\1/p')"
+    SIGN_IS_DEVELOPER_ID=1
+  else
+    LOCAL_CERT_NAME="${DAYBOOK_LOCAL_CERT_NAME:-Daybook Local Signing}"
+    LOCAL_ID_LINE="$(security find-identity -p codesigning 2>/dev/null \
+      | grep "\"${LOCAL_CERT_NAME}\"" | head -1 || true)"
+    if [ -n "${LOCAL_ID_LINE}" ]; then
+      SIGN_IDENTITY="$(echo "${LOCAL_ID_LINE}" | sed -n 's/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([0-9A-Fa-f]\{40\}\)[[:space:]]*".*/\1/p')"
+      SIGN_LABEL="${LOCAL_CERT_NAME}"
+    else
+      SIGN_IDENTITY="-"
+      SIGN_LABEL="ad-hoc (-)"
+    fi
+  fi
+fi
+
+# Sign nested Sparkle components inside-out before signing the outer bundle so
+# nested code checks (`codesign --verify --deep --strict` and Sparkle's
+# `kSecCSCheckNestedCode`) stay clean with both local and Developer ID certs.
+sign_app_bundle() {
+  local target="$1"
+  local log="$2"
+  local extra_flags=()
+  if [ "${SIGN_IS_DEVELOPER_ID}" -eq 1 ]; then
+    extra_flags=(--options runtime --timestamp)
+  fi
+  local sparkle_ver="${target}/Contents/Frameworks/Sparkle.framework/Versions/B"
+  if [ -d "${sparkle_ver}" ]; then
+    for nested in \
+      "${sparkle_ver}/XPCServices/Installer.xpc" \
+      "${sparkle_ver}/XPCServices/Downloader.xpc" \
+      "${sparkle_ver}/Autoupdate" \
+      "${sparkle_ver}/Updater.app"; do
+      if [ -e "${nested}" ]; then
+        codesign --force "${extra_flags[@]+"${extra_flags[@]}"}" --sign "${SIGN_IDENTITY}" "${nested}" 2>>"${log}" || return 1
+      fi
+    done
+    codesign --force "${extra_flags[@]+"${extra_flags[@]}"}" --sign "${SIGN_IDENTITY}" "${target}/Contents/Frameworks/Sparkle.framework" 2>>"${log}" || return 1
+  fi
+  codesign --force "${extra_flags[@]+"${extra_flags[@]}"}" --sign "${SIGN_IDENTITY}" "${target}" 2>>"${log}"
+}
+
 signed=0
 SIGNING_LOG="${STAGE_ROOT}/codesign-attempt.log"
 SIGNING_FAILURE=""
 for attempt in 1 2 3 4 5 6; do
   : > "${SIGNING_LOG}"
   xattr -cr "${APP_DIR}"
-  if codesign --force --deep --sign "${SIGN_IDENTITY}" "${APP_DIR}" 2>"${SIGNING_LOG}"; then
+  if sign_app_bundle "${APP_DIR}" "${SIGNING_LOG}"; then
     xattr -cr "${APP_DIR}"
     if codesign --verify --deep --strict "${APP_DIR}" 2>>"${SIGNING_LOG}"; then
       signed=1
@@ -428,7 +488,7 @@ for attempt in 1 2 3 4 5 6; do
       SIGNING_FAILURE="strict staged signature verification"
     fi
   else
-    SIGNING_FAILURE="ad-hoc signing"
+    SIGNING_FAILURE="code signing (${SIGN_LABEL})"
   fi
   echo "${SIGNING_FAILURE} failed on attempt ${attempt}; retrying…" >&2
   sleep 0.3
@@ -443,6 +503,7 @@ if [ "${signed}" -ne 1 ]; then
   fi
   exit 1
 fi
+echo "Signed (${SIGN_LABEL}): ${APP_DIR}"
 
 if [ "${TEST}" -eq 1 ]; then
   echo

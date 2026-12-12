@@ -69,6 +69,22 @@ KEYCHAIN_KEY="$("${SPARKLE}/bin/generate_keys" --account "${KEY_ACCOUNT}" -p 2>/
 [ "${KEYCHAIN_KEY}" = "${PUBLIC_KEY}" ] \
   || fail "the Keychain key (account ${KEY_ACCOUNT}) does not match UPDATE_PUBLIC_KEY in build.sh"
 
+# Fail fast before building if no persistent code-signing identity is present:
+# ad-hoc releases change the binary's CDHash every build and reset macOS Input
+# Monitoring and Accessibility permissions on every user update.
+if [ "${DAYBOOK_ALLOW_ADHOC_RELEASE:-0}" -ne 1 ]; then
+  HAS_PERSISTENT_SIGNER=0
+  if [ -n "${DAYBOOK_SIGN_IDENTITY:-}" ] && [ "${DAYBOOK_SIGN_IDENTITY}" != "-" ]; then
+    HAS_PERSISTENT_SIGNER=1
+  elif security find-identity -v -p codesigning 2>/dev/null | grep -q '"Developer ID Application:'; then
+    HAS_PERSISTENT_SIGNER=1
+  elif security find-identity -p codesigning 2>/dev/null | grep -q "\"${DAYBOOK_LOCAL_CERT_NAME:-Daybook Local Signing}\""; then
+    HAS_PERSISTENT_SIGNER=1
+  fi
+  [ "${HAS_PERSISTENT_SIGNER}" -eq 1 ] \
+    || fail "no persistent code-signing identity found in Keychain. Run scripts/setup-local-signing.sh once (or install an Apple Developer ID Application certificate) so updates preserve macOS Accessibility and Input Monitoring permissions."
+fi
+
 # Require curated user-facing release notes BEFORE building and signing so a
 # release can never accidentally publish raw commit subjects or placeholder text.
 if [ -n "${RELEASE_NOTES_FILE:-}" ]; then
@@ -115,7 +131,11 @@ sed -i '' -e "s/^APP_VERSION=\".*\"$/APP_VERSION=\"${VERSION}\"/" \
 APP="${STAGE}/${APP_NAME}.app"
 ditto "${ROOT}/${APP_NAME}.app" "${APP}"
 xattr -cr "${APP}"
-codesign --verify --deep --strict "${APP}"
+if [ "${DAYBOOK_ALLOW_ADHOC_RELEASE:-0}" -eq 1 ]; then
+  codesign --verify --deep --strict "${APP}"
+else
+  "${ROOT}/scripts/verify-release-signature.sh" "${APP}"
+fi
 BUILT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${APP}/Contents/Info.plist")"
 BUILT_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${APP}/Contents/Info.plist")"
 [ "${BUILT_VERSION}" = "${VERSION}" ] && [ "${BUILT_BUILD}" = "${NEW_BUILD}" ] \

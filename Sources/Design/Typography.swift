@@ -39,7 +39,8 @@ extension Tokens {
         /// once, in `pointSize(of:)`.
         enum Role: CaseIterable {
             case display, title, headline, figure, clock, heading, rowTitle
-            case control, body, label, caption, eyebrow, ring, microFigure, micro
+            case settingsHeading, settingsRow
+            case control, body, label, caption, eyebrow, ring, meta, groupLabel, pill, microFigure, micro
             /// The away prompt's answers and reason field: roomy, and compact.
             case answer, answerCompact
 
@@ -52,10 +53,10 @@ extension Tokens {
                 case .figure: return Size.figure
                 case .heading: return Size.heading
                 case .rowTitle: return Size.row
-                case .control, .answer: return Size.control
+                case .settingsHeading, .settingsRow, .control, .answer: return Size.control
                 case .body, .label, .answerCompact: return Size.body
                 case .caption, .eyebrow, .microFigure: return Size.caption
-                case .ring: return Size.ring
+                case .ring, .meta, .groupLabel, .pill: return Size.ring
                 case .micro: return Size.micro
                 }
             }
@@ -89,6 +90,13 @@ extension Tokens {
         /// a category, a History month — and the figure beside it. A month
         /// card at 19pt bold read a step larger than every card around it.
         static var rowTitle: Font { Font.system(size: pointSize(of: .rowTitle), weight: .medium) }
+        /// A Settings section header above a grouped panel card, matching
+        /// native macOS System Settings' 13pt semibold section voice.
+        static var settingsHeading: Font { Font.system(size: pointSize(of: .settingsHeading), weight: .semibold) }
+        /// A Settings preference row label, matching macOS System Settings'
+        /// crisp 13pt medium row title so section headings never sit smaller
+        /// than the rows inside their card.
+        static var settingsRow: Font { Font.system(size: pointSize(of: .settingsRow), weight: .medium) }
         /// The size AppKit gives its own controls, at the weight a field's own
         /// text is set in, and a paragraph set for reading. Editable text is
         /// not a label and must not be styled like one.
@@ -98,6 +106,15 @@ extension Tokens {
         /// A word that labels or acts: a card's label, a text button, a small
         /// heading, a date heading a group of rows.
         static var label: Font { Font.system(size: pointSize(of: .label), weight: .semibold) }
+        /// Crisp regular-weight metadata, footnotes and secondary row details
+        /// (11pt regular at 100%) — avoids the blotchy look of 10pt semibold
+        /// on dark surfaces and at 90% zoom.
+        static var meta: Font { Font.system(size: pointSize(of: .meta), weight: .regular) }
+        /// Sidebar group labels and subtle uppercase/quiet subheaders.
+        static var groupLabel: Font { Font.system(size: pointSize(of: .groupLabel), weight: .semibold) }
+        /// Compact status badges and category pills that remain readable at
+        /// every zoom step.
+        static var pill: Font { Font.system(size: pointSize(of: .pill), weight: .medium) }
         /// The smallest text a reader is expected to read: chips, badges,
         /// chart labels.
         static var caption: Font { Font.system(size: pointSize(of: .caption), weight: .semibold) }

@@ -22,8 +22,8 @@ enum SettingsRedesignChecks: CheckSuite {
         let grouped = SettingsSidebarGroup.allCases.flatMap(\.pages)
         expect(grouped == SettingsPage.allCases,
                "sidebar groups must list every SettingsPage once in order", &problems)
-        expect(SettingsSidebarGroup.allCases.map(\.title) == ["App", "Focus", "Intelligence", "Presentation", "Daybook"],
-               "five sidebar groups appear in clean order", &problems)
+        expect(SettingsSidebarGroup.allCases.map(\.title) == ["App", "Focus", "Intelligence", "Daybook"],
+               "four sidebar groups appear in clean industry-standard order", &problems)
         for page in SettingsPage.allCases {
             expect(!page.title.isEmpty && !page.subtitle.isEmpty && !page.symbol.isEmpty,
                    "\(page.rawValue) must declare title, subtitle and symbol", &problems)

@@ -11,6 +11,7 @@ final class PersistenceStore {
         static let purposeOverrides = "fc.purposeOverrides"
         static let purposeOverrideChanges = "fc.purposeOverrideChanges"
         static let appPurposes = "fc.appPurposes"
+        static let dismissedAppCategorySuggestions = "fc.dismissedAppCategorySuggestions"
         static let dailyGoal = "fc.dailyGoal"
         static let autoSessions = "fc.autoSessions"
         static let rewardsEnabled = "fc.rewardsEnabled"
@@ -580,6 +581,24 @@ final class PersistenceStore {
     var purposeOverrides: [String: String] {
         get { storedDictionary(Key.purposeOverrides) }
         set { defaults.set(newValue, forKey: Key.purposeOverrides) }
+    }
+
+    /// Lowercased bundle identifiers whose learned App Category suggestions
+    /// the user dismissed in Settings so they stay hidden across relaunches.
+    var dismissedAppCategorySuggestions: Set<String> {
+        get {
+            Set((defaults.stringArray(forKey: Key.dismissedAppCategorySuggestions) ?? [])
+                .map { $0.lowercased() }
+                .filter { !$0.isEmpty })
+        }
+        set {
+            let cleaned = Array(Set(newValue.map { $0.lowercased() }.filter { !$0.isEmpty })).sorted()
+            if cleaned.isEmpty {
+                defaults.removeObject(forKey: Key.dismissedAppCategorySuggestions)
+            } else {
+                defaults.set(cleaned, forKey: Key.dismissedAppCategorySuggestions)
+            }
+        }
     }
 
     /// Edited built-in app categories and user-created app categories.
@@ -1270,7 +1289,7 @@ final class PersistenceStore {
     func removeAll() {
         let keys = [Key.state, Key.overrides, Key.threshold, Key.name,
                     Key.menuSessions, Key.menuApps, Key.trackingDisabled,
-                    Key.purposeOverrides, Key.purposeOverrideChanges, Key.appPurposes, Key.dailyGoal, Key.autoSessions,
+                    Key.purposeOverrides, Key.purposeOverrideChanges, Key.appPurposes, Key.dismissedAppCategorySuggestions, Key.dailyGoal, Key.autoSessions,
                     Key.rewardsEnabled, Key.hapticsEnabled, Key.hapticStrength, Key.hapticStyle, Key.hapticDuration, Key.rewardLog, Key.learning,
                     Key.useAppleIntelligence, Key.yesterdayNoteDismissedDay,
                     Key.logGrouping,

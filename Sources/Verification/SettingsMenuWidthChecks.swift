@@ -2,19 +2,16 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// Settings' menus share one width, so a page's menus form a single column
-/// rather than each hugging its own longest item ("4h" beside "last 14
-/// days"). This breaks if a row goes back to a menu `Picker`, which sizes
-/// itself to its items whatever frame it is given.
+/// Settings' pop-up menus size naturally to their chosen option (hugging short
+/// values such as "4h" instead of stretching every menu to 180pt) while staying
+/// capped within the maximum menu width and aligned cleanly on the trailing edge.
 enum SettingsMenuWidthChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
-        ("Every menu in Settings' Goal panel is the same width", menusShareOneWidth),
+        ("Settings menus hug their own content without stretching short choices to a single wide bar",
+         menusSizeNaturallyToContent),
     ]
 
-    /// The Goal panel's seven rows are all menus, from "4h" to a category
-    /// with its symbol, and nothing else there takes a keyboard stop; a page
-    /// with a checkbox would mix its width in.
-    private static func menusShareOneWidth() -> [String] {
+    private static func menusSizeNaturallyToContent() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
             let suite = "fc-selftest-settings-menu-width-\(UUID().uuidString)"
@@ -26,7 +23,12 @@ enum SettingsMenuWidthChecks: CheckSuite {
                 .map(\.width)
             expect(widths.count >= 7, "the Goal panel's seven menus are drawn, found \(widths.count)", &problems)
             if let narrowest = widths.min(), let widest = widths.max() {
-                expect(widest - narrowest <= 1, "every menu is one width, got \(widths.sorted())", &problems)
+                expect(narrowest < Tokens.Control.rowMenuLabelWidth,
+                       "short menus should size naturally instead of stretching to \(Tokens.Control.rowMenuLabelWidth)pt, narrowest was \(narrowest)pt",
+                       &problems)
+                expect(widest <= Tokens.Control.rowMenuLabelWidth + 40,
+                       "menus should stay bounded, widest was \(widest)pt",
+                       &problems)
             }
             return problems
         }

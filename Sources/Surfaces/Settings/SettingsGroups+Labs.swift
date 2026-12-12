@@ -43,10 +43,10 @@ private struct LabsDisclosurePanel: View {
             } label: {
                 HStack(spacing: Tokens.Space.s) {
                     Text("Experimental (Labs)")
-                        .font(Tokens.Typography.rowTitle)
+                        .font(Tokens.Typography.settingsRow)
                     Spacer(minLength: Tokens.Space.s)
                     Text(model.offersHandOff ? "On" : "Off")
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.pill)
                         .foregroundStyle(model.offersHandOff ? StoryStyle.focus : StoryStyle.supportingInk)
                 }
             }
@@ -67,7 +67,7 @@ private struct LabsNotice: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                 Text("Still being tried out")
-                    .font(Tokens.Typography.rowTitle)
+                    .font(Tokens.Typography.settingsRow)
                 Text("Features here are early. They may change, or leave Daybook, as we learn how they hold up. "
                      + "Each one is off until you turn it on.")
                     .font(Tokens.Typography.body)

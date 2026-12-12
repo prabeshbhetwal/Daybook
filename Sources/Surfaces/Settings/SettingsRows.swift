@@ -19,7 +19,7 @@ extension SettingsGroups {
     ) -> some View {
         HStack(alignment: .center, spacing: Tokens.Space.m) {
             VStack(alignment: .leading, spacing: 3.zoomed) {
-                Text(title).font(Tokens.Typography.rowTitle)
+                Text(title).font(Tokens.Typography.settingsRow)
                 if let detail { detailText(detail) }
             }
             Spacer(minLength: Tokens.Space.m)
@@ -41,11 +41,11 @@ extension SettingsGroups {
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
                     Text(title)
-                        .font(Tokens.Typography.rowTitle)
+                        .font(Tokens.Typography.settingsRow)
                         .foregroundStyle(StoryStyle.supportingInk)
                     Spacer(minLength: Tokens.Space.m)
                     Text(value)
-                        .font(Tokens.Typography.body)
+                        .font(Tokens.Typography.control)
                         .multilineTextAlignment(.trailing)
                         .textSelection(.enabled)
                 }
@@ -58,10 +58,10 @@ extension SettingsGroups {
         case .statusBlock:
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                 Text(title)
-                    .font(Tokens.Typography.rowTitle)
+                    .font(Tokens.Typography.settingsRow)
                     .foregroundStyle(StoryStyle.supportingInk)
                 Text(value)
-                    .font(Tokens.Typography.rowTitle)
+                    .font(Tokens.Typography.control)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
@@ -82,6 +82,7 @@ extension SettingsGroups {
             Toggle(title, isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
+                .tint(Tokens.Colour.focus)
                 .controlSize(Tokens.Zoom.controlSize(.mini))
                 .accessibilityHint(detail ?? "")
         }
@@ -95,6 +96,7 @@ extension SettingsGroups {
             explanation(text)
             Spacer(minLength: Tokens.Space.s)
             Button(button, action: action)
+                .buttonStyle(.bordered)
                 .fixedSize()
         }
     }
