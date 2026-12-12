@@ -4,14 +4,16 @@ import SwiftUI
 /// Colour is never the only cue.
 struct AppPurposeLabel: View {
     let purpose: AppPurpose
+    @ObservedObject private var catalog = AppPurposeCatalog.shared
 
     var body: some View {
+        let definition = catalog.definition(for: purpose)
         HStack(spacing: 5.zoomed) {
-            Image(systemName: purpose.symbolName)
+            Image(systemName: definition.symbolName)
                 .font(Tokens.Typography.caption)
-                .foregroundStyle(StoryStyle.ink(purpose.hue))
+                .foregroundStyle(StoryStyle.ink(definition.hue))
                 .accessibilityHidden(true)
-            Text(purpose.displayName).lineLimit(1)
+            Text(definition.name).lineLimit(1)
         }
     }
 }
@@ -27,13 +29,15 @@ struct AppPurposePill: View {
     var compact = false
     let onChoose: (AppPurpose?) -> Void
     @StateObject private var open = BoolBox()
+    @ObservedObject private var catalog = AppPurposeCatalog.shared
 
     var body: some View {
+        let definition = catalog.definition(for: purpose)
         Button { open.value = true } label: {
             HStack(spacing: Tokens.Space.xs) {
                 if compact {
-                    Image(systemName: purpose.symbolName)
-                        .foregroundStyle(StoryStyle.ink(purpose.hue))
+                    Image(systemName: definition.symbolName)
+                        .foregroundStyle(StoryStyle.ink(definition.hue))
                         .accessibilityHidden(true)
                 } else {
                     AppPurposeLabel(purpose: purpose)
@@ -47,12 +51,12 @@ struct AppPurposePill: View {
             .foregroundStyle(.primary)
             .padding(.horizontal, 8.zoomed)
             .padding(.vertical, 3.zoomed)
-            .background(Tokens.Palette.purpose(purpose).opacity(0.14), in: Capsule())
+            .background(Tokens.Palette.hue(definition.hue).opacity(0.14), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help("Change the category for \(appName)")
-        .accessibilityLabel("\(appName) category: \(purpose.displayName)")
+        .help("Change the app category for \(appName)")
+        .accessibilityLabel("\(appName) app category: \(definition.name)")
         .accessibilityHint("Changes this app's category here and in past days")
         .popover(isPresented: $open.value, arrowEdge: .bottom) {
             AppPurposePicker(appName: appName, current: purpose, isYours: source == .yours,
@@ -64,23 +68,25 @@ struct AppPurposePill: View {
     }
 }
 
-/// The seven categories, each with examples so the words need no glossary.
+/// Built-in and user-created app categories, each with examples or its custom role.
 struct AppPurposePicker: View {
     let appName: String
     let current: AppPurpose
     let isYours: Bool
     let isBrowser: Bool
     let onChoose: (AppPurpose?) -> Void
+    @ObservedObject private var catalog = AppPurposeCatalog.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2.zoomed) {
-            Text("Category for \(appName)")
+        let purposes = catalog.activePurposes
+        let content = VStack(alignment: .leading, spacing: 2.zoomed) {
+            Text("App category for \(appName)")
                 .font(Tokens.Typography.label)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .padding(.horizontal, Tokens.Space.s)
                 .padding(.bottom, Tokens.Space.xs)
                 .accessibilityAddTraits(.isHeader)
-            ForEach(AppPurpose.allCases, id: \.self) { purpose in
+            ForEach(purposes, id: \.self) { purpose in
                 choiceRow(purpose)
             }
             if isYours {
@@ -105,6 +111,14 @@ struct AppPurposePicker: View {
                 .padding(.top, Tokens.Space.xs)
         }
         .padding(Tokens.Space.s)
+        Group {
+            if purposes.count > 8 {
+                ScrollView { content }
+                    .frame(height: 380.zoomed)
+            } else {
+                content
+            }
+        }
         .frame(width: 270.zoomed)
     }
 

@@ -35,7 +35,8 @@ struct PopoverPomodoroSection: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Pomodoro")
                         .font(Tokens.Typography.label)
-                    Text("\(workMinutes)m · \(config.cycleMode.title)")
+                        .lineLimit(1)
+                    Text("\(workMinutes)m · \(config.cycleMode.shortTitle)")
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .lineLimit(1)
@@ -63,7 +64,9 @@ struct PopoverPomodoroSection: View {
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
                 headerRow(pomo)
                 if pomo.phase == .working || pomo.phase == .workOvertime {
-                    LivePomodoroCountdownBlock(store: store, pomo: pomo)
+                    LivePomodoroCountdownBlock(store: store, pomo: pomo) {
+                        countdownAccessory(pomo)
+                    }
                 }
                 actionRow(pomo)
             }
@@ -72,9 +75,14 @@ struct PopoverPomodoroSection: View {
 
     private func headerRow(_ pomo: ActivePomodoro) -> some View {
         HStack(spacing: Tokens.Space.xs) {
-            Label("Pomodoro", systemImage: "timer")
+            Image(systemName: "timer")
+                .font(Tokens.Typography.label)
+                .foregroundStyle(pomo.phase == .workOvertime ? Tokens.Colour.attention : StoryStyle.supportingInk)
+                .accessibilityHidden(true)
+            Text("Pomodoro")
                 .font(Tokens.Typography.label)
                 .foregroundStyle(StoryStyle.supportingInk)
+                .lineLimit(1)
             Text("·")
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(StoryStyle.supportingInk)
@@ -82,10 +90,12 @@ struct PopoverPomodoroSection: View {
             Text(pomo.roundBadge)
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(StoryStyle.supportingInk)
+                .lineLimit(1)
             if pomo.isStandalone {
                 Text("· Standalone")
                     .font(Tokens.Typography.caption)
                     .foregroundStyle(StoryStyle.supportingInk)
+                    .lineLimit(1)
             }
             Spacer(minLength: Tokens.Space.xs)
             if let status = store.pomodoroStatusText {
@@ -98,85 +108,106 @@ struct PopoverPomodoroSection: View {
         }
     }
 
+    @ViewBuilder private func countdownAccessory(_ pomo: ActivePomodoro) -> some View {
+        switch pomo.phase {
+        case .working:
+            let paused = pomo.isPaused
+            Button {
+                store.togglePausePomodoro()
+            } label: {
+                Image(systemName: paused ? "play.fill" : "pause.fill")
+                    .font(Tokens.Typography.label)
+                    .offset(x: paused ? 1 : 0)
+                    .frame(width: 32.zoomed, height: 32.zoomed)
+                    .background(paused ? AnyShapeStyle(Tokens.Colour.focus)
+                                       : AnyShapeStyle(Tokens.Colour.elevated),
+                                in: Circle())
+                    .foregroundStyle(paused ? AnyShapeStyle(Tokens.Colour.onFocus)
+                                            : AnyShapeStyle(.primary))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PressableStyle())
+            .disabled(!store.canTogglePausePomodoro)
+            .accessibilityLabel(paused ? "Resume Pomodoro" : "Pause Pomodoro")
+            .help(paused
+                  ? (store.canResumePomodoro
+                     ? "Resumes the Pomodoro timer (\(SessionShortcut.pausePomodoro.glyphs))"
+                     : "Resume your focus session to continue Pomodoro")
+                  : "Pauses only Pomodoro; your session keeps running (\(SessionShortcut.pausePomodoro.glyphs))")
+        case .workOvertime:
+            if store.canTakeBreak {
+                let breakMin = PomodoroConfig.wholeMinutes(pomo.nextBreakLength)
+                FocusActionButton(title: "Break \(breakMin)m", symbol: "cup.and.saucer.fill",
+                                  spoken: "Start \(breakMin)-minute Pomodoro break",
+                                  prominent: true) {
+                    store.startPomodoroBreak()
+                }
+                .help("Starts your \(breakMin)-minute Pomodoro break")
+            }
+        case .awaitingNextRound, .onBreak:
+            EmptyView()
+        }
+    }
+
     @ViewBuilder private func actionRow(_ pomo: ActivePomodoro) -> some View {
         switch pomo.phase {
         case .working:
-            HStack(spacing: Tokens.Space.xs) {
-                FocusActionButton(title: pomo.isPaused ? "Resume" : "Pause",
-                                  symbol: pomo.isPaused ? "play.fill" : "pause.fill",
-                                  spoken: pomo.isPaused ? "Resume Pomodoro" : "Pause Pomodoro") {
-                    store.togglePausePomodoro()
-                }
-                .disabled(!store.canTogglePausePomodoro)
-                .help(pomo.isPaused
-                      ? (store.canResumePomodoro
-                         ? "Resumes the Pomodoro timer (\(SessionShortcut.pausePomodoro.glyphs))"
-                         : "Resume your focus session to continue Pomodoro")
-                      : "Pauses only Pomodoro; your session keeps running (\(SessionShortcut.pausePomodoro.glyphs))")
-
-                FocusActionButton(title: "+5m", symbol: "plus",
-                                  spoken: "Add 5 minutes to Pomodoro") {
+            EqualWidthRow(spacing: Tokens.Space.xs) {
+                FocusActionButton(title: "5m", symbol: "plus",
+                                  spoken: "Add 5 minutes to Pomodoro",
+                                  fillsWidth: true) {
                     store.extendPomodoro()
                 }
                 .help("Adds 5 minutes to this Pomodoro block")
 
                 if store.canTakeBreak {
                     FocusActionButton(title: "Break", symbol: "cup.and.saucer",
-                                      spoken: "Take Pomodoro break now") {
+                                      spoken: "Take Pomodoro break now",
+                                      fillsWidth: true) {
                         store.startPomodoroBreak()
                     }
                     .help("Starts your Pomodoro break now")
                 }
 
-                Spacer(minLength: 0)
-
                 FocusActionButton(title: "End", symbol: "xmark",
-                                  spoken: "End Pomodoro") {
+                                  spoken: "End Pomodoro",
+                                  fillsWidth: true) {
                     store.stopPomodoro()
                 }
                 .help("Ends Pomodoro; your focus session keeps running (\(SessionShortcut.pomodoro.glyphs))")
             }
         case .workOvertime:
-            let breakMin = PomodoroConfig.wholeMinutes(pomo.nextBreakLength)
-            HStack(spacing: Tokens.Space.xs) {
-                if store.canTakeBreak {
-                    FocusActionButton(title: "Break \(breakMin)m", symbol: "cup.and.saucer.fill",
-                                      spoken: "Start \(breakMin)-minute Pomodoro break",
-                                      prominent: true) {
-                        store.startPomodoroBreak()
-                    }
-                    .help("Starts your \(breakMin)-minute Pomodoro break")
-                }
-                FocusActionButton(title: "+5m", symbol: "plus",
-                                  spoken: "Add 5 minutes to Pomodoro") {
+            EqualWidthRow(spacing: Tokens.Space.xs) {
+                FocusActionButton(title: "5m", symbol: "plus",
+                                  spoken: "Add 5 minutes to Pomodoro",
+                                  fillsWidth: true) {
                     store.extendPomodoro()
                 }
                 .help("Adds 5 more minutes to this work block")
 
                 if pomo.config.cycleMode == .repeating {
                     FocusActionButton(title: "Skip", symbol: "forward.end",
-                                      spoken: "Skip break and start next round") {
+                                      spoken: "Skip break and start next round",
+                                      fillsWidth: true) {
                         store.skipPomodoroBreak()
                     }
                     .help("Skips the break and starts the next round")
                 }
 
-                Spacer(minLength: 0)
-
                 FocusActionButton(title: "End", symbol: "xmark",
-                                  spoken: "End Pomodoro") {
+                                  spoken: "End Pomodoro",
+                                  fillsWidth: true) {
                     store.stopPomodoro()
                 }
                 .help("Ends Pomodoro; your focus session keeps running (\(SessionShortcut.pomodoro.glyphs))")
             }
         case .awaitingNextRound:
-            HStack(spacing: Tokens.Space.s) {
+            HStack(spacing: Tokens.Space.xs) {
                 FocusActionButton(title: "Start Round \(pomo.round)", symbol: "play.fill",
-                                  prominent: true) {
+                                  prominent: true, fillsWidth: true) {
                     store.startNextPomodoroRound()
                 }
                 .help("Starts round \(pomo.round)")
-                Spacer(minLength: 0)
                 FocusActionButton(title: "End", symbol: "xmark",
                                   spoken: "End Pomodoro") {
                     store.stopPomodoro()
@@ -212,29 +243,41 @@ struct PopoverPomodoroSection: View {
 }
 
 /// Isolated 1 Hz leaf inside the popover card so sibling views never redraw every second.
-private struct LivePomodoroCountdownBlock: View {
+private struct LivePomodoroCountdownBlock<Accessory: View>: View {
     @ObservedObject var store: SessionStore
     @ObservedObject private var clock: SessionClockModel
     let pomo: ActivePomodoro
+    let accessory: () -> Accessory
 
-    init(store: SessionStore, pomo: ActivePomodoro) {
+    init(store: SessionStore, pomo: ActivePomodoro, @ViewBuilder accessory: @escaping () -> Accessory) {
         self.store = store
         self.clock = store.clock
         self.pomo = pomo
+        self.accessory = accessory
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            Text(PomodoroCountdown.cardText(phase: pomo.phase,
-                                            remaining: clock.pomodoroRemaining,
-                                            overtime: clock.pomodoroOvertime,
-                                            format: store.pomodoroMenuBarFormat,
-                                            overtimeDisplay: store.pomodoroOvertimeDisplay))
-                .font(Tokens.Typography.clock.monospacedDigit())
-                .foregroundStyle(pomo.isPaused ? StoryStyle.supportingInk : .primary)
-                .accessibilityLabel("Pomodoro timer")
-                .accessibilityValue(spokenValue)
-                .accessibilityAddTraits(.updatesFrequently)
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            HStack(alignment: .center, spacing: Tokens.Space.s) {
+                Text(PomodoroCountdown.cardText(phase: pomo.phase,
+                                                remaining: clock.pomodoroRemaining,
+                                                overtime: clock.pomodoroOvertime,
+                                                format: store.pomodoroMenuBarFormat,
+                                                overtimeDisplay: store.pomodoroOvertimeDisplay))
+                    .font(Tokens.Typography.clock.monospacedDigit())
+                    .foregroundStyle(pomo.phase == .workOvertime
+                                     ? Tokens.Colour.attention
+                                     : (pomo.isPaused ? StoryStyle.supportingInk : .primary))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .accessibilityLabel("Pomodoro timer")
+                    .accessibilityValue(spokenValue)
+                    .accessibilityAddTraits(.updatesFrequently)
+
+                Spacer(minLength: Tokens.Space.xs)
+
+                accessory()
+            }
 
             GeometryReader { proxy in
                 let width = max(0, proxy.size.width)

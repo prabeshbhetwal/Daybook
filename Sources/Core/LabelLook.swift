@@ -13,6 +13,7 @@ enum LabelLook {
         case .research: return ("magnifyingglass", .green)
         case .media: return ("film.fill", .red)
         case .utility: return ("wrench.and.screwdriver.fill", .brown)
+        default: return (purpose.symbolName, purpose.hue == .grey ? .blue : purpose.hue)
         }
     }
 }

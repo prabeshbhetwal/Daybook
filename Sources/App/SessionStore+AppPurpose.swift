@@ -164,10 +164,11 @@ extension SessionStore {
 
     var taxonomyChangeStamp: String {
         let overrides = SessionActivityShape.digest(engine.store.purposeOverrides)
+        let purposes = AppPurposeCatalog.shared.generation
         let rules = engine.store.activityRuleVersion
         let goals = engine.store.dailyGoalItems.map { item in
             "\(item.id.uuidString):\(item.seconds):\(item.isPaused ? 1 : 0)"
         }.joined(separator: ",")
-        return "\(overrides)|\(rules)|\(goals)"
+        return "\(overrides)|\(purposes)|\(rules)|\(goals)"
     }
 }

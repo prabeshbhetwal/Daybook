@@ -223,6 +223,7 @@ struct AutoSessionDetector {
         case .research: return "Reading"
         case .communication: return "Catching up"
         case .media, .utility: return ""
+        default: return purpose.isFocused ? purpose.displayName : ""
         }
     }
 

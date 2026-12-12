@@ -7,7 +7,9 @@ import Foundation
 /// `counted` flag means mostly counted, and would drop or add seconds.
 extension DailyGoalList {
     /// The purposes an activity target can be on, in the catalogue's order.
-    static let targetablePurposes = AppPurpose.allCases.filter(\.isFocused)
+    static var targetablePurposes: [AppPurpose] {
+        AppPurpose.allCases.filter(\.isFocused)
+    }
 
     /// The activity targets that count today, by id, in the person's order.
     static func activityTargets(_ items: [DailyGoalItem]) -> [(id: UUID, purpose: AppPurpose, goal: TimeInterval)] {

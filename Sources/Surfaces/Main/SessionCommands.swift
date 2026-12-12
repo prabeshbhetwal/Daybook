@@ -1,9 +1,8 @@
 import Combine
 import SwiftUI
 
-/// The Session menu's shortcuts, named once so the buttons' tooltips cannot
-/// drift from the menu. Option-Command keeps clear of the ⌘-digit and ⌘F
-/// routes in Navigate and of the standard ⌘P, ⌘S and ⌘A.
+/// The Session menu's shortcuts, backed by `AppShortcutCatalog` so tooltips
+/// and menus always follow the reader's chosen bindings.
 enum SessionShortcut {
     case start
     case pauseOrResume
@@ -13,35 +12,27 @@ enum SessionShortcut {
     case pausePomodoro
     case stop
 
+    var action: AppShortcutAction {
+        switch self {
+        case .start: return .startFocus
+        case .pauseOrResume: return .pauseOrResume
+        case .stepAway: return .stepAway
+        case .takeBreak: return .takeBreak
+        case .pomodoro: return .togglePomodoro
+        case .pausePomodoro: return .pausePomodoro
+        case .stop: return .stopSession
+        }
+    }
+
     var shortcut: KeyboardShortcut {
-        switch self {
-        case .pausePomodoro:
-            return KeyboardShortcut(key, modifiers: [.command, .option, .shift])
-        default:
-            return KeyboardShortcut(key, modifiers: [.command, .option])
-        }
+        AppShortcutCatalog.shared.swiftUIShortcut(for: action)
+            ?? action.defaultShortcut.swiftUIShortcut
+            ?? KeyboardShortcut("n", modifiers: [.command, .option])
     }
 
-    /// As the menu draws it, for tooltips.
+    /// As the menu draws it, for tooltips (empty when cleared by the user).
     var glyphs: String {
-        switch self {
-        case .pausePomodoro:
-            return "⇧⌥⌘" + String(key.character).uppercased()
-        default:
-            return "⌥⌘" + String(key.character).uppercased()
-        }
-    }
-
-    private var key: KeyEquivalent {
-        switch self {
-        case .start: return "n"
-        case .pauseOrResume: return "p"
-        case .stepAway: return "a"
-        case .takeBreak: return "b"
-        case .pomodoro: return "t"
-        case .pausePomodoro: return "t"
-        case .stop: return "s"
-        }
+        AppShortcutCatalog.shared.shortcut(for: action)?.glyphs ?? ""
     }
 }
 
@@ -107,6 +98,7 @@ final class SessionCommandState: ObservableObject {
 struct SessionCommands: Commands {
     let store: SessionStore
     @ObservedObject var state: SessionCommandState
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     private var mode: FocusSurfaceMode { state.snapshot.mode }
     private var isLive: Bool { mode == .running || mode == .paused || mode == .watching }
@@ -115,35 +107,35 @@ struct SessionCommands: Commands {
     var body: some Commands {
         CommandMenu("Session") {
             Button("Start Focus") { store.performFocusPrimaryAction() }
-                .keyboardShortcut(SessionShortcut.start.shortcut)
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .startFocus))
                 .disabled(mode != .idle)
             Button(pauseOrResumeTitle) { store.performFocusPrimaryAction() }
-                .keyboardShortcut(SessionShortcut.pauseOrResume.shortcut)
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .pauseOrResume))
                 .disabled(!isLive)
             Button("Step Away") { store.markAway() }
-                .keyboardShortcut(SessionShortcut.stepAway.shortcut)
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .stepAway))
                 .disabled(mode != .running)
             // One item, like Pause and Resume: it ends the break it started.
             Button(isOnBreak ? "End Break" : "Take a Break") {
                 if store.isOnBreak { store.endBreak() } else { store.startBreak() }
             }
-            .keyboardShortcut(SessionShortcut.takeBreak.shortcut)
+            .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .takeBreak))
             .disabled(!state.snapshot.takeBreakEnabled)
             Divider()
             Button(state.snapshot.isPomodoroActive ? "End Pomodoro" : "Start Pomodoro") {
                 if store.isPomodoroActive { store.stopPomodoro() } else { store.startPomodoro() }
             }
-            .keyboardShortcut(SessionShortcut.pomodoro.shortcut)
+            .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .togglePomodoro))
             .disabled(!state.snapshot.isPomodoroActive && !state.snapshot.canStartPomodoro)
             Button(state.snapshot.isPomodoroPaused ? "Resume Pomodoro" : "Pause Pomodoro") {
                 store.togglePausePomodoro()
             }
-            .keyboardShortcut(SessionShortcut.pausePomodoro.shortcut)
+            .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .pausePomodoro))
             .disabled(!state.snapshot.canPausePomodoro)
             Divider()
             // A break stops with the session it paused, or alone.
             Button("Stop") { store.stop() }
-                .keyboardShortcut(SessionShortcut.stop.shortcut)
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .stopSession))
                 .disabled(!isLive && !isOnBreak)
         }
     }

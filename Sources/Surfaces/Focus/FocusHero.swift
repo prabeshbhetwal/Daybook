@@ -988,7 +988,7 @@ private struct FocusTimerPrimaryButton: View {
 
 /// Lays a single row of controls out at identical widths across the proposed
 /// measure, so trailing edges align cleanly with the timer button above them.
-private struct EqualWidthRow: Layout {
+struct EqualWidthRow: Layout {
     let spacing: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

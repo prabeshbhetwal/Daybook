@@ -8,53 +8,74 @@ import Foundation
 /// - `AppPurpose` answers "what is this tool?"
 ///
 /// Collapsing any pair breaks something: Terminal and Figma are both `.work`,
-/// but one is coding and the other design.
-enum AppPurpose: String, Codable, CaseIterable {
-    case coding, writingAI, design, communication, research, media, utility
+/// but one is coding and the other design. The wire format is the bare string
+/// identifier — built-ins keep their original raw values (`"coding"`,
+/// `"writingAI"`, …) and user-created app categories carry `"custom.<uuid>"`.
+struct AppPurpose: Hashable, Codable, Identifiable, CaseIterable, RawRepresentable {
+    let rawValue: String
 
-    var displayName: String {
-        switch self {
-        case .coding: return "Coding"
-        case .writingAI: return "Writing & AI"
-        case .design: return "Design"
-        case .communication: return "Chat & email"
-        case .research: return "Browsing & research"
-        case .media: return "Entertainment"
-        case .utility: return "Everything else"
-        }
+    var id: String { rawValue }
+
+    static let coding = AppPurpose(uncheckedRawValue: "coding")
+    static let writingAI = AppPurpose(uncheckedRawValue: "writingAI")
+    static let design = AppPurpose(uncheckedRawValue: "design")
+    static let communication = AppPurpose(uncheckedRawValue: "communication")
+    static let research = AppPurpose(uncheckedRawValue: "research")
+    static let media = AppPurpose(uncheckedRawValue: "media")
+    static let utility = AppPurpose(uncheckedRawValue: "utility")
+
+    /// Daybook's seven shipped app categories in canonical order.
+    static let builtIn: [AppPurpose] = [
+        .coding, .writingAI, .design, .communication, .research, .media, .utility
+    ]
+
+    /// Built-ins, then user-created app categories, with Everything else last.
+    static var allCases: [AppPurpose] { AppPurposeCatalog.shared.activePurposes }
+
+    init(uncheckedRawValue rawValue: String) {
+        self.rawValue = rawValue
     }
 
-    var symbolName: String {
-        switch self {
-        case .coding: return "chevron.left.forwardslash.chevron.right"
-        case .writingAI: return "sparkles"
-        case .design: return "paintbrush.pointed.fill"
-        case .communication: return "bubble.left.and.bubble.right.fill"
-        case .research: return "magnifyingglass"
-        case .media: return "play.rectangle.fill"
-        case .utility: return "wrench.and.screwdriver.fill"
-        }
+    init?(rawValue: String) {
+        guard AppPurposeCatalog.shared.contains(rawValue: rawValue) else { return nil }
+        self.rawValue = rawValue
     }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        guard let purpose = AppPurpose(rawValue: raw) else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath,
+                                      debugDescription: "Unknown AppPurpose: \(raw)"))
+        }
+        self = purpose
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    var isBuiltIn: Bool { Self.builtIn.contains(self) }
+
+    var definition: AppPurposeDefinition { AppPurposeCatalog.shared.definition(for: self) }
+
+    var displayName: String { definition.name }
+
+    var symbolName: String { definition.symbolName }
+
+    /// One colour per category, shared by pills, bars and lists.
+    var hue: WorkTypeHue { definition.hue }
 
     /// Purposes that constitute focused work. `research` is excluded on purpose:
     /// it supports deep work, but a day of only reading is not a day of making.
-    var isFocused: Bool {
-        switch self {
-        case .coding, .writingAI, .design: return true
-        case .communication, .research, .media, .utility: return false
-        }
-    }
+    var isFocused: Bool { definition.isFocused }
 
     /// Whether an app of this purpose holding the screen awake represents
     /// watching or attending (a video, browser film, call or presentation)
     /// rather than a work tool keeping the Mac awake while idle (for example
     /// an Electron IDE's `NoDisplaySleepAssertion`).
-    var canBeWatched: Bool {
-        switch self {
-        case .media, .communication, .research: return true
-        case .coding, .writingAI, .design, .utility: return false
-        }
-    }
+    var canBeWatched: Bool { definition.canBeWatched }
 }
 
 /// How an app's purpose is decided.

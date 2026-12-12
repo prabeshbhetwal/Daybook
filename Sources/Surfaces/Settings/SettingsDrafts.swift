@@ -9,6 +9,7 @@ import Foundation
 final class SettingsDrafts {
     let rule = ActivityRuleEditorState()
     let category = CategoryEditorState()
+    let appCategory = AppCategoryEditorState()
 
     private static let held = NSMapTable<SettingsModel, SettingsDrafts>.weakToStrongObjects()
 
@@ -19,6 +20,7 @@ final class SettingsDrafts {
         // A relaunch would lose them too: an update waits while one is open.
         model.openForms.track(drafts.rule)
         model.openForms.track(drafts.category)
+        model.openForms.track(drafts.appCategory)
         return drafts
     }
 }

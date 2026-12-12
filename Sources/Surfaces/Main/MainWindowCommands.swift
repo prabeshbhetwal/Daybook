@@ -7,6 +7,7 @@ struct MainWindowCommands: Commands {
     /// Observed so Previous Day and Next Day enable and disable as the day
     /// being read changes.
     @ObservedObject var navigation: MainWindowModel
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     @Environment(\.openWindow) private var openWindow
 
@@ -17,39 +18,39 @@ struct MainWindowCommands: Commands {
                 navigation.returnToStory()
                 revealMainWindow()
             }
-            .keyboardShortcut("1", modifiers: [.command])
+            .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showStory))
             Button("History") { route(to: .review) }
-                .keyboardShortcut("2", modifiers: [.command])
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showHistory))
             Button("Find in History") {
                 navigation.findInHistory()
                 revealMainWindow()
             }
-            .keyboardShortcut("f", modifiers: [.command])
+            .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .findInHistory))
             Button("Go to Date…") {
                 navigation.goToDate()
                 revealMainWindow()
             }
-            .keyboardShortcut("j", modifiers: [.command])
+            .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .goToDate))
             Button("Ask Daybook…") {
                 navigation.openAsk()
                 revealMainWindow()
             }
-            .keyboardShortcut("k", modifiers: [.command])
+            .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .askDaybook))
             Divider()
             // Option-Command-arrows: ⌘[ and ⌘] are the tour card's Back and
             // Next, and ⌥⌘N, P, A, B and S belong to the Session menu.
             Button("Previous Day") { stepDay(by: -1) }
-                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .previousDay))
                 .disabled(navigation.historyDayTarget(by: -1) == nil)
             Button("Next Day") { stepDay(by: 1) }
-                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .nextDay))
                 .disabled(navigation.historyDayTarget(by: 1) == nil)
             Divider()
             Button("Awards") { route(to: .awards) }
-                .keyboardShortcut("6", modifiers: [.command])
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showAwards))
             Divider()
             Button("Session Controls") { route(to: .focus) }
-                .keyboardShortcut("7", modifiers: [.command])
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showSessionControls))
         }
 
         CommandGroup(replacing: .appSettings) {
@@ -57,7 +58,7 @@ struct MainWindowCommands: Commands {
                 navigation.openSettings()
                 SettingsWindow.open(openWindow)
             }
-            .keyboardShortcut(",", modifiers: [.command])
+            .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .openSettings))
         }
     }
 

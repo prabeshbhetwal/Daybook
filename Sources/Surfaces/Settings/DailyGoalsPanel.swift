@@ -73,8 +73,7 @@ extension SettingsGroups {
             menu += freeActivities.map { RowMenuItem<AddChoice>.option(.activityLimit($0.rawValue), "\($0.displayName) limit") }
             menu.append(.option(.appLimit, "App limit"))
         }
-        return preferenceRow("Add Goal", detail: full ? "You can keep up to \(DailyGoalList.maximum) goals."
-                             : "Limits on a kind of site, such as video, are not available yet.") {
+        return preferenceRow("Add Goal", detail: full ? "You can keep up to \(DailyGoalList.maximum) goals." : nil) {
             RowMenu("Add Goal",
                     selection: Binding(get: { AddChoice.none }, set: { choice in
                         switch choice {

@@ -1,22 +1,9 @@
 import Foundation
 
-/// How an app's category is presented: its colour, an example line for the
-/// picker, and where the category came from. `PurposeMap.purpose` stays the
-/// one place that decides it.
+/// How an app's category is presented: an example line for the picker,
+/// model wording, and where the category came from. `PurposeMap.purpose` stays
+/// the one place that decides it.
 extension AppPurpose {
-    /// One colour per category, shared by pills, bars and lists.
-    var hue: WorkTypeHue {
-        switch self {
-        case .coding: return .blue
-        case .writingAI: return .purple
-        case .design: return .pink
-        case .communication: return .green
-        case .research: return .orange
-        case .media: return .red
-        case .utility: return .grey
-        }
-    }
-
     /// The words the on-device model reads. Kept apart from `displayName`
     /// so renaming what people see never changes what the model is asked;
     /// "Everything else" would tell it nothing.
@@ -29,6 +16,7 @@ extension AppPurpose {
         case .research: return "Research"
         case .media: return "Media"
         case .utility: return "Utility"
+        default: return displayName
         }
     }
 
@@ -48,6 +36,7 @@ extension AppPurpose {
         case .research: return "Safari, Chrome, Dia"
         case .media: return "Netflix, Spotify, games"
         case .utility: return "Finder, System Settings"
+        default: return isFocused ? "Your focus category" : "Your app category"
         }
     }
 
@@ -63,6 +52,7 @@ extension AppPurpose {
         case .research: return ["browsing & research", "browsing and research", "research", "browsing"]
         case .media: return ["entertainment", "media"]
         case .utility: return ["everything else", "utility"]
+        default: return [Self.foldedCategoryKey(displayName)]
         }
     }
 
@@ -221,10 +211,13 @@ enum AppPurposeGroups {
         apps.sorted { $0.total != $1.total ? $0.total > $1.total : $0.bundleID < $1.bundleID }
     }
 
-    /// Larger total first; ties in the enum's order so the result is stable.
+    /// Larger total first; ties in the catalogue's order so the result is stable.
     private static func larger(_ a: AppPurposeGroup, _ b: AppPurposeGroup) -> Bool {
         if a.total != b.total { return a.total > b.total }
         let order = AppPurpose.allCases
-        return order.firstIndex(of: a.purpose)! < order.firstIndex(of: b.purpose)!
+        let left = order.firstIndex(of: a.purpose) ?? Int.max
+        let right = order.firstIndex(of: b.purpose) ?? Int.max
+        if left != right { return left < right }
+        return a.purpose.rawValue < b.purpose.rawValue
     }
 }

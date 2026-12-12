@@ -1,54 +1,40 @@
 import SwiftUI
 
-/// Settings → General → Keyboard: the keys, in one place that stays. The app
-/// has no menu bar to list them in, and the welcome names them once and moves on.
+/// Settings → App → Keyboard: global shortcut and customisable in-app keyboard
+/// commands grouped cleanly by area.
 extension SettingsGroups {
     var keyboard: some View {
-        SurfacePanel(title: "Keyboard", layout: layout) {
-            globalShortcutRow
-            rowDivider
-            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                ForEach(Self.windowKeys, id: \.keys) { entry in
-                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
-                        Text(entry.keys)
-                            .font(Tokens.Typography.label.monospacedDigit())
-                            .fixedSize(horizontal: true, vertical: false)
-                            .frame(minWidth: Self.keyColumnWidth.zoomed, alignment: .leading)
-                            .accessibilityHidden(true)
-                        Text(entry.action)
-                            .font(Tokens.Typography.body)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(entry.action), \(entry.spoken)")
-                }
-                explanation(Self.pauseOrAwayNote)
-                    .padding(.top, Tokens.Space.xs)
+        VStack(alignment: .leading, spacing: layout.panelSpacing) {
+            SurfacePanel(title: "Global shortcut", layout: layout) {
+                globalShortcutRow
             }
-            .padding(.vertical, Tokens.Space.s)
+            SurfacePanel(title: "Window shortcuts", layout: layout) {
+                WindowShortcutsSection(model: model)
+            }
         }
     }
 
-    /// The chord, a button that records a new one, and the way back to the
-    /// standard chord or to none. The line under it says whether it is held.
+    /// The chord, a keycap recorder, and the way back to the standard chord or
+    /// to none. The line under it says whether it is held.
     private var globalShortcutRow: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
+            HStack(alignment: .center, spacing: Tokens.Space.m) {
                 Text("Start or end a session from any app")
                     .font(Tokens.Typography.rowTitle)
-                    .foregroundStyle(StoryStyle.supportingInk)
                 Spacer(minLength: Tokens.Space.m)
-                ShortcutRecorder(shortcut: model.globalShortcut) { model.setGlobalShortcut($0) }
-                if model.globalShortcut != .standard {
-                    Button("Reset") { model.setGlobalShortcut(.standard) }
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("Reset the shortcut to Control-Option-Space")
-                }
-                if model.globalShortcut != nil {
-                    Button("Turn Off") { model.setGlobalShortcut(nil) }
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("Turn Off")
-                        .accessibilityHint("Turns the global shortcut off")
+                HStack(spacing: Tokens.Space.xs) {
+                    ShortcutRecorder(shortcut: model.globalShortcut) { model.setGlobalShortcut($0) }
+                    if model.globalShortcut != .standard {
+                        Button("Reset") { model.setGlobalShortcut(.standard) }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Reset the shortcut to Control-Option-Space")
+                    }
+                    if model.globalShortcut != nil {
+                        Button("Turn Off") { model.setGlobalShortcut(nil) }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Turn Off")
+                            .accessibilityHint("Turns the global shortcut off")
+                    }
                 }
             }
             explanation(Self.globalShortcutDetail(model.globalShortcutStatus, shortcut: model.globalShortcut))
@@ -83,41 +69,154 @@ extension SettingsGroups {
     static let pauseOrAwayNote = "Pause: you're at the Mac, apps still recorded. "
         + "Away: you've left, nothing recorded."
 
-    /// The key column's width in points at 100%. It holds the widest chord, ⌥⌘
-    /// and an arrow, at any zoom, because the label font and the column scale
-    /// together; a check measures the chords against it.
+    /// The key column's width in points at 100%. It holds the widest default
+    /// chord, ⌥⇧⌘T and ⌥⌘←, at any zoom, because the label font and the column
+    /// scale together; a check measures the chords against it.
     static let keyColumnWidth = 64
 
-    /// The window's own keys, named as the menu names them. The session keys
-    /// come from `SessionShortcut`, so this list cannot drift from what the
-    /// Session commands answer to.
-    static let windowKeys: [KeyEntry] = [
-        KeyEntry(keys: SessionShortcut.start.glyphs, spoken: "Option-Command-N", action: "Start Focus"),
-        KeyEntry(keys: SessionShortcut.pauseOrResume.glyphs, spoken: "Option-Command-P",
-                 action: "Pause or Resume"),
-        KeyEntry(keys: SessionShortcut.stepAway.glyphs, spoken: "Option-Command-A", action: "Step Away"),
-        KeyEntry(keys: SessionShortcut.takeBreak.glyphs, spoken: "Option-Command-B",
-                 action: "Take a Break, or End It"),
-        KeyEntry(keys: SessionShortcut.stop.glyphs, spoken: "Option-Command-S", action: "Stop"),
-        KeyEntry(keys: "⌘1", spoken: "Command-1", action: "Story"),
-        KeyEntry(keys: "⌘2", spoken: "Command-2", action: "History"),
-        KeyEntry(keys: "⌘F", spoken: "Command-F", action: "Find in History"),
-        KeyEntry(keys: "⌘J", spoken: "Command-J", action: "Go to Date…"),
-        KeyEntry(keys: "⌘K", spoken: "Command-K", action: "Ask Daybook"),
-        KeyEntry(keys: "⌥⌘←", spoken: "Option-Command-Left Arrow", action: "Previous Day"),
-        KeyEntry(keys: "⌥⌘→", spoken: "Option-Command-Right Arrow", action: "Next Day"),
-        KeyEntry(keys: "⌘6", spoken: "Command-6", action: "Awards"),
-        KeyEntry(keys: "⌘7", spoken: "Command-7", action: "Session Controls"),
-        KeyEntry(keys: "⌘,", spoken: "Command-comma", action: "Settings"),
-        KeyEntry(keys: "⌘+", spoken: "Command-plus", action: "Zoom In"),
-        KeyEntry(keys: "⌘−", spoken: "Command-minus", action: "Zoom Out"),
-        KeyEntry(keys: "⌘0", spoken: "Command-0", action: "Actual Size")
-    ]
+    /// Every window shortcut in its default binding, derived directly from
+    /// `AppShortcutAction` so this list cannot drift from the command menus.
+    static let windowKeys: [KeyEntry] = AppShortcutAction.allCases.map { action in
+        KeyEntry(keys: action.defaultShortcut.glyphs,
+                 spoken: action.defaultShortcut.spoken,
+                 action: action.title)
+    }
 
     struct KeyEntry: Hashable {
         let keys: String
         /// How VoiceOver should say the keys; it reads the glyphs poorly.
         let spoken: String
         let action: String
+    }
+}
+
+/// Interactive, grouped window-shortcut editor inside Settings › Keyboard.
+/// Holds ephemeral recording focus and inline validation feedback per action.
+private struct WindowShortcutsSection: View {
+    @ObservedObject var model: SettingsModel
+    @State private var recordingAction: AppShortcutAction?
+    @State private var errorAction: AppShortcutAction?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
+                Text("Click any shortcut to change it. Press Escape to cancel, or Delete to clear.")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: Tokens.Space.s)
+                if model.hasCustomAppShortcuts {
+                    Button("Reset All") {
+                        recordingAction = nil
+                        errorAction = nil
+                        errorMessage = nil
+                        model.resetAllAppShortcuts()
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Reset all window shortcuts to defaults")
+                }
+            }
+
+            ForEach(Array(AppShortcutGroup.allCases.enumerated()), id: \.element.id) { index, group in
+                if index > 0 { Divider() }
+                groupBlock(group)
+            }
+        }
+        .announcesChanges(to: errorMessage)
+    }
+
+    private func groupBlock(_ group: AppShortcutGroup) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            Text(group.title)
+                .font(Tokens.Typography.label)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .padding(.top, Tokens.Space.xs)
+                .accessibilityAddTraits(.isHeader)
+
+            VStack(alignment: .leading, spacing: 0) {
+                let actions = group.actions
+                ForEach(Array(actions.enumerated()), id: \.element.id) { idx, action in
+                    if idx > 0 {
+                        Divider().opacity(0.6)
+                    }
+                    actionRow(action)
+                }
+            }
+
+            if group == .session {
+                Text(SettingsGroups.pauseOrAwayNote)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, Tokens.Space.xs)
+            }
+        }
+    }
+
+    private func actionRow(_ action: AppShortcutAction) -> some View {
+        let current = model.appShortcut(for: action)
+        let customized = model.isAppShortcutCustomized(action)
+        let isRecording = recordingAction == action
+        return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            HStack(alignment: .center, spacing: Tokens.Space.m) {
+                Text(action.title)
+                    .font(Tokens.Typography.rowTitle)
+                Spacer(minLength: Tokens.Space.m)
+                HStack(spacing: Tokens.Space.xs) {
+                    if customized {
+                        Button {
+                            recordingAction = nil
+                            if errorAction == action {
+                                errorAction = nil
+                                errorMessage = nil
+                            }
+                            model.resetAppShortcut(for: action)
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(Tokens.Typography.caption)
+                                .foregroundStyle(StoryStyle.supportingInk)
+                                .frame(width: AccessibilityMetrics.minimumTargetSize,
+                                       height: AccessibilityMetrics.minimumTargetSize)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
+                        .help("Reset to \(action.defaultShortcut.glyphs)")
+                        .accessibilityLabel("Reset \(action.title) to \(action.defaultShortcut.spoken)")
+                    }
+
+                    AppShortcutRecorder(
+                        actionTitle: action.title,
+                        shortcut: current,
+                        isRecording: isRecording,
+                        onToggleRecording: { active in
+                            recordingAction = active ? action : nil
+                            if active && errorAction == action {
+                                errorAction = nil
+                                errorMessage = nil
+                            }
+                        },
+                        onRecord: { recorded in
+                            if let problem = model.setAppShortcut(recorded, for: action) {
+                                errorAction = action
+                                errorMessage = problem
+                            } else {
+                                errorAction = nil
+                                errorMessage = nil
+                            }
+                        }
+                    )
+                }
+            }
+            .frame(minHeight: 36.zoomed)
+
+            if errorAction == action, let errorMessage {
+                Text(errorMessage)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(Tokens.Colour.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, Tokens.Space.xs)
+            }
+        }
     }
 }

@@ -30,15 +30,25 @@ struct AppCategoriesView: View {
     }
 
     @ObservedObject var model: SettingsModel
+    @ObservedObject private var catalog = AppPurposeCatalog.shared
+    @ObservedObject private var editor: AppCategoryEditorState
     @Environment(\.appCategorySearchRequest) private var searchRequest
     @Environment(\.syncAppCategorySearch) private var syncSearch
     @Environment(\.recentAppCategoryApps) private var recentApps
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var filter: Filter = .recentlyUsed
     @State private var showsEverythingElse = false
     @State private var consumedSearchID: UInt64 = 0
     @State private var initializedFilter = false
     @StateObject private var dismissedSuggestions = DismissedSuggestionsBox()
+
+    private static let editorID = "app-category-editor"
+
+    init(model: SettingsModel) {
+        self.model = model
+        _editor = ObservedObject(wrappedValue: SettingsDrafts.of(model).appCategory)
+    }
 
     private var overrides: [String: String] { model.purposeOverrides }
 
@@ -74,35 +84,68 @@ struct AppCategoriesView: View {
         let byPurpose = Dictionary(grouping: shown) {
             PurposeMap.shownPurpose(for: $0.bundleID, overrides: overrides)
         }
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Text("Daybook sorts every app you use by the kind of work it is. Change any that look wrong here; sessions and past days follow.")
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
-            if !suggestions.isEmpty {
-                suggestionsBlock(suggestions)
-            }
-            Picker("Filter apps", selection: Binding(
-                get: { filter },
-                set: { next in
-                    filter = next
-                    if !query.isEmpty { query = "" }
+        ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
+                    Text("Daybook sorts every Mac app by the kind of work it is. Create your own app categories or move any app here; sessions and past days follow.")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Tokens.Space.s)
+                    Button("New App Category") {
+                        editor.beginNew()
+                        editor.requestFocus()
+                    }
+                    .buttonStyle(.bordered)
                 }
-            )) {
-                ForEach(Filter.allCases) { option in
-                    Text(option.title).tag(option)
+
+                categoryPaletteRow
+
+                if editor.selectedID != nil {
+                    AppCategoryEditorForm(model: model,
+                                          editor: editor,
+                                          availableApps: mergedApps,
+                                          onFinished: { editor.close() })
+                        .padding(Tokens.Space.m)
+                        .background(StoryStyle.well, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested))
+                        .id(Self.editorID)
+                }
+
+                if !suggestions.isEmpty {
+                    suggestionsBlock(suggestions)
+                }
+                Picker("Filter apps", selection: Binding(
+                    get: { filter },
+                    set: { next in
+                        filter = next
+                        if !query.isEmpty { query = "" }
+                    }
+                )) {
+                    ForEach(Filter.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel("Filter apps")
+                searchField
+                if shown.isEmpty {
+                    emptyState
+                }
+                ForEach(catalog.allDefinitions) { definition in
+                    let purpose = definition.appPurpose
+                    let apps = byPurpose[purpose] ?? []
+                    let showEmptyCustom = !purpose.isBuiltIn && !isSearching && filter != .changedByYou
+                    if !apps.isEmpty || showEmptyCustom {
+                        section(purpose, apps)
+                    }
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityLabel("Filter apps")
-            searchField
-            if shown.isEmpty {
-                emptyState
-            }
-            ForEach(AppPurpose.allCases, id: \.self) { purpose in
-                if let apps = byPurpose[purpose], !apps.isEmpty {
-                    section(purpose, apps)
+            .onChange(of: editor.focusRequest) {
+                DispatchQueue.main.async {
+                    withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
+                        proxy.scrollTo(Self.editorID, anchor: .top)
+                    }
                 }
             }
         }
@@ -115,6 +158,57 @@ struct AppCategoriesView: View {
         }
         .onChange(of: query) { _, next in
             syncSearch?(next)
+        }
+    }
+
+    /// Clickable catalogue chips for every built-in and custom app category so
+    /// any category can be renamed, re-coloured, or populated with apps in one click.
+    private var categoryPaletteRow: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 132.zoomed, maximum: 200.zoomed), spacing: Tokens.Space.xs)],
+                  alignment: .leading,
+                  spacing: Tokens.Space.xs) {
+            ForEach(catalog.allDefinitions) { definition in
+                let purpose = definition.appPurpose
+                let isSelected = editor.selectedID == definition.id
+                Button {
+                    if isSelected {
+                        editor.close()
+                    } else {
+                        editor.edit(definition, assigned: model.assignedBundleIDs(for: purpose))
+                        editor.requestFocus()
+                    }
+                } label: {
+                    HStack(spacing: Tokens.Space.xs) {
+                        Image(systemName: definition.symbolName)
+                            .font(Tokens.Typography.caption)
+                            .foregroundStyle(StoryStyle.ink(definition.hue))
+                            .accessibilityHidden(true)
+                        Text(definition.name)
+                            .font(Tokens.Typography.caption.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        if !purpose.isBuiltIn {
+                            Text("Yours")
+                                .font(Tokens.Typography.caption)
+                                .foregroundStyle(StoryStyle.supportingInk)
+                        }
+                    }
+                    .padding(.horizontal, Tokens.Space.s)
+                    .padding(.vertical, 5.zoomed)
+                    .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTargetSize, alignment: .leading)
+                    .background(isSelected ? Tokens.Colour.focus.opacity(0.14) : StoryStyle.well,
+                                in: RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
+                        .strokeBorder(isSelected ? Tokens.Colour.focus : Tokens.Colour.line, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Edit \(definition.name)")
+                .accessibilityLabel("\(definition.name)\(purpose.isBuiltIn ? "" : ", your app category")")
+                .accessibilityHint("Edit this app category")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
         }
     }
 
@@ -230,12 +324,26 @@ struct AppCategoriesView: View {
                         .buttonStyle(StoryLinkStyle())
                         .accessibilityLabel(showsEverythingElse ? "Hide everything else" : "Show everything else")
                 }
+                Button("Edit") {
+                    editor.edit(catalog.definition(for: purpose),
+                                assigned: model.assignedBundleIDs(for: purpose))
+                    editor.requestFocus()
+                }
+                .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                .accessibilityLabel("Edit \(purpose.displayName)")
             }
             .padding(.top, Tokens.Space.s)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isHeader)
             if !folded {
-                ForEach(apps) { app in row(app, purpose) }
+                if apps.isEmpty {
+                    Text("No apps assigned yet. Choose Edit or pick this category on any app below.")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .padding(.vertical, Tokens.Space.xs)
+                } else {
+                    ForEach(apps) { app in row(app, purpose) }
+                }
             }
         }
     }

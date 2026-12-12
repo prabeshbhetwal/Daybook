@@ -113,7 +113,8 @@ enum ActivityDerivation {
     static func fingerprint(_ slices: [CreditedSlice], _ credited: [AppPurpose: TimeInterval]) -> ActivityFingerprint {
         let total = credited.values.reduce(0, +)
         // The small epsilon keeps a share like 0.6 in its 20% step despite binary rounding.
-        let shares = AppPurpose.allCases.map { purpose -> Int in
+        // Kept over the seven built-in buckets so stored fingerprints retain a fixed width.
+        let shares = AppPurpose.builtIn.map { purpose -> Int in
             total > 0 ? min(5, Int(((credited[purpose] ?? 0) / total * 5 + 1e-9).rounded(.down))) : 0
         }
         var byApp: [String: TimeInterval] = [:]

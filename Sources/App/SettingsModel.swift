@@ -451,7 +451,7 @@ extension EnvironmentValues {
 /// any settable property. `objectWillChange` is sent by hand before each write.
 final class SettingsModel: ObservableObject {
 
-    private let store: PersistenceStore
+    let store: PersistenceStore
     /// Absent outside the running application, so nothing pulses in checks that build a model without one.
     private let haptics: HapticPlayer?
     private let onChange: () -> Void

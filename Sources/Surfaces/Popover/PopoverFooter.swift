@@ -25,13 +25,14 @@ struct PopoverBreakRow: View {
 struct PopoverFooter: View {
     var onOpenApplication: () -> Void
     var onOpenSettings: () -> Void
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     var body: some View {
         HStack(spacing: Tokens.Space.m) {
             footerButton("Open Daybook", action: onOpenApplication)
             Spacer(minLength: Tokens.Space.s)
             footerButton("Settings", action: onOpenSettings)
-                .keyboardShortcut(",", modifiers: .command)
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .openSettings))
             footerButton("Quit") { NSApp.terminate(nil) }
         }
         .font(Tokens.Typography.body)

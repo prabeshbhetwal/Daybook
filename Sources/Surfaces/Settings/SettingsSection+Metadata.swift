@@ -8,7 +8,7 @@ extension SettingsSection {
         case .keyboard: return "Keyboard"
         case .haptics: return "Haptics"
         case .focus: return "Sessions"
-        case .categories: return "Categories"
+        case .categories: return "Session categories"
         case .away: return "Away"
         case .breaks: return "Breaks"
         case .pomodoro: return "Pomodoro"
@@ -38,7 +38,7 @@ extension SettingsSection {
         case .permissions:
             return ["Permissions"]
         case .keyboard:
-            return ["Keyboard", "Start or end a session from any app"]
+            return ["Keyboard", "Global shortcut", "Start or end a session from any app", "Window shortcuts"]
         case .haptics:
             return ["Haptic feedback", "Strength", "Style", "Length", "Try haptic feedback"]
         case .focus:
@@ -46,7 +46,8 @@ extension SettingsSection {
                     "Streak counts a day after", "Celebrate milestones", "New sessions start as",
                     "Suggest activities from", "Keep sessions longer than", "Offer to continue for"]
         case .categories:
-            return ["Categories", "New Category", "Category name", "Icon", "Colour", "Daily goal", "Retire", "Restore",
+            return ["Session categories", "Categories", "New Session Category", "New Category", "Category name",
+                    "Icon", "Colour", "Daily goal", "Retire", "Restore",
                     "Remind me to take breaks during this category", "Counts while watching", "Reset to Default"]
         case .away:
             return ["Pause after no input for", "Ask me after", "Stop session after", "Full-screen prompt after"]
@@ -69,7 +70,8 @@ extension SettingsSection {
             return ["Use my activity rules", "Activity rules", "New Rule", "Activity name",
                     "Start after", "Use this rule", "Running now", "All apps", "Add App…", "Delete Rule"]
         case .appCategories:
-            return ["App categories", "Search apps", "Recently used", "Changed by you", "All apps",
+            return ["App categories", "New App Category", "App category name", "Counts towards Focus Score",
+                    "Search apps", "Recently used", "Changed by you", "All apps",
                     "Use Daybook's choice"] + AppPurpose.allCases.map(\.displayName)
         case .aiAgents:
             return ["Watch AI coding tools", "Connected tools", "Manual setup & other tools", "Clear Agent History",
@@ -158,8 +160,9 @@ extension SettingsControlKey {
         case .askButton: return ["Apple Intelligence", "On-device AI", "Question", "Command-K", "Sparkles", "Assistant"] // name: Apple's
         case .appleIntelligence: return ["Apple Intelligence"] // name: Apple's
         case .askPlacement: return ["Side panel", "Sheet", "Sidebar", "Inspector", "Panel"]
+        case .categories: return ["Categories", "Session categories", "Work types", "New category"]
         case .appCategories: return ["Coding", "AI", "Browser", "Messaging", "Communication", "Research", "Media",
-                                     "Utility", "Purpose", "Kind of work"]
+                                     "Utility", "Purpose", "Kind of work", "Custom app category", "New app category"]
         default: return []
         }
     }

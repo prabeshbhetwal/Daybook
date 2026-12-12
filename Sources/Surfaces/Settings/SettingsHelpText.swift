@@ -7,9 +7,10 @@ import Foundation
 enum SettingsHelpText {
     static var groups: [String: [HelpEntry]] {
         [
-            "Menu bar, Dock and login": menuBar, "Ask Daybook": ask, "Keyboard": keyboard,
+            "Menu bar, Dock and login": menuBar, "Ask Daybook": ask,
+            "Global shortcut": globalShortcutHelp, "Window shortcuts": windowShortcutsHelp,
             "Haptics": haptics, "Confirmations": confirmations, "Interface": interface, "Story": story,
-            "Goal": goal, "Starting and ending": startingAndEnding, "Categories": categories,
+            "Goal": goal, "Starting and ending": startingAndEnding, "Session categories": categories,
             "On-device AI": onDeviceAIPanel, "Automatic sessions": automatic,
             "Activity rules": activityRules, "App categories": appCategories, "Rules": rules, "New rule": ruleForm, "Edit rule": ruleForm,
             "Stepping away": steppingAway, "Apps working for you": appsWorking,
@@ -74,11 +75,18 @@ enum SettingsHelpText {
             """)
     ]
 
-    static let keyboard: [HelpEntry] = [
+    static let globalShortcutHelp: [HelpEntry] = [
         HelpEntry("Start or end a session from any app", """
             Press these keys in any app. With no session running, a focus session starts; with one running, \
             it stops. Click the keys to record your own. Reset brings back Control-Option-Space, and Turn \
             Off removes them.
+            """)
+    ]
+
+    static let windowShortcutsHelp: [HelpEntry] = [
+        HelpEntry("Window shortcuts", """
+            Click any shortcut to record your own key combination. Press Escape to cancel, Delete to clear a \
+            shortcut, or Reset to bring back Daybook's default.
             """)
     ]
 
@@ -204,9 +212,9 @@ enum SettingsHelpText {
     ]
 
     static let categories: [HelpEntry] = [
-        HelpEntry("New Category", """
-            Makes a category of your own for work the others do not describe. Click any category in the \
-            list to change it.
+        HelpEntry("New Session Category", """
+            Makes a session category of your own for work the others do not describe. Click any category in \
+            the list to change it.
             """),
         HelpEntry("Category name", """
             What the category is called wherever Daybook shows it. Two categories cannot share a name.
@@ -261,6 +269,10 @@ enum SettingsHelpText {
         HelpEntry("App categories", """
             Daybook sorts every app you use by the kind of work it is, such as Coding or Chat & email. \
             Sessions and goals follow these categories.
+            """),
+        HelpEntry("New App Category", """
+            Creates your own app category with its own name, colour, icon and assigned apps. Choose whether \
+            its apps count towards Focus Score or carry a daily limit.
             """),
         HelpEntry("Recently used", """
             Shows apps you used in the past two weeks first, so you can change their category without \

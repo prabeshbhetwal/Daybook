@@ -6,9 +6,9 @@ extension SettingsSearchEngine {
         // App Categories
         SettingsSearchEntry(
             id: "appcat.browser", title: "App categories",
-            subtitle: "Sort Mac apps into Coding, Communication, Media, Research and more.",
+            subtitle: "Create custom app categories and sort Mac apps into Coding, Communication, Media, Research and more.",
             panelTitle: "App categories", section: .appCategories,
-            keywords: ["search apps", "recently used", "changed by you", "all apps", "coding", "browser", "messaging", "media", "utility", "purpose", "override"]),
+            keywords: ["new app category", "custom app category", "search apps", "recently used", "changed by you", "all apps", "coding", "browser", "messaging", "media", "utility", "purpose", "override"]),
 
         // Away
         SettingsSearchEntry(
