@@ -74,9 +74,13 @@ KEYCHAIN_KEY="$("${SPARKLE}/bin/generate_keys" --account "${KEY_ACCOUNT}" -p 2>/
 # Monitoring and Accessibility permissions on every user update.
 if [ "${DAYBOOK_ALLOW_ADHOC_RELEASE:-0}" -ne 1 ]; then
   HAS_PERSISTENT_SIGNER=0
+  DAYBOOK_SIGN_KEYCHAIN="${HOME}/Library/Keychains/daybook-signing.keychain-db"
   if [ -n "${DAYBOOK_SIGN_IDENTITY:-}" ] && [ "${DAYBOOK_SIGN_IDENTITY}" != "-" ]; then
     HAS_PERSISTENT_SIGNER=1
   elif security find-identity -v -p codesigning 2>/dev/null | grep -q '"Developer ID Application:'; then
+    HAS_PERSISTENT_SIGNER=1
+  elif [ -f "${DAYBOOK_SIGN_KEYCHAIN}" ] \
+       && security find-identity -p codesigning "${DAYBOOK_SIGN_KEYCHAIN}" 2>/dev/null | grep -q "\"${DAYBOOK_LOCAL_CERT_NAME:-Daybook Local Signing}\""; then
     HAS_PERSISTENT_SIGNER=1
   elif security find-identity -p codesigning 2>/dev/null | grep -q "\"${DAYBOOK_LOCAL_CERT_NAME:-Daybook Local Signing}\""; then
     HAS_PERSISTENT_SIGNER=1

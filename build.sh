@@ -419,7 +419,9 @@ fi
 #   4. Ad-hoc (`-`) fallback for GitHub CI runners and fresh contributor machines.
 SIGN_IDENTITY=""
 SIGN_LABEL=""
+SIGN_KEYCHAIN=""
 SIGN_IS_DEVELOPER_ID=0
+DAYBOOK_SIGN_KEYCHAIN="${HOME}/Library/Keychains/daybook-signing.keychain-db"
 if [ -n "${DAYBOOK_SIGN_IDENTITY:-}" ]; then
   SIGN_IDENTITY="${DAYBOOK_SIGN_IDENTITY}"
   SIGN_LABEL="${DAYBOOK_SIGN_IDENTITY}"
@@ -435,8 +437,21 @@ else
     SIGN_IS_DEVELOPER_ID=1
   else
     LOCAL_CERT_NAME="${DAYBOOK_LOCAL_CERT_NAME:-Daybook Local Signing}"
-    LOCAL_ID_LINE="$(security find-identity -p codesigning 2>/dev/null \
-      | grep "\"${LOCAL_CERT_NAME}\"" | head -1 || true)"
+    LOCAL_ID_LINE=""
+    if [ -f "${DAYBOOK_SIGN_KEYCHAIN}" ]; then
+      if kc_pass="$(security find-generic-password -a Daybook -s daybook-signing-keychain -w "${HOME}/Library/Keychains/login.keychain-db" 2>/dev/null)"; then
+        security unlock-keychain -p "${kc_pass}" "${DAYBOOK_SIGN_KEYCHAIN}" >/dev/null 2>&1 || true
+      fi
+      LOCAL_ID_LINE="$(security find-identity -p codesigning "${DAYBOOK_SIGN_KEYCHAIN}" 2>/dev/null \
+        | grep "\"${LOCAL_CERT_NAME}\"" | head -1 || true)"
+      if [ -n "${LOCAL_ID_LINE}" ]; then
+        SIGN_KEYCHAIN="${DAYBOOK_SIGN_KEYCHAIN}"
+      fi
+    fi
+    if [ -z "${LOCAL_ID_LINE}" ]; then
+      LOCAL_ID_LINE="$(security find-identity -p codesigning 2>/dev/null \
+        | grep "\"${LOCAL_CERT_NAME}\"" | head -1 || true)"
+    fi
     if [ -n "${LOCAL_ID_LINE}" ]; then
       SIGN_IDENTITY="$(echo "${LOCAL_ID_LINE}" | sed -n 's/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([0-9A-Fa-f]\{40\}\)[[:space:]]*".*/\1/p')"
       SIGN_LABEL="${LOCAL_CERT_NAME}"
@@ -454,8 +469,11 @@ sign_app_bundle() {
   local target="$1"
   local log="$2"
   local extra_flags=()
+  if [ -n "${SIGN_KEYCHAIN}" ]; then
+    extra_flags+=(--keychain "${SIGN_KEYCHAIN}")
+  fi
   if [ "${SIGN_IS_DEVELOPER_ID}" -eq 1 ]; then
-    extra_flags=(--options runtime --timestamp)
+    extra_flags+=(--options runtime --timestamp)
   fi
   local sparkle_ver="${target}/Contents/Frameworks/Sparkle.framework/Versions/B"
   if [ -d "${sparkle_ver}" ]; then
