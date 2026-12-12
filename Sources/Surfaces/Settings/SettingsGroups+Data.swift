@@ -253,7 +253,7 @@ private struct DiagnosticsDisclosurePanel: View {
     var body: some View {
         SurfacePanel(title: "Diagnostics", layout: groups.layout) {
             DisclosureGroup(isExpanded: $isExpanded) {
-                VStack(alignment: .leading, spacing: groups.layout.rowSpacing) {
+                VStack(alignment: .leading, spacing: groups.layout.sectionSpacing) {
                     groups.readOnlyRow("Recovery", value: model.diagnostics.recoverySummary,
                                        detail: "Unreadable files are set aside, never overwritten.",
                                        valueLayout: .statusBlock)

@@ -32,7 +32,7 @@ private struct LabsDisclosurePanel: View {
     var body: some View {
         SurfacePanel(title: "Hand off to agent", layout: groups.layout) {
             DisclosureGroup(isExpanded: $isExpanded) {
-                VStack(alignment: .leading, spacing: groups.layout.rowSpacing) {
+                VStack(alignment: .leading, spacing: groups.layout.sectionSpacing) {
                     LabsNotice()
                     groups.toggleRow("Hand off to agent", detail: SettingsGroups.handOffDetail,
                                      isOn: $model.offersHandOff)

@@ -259,7 +259,7 @@ private struct WeekdayPlanDisclosurePanel: View {
     var body: some View {
         SurfacePanel(title: "Weekday plan", layout: groups.layout) {
             DisclosureGroup(isExpanded: $isExpanded) {
-                VStack(alignment: .leading, spacing: groups.layout.rowSpacing) {
+                VStack(alignment: .leading, spacing: groups.layout.sectionSpacing) {
                     groups.weekdayRows
                 }
                 .padding(.top, Tokens.Space.s)
@@ -311,7 +311,7 @@ private struct BreakOverridesDisclosurePanel: View {
     var body: some View {
         SurfacePanel(title: "Overrides", layout: groups.layout) {
             DisclosureGroup(isExpanded: $isExpanded) {
-                VStack(alignment: .leading, spacing: groups.layout.rowSpacing) {
+                VStack(alignment: .leading, spacing: groups.layout.sectionSpacing) {
                     groups.overrideRows
                 }
                 .padding(.top, Tokens.Space.s)
