@@ -23,8 +23,8 @@ extension SettingsGroups {
             backups
 
             SurfacePanel(title: "Data folder", layout: layout) {
-                readOnlyRow("Location", value: model.dataDirectoryURL.path,
-                            valueLayout: .statusBlock)
+                readOnlyRow("Location", value: dataFolderDisplayLabel)
+                    .help(model.dataDirectoryURL.path)
                 Button("Reveal Data Folder") { model.revealDataFolder() }
                     .buttonStyle(.bordered)
                     .accessibilityHint("Opens the local Daybook data folder in Finder")
@@ -54,15 +54,19 @@ extension SettingsGroups {
                         .accessibilityHint("Picks another disk or folder for backups")
                 }
             }
-            rowDivider
-            preferenceRow("Keep automatic backups", detail: "Back Up Now copies are always kept.") {
-                RowMenu("Keep automatic backups", selection: $model.backupRetention,
-                        options: BackupRetention.allCases) { $0.title }
+            if model.backupSchedule != .off {
+                rowDivider
+                preferenceRow("Keep automatic backups", detail: "Back Up Now copies are always kept.") {
+                    RowMenu("Keep automatic backups", selection: $model.backupRetention,
+                            options: BackupRetention.allCases) { $0.title }
+                }
             }
             rowDivider
             readOnlyRow("Last backup", value: lastBackupValue, detail: lastBackupDetail)
-            rowDivider
-            readOnlyRow("Next backup", value: nextBackupValue)
+            if model.backupSchedule != .off {
+                rowDivider
+                readOnlyRow("Next backup", value: nextBackupValue)
+            }
             HStack(spacing: Tokens.Space.s) {
                 Button("Back Up Now") { model.backUp() }
                     .buttonStyle(.bordered)
@@ -86,8 +90,13 @@ extension SettingsGroups {
                 ? "iCloud Drive › \(DataBackup.folderName)"
                 : "iCloud Drive is off on this Mac, so nothing is backed up. Turn it on or choose a folder."
         case .folder(let url):
-            return "\(url.path) › \(DataBackup.folderName)"
+            return "\(url.lastPathComponent) › \(DataBackup.folderName)"
         }
+    }
+
+    private var dataFolderDisplayLabel: String {
+        let name = model.dataDirectoryURL.lastPathComponent
+        return name.isEmpty ? "Stored on this Mac" : "On this Mac · \(name)"
     }
 
     private var hasICloudBackup: Bool {
@@ -130,11 +139,33 @@ extension SettingsGroups {
     }
 
     /// Sparkle reads the release feed on GitHub; only the version is sent.
-    /// Layout mirrors Tessera's Updates screen: top status/action card followed
-    /// by Automatic updates with segmented frequency and calm footnote below.
+    /// Layout opens About & Updates with Daybook's version, What's New, update
+    /// check status and Automatic updates preferences.
     var updates: some View {
         VStack(alignment: .leading, spacing: layout.panelSpacing) {
             SurfacePanel(layout: layout, showsHeader: false) {
+                HStack(spacing: Tokens.Space.m) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 44.zoomed, height: 44.zoomed)
+                        .clipShape(RoundedRectangle(cornerRadius: 10.zoomed, style: .continuous))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2.zoomed) {
+                        Text("Daybook")
+                            .font(Tokens.Typography.heading)
+                        Text(model.diagnostics.versionSubtitle)
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                    }
+                    Spacer(minLength: Tokens.Space.s)
+                    Button("What's New…") {
+                        NSWorkspace.shared.open(releaseNotesURL)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("Opens Daybook's release notes in your browser")
+                }
+                rowDivider
                 if model.updater == nil {
                     readOnlyRow("Last checked", value: "Local build")
                     explanation("Only the installed app checks for updates.")
@@ -179,6 +210,15 @@ extension SettingsGroups {
         }
     }
 
+    private var releaseNotesURL: URL {
+        let base = "https://github.com/prabeshbhetwal/Daybook/releases"
+        let version = model.diagnostics.version.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !version.isEmpty, let url = URL(string: "\(base)/tag/v\(version)") {
+            return url
+        }
+        return URL(string: "\(base)/latest")!
+    }
+
     private var lastUpdateCheckShort: String {
         guard let date = model.updater?.lastCheck else { return "Not checked yet" }
         let day = Tokens.dayLabel(date)
@@ -187,45 +227,83 @@ extension SettingsGroups {
     }
 
     var advanced: some View {
-        VStack(alignment: .leading, spacing: layout.panelSpacing) {
-            SurfacePanel(layout: layout, showsHeader: false) {
-                HStack(spacing: Tokens.Space.m) {
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 44.zoomed, height: 44.zoomed)
-                        .clipShape(RoundedRectangle(cornerRadius: 10.zoomed, style: .continuous))
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2.zoomed) {
-                        Text("Daybook")
-                            .font(Tokens.Typography.heading)
-                        Text("Version \(model.diagnostics.version) (Build \(model.diagnostics.build))")
-                            .font(Tokens.Typography.body)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
+        DiagnosticsDisclosurePanel(groups: self, model: model)
+    }
+}
 
-            SurfacePanel(title: "Diagnostics", layout: layout) {
-                readOnlyRow("Version", value: model.diagnostics.version)
-                rowDivider
-                readOnlyRow("Build", value: model.diagnostics.build)
-                rowDivider
-                readOnlyRow("Recovery", value: model.diagnostics.recoverySummary,
-                            detail: "Unreadable files are set aside, never overwritten.",
-                            valueLayout: .statusBlock)
-                rowDivider
-                readOnlyRow("App use measured precisely since",
-                            value: model.diagnostics.usageAccuracyEpoch.map(
-                                SettingsDiagnostics.accuracyEpochLabel)
-                                ?? "Not established",
-                            detail: "Earlier records may include time away.")
-                if let backup = model.diagnostics.legacyBackupURL {
-                    rowDivider
-                    readOnlyRow("Backup of older app use", value: backup.path, valueLayout: .statusBlock)
+/// Local diagnostics folded behind a calm disclosure unless an archive recovery
+/// warning needs attention (or Settings Smart Search jumped straight here).
+private struct DiagnosticsDisclosurePanel: View {
+    let groups: SettingsGroups
+    @ObservedObject var model: SettingsModel
+    @Environment(\.highlightedSettingsPanel) private var highlightedPanel
+    @State private var isExpanded: Bool
+    @State private var copiedDiagnostics = false
+
+    init(groups: SettingsGroups, model: SettingsModel) {
+        self.groups = groups
+        self.model = model
+        self._isExpanded = State(initialValue: model.diagnostics.hasRecoveryWarning)
+    }
+
+    private var summaryText: String {
+        model.diagnostics.hasRecoveryWarning ? "Needs attention" : "All healthy"
+    }
+
+    var body: some View {
+        SurfacePanel(title: "Diagnostics", layout: groups.layout) {
+            DisclosureGroup(isExpanded: $isExpanded) {
+                VStack(alignment: .leading, spacing: groups.layout.rowSpacing) {
+                    groups.readOnlyRow("Recovery", value: model.diagnostics.recoverySummary,
+                                       detail: "Unreadable files are set aside, never overwritten.",
+                                       valueLayout: .statusBlock)
+                    groups.rowDivider
+                    groups.readOnlyRow("App use measured precisely since",
+                                       value: model.diagnostics.usageAccuracyEpoch.map(
+                                           SettingsDiagnostics.accuracyEpochLabel)
+                                           ?? "Not established",
+                                       detail: "Earlier records may include time away.")
+                    if let backup = model.diagnostics.legacyBackupURL {
+                        groups.rowDivider
+                        groups.readOnlyRow("Backup of older app use", value: backup.lastPathComponent)
+                            .help(backup.path)
+                    }
+                    groups.rowDivider
+                    HStack {
+                        Button(copiedDiagnostics ? "Copied Diagnostics" : "Copy Diagnostics") {
+                            let pasteboard = NSPasteboard.general
+                            pasteboard.clearContents()
+                            pasteboard.setString(
+                                model.diagnostics.copyReport(
+                                    dataFolderName: model.dataDirectoryURL.lastPathComponent),
+                                forType: .string)
+                            copiedDiagnostics = true
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityHint("Copies Daybook version and local recovery details to the clipboard")
+                        .task(id: copiedDiagnostics) {
+                            guard copiedDiagnostics else { return }
+                            try? await Task.sleep(nanoseconds: 2_000_000_000)
+                            if !Task.isCancelled { copiedDiagnostics = false }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(.top, Tokens.Space.s)
+            } label: {
+                HStack(spacing: Tokens.Space.s) {
+                    Text("Troubleshooting & local diagnostics")
+                        .font(Tokens.Typography.rowTitle)
+                    Spacer(minLength: Tokens.Space.s)
+                    Text(summaryText)
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(model.diagnostics.hasRecoveryWarning
+                                         ? StoryStyle.attentionInk : StoryStyle.supportingInk)
                 }
             }
+        }
+        .onChange(of: highlightedPanel) { _, panel in
+            if panel == "Diagnostics" { isExpanded = true }
         }
     }
 }

@@ -18,7 +18,7 @@ enum BreakPreset: String, Codable, CaseIterable {
     /// One plain sentence about where the numbers come from; Custom has none.
     var evidenceNote: String? {
         switch self {
-        case .steady: return "Close to HSE and OSHA guidance: 5 to 10 minutes an hour."
+        case .steady: return "Standard workplace guidance: 5 to 10 minutes an hour."
         case .pomodoro: return "A popular fixed cadence. Studies find it about as good as choosing your own breaks."
         case .deepWork: return "Longer blocks for focused work, with a proper reset."
         case .flow: return "You decide when to stop; Daybook suggests a break length."

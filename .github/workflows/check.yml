@@ -18,6 +18,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate release-notes tooling and CHANGELOG.md for APP_VERSION
+        run: |
+          python3 scripts/release-notes.py --self-test
+          python3 scripts/release-notes.py --check-build-sh
+
   regressions:
     runs-on: macos-26
     timeout-minutes: 15
@@ -35,7 +45,7 @@ jobs:
         run: bash scripts/check-readiness-regressions.sh
 
   check:
-    needs: regressions
+    needs: [regressions, changelog]
     runs-on: macos-26
     timeout-minutes: 75
     steps:

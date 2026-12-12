@@ -1,17 +1,10 @@
 import SwiftUI
 
-/// Labs: features still being tried out. Each is off until the person turns
-/// it on, and the page says plainly that it may change or go.
+/// Labs: features still being tried out, folded quietly inside AI & Agents.
+/// Each is off until the person turns it on, and says plainly that it may change or go.
 extension SettingsGroups {
     var labs: some View {
-        VStack(alignment: .leading, spacing: layout.panelSpacing) {
-            LabsNotice()
-            SurfacePanel(title: "Hand off to agent", layout: layout) {
-                toggleRow("Hand off to agent", detail: Self.handOffDetail, isOn: $model.offersHandOff)
-                rowDivider
-                explanation(Self.handOffEnds(limit: model.agentUnattendedLimit))
-            }
-        }
+        LabsDisclosurePanel(groups: self, model: model)
     }
 
     static let handOffDetail = "Adds Hand Off beside Step Away. Your session keeps running "
@@ -20,7 +13,47 @@ extension SettingsGroups {
     static func handOffEnds(limit: TimeInterval) -> String {
         let start = "Touching the keyboard or mouse brings you back. "
         if FocusConstants.isNever(limit) { return start + "With no unattended limit set, it runs until you return." }
-        return start + "It ends on its own after \(Tokens.duration(limit)), your unattended agent limit in AI & Agents."
+        return start + "It ends on its own after \(Tokens.duration(limit)), your unattended agent limit above."
+    }
+}
+
+private struct LabsDisclosurePanel: View {
+    let groups: SettingsGroups
+    @ObservedObject var model: SettingsModel
+    @Environment(\.highlightedSettingsPanel) private var highlightedPanel
+    @State private var isExpanded: Bool
+
+    init(groups: SettingsGroups, model: SettingsModel) {
+        self.groups = groups
+        self.model = model
+        self._isExpanded = State(initialValue: model.offersHandOff)
+    }
+
+    var body: some View {
+        SurfacePanel(title: "Hand off to agent", layout: groups.layout) {
+            DisclosureGroup(isExpanded: $isExpanded) {
+                VStack(alignment: .leading, spacing: groups.layout.rowSpacing) {
+                    LabsNotice()
+                    groups.toggleRow("Hand off to agent", detail: SettingsGroups.handOffDetail,
+                                     isOn: $model.offersHandOff)
+                    groups.rowDivider
+                    groups.explanation(SettingsGroups.handOffEnds(limit: model.agentUnattendedLimit))
+                }
+                .padding(.top, Tokens.Space.s)
+            } label: {
+                HStack(spacing: Tokens.Space.s) {
+                    Text("Experimental (Labs)")
+                        .font(Tokens.Typography.rowTitle)
+                    Spacer(minLength: Tokens.Space.s)
+                    Text(model.offersHandOff ? "On" : "Off")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(model.offersHandOff ? StoryStyle.focus : StoryStyle.supportingInk)
+                }
+            }
+        }
+        .onChange(of: highlightedPanel) { _, panel in
+            if panel == "Hand off to agent" { isExpanded = true }
+        }
     }
 }
 

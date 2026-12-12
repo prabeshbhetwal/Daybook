@@ -147,21 +147,15 @@ extension SettingsSearchEngine {
             panelTitle: "Privacy", section: .data,
             keywords: ["storage", "local only", "icloud", "disclosure", "data"]),
         SettingsSearchEntry(
-            id: "privacy.sitesignal", title: "Site signal",
-            subtitle: "Read the kind of site in your front browser tab and remember sites.",
-            panelTitle: "Site signal", section: .data,
-            keywords: (siteSignalAvailable ? ["accessibility"] : [])
-                + ["browser", "tabs", "remember sites", "domains", "youtube", "safari", "dia"]),
-        SettingsSearchEntry(
             id: "privacy.backups", title: "Backups",
             subtitle: "Automatic iCloud or folder backups, retention and Back Up Now.",
             panelTitle: "Backups", section: .data,
             keywords: ["back up automatically", "back up to", "icloud drive", "folder", "external disk", "keep automatic backups", "back up now", "show backups", "export"]),
         SettingsSearchEntry(
             id: "privacy.folder", title: "Data folder",
-            subtitle: "Inspect and reveal Daybook's local data directory in Finder.",
+            subtitle: "Open Daybook's local data folder in Finder.",
             panelTitle: "Data folder", section: .data,
-            keywords: ["reveal data folder", "location", "finder", "json", "files"]),
+            keywords: ["reveal data folder", "location", "finder", "files", "folder"]),
 
         // Pomodoro
         SettingsSearchEntry(
@@ -185,26 +179,33 @@ extension SettingsSearchEngine {
             panelTitle: "Pomodoro breaks and alerts", section: .pomodoro,
             keywords: ["pomodoro", "auto-start", "autostart", "sound", "chime", "mute break reminders", "alerts"]),
 
-        // Updates
+        // About & Updates
         SettingsSearchEntry(
             id: "updates.auto", title: "Check for updates automatically",
-            subtitle: "Look for new versions of Daybook on a schedule.",
+            subtitle: "Look for new versions of Daybook on a schedule and view release notes.",
             panelTitle: "Automatic updates", section: .updates,
-            keywords: ["sparkle", "how often", "frequency", "daily", "weekly", "fortnightly", "monthly", "when an update is found", "install automatically", "ask first", "check now", "last checked", "check for updates"]),
+            keywords: ["updates", "what's new", "release notes", "changelog", "how often", "frequency", "daily", "weekly", "fortnightly", "monthly", "when an update is found", "install automatically", "ask first", "check now", "last checked", "check for updates"]),
 
-        // Labs
+        // Experimental (Labs) — inside AI & Agents
         SettingsSearchEntry(
             id: "labs.handoff", title: "Hand off to agent",
             subtitle: "Experimental Hand Off button beside Step Away for cloud agent runs.",
             panelTitle: "Hand off to agent", section: .labs,
             keywords: ["experimental", "labs", "cloud task", "step back", "agent", "handoff"]),
 
-        // About
+        // Diagnostics — inside About & Updates
         SettingsSearchEntry(
             id: "about.diagnostics", title: "Diagnostics",
-            subtitle: "Daybook version, build number, file recovery and accuracy date.",
+            subtitle: "Daybook version, file recovery, accuracy date and Copy Diagnostics.",
             panelTitle: "Diagnostics", section: .advanced,
-            keywords: ["version", "build", "recovery", "app use measured precisely since", "about", "info", "diagnostics"]),
+            keywords: ["version", "build", "recovery", "app use measured precisely since", "about", "info", "diagnostics", "troubleshooting", "copy diagnostics"]),
         ]
+        + (siteSignalAvailable ? [
+            SettingsSearchEntry(
+                id: "privacy.sitesignal", title: "Site signal",
+                subtitle: "Read the kind of site in your front browser tab and remember sites.",
+                panelTitle: "Site signal", section: .data,
+                keywords: ["accessibility", "browser", "tabs", "remember sites", "domains", "youtube", "safari", "dia"])
+        ] : [])
     }
 }

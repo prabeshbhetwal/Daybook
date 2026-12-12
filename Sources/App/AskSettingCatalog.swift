@@ -93,12 +93,12 @@ enum AskSettingCatalog {
                             reason: "Backup schedules, folders, and pruning affect your saved archives, so configure them in Settings › Privacy & Data.")
         }
         if matches(key, ["update", "sparkle"]) {
-            return openOnly(title: "Updates", section: .updates, sectionTitle: "Updates",
-                            reason: "Automatic update settings are managed in Settings › Updates.")
+            return openOnly(title: "Updates", section: .updates, sectionTitle: "About & Updates",
+                            reason: "Automatic update settings are managed in Settings › About & Updates.")
         }
         if matches(key, ["hand off", "handoff", "labs"]) {
-            return openOnly(title: "Hand off to agent", section: .labs, sectionTitle: "Labs",
-                            reason: "Experimental Labs features must be opted into directly in Settings › Labs.")
+            return openOnly(title: "Hand off to agent", section: .labs, sectionTitle: "AI & Agents",
+                            reason: "Experimental hand-off must be opted into under Experimental (Labs) in Settings › AI & Agents.")
         }
         if matches(key, ["activity rule"]) {
             return openOnly(title: "Activity rules", section: .activities, sectionTitle: "Automation",

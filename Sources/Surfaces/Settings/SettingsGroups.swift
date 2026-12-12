@@ -4,7 +4,6 @@ import SwiftUI
 /// coordinator-owned model; read-only rows come from its live diagnostics.
 struct SettingsGroups: View {
     @ObservedObject var model: SettingsModel
-    @State var copiedAgentSetup = false
     /// The app chooser of the Daily goals panel.
     @State var choosingGoalApp = false
     let section: SettingsSection

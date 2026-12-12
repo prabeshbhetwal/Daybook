@@ -28,7 +28,7 @@ enum AskDaybookGuide {
             return AskLookupResult(
                 text: AskFacts.capped(text),
                 links: [settingsLink(.tracking, "Settings · Privacy & Data", names: ["Privacy & Data", "Record app use"]),
-                        settingsLink(.focus, "Settings · Sessions", names: ["Sessions", "Daily goal"])])
+                        settingsLink(.focus, "Settings · Sessions & Goals", names: ["Sessions & Goals", "Sessions", "Daily goal"])])
         }
 
         // 2. Away, idle pauses, watching breaks, agent hand-off
@@ -46,7 +46,8 @@ enum AskDaybookGuide {
                 + "Short absences under the threshold pause quietly; longer absences ask whether to count as focus, record as a break, or leave uncounted—always undoable."
             return AskLookupResult(
                 text: AskFacts.capped(text),
-                links: [settingsLink(.away, "Settings · Away", names: ["Away"])])
+                links: [settingsLink(.away, "Settings · Away", names: ["Away"]),
+                        settingsLink(.aiAgents, "Settings · AI & Agents", names: ["AI & Agents", "Agent at work"])])
         }
 
         // 2b. Pomodoro timer, menu bar layout, coupling and rounds
@@ -101,7 +102,7 @@ enum AskDaybookGuide {
                 + "milestone celebrations are \(rewards). Daily goal credit counts focus time with recorded active app use."
             return AskLookupResult(
                 text: AskFacts.capped(text),
-                links: [settingsLink(.focus, "Settings · Sessions", names: ["Sessions", "Daily goal"])])
+                links: [settingsLink(.focus, "Settings · Sessions & Goals", names: ["Sessions & Goals", "Sessions", "Daily goal"])])
         }
 
         // 5. Sessions, automatic sessions, activity rules, categories, phases, timeline tree, edits/undo
@@ -118,11 +119,11 @@ enum AskDaybookGuide {
                 + "(stop paused auto session after \(autoStop)); custom activity rules are \(rulesOn); "
                 + "keep sessions longer than \(minRec); offer to continue for \(cont); \(overrides) custom app category override\(overrides == 1 ? "" : "s"). "
                 + "Renaming or recategorising a stretch edits only that stretch (detaching it if needed) with full Undo. "
-                + "Opening a session on the Today spine expands its Hybrid category filter pills and chronological nested app tree."
+                + "Opening a session on the Today spine expands its activity breakdown and chronological app tree."
             return AskLookupResult(
                 text: AskFacts.capped(text),
-                links: [settingsLink(.automatic, "Settings · Sessions", names: ["Sessions", "Automatic"]),
-                        settingsLink(.appCategories, "Settings · Activities", names: ["Activities", "App categories"])])
+                links: [settingsLink(.automatic, "Settings · Automation", names: ["Automation", "Automatic"]),
+                        settingsLink(.appCategories, "Settings · App Categories", names: ["App Categories", "Session Categories"])])
         }
 
         // 6. Appearance, layout, menu bar, dock, Ask Daybook, shortcuts, haptics
@@ -146,7 +147,7 @@ enum AskDaybookGuide {
                 + "Ask toolbar button is \(askBtn) and opens as \(askPlace)."
             return AskLookupResult(
                 text: AskFacts.capped(text),
-                links: [settingsLink(.appearance, "Settings · General", names: ["General", "Appearance"])])
+                links: [settingsLink(.appearance, "Settings · Appearance", names: ["Appearance"])])
         }
 
         // 7. Privacy, AI, site signal, backups, updates, data, labs
@@ -154,9 +155,10 @@ enum AskDaybookGuide {
                                   "site", "backup", "icloud", "update", "version", "sparkle", "lab"]) {
             let tracking = store.isTrackingEnabled ? "on" : "off"
             let ai = prefs.useAppleIntelligence ? "on" : "off"
-            let text = "Privacy & Data right now: Everything in Daybook—sessions, app use, notes, and on-device AI—stays locally on this Mac and never leaves it. "
-                + "Record app use is \(tracking); on-device AI (day notes, search rescue, suggestions) is \(ai). "
-                + "Automatic backups, browser site signal consent, Sparkle updates, and Labs features are managed in Settings › Privacy & Data, About & Updates, and Labs."
+            let text = "Privacy & Data right now: Your sessions, app use, notes, and on-device AI stay locally on this Mac. "
+                + "Only three optional things ever leave this Mac: iCloud Drive backups (if turned on), version-only update checks, and Apple dictation when this Mac can't recognise your language locally. "
+                + "Record app use is \(tracking); on-device AI (day notes, History search help, suggestions) is \(ai). "
+                + "Backups and browser site signal live in Settings › Privacy & Data; updates in Settings › About & Updates; experimental hand-off in Settings › AI & Agents."
             return AskLookupResult(
                 text: AskFacts.capped(text),
                 links: [settingsLink(.tracking, "Settings · Privacy & Data", names: ["Privacy & Data"]),

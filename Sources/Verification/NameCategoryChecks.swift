@@ -68,7 +68,7 @@ enum NameCategoryChecks {
                 problems.append("the whole record did not hold both sessions named Admin")
             }
             let sentence = "Today, 1 session named “Admin” is filed under Deep work, and the rule “Admin” files new ones there. "
-                + "They don’t count toward Admin."
+                + "They don’t count towards Admin."
             if tidy.sentence != sentence { problems.append("the tidy-up said \"\(tidy.sentence)\"") }
 
             let corrections = store.fileSessionsUnderTheirNamedCategory(tidy)

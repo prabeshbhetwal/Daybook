@@ -332,7 +332,7 @@ enum FirstRunScript {
                      + "for a few minutes: Coding for your editor, Browsing for your "
                      + "browser. You are told when it happens, and the notice has an "
                      + "Undo. Rules never touch a session you started yourself.",
-                 note: "Rules live in Settings › Activities. Turn rules and automatic "
+                 note: "Rules live in Settings › Automation. Turn rules and automatic "
                      + "sessions off and the app records app use only, and starts nothing.",
                  anchor: .settings)
         ]),
@@ -345,7 +345,7 @@ enum FirstRunScript {
                  anchor: .storyColumn),
             Card(sentence: "You can correct anything, and undo any correction.",
                  body: "Open an entry to rename it, change its category, or continue it "
-                     + "as the same piece of work. A correction changes the whole thread, "
+                     + "as the same piece of work. A correction changes that stretch, "
                      + "and the original app record underneath is never touched.",
                  anchor: .storyColumn),
             Card(sentence: "Every figure shows how it was measured.",
@@ -356,7 +356,7 @@ enum FirstRunScript {
             Card(sentence: "Daily goal: how far today has come.",
                  body: "The ring is the focus that counts towards today's goal. Only "
                      + "declared focus counts (sessions, not app use), and only while "
-                     + "you were at the keyboard. Set the goal in Settings › Sessions.",
+                     + "you were at the keyboard. Set the goal in Settings › Sessions & Goals.",
                  anchor: .focusTile),
             Card(sentence: "On this Mac: the whole day, in three parts.",
                  body: "Time in a session, time at the Mac outside one, and time "
@@ -406,15 +406,16 @@ enum FirstRunScript {
                      + "ends the running one, or brings up an away card that is waiting "
                      + "for you. In this window: ⌘1 for the day's story, ⌘2 for History, "
                      + "⌘6 for Awards, ⌘7 for the session controls and ⌘, for Settings.",
-                 note: "⌥⌘N starts a session, ⌥⌘P pauses or resumes it, ⌥⌘A steps away "
-                     + "and ⌥⌘S stops it. While VoiceOver is on, Control-Option-Space "
-                     + "stays VoiceOver's own.",
+                 note: "⌥⌘N starts a session, ⌥⌘P pauses or resumes it, ⌥⌘A steps away, "
+                     + "⌥⌘S stops it, ⌥⌘B takes a break and ⌥⌘T starts or ends a Pomodoro. "
+                     + "While VoiceOver is on, Control-Option-Space stays VoiceOver's own.",
                  anchor: .sessionControl),
             Card(sentence: "Everything adjustable is behind the gear.",
-                 body: "General for login and the menu bar. Sessions for your daily goal, "
-                     + "categories and automatic starts. Activities for the rules. Away for "
-                     + "when it asks, Breaks for when to rest. Privacy & Data for app-use "
-                     + "recording and backups.",
+                 body: "General for login and the menu bar. Sessions & Goals for your daily "
+                     + "goal and streak, Session Categories and App Categories for how work is "
+                     + "organised, Automation for rules, Away for pauses, Breaks and Pomodoro "
+                     + "for pacing, AI & Agents for coding tools and on-device AI, and Privacy "
+                     + "& Data for recording and backups.",
                  anchor: .settings),
             Card(sentence: "Your record is yours.",
                  body: "It is a handful of files in your own Library folder, and there "

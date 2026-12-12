@@ -9,14 +9,12 @@ extension SettingsGroups {
         let on = model.remindersEnabled
         return VStack(alignment: .leading, spacing: layout.panelSpacing) {
             rhythmPanel
-            SurfacePanel(title: "Weekday plan", layout: layout) { weekdayRows }
-                .disabled(!on)
-            SurfacePanel(title: "Overrides", layout: layout) { overrideRows }
-                .disabled(!on)
-            SurfacePanel(title: "Working hours", layout: layout) { workingHoursRows }
-                .disabled(!on)
-            SurfacePanel(title: "Eyes and long stretches", layout: layout) { addOnRows }
-                .disabled(!on)
+            if on {
+                WeekdayPlanDisclosurePanel(groups: self, model: model)
+                BreakOverridesDisclosurePanel(groups: self, model: model)
+                SurfacePanel(title: "Working hours", layout: layout) { workingHoursRows }
+                SurfacePanel(title: "Eyes and long stretches", layout: layout) { addOnRows }
+            }
             SurfacePanel(title: "When a break ends", layout: layout) {
                 preferenceRow("Play a sound when a break is over") {
                     HStack(spacing: Tokens.Space.m) {
@@ -33,6 +31,7 @@ extension SettingsGroups {
                             .controlSize(Tokens.Zoom.controlSize(.mini))
                     }
                 }
+                rowDivider
                 toggleRow("Show break countdown in the menu bar", isOn: $model.menuBarShowsBreakCountdown)
                     .disabled(!model.showsMenuBarIcon)
             }
@@ -102,7 +101,7 @@ extension SettingsGroups {
 
     // MARK: - Weekday plan and overrides
 
-    @ViewBuilder private var weekdayRows: some View {
+    @ViewBuilder var weekdayRows: some View {
         let order = model.weekdayOrder
         ForEach(order, id: \.self) { index in
             if index != order.first { rowDivider }
@@ -116,7 +115,7 @@ extension SettingsGroups {
         explanation("No reminders leaves Eyes and the guard on.")
     }
 
-    @ViewBuilder private var overrideRows: some View {
+    @ViewBuilder var overrideRows: some View {
         overrideRow("Today", .today)
         rowDivider
         overrideRow("This week", .week)
@@ -235,5 +234,100 @@ private extension BreakPreset {
         let rhythm = BreakRhythm(self)
         guard self != .custom, let work = rhythm.work, let rest = rhythm.breakLength else { return title }
         return "\(title) · \(Int(work / 60))/\(Int(rest / 60))"
+    }
+}
+
+/// Folds the 7 weekday dropdowns behind a clean summary unless customized or opened.
+private struct WeekdayPlanDisclosurePanel: View {
+    let groups: SettingsGroups
+    @ObservedObject var model: SettingsModel
+    @Environment(\.highlightedSettingsPanel) private var highlightedPanel
+    @State private var isExpanded = false
+
+    private var customDayCount: Int {
+        model.breakWeekdayPlans.filter { $0 != .usual }.count
+    }
+
+    private var summary: String {
+        switch customDayCount {
+        case 0: return "Usual rhythm every day"
+        case 1: return "1 custom day"
+        default: return "\(customDayCount) custom days"
+        }
+    }
+
+    var body: some View {
+        SurfacePanel(title: "Weekday plan", layout: groups.layout) {
+            DisclosureGroup(isExpanded: $isExpanded) {
+                VStack(alignment: .leading, spacing: groups.layout.rowSpacing) {
+                    groups.weekdayRows
+                }
+                .padding(.top, Tokens.Space.s)
+            } label: {
+                HStack(spacing: Tokens.Space.s) {
+                    Text("Customise by day of the week")
+                        .font(Tokens.Typography.rowTitle)
+                    Spacer(minLength: Tokens.Space.s)
+                    Text(summary)
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(customDayCount > 0 ? StoryStyle.focus : StoryStyle.supportingInk)
+                }
+            }
+        }
+        .onChange(of: highlightedPanel) { _, panel in
+            if panel == "Weekday plan" { isExpanded = true }
+        }
+    }
+}
+
+/// Folds the 4 temporary override pickers behind a clean summary unless active or opened.
+private struct BreakOverridesDisclosurePanel: View {
+    let groups: SettingsGroups
+    @ObservedObject var model: SettingsModel
+    @Environment(\.highlightedSettingsPanel) private var highlightedPanel
+    @State private var isExpanded: Bool
+
+    init(groups: SettingsGroups, model: SettingsModel) {
+        self.groups = groups
+        self.model = model
+        let active = [BreakOverrideKind.today, .week, .month, .range]
+            .contains { model.breakOverridePlan($0) != .usual }
+        self._isExpanded = State(initialValue: active)
+    }
+
+    private var activeCount: Int {
+        [BreakOverrideKind.today, .week, .month, .range]
+            .filter { model.breakOverridePlan($0) != .usual }.count
+    }
+
+    private var summary: String {
+        switch activeCount {
+        case 0: return "No active overrides"
+        case 1: return "1 active override"
+        default: return "\(activeCount) active overrides"
+        }
+    }
+
+    var body: some View {
+        SurfacePanel(title: "Overrides", layout: groups.layout) {
+            DisclosureGroup(isExpanded: $isExpanded) {
+                VStack(alignment: .leading, spacing: groups.layout.rowSpacing) {
+                    groups.overrideRows
+                }
+                .padding(.top, Tokens.Space.s)
+            } label: {
+                HStack(spacing: Tokens.Space.s) {
+                    Text("Temporary schedule changes")
+                        .font(Tokens.Typography.rowTitle)
+                    Spacer(minLength: Tokens.Space.s)
+                    Text(summary)
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(activeCount > 0 ? StoryStyle.focus : StoryStyle.supportingInk)
+                }
+            }
+        }
+        .onChange(of: highlightedPanel) { _, panel in
+            if panel == "Overrides" { isExpanded = true }
+        }
     }
 }

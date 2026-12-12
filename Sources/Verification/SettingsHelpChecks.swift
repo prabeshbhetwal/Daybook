@@ -149,9 +149,17 @@ enum SettingsHelpChecks: CheckSuite {
                                 startAfter: 180)
         model.saveActivityRule(rule)
         let editor = SettingsDrafts.of(model).rule
+        let siteSignal = SiteSignalModel(
+            settings: SiteSignalSettings(defaults: defaults),
+            gateOn: true,
+            isTrusted: { false },
+            promptForTrust: {},
+            open: { _ in },
+            webLinkApps: { [] })
         var drawn: [String: DrawnPanel] = [:]
         func draw(_ section: SettingsSection) {
-            for (title, hasMark) in evidence(SettingsGroups(model: model, section: section)) {
+            for (title, hasMark) in evidence(SettingsGroups(model: model, section: section)
+                .environment(\.siteSignal, siteSignal)) {
                 drawn[title] = DrawnPanel(hasMark: hasMark, section: section)
             }
         }

@@ -456,6 +456,12 @@ struct StoryRail: View {
                 if let suggester = navigation.nameSuggester {
                     NameSuggestionNotice(suggester: suggester, store: store)
                 }
+                if day == nil && store.streak == 0 {
+                    Button("Awards") { navigation.openSheet(.awards) }
+                        .buttonStyle(StoryLinkStyle())
+                        .padding(.vertical, -7.zoomed)
+                        .coachAnchor(.awards)
+                }
             }
         }
     }

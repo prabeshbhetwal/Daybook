@@ -92,9 +92,9 @@ extension SettingsSection {
                     "Remember sites"]
         case .updates:
             return ["Check for updates automatically", "How often", "When an update is found",
-                    "Check for Updates", "Last checked"]
+                    "Check for Updates", "Last checked", "What's New…"]
         case .advanced:
-            return ["Version", "Build", "Recovery", "App use measured precisely since"]
+            return ["Diagnostics", "Recovery", "App use measured precisely since", "Copy Diagnostics"]
         case .labs:
             return ["Labs", "Hand off to agent"]
         }

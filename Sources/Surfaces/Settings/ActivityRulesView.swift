@@ -189,7 +189,8 @@ struct ActivityRuleCard: View {
 
     private var ruleApps: [InstalledApplication] {
         rule.bundleIDs.sorted().map { id in
-            apps.first { $0.bundleID == id } ?? InstalledApplication(bundleID: id, name: id, url: nil, isInstalled: false)
+            apps.first { $0.bundleID == id }
+                ?? InstalledApplication(bundleID: id, name: DailyGoalList.fallbackAppName(id), url: nil, isInstalled: false)
         }
     }
 
@@ -339,7 +340,7 @@ struct ActivityRuleForm: View {
                 WorkTypePicker(selection: $editor.workType)
             }
             if let named = SessionNaming.contradicts(name: editor.name, workType: editor.workType) {
-                Label("\(named.displayName) is also a category. Sessions from this rule will count toward "
+                Label("\(named.displayName) is also a category. Sessions from this rule will count towards "
                       + "\(editor.workType.displayName), not \(named.displayName).",
                       systemImage: "exclamationmark.triangle")
                     .font(Tokens.Typography.body)
@@ -453,6 +454,7 @@ struct ActivityRuleForm: View {
                 ChipFlow(spacing: Tokens.Space.xs) {
                     ForEach(editor.bundleIDs.sorted(), id: \.self) { id in
                         let app = model.installedAppCatalog.applications.first { $0.bundleID == id }
+                        let appName = app?.name ?? DailyGoalList.fallbackAppName(id)
                         Button {
                             editor.bundleIDs.remove(id)
                         } label: {
@@ -461,7 +463,7 @@ struct ActivityRuleForm: View {
                                     Image(nsImage: AppIconProvider.shared.icon(forFile: url.path, size: 14.zoomed))
                                         .resizable().frame(width: 14.zoomed, height: 14.zoomed)
                                 }
-                                Text(app?.name ?? id).lineLimit(1)
+                                Text(appName).lineLimit(1)
                                 Image(systemName: "xmark")
                                     .font(Tokens.Typography.caption)
                                     .foregroundStyle(StoryStyle.supportingInk)
@@ -472,7 +474,7 @@ struct ActivityRuleForm: View {
                             .background(Tokens.Colour.focus.opacity(0.12), in: Capsule())
                         }
                         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: 13.zoomed))
-                        .accessibilityLabel("Remove \(app?.name ?? id) from this activity")
+                        .accessibilityLabel("Remove \(appName) from this activity")
                     }
                 }
             }
@@ -591,12 +593,9 @@ struct InstalledAppPicker: View {
                                         .foregroundStyle(StoryStyle.supportingInk)
                                         .frame(width: 22.zoomed, height: 22.zoomed)
                                 }
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(application.displayName)
-                                        .font(Tokens.Typography.control)
-                                    Text(application.bundleID).font(Tokens.Typography.body)
-                                        .foregroundStyle(StoryStyle.supportingInk)
-                                }
+                                Text(application.displayName)
+                                    .font(Tokens.Typography.control)
+                                    .lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                             .padding(.horizontal, Tokens.Space.s)

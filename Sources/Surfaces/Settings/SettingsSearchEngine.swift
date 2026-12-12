@@ -70,12 +70,14 @@ enum SettingsSearchEngine {
         return ordered
     }
 
-    static func matchingPages(_ query: String) -> [SettingsPage] {
+    static func matchingPages(_ query: String,
+                              siteSignalAvailable: Bool = currentSiteSignalAvailable) -> [SettingsPage] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return SettingsPage.allCases }
         var seen = Set<SettingsPage>()
         var ordered: [SettingsPage] = []
-        for hit in search(trimmed) where seen.insert(hit.entry.page).inserted {
+        for hit in search(trimmed, siteSignalAvailable: siteSignalAvailable)
+            where seen.insert(hit.entry.page).inserted {
             ordered.append(hit.entry.page)
         }
         return ordered
