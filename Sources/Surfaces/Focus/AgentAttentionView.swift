@@ -21,11 +21,15 @@ enum AgentAttentionPresentation {
         return parts.joined(separator: " · ")
     }
 
-    static func sourceCaption(for item: AgentAttentionItem) -> String {
-        if item.workspaceName == nil {
-            return "\(item.mode.displayName) · Workspace unknown"
+    /// Shown only when a host-app context disambiguates where the agent runs;
+    /// omits raw CLI/RPC transport labels and never prints "Workspace unknown".
+    static func sourceCaption(for item: AgentAttentionItem) -> String? {
+        switch item.mode {
+        case .ide, .desktop, .appServer, .remoteCloud:
+            return item.mode.displayName
+        case .cliInteractive, .cliHeadless, .rpc, .unknown:
+            return nil
         }
-        return item.mode.displayName
     }
 
     static func workingSummary(_ items: [AgentWorkingItem]) -> String? {
@@ -122,9 +126,11 @@ struct AgentAttentionCard: View {
                 Text(durations: AgentAttentionPresentation.detail(for: item, now: now))
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
-                Text(AgentAttentionPresentation.sourceCaption(for: item))
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
+                if let caption = AgentAttentionPresentation.sourceCaption(for: item) {
+                    Text(caption)
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
             }
             Spacer(minLength: Tokens.Space.xs)
             if let link = item.sessionLink, let url = URL(string: link.url) {
@@ -173,8 +179,8 @@ struct AgentAttentionStrip: View {
                             NSWorkspace.shared.open(url)
                         }
                         .buttonStyle(StoryLinkStyle())
-                    } else {
-                        Text(AgentAttentionPresentation.sourceCaption(for: item))
+                    } else if let caption = AgentAttentionPresentation.sourceCaption(for: item) {
+                        Text(caption)
                             .font(Tokens.Typography.caption)
                             .foregroundStyle(StoryStyle.supportingInk)
                     }

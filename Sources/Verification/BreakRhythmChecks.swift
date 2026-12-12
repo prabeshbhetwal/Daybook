@@ -47,7 +47,7 @@ enum BreakRhythmChecks: CheckSuite {
                "Custom starts at 50 and 5", &problems)
 
         expect(BreakPreset.steady.evidenceNote
-               == "Close to HSE and OSHA guidance: 5 to 10 minutes an hour.", "Steady note", &problems)
+               == "Standard workplace guidance: 5 to 10 minutes an hour.", "Steady note", &problems)
         expect(BreakPreset.pomodoro.evidenceNote
                == "A popular fixed cadence. Studies find it about as good as choosing your own breaks.",
                "Pomodoro note", &problems)

@@ -23,22 +23,20 @@ enum StorySettingsChecks {
             (.away, [.away]),
             (.breaks, [.breaks]),
             (.pomodoro, [.pomodoro]),
-            (.aiAgents, [.aiAgents]),
+            (.aiAgents, [.aiAgents, .labs]),
             (.appearance, [.appearance]),
             (.story, [.story]),
             (.privacy, [.tracking, .data]),
-            (.updates, [.updates]),
-            (.labs, [.labs]),
-            (.about, [.advanced])
+            (.about, [.updates, .advanced])
         ]
         if SettingsPage.allCases.map(\.title) != [
             "General", "Permissions", "Keyboard", "Haptics",
             "Sessions & Goals", "Categories", "Automation", "App Categories", "Away", "Breaks", "Pomodoro",
             "AI & Agents",
             "Appearance", "Story & History",
-            "Privacy & Data", "Updates", "Labs", "About"
+            "Privacy & Data", "About & Updates"
         ] {
-            failures.append("Settings did not expose the eighteen grouped pages in their required order")
+            failures.append("Settings did not expose the sixteen grouped pages in their required order")
         }
         for (page, sections) in expectedPages where page.sections != sections {
             failures.append("\(page.title) no longer contains its intended logical settings sections")
@@ -49,19 +47,25 @@ enum StorySettingsChecks {
             ("celebrate milestones", .sessions), ("suggest activities from", .sessions),
             ("let ai assign categories", .aiAgents), ("stop a paused automatic session", .automation),
             ("record app use", .privacy), ("back up automatically", .privacy), ("reveal data folder", .privacy),
-            ("remember sites", .privacy), ("app use measured precisely since", .about)
+            ("back up to", .privacy), ("app use measured precisely since", .about)
         ]
         for (query, page) in homes where SettingsPage.matching(query).first != page {
             failures.append("Searching \"\(query)\" did not rank \(page.title) first (got \(SettingsPage.matching(query).map(\.title)))")
+        }
+        if !SettingsPage.matching("remember sites", siteSignalAvailable: false).isEmpty {
+            failures.append("Searching remember sites matched while Site signal is unavailable")
+        }
+        if SettingsPage.matching("remember sites", siteSignalAvailable: true).first != .privacy {
+            failures.append("Searching remember sites did not land on Privacy & Data when available")
         }
         if SettingsPage.matching("Story timestamps") != [.story] {
             failures.append("Searching Story timestamps did not land on Story & History")
         }
         if SettingsPage.matching("recovery") != [.about] {
-            failures.append("Searching recovery did not land on About")
+            failures.append("Searching recovery did not land on About & Updates")
         }
-        if SettingsPage.matching("how often") != [.updates] {
-            failures.append("Searching how often did not find Updates")
+        if SettingsPage.matching("how often") != [.about] {
+            failures.append("Searching how often did not find About & Updates")
         }
         if SettingsPage.matching("new category").first != .categories {
             failures.append("Searching new category did not land on Categories")

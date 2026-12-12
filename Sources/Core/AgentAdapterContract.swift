@@ -39,7 +39,7 @@ struct AgentAdapterDescriptor: Identifiable, Equatable {
         case "gemini-cli": return "Gemini CLI"
         case "copilot": return "GitHub Copilot CLI"
         case "codex-app-server": return "Codex App Server"
-        case "pi": return "Pi (RPC mode)"
+        case "pi": return "Pi"
         case "custom": return "Other or custom tool"
         default: return displayName
         }
@@ -62,7 +62,7 @@ struct AgentAdapterDescriptor: Identifiable, Equatable {
         case "codex-app-server":
             return "Used by apps or editors that launch Codex themselves. Adds approval and reply alerts for Codex."
         case "pi":
-            return "Used only when Pi runs in RPC mode inside a host app."
+            return "Used when Pi runs inside another app or host launcher."
         case "custom":
             return "For any other coding tool or script that can send Daybook's simple status events."
         default:
@@ -97,25 +97,29 @@ struct AgentAdapterDescriptor: Identifiable, Equatable {
             ]
         case "pi":
             return [
-                "Turn on Pi (RPC mode) here so Daybook listens for it.",
-                "In your Pi extension or launcher, forward RPC events to the command below.",
+                "Turn on Pi here so Daybook listens for it.",
+                "In your Pi extension or launcher, forward status events to the command below.",
                 "To disconnect later, turn it off here and remove the extension."
             ]
         case "custom":
             return [
                 "Turn on Other or custom tool here so Daybook listens on this Mac.",
-                "Send schema v1 JSON lines into the command below (no prompts or secrets).",
+                "Send Daybook status events (one JSON line per event, no prompts or secrets) into the command below.",
                 "To disconnect later, turn it off here and stop sending events."
             ]
         case "opencode":
             return [
-                "Add the plugin folder path below to \"plugins\" in ~/.config/opencode/opencode.json.",
+                "Add the plugin folder path below to the plugins list in OpenCode's config file (~/.config/opencode/opencode.json).",
                 "Restart OpenCode so the read-only plugin loads."
             ]
         default:
-            let path = installer.configURL(for: id)?.path ?? "your tool's hook settings"
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let rawPath = installer.configURL(for: id)?.path
+            let displayPath = rawPath.map { path in
+                path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+            } ?? "your tool's hook settings"
             return [
-                "Open \(path) and add a read-only command hook running the command below.",
+                "Open \(displayPath) and add a read-only command hook running the command below.",
                 "Start a new session in \(plainTitle) to see live status in Daybook."
             ]
         }

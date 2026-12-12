@@ -34,16 +34,12 @@ extension SettingsHelpText {
             two pause or treat it as away.
             """),
         HelpEntry("Unattended agent time counts for", """
-            With Count with my time, agent time stops counting toward your goals once you have been \
+            With Count with my time, agent time stops counting towards your goals once you have been \
             away from the keyboard this long. It is still recorded and shown as Agent time.
             """),
         HelpEntry("Notice apps working for you by themselves", """
             Daybook checks whether a coding or AI app you used this session is busy sending data or \
             working hard, to tell that it is working for you. It never reads what the app holds.
-            """),
-        HelpEntry("Let your agent tell Daybook when it works", """
-            The button copies a short message. Paste it into Claude Code, Codex, Gemini CLI or Cursor, and \
-            the agent sets itself up to let Daybook know each time it is busy. Nothing else is shared.
             """)
     ]
 
@@ -61,6 +57,10 @@ extension SettingsHelpText {
         HelpEntry("Manual setup & other tools", """
             For tools launched by another app, such as Codex App Server or Pi, where automatic setup is not \
             possible. Turn one on and copy the short command if you want Daybook to listen for it.
+            """),
+        HelpEntry("Let your agent tell Daybook when it works", """
+            Found under Manual setup & other tools. Copies a short message you can paste into Claude Code, \
+            Codex, Gemini CLI or Cursor if you prefer manual setup over automatic connection.
             """),
         HelpEntry("Clear Agent History", """
             Removes locally recorded AI tool work and wait times from this Mac. Your own focus sessions and \

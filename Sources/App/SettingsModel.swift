@@ -170,6 +170,41 @@ struct SettingsDiagnostics {
     let version: String
     let build: String
 
+    static let cleanRecoverySummary = "Nothing needed recovering."
+
+    /// True when a real archive recovery or read-only warning needs attention.
+    var hasRecoveryWarning: Bool {
+        recoverySummary != Self.cleanRecoverySummary
+            && recoverySummary != Self.unavailable.recoverySummary
+            && recoverySummary != "Older app use was upgraded only after a copy of the original file was kept."
+    }
+
+    /// Clean human-readable version subtitle for Settings hero header.
+    var versionSubtitle: String {
+        switch (version.isEmpty, build.isEmpty) {
+        case (false, false): return "Version \(version) (Build \(build))"
+        case (false, true): return "Version \(version)"
+        default: return "Local build"
+        }
+    }
+
+    /// Plain-text diagnostics report copied by "Copy Diagnostics".
+    func copyReport(dataFolderName: String) -> String {
+        var lines = [
+            "Daybook \(versionSubtitle)",
+            "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            "Data folder: \(dataFolderName)",
+            "Recovery: \(recoverySummary)"
+        ]
+        if let epoch = usageAccuracyEpoch {
+            lines.append("App use measured precisely since: \(Self.accuracyEpochLabel(epoch))")
+        }
+        if let backup = legacyBackupURL {
+            lines.append("Backup of older app use: \(backup.lastPathComponent)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     static func live(usage: AppUsageArchive, sessions: SessionArchive? = nil, bundle: Bundle = .main,
                      dataDirectory: URL = SessionArchive.defaultDirectory,
                      fileManager: FileManager = .default) -> SettingsDiagnostics {
@@ -178,7 +213,7 @@ struct SettingsDiagnostics {
         var notes: [String] = []
         // Session history first: when it is missing, it is what the reader
         // notices, and the only explanation is here.
-        let reveal = "Reveal Data Folder in Settings, Privacy & Data finds it."
+        let reveal = "Reveal Data Folder in Settings › Privacy & Data finds it."
         if sessions?.isReadOnly == true {
             notes.append("Session history is read-only because it couldn't be read or set aside. "
                 + "It was left as it is. " + reveal)
@@ -201,20 +236,20 @@ struct SettingsDiagnostics {
                 + "\(aside.lastPathComponent) and isn't shown. " + reveal)
         }
         if usage.isReadOnly {
-            notes.append("App use is read-only because its file or journal couldn't be read "
+            notes.append("App use is read-only because its saved history couldn't be read "
                 + "or safely rewritten. " + reveal)
         } else if backup != nil {
             notes.append("Older app use was upgraded only after a copy of the original file was kept.")
         }
-        let recovery = notes.isEmpty ? "Nothing needed recovering." : notes.joined(separator: " ")
+        let recovery = notes.isEmpty ? Self.cleanRecoverySummary : notes.joined(separator: " ")
         return SettingsDiagnostics(
             usageAccuracyEpoch: usage.metadata.accurateFrom,
             legacyBackupURL: backup,
             recoverySummary: recovery,
             version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-                as? String ?? "Development",
+                as? String ?? "",
             build: bundle.object(forInfoDictionaryKey: "CFBundleVersion")
-                as? String ?? "Unnumbered")
+                as? String ?? "")
     }
 
     /// Migration backups intentionally remain ordinary files beside the live
@@ -261,8 +296,8 @@ struct SettingsDiagnostics {
         usageAccuracyEpoch: nil,
         legacyBackupURL: nil,
         recoverySummary: "Recovery details aren't available here.",
-        version: "Development",
-        build: "Unnumbered")
+        version: "",
+        build: "")
 
     static func accuracyEpochLabel(_ date: Date) -> String {
         DateFormats.localized("EEEEdMMMMy").string(from: date)
@@ -302,8 +337,8 @@ struct SettingsPrivacyDisclosure {
         locallyStoredFocusInputs: [.sessionName, .intent, .note, .power])
 
     var appUsageDetail: String {
-        "App-usage monitoring does not capture text in other apps. It stores app names, "
-        + "bundle identifiers and activity times locally."
+        "App-usage monitoring does not capture text in other apps. It stores app names "
+        + "and activity times locally."
     }
 
     /// Scannable disclosure groups shown under Settings › Privacy & Data.
@@ -377,9 +412,9 @@ struct SettingsPrivacyDisclosure {
     }
 
     static let agentActivityDetail = " Optional AI coding tool tracking is off by default; when you connect a tool,"
-        + " Daybook adds a small read-only observer to that tool's local config (removed when turned off), listens on a"
-        + " local per-user Unix socket, and stores only tool name, opaque session identifiers, state timestamps and"
-        + " optional workspace paths locally for 90 days (excluded from backups), discarding prompts, commands, tool"
+        + " Daybook adds a small read-only observer to that tool's local config (removed when turned off), listens"
+        + " privately on this Mac, and stores only the tool name, anonymous session markers, status times and"
+        + " optional workspace names locally for 90 days (excluded from backups), discarding prompts, commands, tool"
         + " inputs or outputs, transcripts, screenshots and credentials."
 }
 

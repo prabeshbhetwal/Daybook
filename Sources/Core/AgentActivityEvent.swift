@@ -15,14 +15,14 @@ enum AgentMode: String, Codable, Hashable, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .cliInteractive: return "CLI (interactive)"
-        case .cliHeadless: return "CLI (headless)"
+        case .cliInteractive: return "Terminal"
+        case .cliHeadless: return "Background"
         case .ide: return "IDE"
         case .desktop: return "Desktop"
         case .appServer: return "App server"
-        case .rpc: return "RPC"
-        case .remoteCloud: return "Remote / Cloud"
-        case .unknown: return "Unknown mode"
+        case .rpc: return "External tool"
+        case .remoteCloud: return "Remote"
+        case .unknown: return "Other"
         }
     }
 }

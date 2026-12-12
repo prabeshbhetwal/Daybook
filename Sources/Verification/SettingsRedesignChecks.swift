@@ -7,12 +7,14 @@ import SwiftUI
 /// fuzzy typo tolerance, instant jump + highlight), and per-page Restore Defaults.
 enum SettingsRedesignChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
-        ("Sidebar groups partition all seventeen Settings pages cleanly with non-empty subtitles",
+        ("Sidebar groups partition all sixteen Settings pages cleanly with non-empty subtitles",
          sidebarGroupsAndSubtitles),
         ("SettingsSearchEngine handles multi-word, synonym, typo-tolerant and help-prose queries cleanly",
          smartSearchRankingAndFuzzy),
         ("Restore Defaults resets each configurable Settings page without touching user data, and SettingsView lays out",
          restoreDefaultsAndTesseraLayout),
+        ("Product polish removes internal leaks, dev defaults, raw transport labels and stale guide terms",
+         productPolishAuditInvariants),
     ]
 
     private static func sidebarGroupsAndSubtitles() -> [String] {
@@ -48,13 +50,15 @@ enum SettingsRedesignChecks: CheckSuite {
             ("opencode waiting", .aiAgents),
             ("codex hooks", .aiAgents),
             ("icloud backup", .privacy),
-            ("browser tabs", .privacy),
+            ("data folder", .privacy),
             ("break sound", .breaks),
             ("20-20-20", .breaks),
             ("global hotkey", .keyboard),
             ("menu bar time", .general),
-            ("daily update", .updates),
-            ("cloud handoff", .labs),
+            ("daily update", .about),
+            ("what's new", .about),
+            ("copy diagnostics", .about),
+            ("cloud handoff", .aiAgents),
         ]
         for (query, expectedPage) in naturalQueries {
             let hits = SettingsSearchEngine.search(query)
@@ -62,6 +66,10 @@ enum SettingsRedesignChecks: CheckSuite {
                    "smart search \"\(query)\" should rank \(expectedPage.title) first, got \(hits.prefix(3).map { $0.entry.page.title })",
                    &problems)
         }
+        expect(SettingsSearchEngine.search("browser tabs", siteSignalAvailable: false).isEmpty,
+               "browser tabs search stays empty when Site signal is unavailable", &problems)
+        expect(SettingsSearchEngine.search("browser tabs", siteSignalAvailable: true).first?.entry.page == .privacy,
+               "browser tabs search ranks Privacy & Data first when Site signal is available", &problems)
 
         // Typo tolerance (edit distance 1 on 4+ character tokens).
         let typos: [(String, SettingsPage)] = [
@@ -199,6 +207,61 @@ enum SettingsRedesignChecks: CheckSuite {
             } else {
                 problems.append("Could not find Settings search NSTextField in window hierarchy")
             }
+            return problems
+        }
+    }
+
+    private static func productPolishAuditInvariants() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let store = FixtureFactory.store(for: .running)
+            defer { FixtureFactory.cleanUp() }
+
+            // AskDaybookGuide never exposes internal framework or PR jargon.
+            let privacyGuide = AskDaybookGuide.lookup(topic: "privacy updates ai", store: store)
+            expect(!privacyGuide.text.contains("Sparkle") && !privacyGuide.text.contains("search rescue"),
+                   "AskDaybookGuide privacy answer still leaked internal terms: \(privacyGuide.text)", &problems)
+            expect(privacyGuide.text.contains("Three") || privacyGuide.text.contains("three optional"),
+                   "AskDaybookGuide privacy answer should align with Three things only disclosure", &problems)
+
+            let sessionGuide = AskDaybookGuide.lookup(topic: "session timeline tree", store: store)
+            expect(!sessionGuide.text.contains("Hybrid category filter pills"),
+                   "AskDaybookGuide session answer still leaked internal PR term", &problems)
+
+            // Agent attention strips raw transport labels and never prints "Workspace unknown".
+            let cliKey = AgentSessionKey(provider: "claude", mode: .cliInteractive, sourceInstance: "t1", sessionID: "s1")
+            let cliItem = AgentAttentionItem(
+                id: "1", sessionKey: cliKey, adapterID: "claude-code", providerDisplayName: "Claude Code",
+                mode: .cliInteractive, workspaceName: nil, workspacePath: nil,
+                primaryWaitKind: .approval, pendingCount: 1, waitingSince: SelfTest.base, sessionLink: nil)
+            expect(AgentAttentionPresentation.sourceCaption(for: cliItem) == nil,
+                   "CLI attention item should omit raw transport caption, got \(String(describing: AgentAttentionPresentation.sourceCaption(for: cliItem)))",
+                   &problems)
+            let appKey = AgentSessionKey(provider: "codex", mode: .appServer, sourceInstance: "t2", sessionID: "s2")
+            let appItem = AgentAttentionItem(
+                id: "2", sessionKey: appKey, adapterID: "codex-app-server", providerDisplayName: "Codex",
+                mode: .appServer, workspaceName: "Daybook", workspacePath: nil,
+                primaryWaitKind: .input, pendingCount: 1, waitingSince: SelfTest.base, sessionLink: nil)
+            expect(AgentAttentionPresentation.sourceCaption(for: appItem) == "App server",
+                   "Host-app mode retains calm disambiguator", &problems)
+
+            // Diagnostics avoids dev fallback strings and detects recovery warnings accurately.
+            expect(SettingsDiagnostics.unavailable.version.isEmpty
+                   && SettingsDiagnostics.unavailable.build.isEmpty
+                   && SettingsDiagnostics.unavailable.versionSubtitle == "Local build",
+                   "SettingsDiagnostics.unavailable should not display Development/Unnumbered", &problems)
+            let clean = SettingsDiagnostics(usageAccuracyEpoch: nil, legacyBackupURL: nil,
+                                            recoverySummary: SettingsDiagnostics.cleanRecoverySummary,
+                                            version: "1.10.0", build: "35")
+            expect(!clean.hasRecoveryWarning && clean.versionSubtitle == "Version 1.10.0 (Build 35)",
+                   "Clean diagnostics reports healthy status and clean version subtitle", &problems)
+            let warned = SettingsDiagnostics(usageAccuracyEpoch: nil, legacyBackupURL: nil,
+                                             recoverySummary: "Session history couldn't be read, so it isn't shown.",
+                                             version: "1.10.0", build: "35")
+            expect(warned.hasRecoveryWarning, "Unreadable history must trigger diagnostics warning", &problems)
+            expect(clean.copyReport(dataFolderName: "Daybook").contains("Version 1.10.0 (Build 35)"),
+                   "Copy Diagnostics report includes formatted version", &problems)
+
             return problems
         }
     }

@@ -1,0 +1,73 @@
+# Changelog
+
+All notable user-facing changes to Daybook are documented here.
+This file drives both GitHub Release notes and in-app update descriptions.
+
+## [Unreleased]
+
+### Added
+- **What's New in Settings:** Open release notes for your installed version straight from **Settings › About & Updates**.
+- **Copy Diagnostics:** Copy version, macOS details and local recovery status from the collapsed **Troubleshooting & local diagnostics** section in one click.
+- **Awards discoverability:** View **Awards** from Today's goals even before a streak starts.
+
+### Changed
+- **Cleaner Settings organisation:** Merged **Updates** and **About** into **About & Updates**, and folded the experimental **Hand off to agent** switch into **AI & Agents**.
+- **Progressive disclosure in Settings:** Folded **Weekday plan**, **Overrides** and **Diagnostics** behind calm summary disclosures, tucked legacy agent setup under **Manual setup & other tools**, and hid inactive break reminder cards and automatic backup retention rows when turned off.
+- **Clearer everyday wording:** Removed internal filenames, bundle identifiers, raw folder paths, transport labels and permanently disabled browser-signal switches on unsupported macOS versions.
+- **Accurate tour and Ask links:** Updated onboarding tour cards, Ask Daybook guides and Settings pointers to match the current Settings layout.
+
+## [1.10.0] - 2026-12-12
+
+### Pomodoro countdown timer
+- **Menu-bar countdown layered on focus:** Run a Pomodoro countdown on top of any manual, automatic or Activity Rule focus session, or run it stand-alone when you are idle. Choose whether the menu bar replaces the elapsed session timer, places the countdown beside it, or keeps the session timer in front, with an optional depleting circular ring and `MM:SS` or rounded-minute display.
+- **Presets, custom lengths and cycles:** Switch between **Classic** (`25 / 5 / 15`), **Extended** (`50 / 10 / 20`), **Sprint** (`15 / 3 / 10`) or **Custom** work, short-break, long-break and rounds-per-cycle lengths, in either **Repeating** cycles or a **Single block**.
+- **Quick controls and shortcuts:** Start, pause, resume, skip, extend (`+5 min`) or end a Pomodoro directly from the menu-bar popover, the Today window toolbar, or keyboard shortcuts (`⌥⌘T` to start or end, `⇧⌥⌘T` to pause or resume).
+- **Thoughtful breaks, presence and alerts:** Pomodoro breaks integrate with Daybook's Break flow and can mute overlapping passive break reminders while active. Configure whether work completion auto-starts a break, counts overtime (`+MM:SS`), plays a round-end sound, or waits for you, and choose how pausing, stepping away and Agent Hand-Off affect the countdown.
+- **Today, History, Settings and Ask Daybook:** Completed rounds appear in a **Pomodoro** tile on Today's Story rail and as round badges on session cards and reports. Configure every option in **Settings › Pomodoro** (with Smart Search and **Restore Defaults…**), or ask Ask Daybook about your Pomodoro rounds and preferences.
+
+## [1.9.1] - 2026-12-09
+
+### Clarity
+- **Clearer shared Agent time explanation:** Daybook now explains plainly how your own time, Agent time, and overlapping time appear side by side without double-counting your session totals.
+
+## [1.9.0] - 2026-12-08
+
+### Privacy and browser support
+- **Organised Privacy disclosure:** Grouped what Daybook stores locally and what can leave your Mac into calm, scannable sections under **Settings › Privacy & Data**.
+- **Site signal on macOS 27:** Enabled opt-in browser site signal support for Safari and Dia on macOS 27.
+
+### Fixes
+- **Reliable AI tool disconnection:** Turning off AI coding tool tracking while a tool is mid-connection no longer crashes.
+
+## [1.8.1] - 2026-12-08
+
+### Settings titlebar polish
+- **Unified single-row titlebar:** The sidebar toggle and `Search Daybook  ⌘F` bar now sit inline with the macOS window buttons in one sleek top bar, with a crisp divider separating the toolbar from the sidebar and content card.
+- **Truly centred search bar:** `Search Daybook  ⌘F` now centres horizontally across the window width at every window size and zoom level instead of shifting left.
+- **Calmer opening state:** Opening Settings no longer auto-focuses the search field with a bright blue halo until you click it or press `⌘F`.
+
+## [1.8.0] - 2026-12-08
+
+### AI coding tools and handoffs
+- **See when agents need you:** Daybook tracks when your AI coding tools are working and surfaces a calm **Needs your attention** badge only when an agent is genuinely waiting for your approval, answer or review.
+- **Honest coding time:** Agent waiting time is kept separate from your own focus minutes — waiting never inflates or subtracts from your coding totals, and working in another repo while an agent waits still credits every minute you spend there.
+- **One-click setup in Settings and onboarding:** Connect supported tools (Claude Code, OpenCode, Gemini CLI, Google Antigravity, Cursor and Copilot) with a single switch in **Settings › AI & Agents** or during onboarding, with guided manual setup for Codex App Server, Pi and custom tools.
+- **Local and strictly observational:** Connected tools talk privately on this Mac, discard prompts, commands, code and credentials at the boundary, and never approve or modify tool calls.
+
+### Redesigned Settings
+- **Organised into focused groups:** Settings groups preferences cleanly under **App**, **Focus**, **Intelligence**, **Presentation** and **Daybook**.
+- **Dynamic Smart Search (`⌘F`):** Search with natural phrases (`dark mode`, `20-20-20`, `mx master vibration`, `claude approval`) or minor typos to get ranked instant-jump hits that highlight the matching panel and live inline controls.
+- **Cleaner cards and Restore Defaults:** Section titles and info popovers sit cleanly above grouped cards, segmented controls replace cluttered menus, and configurable pages include a **Restore Defaults…** action that resets only that page's preferences without touching your goals, categories, rules or connected agents.
+
+## [1.3.5] - 2026-11-20
+
+### Goals and awards
+- **Perfect day and goal awards:** Today's goals now earn a Perfect day when every goal is kept, and individual goals earn awards that stay even after a goal is paused or deleted.
+- **Daily limits on a kind of activity:** Set a limit on an activity such as Media or Communication, with fairer judging across closed days.
+
+### Sessions and browsers
+- **Split and merge:** Split a session in two and merge it back without changing totals, with automatic split suggestions and remembered category choices.
+- **Broader browser support:** Edge, Brave, Opera, Vivaldi and other browsers are recognised accurately, and browser meetings are not flagged as video.
+
+### Fixes
+- Hardened session reports and history recovery against damaged files, and ensured splitting, merging and undoing category choices stay reliable across retries.

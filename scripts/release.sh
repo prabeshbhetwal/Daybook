@@ -69,6 +69,16 @@ KEYCHAIN_KEY="$("${SPARKLE}/bin/generate_keys" --account "${KEY_ACCOUNT}" -p 2>/
 [ "${KEYCHAIN_KEY}" = "${PUBLIC_KEY}" ] \
   || fail "the Keychain key (account ${KEY_ACCOUNT}) does not match UPDATE_PUBLIC_KEY in build.sh"
 
+# Require curated user-facing release notes BEFORE building and signing so a
+# release can never accidentally publish raw commit subjects or placeholder text.
+if [ -n "${RELEASE_NOTES_FILE:-}" ]; then
+  python3 "${ROOT}/scripts/release-notes.py" --validate-file "${RELEASE_NOTES_FILE}" \
+    || fail "RELEASE_NOTES_FILE failed release-notes validation"
+else
+  python3 "${ROOT}/scripts/release-notes.py" --check "${VERSION}" --changelog "${ROOT}/CHANGELOG.md" \
+    || fail "add a curated '## [${VERSION}]' entry to CHANGELOG.md (or pass RELEASE_NOTES_FILE) before releasing"
+fi
+
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/${APP_NAME}-release.XXXXXX")"
 cp build.sh "${STAGE}/build.sh.before"
 # Before the release commit, a stop puts build.sh back. After it, the
@@ -132,34 +142,19 @@ hdiutil create -quiet -volname "${APP_NAME} ${VERSION}" -srcfolder "${STAGE}/dmg
   -fs HFS+ -format UDZO "${DMG}"
 hdiutil verify -quiet "${DMG}" || fail "the disk image did not verify"
 
-# Release notes: the commit subjects since the last release (the last 20
-# for the first one, rather than the project's whole history). Every user
-# reads them in the update window, so only commits that change the app
-# count: docs, tooling and checks change nothing a user sees.
-LAST_TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
-if [ -n "${LAST_TAG}" ]; then RANGE=("${LAST_TAG}..HEAD"); else RANGE=(-n 20); fi
-SUBJECTS="${STAGE}/subjects.txt"
-git log --no-merges --pretty='%s' "${RANGE[@]}" -- Sources Assets \
-    ':(exclude)Sources/Verification' ':(exclude)Sources/SelfTest.swift' \
-  | grep -v '^Version [0-9]' > "${SUBJECTS}" || true
+# Release notes: curated user-facing Markdown from CHANGELOG.md (or an explicit
+# RELEASE_NOTES_FILE override). Never dumps raw commit logs or generic fallbacks
+# into the in-app update window or GitHub Release body.
 NOTES="${STAGE}/notes.md"
 if [ -n "${RELEASE_NOTES_FILE:-}" ]; then
-  # RELEASE_NOTES_FILE is hand-written Markdown (headings, bullets, numbered
-  # items, **bold**) that replaces the commit subjects, for a release whose
-  # subjects repeat each other or describe internal fix rounds. It is the
-  # GitHub release body as written and becomes HTML in the update window.
   [ -s "${RELEASE_NOTES_FILE}" ] || fail "RELEASE_NOTES_FILE is empty or missing"
   cp "${RELEASE_NOTES_FILE}" "${NOTES}"
   NOTES_HTML="$(python3 "${ROOT}/scripts/notes-to-html.py" "${NOTES}")"
 else
-  [ -s "${SUBJECTS}" ] || echo "Improvements and fixes" > "${SUBJECTS}"
-  {
-    echo "## What's new in ${VERSION}"
-    echo
-    sed 's/^/- /' "${SUBJECTS}"
-  } > "${NOTES}"
-  NOTES_HTML="<ul>$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' \
-                  -e 's/^/<li>/' -e 's/$/<\/li>/' "${SUBJECTS}" | tr -d '\n')</ul>"
+  python3 "${ROOT}/scripts/release-notes.py" --version "${VERSION}" --format markdown \
+    --changelog "${ROOT}/CHANGELOG.md" > "${NOTES}"
+  NOTES_HTML="$(python3 "${ROOT}/scripts/release-notes.py" --version "${VERSION}" --format html \
+    --changelog "${ROOT}/CHANGELOG.md")"
 fi
 
 cat > "${STAGE}/appcast.xml" <<XML

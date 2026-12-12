@@ -31,49 +31,55 @@ private struct SiteSignalPanel: View {
     let onDeviceAI: Bool
 
     var body: some View {
-        SurfacePanel(title: "Site signal", layout: groups.layout) {
-            groups.toggleRow("Read the kind of site in the front browser tab", detail: model.stateText,
-                             isOn: $model.isOn)
-                .disabled(!model.canChangeSwitch)
-            if model.state == .awaitingPermission {
-                groups.systemSettingsRow("Nothing is read until Daybook is allowed in Privacy & Security › Accessibility.",
-                                         button: "Open Accessibility Settings",
-                                         action: model.openAccessibilitySettings)
-                AccessibilityFixBox(onOpenSettings: model.openAccessibilitySettings, compact: false)
-            }
-            if model.canChangeApps {
-                groups.rowDivider
-                groups.preferenceRow("Apps Daybook reads") {
-                    Button("Change Apps…") { model.changeApps(from: .siteSignalPanel) }
-                        .accessibilityHint("Chooses the apps whose front tab Daybook reads")
+        // Hide completely on unsupported macOS versions unless stored consent
+        // exists to withdraw — avoids permanently disabled switches and fake pills.
+        if model.state != .unavailable || model.canChangeSwitch {
+            SurfacePanel(title: "Site signal", layout: groups.layout) {
+                groups.toggleRow("Read the kind of site in the front browser tab", detail: model.stateText,
+                                 isOn: $model.isOn)
+                    .disabled(!model.canChangeSwitch)
+                if model.state == .awaitingPermission {
+                    groups.systemSettingsRow("Nothing is read until Daybook is allowed in Privacy & Security › Accessibility.",
+                                             button: "Open Accessibility Settings",
+                                             action: model.openAccessibilitySettings)
+                    AccessibilityFixBox(onOpenSettings: model.openAccessibilitySettings, compact: false)
+                }
+                if model.canChangeApps {
+                    groups.rowDivider
+                    groups.preferenceRow("Apps Daybook reads") {
+                        Button("Change Apps…") { model.changeApps(from: .siteSignalPanel) }
+                            .accessibilityHint("Chooses the apps whose front tab Daybook reads")
+                    }
+                }
+                if model.state != .unavailable {
+                    groups.rowDivider
+                    groups.toggleRow("Remember sites", detail: SiteSignalConstants.rememberDisclosure, isOn: $model.remembers)
+                        .disabled(!model.canChangeRemembers)
+                        .confirmationDialog(SiteSignalModel.forgetTitle(model.pendingForgetCount ?? 0),
+                                            isPresented: Binding(get: { model.pendingForgetCount != nil },
+                                                                 set: { if !$0 { model.cancelForgetSites() } }),
+                                            titleVisibility: .visible) {
+                            Button("Delete", role: .destructive, action: model.confirmForgetSites)
+                            Button("Cancel", role: .cancel, action: model.cancelForgetSites)
+                        } message: {
+                            Text("Turning off Remember sites deletes the list. This cannot be undone.")
+                        }
+                    if model.remembers { rememberedSites }
+                    groups.rowDivider
+                    whatDaybookSees
                 }
             }
-            groups.rowDivider
-            groups.toggleRow("Remember sites", detail: SiteSignalConstants.rememberDisclosure, isOn: $model.remembers)
-                .disabled(!model.canChangeRemembers)
-                .confirmationDialog(SiteSignalModel.forgetTitle(model.pendingForgetCount ?? 0),
-                                    isPresented: Binding(get: { model.pendingForgetCount != nil },
-                                                         set: { if !$0 { model.cancelForgetSites() } }),
-                                    titleVisibility: .visible) {
-                    Button("Delete", role: .destructive, action: model.confirmForgetSites)
-                    Button("Cancel", role: .cancel, action: model.cancelForgetSites)
-                } message: {
-                    Text("Turning off Remember sites deletes the list. This cannot be undone.")
-                }
-            if model.remembers { rememberedSites }
-            groups.rowDivider
-            whatDaybookSees
+            .sheet(isPresented: Binding(get: { model.isPresentingSheet(on: .siteSignalPanel) },
+                                        set: { if !$0 { model.cancelAppChoice() } })) {
+                SiteSignalConsentSheet(model: model)
+            }
+            // Permission is granted in System Settings, so it is read again on return; no timer.
+            .onAppear(perform: model.refreshTrust)
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                model.refreshTrust()
+            }
+            .announcesChanges(to: model.refused ? SiteSignalModel.refusal : nil)
         }
-        .sheet(isPresented: Binding(get: { model.isPresentingSheet(on: .siteSignalPanel) },
-                                    set: { if !$0 { model.cancelAppChoice() } })) {
-            SiteSignalConsentSheet(model: model)
-        }
-        // Permission is granted in System Settings, so it is read again on return; no timer.
-        .onAppear(perform: model.refreshTrust)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.refreshTrust()
-        }
-        .announcesChanges(to: model.refused ? SiteSignalModel.refusal : nil)
     }
 
     @ViewBuilder private var rememberedSites: some View {
@@ -117,7 +123,7 @@ private struct SiteSignalPanel: View {
                             .foregroundStyle(StoryStyle.supportingInk)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: Tokens.Space.m)
-                        HStack(spacing: 3.zoomed) {
+                        HStack(spacing: 4.zoomed) {
                             if tier.on {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(Tokens.Typography.micro)
@@ -126,9 +132,6 @@ private struct SiteSignalPanel: View {
                                 .font(Tokens.Typography.caption)
                         }
                         .foregroundStyle(tier.on ? StoryStyle.successInk : StoryStyle.supportingInk)
-                        .padding(.horizontal, Tokens.Space.xs)
-                        .padding(.vertical, 2.zoomed)
-                        .background(StoryStyle.well, in: Capsule())
                         .fixedSize()
                     }
                     .padding(.vertical, 2.zoomed)

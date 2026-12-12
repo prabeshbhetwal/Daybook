@@ -58,7 +58,7 @@ struct SettingsSidebarList: View {
 
     init(pages: [SettingsPage],
          matchCounts: [SettingsPage: Int] = [:],
-         appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.0",
+         appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
          selected: Binding<SettingsPage>) {
         self.pages = pages
         self.matchCounts = matchCounts
@@ -165,15 +165,17 @@ struct SettingsSidebarList: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Daybook")
                     .font(Tokens.Typography.label)
-                Text(appVersion)
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
+                if !appVersion.isEmpty {
+                    Text(appVersion)
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Tokens.Space.m)
         .padding(.vertical, Tokens.Space.s)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Daybook version \(appVersion)")
+        .accessibilityLabel(appVersion.isEmpty ? "Daybook" : "Daybook version \(appVersion)")
     }
 }

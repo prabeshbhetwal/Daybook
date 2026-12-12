@@ -15,8 +15,8 @@ extension SettingsGroups {
                   isOn: $model.aiAssignsCategories)
             .disabled(!Self.aiSwitchUsable(model))
         if let tally = model.aiTallyText { explanation(tally) }
-        explanation("Daybook keeps the AI's labels, fingerprints, answers and last 50 comparisons with your choices "
-            + "in ai-labels.json beside your sessions, and no session names, notes, titles or addresses.")
+        explanation("Daybook keeps the AI's category suggestions, answers and your last 50 choices "
+            + "locally beside your sessions, and never session names, notes, window titles or web addresses.")
         if let failure = model.aiLabelsFailure {
             Label(failure, systemImage: "exclamationmark.triangle.fill")
                 .font(Tokens.Typography.body)

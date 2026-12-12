@@ -37,7 +37,7 @@ struct NameCategoryTidy: Equatable {
         let opening = parts.joined(separator: ", and ")
         let subject = threads.isEmpty ? "They" : (threads.count == 1 && rules.isEmpty ? "It" : "They")
         let verb = subject == "It" ? "doesn’t" : "don’t"
-        return opening.prefix(1).uppercased() + opening.dropFirst() + ". \(subject) \(verb) count toward \(target.displayName)."
+        return opening.prefix(1).uppercased() + opening.dropFirst() + ". \(subject) \(verb) count towards \(target.displayName)."
     }
 }
 

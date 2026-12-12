@@ -196,12 +196,17 @@ extension SelfTest {
         expect(!disclosure.storageDetail.contains("anything you type"),
                "privacy copy makes no blanket claim about typed text", &problems)
         expect(disclosure.storageDetail.contains("how it began")
-               && disclosure.storageDetail.contains("corrections.json")
+               && disclosure.storageDetail.contains("small local record")
                && disclosure.storageDetail.contains("90 days")
-               && disclosure.storageDetail.contains("Backups include the sessions and this file"),
-               "privacy copy names what a session records of its origin and the corrections file", &problems)
-        expect(disclosure.storageDetail.contains("leisure.json") && disclosure.storageDetail.contains("Unsorted"),
-               "privacy copy names the leisure file and Unsorted", &problems)
+               && disclosure.storageDetail.contains("Backups include your sessions and this record"),
+               "privacy copy names what a session records of its origin and category learning", &problems)
+        expect(disclosure.storageDetail.contains("watching or listening")
+               && disclosure.storageDetail.contains("Unsorted"),
+               "privacy copy names outside watching and Unsorted", &problems)
+        expect(!disclosure.storageDetail.contains(".json")
+               && !disclosure.storageDetail.contains("Unix socket")
+               && !disclosure.storageDetail.contains("bundle identifiers"),
+               "privacy copy keeps internal filenames, socket jargon and bundle identifiers out of user text", &problems)
         return problems
     }
 
