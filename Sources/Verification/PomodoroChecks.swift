@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 
 /// Headless verification of Daybook's Pomodoro layer: pure state machine,
 /// span-based pause/away/hand-off handling, session-switch rebinding, unified
@@ -794,5 +796,286 @@ enum PomodoroChecks: CheckSuite {
                "setPomodoroMenuBarMode fires onPomodoroPreferenceChanged for open Settings windows", &problems)
 
         return problems
+    }
+
+    // MARK: - Later checks (appended at the end of SelfTest.registeredTests)
+
+    static let laterTests: [(String, () -> [String])] = [
+        ("Pomodoro menu bar label renders a single composite template image preserving side-by-side order, timer mark, monospaced digits and paused dimming",
+         menuBarCompositeRenderingAndSideBySideOrders),
+    ]
+
+    private static func collectMenuBarLeaves(_ value: Any, images: inout [NSImage?], textCount: inout Int) {
+        if let image = value as? Image {
+            var backing: NSImage?
+            func findNSImage(_ candidate: Any, depth: Int) {
+                if depth > 6 || backing != nil { return }
+                if let ns = candidate as? NSImage { backing = ns; return }
+                for child in Mirror(reflecting: candidate).children {
+                    findNSImage(child.value, depth: depth + 1)
+                }
+            }
+            findNSImage(image, depth: 0)
+            images.append(backing)
+            return
+        }
+        if value is Text {
+            textCount += 1
+            return
+        }
+        for child in Mirror(reflecting: value).children {
+            collectMenuBarLeaves(child.value, images: &images, textCount: &textCount)
+        }
+    }
+
+    private static func peakAlpha(in rep: NSBitmapImageRep, xStart: Int, xEnd: Int) -> CGFloat {
+        let lo = max(0, xStart)
+        let hi = min(rep.pixelsWide, xEnd)
+        guard lo < hi else { return 0 }
+        var peak: CGFloat = 0
+        for y in 0..<rep.pixelsHigh {
+            for x in lo..<hi {
+                if let color = rep.colorAt(x: x, y: y) {
+                    peak = max(peak, color.alphaComponent)
+                }
+            }
+        }
+        return peak
+    }
+
+    private static func bitmapRep(from image: NSImage) -> NSBitmapImageRep? {
+        if let existing = image.representations.compactMap({ $0 as? NSBitmapImageRep }).first {
+            return existing
+        }
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        return NSBitmapImageRep(cgImage: cg)
+    }
+
+    private static func menuBarCompositeRenderingAndSideBySideOrders() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let goal = GoalProgress(goal: 3_600, achieved: 1_800, typical: nil)
+
+            func makeDisplay(state: SessionState = .running,
+                             elapsed: TimeInterval = 2_460,
+                             showsTime: Bool = true,
+                             mode: PomodoroMenuBarMode,
+                             format: PomodoroMenuBarFormat = .minutesAndSeconds,
+                             icon: PomodoroMenuBarIcon = .goalRingAndTimerMark,
+                             overtimeDisplay: PomodoroOvertimeDisplay = .countUp,
+                             phase: PomodoroPhase = .working,
+                             isPomodoroPaused: Bool = false,
+                             remaining: TimeInterval = 833,
+                             overtime: TimeInterval = 0,
+                             remainingShare: Double? = nil,
+                             breakRemaining: TimeInterval? = nil,
+                             showsBreakCountdown: Bool = true) -> MenuBarDisplay {
+                let share = remainingShare ?? (remaining / 1_500)
+                let snap = MenuBarPomodoroSnapshot(
+                    phase: phase, isPaused: isPomodoroPaused, remaining: remaining, overtime: overtime,
+                    remainingShare: share, mode: mode, format: format,
+                    icon: icon, overtimeDisplay: overtimeDisplay, isBreakPomodoro: breakRemaining != nil
+                )
+                return MenuBarDisplay(state: state, elapsed: elapsed, needsAttention: false,
+                                      goal: goal, showsTime: showsTime, breakRemaining: breakRemaining,
+                                      showsBreakCountdown: showsBreakCountdown, pomodoro: snap)
+            }
+
+            func inspectLabel(_ display: MenuBarDisplay) -> (images: [NSImage?], textCount: Int) {
+                var images: [NSImage?] = []
+                var textCount = 0
+                collectMenuBarLeaves(MenuBarLabel(display: display).body, images: &images, textCount: &textCount)
+                return (images, textCount)
+            }
+
+            func compositeFromLabel(_ display: MenuBarDisplay, context: String) -> NSImage? {
+                let inspected = inspectLabel(display)
+                expect(inspected.images.count == 1 && inspected.textCount == 0,
+                       "\(context): MenuBarLabel must emit 1 composite image and 0 Text views so MenuBarExtra drops nothing (got images=\(inspected.images.count), texts=\(inspected.textCount))",
+                       &problems)
+                guard let image = inspected.images.first.flatMap({ $0 }) else {
+                    problems.append("\(context): expected a backing NSImage in MenuBarLabel")
+                    return nil
+                }
+                expect(image.isTemplate && image.size.height == 18 && image.size.width > 16,
+                       "\(context): composite must be a template NSImage wider than 16pt at 18pt height, got size=\(image.size) template=\(image.isTemplate)",
+                       &problems)
+                expect(image.accessibilityDescription == display.accessibilityLabel,
+                       "\(context): composite carries VoiceOver accessibilityDescription", &problems)
+                return image
+            }
+
+            // 1. All 6 active Pomodoro placement × icon combinations emit a single composite image.
+            for icon in PomodoroMenuBarIcon.allCases {
+                let only = compositeFromLabel(makeDisplay(mode: .pomodoroOnly, icon: icon),
+                                              context: "pomodoroOnly+\(icon.rawValue)")
+                let pomoLeft = compositeFromLabel(makeDisplay(mode: .pomodoroLeftSessionRight, icon: icon),
+                                                  context: "pomodoroLeftSessionRight+\(icon.rawValue)")
+                let sessionLeft = compositeFromLabel(makeDisplay(mode: .sessionLeftPomodoroRight, icon: icon),
+                                                     context: "sessionLeftPomodoroRight+\(icon.rawValue)")
+                if let only, let pomoLeft, let sessionLeft {
+                    expect(pomoLeft.size.width > only.size.width + 15,
+                           "\(icon.rawValue): Pomodoro · Session (\(pomoLeft.size.width)pt) must be wider than Pomodoro only (\(only.size.width)pt)",
+                           &problems)
+                    expect(sessionLeft.size.width > only.size.width + 15,
+                           "\(icon.rawValue): Session · Pomodoro (\(sessionLeft.size.width)pt) must be wider than Pomodoro only (\(only.size.width)pt)",
+                           &problems)
+                    expect(abs(pomoLeft.size.width - sessionLeft.size.width) <= 1,
+                           "\(icon.rawValue): both side-by-side orders share width (\(pomoLeft.size.width) vs \(sessionLeft.size.width))",
+                           &problems)
+                }
+            }
+
+            // 2. Goal ring + timer includes the timer SF Symbol (strictly wider than Pomodoro ring).
+            for mode in [PomodoroMenuBarMode.pomodoroOnly, .pomodoroLeftSessionRight, .sessionLeftPomodoroRight] {
+                if let withTimer = compositeFromLabel(makeDisplay(mode: mode, icon: .goalRingAndTimerMark),
+                                                      context: "timerMark-with-\(mode.rawValue)"),
+                   let withRing = compositeFromLabel(makeDisplay(mode: mode, icon: .depletingPomodoroRing),
+                                                     context: "timerMark-ring-\(mode.rawValue)") {
+                    expect(withTimer.size.width > withRing.size.width + 8,
+                           "\(mode.rawValue): Goal ring + timer (\(withTimer.size.width)pt) must include the timer symbol beyond Pomodoro ring (\(withRing.size.width)pt)",
+                           &problems)
+                }
+            }
+
+            // 3. Pixel-level verification of left-to-right order and per-segment paused dimming.
+            let pomoLeftPausedPomo = makeDisplay(state: .running, mode: .pomodoroLeftSessionRight,
+                                                 icon: .goalRingAndTimerMark, isPomodoroPaused: true)
+            let sessionLeftPausedPomo = makeDisplay(state: .running, mode: .sessionLeftPomodoroRight,
+                                                    icon: .goalRingAndTimerMark, isPomodoroPaused: true)
+            if let leftImg = compositeFromLabel(pomoLeftPausedPomo, context: "pomoLeft-pomoPaused"),
+               let leftRep = bitmapRep(from: leftImg),
+               let rightImg = compositeFromLabel(sessionLeftPausedPomo, context: "sessionLeft-pomoPaused"),
+               let rightRep = bitmapRep(from: rightImg) {
+                let plRing = peakAlpha(in: leftRep, xStart: 0, xEnd: 32)
+                let plLeft = peakAlpha(in: leftRep, xStart: 40, xEnd: 84)
+                let plRight = peakAlpha(in: leftRep, xStart: leftRep.pixelsWide - 44, xEnd: leftRep.pixelsWide)
+                expect(plRing > 0.85 && plLeft > 0.30 && plLeft < 0.65 && plRight > 0.85,
+                       "Pomodoro · Session with paused Pomodoro keeps ring/right session primary and dims left Pomodoro (ring=\(plRing), left=\(plLeft), right=\(plRight))",
+                       &problems)
+
+                let slRing = peakAlpha(in: rightRep, xStart: 0, xEnd: 32)
+                let slLeft = peakAlpha(in: rightRep, xStart: 40, xEnd: 84)
+                let slRight = peakAlpha(in: rightRep, xStart: rightRep.pixelsWide - 44, xEnd: rightRep.pixelsWide)
+                expect(slRing > 0.85 && slLeft > 0.85 && slRight > 0.30 && slRight < 0.65,
+                       "Session · Pomodoro with paused Pomodoro keeps ring/left session primary and dims right Pomodoro (ring=\(slRing), left=\(slLeft), right=\(slRight))",
+                       &problems)
+            }
+
+            // Session paused while Pomodoro keeps ticking (independentWallClock), and both paused.
+            let sessionPausedDisplay = makeDisplay(state: .paused(reason: .manual), mode: .sessionLeftPomodoroRight,
+                                                   icon: .goalRingAndTimerMark, isPomodoroPaused: false)
+            if let img = compositeFromLabel(sessionPausedDisplay, context: "sessionPaused-pomoRunning"),
+               let rep = bitmapRep(from: img) {
+                let ringA = peakAlpha(in: rep, xStart: 0, xEnd: 32)
+                let leftA = peakAlpha(in: rep, xStart: 40, xEnd: 84)
+                let rightA = peakAlpha(in: rep, xStart: rep.pixelsWide - 44, xEnd: rep.pixelsWide)
+                expect(ringA > 0.30 && ringA < 0.65 && leftA > 0.30 && leftA < 0.65 && rightA > 0.85,
+                       "Session paused + running Pomodoro dims goal ring and session while keeping Pomodoro primary (ring=\(ringA), left=\(leftA), right=\(rightA))",
+                       &problems)
+            }
+            let bothPausedDisplay = makeDisplay(state: .paused(reason: .manual), mode: .sessionLeftPomodoroRight,
+                                                icon: .goalRingAndTimerMark, isPomodoroPaused: true)
+            if let img = compositeFromLabel(bothPausedDisplay, context: "bothPaused"),
+               let rep = bitmapRep(from: img) {
+                let ringA = peakAlpha(in: rep, xStart: 0, xEnd: 32)
+                let leftA = peakAlpha(in: rep, xStart: 40, xEnd: 84)
+                let rightA = peakAlpha(in: rep, xStart: rep.pixelsWide - 44, xEnd: rep.pixelsWide)
+                expect(ringA > 0.30 && ringA < 0.65 && leftA > 0.30 && leftA < 0.65 && rightA > 0.30 && rightA < 0.65,
+                       "Both paused dims ring and both timers (ring=\(ringA), left=\(leftA), right=\(rightA))",
+                       &problems)
+            }
+
+            // 4. Monospaced digits: 11:11 and 08:08 have identical width in every layout/icon mode.
+            for icon in PomodoroMenuBarIcon.allCases {
+                for mode in [PomodoroMenuBarMode.pomodoroOnly, .pomodoroLeftSessionRight, .sessionLeftPomodoroRight] {
+                    if let narrow = compositeFromLabel(makeDisplay(mode: mode, icon: icon, remaining: 671),
+                                                       context: "mono-11:11-\(mode.rawValue)-\(icon.rawValue)"),
+                       let wide = compositeFromLabel(makeDisplay(mode: mode, icon: icon, remaining: 488),
+                                                     context: "mono-08:08-\(mode.rawValue)-\(icon.rawValue)") {
+                        expect(narrow.size.width == wide.size.width,
+                               "monospaced digits prevent horizontal jitter for \(mode.rawValue)+\(icon.rawValue) (11:11=\(narrow.size.width)pt, 08:08=\(wide.size.width)pt)",
+                               &problems)
+                    }
+                }
+            }
+
+            // 5. Standalone (idle) and menuBarShowsTime == false drop the separator dot cleanly.
+            if let onlyImg = compositeFromLabel(makeDisplay(mode: .pomodoroOnly), context: "only-ref"),
+               let standaloneImg = compositeFromLabel(makeDisplay(state: .idle, mode: .sessionLeftPomodoroRight),
+                                                      context: "standalone-sideBySide"),
+               let hiddenTimeImg = compositeFromLabel(makeDisplay(showsTime: false, mode: .pomodoroLeftSessionRight),
+                                                      context: "hiddenTime-sideBySide") {
+                expect(standaloneImg.size.width == onlyImg.size.width,
+                       "standalone Pomodoro in side-by-side mode omits session and dot (\(standaloneImg.size.width) vs \(onlyImg.size.width))",
+                       &problems)
+                expect(hiddenTimeImg.size.width == onlyImg.size.width,
+                       "menuBarShowsTime == false in side-by-side mode omits session and dot (\(hiddenTimeImg.size.width) vs \(onlyImg.size.width))",
+                       &problems)
+            }
+
+            // 6. Overtime (+2m, Over, 00:00, Done) and awaitingNextRound (Next) render cleanly.
+            let specialDisplays: [(String, MenuBarDisplay)] = [
+                ("overtime-Over", makeDisplay(mode: .pomodoroLeftSessionRight, phase: .workOvertime, remaining: 0, overtime: 25)),
+                ("overtime-+2m", makeDisplay(mode: .sessionLeftPomodoroRight, icon: .depletingPomodoroRing, phase: .workOvertime, remaining: 0, overtime: 130)),
+                ("overtime-00:00", makeDisplay(mode: .pomodoroOnly, overtimeDisplay: .holdAtZero, phase: .workOvertime, remaining: 0, overtime: 130)),
+                ("overtime-Done", makeDisplay(mode: .pomodoroOnly, format: .calmMinutes, overtimeDisplay: .holdAtZero, phase: .workOvertime, remaining: 0, overtime: 130)),
+                ("awaiting-Next", makeDisplay(mode: .pomodoroLeftSessionRight, phase: .awaitingNextRound, remaining: 0)),
+            ]
+            for (name, display) in specialDisplays {
+                if let img = compositeFromLabel(display, context: name), let rep = bitmapRep(from: img) {
+                    let ink = peakAlpha(in: rep, xStart: 40, xEnd: rep.pixelsWide)
+                    expect(ink > 0.85, "\(name) draws crisp text ink (peakAlpha=\(ink))", &problems)
+                }
+            }
+
+            // 7. Calm minutes + Goal ring + timer ignores hidden depleting ring progress ticks.
+            let calmA = makeDisplay(mode: .pomodoroOnly, format: .calmMinutes, icon: .goalRingAndTimerMark,
+                                    remaining: 1_475, remainingShare: 0.98)
+            let calmB = makeDisplay(mode: .pomodoroOnly, format: .calmMinutes, icon: .goalRingAndTimerMark,
+                                    remaining: 1_450, remainingShare: 0.96)
+            expect(calmA == calmB,
+                   "calmMinutes + Goal ring + timer does not invalidate MenuBarDisplay when only depleting share shifts",
+                   &problems)
+
+            // 8. Native path preserved for Session only, no Pomodoro, and on break.
+            let sessionOnly = makeDisplay(mode: .sessionOnly)
+            expect(MenuBarGlyph.compositeImage(for: sessionOnly) == nil,
+                   "Session only does not build a composite image", &problems)
+            let sessionOnlyLeaves = inspectLabel(sessionOnly)
+            expect(sessionOnlyLeaves.images.count == 1 && sessionOnlyLeaves.textCount == 1,
+                   "Session only keeps native single image + single text (images=\(sessionOnlyLeaves.images.count), texts=\(sessionOnlyLeaves.textCount))",
+                   &problems)
+
+            let idleNoPomo = MenuBarDisplay(state: .idle, elapsed: 0, needsAttention: false,
+                                            goal: goal, showsTime: true)
+            let idleLeaves = inspectLabel(idleNoPomo)
+            expect(idleLeaves.images.count == 1 && idleLeaves.textCount == 0,
+                   "Idle without Pomodoro keeps native single glyph (images=\(idleLeaves.images.count), texts=\(idleLeaves.textCount))",
+                   &problems)
+
+            let onBreak = makeDisplay(mode: .pomodoroLeftSessionRight, phase: .onBreak(isLong: false),
+                                      remaining: 0, breakRemaining: 240)
+            expect(MenuBarGlyph.compositeImage(for: onBreak) == nil,
+                   "Break state does not build a Pomodoro composite image", &problems)
+            let breakLeaves = inspectLabel(onBreak)
+            expect(breakLeaves.images.count == 1 && breakLeaves.textCount == 1,
+                   "Break state keeps native cup + countdown (images=\(breakLeaves.images.count), texts=\(breakLeaves.textCount))",
+                   &problems)
+
+            // 9. Cache identity and bounded eviction across > cacheLimit seconds.
+            let cachedDisplay = makeDisplay(mode: .sessionLeftPomodoroRight)
+            let first = MenuBarGlyph.compositeImage(for: cachedDisplay)
+            let second = MenuBarGlyph.compositeImage(for: cachedDisplay)
+            expect(first != nil && first === second,
+                   "identical MenuBarDisplay reuses the cached composite NSImage", &problems)
+            for tick in 0..<40 {
+                let ticked = makeDisplay(mode: .pomodoroLeftSessionRight, remaining: TimeInterval(800 - tick))
+                expect(MenuBarGlyph.compositeImage(for: ticked)?.isTemplate == true,
+                       "bounded composite cache keeps rendering cleanly past eviction (tick \(tick))", &problems)
+            }
+
+            return problems
+        }
     }
 }

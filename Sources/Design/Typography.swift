@@ -118,6 +118,16 @@ extension Tokens {
         }
         /// The menu bar item is not scaled: macOS fixes the menu bar's height.
         static let menuBar = Font.system(size: NSFont.systemFontSize).monospacedDigit()
+        /// AppKit twin of `menuBar` for composite status-item rendering, where
+        /// `MenuBarExtra` would otherwise strip `.monospacedDigit()` and drop
+        /// sibling views.
+        static let menuBarNSFont: NSFont = NSFont.monospacedDigitSystemFont(
+            ofSize: NSFont.systemFontSize, weight: .regular)
+        /// Compact timer symbol paired with the Pomodoro countdown inside the
+        /// composite status-item image.
+        static let menuBarTimerSymbol: NSImage.SymbolConfiguration = NSImage.SymbolConfiguration(
+            pointSize: NSFont.systemFontSize - 1, weight: .medium
+        ).applying(.init(paletteColors: [.black]))
         /// The label role for a symbol AppKit draws itself, where no SwiftUI
         /// font reaches: on macOS 26 a bordered menu reads only its image.
         static var labelSymbol: NSImage.SymbolConfiguration {
