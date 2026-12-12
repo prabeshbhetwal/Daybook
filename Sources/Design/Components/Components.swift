@@ -333,17 +333,31 @@ struct MenuBarLabel: View {
     let display: MenuBarDisplay
 
     var body: some View {
-        HStack(spacing: 4) { // zoom: fixed, the menu bar is the system's
-            if display.isOnBreak {
+        if display.isOnBreak {
+            HStack(spacing: 4) { // zoom: fixed, the menu bar is the system's
                 // The `.breakTime` category's own symbol.
                 Image(systemName: "cup.and.saucer.fill")
                 if let breakText = display.breakText {
                     Text(breakText)
                         .font(Tokens.Typography.menuBar)
                 }
-            } else {
+            }
+        } else if display.pomodoroText != nil,
+                  let composite = MenuBarGlyph.compositeImage(for: display) {
+            // macOS `MenuBarExtra` flattens its label onto `NSStatusBarButton`
+            // (at most one image and one plain title), so sibling views, inline
+            // symbol marks, monospaced digits and per-segment dimming are
+            // composited into a single template `NSImage`.
+            Image(nsImage: composite)
+        } else {
+            HStack(spacing: 4) { // zoom: fixed, the menu bar is the system's
                 leadingGlyph
-                timerSegments
+                if let text = display.time ?? display.pomodoroText {
+                    let dimmed = display.time != nil ? display.isPaused : display.isPomodoroPaused
+                    Text(text)
+                        .font(Tokens.Typography.menuBar)
+                        .foregroundStyle(dimmed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)) // ink: quiet, the system menu bar's own paused look
+                }
             }
         }
     }
@@ -364,59 +378,6 @@ struct MenuBarLabel: View {
             Image(systemName: display.needsAttention ? "exclamationmark.circle.fill" : "infinity")
                 .foregroundStyle(ringPaused ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)) // ink: quiet, the system menu bar's own paused look
         }
-    }
-
-    @ViewBuilder private var timerSegments: some View {
-        switch display.pomodoroPlacement {
-        case .pomodoroOnly:
-            if let pomoText = display.pomodoroText {
-                pomodoroSegment(pomoText)
-            }
-        case .pomodoroLeftSessionRight:
-            if let pomoText = display.pomodoroText {
-                pomodoroSegment(pomoText)
-                if display.time != nil { separatorDot }
-            }
-            if let time = display.time {
-                sessionSegment(time)
-            }
-        case .sessionLeftPomodoroRight:
-            if let time = display.time {
-                sessionSegment(time)
-                if display.pomodoroText != nil { separatorDot }
-            }
-            if let pomoText = display.pomodoroText {
-                pomodoroSegment(pomoText)
-            }
-        case .sessionOnly:
-            if let time = display.time {
-                sessionSegment(time)
-            }
-        }
-    }
-
-    private func pomodoroSegment(_ text: String) -> some View {
-        HStack(spacing: 2) { // zoom: fixed, compact menu bar timer pair
-            if display.pomodoroShowsTimerMark {
-                Image(systemName: "timer")
-                    .font(Tokens.Typography.menuBar)
-            }
-            Text(text)
-                .font(Tokens.Typography.menuBar)
-        }
-        .foregroundStyle(display.isPomodoroPaused ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)) // ink: quiet, the system menu bar's own paused look
-    }
-
-    private func sessionSegment(_ text: String) -> some View {
-        Text(text)
-            .font(Tokens.Typography.menuBar)
-            .foregroundStyle(display.isPaused ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)) // ink: quiet, the system menu bar's own paused look
-    }
-
-    private var separatorDot: some View {
-        Text("·")
-            .font(Tokens.Typography.menuBar)
-            .foregroundStyle(.secondary) // ink: quiet, subtle separator between menu bar timers
     }
 }
 

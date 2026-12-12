@@ -90,8 +90,9 @@ struct MenuBarDisplay: Equatable {
                 pomodoroText = nil
             }
             pomodoroUsesDepletingRing = vp.icon == .depletingPomodoroRing
-            pomodoroRingProgress = (min(1, max(0, vp.remainingShare)) * Self.pomodoroRingSteps).rounded()
-                / Self.pomodoroRingSteps
+            pomodoroRingProgress = pomodoroUsesDepletingRing
+                ? (min(1, max(0, vp.remainingShare)) * Self.pomodoroRingSteps).rounded() / Self.pomodoroRingSteps
+                : 0
             pomodoroShowsTimerMark = pomodoroText != nil && !pomodoroUsesDepletingRing
             isPomodoroPaused = vp.isPaused
             isPomodoroOvertime = vp.phase == .workOvertime
