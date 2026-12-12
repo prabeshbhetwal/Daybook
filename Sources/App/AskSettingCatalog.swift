@@ -363,7 +363,7 @@ enum AskSettingCatalog {
                 target = nil
             }
             guard let target else {
-                return AskLookupResult(text: "Pomodoro menu bar display supports Pomodoro only, Pomodoro left · Session right, Session left · Pomodoro right, or Session only.",
+                return AskLookupResult(text: "Pomodoro menu bar display supports Pomodoro only, Pomodoro · Session, Session · Pomodoro, or Session only.",
                                        links: [settingsLink(.pomodoro, "Pomodoro")])
             }
             return propose(idKey: "pomodoroMenuBarMode", title: "Pomodoro in menu bar", section: .pomodoro, sectionTitle: "Pomodoro",

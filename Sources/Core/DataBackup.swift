@@ -91,7 +91,9 @@ enum DataBackup {
             ".\(destination.lastPathComponent).\(now)-\(UUID().uuidString.prefix(8))\(stageSuffix)", isDirectory: true)
         do {
             if fileManager.fileExists(atPath: dataDirectory.path) {
-                try fileManager.copyItem(at: dataDirectory, to: stage)
+                try copyDirectoryContents(from: dataDirectory, to: stage,
+                                          excluding: excludedEntries,
+                                          fileManager: fileManager)
             } else {
                 try fileManager.createDirectory(at: stage, withIntermediateDirectories: false)
             }
@@ -111,9 +113,10 @@ enum DataBackup {
     /// A copy of the data folder in the temporary folder, taken where the
     /// app writes it so no file is caught mid-write. On APFS the copy is a
     /// clone: near-instant, and no extra space until the original changes.
-    /// Nil when there is no data folder yet. The running app's lock file is
-    /// left out: it marks this Mac's running copy, not history. So is the
-    /// beats folder (see `BeatArchive`).
+    /// Nil when there is no data folder yet. Ephemeral runtime entries (lock
+    /// file, run marker, live UNIX socket) and expirable/recreatable folders
+    /// (`beats`, `agent-activity`, `adapters`) are skipped before copying so
+    /// non-copyable entries such as `agent-events.sock` never abort a backup.
     static func clone(of dataDirectory: URL, fileManager: FileManager = .default) throws -> URL? {
         guard fileManager.fileExists(atPath: dataDirectory.path) else { return nil }
         // Clones a quit or crash left before the copy finished. The temporary
@@ -131,17 +134,77 @@ enum DataBackup {
             }
         }
         let clone = temporary.appendingPathComponent("\(clonePrefix)\(now)-\(UUID().uuidString)", isDirectory: true)
-        try fileManager.copyItem(at: dataDirectory, to: clone)
-        try? fileManager.removeItem(at: clone.appendingPathComponent(InstanceLock.fileName))
-        // A running app's marker says it never quit; restored, it would be
-        // read as a crash at the time of the backup.
-        try? fileManager.removeItem(at: clone.appendingPathComponent(RunMarker.fileName))
-        // Evidence expires after 90 days; a backup in iCloud Drive would keep it for good.
-        try? fileManager.removeItem(at: clone.appendingPathComponent(BeatArchive.folderName))
-        try? fileManager.removeItem(at: clone.appendingPathComponent(AgentActivityArchive.folderName))
-        try? fileManager.removeItem(at: clone.appendingPathComponent("agent-events.sock"))
-        try? fileManager.removeItem(at: clone.appendingPathComponent("adapters"))
-        return clone
+        do {
+            try copyDirectoryContents(from: dataDirectory, to: clone,
+                                      excluding: excludedEntries,
+                                      fileManager: fileManager)
+            return clone
+        } catch {
+            try? fileManager.removeItem(at: clone)
+            throw error
+        }
+    }
+
+    /// Top-level data-folder entries omitted from backups:
+    /// - `InstanceLock.fileName` and `RunMarker.fileName` describe this running
+    ///   process, not history (a restored run marker would read as a crash).
+    /// - `BeatArchive.folderName` and `AgentActivityArchive.folderName` expire
+    ///   after retention; keeping them in iCloud Drive would keep them forever.
+    /// - `AgentAdapterContract.socketFileName` is a live UNIX domain socket that
+    ///   `FileManager.copyItem` cannot copy.
+    /// - `"adapters"` holds installed adapter scripts, not user history.
+    private static let excludedEntries: Set<String> = [
+        InstanceLock.fileName,
+        RunMarker.fileName,
+        BeatArchive.folderName,
+        AgentActivityArchive.folderName,
+        AgentAdapterRegistry.socketFileName,
+        "adapters"
+    ]
+
+    /// Copies every regular file, subdirectory and symlink from `source` into
+    /// a newly created `destination`, skipping top-level `excluding` names and
+    /// any special file (UNIX domain socket, FIFO, device node) at any depth.
+    private static func copyDirectoryContents(from source: URL, to destination: URL,
+                                              excluding: Set<String>,
+                                              fileManager: FileManager) throws {
+        try fileManager.createDirectory(at: destination, withIntermediateDirectories: false)
+        let entries = try fileManager.contentsOfDirectory(
+            at: source,
+            includingPropertiesForKeys: [.fileResourceTypeKey],
+            options: []
+        )
+        for item in entries {
+            let name = item.lastPathComponent
+            if excluding.contains(name) { continue }
+            if isNonCopyableSpecialFile(item, fileManager: fileManager) { continue }
+            let target = destination.appendingPathComponent(name)
+            let itemType = (try? fileManager.attributesOfItem(atPath: item.path)[.type] as? FileAttributeType)
+            if itemType == .typeDirectory {
+                try copyDirectoryContents(from: item, to: target, excluding: [], fileManager: fileManager)
+            } else {
+                try fileManager.copyItem(at: item, to: target)
+            }
+        }
+    }
+
+    private static func isNonCopyableSpecialFile(_ url: URL, fileManager: FileManager) -> Bool {
+        if let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+           let type = attrs[.type] as? FileAttributeType {
+            if type == .typeSocket || type == .typeCharacterSpecial || type == .typeBlockSpecial {
+                return true
+            }
+        }
+        if let values = try? url.resourceValues(forKeys: [.fileResourceTypeKey]),
+           let resourceType = values.fileResourceType {
+            switch resourceType {
+            case .socket, .namedPipe, .characterSpecial, .blockSpecial:
+                return true
+            default:
+                break
+            }
+        }
+        return false
     }
 
     private static let clonePrefix = "daybook-backup-"

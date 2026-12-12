@@ -33,6 +33,8 @@ struct GlobalShortcut: Codable, Equatable {
 
     /// As the menu bar would draw it: ⌃⌥Space.
     var glyphs: String { modifierParts.map(\.glyph).joined() + keyLabel }
+    /// Individual tokens for macOS keycap chips: ["⌃", "⌥", "Space"].
+    var keycapTokens: [String] { modifierParts.map(\.glyph) + [keyLabel] }
     /// As VoiceOver should say it: Control-Option-Space.
     var spoken: String { (modifierParts.map(\.word) + [keyLabel]).joined(separator: "-") }
 

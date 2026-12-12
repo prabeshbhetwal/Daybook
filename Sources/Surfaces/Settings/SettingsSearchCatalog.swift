@@ -67,13 +67,13 @@ extension SettingsSearchEngine {
         SettingsSearchEntry(
             id: "keyboard.global", title: "Start or end a session from any app",
             subtitle: "Record a global keyboard shortcut to toggle focus from anywhere.",
-            panelTitle: "Keyboard", section: .keyboard,
+            panelTitle: "Global shortcut", section: .keyboard,
             keywords: ["hotkey", "global shortcut", "keybinding", "chord", "control option space", "shortcuts"]),
         SettingsSearchEntry(
-            id: "keyboard.reference", title: "Keyboard",
-            subtitle: "View all window, navigation, Story, History and zoom keyboard shortcuts.",
-            panelTitle: "Keyboard", section: .keyboard,
-            keywords: ["shortcuts", "keys", "cheatsheet", "commands", "⌘k", "⌘f", "⌘,"]),
+            id: "keyboard.reference", title: "Window shortcuts",
+            subtitle: "View and customise session, Pomodoro, navigation and view keyboard shortcuts.",
+            panelTitle: "Window shortcuts", section: .keyboard,
+            keywords: ["keyboard", "shortcuts", "keys", "cheatsheet", "commands", "customise", "customize", "pomodoro", "⌘k", "⌘f", "⌘,"]),
 
         // Haptics
         SettingsSearchEntry(
@@ -149,12 +149,12 @@ extension SettingsSearchEngine {
             panelTitle: "Starting and ending", section: .focus,
             keywords: ["resume", "continue today", "window"]),
 
-        // Categories
+        // Session Categories
         SettingsSearchEntry(
-            id: "categories.list", title: "Categories",
-            subtitle: "Create, rename, colour, icon, retire or restore work categories.",
-            panelTitle: "Categories", section: .categories,
-            keywords: ["new category", "category name", "colour", "color", "icon", "retire", "restore", "counts while watching", "work type"]),
+            id: "categories.list", title: "Session categories",
+            subtitle: "Create, rename, colour, icon, retire or restore session categories.",
+            panelTitle: "Session categories", section: .categories,
+            keywords: ["categories", "new category", "new session category", "category name", "colour", "color", "icon", "retire", "restore", "counts while watching", "work type"]),
 
         // Automation
         SettingsSearchEntry(

@@ -88,7 +88,7 @@ extension SelfTest {
     static func testSettingsGroupsContainOnlyBackedControls() -> [String] {
         var problems: [String] = []
         let expectedTitles = [
-            "General", "Sessions", "Categories", "Away", "Breaks", "Pomodoro", "Automatic sessions",
+            "General", "Sessions", "Session categories", "Away", "Breaks", "Pomodoro", "Automatic sessions",
             "Activity rules", "App categories", "Recording", "Appearance", "Privacy and data", "Updates", "About",
             "Labs", "Permissions", "Keyboard", "Haptics", "AI & Agents", "Story & History"
         ]

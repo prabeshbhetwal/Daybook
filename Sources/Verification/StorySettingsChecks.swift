@@ -31,7 +31,7 @@ enum StorySettingsChecks {
         ]
         if SettingsPage.allCases.map(\.title) != [
             "General", "Permissions", "Keyboard", "Haptics",
-            "Sessions & Goals", "Categories", "Automation", "App Categories", "Away", "Breaks", "Pomodoro",
+            "Sessions & Goals", "Session Categories", "Automation", "App Categories", "Away", "Breaks", "Pomodoro",
             "AI & Agents",
             "Appearance", "Story & History",
             "Privacy & Data", "About & Updates"

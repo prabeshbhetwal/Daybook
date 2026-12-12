@@ -68,8 +68,8 @@ final class CategoryEditorPanelModel: ObservableObject {
 
     static func title(for request: CategoryEditorRequest) -> String {
         switch request {
-        case .new: return "New Category"
-        case .edit: return "Edit Categories"
+        case .new: return "New Session Category"
+        case .edit: return "Edit Session Categories"
         }
     }
 
@@ -122,7 +122,7 @@ struct CategoryEditorPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelHeader(title: "Categories",
+            PanelHeader(title: "Session Categories",
                         subtitle: "What a session is filed under. Pick one to change it, or make a new one.",
                         onClose: onClose)
             VStack(alignment: .leading, spacing: Tokens.Space.m) {

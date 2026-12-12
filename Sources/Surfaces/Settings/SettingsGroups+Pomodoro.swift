@@ -164,13 +164,15 @@ extension SettingsGroups {
             }
             .padding(.leading, Tokens.Space.l)
             .disabled(!followsSession)
-            rowDivider
-            preferenceRow("During Agent Hand-Off") {
-                RowMenu("During Agent Hand-Off", selection: $model.pomodoroHandOffBehavior,
-                        options: PomodoroHandOffBehavior.allCases) { $0.title }
+            if model.offersHandOff {
+                rowDivider
+                preferenceRow("During Agent Hand-Off") {
+                    RowMenu("During Agent Hand-Off", selection: $model.pomodoroHandOffBehavior,
+                            options: PomodoroHandOffBehavior.allCases) { $0.title }
+                }
+                .padding(.leading, Tokens.Space.l)
+                .disabled(!followsSession)
             }
-            .padding(.leading, Tokens.Space.l)
-            .disabled(!followsSession)
         }
     }
 

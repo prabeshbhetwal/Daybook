@@ -226,7 +226,7 @@ struct SettingsGroups: View {
     }
 
     private var categories: some View {
-        SurfacePanel(title: "Categories", layout: layout) {
+        SurfacePanel(title: "Session categories", layout: layout) {
             CategoriesView(model: model)
         }
     }

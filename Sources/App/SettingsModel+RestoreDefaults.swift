@@ -20,6 +20,7 @@ extension SettingsModel {
 
         case .keyboard:
             setGlobalShortcut(.standard)
+            resetAllAppShortcuts()
 
         case .haptics:
             hapticsEnabled = true

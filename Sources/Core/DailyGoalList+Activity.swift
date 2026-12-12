@@ -95,7 +95,9 @@ extension DailyGoalList {
     }
 
     /// The purposes an activity limit can be on, in the catalogue's order.
-    static let limitablePurposes = AppPurpose.allCases.filter { !$0.isFocused }
+    static var limitablePurposes: [AppPurpose] {
+        AppPurpose.allCases.filter { !$0.isFocused }
+    }
 
     /// Each purpose's share of the day, by raw value. Fixed and user-overridden
     /// apps count their whole-day totals; ambiguous browsers contribute the

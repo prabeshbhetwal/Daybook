@@ -10,6 +10,7 @@ final class PersistenceStore {
         static let overrides = "fc.overrides"
         static let purposeOverrides = "fc.purposeOverrides"
         static let purposeOverrideChanges = "fc.purposeOverrideChanges"
+        static let appPurposes = "fc.appPurposes"
         static let dailyGoal = "fc.dailyGoal"
         static let autoSessions = "fc.autoSessions"
         static let rewardsEnabled = "fc.rewardsEnabled"
@@ -98,6 +99,7 @@ final class PersistenceStore {
         static let onboarded = "fc.onboarded"
         static let welcomeLeftAt = "fc.welcomeLeftAt"
         static let globalShortcut = "fc.globalShortcut"
+        static let appShortcuts = "fc.appShortcuts"
         static let skippedConfirmations = "fc.skippedConfirmations"
         static let nameSuggestionKept = "fc.nameSuggestionKept"
         static let backupSchedule = "fc.backupSchedule"
@@ -149,6 +151,8 @@ final class PersistenceStore {
         // a new store installs what it holds — including nothing, which puts
         // every built-in back to its default.
         WorkTypeCatalog.shared.apply(customisations: workTypeDefinitions)
+        AppPurposeCatalog.shared.apply(customisations: appPurposeDefinitions)
+        AppShortcutCatalog.shared.apply(overrides: appShortcutOverrides)
         migrateCategoryGoals()
     }
 
@@ -578,6 +582,20 @@ final class PersistenceStore {
         set { defaults.set(newValue, forKey: Key.purposeOverrides) }
     }
 
+    /// Edited built-in app categories and user-created app categories.
+    /// Built-ins without an entry here use `AppPurposeCatalog.builtInDefinitions`.
+    var appPurposeDefinitions: [AppPurposeDefinition] {
+        get { decode([AppPurposeDefinition].self, forKey: Key.appPurposes) ?? [] }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: Key.appPurposes)
+            } else {
+                _ = encodeAndStore(newValue, forKey: Key.appPurposes)
+            }
+            AppPurposeCatalog.shared.apply(customisations: newValue)
+        }
+    }
+
     /// When each app's category choice last changed (lowercased bundle id to seconds since 2001), so a
     /// summary kept from before the change is known to be stale and one kept after it is not.
     var purposeOverrideChanges: [String: Double] {
@@ -875,6 +893,20 @@ final class PersistenceStore {
             if let data = try? encoder.encode(GlobalShortcutPreference(shortcut: newValue)) {
                 defaults.set(data, forKey: Key.globalShortcut)
             }
+        }
+    }
+
+    /// Per-action overrides for Daybook's in-app window shortcuts. Missing
+    /// entries use each action's default chord.
+    var appShortcutOverrides: [String: AppShortcutBinding] {
+        get { decode([String: AppShortcutBinding].self, forKey: Key.appShortcuts) ?? [:] }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: Key.appShortcuts)
+            } else {
+                _ = encodeAndStore(newValue, forKey: Key.appShortcuts)
+            }
+            AppShortcutCatalog.shared.apply(overrides: newValue)
         }
     }
 
@@ -1238,7 +1270,7 @@ final class PersistenceStore {
     func removeAll() {
         let keys = [Key.state, Key.overrides, Key.threshold, Key.name,
                     Key.menuSessions, Key.menuApps, Key.trackingDisabled,
-                    Key.purposeOverrides, Key.purposeOverrideChanges, Key.dailyGoal, Key.autoSessions,
+                    Key.purposeOverrides, Key.purposeOverrideChanges, Key.appPurposes, Key.dailyGoal, Key.autoSessions,
                     Key.rewardsEnabled, Key.hapticsEnabled, Key.hapticStrength, Key.hapticStyle, Key.hapticDuration, Key.rewardLog, Key.learning,
                     Key.useAppleIntelligence, Key.yesterdayNoteDismissedDay,
                     Key.logGrouping,
@@ -1263,7 +1295,7 @@ final class PersistenceStore {
                     Key.continueWindow, Key.defaultWorkType, Key.menuBarShowsTime,
                     Key.showsMenuBarIcon, Key.dockIconMode, Key.nameCategoryKept,
                     Key.paceWindowDays, Key.suggestionWindowDays, Key.breakTiersDisabled,
-                    Key.quietFold, Key.welcomeLeftAt, Key.globalShortcut, Key.skippedConfirmations,
+                    Key.quietFold, Key.welcomeLeftAt, Key.globalShortcut, Key.appShortcuts, Key.skippedConfirmations,
                     Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupLog,
                     Key.backupOfferPending, Key.recentActivities, Key.onboarded,
                     Key.activePomodoro, Key.pomodoroPreset, Key.pomodoroCustom, Key.pomodoroCycleMode,
@@ -1280,5 +1312,7 @@ final class PersistenceStore {
         }
         cachedGoalResults = nil
         WorkTypeCatalog.shared.apply(customisations: [])
+        AppPurposeCatalog.shared.apply(customisations: [])
+        AppShortcutCatalog.shared.apply(overrides: [:])
     }
 }

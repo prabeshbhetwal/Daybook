@@ -122,7 +122,7 @@ final class CategoryEditorState: ObservableObject, FormDraft {
             symbolName = trimmed
             validationMessage = nil
         } else {
-            validationMessage = "No SF Symbol is called “\(trimmed)”."
+            validationMessage = "No system icon has that name."
         }
     }
 
@@ -192,7 +192,7 @@ struct CategoriesView: View {
                         .foregroundStyle(StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: Tokens.Space.m)
-                    Button("New Category") {
+                    Button("New Session Category") {
                         editor.beginNew()
                         editor.requestFocus()
                     }
@@ -324,6 +324,7 @@ struct CategoryEditorForm: View {
     /// so a picker that opened the form can select what was just made.
     var onSaved: ((WorkTypeDefinition, Bool) -> Void)?
     @StateObject private var confirmingReset = BoolBox()
+    @State private var showsCustomIconField = false
     @FocusState private var nameFocused: Bool
 
     private var selectedDefinition: WorkTypeDefinition? {
@@ -339,7 +340,7 @@ struct CategoryEditorForm: View {
                              symbolOverride: editor.symbolName,
                              hueOverride: editor.selectedID == WorkType.breakTime.rawValue ? .grey : editor.hue)
                 VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                    Text(isNew ? "New category" : (editor.isBuiltIn ? "Built-in category" : "Your category"))
+                    Text(isNew ? "New session category" : (editor.isBuiltIn ? "Built-in session category" : "Your session category"))
                         .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                     TextField("Category name", text: $editor.name)
@@ -379,7 +380,7 @@ struct CategoryEditorForm: View {
                     .accessibilityLabel("Category error: \(message)")
             }
             HStack(spacing: Tokens.Space.s) {
-                Button(isNew ? "Add Category" : "Save", action: save)
+                Button(isNew ? "Add Session Category" : "Save", action: save)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                 // No Escape shortcut here: the sheet's or panel's own Close
@@ -431,8 +432,14 @@ struct CategoryEditorForm: View {
         .preference(key: OpenInlineFormKey.self,
                     value: OpenInlineForm(name: "category", cancel: onFinished))
         .announcesChanges(to: editor.validationMessage)
-        .onAppear(perform: takeFocusIfAsked)
+        .onAppear {
+            showsCustomIconField = !editor.typedSymbol.isEmpty
+            takeFocusIfAsked()
+        }
         .onChange(of: editor.focusRequest) { takeFocusIfAsked() }
+        .onChange(of: editor.selectedID) {
+            showsCustomIconField = !editor.typedSymbol.isEmpty
+        }
     }
 
     private func takeFocusIfAsked() {
@@ -510,16 +517,21 @@ struct CategoryEditorForm: View {
             }
             if editor.iconMode == .symbol {
                 symbolGrid
-                HStack(spacing: Tokens.Space.s) {
-                    TextField("Or any SF Symbol name, such as “cpu.fill”", text: $editor.typedSymbol)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 320.zoomed)
-                        .onSubmit { editor.acceptTypedSymbol() }
-                        .accessibilityLabel("SF Symbol name")
-                    Button("Use") { editor.acceptTypedSymbol() }
-                        .disabled(editor.typedSymbol.trimmingCharacters(in: .whitespaces).isEmpty)
-                        .accessibilityLabel("Use symbol")
+                DisclosureGroup("Custom system icon", isExpanded: $showsCustomIconField) {
+                    HStack(spacing: Tokens.Space.s) {
+                        TextField("System icon name, such as “cpu.fill”", text: $editor.typedSymbol)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 320.zoomed)
+                            .onSubmit { editor.acceptTypedSymbol() }
+                            .accessibilityLabel("System icon name")
+                        Button("Use") { editor.acceptTypedSymbol() }
+                            .disabled(editor.typedSymbol.trimmingCharacters(in: .whitespaces).isEmpty)
+                            .accessibilityLabel("Use system icon")
+                    }
+                    .padding(.top, Tokens.Space.xs)
                 }
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
             } else {
                 glyphPane
             }

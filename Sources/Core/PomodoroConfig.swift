@@ -68,6 +68,14 @@ enum PomodoroCycleMode: String, Codable, CaseIterable {
         case .singleBlock: return "Single block"
         }
     }
+
+    /// Compact form for narrow surfaces such as the menu-bar popover row.
+    var shortTitle: String {
+        switch self {
+        case .repeating: return "Repeating"
+        case .singleBlock: return "Single"
+        }
+    }
 }
 
 /// Resolved Pomodoro durations in seconds for one run.
@@ -175,8 +183,8 @@ enum PomodoroMenuBarMode: String, Codable, CaseIterable {
     var title: String {
         switch self {
         case .pomodoroOnly: return "Pomodoro only"
-        case .pomodoroLeftSessionRight: return "Pomodoro left · Session right"
-        case .sessionLeftPomodoroRight: return "Session left · Pomodoro right"
+        case .pomodoroLeftSessionRight: return "Pomodoro · Session"
+        case .sessionLeftPomodoroRight: return "Session · Pomodoro"
         case .sessionOnly: return "Session only"
         }
     }
@@ -234,7 +242,7 @@ enum PomodoroIdleStartBehavior: String, Codable, CaseIterable {
         switch self {
         case .startFocusSession: return "Start a focus session"
         case .standalone: return "Run standalone"
-        case .requireRunningSession: return "Require a running session"
+        case .requireRunningSession: return "Only during a session"
         }
     }
 }
@@ -259,8 +267,8 @@ enum PomodoroPauseBehavior: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .pauseWithSession: return "Pause Pomodoro with session"
-        case .independentWallClock: return "Keep ticking independently"
+        case .pauseWithSession: return "Pause with session"
+        case .independentWallClock: return "Keep ticking"
         }
     }
 }
@@ -273,9 +281,9 @@ enum PomodoroAwayBehavior: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .followSessionHonestly: return "Follow your answer honestly"
-        case .excludeAwayAutoResume: return "Keep away time out and resume"
-        case .requireManualResume: return "Wait for manual resume"
+        case .followSessionHonestly: return "Follow your answer"
+        case .excludeAwayAutoResume: return "Exclude away, resume"
+        case .requireManualResume: return "Wait to resume"
         }
     }
 }

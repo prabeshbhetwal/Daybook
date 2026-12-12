@@ -5,16 +5,27 @@ This file drives both GitHub Release notes and in-app update descriptions.
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-12
+
 ### Added
+- **Custom App Categories:** Create, edit and delete your own App Categories with a custom name, icon, colour and assigned apps in **Settings › App Categories**, and choose whether each category counts towards Focus Score (for daily goals) or carries a daily limit.
+- **Customisable window shortcuts:** Click any in-app command in **Settings › Keyboard** to record a new key combination, clear it or reset it to default, with conflict and macOS reserved-shortcut checks.
 - **What's New in Settings:** Open release notes for your installed version straight from **Settings › About & Updates**.
 - **Copy Diagnostics:** Copy version, macOS details and local recovery status from the collapsed **Troubleshooting & local diagnostics** section in one click.
 - **Awards discoverability:** View **Awards** from Today's goals even before a streak starts.
 
 ### Changed
+- **Session Categories and App Categories:** Renamed **Categories** to **Session Categories** across Settings so session filing and per-app categories stay clearly distinct, tucked custom system icon entry into a collapsed disclosure, and cleaned up Add Goal hints.
+- **Polished Keyboard Settings:** Organised shortcuts into **Global shortcut** and grouped **Window shortcuts** (**Session**, **Pomodoro**, **Navigation** and **View**) with macOS keycap chips and Pomodoro shortcuts listed alongside session controls.
+- **Cleaner Pomodoro controls and copy:** Matched the active Pomodoro card in the menu-bar popover to the focus timer layout with balanced action buttons, tightened popover and Settings dropdown labels so nothing truncates, and hid the Agent Hand-Off Pomodoro option when Agent Hand-Off is off.
 - **Cleaner Settings organisation:** Merged **Updates** and **About** into **About & Updates**, and folded the experimental **Hand off to agent** switch into **AI & Agents**.
 - **Progressive disclosure in Settings:** Folded **Weekday plan**, **Overrides** and **Diagnostics** behind calm summary disclosures, tucked legacy agent setup under **Manual setup & other tools**, and hid inactive break reminder cards and automatic backup retention rows when turned off.
 - **Clearer everyday wording:** Removed internal filenames, bundle identifiers, raw folder paths, transport labels and permanently disabled browser-signal switches on unsupported macOS versions.
 - **Accurate tour and Ask links:** Updated onboarding tour cards, Ask Daybook guides and Settings pointers to match the current Settings layout.
+
+### Fixed
+- **Backups while AI coding tool hooks are running:** Automatic and manual backups now skip live local socket files before copying instead of failing mid-backup.
+- **Active Pomodoro popover clipping:** Fixed the duplicate `+ +5m` label and stopped active Pomodoro action buttons from pushing popover edges out of frame.
 
 ## [1.10.0] - 2026-12-12
 

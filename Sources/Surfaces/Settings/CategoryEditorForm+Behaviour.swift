@@ -37,7 +37,7 @@ extension CategoryEditorForm {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
             if Self.offersFocusSetting(for: editor.selectedID) {
-                Toggle("Counts toward focus goals", isOn: $editor.countsTowardFocus)
+                Toggle("Counts towards focus goals", isOn: $editor.countsTowardFocus)
                     .toggleStyle(.switch)
                     .controlSize(Tokens.Zoom.controlSize(.mini))
                 Text("Off, its sessions are still recorded but add nothing to focus time or goals.")
