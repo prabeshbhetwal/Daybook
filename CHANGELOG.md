@@ -5,6 +5,12 @@ This file drives both GitHub Release notes and in-app update descriptions.
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-12
+
+### Fixed
+- **Side-by-side Pomodoro timers in the menu bar:** Choosing **Pomodoro · Session** or **Session · Pomodoro** now shows both timers together with the separator instead of dropping the second timer.
+- **Menu bar timer icon and steady digits:** The **Goal ring + timer** icon style now displays its timer mark beside the Pomodoro countdown in every layout, with fixed-width digits that stay still as seconds tick and proper dimming when paused.
+
 ## [1.11.0] - 2026-12-12
 
 ### Added
