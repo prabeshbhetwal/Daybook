@@ -29,7 +29,7 @@ struct SettingsSearchResultsView: View {
             HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text("Search results")
-                        .font(Tokens.Typography.title)
+                        .font(Tokens.Typography.headline)
                         .accessibilityAddTraits(.isHeader)
                     Text(hits.count == 1
                          ? "1 matching setting for “\(query)”"
@@ -46,7 +46,7 @@ struct SettingsSearchResultsView: View {
 
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                 Text("Top matches")
-                    .font(Tokens.Typography.label)
+                    .font(Tokens.Typography.settingsHeading)
                     .padding(.horizontal, Tokens.Space.xs)
                     .accessibilityAddTraits(.isHeader)
 
@@ -68,7 +68,7 @@ struct SettingsSearchResultsView: View {
             if !matchingSections.isEmpty {
                 VStack(alignment: .leading, spacing: Tokens.Space.m) {
                     Text("Live settings")
-                        .font(Tokens.Typography.label)
+                        .font(Tokens.Typography.settingsHeading)
                         .padding(.horizontal, Tokens.Space.xs)
                         .accessibilityAddTraits(.isHeader)
 
@@ -78,7 +78,7 @@ struct SettingsSearchResultsView: View {
                             HStack(spacing: Tokens.Space.xs) {
                                 SettingsPageIconTile(page: page, size: .mini)
                                 Text(page.title)
-                                    .font(Tokens.Typography.caption)
+                                    .font(Tokens.Typography.groupLabel)
                                     .foregroundStyle(StoryStyle.supportingInk)
                                 Spacer(minLength: Tokens.Space.s)
                                 Button("Open \(page.title)") {
@@ -104,15 +104,15 @@ struct SettingsSearchResultsView: View {
                 SettingsPageIconTile(page: hit.entry.page, size: .result)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text(hit.entry.title)
-                        .font(Tokens.Typography.rowTitle)
+                        .font(Tokens.Typography.settingsRow)
                     Text(hit.entry.subtitle)
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.meta)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .lineLimit(1)
                 }
                 Spacer(minLength: Tokens.Space.s)
                 Text(hit.entry.page.title)
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.pill)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .padding(.horizontal, Tokens.Space.s)
                     .padding(.vertical, 3.zoomed)

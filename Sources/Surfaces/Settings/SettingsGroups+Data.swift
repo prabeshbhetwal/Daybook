@@ -49,8 +49,10 @@ extension SettingsGroups {
                 HStack(spacing: Tokens.Space.s) {
                     if model.backupDestination != .iCloudDrive {
                         Button("Use iCloud Drive") { model.backupDestination = .iCloudDrive }
+                            .buttonStyle(.bordered)
                     }
                     Button("Choose Folder…") { model.chooseBackupFolder() }
+                        .buttonStyle(.bordered)
                         .accessibilityHint("Picks another disk or folder for backups")
                 }
             }
@@ -195,8 +197,7 @@ extension SettingsGroups {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .controlSize(Tokens.Zoom.controlSize(.regular))
-                    .frame(minWidth: 280.zoomed)
+                    .fixedSize()
                     .disabled(model.updater == nil || !model.checksForUpdatesAutomatically)
                     .accessibilityLabel("How often to check for updates")
                 }
@@ -293,10 +294,10 @@ private struct DiagnosticsDisclosurePanel: View {
             } label: {
                 HStack(spacing: Tokens.Space.s) {
                     Text("Troubleshooting & local diagnostics")
-                        .font(Tokens.Typography.rowTitle)
+                        .font(Tokens.Typography.settingsRow)
                     Spacer(minLength: Tokens.Space.s)
                     Text(summaryText)
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.pill)
                         .foregroundStyle(model.diagnostics.hasRecoveryWarning
                                          ? StoryStyle.attentionInk : StoryStyle.supportingInk)
                 }
@@ -319,14 +320,14 @@ struct PrivacyDisclosureView: View {
                 VStack(alignment: .leading, spacing: Tokens.Space.s) {
                     HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
                         Text(section.title)
-                            .font(Tokens.Typography.rowTitle)
+                            .font(Tokens.Typography.settingsRow)
                             .foregroundStyle(.primary)
                             .accessibilityAddTraits(.isHeader)
                         if let subtitle = section.subtitle {
                             Text(subtitle)
-                                .font(Tokens.Typography.caption)
+                                .font(Tokens.Typography.pill)
                                 .foregroundStyle(StoryStyle.supportingInk)
-                                .padding(.horizontal, Tokens.Space.xs)
+                                .padding(.horizontal, 6.zoomed)
                                 .padding(.vertical, 2.zoomed)
                                 .background(StoryStyle.canvas, in: Capsule())
                         }

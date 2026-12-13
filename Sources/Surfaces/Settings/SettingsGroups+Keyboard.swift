@@ -20,7 +20,7 @@ extension SettingsGroups {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(alignment: .center, spacing: Tokens.Space.m) {
                 Text("Start or end a session from any app")
-                    .font(Tokens.Typography.rowTitle)
+                    .font(Tokens.Typography.settingsRow)
                 Spacer(minLength: Tokens.Space.m)
                 HStack(spacing: Tokens.Space.xs) {
                     ShortcutRecorder(shortcut: model.globalShortcut) { model.setGlobalShortcut($0) }
@@ -129,7 +129,7 @@ private struct WindowShortcutsSection: View {
     private func groupBlock(_ group: AppShortcutGroup) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             Text(group.title)
-                .font(Tokens.Typography.label)
+                .font(Tokens.Typography.groupLabel)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .padding(.top, Tokens.Space.xs)
                 .accessibilityAddTraits(.isHeader)
@@ -146,7 +146,7 @@ private struct WindowShortcutsSection: View {
 
             if group == .session {
                 Text(SettingsGroups.pauseOrAwayNote)
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.meta)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, Tokens.Space.xs)
@@ -161,7 +161,7 @@ private struct WindowShortcutsSection: View {
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(alignment: .center, spacing: Tokens.Space.m) {
                 Text(action.title)
-                    .font(Tokens.Typography.rowTitle)
+                    .font(Tokens.Typography.settingsRow)
                 Spacer(minLength: Tokens.Space.m)
                 HStack(spacing: Tokens.Space.xs) {
                     if customized {

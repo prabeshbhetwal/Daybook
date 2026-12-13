@@ -15,7 +15,7 @@ struct SettingsPageIconTile: View {
             case .mini: return 18.zoomed
             case .sidebar: return 22.zoomed
             case .result: return 24.zoomed
-            case .hero: return 36.zoomed
+            case .hero: return 32.zoomed
             }
         }
 
@@ -24,7 +24,7 @@ struct SettingsPageIconTile: View {
             case .mini: return 5.zoomed
             case .sidebar: return 6.zoomed
             case .result: return 6.zoomed
-            case .hero: return 9.zoomed
+            case .hero: return 8.zoomed
             }
         }
 
@@ -76,24 +76,31 @@ struct SettingsSidebarList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                    ForEach(visibleGroups, id: \.group.id) { bucket in
-                        VStack(alignment: .leading, spacing: 2.zoomed) {
-                            Text(bucket.group.title)
-                                .font(Tokens.Typography.caption)
-                                .foregroundStyle(StoryStyle.supportingInk)
-                                .padding(.horizontal, Tokens.Space.s)
-                                .padding(.bottom, 2.zoomed)
-                                .accessibilityAddTraits(.isHeader)
-                            ForEach(bucket.pages) { page in
-                                row(for: page)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                        ForEach(visibleGroups, id: \.group.id) { bucket in
+                            VStack(alignment: .leading, spacing: 2.zoomed) {
+                                Text(bucket.group.title)
+                                    .font(Tokens.Typography.groupLabel)
+                                    .foregroundStyle(StoryStyle.supportingInk)
+                                    .padding(.horizontal, Tokens.Space.s)
+                                    .padding(.bottom, 2.zoomed)
+                                    .accessibilityAddTraits(.isHeader)
+                                ForEach(bucket.pages) { page in
+                                    row(for: page)
+                                        .id(page)
+                                }
                             }
                         }
                     }
+                    .padding(.horizontal, Tokens.Space.s)
+                    .padding(.vertical, Tokens.Space.m)
                 }
-                .padding(.horizontal, Tokens.Space.s)
-                .padding(.vertical, Tokens.Space.m)
+                .onAppear { proxy.scrollTo(selected) }
+                .onChange(of: selected) { _, next in
+                    proxy.scrollTo(next)
+                }
             }
             Divider()
                 .padding(.horizontal, Tokens.Space.s)
@@ -164,10 +171,10 @@ struct SettingsSidebarList: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Daybook")
-                    .font(Tokens.Typography.label)
+                    .font(Tokens.Typography.settingsRow)
                 if !appVersion.isEmpty {
                     Text(appVersion)
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.meta)
                         .foregroundStyle(StoryStyle.supportingInk)
                 }
             }

@@ -39,11 +39,12 @@ struct AppCategoriesView: View {
     @State private var query = ""
     @State private var filter: Filter = .recentlyUsed
     @State private var showsEverythingElse = false
+    @State private var showsAllSuggestions = false
     @State private var consumedSearchID: UInt64 = 0
     @State private var initializedFilter = false
-    @StateObject private var dismissedSuggestions = DismissedSuggestionsBox()
 
     private static let editorID = "app-category-editor"
+    private static let initialSuggestionLimit = 3
 
     init(model: SettingsModel) {
         self.model = model
@@ -80,7 +81,7 @@ struct AppCategoriesView: View {
             ? []
             : Self.visibleSuggestions(model.appCategorySuggestions,
                                       overrides: overrides,
-                                      dismissed: dismissedSuggestions.ids)
+                                      dismissed: model.dismissedAppCategorySuggestions)
         let byPurpose = Dictionary(grouping: shown) {
             PurposeMap.shownPurpose(for: $0.bundleID, overrides: overrides)
         }
@@ -127,6 +128,8 @@ struct AppCategoriesView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel("Filter apps")
                 searchField
                 if shown.isEmpty {
@@ -164,9 +167,7 @@ struct AppCategoriesView: View {
     /// Clickable catalogue chips for every built-in and custom app category so
     /// any category can be renamed, re-coloured, or populated with apps in one click.
     private var categoryPaletteRow: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 132.zoomed, maximum: 200.zoomed), spacing: Tokens.Space.xs)],
-                  alignment: .leading,
-                  spacing: Tokens.Space.xs) {
+        ChipFlow(spacing: Tokens.Space.xs) {
             ForEach(catalog.allDefinitions) { definition in
                 let purpose = definition.appPurpose
                 let isSelected = editor.selectedID == definition.id
@@ -178,32 +179,31 @@ struct AppCategoriesView: View {
                         editor.requestFocus()
                     }
                 } label: {
-                    HStack(spacing: Tokens.Space.xs) {
+                    HStack(spacing: 5.zoomed) {
                         Image(systemName: definition.symbolName)
                             .font(Tokens.Typography.caption)
                             .foregroundStyle(StoryStyle.ink(definition.hue))
                             .accessibilityHidden(true)
                         Text(definition.name)
-                            .font(Tokens.Typography.caption.weight(isSelected ? .semibold : .medium))
+                            .font(Tokens.Typography.pill.weight(isSelected ? .semibold : .medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
-                        Spacer(minLength: 0)
                         if !purpose.isBuiltIn {
                             Text("Yours")
-                                .font(Tokens.Typography.caption)
+                                .font(Tokens.Typography.meta)
                                 .foregroundStyle(StoryStyle.supportingInk)
                         }
                     }
                     .padding(.horizontal, Tokens.Space.s)
                     .padding(.vertical, 5.zoomed)
-                    .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTargetSize, alignment: .leading)
-                    .background(isSelected ? Tokens.Colour.focus.opacity(0.14) : StoryStyle.well,
-                                in: RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
+                    .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                    .background(isSelected ? Tokens.Colour.focus.opacity(0.14) : Tokens.Colour.surface,
+                                in: Capsule())
+                    .overlay(Capsule()
                         .strokeBorder(isSelected ? Tokens.Colour.focus : Tokens.Colour.line, lineWidth: 1))
-                    .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
+                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
                 .help("Edit \(definition.name)")
                 .accessibilityLabel("\(definition.name)\(purpose.isBuiltIn ? "" : ", your app category")")
                 .accessibilityHint("Edit this app category")
@@ -233,17 +233,40 @@ struct AppCategoriesView: View {
     }
 
     private func suggestionsBlock(_ suggestions: [AppCategorySuggestion]) -> some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Text("Suggested from your usage")
-                .font(Tokens.Typography.label)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(suggestions) { suggestion in
+        let displayed = showsAllSuggestions
+            ? suggestions
+            : Array(suggestions.prefix(Self.initialSuggestionLimit))
+        let hiddenCount = max(0, suggestions.count - displayed.count)
+
+        return VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                Text("Suggested from your usage")
+                    .font(Tokens.Typography.groupLabel)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if suggestions.count > 1 {
+                    Button("Dismiss All") {
+                        model.dismissAppCategorySuggestions(suggestions.map(\.bundleID))
+                    }
+                    .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                    .accessibilityLabel("Dismiss all app category suggestions")
+                }
+            }
+            ForEach(Array(displayed.enumerated()), id: \.element.id) { index, suggestion in
+                if index > 0 { Divider().opacity(0.6) }
                 suggestionRow(suggestion)
             }
+            if hiddenCount > 0 {
+                Button("Show \(hiddenCount) more") { showsAllSuggestions = true }
+                    .buttonStyle(StoryLinkStyle())
+            } else if showsAllSuggestions && suggestions.count > Self.initialSuggestionLimit {
+                Button("Show fewer") { showsAllSuggestions = false }
+                    .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+            }
         }
-        .padding(Tokens.Space.s)
-        .background(StoryStyle.well, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+        .padding(Tokens.Space.m)
+        .background(Tokens.Colour.surface, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
             .strokeBorder(Tokens.Colour.line, lineWidth: 1))
     }
@@ -254,18 +277,18 @@ struct AppCategoriesView: View {
             VStack(alignment: .leading, spacing: 2.zoomed) {
                 HStack(spacing: Tokens.Space.xs) {
                     Text(suggestion.appName)
-                        .font(Tokens.Typography.control)
+                        .font(Tokens.Typography.settingsRow)
                         .lineLimit(1)
                     Image(systemName: "arrow.right")
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.micro)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .accessibilityHidden(true)
                     AppPurposeLabel(purpose: suggestion.suggestedPurpose)
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.pill)
                         .foregroundStyle(StoryStyle.ink(suggestion.suggestedPurpose.hue))
                 }
                 Text(suggestion.reason)
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.meta)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -278,7 +301,7 @@ struct AppCategoriesView: View {
                 .buttonStyle(StoryLinkStyle())
                 .accessibilityLabel("Set \(suggestion.appName) to \(suggestion.suggestedPurpose.displayName)")
                 Button("Dismiss") {
-                    dismissedSuggestions.ids.insert(suggestion.id)
+                    model.dismissAppCategorySuggestion(bundleID: suggestion.bundleID)
                 }
                 .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
                 .accessibilityLabel("Dismiss suggestion for \(suggestion.appName)")
@@ -315,7 +338,7 @@ struct AppCategoriesView: View {
         let folded = purpose == .utility && filter == .allApps && !isSearching && !showsEverythingElse
         return VStack(alignment: .leading, spacing: 2.zoomed) {
             HStack(spacing: Tokens.Space.s) {
-                AppPurposeLabel(purpose: purpose).font(Tokens.Typography.label)
+                AppPurposeLabel(purpose: purpose).font(Tokens.Typography.settingsHeading)
                 Text("\(apps.count)").monospacedDigit()
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                 Spacer(minLength: 0)
@@ -338,11 +361,14 @@ struct AppCategoriesView: View {
             if !folded {
                 if apps.isEmpty {
                     Text("No apps assigned yet. Choose Edit or pick this category on any app below.")
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.meta)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .padding(.vertical, Tokens.Space.xs)
                 } else {
-                    ForEach(apps) { app in row(app, purpose) }
+                    ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
+                        if index > 0 { Divider().opacity(0.45) }
+                        row(app, purpose)
+                    }
                 }
             }
         }
@@ -351,10 +377,10 @@ struct AppCategoriesView: View {
     private func row(_ app: InstalledApplication, _ purpose: AppPurpose) -> some View {
         let source = PurposeMap.source(for: app.bundleID, overrides: overrides)
         return HStack(spacing: Tokens.Space.s) {
-            AppIcon(bundleID: app.bundleID, size: 22.zoomed, appName: app.name)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(app.name).font(Tokens.Typography.control).lineLimit(1)
-                Text(source.label).font(Tokens.Typography.caption)
+            AppIcon(bundleID: app.bundleID, size: 24.zoomed, appName: app.name)
+            VStack(alignment: .leading, spacing: 2.zoomed) {
+                Text(app.name).font(Tokens.Typography.settingsRow).lineLimit(1)
+                Text(source.label).font(Tokens.Typography.meta)
                     .foregroundStyle(StoryStyle.supportingInk)
             }
             Spacer(minLength: Tokens.Space.s)
@@ -362,7 +388,7 @@ struct AppCategoriesView: View {
                 model.purposeOverrides = PurposeMap.settingOverride(choice, for: app.bundleID, in: overrides)
             }
         }
-        .padding(.vertical, 3.zoomed)
+        .padding(.vertical, 4.zoomed)
         .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
     }
 
@@ -483,9 +509,4 @@ struct AppCategoriesView: View {
         let tail = bundleID.split(separator: ".").last.map(String.init) ?? bundleID
         return tail.isEmpty ? bundleID : tail
     }
-}
-
-/// In-session dismissed learned suggestions for `AppCategoriesView`.
-private final class DismissedSuggestionsBox: ObservableObject {
-    @Published var ids: Set<String> = []
 }

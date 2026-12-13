@@ -92,7 +92,8 @@ struct SettingsWindowContent: View {
                 }
             }
             .environment(\.haptics) { moment in settings.playHaptic(moment) }
-            .tint(StoryStyle.action)
+            // Keep native neutral macOS button bezels and segmented pickers;
+            // accent tint is applied selectively to switches, links and focus rings.
             // Closing the window is closing Settings. A sheet the main window
             // opened since is not this window's to take down.
             .onDisappear { if navigation.sheet == .settings { navigation.closeSheet() } }

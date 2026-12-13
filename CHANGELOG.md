@@ -5,6 +5,20 @@ This file drives both GitHub Release notes and in-app update descriptions.
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-13
+
+### Added
+- **Visual Appearance settings:** Choose **System**, **Light** or **Dark** using interactive mini-window preview cards alongside visual **Comfortable** and **Compact** density cards, an updated **Zoom** slider and a live preview row in **Settings › Appearance**.
+
+### Changed
+- **Permissions preserved across future updates:** Release builds are now signed with a persistent code-signing identity and verified before shipping, so after one final re-approval when updating from an older build, macOS keeps **Input Monitoring** (MX Master 4 haptics) and **Accessibility** grants intact across every future in-app update.
+- **Industry-standard Settings sidebar:** Moved **Appearance** directly under **General** in the **App** section, grouped **Permissions** beside **Privacy & Data** under **Daybook**, removed the stranded Presentation group and made the sidebar automatically scroll deep-linked bottom sections into view.
+- **Calmer native controls and clearer typography:** Un-stretched Settings dropdown menus and segmented controls so short options hug their labels cleanly, removed the harsh blue tint wash from buttons and segmented pickers, kept button sizes steady at every zoom level, removed duplicate permission buttons and refined section heading, row label and supporting text sizes.
+- **Cleaner App Categories page:** Replaced boxy category tiles with wrapping capsule pills, left-aligned the view filter with the search bar and capped suggestions with **Show more** and **Dismiss All** controls.
+
+### Fixed
+- **Irrelevant App Category suggestions:** Ambiguous browsers and generalist overrides (such as Research or Utility) no longer flood **Settings › App Categories** with unrelated suggestions, and dismissed suggestions stay dismissed across relaunches.
+
 ## [1.11.1] - 2026-12-12
 
 ### Fixed

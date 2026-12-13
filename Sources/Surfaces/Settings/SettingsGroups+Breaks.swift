@@ -24,10 +24,12 @@ extension SettingsGroups {
                         } label: {
                             Label("Play", systemImage: "play.fill")
                         }
+                        .buttonStyle(.bordered)
                         .accessibilityLabel("Play the break-over sound")
                         Toggle("Play a sound when a break is over", isOn: $model.breakOverSound)
                             .labelsHidden()
                             .toggleStyle(.switch)
+                            .tint(Tokens.Colour.focus)
                             .controlSize(Tokens.Zoom.controlSize(.mini))
                     }
                 }
@@ -266,10 +268,10 @@ private struct WeekdayPlanDisclosurePanel: View {
             } label: {
                 HStack(spacing: Tokens.Space.s) {
                     Text("Customise by day of the week")
-                        .font(Tokens.Typography.rowTitle)
+                        .font(Tokens.Typography.settingsRow)
                     Spacer(minLength: Tokens.Space.s)
                     Text(summary)
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.meta)
                         .foregroundStyle(customDayCount > 0 ? StoryStyle.focus : StoryStyle.supportingInk)
                 }
             }
@@ -318,10 +320,10 @@ private struct BreakOverridesDisclosurePanel: View {
             } label: {
                 HStack(spacing: Tokens.Space.s) {
                     Text("Temporary schedule changes")
-                        .font(Tokens.Typography.rowTitle)
+                        .font(Tokens.Typography.settingsRow)
                     Spacer(minLength: Tokens.Space.s)
                     Text(summary)
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.meta)
                         .foregroundStyle(activeCount > 0 ? StoryStyle.focus : StoryStyle.supportingInk)
                 }
             }

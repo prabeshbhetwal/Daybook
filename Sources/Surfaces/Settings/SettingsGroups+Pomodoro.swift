@@ -34,8 +34,7 @@ extension SettingsGroups {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .controlSize(Tokens.Zoom.controlSize(.regular))
-                .frame(minWidth: 240.zoomed)
+                .fixedSize()
                 .accessibilityLabel("Cycle mode")
             }
         }
@@ -107,8 +106,7 @@ extension SettingsGroups {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .controlSize(Tokens.Zoom.controlSize(.regular))
-                .frame(minWidth: 180.zoomed)
+                .fixedSize()
                 .accessibilityLabel("Countdown format")
             }
             .disabled(!iconOn || !showsPomodoro)
@@ -121,8 +119,7 @@ extension SettingsGroups {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .controlSize(Tokens.Zoom.controlSize(.regular))
-                .frame(minWidth: 230.zoomed)
+                .fixedSize()
                 .accessibilityLabel("Menu bar icon")
             }
             .disabled(!iconOn || !showsPomodoro)
@@ -195,10 +192,12 @@ extension SettingsGroups {
                     } label: {
                         Label("Play", systemImage: "play.fill")
                     }
+                    .buttonStyle(.bordered)
                     .accessibilityLabel("Play the Pomodoro round-end sound")
                     Toggle("Play a sound when a round ends", isOn: $model.pomodoroWorkEndSound)
                         .labelsHidden()
                         .toggleStyle(.switch)
+                        .tint(Tokens.Colour.focus)
                         .controlSize(Tokens.Zoom.controlSize(.mini))
                 }
             }

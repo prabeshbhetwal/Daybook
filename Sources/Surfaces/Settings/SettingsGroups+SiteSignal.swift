@@ -39,15 +39,14 @@ private struct SiteSignalPanel: View {
                                  isOn: $model.isOn)
                     .disabled(!model.canChangeSwitch)
                 if model.state == .awaitingPermission {
-                    groups.systemSettingsRow("Nothing is read until Daybook is allowed in Privacy & Security › Accessibility.",
-                                             button: "Open Accessibility Settings",
-                                             action: model.openAccessibilitySettings)
+                    groups.explanation("Nothing is read until Daybook is allowed in Privacy & Security › Accessibility.")
                     AccessibilityFixBox(onOpenSettings: model.openAccessibilitySettings, compact: false)
                 }
                 if model.canChangeApps {
                     groups.rowDivider
                     groups.preferenceRow("Apps Daybook reads") {
                         Button("Change Apps…") { model.changeApps(from: .siteSignalPanel) }
+                            .buttonStyle(.bordered)
                             .accessibilityHint("Chooses the apps whose front tab Daybook reads")
                     }
                 }
@@ -86,13 +85,14 @@ private struct SiteSignalPanel: View {
         ForEach(model.rememberedSites) { site in
             HStack(spacing: Tokens.Space.m) {
                 Text(site.name)
-                    .font(Tokens.Typography.rowTitle)
+                    .font(Tokens.Typography.settingsRow)
                     .textSelection(.enabled)
                 Spacer(minLength: Tokens.Space.m)
                 Text(site.kind.displayName)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                 Button("Remove") { model.forget(site.name) }
+                    .buttonStyle(.bordered)
                     .accessibilityLabel("Remove \(site.name)")
             }
         }
@@ -104,6 +104,7 @@ private struct SiteSignalPanel: View {
             RowMenu("Kind of site", selection: $model.newSiteKind, options: SiteKind.allCases) { $0.displayName }
                 .fixedSize()
             Button("Add", action: model.addSite)
+                .buttonStyle(.bordered)
                 .disabled(!model.canAdd)
                 .accessibilityHint("Remembers the site with the kind chosen beside it")
         }
@@ -113,7 +114,7 @@ private struct SiteSignalPanel: View {
     private var whatDaybookSees: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             Text("What Daybook can see now")
-                .font(Tokens.Typography.label)
+                .font(Tokens.Typography.settingsHeading)
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                 ForEach(model.tiers(onDeviceAI: onDeviceAI), id: \.title) { tier in
@@ -126,10 +127,10 @@ private struct SiteSignalPanel: View {
                         HStack(spacing: 4.zoomed) {
                             if tier.on {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .font(Tokens.Typography.micro)
+                                    .font(Tokens.Typography.caption)
                             }
                             Text(tier.on ? "On" : "Off")
-                                .font(Tokens.Typography.caption)
+                                .font(Tokens.Typography.pill)
                         }
                         .foregroundStyle(tier.on ? StoryStyle.successInk : StoryStyle.supportingInk)
                         .fixedSize()

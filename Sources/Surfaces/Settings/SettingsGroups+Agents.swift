@@ -114,6 +114,7 @@ private struct AgentAdaptersPanel: View {
                     Button("Choose Tools…") {
                         agentActivity.beginSetup(purpose: .chooseTools)
                     }
+                    .buttonStyle(.bordered)
                     .accessibilityHint("Choose which AI coding tools Daybook connects to automatically")
                 }
 
@@ -128,7 +129,7 @@ private struct AgentAdaptersPanel: View {
             DisclosureGroup("Manual setup & other tools", isExpanded: $showManualTools) {
                 VStack(alignment: .leading, spacing: Tokens.Space.m) {
                     Text("Some tools can't be connected automatically because another app launches them. Turn one on below and follow the short steps if you want to add it.")
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -156,7 +157,7 @@ private struct AgentAdaptersPanel: View {
                 }
                 .padding(.top, Tokens.Space.s)
             }
-            .font(Tokens.Typography.caption)
+            .font(Tokens.Typography.body)
             .foregroundStyle(StoryStyle.supportingInk)
 
             if agentActivity.isMasterEnabled {
@@ -190,7 +191,7 @@ private struct AgentAdaptersPanel: View {
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.m) {
                 Text(descriptor.plainTitle)
-                    .font(Tokens.Typography.rowTitle)
+                    .font(Tokens.Typography.settingsRow)
                 Spacer(minLength: Tokens.Space.s)
                 Text(status)
                     .font(Tokens.Typography.body)

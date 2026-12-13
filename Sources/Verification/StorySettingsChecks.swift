@@ -13,28 +13,27 @@ enum StorySettingsChecks {
         var failures: [String] = []
         let expectedPages: [(SettingsPage, [SettingsSection])] = [
             (.general, [.general]),
-            (.permissions, [.permissions]),
+            (.appearance, [.appearance]),
+            (.story, [.story]),
             (.keyboard, [.keyboard]),
             (.haptics, [.haptics]),
             (.sessions, [.focus]),
             (.categories, [.categories]),
-            (.automation, [.automatic, .activities]),
             (.appCategories, [.appCategories]),
+            (.automation, [.automatic, .activities]),
             (.away, [.away]),
             (.breaks, [.breaks]),
             (.pomodoro, [.pomodoro]),
             (.aiAgents, [.aiAgents, .labs]),
-            (.appearance, [.appearance]),
-            (.story, [.story]),
+            (.permissions, [.permissions]),
             (.privacy, [.tracking, .data]),
             (.about, [.updates, .advanced])
         ]
         if SettingsPage.allCases.map(\.title) != [
-            "General", "Permissions", "Keyboard", "Haptics",
-            "Sessions & Goals", "Session Categories", "Automation", "App Categories", "Away", "Breaks", "Pomodoro",
+            "General", "Appearance", "Story & History", "Keyboard", "Haptics",
+            "Sessions & Goals", "Session Categories", "App Categories", "Automation", "Away", "Breaks", "Pomodoro",
             "AI & Agents",
-            "Appearance", "Story & History",
-            "Privacy & Data", "About & Updates"
+            "Permissions", "Privacy & Data", "About & Updates"
         ] {
             failures.append("Settings did not expose the sixteen grouped pages in their required order")
         }

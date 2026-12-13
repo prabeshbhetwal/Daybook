@@ -69,7 +69,7 @@ private struct PermissionsChecklistBody: View {
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     HStack(spacing: Tokens.Space.xs) {
                         Text(permission.title)
-                            .font(Tokens.Typography.rowTitle)
+                            .font(Tokens.Typography.settingsRow)
                         statusPill(status)
                     }
                     Text(detailLine(for: permission, status: status))
@@ -139,52 +139,52 @@ private struct PermissionsChecklistBody: View {
         return HStack(spacing: 3.zoomed) {
             if status == .granted {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(Tokens.Typography.micro)
+                    .font(Tokens.Typography.caption)
             } else if status.needsSystemSettings {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(Tokens.Typography.micro)
+                    .font(Tokens.Typography.caption)
             }
             Text(status.label)
-                .font(Tokens.Typography.micro)
+                .font(Tokens.Typography.pill)
         }
         .foregroundStyle(ink)
-        .padding(.horizontal, Tokens.Space.xs)
+        .padding(.horizontal, 7.zoomed)
         .padding(.vertical, 2.zoomed)
-        .background(StoryStyle.well, in: Capsule())
+        .background(ink.opacity(0.12), in: Capsule())
     }
 
     @ViewBuilder
     private func trailingControls(for permission: DaybookPermission, status: PermissionStatus) -> some View {
-        HStack(spacing: Tokens.Space.xs) {
+        HStack(spacing: Tokens.Space.s) {
             if permission == .inputMonitoring {
                 if status == .granted {
                     Button(permissions.isVerifyingMouse ? "Testing…" : "Test Mouse") {
                         permissions.verifyMouse(enableHapticsFirst: true)
                     }
-                    .controlSize(Tokens.Zoom.controlSize(.small))
+                    .buttonStyle(.bordered)
                     .disabled(permissions.isVerifyingMouse)
                 } else if status == .notRequested {
                     Button("Allow") { permissions.request(.inputMonitoring) }
-                        .controlSize(Tokens.Zoom.controlSize(.small))
+                        .buttonStyle(.bordered)
                 } else {
                     Button("Open Settings") { permissions.openSettings(for: .inputMonitoring) }
-                        .controlSize(Tokens.Zoom.controlSize(.small))
+                        .buttonStyle(.bordered)
                 }
             } else if permission == .accessibility {
                 switch status {
                 case .granted:
                     if !compact && siteSignal.canChangeApps {
                         Button("Change Apps…") { siteSignal.changeApps(from: consentHost) }
-                            .controlSize(Tokens.Zoom.controlSize(.small))
+                            .buttonStyle(.bordered)
                     }
                 case .needsApproval, .denied:
                     Button("Turn Off") { siteSignal.isOn = false }
-                        .controlSize(Tokens.Zoom.controlSize(.small))
+                        .buttonStyle(.bordered)
                     Button("Open Settings") { permissions.openSettings(for: .accessibility) }
-                        .controlSize(Tokens.Zoom.controlSize(.small))
+                        .buttonStyle(.bordered)
                 case .notEnabled, .notRequested:
                     Button("Set Up…") { siteSignal.beginTurnOn(from: consentHost) }
-                        .controlSize(Tokens.Zoom.controlSize(.small))
+                        .buttonStyle(.bordered)
                         .disabled(!siteSignal.canChangeSwitch)
                 case .restricted:
                     EmptyView()
@@ -195,13 +195,13 @@ private struct PermissionsChecklistBody: View {
                     EmptyView()
                 case .notRequested:
                     Button("Allow") { permissions.request(permission) }
-                        .controlSize(Tokens.Zoom.controlSize(.small))
+                        .buttonStyle(.bordered)
                 case .notEnabled:
                     Button("Turn On") { permissions.request(permission) }
-                        .controlSize(Tokens.Zoom.controlSize(.small))
+                        .buttonStyle(.bordered)
                 case .denied, .needsApproval:
                     Button("Open Settings") { permissions.openSettings(for: permission) }
-                        .controlSize(Tokens.Zoom.controlSize(.small))
+                        .buttonStyle(.bordered)
                 case .restricted:
                     EmptyView()
                 }
@@ -229,7 +229,7 @@ struct InputMonitoringFixBox: View {
         ) {
             if let onTestMouse {
                 Button(isTesting ? "Testing…" : "Test Mouse", action: onTestMouse)
-                    .controlSize(Tokens.Zoom.controlSize(.small))
+                    .buttonStyle(.bordered)
                     .disabled(isTesting)
             }
         }
@@ -266,13 +266,13 @@ private struct PermissionFixBox<ExtraAction: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             Text(title)
-                .font(Tokens.Typography.label)
+                .font(Tokens.Typography.settingsHeading)
                 .foregroundStyle(StoryStyle.attentionInk)
-            Text("After a Daybook update, macOS can keep Daybook's switch looking on while still blocking the new build.")
+            Text("If macOS still blocks access after switching builds or reinstalling, removing the old entry and adding Daybook again refreshes the grant.")
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: 3.zoomed) {
+            VStack(alignment: .leading, spacing: 4.zoomed) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                     HStack(alignment: .top, spacing: Tokens.Space.xs) {
                         Text("\(index + 1).")
@@ -288,14 +288,18 @@ private struct PermissionFixBox<ExtraAction: View>: View {
             }
             HStack(spacing: Tokens.Space.s) {
                 Button(openSettingsTitle, action: onOpenSettings)
-                    .controlSize(Tokens.Zoom.controlSize(.small))
+                    .buttonStyle(.bordered)
                 extraAction()
             }
-            .padding(.top, 2.zoomed)
+            .padding(.top, Tokens.Space.xs)
         }
         .padding(compact ? Tokens.Space.s : Tokens.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(StoryStyle.well,
+        .background(Tokens.Colour.attention.opacity(0.06),
                     in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+                .strokeBorder(Tokens.Colour.attention.opacity(0.24), lineWidth: 1)
+        )
     }
 }
