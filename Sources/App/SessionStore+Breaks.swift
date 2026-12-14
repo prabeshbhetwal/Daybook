@@ -137,6 +137,6 @@ extension SessionStore {
         if isOutsideWorkingHours { return "Outside working hours" }
         if isBreakDue { return "Break due" }
         guard let tier = nextBreakTier else { return "No break due" }
-        return "\(tier.shortLabel) in \(Tokens.preciseDuration(breakCountdown))"
+        return "\(tier.shortLabel) in \(BreakCountdown.until(remaining: breakCountdown))"
     }
 }

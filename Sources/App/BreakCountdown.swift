@@ -1,8 +1,8 @@
 import Foundation
 
-/// A break's time left, in the three places it is shown: the menu bar, the
-/// break card, and VoiceOver. One rule for rounding, so the card never says
-/// 4m while the menu bar says 5m.
+/// A break's time left, in the places it is shown: the menu bar, the break
+/// card, the popover countdown line, and VoiceOver. One rule for rounding, so
+/// no surface says 4m while another says 5m.
 enum BreakCountdown {
     /// What a break can have left: a plan of up to a day, and the overtime
     /// before its cap. A value beyond that is damaged, and converting it to
@@ -21,6 +21,23 @@ enum BreakCountdown {
         if remaining > 0 { return "\(Int(ceil(remaining)))s" }
         if remaining > -60 { return "Over" }
         return "+\(Int(-remaining / 60))m"
+    }
+
+    /// Time until the next break reminder, for the popover's countdown line
+    /// (`Break in 5m`, `Long break in 1h 30m`, `Look away in 45s`). Uses the
+    /// same ceiling rule as `text(remaining:)` so a countdown never floors
+    /// `4m 55s` to `4m`, and splits into hours and minutes from an hour up.
+    static func until(remaining unchecked: TimeInterval) -> String {
+        let remaining = max(0, bounded(unchecked))
+        if remaining > 60 {
+            let minutes = Int(ceil(remaining / 60))
+            if minutes < 60 { return "\(minutes)m" }
+            let hours = minutes / 60
+            let rest = minutes % 60
+            return rest == 0 ? "\(hours)h" : "\(hours)h \(rest)m"
+        }
+        if remaining > 0 { return "\(Int(ceil(remaining)))s" }
+        return "0s"
     }
 
     /// The same, as the break card prints it.

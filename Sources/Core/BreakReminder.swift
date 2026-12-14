@@ -57,11 +57,12 @@ struct BreakReminder {
             counted[tier] = found
             left[tier] = max(0, (plan.workLength(tier) ?? 0) - found.seconds)
         }
-        // Eyes keeps out of the way of a main break or the guard that is due or
-        // about to be: for this answer it counts as off, neither due nor next.
+        // Eyes keeps out of the way of a main break or the guard that is due,
+        // about to be, or would quiet Eyes before it can come due: for this
+        // answer it counts as off, neither due nor next.
         var live = tiers
-        if tiers.contains(.micro), tiers.contains(where: {
-            $0 != .micro && (left[$0] ?? .infinity) <= BreakPlan.eyesQuietBefore
+        if let eyesLeft = left[.micro], tiers.contains(where: {
+            $0 != .micro && (left[$0] ?? .infinity) - eyesLeft <= BreakPlan.eyesQuietBefore + 1e-9
         }) {
             live.removeAll { $0 == .micro }
         }

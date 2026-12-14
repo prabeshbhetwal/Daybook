@@ -279,6 +279,7 @@ extension SelfTest {
             + PolishAndCustomTaxonomyChecks.tests
             + PomodoroChecks.laterTests
             + SettingsPolishAndSigningChecks.tests
+            + BreakCountdownFixChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.
