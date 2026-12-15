@@ -593,14 +593,16 @@ final class SessionStore: ObservableObject {
          },
          now: @escaping () -> Date = Date.init,
          idle: IdleMonitor = IdleMonitor(),
-         readDisplayAwake: @escaping () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) == 0 },
+         readDisplayAwake: (() -> Bool)? = nil,
          frontmostApplication: @escaping () -> (bundleID: String?, name: String)? = {
              NSWorkspace.shared.frontmostApplication.map {
                  (bundleID: $0.bundleIdentifier, name: $0.localizedName ?? "Unknown")
              }
          }) {
         self.idle = idle
-        self.readDisplayAwake = readDisplayAwake
+        self.readDisplayAwake = readDisplayAwake ?? (schedulesTicker
+            ? { CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
+            : { true })
         self.frontmostApplication = frontmostApplication
         self.engine = engine
         self.workType = engine.store.defaultWorkType
