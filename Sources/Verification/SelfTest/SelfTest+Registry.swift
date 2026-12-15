@@ -280,6 +280,7 @@ extension SelfTest {
             + PomodoroChecks.laterTests
             + SettingsPolishAndSigningChecks.tests
             + BreakCountdownFixChecks.tests
+            + BreaksPomodoroAuditFixChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

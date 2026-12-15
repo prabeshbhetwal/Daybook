@@ -13,6 +13,10 @@ struct BreakPlan: Equatable {
     var guardLength: TimeInterval?
     /// The kind of override that chose this plan, if one did.
     var override: BreakOverrideKind?
+    /// Silences only `.cognitive` reminder delivery (e.g. Pomodoro's default
+    /// `muteMainRhythm`) while preserving `rhythm`'s guard spacing, rest gap,
+    /// Flow rules, and any active `.cognitive` Later snooze.
+    var mainRhythmMuted: Bool = false
 
     /// Eyes comes due after this much use, and is quiet this close to a main
     /// break or the guard.
@@ -60,7 +64,7 @@ struct BreakPlan: Equatable {
         case .micro:
             return eyes ? Self.eyesInterval : nil
         case .cognitive:
-            return rhythm?.work
+            return mainRhythmMuted ? nil : rhythm?.work
         case .ultradian:
             guard let guardLength else { return nil }
             guard let block = rhythm?.work else { return guardLength }

@@ -133,10 +133,16 @@ extension BreakReminder {
         }
         // Only a notice older than the Later's end is overridden by it. One
         // written since — the prompt it brought back — is the repeat guard's.
-        if let last, !(afterLater && last.at < (clock.snooze?.until ?? .distantPast)) {
+        // A notice dated in the future comes from backward clock skew and is
+        // ignored so it cannot silence reminders until wall time catches up.
+        if let last = sanitizedNotice(last, now: now),
+           !(afterLater && last.at < (clock.snooze?.until ?? .distantPast)) {
             let since = now.timeIntervalSince(last.at)
             if since < minimumSpacing { return nil }
-            let sameRhythm = last.work.map { $0 == (plan.workLength(last.tier) ?? last.tier.workThreshold) } ?? true
+            let lastWork = plan.workLength(last.tier)
+                ?? (last.tier == .cognitive ? plan.rhythm?.work : nil)
+                ?? last.tier.workThreshold
+            let sameRhythm = last.work.map { $0 == lastWork } ?? true
             if tier <= last.tier, since < work, sameRhythm { return nil }
         }
         // The apps are read from the run the figure counted: Flow's run is

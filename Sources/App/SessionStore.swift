@@ -338,6 +338,10 @@ final class SessionStore: ObservableObject {
     var previousSessionStateForPomodoro: SessionState = .idle
     var previousHandedOffForPomodoro = false
     var previousSessionThreadForPomodoro: UUID?
+    /// Bounded undo snapshots keyed by away decision ID so `undoAwayDecision`
+    /// rolls back Pomodoro work credit, round resets, and log mutations cleanly.
+    var pomodoroAwayUndoSnapshots: [UUID: PomodoroAwayUndoSnapshot] = [:]
+    var pomodoroAwayUndoOrder: [UUID] = []
     /// The planned time is up. True when the break-over HUD reached the
     /// screen; until then it is offered again each second.
     var onBreakOver: ((ActiveBreak) -> Bool)?

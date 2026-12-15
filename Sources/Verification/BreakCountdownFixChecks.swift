@@ -81,15 +81,21 @@ enum BreakCountdownFixChecks: CheckSuite {
         expect(BreakReminder.evaluate([stretch(0, 20)], now: at(20), last: nil, plan: custom26).due == .micro,
                "Custom 26m still fires Eyes at 20m (6m before main break)", &problems)
 
-        // Steady (50m) from a fresh start still shows Eyes and fires it at 20m.
+        // Steady (50m) from a fresh start still shows Eyes and fires it at 20m,
+        // then advances cleanly to the next countdown once Eyes has fired.
         let steady0 = BreakReminder.evaluate([], now: start, last: nil, plan: .standard)
         expect(steady0.next?.tier == .micro && steady0.next?.seconds == 1_200,
                "Steady at 0m still counts down to Eyes (20m)", &problems)
+        let steady20 = BreakReminder.evaluate([stretch(0, 20)], now: at(20), last: nil, plan: .standard)
+        expect(steady20.due == .micro && steady20.prompt?.tier == .micro,
+               "Steady at 20m fires Eyes", &problems)
         let steady21 = BreakReminder.evaluate([stretch(0, 21)], now: at(21),
                                               last: BreakNotice(tier: .micro, at: at(20), work: 1_200),
                                               plan: .standard)
-        expect(steady21.due == .micro && steady21.prompt == nil,
-               "Steady at 21m keeps Eyes due (held by repeat guard)", &problems)
+        expect(steady21.due == nil && steady21.prompt == nil
+               && steady21.next?.tier == .micro && steady21.next?.seconds == 19 * 60,
+               "Steady at 21m after Eyes fired advances to next Eyes countdown (19m), got due=\(String(describing: steady21.due)) next=\(String(describing: steady21.next))",
+               &problems)
 
         // Short 3m idle gap under Steady resets Eyes while cognitive keeps counting:
         // - 26m worked + 3m idle -> Eyes 20m left, cognitive 24m left (4m apart <= 5m) -> cognitive wins.

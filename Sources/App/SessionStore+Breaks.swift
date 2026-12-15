@@ -30,6 +30,10 @@ extension SessionStore {
         // next) whether or not a reminder may speak. Only the code below the
         // guards acts on it.
         let kept = engine.store.breakClock
+        if let savedNotice = engine.store.lastBreakNotice,
+           BreakReminder.sanitizedNotice(savedNotice, now: moment) == nil {
+            engine.store.lastBreakNotice = nil
+        }
         let effectivePlan = effectiveBreakPlanForPomodoro(plan)
         let evaluated = effectivePlan.flatMap { activePlan in
             effectiveUsageSnapshot.map {
@@ -84,10 +88,24 @@ extension SessionStore {
         // that could not be shown (the screen out of reach, or no one listening
         // yet at launch) is asked again at the next pass.
         guard onBreakDue?(prompt) == true else { return }
-        engine.store.lastBreakNotice = BreakNotice(tier: prompt.tier, at: moment, work: prompt.threshold)
+        let notice = BreakNotice(tier: prompt.tier, at: moment, work: prompt.threshold)
+        engine.store.lastBreakNotice = notice
         // The evaluation has dropped a Later that no longer applies, so one
         // left on this tier is the one this showing answers.
         logShown(prompt, at: moment, returning: result.clock.snooze?.tier == prompt.tier)
+        // A buttonless Eyes notice has just been delivered: advance the published
+        // break line immediately instead of holding "Break due" until the next tick.
+        if prompt.tier == .micro, let activePlan = effectivePlan, let snapshot = effectiveUsageSnapshot {
+            let after = BreakReminder.evaluate(snapshot.sessions, now: moment, last: notice,
+                                               plan: activePlan, clock: result.clock,
+                                               endOrdered: snapshot.isEndOrdered)
+            let afterCountdown = after.next?.seconds ?? 0
+            if breakCountdown != afterCountdown { breakCountdown = afterCountdown }
+            let afterTier = after.next?.tier
+            if nextBreakTier != afterTier { nextBreakTier = afterTier }
+            let afterDue = after.due != nil
+            if isBreakDue != afterDue { isBreakDue = afterDue }
+        }
     }
 
     /// Nothing is due, counting down or named while reminders cannot speak.

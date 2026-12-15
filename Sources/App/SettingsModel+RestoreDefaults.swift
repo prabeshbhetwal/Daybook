@@ -23,7 +23,7 @@ extension SettingsModel {
             resetAllAppShortcuts()
 
         case .haptics:
-            hapticsEnabled = true
+            hapticsEnabled = false
             hapticStrength = HapticProfile.standard.strength
             hapticStyle = HapticProfile.standard.style
             hapticDuration = HapticProfile.standard.duration

@@ -829,10 +829,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     @MainActor private func showPomodoroWorkDone(_ pomo: ActivePomodoro) {
-        showingPomodoroHUD = true
         breakHUD.show(AppCoordinator.pomodoroWorkDoneContent(pomo, store: store) { [weak self] in
             MainActor.assumeIsolated { self?.showingPomodoroHUD = false }
         })
+        showingPomodoroHUD = true
         if engine.store.pomodoroWorkEndSound {
             NSSound(named: FocusConstants.pomodoroWorkEndSoundName)?.play()
         }

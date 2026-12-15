@@ -153,6 +153,16 @@ final class PomodoroLog {
         entries.first { $0.id == id }
     }
 
+    @discardableResult
+    func remove(id: UUID) -> Bool {
+        guard loadFailure == nil,
+              let index = entries.firstIndex(where: { $0.id == id }) else { return false }
+        entries.remove(at: index)
+        revision &+= 1
+        dayBucketCache = nil
+        return save()
+    }
+
     /// Factual totals for the local calendar day containing `day`.
     func stats(on day: Date, calendar: Calendar = .current) -> PomodoroStats {
         let key = calendar.startOfDay(for: day)
