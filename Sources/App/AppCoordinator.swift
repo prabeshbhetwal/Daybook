@@ -1065,7 +1065,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                 return
             }
             self.machineSleeping = false
-            self.store.noteMachineWake()
+            self.store.noteDisplayWake()
             self.prepareTrackingResume()
             self.store.refresh()
             self.sampleInput()

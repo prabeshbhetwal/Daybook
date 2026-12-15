@@ -49,8 +49,8 @@ enum WatchDetector {
         // idle Slack/Discord/browser Electron powerSaveBlockers never count as
         // watching; explicit user media overrides still win.
         if isOnlyKeepAwakeAssertion(assertNames) {
-            if let bundleID, let raw = overrides[bundleID],
-               let overridden = AppPurpose(rawValue: raw) {
+            if let bundleID,
+               let overridden = PurposeMap.override(for: bundleID, in: overrides) {
                 return overridden.canBeWatched
             }
             return false

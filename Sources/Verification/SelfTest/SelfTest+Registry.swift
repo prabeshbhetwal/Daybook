@@ -281,6 +281,7 @@ extension SelfTest {
             + SettingsPolishAndSigningChecks.tests
             + BreakCountdownFixChecks.tests
             + BreaksPomodoroAuditFixChecks.tests
+            + SessionsPresenceAuditFixChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

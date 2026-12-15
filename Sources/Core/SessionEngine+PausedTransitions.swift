@@ -78,6 +78,7 @@ extension SessionEngine {
                 // threshold, resumed quietly below it. Touching a work app
                 // after the cap starts a fresh one only when legacy
                 // auto-sessions are enabled, matching `.idle`.
+                foldOpenAwayIntoPause()
                 if absenceOutgrewCap() {
                     let startsFresh = store.automationMode == .legacyHeuristic
                         && categories.category(for: bundleID) == .work
@@ -86,6 +87,8 @@ extension SessionEngine {
                     endIdlePause()
                 }
             } else if categories.category(for: bundleID) == .work {
+                let lockedFor = awayInterval.map { self.interval(from: $0.start) } ?? 0
+                foldOpenAwayIntoPause()
                 if absenceOutgrewCap() {
                     // Coming back to work after an absence past the cap: the
                     // old session ended where they left. Only the explicitly
@@ -94,6 +97,11 @@ extension SessionEngine {
                     // cleanly to `.idle`.
                     let startsFresh = store.automationMode == .legacyHeuristic
                     _ = completeLongAway(intent: startsFresh ? .beginFreshSession : .endOnly)
+                } else if lockedFor >= store.longAwayCap, let began = pauseStartDate {
+                    endStretch(leftAt: began)
+                    if store.automationMode == .legacyHeuristic, state == .idle {
+                        beginFreshSession()
+                    }
                 } else if reason == .away {
                     endDeclaredAway()
                 } else {
@@ -104,9 +112,16 @@ extension SessionEngine {
         case (.paused(let reason), .overrideApplied(let bundleID)):
             if currentAppBundleID == bundleID,
                categories.category(for: bundleID) == .work {
+                let lockedFor = awayInterval.map { self.interval(from: $0.start) } ?? 0
+                foldOpenAwayIntoPause()
                 if absenceOutgrewCap() {
                     let startsFresh = store.automationMode == .legacyHeuristic
                     _ = completeLongAway(intent: startsFresh ? .beginFreshSession : .endOnly)
+                } else if lockedFor >= store.longAwayCap, let began = pauseStartDate {
+                    endStretch(leftAt: began)
+                    if store.automationMode == .legacyHeuristic, state == .idle {
+                        beginFreshSession()
+                    }
                 } else {
                     switch reason {
                     case .away: endDeclaredAway()
@@ -117,8 +132,17 @@ extension SessionEngine {
                 }
             }
         case (.paused(let reason), .manualResume):
+            let lockedFor = awayInterval.map { self.interval(from: $0.start) } ?? 0
+            foldOpenAwayIntoPause()
             if absenceOutgrewCap() {
                 _ = completeLongAway(intent: .resumeOnSameThread)
+            } else if lockedFor >= store.longAwayCap, let began = pauseStartDate {
+                let previousThread = activeThreadID
+                endStretch(leftAt: began)
+                if state == .idle {
+                    activeThreadID = previousThread
+                    beginFreshSession(keepingIdentity: true)
+                }
             } else if reason == .away {
                 endDeclaredAway()
             } else {
@@ -135,10 +159,7 @@ extension SessionEngine {
             // earlier of the two. Dropping the interval here left 89 minutes
             // of closed lid standing as work.
             let lockedFor = awayInterval.map { self.interval(from: $0.start) } ?? 0
-            if let interval = awayInterval, let began = pauseStartDate, interval.start < began {
-                pauseStartDate = interval.start
-            }
-            awayInterval = nil
+            foldOpenAwayIntoPause()
             // Unless the pause is an unattended one that the lock has now run
             // past the cap. That is the ordinary overnight: input stops, the
             // session pauses itself, the display sleeps and locks, and the
@@ -181,11 +202,8 @@ extension SessionEngine {
                                agentSpans?.filter(\.isDeclared).map(\.end).max()].compactMap { $0 }.max()
             let boundedSeconds = declaredEnd.map { min(seconds, max(0, now().timeIntervalSince($0))) } ?? seconds
             let unattended = max(boundedSeconds, awayInterval.map { self.interval(from: $0.start) } ?? 0)
-            if seconds < FocusConstants.awayDebounce, let interval = awayInterval {
-                if let began = pauseStartDate, interval.start < began {
-                    pauseStartDate = interval.start
-                }
-                awayInterval = nil
+            if seconds < FocusConstants.awayDebounce, awayInterval != nil {
+                foldOpenAwayIntoPause()
             }
             if absenceOutgrewCap() {
                 _ = completeLongAway(intent: .endOnly)
@@ -193,7 +211,7 @@ extension SessionEngine {
                 // A break-app pause with nobody touching the machine, a lock
                 // never closed by a wake, or a restored idle pause whose raw
                 // quiet passed the cap: the user left.
-                let leftAt = awayInterval.map { min(began, $0.start) } ?? began
+                let leftAt = awayInterval.map { min(began, max(pauseFloor, $0.start)) } ?? began
                 endStretch(leftAt: leftAt)
             } else if reason == .idle, seconds < FocusConstants.awayDebounce {
                 // Only an idle pause lifts itself on real input (under the away debounce).

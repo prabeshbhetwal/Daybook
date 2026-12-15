@@ -19,10 +19,12 @@ extension SessionStore {
             refresh()
             return .started
         }
+        let wasAway = isAway
         let origin = (engine.activeThreadID, engine.sessionStartDate)
         let stopped = engine.stop()
         let finalisationPending = stopped && engine.awayDecisionError != nil
         if !stopped || finalisationPending { retainEndingRetry(origin: origin) }
+        if stopped && wasAway && !isAway { onAwayEnded?() }
         refresh()
         return stopped ? (finalisationPending ? .stoppedPendingFinalisation : .stopped) : .saveFailed
     }
@@ -35,8 +37,12 @@ extension SessionStore {
         guard !hasUnresolvedAwayDecision, endBreakIfNeeded() else { return }
         // A name spelled like a category is that category (see SessionNaming).
         (intent, workType) = SessionNaming.resolve(name: intent, workType: workType)
+        let wasAway = isAway
         if engine.wouldAdopt(workType: workType, intent: intent) {
             engine.adopt(intent: intent)
+            if applyLongAwayResult(resumeTracking: wasAway) != false, wasAway && !isAway {
+                onAwayEnded?()
+            }
         } else {
             guard replaceSession(workType: workType, intent: intent) else { return }
         }
@@ -52,8 +58,12 @@ extension SessionStore {
         guard !hasUnresolvedAwayDecision, endBreakIfNeeded() else { return }
         let (name, type) = SessionNaming.resolve(name: quick.name, workType: quick.workType)
         workType = type
+        let wasAway = isAway
         if engine.wouldAdopt(workType: type, intent: name) {
             engine.adopt(intent: name)
+            if applyLongAwayResult(resumeTracking: wasAway) != false, wasAway && !isAway {
+                onAwayEnded?()
+            }
         } else {
             guard replaceSession(workType: type, intent: name) else { return }
         }
@@ -128,8 +138,9 @@ extension SessionStore {
         // If that cannot be saved the break and its error stay as they are.
         guard endBreakIfNeeded() else { return }
         isNamingAutomaticSession = false
+        let wasAway = isAway
         let thread = engine.activeThreadID, start = engine.sessionStartDate
-        engine.stop()
+        let stopped = engine.stop()
         if let error = engine.awayDecisionError {
             publishCorrectionError(error)
             correctionRetry = .ending(threadID: thread, sessionStart: start)
@@ -137,6 +148,7 @@ extension SessionStore {
             publishCorrectionError(nil)
             correctionRetry = nil
         }
+        if stopped && wasAway && !isAway { onAwayEnded?() }
         refresh()
     }
 
@@ -155,6 +167,7 @@ extension SessionStore {
         guard endBreakIfNeeded() else { return false }
         isReplacingSessionForPomodoro = true
         defer { isReplacingSessionForPomodoro = false }
+        let wasAway = isAway
         let origin = (engine.activeThreadID, engine.sessionStartDate)
         let started = engine.start(workType: workType, intent: intent, threadID: threadID, isAuto: isAuto,
                                    nameByApp: nameByApp)
@@ -162,7 +175,10 @@ extension SessionStore {
         let unfinishedEnding = engine.awayDecisionError != nil
             && engine.decisionHistory.document.pending.map { retry.matches($0) } == true
         if !started || unfinishedEnding { retainEndingRetry(origin: origin) }
-        if started { rebindPomodoroToActiveSession() }
+        if started {
+            rebindPomodoroToActiveSession()
+            if wasAway && !isAway { onAwayEnded?() }
+        }
         if !started { refresh() }
         return started
     }
@@ -171,9 +187,12 @@ extension SessionStore {
         guard !hasUnresolvedAwayDecision else { return }
         // Resume on a break is End break; pressing it must not also pause.
         guard !isOnBreak else { return endBreak() }
+        let wasAway = isAway
         let resumable = !engine.state.isRunning && engine.state != .idle
         engine.transition(on: resumable ? .manualResume : .manualPause)
-        _ = applyLongAwayResult()
+        if applyLongAwayResult(resumeTracking: wasAway) != false, wasAway && !isAway {
+            onAwayEnded?()
+        }
         syncPomodoroWithSessionState()
     }
 
