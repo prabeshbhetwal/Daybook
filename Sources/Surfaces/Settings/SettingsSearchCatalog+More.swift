@@ -79,7 +79,7 @@ extension SettingsSearchEngine {
             id: "ai.ask", title: "Ask Daybook",
             subtitle: "Toolbar shortcut and Sheet or Side panel placement for ⌘K Ask.",
             panelTitle: "Ask Daybook", section: .aiAgents,
-            keywords: ["show ask in the toolbar", "open ask in", "open ask", "side panel", "sheet", "sidebar", "inspector", "command-k", "⌘k", "assistant", "sparkles", "question"]),
+            keywords: ["show ask in the toolbar", "open ask in", "open ask", "side panel", "sheet", "sidebar", "inspector", "command-k", "⌘k", "assistant", "sparkles", "question", "apple intelligence"]), // name: Apple's
         SettingsSearchEntry(
             id: "ai.categories", title: "Let AI assign categories to automatic sessions",
             subtitle: "Automatically file automatic sessions using on-device AI.",
