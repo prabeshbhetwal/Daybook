@@ -85,7 +85,12 @@ final class WindowDormancyAnchor: NSView {
             let standIn = RestingStandIn(standingIn: content)
             // A second route back: whatever shows the window draws it first.
             standIn.onShown = { [weak self] in self?.wake() }
-            self.restingResponder = host.firstResponder
+            // When a text field is editing, `firstResponder` is the window's
+            // shared field editor (`NSTextView`), which detaches when the
+            // content swaps out; save its delegate (`NSTextField`) instead.
+            let responder = (host.firstResponder as? NSTextView)?.delegate as? NSView
+                ?? host.firstResponder as? NSView
+            self.restingResponder = responder
             self.resting = content
             host.contentView = standIn
             // The page's freed memory goes back to the system once its layers

@@ -11,6 +11,7 @@ struct PopoverGoalsCard: View {
     var dense = false
 
     var body: some View {
+        let _ = store.liveMinuteTick
         let rows = store.unifiedGoalRows(on: store.now())
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
@@ -44,6 +45,8 @@ private struct PopoverGoalRow: View {
         let target = Tokens.duration(row.goal)
         let status = DailyGoalList.targetStatus(achieved: row.achieved, goal: row.goal)
         let tint = row.hue.map(Tokens.Palette.hue) ?? StoryStyle.focus
+        let targetHelp = "\(row.name) · \(achieved) / \(target)"
+            + (row.isMet ? " · Goal met" : status.detail.map { " · \($0)" } ?? "")
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.xs) {
                 Image(systemName: row.symbolName ?? "target")
@@ -85,6 +88,7 @@ private struct PopoverGoalRow: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
+        .help(targetHelp)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(DurationText.spoken(
             in: "\(row.name): \(achieved) of a \(target) goal"
@@ -98,6 +102,9 @@ private struct PopoverGoalRow: View {
             ? (unjudged ? "Can't tell: browser time" : status.detail)
             : "App recording is off"
         let spoken = detail.map { "\(row.name): \(figure), \($0)" } ?? "\(row.name): \(figure)"
+        let limitHelp = unjudged && trackingEnabled
+            ? "\(row.name) · \(figure) · Turn on browser tab reading in Settings › Privacy & Data to track browser time."
+            : detail.map { "\(row.name) · \(figure) · \($0)" } ?? "\(row.name) · \(figure)"
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.xs) {
                 if let bundleID {
@@ -143,6 +150,7 @@ private struct PopoverGoalRow: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
+        .help(limitHelp)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(DurationText.spoken(in: spoken))
     }

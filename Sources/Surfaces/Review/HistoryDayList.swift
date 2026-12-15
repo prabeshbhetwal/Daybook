@@ -15,6 +15,7 @@ struct HistoryDayStrip: View {
     let date: Date
     let entries: [DayEntry]
     var height: CGFloat = 8.zoomed
+    var calendar: Calendar = .current
 
     private struct Mark: Identifiable {
         let id: String
@@ -24,7 +25,6 @@ struct HistoryDayStrip: View {
     }
 
     private var marks: [Mark] {
-        let calendar = Calendar.current
         let dayStart = calendar.startOfDay(for: date)
         let dayEnd = SessionRecord.dayBounds(dayStart, calendar: calendar)?.end ?? dayStart.addingTimeInterval(86_400)
         let total = max(1, dayEnd.timeIntervalSince(dayStart))
@@ -62,6 +62,7 @@ struct HistoryDayStrip: View {
             }
         }
         .frame(height: height)
+        .clipShape(Capsule())
         .accessibilityHidden(true)
     }
 }

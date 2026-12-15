@@ -55,7 +55,8 @@ struct HistoryJournalRail: View {
         if store.historyFilter.isActive, !scope.isSession {
             // The tree's open day or period is hidden behind the results;
             // the rail describes what is on screen.
-            padded(HistorySearchRail(store: store, entries: store.historyJournal(), lens: store.historyAppLens())
+            padded(HistorySearchRail(store: store, navigation: navigation, entries: store.historyJournal(),
+                                     lens: store.historyAppLens())
                 .storyRenderEvidence(.historySearchRail))
         } else {
             scoped(scope)
@@ -69,10 +70,10 @@ struct HistoryJournalRail: View {
             StoryRail(store: store, navigation: navigation, settings: settings, day: day)
                 .storyRenderEvidence(.historyDayRail)
         case .period(let place):
-            padded(HistoryPeriodRail(store: store, place: place)
+            padded(HistoryPeriodRail(store: store, navigation: navigation, place: place)
                 .storyRenderEvidence(.historyPeriodRail))
         case .session(let session, let day):
-            padded(HistorySessionRail(store: store, session: session, day: day,
+            padded(HistorySessionRail(store: store, navigation: navigation, session: session, day: day,
                                       apps: store.storyDayProjection(on: day).sessionDetails[session.id]?.apps ?? [],
                                       lens: store.historyAppLens())
                 .storyRenderEvidence(.historySessionRail))
@@ -128,6 +129,7 @@ struct HistoryRailHeading: View {
 /// year or the record, its best month; for a month or week, its best day.
 struct HistoryPeriodRail: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject var navigation: MainWindowModel
     /// nil: the top period.
     let place: HistoryPlace?
 
@@ -166,9 +168,18 @@ struct HistoryPeriodRail: View {
         let read = Self.reading(for: place, top: top, calendar: calendar)
         let facts = store.insightRangeFacts(scope: read.scope, anchoredAt: read.anchor, limit: read.limit,
                                             calendar: calendar)
-        let tracked = store.historySummary(for: place).tracked
+        let summary = store.historySummary(for: place)
+        let tracked = summary.tracked
+        let pomoStats = store.pomodoroStats(in: place?.span ?? top.span, calendar: calendar)
         let isCurrentMonth = Self.showsThisMonth(place: place, top: top)
         let surface = store.insightSurface(for: .month)
+        let hasTiles = !facts.categories.isEmpty
+            || facts.bestWindow != nil
+            || (summary.best != nil && summary.focusedDays > 1)
+            || !pomoStats.isEmpty
+            || !facts.goalRates.isEmpty
+            || !facts.apps.isEmpty
+            || isCurrentMonth
         return VStack(alignment: .leading, spacing: Tokens.Space.m) {
             HistoryRailHeading(title: place.map { HistoryRowText.title($0, today: top.today, calendar: calendar) }
                                     ?? HistoryRowText.headline(top: top, summary: store.historySummary(), calendar: calendar).eyebrow)
@@ -193,11 +204,19 @@ struct HistoryPeriodRail: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            bestTile(store.historySummary(for: place))
-            pomodoroPeriodTile(span: place?.span ?? top.span, calendar: calendar)
+            bestTile(summary, calendar: calendar)
+            pomodoroPeriodTile(stats: pomoStats)
             if !facts.goalRates.isEmpty { goalsTile(facts.goalRates) }
             if !facts.apps.isEmpty { appsTile(facts.apps, tracked: tracked) }
             if isCurrentMonth { soFar(surface) }
+            if !hasTiles {
+                Text(store.historyDays.isEmpty
+                     ? "Your summary, top apps, and rhythms will appear here once you record a session."
+                     : "No focus sessions recorded in this period.")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .onAppear { store.setInsightsVisible(isCurrentMonth) }
         .onChange(of: isCurrentMonth) { _, isCurrent in store.setInsightsVisible(isCurrent) }
@@ -205,22 +224,46 @@ struct HistoryPeriodRail: View {
     }
 
     /// The best month of a year or the record; the best day of a month or week.
-    @ViewBuilder private func bestTile(_ summary: HistorySummary) -> some View {
+    @ViewBuilder private func bestTile(_ summary: HistorySummary, calendar: Calendar) -> some View {
         if let best = summary.best, summary.focusedDays > 1 {
             let isMonth = best.place.level == .month
+            let title = isMonth
+                ? DateFormats.monthYear(best.place.start, in: calendar.timeZone)
+                : DateFormats.longDate(best.place.start, in: calendar.timeZone)
             StoryTile(title: isMonth ? "Best month" : "Best day", trailing: nil) {
-                Text(isMonth ? DateFormats.monthYear(best.place.start) : Tokens.longDate(best.place.start))
-                    .font(Tokens.Typography.heading)
-                Text(durations: "\(Tokens.duration(best.focused)) focused")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
+                Button {
+                    if isMonth {
+                        navigation.openHistory(place: best.place)
+                    } else {
+                        navigation.openHistory(day: best.place.start)
+                    }
+                } label: {
+                    HStack(alignment: .center, spacing: Tokens.Space.s) {
+                        VStack(alignment: .leading, spacing: 2.zoomed) {
+                            Text(title)
+                                .font(Tokens.Typography.heading)
+                            Text(durations: "\(Tokens.duration(best.focused)) focused")
+                                .font(Tokens.Typography.body)
+                                .foregroundStyle(StoryStyle.supportingInk)
+                        }
+                        Spacer(minLength: Tokens.Space.xs)
+                        Image(systemName: "chevron.right")
+                            .font(Tokens.Typography.caption)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTargetSize, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+                .help("Open \(title) in History")
+                .accessibilityHint(isMonth ? "Opens this month in History" : "Opens this day in History")
             }
         }
     }
 
     /// Factual Pomodoro totals for the selected History period; hidden when zero.
-    @ViewBuilder private func pomodoroPeriodTile(span: DateInterval, calendar: Calendar) -> some View {
-        let stats = store.pomodoroStats(in: span, calendar: calendar)
+    @ViewBuilder private func pomodoroPeriodTile(stats: PomodoroStats) -> some View {
         if !stats.isEmpty {
             StoryTile(title: "Pomodoro",
                       trailing: stats.daysWithPomodoro == 1 ? "1 day" : "\(stats.daysWithPomodoro) days") {
@@ -274,6 +317,7 @@ struct HistoryPeriodRail: View {
                     }
                     .frame(height: 3.zoomed)
                 }
+                .help("\(rate.workType.displayName): \(Tokens.duration(rate.goal)) daily goal · met on \(rate.metDays) of \(rate.focusedDays) focused days")
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(rate.workType.displayName): \(Tokens.spent(rate.goal)) goal met on "
                                     + "\(rate.metDays) of \(rate.focusedDays) focused days")
@@ -291,7 +335,9 @@ struct HistoryPeriodRail: View {
                     .foregroundStyle(StoryStyle.supportingInk)
             }
             ForEach(Array(apps.prefix(limit).enumerated()), id: \.element.id) { _, app in
-                StoryAppRow(app: app)
+                StoryAppRow(app: app, onOpen: {
+                    store.setHistoryApp(app.bundleID)
+                })
             }
         }
     }
@@ -319,17 +365,41 @@ struct HistoryPeriodRail: View {
 /// its apps, its note in full, and the way into its day.
 struct HistorySessionRail: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject var navigation: MainWindowModel
     let session: DaySession
     let day: Date
     let apps: [AppRank]
     /// The picked app's story, when an app is the filter: the rail then
     /// says what the app was to this session first.
     var lens: HistoryAppLens?
+    @Environment(\.openSessionReport) private var openSessionReport
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            if store.historyFilter.isActive {
+                Button {
+                    navigation.navigateHistory(to: navigation.historyOpen.last)
+                } label: {
+                    Label("Back to search summary", systemImage: "chevron.left")
+                }
+                .buttonStyle(StoryLinkStyle())
+                .help("Return to search summary (Esc)")
+            }
             HistoryRailHeading(title: session.workType.sessionTitle(named: session.name),
-                               detail: Tokens.longDate(day))
+                               detail: DateFormats.longDate(day, in: SessionStore.historyCalendar.timeZone))
+            ChipFlow(spacing: Tokens.Space.m) {
+                Button("Open day in History") {
+                    if store.historyFilter.isActive { store.clearHistoryFilters() }
+                    navigation.openHistory(day: day)
+                }
+                .buttonStyle(StoryLinkStyle())
+                .help("Open \(DateFormats.longDate(day, in: SessionStore.historyCalendar.timeZone)) in History")
+                if let openSessionReport {
+                    Button("See full report") { openSessionReport(session) }
+                        .buttonStyle(StoryLinkStyle())
+                        .help("Open the full report for this session")
+                }
+            }
             if let lens, let use = lens.sessions.first(where: { $0.threadID == session.threadID && $0.day == day }) {
                 HistoryAppSessionTile(use: use, lens: lens, appName: store.historyAppName(for: lens.bundleID))
             }
@@ -368,7 +438,10 @@ struct HistorySessionRail: View {
                 StoryTile(title: apps.count > limit ? "Top \(limit) apps" : "Apps",
                           trailing: apps.count == 1 ? "1 recorded" : "\(apps.count) recorded") {
                     ForEach(Array(apps.prefix(limit).enumerated()), id: \.element.id) { _, app in
-                        StoryAppRow(app: app)
+                        StoryAppRow(app: app, onOpen: {
+                            navigation.navigateHistory(to: navigation.historyOpen.last)
+                            store.setHistoryApp(app.bundleID)
+                        })
                     }
                 }
             }

@@ -33,6 +33,8 @@ struct HistoryTree: View {
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
                 // The count is in the field; the headline below adds it up.
                 HistoryFindBar(store: store, focusRequest: navigation.historySearchFocusRequest,
+                               pendingFocus: navigation.pendingHistorySearchFocus,
+                               onConsumeFocus: { navigation.consumeHistorySearchFocus() },
                                matchCount: searched.map { Self.fieldCount($0, lens: lens) },
                                rescue: navigation.searchRescue)
                     .coachAnchor(.search)
@@ -54,15 +56,38 @@ struct HistoryTree: View {
             Divider()
             ScrollViewReader { proxy in
                 pane { content(searched: searched, lens: lens, insets: insets) }
+                    // Key focus lives on a point-sized proxy off the left edge:
+                    // ↑, ↓, ←, →, Return and Escape reach both the tree and
+                    // active search results without drawing a frame around the pane.
+                    .overlay(alignment: .topLeading) {
+                        Color.clear
+                            .frame(width: 0, height: 0)
+                            .offset(x: -4_000) // zoom: fixed, far enough off the left edge at any zoom
+                            .focusable()
+                            .focused($treeFocused)
+                            .accessibilityHidden(true)
+                    }
+                    .onMoveCommand { direction in
+                        handleMove(direction, searched: searched, lens: lens)
+                    }
+                    .onCommand(#selector(NSStandardKeyBindingResponding.insertNewline(_:))) {
+                        handleActivate(searched: searched, lens: lens)
+                    }
+                    .onExitCommand {
+                        handleEscape(searched: searched)
+                    }
                     .onChange(of: navigation.historyScrollRequest) {
                         treeFocused = true
                         guard let target = navigation.historyScrollTarget else { return }
+                        if searched != nil, !target.hasPrefix("day-"), !target.hasPrefix("session-") { return }
                         // A frame later, once the rows that opened or folded are
                         // laid out: measured against the old layout, a scroll after
                         // a long day folded stopped where the day had been, below
                         // the end of the list, and the column showed blank.
                         // No animation: it follows the arrow keys, like a file browser.
-                        DispatchQueue.main.async { proxy.scrollTo(target, anchor: .top) }
+                        DispatchQueue.main.async {
+                            proxy.scrollTo(target, anchor: target.hasPrefix("session-") ? .center : .top)
+                        }
                     }
             }
         }
@@ -92,9 +117,17 @@ struct HistoryTree: View {
             // An app used only outside sessions has no matching session, but
             // still has a story to tell.
             if let searched, searched.isEmpty, lens?.days.isEmpty ?? true {
-                EmptyState("No matching sessions", detail: HistorySearchChips.emptyDetail(store.historyParsedSearch),
-                           icon: "magnifyingglass")
-                    .padding(insets)
+                VStack(spacing: Tokens.Space.m) {
+                    EmptyState("No matching sessions", detail: HistorySearchChips.emptyDetail(store.historyParsedSearch),
+                               icon: "magnifyingglass")
+                    Button("Clear all filters") {
+                        store.clearHistoryFilters()
+                    }
+                    .buttonStyle(StoryActionStyle())
+                    .help("Clear search text and all active filters")
+                }
+                .frame(maxWidth: .infinity)
+                .padding(insets)
             } else if isEmptyArchive {
                 emptyArchive.padding(insets)
             } else {
@@ -102,7 +135,8 @@ struct HistoryTree: View {
                     if let searched {
                         // The record's headline describes the record, not the
                         // matches: a search opens with its own.
-                        HistorySearchColumn(store: store, navigation: navigation, entries: searched, lens: lens)
+                        HistorySearchColumn(store: store, navigation: navigation, entries: searched, lens: lens,
+                                            onTakeFocus: { treeFocused = true })
                     } else {
                         headline
                         HistoryOverviewGrid(store: store, navigation: navigation, link: link)
@@ -161,34 +195,70 @@ struct HistoryTree: View {
         // Once the tree leaves, as when a search takes over, no cell stays lowered.
         .onDisappear(perform: link.clear)
         .coachAnchor(.journal)
-        // Key focus lives on a point-sized proxy off the left edge: the arrow,
-        // Return and Escape handlers below still receive it, and macOS draws
-        // its focus ring around nothing. On the list itself, the ring framed
-        // the whole tree after every click.
-        .overlay(alignment: .topLeading) {
-            Color.clear
-                .frame(width: 0, height: 0)
-                .offset(x: -4_000) // zoom: fixed, far enough off the left edge at any zoom
-                .focusable()
-                .focused($treeFocused)
-                .accessibilityHidden(true)
-        }
-        .onMoveCommand { direction in
-            switch direction {
-            case .up: navigation.stepHistoryFocus(by: -1)
-            case .down: navigation.stepHistoryFocus(by: 1)
-            case .left: navigation.moveHistoryFocus(open: false)
-            case .right: navigation.moveHistoryFocus(open: true)
-            @unknown default: return
+    }
+
+    private func handleMove(_ direction: MoveCommandDirection, searched: [JournalEntry]?, lens: HistoryAppLens?) {
+        if let searched {
+            guard direction == .up || direction == .down else { return }
+            let picks = HistorySearchList.sessionPicks(store: store, entries: searched, lens: lens)
+            guard !picks.isEmpty else { return }
+            let delta = direction == .down ? 1 : -1
+            let current: HistorySessionPick? = navigation.historySession ?? {
+                if case .session(let thread, let day) = navigation.historyFocus {
+                    return HistorySessionPick(thread: thread, day: day)
+                }
+                return nil
+            }()
+            let next: HistorySessionPick
+            if let current, let index = picks.firstIndex(of: current) {
+                next = picks[max(0, min(picks.count - 1, index + delta))]
+            } else {
+                next = delta > 0 ? picks[0] : picks[picks.count - 1]
             }
-            if let spoken = Self.spoken(navigation.historyFocus, store: store, open: navigation.historyOpen) {
+            navigation.selectHistory(session: next.thread, on: next.day)
+            navigation.revealHistory(target: next.scrollID, focus: .session(thread: next.thread, day: next.day))
+            if let spoken = Self.spoken(.session(thread: next.thread, day: next.day), store: store,
+                                        open: navigation.historyOpen) {
                 Announcement.post(spoken)
             }
+            return
         }
-        .onCommand(#selector(NSStandardKeyBindingResponding.insertNewline(_:))) {
-            navigation.activateHistoryFocus()
+        switch direction {
+        case .up: navigation.stepHistoryFocus(by: -1)
+        case .down: navigation.stepHistoryFocus(by: 1)
+        case .left: navigation.moveHistoryFocus(open: false)
+        case .right: navigation.moveHistoryFocus(open: true)
+        @unknown default: return
         }
-        .onExitCommand { navigation.foldDeepestHistory() }
+        if let spoken = Self.spoken(navigation.historyFocus, store: store, open: navigation.historyOpen) {
+            Announcement.post(spoken)
+        }
+    }
+
+    private func handleActivate(searched: [JournalEntry]?, lens: HistoryAppLens?) {
+        if let searched {
+            if let pick = navigation.historySession {
+                store.clearHistoryFilters()
+                navigation.openHistory(day: pick.day)
+            } else if let first = HistorySearchList.sessionPicks(store: store, entries: searched, lens: lens).first {
+                navigation.selectHistory(session: first.thread, on: first.day)
+                navigation.revealHistory(target: first.scrollID, focus: .session(thread: first.thread, day: first.day))
+            }
+            return
+        }
+        navigation.activateHistoryFocus()
+    }
+
+    private func handleEscape(searched: [JournalEntry]?) {
+        if searched != nil {
+            if navigation.historySession != nil {
+                navigation.navigateHistory(to: navigation.historyOpen.last)
+            } else {
+                store.clearHistoryFilters()
+            }
+            return
+        }
+        navigation.foldDeepestHistory()
     }
 
     /// `12 sessions match · 8h 20m of focus`, then `· 2 breaks` when breaks

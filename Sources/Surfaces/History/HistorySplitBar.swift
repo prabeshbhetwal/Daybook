@@ -18,10 +18,12 @@ struct HistorySplitBar: View {
                         RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous)
                             .fill(Self.colour(part))
                             .frame(width: max(2.zoomed, width * part.share))
+                            .help("\(part.workType?.displayName ?? "Other") · \(DurationText.percent(part.share))")
                     }
                 }
             }
             .frame(height: 8.zoomed)
+            .clipped()
             .accessibilityHidden(true)
             ChipFlow(spacing: Tokens.Space.m) {
                 ForEach(parts) { part in

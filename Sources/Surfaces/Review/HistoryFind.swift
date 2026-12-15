@@ -8,10 +8,14 @@ struct HistoryFindBar: View {
     @ObservedObject var store: SessionStore
     /// Bumped by ⌘F; each bump puts the cursor in the field.
     let focusRequest: Int
+    /// Consumed on appear/change so ⌘F from Story focuses on initial mount.
+    var pendingFocus: Bool = false
+    var onConsumeFocus: (() -> Void)? = nil
     /// "12 sessions", shown in the field while a search runs.
     var matchCount: String?
     /// Reads the unread words on Return; nil where there is no store to read.
     var rescue: SearchRescue?
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     @FocusState private var fieldFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.undoManager) private var undoManager
@@ -46,7 +50,18 @@ struct HistoryFindBar: View {
                 }
             }
         }
-        .onChange(of: focusRequest) { fieldFocused = true }
+        .onAppear { handlePendingFocus() }
+        .onChange(of: pendingFocus) { handlePendingFocus() }
+        .onChange(of: focusRequest) {
+            onConsumeFocus?()
+            DispatchQueue.main.async { fieldFocused = true }
+        }
+    }
+
+    private func handlePendingFocus() {
+        guard pendingFocus else { return }
+        onConsumeFocus?()
+        DispatchQueue.main.async { fieldFocused = true }
     }
 
     // MARK: Field
@@ -63,21 +78,29 @@ struct HistoryFindBar: View {
                 TextField("", text: queryBinding)
                     .textFieldStyle(.plain)
                     .focused($fieldFocused)
-                    .onExitCommand { fieldFocused = false }
+                    .onExitCommand {
+                        if !query.isEmpty {
+                            store.setHistoryQuery("")
+                        } else if store.historyFilter.isActive {
+                            store.clearHistoryFilters()
+                        } else {
+                            fieldFocused = false
+                        }
+                    }
                     .onSubmit { rescue?.rescue(undoManager: undoManager) }
                     .accessibilityLabel("Find a session")
-                    .accessibilityHint(Self.searchableHint)
+                    .accessibilityHint(accessibilitySearchHint)
             }
             if let rescue { HistoryRescueSpinner(rescue: rescue) }
+            if let matchCount {
+                Text(matchCount)
+                    .font(Tokens.Typography.body.monospacedDigit())
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .transition(.opacity)
+            }
             if !query.isEmpty {
-                if let matchCount {
-                    Text(matchCount)
-                        .font(Tokens.Typography.body.monospacedDigit())
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .transition(.opacity)
-                }
                 Button { store.setHistoryQuery("") } label: {
                     // The glyph is about 14pt; the frame lifts the target to the
                     // minimum. The field is taller than that, so it does not grow.
@@ -91,15 +114,19 @@ struct HistoryFindBar: View {
                 .help("Clear Search")
                 .accessibilityLabel("Clear search")
                 .transition(.opacity)
-            } else if !fieldFocused {
+            } else if !fieldFocused, matchCount == nil, !store.historyFilter.isActive {
                 keycap.transition(.opacity)
             }
         }
         .padding(.horizontal, Tokens.Space.m)
         .frame(height: FilterChip<EmptyView, EmptyView>.height)
         .fieldFocusChrome(fieldFocused)
+        .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+        .onTapGesture { fieldFocused = true }
         .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
                    value: query.isEmpty)
+        .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
+                   value: matchCount == nil)
     }
 
     /// While the field waits, it offers things worth typing, taken from the
@@ -144,29 +171,41 @@ struct HistoryFindBar: View {
             .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
     }
 
-    private var keycap: some View {
-        Text("⌘F")
-            .font(Tokens.Typography.caption)
-            .foregroundStyle(StoryStyle.supportingInk)
-            .padding(.horizontal, 6.zoomed)
-            .padding(.vertical, 2.zoomed)
-            .overlay(RoundedRectangle(cornerRadius: 5.zoomed, style: .continuous).strokeBorder(Tokens.Colour.line))
-            .accessibilityHidden(true)
+    private var accessibilitySearchHint: String {
+        let base = "Searches session names, old names, notes, named breaks, apps, categories, dates and times of day."
+        guard let glyphs = shortcuts.shortcut(for: .findInHistory)?.glyphs, !glyphs.isEmpty else { return base }
+        return "\(base) \(glyphs) puts the cursor here."
+    }
+
+    @ViewBuilder private var keycap: some View {
+        if let glyphs = shortcuts.shortcut(for: .findInHistory)?.glyphs, !glyphs.isEmpty {
+            Text(glyphs)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .padding(.horizontal, 6.zoomed)
+                .padding(.vertical, 2.zoomed)
+                .overlay(RoundedRectangle(cornerRadius: 5.zoomed, style: .continuous).strokeBorder(Tokens.Colour.line))
+                .accessibilityHidden(true)
+        }
     }
 
     // MARK: Filters
 
-    /// Only while an app or category filter is on: the typed words clear with
-    /// the field's own button.
+    /// Shown while an app/category filter or multiple search criteria are active:
+    /// a single typed phrase clears with the field's own × button.
     @ViewBuilder private var clearButton: some View {
         let filter = store.historyFilter
-        if filter.appBundleID != nil || filter.workType != nil {
+        let parsed = store.historyParsedSearch
+        let multipleCriteria = parsed.phrases.count > 1
+            || (!parsed.phrases.isEmpty && !parsed.leftover.isEmpty)
+        if filter.appBundleID != nil || filter.workType != nil || multipleCriteria {
             Button("Clear") {
                 store.clearHistoryFilters()
                 fieldFocused = false
             }
             .buttonStyle(StoryLinkStyle())
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+            .help("Clear search and all filters")
             .accessibilityLabel("Clear search and filters")
         }
     }

@@ -27,6 +27,8 @@ enum HistoryPath {
                 ? DateFormats.monthYear(place.start, in: calendar.timeZone)
                 : HistoryRowText.title(place, today: today, calendar: calendar)
             crumbs.append(HistoryCrumb(title: title, target: topID, focus: nil))
+        } else if !open.isEmpty {
+            crumbs.append(HistoryCrumb(title: "All history", target: topID, focus: nil))
         }
         for place in open {
             crumbs.append(HistoryCrumb(title: HistoryRowText.title(place, today: today, calendar: calendar),
@@ -76,7 +78,7 @@ struct HistoryPathBar: View {
                 }
                 Button(crumb.title) { onSelect(crumb) }
                     .buttonStyle(StoryLinkStyle(tint: isCurrent ? .primary : StoryStyle.supportingInk))
-                    .help("Go to \(crumb.title)")
+                    .help(isCurrent ? "\(crumb.title) (current place)" : "Go to \(crumb.title)")
                     .accessibilityLabel(isCurrent ? "\(crumb.title), current place" : "Go to \(crumb.title)")
             }
         }

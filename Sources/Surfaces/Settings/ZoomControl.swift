@@ -81,16 +81,18 @@ struct ZoomControl: View {
     /// slot, so it never pushes the row about as it comes and goes.
     private var resetButton: some View {
         let atDefault = percent == InterfaceZoom.defaultPercent
+        let resetGlyphs = model.appShortcut(for: .actualSize)?.glyphs
         return Button { model.interfaceZoom = 1 } label: {
             Image(systemName: "arrow.counterclockwise")
                 .font(Tokens.Typography.label)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .frame(width: AccessibilityMetrics.minimumTargetSize,
                        height: AccessibilityMetrics.minimumTargetSize)
+                .contentShape(Circle())
         }
         .buttonStyle(StoryPressStyle(hovers: true,
                                      cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
-        .help("Actual Size (⌘0)")
+        .help(resetGlyphs.map { "Actual Size (\($0))" } ?? "Actual Size")
         .accessibilityLabel("Actual size")
         .accessibilityHint("Sets the zoom back to 100 percent")
         .opacity(atDefault ? 0 : 1)

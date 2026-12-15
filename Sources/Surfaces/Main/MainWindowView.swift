@@ -23,6 +23,8 @@ struct MainWindowView: View {
     /// The visible size of the window's screen once the window is known, which
     /// caps the minimum below; zero until then, when the main screen stands in.
     @StateObject private var screenVisible = SizeBox()
+    /// Window-scoped hover/info tip coordination so popovers stay isolated per window.
+    @StateObject private var tipCenter = TipCenter()
     /// The content minimum at 100%, scaled by the zoom and held to the screen.
     static let minimumBase = CGSize(width: 980, height: 680) // zoom: fixed, the 100% size
 
@@ -140,6 +142,7 @@ struct MainWindowView: View {
         .environment(\.openActivityEditor, openActivityEditor)
         .environment(\.openCategoryEditor, openCategoryEditor)
         .environment(\.haptics) { moment in settings.playHaptic(moment) }
+        .environment(\.tipCenter, tipCenter)
         .tint(StoryStyle.action)
         .animation(Tokens.Motion.animation(Tokens.Motion.reveal,
                                            reduceMotion: reduceMotion),
@@ -174,6 +177,9 @@ struct MainWindowView: View {
                 .environment(\.openCategoryEditor, openCategoryEditor)
                 .environment(\.openActivityEditor, openActivityEditor)
                 .environment(\.confirmationPolicy, settings.confirmationPolicy)
+                .environment(\.haptics) { moment in settings.playHaptic(moment) }
+                .environment(\.tipCenter, tipCenter)
+                .tint(StoryStyle.action)
         }
         .accessibilityElement(children: .contain)
     }
@@ -342,7 +348,8 @@ struct StorySheet<Content: View, Accessory: View>: View {
     }
 
     private var closeButton: some View {
-        CloseButton(label: "Close \(title)", help: "Close \(title)",
+        CloseButton(label: "Close \(title)",
+                    help: openForm.value == nil ? "Close \(title) (Esc)" : "Close \(title)",
                     escapes: openForm.value == nil, action: onClose)
             // Behind Close rather than beside it: a stack spaces
             // even an empty view, and Close moved while a form was open.
@@ -380,7 +387,9 @@ struct StorySheet<Content: View, Accessory: View>: View {
         }
         .background(Tokens.Colour.ground)
         .onPreferenceChange(OpenInlineFormKey.self) { openForm.value = $0 }
-        .onExitCommand(perform: onClose)
+        .onExitCommand {
+            if let form = openForm.value { form.cancel() } else { onClose() }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isModal)

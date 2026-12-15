@@ -44,7 +44,9 @@ private struct SiteSignalPanel: View {
                 }
                 if model.canChangeApps {
                     groups.rowDivider
-                    groups.preferenceRow("Apps Daybook reads") {
+                    let enabledNames = model.enabledAppNames
+                    let detail = enabledNames.isEmpty ? nil : enabledNames.joined(separator: ", ")
+                    groups.preferenceRow("Apps Daybook reads", detail: detail) {
                         Button("Change Apps…") { model.changeApps(from: .siteSignalPanel) }
                             .buttonStyle(.bordered)
                             .accessibilityHint("Chooses the apps whose front tab Daybook reads")
@@ -100,15 +102,29 @@ private struct SiteSignalPanel: View {
             TextField("Site, such as example.com", text: $model.newSite)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(model.addSite)
+                .onExitCommand {
+                    if !model.newSite.isEmpty { model.newSite = "" }
+                }
                 .accessibilityLabel("Site to remember")
             RowMenu("Kind of site", selection: $model.newSiteKind, options: SiteKind.allCases) { $0.displayName }
                 .fixedSize()
-            Button("Add", action: model.addSite)
-                .buttonStyle(.bordered)
-                .disabled(!model.canAdd)
-                .accessibilityHint("Remembers the site with the kind chosen beside it")
+            Group {
+                Button("Add", action: model.addSite)
+                    .buttonStyle(.bordered)
+                    .disabled(!model.canAdd)
+                    .accessibilityHint("Remembers the site with the kind chosen beside it")
+            }
+            .help(model.canAdd
+                  ? "Remembers the site with the kind chosen beside it"
+                  : "Enter a site domain such as example.com")
         }
-        if model.refused { groups.explanation(SiteSignalModel.refusal) }
+        if model.refused {
+            Label(SiteSignalModel.refusal, systemImage: "exclamationmark.triangle.fill")
+                .font(Tokens.Typography.body)
+                .foregroundStyle(Tokens.Colour.danger)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("Site refused: \(SiteSignalModel.refusal)")
+        }
     }
 
     private var whatDaybookSees: some View {

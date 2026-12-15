@@ -48,6 +48,18 @@ extension SessionStore {
         refresh()
     }
 
+    /// Starts a session using explicit draft values without mutating the live
+    /// store fields beforehand (e.g. from New session popovers while running).
+    func start(intent draftIntent: String, workType draftWorkType: WorkType) {
+        intent = draftIntent
+        workType = draftWorkType
+        start()
+    }
+
+    /// The running or paused session's actual work category, independent of any
+    /// unsaved draft choice in the New session popover or automatic naming form.
+    var activeWorkType: WorkType { engine.activeWorkType }
+
     func startQuick(_ quick: QuickStart) {
         guard !hasUnresolvedAwayDecision, endBreakIfNeeded() else { return }
         let (name, type) = SessionNaming.resolve(name: quick.name, workType: quick.workType)

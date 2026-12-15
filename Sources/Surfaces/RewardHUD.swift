@@ -17,6 +17,7 @@ private struct RewardHUDView: View {
     @ObservedObject var model: RewardHUDContentModel
     let onUndoTapped: () -> Void
     let onBackgroundTapped: () -> Void
+    let onHover: (Bool) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: Tokens.Space.m) {
@@ -43,12 +44,21 @@ private struct RewardHUDView: View {
                 if model.undo != nil {
                     Button("Undo", action: onUndoTapped)
                         .buttonStyle(StoryLinkStyle())
-                        .font(Tokens.Typography.label)
-                        .foregroundStyle(Tokens.Colour.focus)
-                        .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                        .help("Undo this automatic session")
                 }
             }
             Spacer(minLength: 0)
+            Button(action: onBackgroundTapped) {
+                Image(systemName: "xmark")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .frame(width: AccessibilityMetrics.minimumTargetSize,
+                           height: AccessibilityMetrics.minimumTargetSize)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.capsule))
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss")
         }
         .padding(Tokens.Space.m)
         .frame(width: Tokens.popoverWidth, alignment: .leading)
@@ -63,12 +73,63 @@ private struct RewardHUDView: View {
         // background gesture never steals it.
         .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.panel))
         .onTapGesture(perform: onBackgroundTapped)
+        .onHover(perform: onHover)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(DurationText.spoken(in: "\(model.title). \(model.detail)"))
         // The panel can never be focused, but VoiceOver can still reach it
         // by cursor; Escape is the way out of anything it has entered.
         .accessibilityAction(.escape, onBackgroundTapped)
         .zoomRoot()
+    }
+}
+
+/// Coordinates vertical top-right stacking between floating HUD panels
+/// (`RewardHUD`, `BreakHUD`) so simultaneous notices stack cleanly instead of
+/// drawing on top of one another.
+@MainActor
+final class FloatingHUDStack {
+    static let shared = FloatingHUDStack()
+
+    private struct Entry {
+        let id: ObjectIdentifier
+        weak var panel: NSPanel?
+        var screenFrame: NSRect
+        var height: CGFloat
+        var onReflow: () -> Void
+    }
+
+    private var entries: [Entry] = []
+
+    func topOffset(for panel: NSPanel, on screen: NSScreen, height: CGFloat,
+                   onReflow: @escaping () -> Void) -> CGFloat {
+        let id = ObjectIdentifier(panel)
+        entries.removeAll { $0.panel == nil }
+        if let index = entries.firstIndex(where: { $0.id == id }) {
+            entries[index].screenFrame = screen.frame
+            entries[index].height = height
+            entries[index].onReflow = onReflow
+        } else {
+            entries.append(Entry(id: id, panel: panel, screenFrame: screen.frame,
+                                 height: height, onReflow: onReflow))
+        }
+        var offset: CGFloat = 0
+        for entry in entries {
+            if entry.id == id { break }
+            if entry.screenFrame == screen.frame {
+                offset += entry.height + Tokens.Space.s
+            }
+        }
+        return offset
+    }
+
+    func unregister(_ panel: NSPanel) {
+        let id = ObjectIdentifier(panel)
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        let screenFrame = entries[index].screenFrame
+        entries.remove(at: index)
+        entries.removeAll { $0.panel == nil }
+        let peers = entries.filter { $0.screenFrame == screenFrame }.map(\.onReflow)
+        for reflow in peers { reflow() }
     }
 }
 
@@ -106,6 +167,10 @@ final class RewardHUD {
     /// panel is what stops a stale fade-out from hiding a panel that a later
     /// `show` already replaced the content of and re-shown.
     private var generation = 0
+    /// Prevents a rapid second click on Undo while the HUD fades out.
+    private var answered = false
+    /// Pauses auto-dismiss while the pointer hovers over the HUD.
+    private var isHovered = false
     /// Measures a shown panel again when the zoom changes; held for as long as the HUD lives.
     private var zoomFollower: ZoomFollower?
 
@@ -130,7 +195,8 @@ final class RewardHUD {
 
         let hostingView = FirstMouseHostingView(rootView: RewardHUDView(model: model,
                                                                   onUndoTapped: {},
-                                                                  onBackgroundTapped: {}))
+                                                                  onBackgroundTapped: {},
+                                                                  onHover: { _ in }))
         panel.contentView = hostingView
 
         self.panel = panel
@@ -141,7 +207,8 @@ final class RewardHUD {
         hostingView.rootView = RewardHUDView(
             model: model,
             onUndoTapped: { [weak self] in self?.handleUndo() },
-            onBackgroundTapped: { [weak self] in self?.dismiss() })
+            onBackgroundTapped: { [weak self] in self?.dismiss() },
+            onHover: { [weak self] in self?.setHovered($0) })
         zoomFollower = ZoomFollower { [weak self] in self?.zoomChanged() }
     }
 
@@ -160,7 +227,8 @@ final class RewardHUD {
         model.symbolName = reward.symbolName
         return RewardHUDView(model: model,
                              onUndoTapped: {},
-                             onBackgroundTapped: {})
+                             onBackgroundTapped: {},
+                             onHover: { _ in })
     }
 
     /// - Parameter duration: how long it stays up. A break prompt needs longer
@@ -174,6 +242,9 @@ final class RewardHUD {
 
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
+        answered = false
+        isHovered = false
+        panel.ignoresMouseEvents = false
 
         model.title = title
         model.detail = detail
@@ -206,11 +277,30 @@ final class RewardHUD {
         // The panel can never be focused, so VoiceOver cannot move into it:
         // a listener hears it once and needs time to act on it elsewhere.
         let shownFor = NSWorkspace.shared.isVoiceOverEnabled ? duration * 3 : duration
+        scheduleAutoDismiss(after: shownFor, generation: thisGeneration)
+    }
+
+    private func scheduleAutoDismiss(after delay: TimeInterval, generation thisGeneration: Int) {
+        dismissWorkItem?.cancel()
+        dismissWorkItem = nil
+        guard !isHovered else { return }
         let workItem = DispatchWorkItem { [weak self] in
             self?.fadeOutAndOrderOut(generation: thisGeneration)
         }
         dismissWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + shownFor, execute: workItem)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+    }
+
+    private func setHovered(_ hovered: Bool) {
+        guard isHovered != hovered else { return }
+        isHovered = hovered
+        if hovered {
+            dismissWorkItem?.cancel()
+            dismissWorkItem = nil
+        } else if panel.isVisible && !answered {
+            let grace: TimeInterval = NSWorkspace.shared.isVoiceOverEnabled ? 9.0 : 3.0
+            scheduleAutoDismiss(after: grace, generation: generation)
+        }
     }
 
     /// What VoiceOver says when the panel appears. The Undo here can only be
@@ -230,19 +320,29 @@ final class RewardHUD {
     }
 
     func dismiss() {
+        panel.ignoresMouseEvents = true
+        isHovered = false
         generation += 1
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
+        FloatingHUDStack.shared.unregister(panel)
         fadeOutAndOrderOut(generation: generation)
     }
 
     private func handleUndo() {
-        model.undo?()
+        guard !answered else { return }
+        answered = true
+        let action = model.undo
+        model.undo = nil
         dismiss()
+        action?()
     }
 
     private func fadeOutAndOrderOut(generation: Int) {
         guard panel.isVisible, generation == self.generation else { return }
+        panel.ignoresMouseEvents = true
+        isHovered = false
+        FloatingHUDStack.shared.unregister(panel)
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.alphaValue = 0
             panel.orderOut(nil)
@@ -279,8 +379,11 @@ final class RewardHUD {
         let fitting = hostingView.fittingSize
         let width = max(fitting.width, Tokens.popoverWidth)
         let height = fitting.height > 0 ? fitting.height : 80.zoomed
+        let stackOffset = FloatingHUDStack.shared.topOffset(for: panel, on: screen, height: height) { [weak self] in
+            if self?.panel.isVisible == true { self?.reposition() }
+        }
         let origin = NSPoint(x: visible.maxX - width - Tokens.Space.l,
-                              y: visible.maxY - height - Tokens.Space.l)
+                              y: visible.maxY - height - Tokens.Space.l - stackOffset)
         panel.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)),
                         display: false)
     }

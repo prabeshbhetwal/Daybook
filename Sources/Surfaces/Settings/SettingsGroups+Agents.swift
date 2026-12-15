@@ -27,18 +27,24 @@ extension SettingsGroups {
                 }
                 rowDivider
                 // Beside the choice it qualifies: it only matters when agent time counts.
-                preferenceRow("Unattended agent time counts for",
-                              detail: "After this long with no input, agent time is still recorded but stops counting towards your goals.") {
-                    ThresholdControl(label: "Unattended agent time counts for", selection: $model.agentUnattendedLimit,
-                                     options: FocusConstants.agentUnattendedLimitOptions, allowsNever: true,
-                                     neverTitle: "No limit")
+                Group {
+                    preferenceRow("Unattended agent time counts for",
+                                  detail: "After this long with no input, agent time is still recorded but stops counting towards your goals.") {
+                        ThresholdControl(label: "Unattended agent time counts for", selection: $model.agentUnattendedLimit,
+                                         options: FocusConstants.agentUnattendedLimitOptions, allowsNever: true,
+                                         neverTitle: "No limit")
+                    }
+                    .disabled(model.agentQuietPolicy != .countAsWork)
                 }
-                .disabled(model.agentQuietPolicy != .countAsWork)
+                .help(model.agentQuietPolicy == .countAsWork ? "" : "Available when Agent at work is set to Count with my time.")
                 rowDivider
-                toggleRow("Notice apps working for you by themselves",
-                          detail: "Reads network and processor load of apps used this session, never content.",
-                          isOn: $model.noticesAppsAtWork)
-                    .disabled(model.agentQuietPolicy == .ignore)
+                Group {
+                    toggleRow("Notice apps working for you by themselves",
+                              detail: "Reads network and processor load of apps used this session, never content.",
+                              isOn: $model.noticesAppsAtWork)
+                        .disabled(model.agentQuietPolicy == .ignore)
+                }
+                .help(model.agentQuietPolicy == .ignore ? "Change Agent at work above from Ignore to turn this on." : "")
             }
         }
     }
@@ -85,6 +91,25 @@ private struct AgentAdaptersPanel: View {
     @State private var showManualTools = false
     @State private var copiedAdapterID: String?
     @State private var copiedAgentSetup = false
+    @State private var confirmingClearHistory = false
+    @State private var clearHistoryRevision = 0
+
+    private var hasRecordedAgentHistory: Bool {
+        _ = clearHistoryRevision
+        let today = agentActivity.todayAccounting
+        if today.agentWorkingSeconds > 0 || today.uncertainWorkingSeconds > 0
+            || today.confirmedWaitSeconds > 0 || today.uncertainWaitSeconds > 0 {
+            return true
+        }
+        let now = Date()
+        if !agentActivity.engine.intervals(at: now).isEmpty {
+            return true
+        }
+        let window = DateInterval(
+            start: now.addingTimeInterval(-TimeInterval(ActivityConstants.defaultBeatRetentionDays + 7) * 86_400),
+            end: now.addingTimeInterval(86_400))
+        return !agentActivity.archive.intervals(in: window).isEmpty
+    }
 
     private var masterBinding: Binding<Bool> {
         Binding(
@@ -126,7 +151,7 @@ private struct AgentAdaptersPanel: View {
             }
 
             groups.rowDivider
-            DisclosureGroup("Manual setup & other tools", isExpanded: $showManualTools) {
+            DisclosureGroup(isExpanded: $showManualTools) {
                 VStack(alignment: .leading, spacing: Tokens.Space.m) {
                     Text("Some tools can't be connected automatically because another app launches them. Turn one on below and follow the short steps if you want to add it.")
                         .font(Tokens.Typography.body)
@@ -156,21 +181,41 @@ private struct AgentAdaptersPanel: View {
                     }
                 }
                 .padding(.top, Tokens.Space.s)
+            } label: {
+                Text("Manual setup & other tools")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
             }
-            .font(Tokens.Typography.body)
-            .foregroundStyle(StoryStyle.supportingInk)
 
             if agentActivity.isMasterEnabled {
+                let hasHistory = hasRecordedAgentHistory
                 groups.rowDivider
                 HStack {
-                    Button("Clear Agent History") {
-                        agentActivity.clearRecordedActivity()
+                    Group {
+                        Button("Clear Agent History") {
+                            confirmingClearHistory = true
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!hasHistory)
+                        .accessibilityHint("Deletes locally recorded AI tool work and wait intervals without affecting your coding history")
                     }
-                    .buttonStyle(.bordered)
-                    .accessibilityHint("Deletes locally recorded AI tool work and wait intervals without affecting your coding history")
+                    .help(hasHistory
+                          ? "Deletes locally recorded AI tool work and wait times"
+                          : "No recorded AI tool history to clear")
                     Spacer(minLength: 0)
                 }
             }
+        }
+        .confirmationDialog("Clear AI agent history?",
+                            isPresented: $confirmingClearHistory,
+                            titleVisibility: .visible) {
+            Button("Clear Agent History", role: .destructive) {
+                agentActivity.clearRecordedActivity()
+                clearHistoryRevision &+= 1
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Deletes locally recorded AI tool work and wait intervals from this Mac. Your own focus sessions stay untouched.")
         }
         .sheet(isPresented: Binding(
             get: { agentActivity.setupSession != nil },
@@ -196,6 +241,20 @@ private struct AgentAdaptersPanel: View {
                 Text(status)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(isWaiting ? StoryStyle.attentionInk : StoryStyle.supportingInk)
+                Toggle("Watch \(descriptor.plainTitle)", isOn: Binding(
+                    get: { agentActivity.isAdapterEnabled(descriptor.id) },
+                    set: { enabled in
+                        if !enabled {
+                            disconnectTool(descriptor)
+                        }
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(Tokens.Colour.focus)
+                .controlSize(Tokens.Zoom.controlSize(.mini))
+                .help("Disconnect \(descriptor.plainTitle)")
+                .accessibilityLabel("Watch \(descriptor.plainTitle)")
             }
             if let installError {
                 Text(installError)
@@ -205,6 +264,14 @@ private struct AgentAdaptersPanel: View {
                 manualStepsBlock(for: descriptor)
             }
         }
+    }
+
+    private func disconnectTool(_ descriptor: AgentAdapterDescriptor) {
+        if descriptor.supportsAutomaticSetup {
+            _ = agentActivity.installer?.uninstall(adapterID: descriptor.id)
+        }
+        agentActivity.setAdapterEnabled(false, id: descriptor.id)
+        agentActivity.refreshDetectedTools()
     }
 
     private func manualToolRow(_ descriptor: AgentAdapterDescriptor) -> some View {

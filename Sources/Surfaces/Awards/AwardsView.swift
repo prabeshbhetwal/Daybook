@@ -5,7 +5,6 @@ import SwiftUI
 /// reader who wants to know exactly what was measured.
 struct AwardCard: View {
     let award: Award
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var expanded = BoolBox()
 
     var body: some View {
@@ -35,21 +34,14 @@ struct AwardCard: View {
             }
             // Cards in a row share its height, and their disclosures its foot.
             .frame(maxHeight: .infinity, alignment: .top)
-            DisclosureGroup(isExpanded: Binding(get: { expanded.value },
-                                                set: { expanded.value = $0 })) {
+            StoryDisclosure(title: "How this is measured",
+                            isExpanded: Binding(get: { expanded.value }, set: { expanded.value = $0 })) {
                 Text(award.method)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, Tokens.Space.xs)
-            } label: {
-                Text("How this is measured")
-                    .font(Tokens.Typography.label)
-                    .foregroundStyle(StoryStyle.supportingInk)
             }
-            .animation(Tokens.Motion.animation(Tokens.Motion.rise, reduceMotion: reduceMotion),
-                       value: expanded.value)
         }
         .padding(Tokens.Space.l)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -88,7 +80,6 @@ struct AwardCard: View {
 /// fact the local record already holds.
 struct AwardsView: View {
     @ObservedObject var store: SessionStore
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// `ImageRenderer` gives a `ScrollView` no intrinsic content.
     var scrolls = true
 
@@ -125,14 +116,24 @@ struct AwardsView: View {
     /// The sheet's own title bar already says Awards; a second, larger
     /// "Awards" under it was the same word twice.
     private var header: some View {
-        Text("Awards never interrupt a session.")
-            .font(Tokens.Typography.body)
-            .foregroundStyle(StoryStyle.supportingInk)
+        let earned = store.awards.filter(\.isEarned).count
+        let total = store.awards.count
+        return HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+            Text("Awards never interrupt a session.")
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+            Spacer(minLength: Tokens.Space.s)
+            if total > 0 {
+                Text("\(earned) of \(total) earned")
+                    .font(Tokens.Typography.label.monospacedDigit())
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+        }
     }
 
     private var streakPanel: some View {
         let days = store.streakDays()
-        return SurfacePanel(showsHeader: false) {
+        return VStack(alignment: .leading, spacing: Tokens.Space.m) {
             SectionHeader(title: "Streak",
                           trailing: store.streakBest > 0
                               ? "best \(store.streakBest) \(store.streakBest == 1 ? "day" : "days")" : nil)
@@ -146,11 +147,32 @@ struct AwardsView: View {
             }
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                 HStack(spacing: Tokens.Space.xs) {
-                    ForEach(Array(days.enumerated()), id: \.offset) { _, entry in
-                        RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous)
-                            .fill(entry.met ? Tokens.Colour.focus : Tokens.Colour.elevated)
+                    ForEach(Array(days.enumerated()), id: \.offset) { index, entry in
+                        let isToday = index == days.count - 1
+                        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous)
+                        shape
+                            .fill(entry.met ? Tokens.Colour.focus : Tokens.Palette.warmGrey.opacity(0.32))
+                            .overlay(
+                                shape.strokeBorder(
+                                    isToday ? (entry.met ? Color.primary : Tokens.Colour.focus) : Tokens.Colour.line,
+                                    lineWidth: isToday ? 1.5.zoomed : 1
+                                )
+                            )
                             .frame(height: 8.zoomed)
+                            .padding(.vertical, Tokens.Space.xs)
+                            .contentShape(Rectangle())
+                            .help("\(Tokens.dayLabel(entry.day)) · "
+                                  + (entry.met ? "Reached streak minimum" : "Under streak minimum"))
                     }
+                }
+                if let first = days.first, days.count > 1 {
+                    HStack {
+                        Text(DateFormats.dayMonth(first.day))
+                        Spacer(minLength: Tokens.Space.s)
+                        Text("Today")
+                    }
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
                 }
                 // The count the bars show by colour alone.
                 Text("\(days.filter(\.met).count) of the last \(days.count) days")
@@ -160,6 +182,12 @@ struct AwardsView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(streakSummary(days))
         }
+        .padding(Tokens.Space.l)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Tokens.Colour.surface,
+                    in: RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous)
+            .strokeBorder(Tokens.Colour.line))
     }
 
     private func streakSummary(_ days: [(day: Date, met: Bool)]) -> String {

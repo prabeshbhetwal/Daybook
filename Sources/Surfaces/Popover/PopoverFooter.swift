@@ -12,11 +12,14 @@ struct PopoverBreakRow: View {
     @ObservedObject var store: SessionStore
 
     var body: some View {
-        HStack(spacing: Tokens.Space.s) {
-            FocusBreakLine(store: store)
-            Spacer(minLength: Tokens.Space.s)
-            if store.focusSurfaceComposition.offersTakeBreak {
-                FocusTakeBreakMenu(store: store)
+        let offersTakeBreak = store.focusSurfaceComposition.offersTakeBreak
+        if !store.isOnBreak || offersTakeBreak {
+            HStack(spacing: Tokens.Space.s) {
+                FocusBreakLine(store: store)
+                Spacer(minLength: Tokens.Space.s)
+                if offersTakeBreak {
+                    FocusTakeBreakMenu(store: store)
+                }
             }
         }
     }
@@ -28,22 +31,29 @@ struct PopoverFooter: View {
     @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     var body: some View {
-        HStack(spacing: Tokens.Space.m) {
-            footerButton("Open Daybook", action: onOpenApplication)
+        HStack(spacing: Tokens.Space.xs) {
+            footerButton("Open Daybook", help: "Open the Daybook window", action: onOpenApplication)
             Spacer(minLength: Tokens.Space.s)
-            footerButton("Settings", action: onOpenSettings)
+            footerButton("Settings",
+                         help: shortcuts.tooltip("Open Settings", for: .openSettings),
+                         action: onOpenSettings)
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .openSettings))
-            footerButton("Quit") { NSApp.terminate(nil) }
+            footerButton("Quit", help: "Quit Daybook") { NSApp.terminate(nil) }
         }
         .font(Tokens.Typography.body)
     }
 
-    private func footerButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(StoryPressStyle(hovers: true))
-            .foregroundStyle(StoryStyle.supportingInk)
-            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-            .contentShape(Rectangle())
-            .accessibilityLabel(title)
+    private func footerButton(_ title: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .padding(.horizontal, Tokens.Space.s)
+                .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
+        }
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+        .padding(.horizontal, -Tokens.Space.xs)
+        .help(help)
+        .accessibilityLabel(title)
     }
 }

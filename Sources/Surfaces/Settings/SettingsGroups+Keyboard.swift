@@ -23,7 +23,9 @@ extension SettingsGroups {
                     .font(Tokens.Typography.settingsRow)
                 Spacer(minLength: Tokens.Space.m)
                 HStack(spacing: Tokens.Space.xs) {
-                    ShortcutRecorder(shortcut: model.globalShortcut) { model.setGlobalShortcut($0) }
+                    ShortcutRecorder(shortcut: model.globalShortcut,
+                                     onRecord: { model.setGlobalShortcut($0) },
+                                     onClear: { model.setGlobalShortcut(nil) })
                     if model.globalShortcut != .standard {
                         Button("Reset") { model.setGlobalShortcut(.standard) }
                             .buttonStyle(.bordered)
@@ -97,6 +99,7 @@ private struct WindowShortcutsSection: View {
     @State private var recordingAction: AppShortcutAction?
     @State private var errorAction: AppShortcutAction?
     @State private var errorMessage: String?
+    @State private var confirmingResetAll = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
@@ -107,11 +110,8 @@ private struct WindowShortcutsSection: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Tokens.Space.s)
                 if model.hasCustomAppShortcuts {
-                    Button("Reset All") {
-                        recordingAction = nil
-                        errorAction = nil
-                        errorMessage = nil
-                        model.resetAllAppShortcuts()
+                    Button("Reset All…") {
+                        confirmingResetAll = true
                     }
                     .buttonStyle(.bordered)
                     .accessibilityLabel("Reset all window shortcuts to defaults")
@@ -122,6 +122,19 @@ private struct WindowShortcutsSection: View {
                 if index > 0 { Divider() }
                 groupBlock(group)
             }
+        }
+        .confirmationDialog("Reset all window shortcuts?",
+                            isPresented: $confirmingResetAll,
+                            titleVisibility: .visible) {
+            Button("Reset All", role: .destructive) {
+                recordingAction = nil
+                errorAction = nil
+                errorMessage = nil
+                model.resetAllAppShortcuts()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Returns every customised window shortcut back to Daybook's defaults.")
         }
         .announcesChanges(to: errorMessage)
     }
@@ -204,6 +217,10 @@ private struct WindowShortcutsSection: View {
                                 errorAction = nil
                                 errorMessage = nil
                             }
+                        },
+                        onUnsupportedKey: { problem in
+                            errorAction = action
+                            errorMessage = problem
                         }
                     )
                 }

@@ -42,6 +42,16 @@ final class CategoryEditorState: ObservableObject, FormDraft {
 
     var isOpen: Bool { selectedID != nil }
 
+    func hasUnsavedChanges(against definition: WorkTypeDefinition) -> Bool {
+        name != definition.name
+            || symbolName != definition.symbolName
+            || hue != definition.hue
+            || countsWhileWatching != definition.countsWhileWatching
+            || countsTowardFocus != definition.countsTowardFocus
+            || dailyGoal != (definition.dailyGoal ?? 0)
+            || remindsBreaks != definition.remindsBreaks
+    }
+
     func edit(_ definition: WorkTypeDefinition) {
         selectedID = definition.isHidden ? nil : definition.id   // a hidden category keeps the form shut
         name = definition.name
@@ -173,7 +183,8 @@ struct CategoriesView: View {
     /// on every page switch or search, and a draft kept here went with it.
     @ObservedObject private var editor: CategoryEditorState
     @Environment(\.categoryEditorRequest) private var request
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scrollSettingsToID) private var scrollSettingsToID
+    @State private var pendingRetirement: WorkTypeDefinition?
 
     private static let editorID = "category-editor"
 
@@ -183,39 +194,46 @@ struct CategoriesView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("What a session is filed under. Rename or re-icon any of them; "
-                         + "add your own for work these do not describe.")
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: Tokens.Space.m)
-                    Button("New Session Category") {
-                        editor.beginNew()
-                        editor.requestFocus()
-                    }
-                    .buttonStyle(.bordered)
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("What a session is filed under. Rename or re-icon any of them; "
+                     + "add your own for work these do not describe.")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: Tokens.Space.m)
+                Button("New Session Category") {
+                    editor.beginNew()
+                    editor.requestFocus()
                 }
-                VStack(spacing: 2.zoomed) {
-                    ForEach(catalog.allDefinitions) { definition in
-                        row(definition)
-                    }
-                }
-                if editor.selectedID != nil { editorForm.id(Self.editorID) }
+                .buttonStyle(.bordered)
             }
-            .onChange(of: editor.focusRequest) {
-                // The form opens under the whole list, out of sight.
-                DispatchQueue.main.async {
-                    withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
-                        proxy.scrollTo(Self.editorID, anchor: .top)
-                    }
+            VStack(spacing: 2.zoomed) {
+                ForEach(catalog.allDefinitions) { definition in
+                    row(definition)
                 }
             }
+            if editor.selectedID != nil { editorForm.id(Self.editorID) }
+        }
+        .onChange(of: editor.focusRequest) {
+            // The form opens under the whole list, out of sight.
+            scrollSettingsToID?(Self.editorID)
         }
         .onAppear(perform: consumeRequest)
         .onChange(of: request) { consumeRequest() }
+        .confirmationDialog("Retire “\(pendingRetirement?.name ?? "")”?",
+                            isPresented: Binding(get: { pendingRetirement != nil },
+                                                 set: { if !$0 { pendingRetirement = nil } }),
+                            titleVisibility: .visible,
+                            presenting: pendingRetirement) { definition in
+            Button("Retire", role: .destructive) {
+                model.setCategoryRetired(id: definition.id, true)
+                if editor.selectedID == definition.id { editor.close() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Stops offering this category for new sessions. Sessions already filed under it keep it, and you can restore it here anytime.")
+        }
     }
 
     private func consumeRequest() {
@@ -234,41 +252,72 @@ struct CategoriesView: View {
         let type = definition.workType
         let isSelected = editor.selectedID == definition.id
         let isEdited = type.isBuiltIn && model.workTypeDefinitions.contains { $0.id == definition.id }
-        return Button {
-            editor.edit(definition)
-            editor.requestFocus()
-        } label: {
-            HStack(spacing: Tokens.Space.m) {
-                WorkTypeMark(workType: type, size: 28.zoomed)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(definition.name)
-                        .font(Tokens.Typography.rowTitle.weight(isSelected ? .semibold : .medium))
-                        .foregroundStyle(definition.isRetired ? AnyShapeStyle(StoryStyle.supportingInk)
-                                                              : AnyShapeStyle(.primary))
-                    Text(rowDetail(definition, edited: isEdited))
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
+        let menuItems = CategoryRowMenu.items(
+            isRetired: definition.isRetired,
+            isBreak: type == .breakTime,
+            isLastStartable: WorkType.startable.filter { $0 != type }.isEmpty)
+        return HStack(spacing: Tokens.Space.xs) {
+            Button {
+                if isSelected {
+                    if editor.hasUnsavedChanges(against: definition) {
+                        editor.requestFocus()
+                    } else {
+                        editor.close()
+                    }
+                } else {
+                    editor.edit(definition)
+                    editor.requestFocus()
                 }
-                Spacer(minLength: Tokens.Space.s)
-                Image(systemName: "chevron.right")
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
+            } label: {
+                HStack(spacing: Tokens.Space.m) {
+                    WorkTypeMark(workType: type, size: 28.zoomed)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(definition.name)
+                            .font(Tokens.Typography.rowTitle.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(definition.isRetired ? AnyShapeStyle(StoryStyle.supportingInk)
+                                                                  : AnyShapeStyle(.primary))
+                        Text(rowDetail(definition, edited: isEdited))
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                    }
+                    Spacer(minLength: Tokens.Space.s)
+                    Image(systemName: "chevron.right")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, Tokens.Space.s)
+                .frame(minHeight: 40.zoomed)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, Tokens.Space.s)
-            .frame(minHeight: 40.zoomed)
-            .background(isSelected ? Tokens.Colour.focus.opacity(0.12) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
-            .contentShape(Rectangle())
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
+            .accessibilityLabel("\(definition.name), \(rowDetail(definition, edited: isEdited))")
+            .accessibilityHint("Edit this category")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+            Menu {
+                RowContextMenu(items: menuItems) { item in
+                    perform(item, on: definition)
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(Tokens.Typography.control)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .frame(width: AccessibilityMetrics.minimumTargetSize,
+                           height: AccessibilityMetrics.minimumTargetSize)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("More Actions")
+            .accessibilityLabel("More actions for \(definition.name)")
         }
-        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
-        .accessibilityLabel("\(definition.name), \(rowDetail(definition, edited: isEdited))")
-        .accessibilityHint("Edit this category")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .padding(.trailing, Tokens.Space.xs)
+        .background(isSelected ? Tokens.Colour.focus.opacity(0.12) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
         .contextMenu {
-            RowContextMenu(items: CategoryRowMenu.items(
-                isRetired: definition.isRetired,
-                isBreak: type == .breakTime,
-                isLastStartable: WorkType.startable.filter { $0 != type }.isEmpty)) { item in
+            RowContextMenu(items: menuItems) { item in
                 perform(item, on: definition)
             }
         }
@@ -286,8 +335,7 @@ struct CategoriesView: View {
             model.setCategoryRetired(id: definition.id, false)
             if editor.selectedID == definition.id { editor.edit(catalog.definition(for: definition.workType)) }
         case .retire:
-            model.setCategoryRetired(id: definition.id, true)
-            if editor.selectedID == definition.id { editor.close() }
+            pendingRetirement = definition
         }
     }
 
@@ -323,7 +371,12 @@ struct CategoryEditorForm: View {
     /// Called after a save with the kept definition and whether it was new,
     /// so a picker that opened the form can select what was just made.
     var onSaved: ((WorkTypeDefinition, Bool) -> Void)?
+    /// True only when hosted in the standalone floating `CategoryEditorPanel`;
+    /// inline Settings forms omit `.defaultAction` so Return isn't stolen from
+    /// Settings Search or secondary inputs.
+    var usesDefaultAction = false
     @StateObject private var confirmingReset = BoolBox()
+    @StateObject private var confirmingRetire = BoolBox()
     @State private var showsCustomIconField = false
     @FocusState private var nameFocused: Bool
 
@@ -347,6 +400,7 @@ struct CategoryEditorForm: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 280.zoomed)
                         .onChange(of: editor.name) { _, value in
+                            editor.validationMessage = nil
                             if value.count > WorkTypeDefinition.nameLimit {
                                 editor.name = String(value.prefix(WorkTypeDefinition.nameLimit))
                             }
@@ -380,9 +434,14 @@ struct CategoryEditorForm: View {
                     .accessibilityLabel("Category error: \(message)")
             }
             HStack(spacing: Tokens.Space.s) {
-                Button(isNew ? "Add Session Category" : "Save", action: save)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                if usesDefaultAction {
+                    Button(isNew ? "Add Session Category" : "Save", action: save)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Button(isNew ? "Add Session Category" : "Save", action: save)
+                        .buttonStyle(.borderedProminent)
+                }
                 // No Escape shortcut here: the sheet's or panel's own Close
                 // holds it, and two made which one won a guess. Escape inside
                 // the form cancels it through `onExitCommand` below.
@@ -414,11 +473,23 @@ struct CategoryEditorForm: View {
                         // Built in or your own: any category but Break can go.
                         // The last one that can start a session stays.
                         let lastStartable = WorkType.startable.filter { $0 != definition.workType }.isEmpty
-                        Button("Retire", role: .destructive) {
-                            model.setCategoryRetired(id: definition.id, true)
-                            onFinished()
+                        Group {
+                            Button("Retire", role: .destructive) {
+                                confirmingRetire.value = true
+                            }
+                            .disabled(lastStartable)
+                            .confirmationDialog("Retire “\(definition.name)”?",
+                                                isPresented: $confirmingRetire.value,
+                                                titleVisibility: .visible) {
+                                Button("Retire", role: .destructive) {
+                                    model.setCategoryRetired(id: definition.id, true)
+                                    onFinished()
+                                }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Stops offering this category for new sessions. Sessions already filed under it keep it, and you can restore it here anytime.")
+                            }
                         }
-                        .disabled(lastStartable)
                         .help(lastStartable
                               ? "The last category that can start a session stays."
                               : "Stops offering this category. Sessions already filed under it keep it.")
@@ -484,7 +555,8 @@ struct CategoryEditorForm: View {
                             .frame(width: AccessibilityMetrics.minimumTargetSize, height: AccessibilityMetrics.minimumTargetSize)
                             .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StoryPressStyle(hovers: true,
+                                                 cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
                     .help(hue.displayName)
                     .accessibilityLabel(hue.displayName)
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -517,21 +589,34 @@ struct CategoryEditorForm: View {
             }
             if editor.iconMode == .symbol {
                 symbolGrid
-                DisclosureGroup("Custom system icon", isExpanded: $showsCustomIconField) {
+                DisclosureGroup(isExpanded: $showsCustomIconField) {
+                    let canUseSymbol = !editor.typedSymbol.trimmingCharacters(in: .whitespaces).isEmpty
                     HStack(spacing: Tokens.Space.s) {
                         TextField("System icon name, such as “cpu.fill”", text: $editor.typedSymbol)
                             .textFieldStyle(.roundedBorder)
                             .frame(maxWidth: 320.zoomed)
                             .onSubmit { editor.acceptTypedSymbol() }
+                            .onExitCommand {
+                                if !editor.typedSymbol.isEmpty {
+                                    editor.typedSymbol = ""
+                                } else {
+                                    showsCustomIconField = false
+                                }
+                            }
                             .accessibilityLabel("System icon name")
-                        Button("Use") { editor.acceptTypedSymbol() }
-                            .disabled(editor.typedSymbol.trimmingCharacters(in: .whitespaces).isEmpty)
-                            .accessibilityLabel("Use system icon")
+                        Group {
+                            Button("Use") { editor.acceptTypedSymbol() }
+                                .disabled(!canUseSymbol)
+                                .accessibilityLabel("Use system icon")
+                        }
+                        .help(canUseSymbol ? "Apply this system icon" : "Type a macOS system icon name first")
                     }
                     .padding(.top, Tokens.Space.xs)
+                } label: {
+                    Text("Custom system icon")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
                 }
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
             } else {
                 glyphPane
             }
@@ -592,14 +677,21 @@ struct CategoryEditorForm: View {
                 }
             }
             HStack(spacing: Tokens.Space.s) {
+                let canUseGlyph = !editor.glyphText.trimmingCharacters(in: .whitespaces).isEmpty
                 TextField("Letter, or a number up to \(WorkTypeSymbols.glyphNumberLimit)", text: $editor.glyphText)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 220.zoomed)
                     .onSubmit { editor.acceptGlyph() }
+                    .onExitCommand {
+                        if !editor.glyphText.isEmpty { editor.glyphText = "" }
+                    }
                     .accessibilityLabel("Letter or number")
-                Button("Use") { editor.acceptGlyph() }
-                    .disabled(editor.glyphText.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .accessibilityLabel("Use letter or number")
+                Group {
+                    Button("Use") { editor.acceptGlyph() }
+                        .disabled(!canUseGlyph)
+                        .accessibilityLabel("Use letter or number")
+                }
+                .help(canUseGlyph ? "Use this letter or number as the icon" : "Type a letter or number first")
                 Spacer(minLength: Tokens.Space.s)
                 Picker("Shape", selection: $editor.glyphStyle) {
                     ForEach(WorkTypeSymbols.GlyphStyle.allCases, id: \.self) { style in
@@ -637,7 +729,7 @@ struct CategoryEditorForm: View {
                     .strokeBorder(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2.zoomed))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
         .help(label)
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])

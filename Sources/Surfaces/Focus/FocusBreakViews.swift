@@ -4,19 +4,33 @@ import SwiftUI
 /// the store's own actions; Resume, Start and Stop end a break there too.
 struct FocusBreakButtons: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
+    var fillsWidth = false
 
     var body: some View {
-        HStack(spacing: Tokens.Space.s) {
-            FocusActionButton(title: "End Break", symbol: "stop.fill", prominent: true) { store.endBreak() }
-                .help(store.isIdle
-                      ? "Ends the break (\(SessionShortcut.takeBreak.glyphs))"
-                      : "Ends the break and goes back to your session (\(SessionShortcut.takeBreak.glyphs))")
-            FocusActionButton(title: BreakChoice.extend.title, symbol: "plus",
-                              spoken: BreakChoice.extend.spoken) {
-                store.extendBreak()
+        let _ = shortcuts
+        if fillsWidth {
+            EqualWidthRow(spacing: Tokens.Space.s) {
+                buttons
             }
-            .help("Adds \(Int(BreakLength.extra / 60)) minutes to the break")
+        } else {
+            HStack(spacing: Tokens.Space.s) {
+                buttons
+            }
         }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        FocusActionButton(title: "End Break", symbol: "stop.fill", prominent: true,
+                          fillsWidth: fillsWidth) { store.endBreak() }
+            .help(store.isIdle
+                  ? "Ends the break\(SessionShortcut.takeBreak.tooltipSuffix)"
+                  : "Ends the break and goes back to your session\(SessionShortcut.takeBreak.tooltipSuffix)")
+        FocusActionButton(title: BreakChoice.extend.title, symbol: "clock.badge.plus",
+                          spoken: BreakChoice.extend.spoken, fillsWidth: fillsWidth) {
+            store.extendBreak()
+        }
+        .help("Adds \(Int(BreakLength.extra / 60)) minutes to the break")
     }
 }
 
@@ -25,22 +39,32 @@ struct FocusBreakButtons: View {
 /// Session menu's item is the default only.
 struct FocusTakeBreakMenu: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     /// The cup alone, for the window's bar.
     var compact = false
 
     private var minutes: Int { Int((store.suggestedBreakLength / 60).rounded()) }
 
     var body: some View {
+        let _ = shortcuts
         HStack(spacing: Tokens.Space.xs) {
             FocusActionButton(title: "Take a Break", symbol: "cup.and.saucer", iconOnly: compact) {
                 store.startBreak()
             }
-            .help("Starts \(BreakChoice.startPhrase(minutes: minutes)) break (\(SessionShortcut.takeBreak.glyphs))")
+            .help("Starts \(BreakChoice.startPhrase(minutes: minutes)) break\(SessionShortcut.takeBreak.tooltipSuffix)")
             .accessibilityHint("Starts \(BreakChoice.startPhrase(minutes: minutes)) break")
             Menu {
                 ForEach(BreakChoice.options, id: \.length) { option in
-                    Button(option.title) { store.startBreak(length: option.length) }
-                        .accessibilityLabel(option.spoken)
+                    Button {
+                        store.startBreak(length: option.length)
+                    } label: {
+                        if abs(option.length - store.suggestedBreakLength) < 1 {
+                            Label(option.title, systemImage: "checkmark")
+                        } else {
+                            Text(option.title)
+                        }
+                    }
+                    .accessibilityLabel(option.spoken)
                 }
             } label: {
                 Image(systemName: "chevron.down")
@@ -51,12 +75,13 @@ struct FocusTakeBreakMenu: View {
                     .background(Tokens.Colour.elevated,
                                 in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
                     .foregroundStyle(.primary)
+                    .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
             }
             .menuStyle(.button)
             .buttonStyle(PressableStyle())
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("Choose How Long")
+            .help("Choose break length")
             .accessibilityLabel("Choose break length")
         }
     }
@@ -107,7 +132,7 @@ struct FocusBreakBody: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .lineLimit(1)
                 .help(breakSubtitle(store))
-            FocusBreakButtons(store: store)
+            FocusBreakButtons(store: store, fillsWidth: compact)
         }
         .frame(maxWidth: .infinity, alignment: compact ? .leading : .center)
     }

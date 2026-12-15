@@ -11,12 +11,14 @@ extension SettingsGroups {
                             value: hasICloudBackup ? "On this Mac, backed up to iCloud" : "Local only")
                 // The full disclosure, once, folded: the row above answers
                 // the usual question; this opens cleanly into scannable groups.
-                DisclosureGroup("What is stored, and what leaves this Mac") {
+                DisclosureGroup {
                     PrivacyDisclosureView(sections: SettingsPrivacyDisclosure.current.sections)
                         .padding(.top, Tokens.Space.s)
+                } label: {
+                    Text("What is stored, and what leaves this Mac")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
                 }
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
             }
             SiteSignalSection(groups: self, onDeviceAI: ModelGate.modelAvailable && model.useAppleIntelligence)
 
@@ -173,10 +175,14 @@ extension SettingsGroups {
                     explanation("Only the installed app checks for updates.")
                 } else {
                     readOnlyRow("Last checked", value: lastUpdateCheckShort)
+                    let checking = model.updater?.canCheckForUpdates != true
                     HStack {
-                        Button("Check Now") { model.updater?.checkForUpdates() }
-                            .buttonStyle(.bordered)
-                            .disabled(model.updater?.canCheckForUpdates != true)
+                        Group {
+                            Button(checking ? "Checking…" : "Check Now") { model.updater?.checkForUpdates() }
+                                .buttonStyle(.bordered)
+                                .disabled(checking)
+                        }
+                        .help(checking ? "Checking for updates or another update window is open." : "Checks for a newer version of Daybook now.")
                         Spacer(minLength: 0)
                     }
                 }
@@ -185,28 +191,39 @@ extension SettingsGroups {
             SurfacePanel(title: "Automatic updates",
                          footnote: "Sends only your version number.",
                          layout: layout) {
-                toggleRow("Check for updates automatically",
-                          isOn: $model.checksForUpdatesAutomatically)
-                    .disabled(model.updater == nil)
-                rowDivider
-                preferenceRow("How often") {
-                    Picker("How often", selection: $model.updateFrequency) {
-                        ForEach(UpdateFrequency.allCases) { freq in
-                            Text(freq.title).tag(freq)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                    .disabled(model.updater == nil || !model.checksForUpdatesAutomatically)
-                    .accessibilityLabel("How often to check for updates")
-                }
-                rowDivider
-                preferenceRow("When an update is found", detail: model.updateInstallMode.detail) {
-                    RowMenu("When an update is found", selection: $model.updateInstallMode,
-                            options: UpdateInstallMode.allCases) { $0.title }
+                Group {
+                    toggleRow("Check for updates automatically",
+                              isOn: $model.checksForUpdatesAutomatically)
                         .disabled(model.updater == nil)
                 }
+                .help(model.updater == nil ? "Only the installed app checks for updates." : "")
+                rowDivider
+                Group {
+                    preferenceRow("How often") {
+                        Picker("How often", selection: $model.updateFrequency) {
+                            ForEach(UpdateFrequency.allCases) { freq in
+                                Text(freq.title).tag(freq)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                        .disabled(model.updater == nil || !model.checksForUpdatesAutomatically)
+                        .accessibilityLabel("How often to check for updates")
+                    }
+                }
+                .help(model.updater == nil
+                      ? "Only the installed app checks for updates."
+                      : (!model.checksForUpdatesAutomatically ? "Turn on Check for updates automatically above first." : ""))
+                rowDivider
+                Group {
+                    preferenceRow("When an update is found", detail: model.updateInstallMode.detail) {
+                        RowMenu("When an update is found", selection: $model.updateInstallMode,
+                                options: UpdateInstallMode.allCases) { $0.title }
+                            .disabled(model.updater == nil)
+                    }
+                }
+                .help(model.updater == nil ? "Only the installed app checks for updates." : "")
             }
         }
     }
@@ -302,6 +319,9 @@ private struct DiagnosticsDisclosurePanel: View {
                                          ? StoryStyle.attentionInk : StoryStyle.supportingInk)
                 }
             }
+        }
+        .onAppear {
+            if highlightedPanel == "Diagnostics" { isExpanded = true }
         }
         .onChange(of: highlightedPanel) { _, panel in
             if panel == "Diagnostics" { isExpanded = true }

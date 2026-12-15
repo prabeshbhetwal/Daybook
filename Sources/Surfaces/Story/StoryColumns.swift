@@ -157,6 +157,8 @@ struct ProjectedDayStoryColumn: View {
     /// History reads the day: no Start again, Remove, Pause or Stop.
     var isHistory = false
     @StateObject private var disclosure = StoryDisclosureState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) private var openWindow
     /// The measurement disclosure's key in the day's shared open set.
     static let summaryKey = "summary"
 
@@ -172,8 +174,13 @@ struct ProjectedDayStoryColumn: View {
                 // Sessions are still logged, but nothing says which apps they
                 // were in. Said here, once, rather than left to be inferred
                 // from every card reading "no app recording".
-                IntegrityNotice("Record app use is off, so today's sessions have no app use. "
-                                + "Turn it on in Settings › Privacy & Data.")
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    IntegrityNotice("Record app use is off, so today's sessions have no app use. "
+                                    + "Turn it on in Settings › Privacy & Data.")
+                    Button("Open Settings") { SettingsWindow.open(openWindow) }
+                        .buttonStyle(StoryLinkStyle())
+                        .help("Open Settings › Privacy & Data to turn on Record app use")
+                }
             }
             if context == .main {
                 StoryHeadline(eyebrow: Tokens.longDate(projection.date),
@@ -188,32 +195,54 @@ struct ProjectedDayStoryColumn: View {
             }
             StoryCorrectionNotice(store: store)
             if !projection.summaryFacts.isEmpty {
-                StoryDisclosure(title: "How this day was measured", isExpanded: Binding(
-                    get: { disclosure.ids.contains(Self.summaryKey) },
-                    set: { open in
-                        if open { disclosure.ids.insert(Self.summaryKey) } else { disclosure.ids.remove(Self.summaryKey) }
-                    })) {
-                    VStack(alignment: .leading, spacing: 6.zoomed) {
-                        ForEach(Array(projection.summaryFacts.enumerated()), id: \.offset) { _, fact in
-                            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
-                                Text("•").accessibilityHidden(true)
-                                Text(fact)
-                                .font(Tokens.Typography.body)
-                                .foregroundStyle(StoryStyle.supportingInk)
-                                .fixedSize(horizontal: false, vertical: true)
+                let summaryOpen = disclosure.ids.contains(Self.summaryKey)
+                VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                    HStack(alignment: .center, spacing: Tokens.Space.s) {
+                        Button {
+                            withAnimation(Tokens.Motion.animation(
+                                summaryOpen ? Tokens.Motion.dismiss : Tokens.Motion.reveal,
+                                reduceMotion: reduceMotion)) {
+                                if summaryOpen { disclosure.ids.remove(Self.summaryKey) }
+                                else { disclosure.ids.insert(Self.summaryKey) }
+                            }
+                        } label: {
+                            HStack(spacing: 6.zoomed) {
+                                Image(systemName: "chevron.right")
+                                    .font(Tokens.Typography.caption)
+                                    .rotationEffect(.degrees(summaryOpen ? 90 : 0))
+                                Text("How this day was measured")
+                                Spacer(minLength: 0)
+                            }
+                            .font(Tokens.Typography.label)
+                            .padding(.horizontal, Tokens.Space.s)
+                            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+                        .padding(.horizontal, -Tokens.Space.s)
+                        .accessibilityLabel("How this day was measured")
+                        .accessibilityValue(summaryOpen ? "Expanded" : "Collapsed")
+                        if !expandable.isEmpty {
+                            StoryExpandAllControl(disclosure: disclosure, ids: expandable)
+                                .frame(height: AccessibilityMetrics.minimumTargetSize)
+                        }
+                    }
+                    if summaryOpen {
+                        VStack(alignment: .leading, spacing: 6.zoomed) {
+                            ForEach(Array(projection.summaryFacts.enumerated()), id: \.offset) { _, fact in
+                                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                                    Text("•").accessibilityHidden(true)
+                                    Text(fact)
+                                        .font(Tokens.Typography.body)
+                                        .foregroundStyle(StoryStyle.supportingInk)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                         }
+                        .transition(Tokens.Motion.transition(Tokens.Motion.unfold, reduceMotion: reduceMotion))
                     }
                 }
                 .coachAnchor(.measured)
-                // On the header's line, at the far edge: the one control that
-                // opens or closes the whole day.
-                .overlay(alignment: .topTrailing) {
-                    if !expandable.isEmpty {
-                        StoryExpandAllControl(disclosure: disclosure, ids: expandable)
-                            .frame(height: AccessibilityMetrics.minimumTargetSize)
-                    }
-                }
             } else if !expandable.isEmpty {
                 HStack {
                     Spacer(minLength: 0)
@@ -273,13 +302,15 @@ struct StoryCorrectionNotice: View {
         if let error = Self.visibleError(in: store) {
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
                 Text(error).fixedSize(horizontal: false, vertical: true)
-                // Retry only while one can land; otherwise the button did nothing.
-                if store.canRetryCorrection {
-                    Button("Retry Saving") { store.retryLastCorrection() }
-                        .buttonStyle(StoryLinkStyle())
-                } else {
+                // Retry only while one can land; Dismiss stays reachable either way.
+                HStack(spacing: Tokens.Space.m) {
+                    if store.canRetryCorrection {
+                        Button("Retry Saving") { store.retryLastCorrection() }
+                            .buttonStyle(StoryLinkStyle())
+                    }
                     Button("Dismiss") { store.dismissCorrectionError() }
-                        .buttonStyle(StoryLinkStyle())
+                        .buttonStyle(StoryLinkStyle(tint: store.canRetryCorrection
+                                                    ? StoryStyle.supportingInk : StoryStyle.action))
                 }
             }
             .font(Tokens.Typography.body)

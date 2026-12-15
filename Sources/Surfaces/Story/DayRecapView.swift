@@ -53,9 +53,13 @@ struct DayRecapView: View {
     private func row(_ row: DayRecap.Row, longest: TimeInterval) -> some View {
         VStack(alignment: .leading, spacing: 2.zoomed) {
             HStack(alignment: .firstTextBaseline) {
-                Text(row.name).lineLimit(1)
+                Text(row.name)
+                    .lineLimit(1)
+                    .help(row.name)
                 Spacer(minLength: Tokens.Space.xs)
-                Text(durations: DurationText.compact(row.worked)).monospacedDigit()
+                Text(durations: DurationText.compact(row.worked))
+                    .monospacedDigit()
+                    .fixedSize()
             }
             .font(Tokens.Typography.body)
             GeometryReader { bar in

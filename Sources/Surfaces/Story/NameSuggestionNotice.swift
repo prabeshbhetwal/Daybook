@@ -60,8 +60,9 @@ struct NameSuggestionNotice: View {
     /// Puts the name back. The session is not offered again this run: the
     /// suggester remembers what the person took.
     private func undo(_ id: UUID) {
-        store.undoCorrection(expectedID: id)
+        guard store.undoCorrection(expectedID: id) else { return }
         named = nil
+        Announcement.post("Name undone")
     }
 
     /// The offer and where it came from. An earlier name is the person's own,

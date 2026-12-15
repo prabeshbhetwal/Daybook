@@ -21,10 +21,12 @@ struct BackupOfferNotice: View {
                 HStack(spacing: Tokens.Space.s) {
                     Button("Back Up Every Day") { settings.answerBackupOffer(backUpDaily: true) }
                         .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                        .help("Backs up to iCloud Drive every day. Settings › Privacy & Data changes where and how often.")
                         .accessibilityHint("Backs up to iCloud Drive every day. Settings › Privacy & Data changes where and how often.")
                     Button("Not Now") { settings.answerBackupOffer(backUpDaily: false) }
                         .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
                         .padding(.leading, Tokens.Space.s)
+                        .help("Leaves backups off. Settings › Privacy & Data can turn them on later.")
                         .accessibilityHint("Leaves backups off. Settings › Privacy & Data can turn them on later.")
                 }
             }

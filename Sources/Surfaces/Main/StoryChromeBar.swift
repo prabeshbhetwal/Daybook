@@ -53,6 +53,7 @@ struct StoryChromeBar: View {
     /// Whether Ask's button is in the bar: Ask can run on this Mac and the
     /// Settings switch is on.
     var showsAsk = false
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     @FocusState private var focusedControl: StoryChromeFocus?
     /// The activity field in the bar, so ⌘7 and the tour can hand it the cursor.
     @FocusState private var intentFocused: Bool
@@ -88,11 +89,12 @@ struct StoryChromeBar: View {
                     .frame(width: AccessibilityMetrics.minimumTargetSize,
                            height: AccessibilityMetrics.minimumTargetSize)
                     .foregroundStyle(StoryStyle.supportingInk)
-                    .hoverHighlight(cornerRadius: Tokens.Radius.well)
+                    .contentShape(Circle())
+                    .hoverHighlight(cornerRadius: Tokens.Radius.capsule)
             }
             .buttonStyle(PressableStyle())
             .focused($focusedControl, equals: .settings)
-            .help("Open Settings (⌘,)")
+            .help(shortcuts.tooltip("Open Settings", for: .openSettings))
             .accessibilityLabel("Settings")
             .coachAnchor(.settings)
         }
@@ -114,7 +116,12 @@ struct StoryChromeBar: View {
             switch target {
             case .sessionControls:
                 // The field is only in the story's bar; History has the pill.
-                if navigation.workspace == .story { intentFocused = true } else { focusedControl = .session }
+                // Defer a run-loop turn when switching from History so FocusHero mounts first.
+                if navigation.workspace == .story {
+                    DispatchQueue.main.async { intentFocused = true }
+                } else {
+                    focusedControl = .session
+                }
             case .settings: focusedControl = .settings
             }
             navigation.consumeFocusRestorationRequest()
@@ -122,7 +129,16 @@ struct StoryChromeBar: View {
         .onChange(of: intentFocused) { _, focused in if focused { navigation.noteActivityFieldEngaged() } }
         // ⌘J: the calendar is on History's chrome, which this request has
         // just brought up if the story was showing.
-        .onChange(of: navigation.historyCalendarRequest) { historyCalendarShown.value = true }
+        .onChange(of: navigation.historyCalendarRequest) {
+            DispatchQueue.main.async {
+                if navigation.workspace == .history { historyCalendarShown.value = true }
+            }
+        }
+        .onChange(of: navigation.workspace) { _, workspace in
+            if workspace != .history, historyCalendarShown.value {
+                historyCalendarShown.value = false
+            }
+        }
     }
 
     /// The way back, in a slot that exists in every workspace. "‹ Story" used
@@ -133,7 +149,9 @@ struct StoryChromeBar: View {
     private var backSlot: some View {
         ZStack {
             if navigation.workspace != .story {
-                IconButton(systemImage: "chevron.left", help: "Back to Story (⌘1)") {
+                IconButton(systemImage: "chevron.left",
+                           help: shortcuts.tooltip("Back to Story", for: .showStory),
+                           label: "Back to Story") {
                     navigation.returnToStory()
                 }
                 .transition(Tokens.Motion.transition(
@@ -192,7 +210,7 @@ struct StoryChromeBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
-        .help("History (⌘2)")
+        .help(shortcuts.tooltip("History", for: .showHistory))
     }
 
     @StateObject private var historyCalendarShown = BoolBox()
@@ -208,7 +226,7 @@ struct StoryChromeBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
-        .help("Go to Date (⌘J)")
+        .help(shortcuts.tooltip("Go to Date", for: .goToDate))
         .accessibilityHint("Opens the calendar; the day you pick is selected in the list")
         .popover(isPresented: Binding(get: { historyCalendarShown.value },
                                       set: { historyCalendarShown.value = $0 }),
@@ -232,6 +250,7 @@ struct StoryChromeBar: View {
 struct StorySessionControl: View {
     @ObservedObject var store: SessionStore
     @ObservedObject private var clock: SessionClockModel
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     var focus: FocusState<StoryChromeFocus?>.Binding
     var onDetails: () -> Void
 
@@ -240,6 +259,18 @@ struct StorySessionControl: View {
         self.clock = store.clock
         self.focus = focus
         self.onDetails = onDetails
+    }
+
+    private var liveHelp: String {
+        let base: String
+        if store.pendingAway != nil {
+            base = "Review away question"
+        } else if store.isPaused {
+            base = "Resume or manage paused session"
+        } else {
+            base = "Open session controls"
+        }
+        return shortcuts.tooltip(base, for: .showSessionControls)
     }
 
     var body: some View {
@@ -254,10 +285,12 @@ struct StorySessionControl: View {
                 .padding(.horizontal, Tokens.Space.m)
                 .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                 .background(Tokens.Colour.focus, in: Capsule())
+                .contentShape(Capsule())
                 .foregroundStyle(Tokens.Colour.onFocus)
             }
             .buttonStyle(PressableStyle())
             .focused(focus, equals: .session)
+            .help(shortcuts.tooltip("Start Focus…", for: .showSessionControls))
             .accessibilityLabel("Start Focus…")
             .accessibilityHint("Opens the session controls to choose an activity")
         } else {
@@ -292,9 +325,11 @@ struct StorySessionControl: View {
                 .padding(.horizontal, Tokens.Space.m)
                 .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                 .background(StoryStyle.focus.opacity(0.12), in: Capsule())
+                .contentShape(Capsule())
             }
             .buttonStyle(PressableStyle())
             .focused(focus, equals: .session)
+            .help(liveHelp)
             .accessibilityLabel("Session, \(Tokens.spokenElapsed(clock.elapsed)), "
                                 + (store.pendingAway != nil ? "away question waiting"
                                    : store.isPaused ? "paused" : "running"))

@@ -41,7 +41,7 @@ struct StoryDecisionRow: View {
                 Text("\(Tokens.timeRange(range.start, range.end)) · \(Tokens.preciseDuration(range.duration)) is not counted. Later work is unchanged.")
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: Tokens.Space.s) {
+                ChipFlow(spacing: Tokens.Space.s) {
                     Button("Count as Focus") { answer(.mergeTime) }
                         .buttonStyle(StoryActionStyle(tint: StoryStyle.focus))
                     Button("Call It a Break") { answer(.tookBreak) }
@@ -111,7 +111,7 @@ struct StorySavedActionRow: View {
                 .foregroundStyle(StoryStyle.action)
                 .frame(minWidth: 36.zoomed, minHeight: AccessibilityMetrics.minimumTargetSize)
                 .disabled(undoBlockReason != nil)
-                .help(undoBlockReason ?? "")
+                .help(undoBlockReason ?? scopeNote ?? "Reverts only this action; later work is unchanged.")
                 .accessibilityLabel("Undo \(title.lowercased())")
                 .accessibilityHint(undoBlockReason ?? scopeNote ?? "Reverts only this action; later work is unchanged.")
           }

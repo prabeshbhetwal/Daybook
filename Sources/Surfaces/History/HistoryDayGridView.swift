@@ -144,9 +144,13 @@ struct HistoryDayGridView: View {
             .font(Tokens.Typography.caption)
             .foregroundStyle(StoryStyle.supportingInk)
         if let onPickMonth {
-            label.contentShape(Rectangle())
-                .onTapGesture { onPickMonth(block.month) }
-                .accessibilityAddTraits(.isButton)
+            let fullName = HistoryGridWords.blockLabel(block, calendar: calendar)
+            Button { onPickMonth(block.month) } label: {
+                label.contentShape(Rectangle())
+            }
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.mark))
+            .help("Open \(fullName)")
+            .accessibilityLabel("Open \(fullName)")
         } else {
             label
         }
@@ -155,7 +159,9 @@ struct HistoryDayGridView: View {
     private func dayCell(_ cell: HistoryGridCell, lowering: DateInterval?) -> some View {
         let shape = RoundedRectangle(cornerRadius: 3.zoomed, style: .continuous)
         let dimmed = lowering.map { !$0.holds(cell.day) } ?? false
-        return ZStack {
+        let hovered = link.day == cell.day
+        let readout = HistoryGridWords.readout(cell, calendar: calendar)
+        let tile = ZStack {
             switch cell.kind {
             case .toCome:
                 shape.strokeBorder(FocusRamp.toCome, lineWidth: 1) // zoom: fixed, a hairline
@@ -165,16 +171,28 @@ struct HistoryDayGridView: View {
                     shape.strokeBorder(Tokens.Colour.line, lineWidth: 1) // zoom: fixed, a hairline
                 }
             }
-            if cell.isToday { shape.strokeBorder(Color.primary, lineWidth: 1.5.zoomed) }
+            if cell.isToday {
+                shape.strokeBorder(hovered ? StoryStyle.focus : Color.primary, lineWidth: 1.5.zoomed)
+            } else if hovered, cell.kind != .toCome {
+                shape.strokeBorder(Color.primary.opacity(0.65), lineWidth: 1.5.zoomed)
+            }
         }
         .frame(width: cellSize, height: cellSize)
         .opacity(dimmed ? 0.4 : 1)
         .animation(Tokens.Motion.animation(Tokens.Motion.hover, reduceMotion: reduceMotion), value: dimmed)
         .contentShape(Rectangle())
+        return Group {
+            if cell.kind != .toCome {
+                Button { onPickDay(cell.day) } label: { tile }
+                    .buttonStyle(.plain)
+            } else {
+                tile
+            }
+        }
         // Leaving a cell keeps it in the readout until the pointer leaves the
         // month, so crossing the gap between two cells does not flicker.
         .onHover { inside in if inside { link.day = cell.day } }
-        .onTapGesture { if cell.kind != .toCome { onPickDay(cell.day) } }
+        .help(readout)
     }
 
     private var legend: some View {

@@ -9,8 +9,11 @@ struct SettingsGroups: View {
     let section: SettingsSection
     @Environment(\.focusInterfaceDensity) private var density
     @Environment(\.permissions) var permissions
+    @Environment(\.openSettingsSection) var openSettingsSection
+    @Environment(\.recentAppCategoryApps) var recentAppCategoryApps
     /// What the last Try reached, shown under its button until the next one.
     @State var hapticTryResult: MouseLinkStatus?
+    @State var isTryingHaptics = false
 
     var layout: InterfaceDensity.Layout { density.layout }
 
@@ -54,8 +57,11 @@ struct SettingsGroups: View {
                 rowDivider
                 toggleRow("Show the icon in the menu bar", isOn: $model.showsMenuBarIcon)
                 rowDivider
-                toggleRow("Show the session time in the menu bar", isOn: $model.menuBarShowsTime)
-                    .disabled(!model.showsMenuBarIcon)
+                Group {
+                    toggleRow("Show the session time in the menu bar", isOn: $model.menuBarShowsTime)
+                        .disabled(!model.showsMenuBarIcon)
+                }
+                .help(model.showsMenuBarIcon ? "" : "Turn on Show the icon in the menu bar above first.")
                 rowDivider
                 preferenceRow("Dock icon", detail: dockIconDetail) {
                     RowMenu("Dock icon", selection: $model.dockIconMode,
@@ -89,7 +95,7 @@ struct SettingsGroups: View {
                         if let chapter = model.interruptedWelcomeChapter {
                             Button("Continue the Tour") { model.resumeWelcome() }
                                 .buttonStyle(.borderedProminent)
-                                .accessibilityHint("Closes Settings and picks the introduction up at chapter "
+                                .accessibilityHint("Brings the main window forward and picks the introduction up at chapter "
                                                    + "\(chapter.number), \(chapter.title)")
                         }
                         Button(model.interruptedWelcomeChapter == nil ? "Show the Tour Again"
@@ -97,7 +103,7 @@ struct SettingsGroups: View {
                             model.replayWelcome()
                         }
                         .buttonStyle(.bordered)
-                        .accessibilityHint("Closes Settings and runs the introduction over the story")
+                        .accessibilityHint("Brings the main window forward and runs the introduction over the story")
                     }
                 }
             }
@@ -238,10 +244,25 @@ struct SettingsGroups: View {
                           detail: "Rules start a session only when none is running.",
                           isOn: $model.activityRuleAutomationEnabled)
                 if !model.isTrackingEnabled {
-                    explanation("Record app use is off in Privacy & Data, so activity rules cannot observe apps to start sessions.")
+                    crossPageNotice(
+                        "Record app use is off in Privacy & Data, so activity rules cannot observe apps to start sessions.",
+                        linkTitle: "Open Privacy & Data",
+                        destination: .tracking)
                 }
             }
             ActivityRulesView(model: model)
+        }
+    }
+
+    @ViewBuilder
+    func crossPageNotice(_ text: String, linkTitle: String, destination: SettingsSection) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+            explanation(text)
+            Spacer(minLength: Tokens.Space.s)
+            if let openSettingsSection {
+                Button(linkTitle) { openSettingsSection(destination) }
+                    .buttonStyle(StoryLinkStyle())
+            }
         }
     }
 

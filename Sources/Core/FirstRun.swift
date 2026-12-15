@@ -284,7 +284,7 @@ enum FirstRunScript {
                      + "it stays there while a session runs.",
                  anchor: .activityField,
                  task: .openControls,
-                 result: "That is the row. Nothing begins until you press Start.",
+                 result: "That is the row. Nothing begins until you press Start Focus.",
                  waiting: "Not Now"),
             Card(sentence: "Say what you are working on, then start.",
                  body: "Type anything: emails, that report, admin. Then press Start "
@@ -389,7 +389,7 @@ enum FirstRunScript {
                      + "milestones and are earned from the record, never for opening the "
                      + "app; ⌘6 opens them. Rhythm and Streak appear once there is a day "
                      + "to show.",
-                 note: "The tiles can be dragged into any order you like.",
+                 note: "Click Arrange Cards to drag tiles into any order you like.",
                  anchor: .streakTile)
         ]),
 

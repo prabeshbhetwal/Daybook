@@ -64,9 +64,12 @@ final class ZoomWindowFitAnchor: NSView {
     private var reported: CGSize?
     private var follower: ZoomFollower?
     private var screenObserver: NSObjectProtocol?
+    private var keyObserver: NSObjectProtocol?
+    private var pendingFit = false
 
     deinit {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
     }
 
     override func viewDidMoveToWindow() {
@@ -75,10 +78,16 @@ final class ZoomWindowFitAnchor: NSView {
         // is not a new window, and what watches the old one must survive it.
         guard let window, window !== host else { return }
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
         host = window
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeScreenNotification, object: window, queue: .main) { [weak self] _ in
                 self?.reportScreen()
+        }
+        keyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                guard let self, self.pendingFit else { return }
+                self.fit()
         }
         follower = follower ?? ZoomFollower { [weak self] in self?.fit() }
         reportScreen()
@@ -95,10 +104,16 @@ final class ZoomWindowFitAnchor: NSView {
     }
 
     /// The window grown to the zoom's minimum. Only a window on show, and
-    /// only on its own screen: a hidden or dormant one may report none, and
-    /// another screen's area would move it there.
+    /// only on its own screen: a hidden or dormant one defers until it returns
+    /// to key so a zoom change made while closed still takes effect.
     private func fit() {
-        guard let window = host, window.isVisible, !window.styleMask.contains(.fullScreen),
+        guard let window = host else { return }
+        guard window.isVisible else {
+            pendingFit = true
+            return
+        }
+        pendingFit = false
+        guard !window.styleMask.contains(.fullScreen),
               let visible = window.screen?.visibleFrame else { return }
         window.growContent(toFit: InterfaceZoom.windowMinimum(
             base: base, scale: ZoomModel.shared.scale, visible: visible.size), within: visible)

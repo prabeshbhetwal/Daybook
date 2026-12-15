@@ -5,20 +5,22 @@ import SwiftUI
 /// nothing in it changes while the card is open, though the store publishes
 /// every second. A running session's is rebuilt as it grows.
 final class SessionReportCache: ObservableObject {
-    private var built: (report: SessionReport, list: ReportActivityList, categories: String)?
+    private var built: (report: SessionReport, list: ReportActivityList, categories: String, metadata: Int)?
 
-    /// Kept until the session changes or an app's category does: a category edited from the
-    /// report itself redraws its phases and lines at once.
+    /// Kept until the session changes, an app's category does, or stretch notes change:
+    /// edits made from the report itself redraw its lines at once.
     func build(for session: DaySession, store: SessionStore) -> (report: SessionReport, list: ReportActivityList) {
         let categories = SessionActivityShape.digest(store.purposeOverrides)
-        if !session.isRunning, let built, built.report.session == session, built.categories == categories {
+        let metadata = store.evidenceRevision.metadata
+        if !session.isRunning, let built, built.report.session == session,
+           built.categories == categories, built.metadata == metadata {
             return (built.report, built.list)
         }
         let report = SessionReport.make(for: session, store: store)
         let list = ReportActivityList.make(
             listed: report.listedIntervals, power: report.power(for:),
             gapTitle: { report.gapReasons[$0.id]?.title ?? "Not recorded" })
-        built = (report, list, categories)
+        built = (report, list, categories, metadata)
         return (report, list)
     }
 
@@ -69,6 +71,7 @@ struct SessionReportCard: View {
         StorySheet(title: "Session report", onClose: onClose) {
             ScrollView {
                 VStack(alignment: .leading, spacing: Tokens.Space.xl) {
+                    StoryCorrectionNotice(store: store)
                     if filing != nil || report.suggestion != nil {
                         CorrectionSuggestionRow(store: store, session: current, offer: report.suggestion,
                                                 filed: Binding(get: { filing }, set: { filed = $0 }))

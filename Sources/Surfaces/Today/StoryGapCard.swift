@@ -25,24 +25,33 @@ struct StoryGapCard: View {
     private var canUnfold: Bool { Self.unfolds(reason) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+        let insets = StoryStyle.entryInsets(for: density)
+        VStack(alignment: .leading, spacing: 0) {
             if canUnfold {
-                Button(action: onToggle) { header }
-                    .buttonStyle(StoryPressStyle())
-                    .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
-                    .accessibilityHint(isOpen ? "Fold what the Mac did" : "Show what the Mac did in this time")
+                Button(action: onToggle) {
+                    header
+                        .padding(insets)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: StoryStyle.entryRadius))
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                .accessibilityHint(isOpen ? "Fold what the Mac did" : "Show what the Mac did in this time")
             } else {
                 header
+                    .padding(insets)
             }
             if canUnfold && isOpen {
-                GapTrack(span: span, anatomy: anatomy)
-                Rectangle().fill(StoryStyle.line).frame(height: 1)
-                GapStretchList(anatomy: anatomy, stretches: anatomy.stretches)
-                Text("Counted as neither work nor rest.")
-                    .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                    GapTrack(span: span, anatomy: anatomy)
+                    Rectangle().fill(StoryStyle.line).frame(height: 1)
+                    GapStretchList(anatomy: anatomy, stretches: anatomy.stretches)
+                    Text("Counted as neither work nor rest.")
+                        .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                }
+                .padding(.horizontal, insets.leading)
+                .padding(.bottom, insets.bottom)
             }
         }
-        .padding(StoryStyle.entryInsets(for: density))
         .background(StoryStyle.well.opacity(0.6),
                     in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
         .help(reason.explanation ?? "")

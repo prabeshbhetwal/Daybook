@@ -81,11 +81,6 @@ extension SettingsSearchEngine {
             panelTitle: "Ask Daybook", section: .aiAgents,
             keywords: ["show ask in the toolbar", "open ask in", "open ask", "side panel", "sheet", "sidebar", "inspector", "command-k", "⌘k", "assistant", "sparkles", "question"]),
         SettingsSearchEntry(
-            id: "ai.ondevice", title: "Use on-device AI",
-            subtitle: "Local on-device AI summaries, suggestions and Ask search.",
-            panelTitle: "On-device AI", section: .aiAgents,
-            keywords: ["apple intelligence", "local ai", "ai", "on device", "notes", "suggestions"]), // name: Apple's
-        SettingsSearchEntry(
             id: "ai.categories", title: "Let AI assign categories to automatic sessions",
             subtitle: "Automatically file automatic sessions using on-device AI.",
             panelTitle: "On-device AI", section: .aiAgents,
@@ -200,6 +195,13 @@ extension SettingsSearchEngine {
             panelTitle: "Diagnostics", section: .advanced,
             keywords: ["version", "build", "recovery", "app use measured precisely since", "about", "info", "diagnostics", "troubleshooting", "copy diagnostics"]),
         ]
+        + (ModelGate.modelAvailable ? [
+            SettingsSearchEntry(
+                id: "ai.ondevice", title: "Use on-device AI",
+                subtitle: "Local on-device AI summaries, suggestions and Ask search.",
+                panelTitle: "On-device AI", section: .aiAgents,
+                keywords: ["apple intelligence", "local ai", "ai", "on device", "notes", "suggestions"]) // name: Apple's
+        ] : [])
         + (siteSignalAvailable ? [
             SettingsSearchEntry(
                 id: "privacy.sitesignal", title: "Site signal",

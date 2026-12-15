@@ -118,6 +118,7 @@ struct HistorySearchColumn: View {
     @ObservedObject var navigation: MainWindowModel
     let entries: [JournalEntry]
     let lens: HistoryAppLens?
+    var onTakeFocus: (() -> Void)? = nil
 
     private var appName: String? { store.historyFilter.appBundleID.map(store.historyAppName(for:)) }
 
@@ -126,8 +127,10 @@ struct HistorySearchColumn: View {
             headline
             HistoryResultChart(firstDay: store.historyTop().firstDay, today: store.now(),
                                values: chartValues, isLens: lens != nil, appBundleID: lens?.bundleID,
+                               calendar: store.periodCalendar,
                                onPick: { day in navigation.revealHistory(target: JournalEntry.dayID(day), focus: nil) })
-            HistorySearchList(store: store, navigation: navigation, entries: entries, lens: lens, appName: appName)
+            HistorySearchList(store: store, navigation: navigation, entries: entries, lens: lens,
+                              appName: appName, onTakeFocus: onTakeFocus)
         }
         .padding(.horizontal, HistoryRowLayout.inset)
     }
@@ -153,7 +156,7 @@ struct HistorySearchColumn: View {
             for day in lens.days { values[day.day] = .init(primary: day.inSession, secondary: day.outside) }
         } else {
             for case .day(let day) in entries where day.focused > 0 {
-                values[Calendar.current.startOfDay(for: day.date)] = .init(primary: day.focused, secondary: 0)
+                values[store.periodCalendar.startOfDay(for: day.date)] = .init(primary: day.focused, secondary: 0)
             }
         }
         return values

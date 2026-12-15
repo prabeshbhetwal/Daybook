@@ -39,6 +39,12 @@ final class SessionTreeState: ObservableObject {
         }
     }
 
+    func seedChaptersIfNeeded(tree: SessionChronologyTree, isHistory: Bool) {
+        guard tree.usesChapters, !isHistory, expandedChapterIDs.isEmpty,
+              let latest = tree.chapters.last else { return }
+        expandedChapterIDs.insert(latest.id)
+    }
+
     func toggleChapter(_ id: String) {
         if !expandedChapterIDs.remove(id).isNil { return }
         expandedChapterIDs.insert(id)
@@ -77,6 +83,7 @@ struct SessionProportionBar: View {
                     Rectangle()
                         .fill(Tokens.Palette.purpose(cat.purpose))
                         .frame(width: max(2.zoomed, (geometry.size.width - gaps) * cat.seconds / total))
+                        .help("\(cat.purpose.displayName) · \(Tokens.preciseDuration(cat.seconds))")
                 }
             }
         }
@@ -136,6 +143,9 @@ struct SessionSpineTreeView: View {
         .padding(.top, 2.zoomed)
         .padding(.bottom, Tokens.Space.m)
         .onAppear { state.seedIfNeeded(tree: tree, isHistory: isHistory) }
+        .onChange(of: tree.usesChapters) { _, usesChapters in
+            if usesChapters { state.seedChaptersIfNeeded(tree: tree, isHistory: isHistory) }
+        }
     }
 
     /// Aligns one top-level tree row under the parent session card. In History,
@@ -188,7 +198,8 @@ struct SessionSpineTreeView: View {
             ?? Tokens.Palette.workType(.breakTime)
 
         Button {
-            withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
+            withAnimation(Tokens.Motion.animation(isOpen ? Tokens.Motion.dismiss : Tokens.Motion.reveal,
+                                                  reduceMotion: reduceMotion)) {
                 state.toggleChapter(chapter.id)
             }
         } label: {
@@ -233,8 +244,10 @@ struct SessionSpineTreeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
+        .help("\(chapter.title) · \(Self.formatSpan(chapter.start, chapter.end)) · \(chapter.summary)")
         .accessibilityLabel("\(chapter.title), \(Self.formatSpan(chapter.start, chapter.end)), \(chapter.summary), \(Tokens.spent(chapter.activeSeconds))")
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+        .accessibilityHint(isOpen ? "Collapse chapter" : "Expand chapter")
 
         if isOpen {
             VStack(alignment: .leading, spacing: 0) {
@@ -255,6 +268,7 @@ struct SessionSpineTreeView: View {
                 }
             }
             .padding(.bottom, Tokens.Space.xs)
+            .transition(Tokens.Motion.transition(Tokens.Motion.unfold, reduceMotion: reduceMotion))
         }
     }
 
@@ -270,6 +284,7 @@ struct SessionSpineTreeView: View {
             }
             if state.expandedBlockIDs.contains(block.id) {
                 expandedApps(for: block)
+                    .transition(Tokens.Motion.transition(Tokens.Motion.unfold, reduceMotion: reduceMotion))
             }
         case .breakNode(let brk):
             StoryBreakRow(store: store, rest: brk.rest, receipt: brk.receipt)
@@ -287,7 +302,8 @@ struct SessionSpineTreeView: View {
         let spanLabel = Self.formatSpan(block.start, block.end)
         let showsSpan = shouldShowSpan(for: block, spanLabel: spanLabel)
         return Button {
-            withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
+            withAnimation(Tokens.Motion.animation(isOpen ? Tokens.Motion.dismiss : Tokens.Motion.reveal,
+                                                  reduceMotion: reduceMotion)) {
                 state.toggleBlock(block.id)
             }
         } label: {
@@ -336,9 +352,11 @@ struct SessionSpineTreeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
-        .help("\(block.purpose.displayName) · \(spanLabel)")
+        .help(leadApps.isEmpty ? "\(block.purpose.displayName) · \(spanLabel)"
+                               : "\(block.purpose.displayName) · \(leadApps) · \(spanLabel)")
         .accessibilityLabel("\(block.purpose.displayName), \(leadApps.isEmpty ? "" : "\(leadApps), ")\(spanLabel), \(Tokens.spent(block.activeSeconds))")
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+        .accessibilityHint(isOpen ? "Hide apps in this block" : "Show apps in this block")
     }
 
     /// Suppresses redundant clock spans on interleaved peer blocks or single-block
@@ -364,14 +382,15 @@ struct SessionSpineTreeView: View {
             return "Brief check · \(block.purpose.displayName)"
         }()
         return Button {
-            withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
+            withAnimation(Tokens.Motion.animation(isOpen ? Tokens.Motion.dismiss : Tokens.Motion.reveal,
+                                                  reduceMotion: reduceMotion)) {
                 state.toggleBlock(block.id)
             }
         } label: {
             HStack(spacing: Tokens.Space.xs) {
                 Image(systemName: "chevron.right")
                     .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk.opacity(0.75))
+                    .foregroundStyle(StoryStyle.supportingInk)
                     .rotationEffect(.degrees(isOpen ? 90 : 0))
                     .frame(width: 12.zoomed)
                     .accessibilityHidden(true)
@@ -381,7 +400,7 @@ struct SessionSpineTreeView: View {
                     .lineLimit(1)
                 Text(Self.formatSpan(block.start, block.end))
                     .font(Tokens.Typography.caption.monospacedDigit())
-                    .foregroundStyle(StoryStyle.supportingInk.opacity(0.85))
+                    .foregroundStyle(StoryStyle.supportingInk)
                     .lineLimit(1)
                 Spacer(minLength: Tokens.Space.xs)
                 Text(durations: Tokens.preciseDuration(block.activeSeconds))
@@ -394,8 +413,10 @@ struct SessionSpineTreeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
+        .help("\(detailText) · \(Self.formatSpan(block.start, block.end))")
         .accessibilityLabel("\(detailText), \(Self.formatSpan(block.start, block.end)), \(Tokens.spent(block.activeSeconds))")
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+        .accessibilityHint(isOpen ? "Hide apps in this brief check" : "Show apps in this brief check")
     }
 
     private func expandedApps(for block: SessionChronologyTree.CategoryBlock) -> some View {
@@ -429,8 +450,10 @@ struct SessionSpineTreeView: View {
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
             }
-            .padding(.trailing, 6.zoomed)
+            .padding(.horizontal, 4.zoomed)
             .padding(.vertical, 3.zoomed)
+            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+            .hoverHighlight(cornerRadius: Tokens.Radius.nested)
             .contentShape(Rectangle())
             .help(timing.isEmpty ? app.appName : "\(app.appName) · \(timing)")
             .contextMenu { appContextMenu(for: app.appName) }
@@ -438,6 +461,11 @@ struct SessionSpineTreeView: View {
             .accessibilityLabel(timing.isEmpty
                 ? "\(app.appName), \(Tokens.spent(app.seconds))"
                 : "\(app.appName), \(Tokens.spent(app.seconds)), \(timing)")
+            .accessibilityActions {
+                if let onManageAppCategory {
+                    Button("Change Category in Settings…") { onManageAppCategory(app.appName) }
+                }
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -460,14 +488,15 @@ struct SessionSpineTreeView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 Button {
-                    withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
+                    withAnimation(Tokens.Motion.animation(isOpen ? Tokens.Motion.dismiss : Tokens.Motion.reveal,
+                                                          reduceMotion: reduceMotion)) {
                         state.toggleBriefSwitches(block.id)
                     }
                 } label: {
                     HStack(spacing: Tokens.Space.xs) {
                         Image(systemName: "chevron.right")
                             .font(Tokens.Typography.caption)
-                            .foregroundStyle(StoryStyle.supportingInk.opacity(0.8))
+                            .foregroundStyle(StoryStyle.supportingInk)
                             .rotationEffect(.degrees(isOpen ? 90 : 0))
                             .frame(width: 10.zoomed)
                             .accessibilityHidden(true)
@@ -478,7 +507,7 @@ struct SessionSpineTreeView: View {
                         if !isOpen, !preview.isEmpty {
                             Text("— \(preview)")
                                 .font(Tokens.Typography.caption)
-                                .foregroundStyle(StoryStyle.supportingInk.opacity(0.85))
+                                .foregroundStyle(StoryStyle.supportingInk)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
@@ -493,9 +522,11 @@ struct SessionSpineTreeView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
-                .help("Brief glances into other apps during this block")
+                .help(preview.isEmpty ? "Brief glances into other apps during this block"
+                                      : "\(headerTitle): \(preview)")
                 .accessibilityLabel("\(headerTitle), \(Tokens.spent(block.briefSwitchSeconds)), \(preview)")
                 .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                .accessibilityHint(isOpen ? "Hide quick glances" : "Show quick glances")
 
                 if isOpen {
                     let hasGlanceSummary = !split.foldedGlances.isEmpty
@@ -508,6 +539,7 @@ struct SessionSpineTreeView: View {
                             glancesSummaryRow(split.foldedGlances)
                         }
                     }
+                    .transition(Tokens.Motion.transition(Tokens.Motion.unfold, reduceMotion: reduceMotion))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -534,8 +566,10 @@ struct SessionSpineTreeView: View {
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
             }
-            .padding(.trailing, 6.zoomed)
+            .padding(.horizontal, 4.zoomed)
             .padding(.vertical, 2.zoomed)
+            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+            .hoverHighlight(cornerRadius: Tokens.Radius.nested)
             .contentShape(Rectangle())
             .help(timing.isEmpty ? app.appName : "\(app.appName) · \(timing)")
             .contextMenu { appContextMenu(for: app.appName) }
@@ -543,6 +577,11 @@ struct SessionSpineTreeView: View {
             .accessibilityLabel(timing.isEmpty
                 ? "\(app.appName), \(Tokens.spent(app.seconds))"
                 : "\(app.appName), \(Tokens.spent(app.seconds)), \(timing)")
+            .accessibilityActions {
+                if let onManageAppCategory {
+                    Button("Change Category in Settings…") { onManageAppCategory(app.appName) }
+                }
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -576,6 +615,8 @@ struct SessionSpineTreeView: View {
             }
             .padding(.trailing, 6.zoomed)
             .padding(.vertical, 2.zoomed)
+            .help("\(glances.count) glances under 30s: \(names)")
+            .accessibilityElement(children: .combine)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -598,6 +639,7 @@ struct SessionSpineTreeView: View {
         }
         .padding(.horizontal, 6.zoomed)
         .padding(.vertical, 6.zoomed)
+        .help("\(Tokens.preciseDuration(length)) not recorded · \(Self.formatSpan(start, end))")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(Tokens.spent(length)) not recorded, \(Self.formatSpan(start, end))")
     }
@@ -679,7 +721,7 @@ private struct TreeBranchConnector: View {
     var body: some View {
         GeometryReader { geo in
             let x = geo.size.width * 0.35
-            let radius = min(6.zoomed, geo.size.width - x - 2)
+            let radius = min(6.zoomed, geo.size.width - x - 2.zoomed)
             let y = min(elbowY, max(radius, geo.size.height * 0.5))
             Path { path in
                 // Vertical trunk
@@ -689,7 +731,7 @@ private struct TreeBranchConnector: View {
                 path.move(to: CGPoint(x: x, y: max(0, y - radius)))
                 path.addQuadCurve(to: CGPoint(x: x + radius, y: y),
                                   control: CGPoint(x: x, y: y))
-                path.addLine(to: CGPoint(x: geo.size.width - 2, y: y))
+                path.addLine(to: CGPoint(x: geo.size.width - 2.zoomed, y: y))
             }
             .stroke(stroke, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round)) // zoom: fixed
         }

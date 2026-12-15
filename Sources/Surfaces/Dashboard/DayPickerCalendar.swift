@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// What a day amounted to, for the calendar to show under its number — the way
 /// a flight calendar shows a fare under each date.
@@ -11,11 +12,15 @@ struct DayFacts: Equatable {
     var goalAchieved: TimeInterval? = nil
 }
 
-/// The month that is showing, and its facts. `@State` is unavailable here.
+/// The month that is showing, its keyboard-focused day, and its facts.
 private final class MonthBox: ObservableObject {
     @Published var month: Date
+    @Published var focusedDay: Date
     @Published var facts: [Date: DayFacts] = [:]
-    init(month: Date) { self.month = month }
+    init(month: Date, focusedDay: Date) {
+        self.month = month
+        self.focusedDay = focusedDay
+    }
 }
 
 /// A month grid for picking a day, readable at a glance: under each date sits
@@ -33,6 +38,8 @@ struct DayPickerCalendar: View {
 
     @StateObject private var shown: MonthBox
     @StateObject private var hover = HoverBox()
+    @FocusState private var gridFocused: Bool
+    @Environment(\.rendersStill) private var rendersStill
     /// The store's `periodCalendar`, so the months it pages through are the
     /// ones History and Review name.
     private let calendar: Calendar
@@ -47,7 +54,8 @@ struct DayPickerCalendar: View {
         self.calendar = calendar
         self.facts = facts
         self.onPick = onPick
-        _shown = StateObject(wrappedValue: MonthBox(month: calendar.startOfDay(for: selected)))
+        let start = calendar.startOfDay(for: selected)
+        _shown = StateObject(wrappedValue: MonthBox(month: start, focusedDay: start))
     }
 
     private func pick(_ day: Date) { onPick(day) }
@@ -65,14 +73,46 @@ struct DayPickerCalendar: View {
         }
         .padding(Tokens.Space.l)
         .frame(width: cellWidth * 7 + gap * 6 + Tokens.Space.l * 2)
-        .onAppear { load() }
+        .overlay(alignment: .topLeading) {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .offset(x: -4_000) // zoom: fixed, off-edge keyboard focus proxy
+                .focusable()
+                .focused($gridFocused)
+                .accessibilityHidden(true)
+        }
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: moveFocus(by: -1)
+            case .right: moveFocus(by: 1)
+            case .up: moveFocus(by: -7)
+            case .down: moveFocus(by: 7)
+            @unknown default: break
+            }
+        }
+        .onCommand(#selector(NSStandardKeyBindingResponding.insertNewline(_:))) {
+            let key = calendar.startOfDay(for: shown.focusedDay)
+            if isPickable(key) { pick(key) }
+        }
+        .onAppear {
+            load()
+            if !rendersStill {
+                DispatchQueue.main.async { gridFocused = true }
+            }
+        }
         .onChange(of: shown.month) { load() }
     }
 
     // MARK: - Header: the month, summed
 
     private var header: some View {
-        HStack(alignment: .top, spacing: Tokens.Space.s) {
+        let today = calendar.startOfDay(for: Date())
+        let isCurrentMonth = calendar.isDate(shown.month, equalTo: today, toGranularity: .month)
+        let canPrev = canStep(-1)
+        let canNext = canStep(1)
+        let prevHelp = canPrev ? "Previous Month" : "No earlier recorded months"
+        let nextHelp = canNext ? "Next Month" : "Already on this month"
+        return HStack(alignment: .top, spacing: Tokens.Space.s) {
             VStack(alignment: .leading, spacing: 2.zoomed) {
                 Text(monthTitle)
                     .font(Tokens.Typography.heading)
@@ -86,14 +126,22 @@ struct DayPickerCalendar: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: Tokens.Space.s)
-            if !calendar.isDate(shown.month, equalTo: Date(), toGranularity: .month) {
-                Button("Today") { shown.month = calendar.startOfDay(for: Date()) }
+            if !calendar.isDate(selected, inSameDayAs: today) || !isCurrentMonth {
+                Button("Today") { pick(today) }
                     .buttonStyle(StoryLinkStyle())
+                    .help("Jump to today")
+                    .accessibilityLabel("Jump to today")
             }
-            IconButton(systemImage: "chevron.left", help: "Previous Month") { step(-1) }
-                .disabled(!canStep(-1))
-            IconButton(systemImage: "chevron.right", help: "Next Month") { step(1) }
-                .disabled(!canStep(1))
+            Group {
+                IconButton(systemImage: "chevron.left", help: prevHelp, label: "Previous Month") { step(-1) }
+                    .disabled(!canPrev)
+            }
+            .help(prevHelp)
+            Group {
+                IconButton(systemImage: "chevron.right", help: nextHelp, label: "Next Month") { step(1) }
+                    .disabled(!canNext)
+            }
+            .help(nextHelp)
         }
     }
 
@@ -125,6 +173,40 @@ struct DayPickerCalendar: View {
         guard canStep(months),
               let next = calendar.date(byAdding: .month, value: months, to: shown.month) else { return }
         shown.month = next
+        if let monthInterval = calendar.dateInterval(of: .month, for: next) {
+            let candidate = clampedPickable(calendar.startOfDay(for: monthInterval.start))
+            shown.focusedDay = candidate
+        }
+    }
+
+    private func isPickable(_ day: Date) -> Bool {
+        let key = calendar.startOfDay(for: day)
+        let today = calendar.startOfDay(for: Date())
+        if key > today { return false }
+        if let earliest, key < calendar.startOfDay(for: earliest) { return false }
+        return true
+    }
+
+    private func clampedPickable(_ day: Date) -> Date {
+        let key = calendar.startOfDay(for: day)
+        let today = calendar.startOfDay(for: Date())
+        let lower = earliest.map { calendar.startOfDay(for: $0) }
+        if key > today { return today }
+        if let lower, key < lower { return lower }
+        return key
+    }
+
+    private func moveFocus(by days: Int) {
+        guard let candidate = calendar.date(byAdding: .day, value: days, to: shown.focusedDay) else { return }
+        let target = clampedPickable(candidate)
+        shown.focusedDay = target
+        if !calendar.isDate(target, equalTo: shown.month, toGranularity: .month) {
+            shown.month = target
+            load()
+        }
+        let dayFacts = shown.facts[target] ?? DayFacts()
+        Announcement.post(dateAccessibilityLabel(target, dayFacts, pickable: true,
+                                                 isToday: calendar.isDateInToday(target)))
     }
 
     /// Back only as far as the first recorded month; forward only to this one.
@@ -155,6 +237,7 @@ struct DayPickerCalendar: View {
                     .frame(width: cellWidth)
             }
         }
+        .accessibilityHidden(true)
     }
 
     /// The month's days laid into six weeks, nil for blanks, so the popover
@@ -193,72 +276,88 @@ struct DayPickerCalendar: View {
         let key = calendar.startOfDay(for: day)
         let facts = shown.facts[key] ?? DayFacts()
         let isSelected = calendar.isDate(day, inSameDayAs: selected)
+        let isFocused = gridFocused && calendar.isDate(day, inSameDayAs: shown.focusedDay)
         let isToday = calendar.isDateInToday(day)
         let tooLate = key > calendar.startOfDay(for: Date())
         let tooEarly = earliest.map { key < calendar.startOfDay(for: $0) } ?? false
         let pickable = !tooLate && !tooEarly
         let hovered = hover.id == key.description
         let met = pickable && metGoal(facts)
+        let help = helpText(day, facts, tooLate: tooLate, tooEarly: tooEarly)
 
-        return Button { if pickable { pick(day) } } label: {
-            VStack(spacing: 2.zoomed) {
-                Text("\(calendar.component(.day, from: day))")
-                    .font(Tokens.Typography.control
-                        .weight(isToday || isSelected ? .semibold : .regular)
-                        .monospacedDigit())
-                    .foregroundStyle(isSelected ? AnyShapeStyle(Tokens.Colour.onFocus)
-                                     : !pickable ? AnyShapeStyle(.quaternary) // ink: quiet, a day that cannot be picked
-                                     : isToday ? AnyShapeStyle(Tokens.Colour.focus)
-                                     : AnyShapeStyle(.primary))
-                // The day at a glance: its focused time, or a quiet dot for a
-                // day at the Mac with no session, or nothing at all.
-                Text(!pickable ? " "
-                     : facts.focused > 0 ? Tokens.duration(facts.focused)
-                     : facts.tracked > 0 ? "·" : " ")
-                    .font(Tokens.Typography.microFigure)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(Tokens.Colour.onFocus.opacity(0.82))
-                                     : AnyShapeStyle(StoryStyle.supportingInk))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .accessibilityHidden(true)
-            }
-            .frame(width: cellWidth, height: cellHeight)
-            .background(isSelected ? AnyShapeStyle(Tokens.Colour.focus) : AnyShapeStyle(Color.clear),
-                        in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
-                    .fill(hovered && pickable && !isSelected ? Tokens.Colour.hover : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
-                    .strokeBorder(Tokens.Colour.focus.opacity(isToday && !isSelected ? 0.7 : 0),
-                                  lineWidth: 1)
-            )
-            .overlay(alignment: .topTrailing) {
-                if met && !isSelected {
-                    Image(systemName: "checkmark")
-                        .font(Tokens.Typography.micro)
-                        .foregroundStyle(StoryStyle.focus)
-                        .padding(Tokens.Space.xs)
+        return Group {
+            Button { if pickable { pick(day) } } label: {
+                VStack(spacing: 2.zoomed) {
+                    Text("\(calendar.component(.day, from: day))")
+                        .font(Tokens.Typography.control
+                            .weight(isToday || isSelected ? .semibold : .regular)
+                            .monospacedDigit())
+                        .foregroundStyle(isSelected ? AnyShapeStyle(Tokens.Colour.onFocus)
+                                         : !pickable ? AnyShapeStyle(.quaternary) // ink: quiet, a day that cannot be picked
+                                         : isToday ? AnyShapeStyle(Tokens.Colour.focus)
+                                         : AnyShapeStyle(.primary))
+                    // The day at a glance: its focused time, or a quiet dot for a
+                    // day at the Mac with no session, or nothing at all.
+                    Text(!pickable ? " "
+                         : facts.focused > 0 ? Tokens.duration(facts.focused)
+                         : facts.tracked > 0 ? "·" : " ")
+                        .font(Tokens.Typography.microFigure)
+                        .foregroundStyle(isSelected ? AnyShapeStyle(Tokens.Colour.onFocus)
+                                         : AnyShapeStyle(StoryStyle.supportingInk))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .accessibilityHidden(true)
                 }
+                .frame(width: cellWidth, height: cellHeight)
+                .background(isSelected ? AnyShapeStyle(Tokens.Colour.focus) : AnyShapeStyle(Color.clear),
+                            in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+                        .fill(hovered && pickable && !isSelected ? Tokens.Colour.hover : Color.clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+                        .strokeBorder(Tokens.Colour.focus.opacity(isToday && !isSelected ? 0.7 : 0),
+                                      lineWidth: 1)
+                )
+                .overlay(alignment: .topTrailing) {
+                    if met {
+                        Image(systemName: "checkmark")
+                            .font(Tokens.Typography.micro)
+                            .foregroundStyle(isSelected ? AnyShapeStyle(Tokens.Colour.onFocus)
+                                                        : AnyShapeStyle(StoryStyle.focus))
+                            .padding(Tokens.Space.xs)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .keyboardFocusRing(isFocused, cornerRadius: Tokens.Radius.nested)
+                .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested))
             }
-            .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested))
+            .buttonStyle(StoryPressStyle())
+            .disabled(!pickable)
+            .onHover { inside in
+                if inside {
+                    hover.id = key.description
+                } else if hover.id == key.description {
+                    hover.id = nil
+                }
+            }
+            .accessibilityLabel(dateAccessibilityLabel(day, facts, pickable: pickable,
+                                                       isToday: isToday))
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
         }
-        .buttonStyle(StoryPressStyle())
-        .disabled(!pickable)
-        .onHover { inside in
-            hover.id = inside ? key.description : nil
-        }
-        .help(helpText(day, facts, pickable: pickable))
-        .accessibilityLabel(dateAccessibilityLabel(day, facts, pickable: pickable,
-                                                   isToday: isToday))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help(help)
     }
 
     /// `Tue 19 Aug · 3h 20m focused · 5h 10m at the Mac · 2 sessions`.
-    private func helpText(_ day: Date, _ facts: DayFacts, pickable: Bool) -> String {
-        guard pickable else { return "" }
+    private func helpText(_ day: Date, _ facts: DayFacts, tooLate: Bool, tooEarly: Bool) -> String {
+        if tooLate { return "\(Tokens.dayLabel(day)) · future date" }
+        if tooEarly {
+            if let earliest {
+                return "\(Tokens.dayLabel(day)) · before your first recorded day (\(Tokens.dayLabel(earliest)))"
+            }
+            return "\(Tokens.dayLabel(day)) · unavailable"
+        }
         var parts = [Tokens.dayLabel(day)]
         if facts.tracked == 0 { parts.append("nothing recorded"); return parts.joined(separator: " · ") }
         if facts.focused > 0 { parts.append("\(Tokens.duration(facts.focused)) focused") }

@@ -32,6 +32,7 @@ struct AskPanel: View {
     /// Where a source, in the text or in the list, opens, and what closes the panel.
     /// Not observed: the panel reads nothing of it.
     let navigation: MainWindowModel
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -56,7 +57,10 @@ struct AskPanel: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: Tokens.Space.s)
             AskNewChatButton(model: model)
-            IconButton(systemImage: "xmark", help: "Close Ask (⌘K)", action: navigation.closeAskPanel)
+            CloseButton(label: "Close Ask",
+                        help: shortcuts.tooltip("Close Ask", for: .askDaybook),
+                        escapes: false,
+                        action: navigation.closeAskPanel)
         }
         .padding(.horizontal, Tokens.Space.xl)
         .padding(.vertical, Tokens.Space.m)

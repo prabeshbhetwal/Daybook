@@ -17,6 +17,7 @@ struct AILabelActions: View {
     let onChanged: () -> Void
     @State private var renaming = false
     @State private var typed = ""
+    @State private var renameError: String?
     @FocusState private var nameFocused: Bool
 
     static func sentence(_ filing: AISessionReport.Filing) -> String {
@@ -43,6 +44,8 @@ struct AILabelActions: View {
             if renaming, let type = filing.keepableLabel { renameField(type) }
         }
         .accessibilityElement(children: .contain)
+        .preference(key: OpenInlineFormKey.self,
+                    value: renaming ? OpenInlineForm(name: "Rename category") { cancelRenaming() } : nil)
     }
 
     @ViewBuilder private func actions(_ filing: AISessionReport.Filing) -> some View {
@@ -61,8 +64,8 @@ struct AILabelActions: View {
             }
             link("Rename…", hint: "Keeps \(type.displayName) under a name you type.") {
                 typed = type.displayName
+                renameError = nil
                 renaming = true
-                nameFocused = true
             }
             retireActions(type)
         case .retiredLabel(let type):
@@ -71,37 +74,76 @@ struct AILabelActions: View {
     }
 
     @ViewBuilder private func retireActions(_ type: WorkType) -> some View {
-        menu("Merge Into", label: "Merge \(type.displayName) into", items: mergeTargets.filter { $0 != type }) { target in
-            if store.mergeAILabel(type.rawValue, into: target) { Announcement.post("Merged into \(target.displayName)"); onChanged() }
+        let targets = mergeTargets.filter { $0 != type }
+        if !targets.isEmpty {
+            menu("Merge Into", label: "Merge \(type.displayName) into", items: targets) { target in
+                if store.mergeAILabel(type.rawValue, into: target) { Announcement.post("Merged into \(target.displayName)"); onChanged() }
+            }
         }
-        link("Remove", hint: "Files every session in \(type.displayName) as Unsorted. Undo is in the Edit menu.") {
+        link("Remove", tint: Tokens.Colour.danger,
+             hint: "Files every session in \(type.displayName) as Unsorted. Undo is in the Edit menu.") {
             if store.removeAILabel(type.rawValue) { Announcement.post("Removed \(type.displayName)"); onChanged() }
         }
     }
 
     private func renameField(_ type: WorkType) -> some View {
-        HStack(spacing: Tokens.Space.s) {
-            TextField("Category name", text: $typed)
-                .textFieldStyle(.roundedBorder)
-                .focused($nameFocused)
-                .onSubmit { rename(type) }
-                .onExitCommand { renaming = false }
-                .accessibilityLabel("New name for \(type.displayName)")
-            link("Cancel", hint: "Leaves the name as it is.") { renaming = false }
-            link("Rename", hint: "Keeps the category under this name.") { rename(type) }
-                .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        let isEmpty = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            HStack(spacing: Tokens.Space.s) {
+                TextField("Category name", text: $typed)
+                    .textFieldStyle(.roundedBorder)
+                    .font(Tokens.Typography.body)
+                    .focused($nameFocused)
+                    .onAppear {
+                        DispatchQueue.main.async {
+                            if renaming { nameFocused = true }
+                        }
+                    }
+                    .onChange(of: typed) { renameError = nil }
+                    .onSubmit { rename(type) }
+                    .onExitCommand(perform: cancelRenaming)
+                    .accessibilityLabel("New name for \(type.displayName)")
+                link("Cancel", tint: StoryStyle.supportingInk, hint: "Leaves the name as it is.") {
+                    cancelRenaming()
+                }
+                ZStack {
+                    link("Rename", hint: isEmpty ? "Enter a category name first." : "Keeps the category under this name.") {
+                        rename(type)
+                    }
+                    .disabled(isEmpty)
+                }
+                .help(isEmpty ? "Enter a category name first." : "Keeps the category under this name.")
+            }
+            if let renameError {
+                Text(renameError)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(Tokens.Colour.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .onExitCommand(perform: cancelRenaming)
+    }
+
+    private func cancelRenaming() {
+        nameFocused = false
+        renaming = false
+        renameError = nil
     }
 
     private func rename(_ type: WorkType) {
-        guard store.keepAILabel(type.rawValue, as: typed) else { return }
+        guard store.keepAILabel(type.rawValue, as: typed) else {
+            renameError = store.correctionError ?? "Could not rename this category. That name may already be in use."
+            return
+        }
+        renameError = nil
         renaming = false
         Announcement.post("Kept as \(typed)")
     }
 
-    private func link(_ title: String, hint: String, _ perform: @escaping () -> Void) -> some View {
+    private func link(_ title: String, tint: Color = StoryStyle.action, hint: String,
+                      _ perform: @escaping () -> Void) -> some View {
         Button(title, action: perform)
-            .buttonStyle(StoryLinkStyle())
+            .buttonStyle(StoryLinkStyle(tint: tint))
             .help(hint)
             .accessibilityHint(hint)
     }
@@ -121,6 +163,7 @@ struct AILabelActions: View {
         .foregroundStyle(StoryStyle.action)
         .fixedSize()
         .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+        .help(label)
         .accessibilityLabel(label)
     }
 }

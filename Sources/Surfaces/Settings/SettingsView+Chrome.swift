@@ -8,7 +8,7 @@ extension SettingsView {
             HStack(spacing: Tokens.Space.xs) {
                 TrafficLightGap()
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
                         sidebarVisible.toggle()
                     }
                 } label: {
@@ -28,7 +28,7 @@ extension SettingsView {
                                minHeight: AccessibilityMetrics.minimumTargetSize)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
                 .help(sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
                 .accessibilityLabel(sidebarVisible ? "Hide sidebar" : "Show sidebar")
                 Spacer(minLength: 0)
@@ -55,11 +55,12 @@ extension SettingsView {
                 .focused($searchFocused)
                 .onSubmit {
                     guard !hits.isEmpty else { return }
-                    let idx = min(selectedHitIndex, hits.count - 1)
+                    let visibleCount = showAllSearchHits ? hits.count : min(hits.count, SettingsSearchResultsView.initialHitLimit)
+                    let idx = min(selectedHitIndex, max(0, visibleCount - 1))
                     jump(to: hits[idx])
                 }
                 .onMoveCommand { direction in
-                    let maxCount = min(hits.count, 6)
+                    let maxCount = showAllSearchHits ? hits.count : min(hits.count, SettingsSearchResultsView.initialHitLimit)
                     guard maxCount > 0 else { return }
                     if direction == .down {
                         selectedHitIndex = min(maxCount - 1, selectedHitIndex + 1)
@@ -70,6 +71,8 @@ extension SettingsView {
                 .onExitCommand {
                     if !navigation.settingsQuery.isEmpty {
                         navigation.settingsQuery = ""
+                    } else {
+                        searchFocused = false
                     }
                 }
             if navigation.settingsQuery.isEmpty {
@@ -89,7 +92,8 @@ extension SettingsView {
                                height: AccessibilityMetrics.minimumTargetSize)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StoryPressStyle(hovers: true,
+                                             cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
                 .help("Clear Search")
                 .accessibilityLabel("Clear search")
             }
@@ -123,10 +127,14 @@ extension SettingsView {
         Group {
             if !trimmedQuery.isEmpty {
                 if hits.isEmpty {
-                    EmptyState("No matching settings",
-                               detail: "Try a term such as dark mode, haptics, claude, backup or pomodoro.",
-                               icon: "magnifyingglass")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    VStack(spacing: Tokens.Space.m) {
+                        EmptyState("No matching settings",
+                                   detail: "Try a term such as dark mode, haptics, claude, backup or pomodoro.",
+                                   icon: "magnifyingglass")
+                        Button("Clear Search") { navigation.settingsQuery = "" }
+                            .buttonStyle(.bordered)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     scrollableContainer(id: "search:\(trimmedQuery)") {
                         SettingsSearchResultsView(
@@ -134,6 +142,7 @@ extension SettingsView {
                             query: trimmedQuery,
                             hits: hits,
                             selectedHitIndex: selectedHitIndex,
+                            showAllHits: $showAllSearchHits,
                             onJump: jump(to:),
                             onClear: { navigation.settingsQuery = "" })
                     }
@@ -165,11 +174,20 @@ extension SettingsView {
             ScrollViewReader { proxy in
                 ScrollView {
                     body
+                        .environment(\.scrollSettingsToID) { target in
+                            DispatchQueue.main.async {
+                                withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
+                                    proxy.scrollTo(target, anchor: .top)
+                                }
+                            }
+                        }
                 }
                 .id(id)
-                .onChange(of: navigation.settingsHighlightToken) { _, _ in
+                .task(id: navigation.settingsHighlightToken) {
                     guard let target = navigation.highlightedSettingsPanel else { return }
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
                         proxy.scrollTo(target, anchor: .top)
                     }
                 }

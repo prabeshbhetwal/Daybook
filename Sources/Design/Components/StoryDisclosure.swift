@@ -22,14 +22,19 @@ struct StoryDisclosure<Content: View>: View {
                     Image(systemName: "chevron.right")
                         .font(Tokens.Typography.caption)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
+                                   value: isExpanded)
+                        .accessibilityHidden(true)
                     Text(title)
                     Spacer(minLength: 0)
                 }
                 .font(Tokens.Typography.label)
+                .padding(.horizontal, Tokens.Space.xs)
                 .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(StoryPressStyle(hovers: true))
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+            .padding(.horizontal, -Tokens.Space.xs)
             .accessibilityLabel(title)
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             if isExpanded {

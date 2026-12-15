@@ -16,6 +16,7 @@ struct SurfacePanel<Content: View>: View {
     @Environment(\.focusInterfaceDensity) private var density
     @Environment(\.panelHelp) private var help
     @Environment(\.highlightedSettingsPanel) private var highlightedPanel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String?
     let footnote: String?
     let layoutOverride: InterfaceDensity.Layout?
@@ -46,7 +47,7 @@ struct SurfacePanel<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+        let panel = VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             if let title, showsHeader {
                 // Tessera / macOS System Settings style: title and info mark sit
                 // cleanly above the grouped form card so rows stay calm inside.
@@ -74,9 +75,10 @@ struct SurfacePanel<Content: View>: View {
             .overlay(
                 RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous)
                     .strokeBorder(isHighlighted ? Tokens.Colour.focus : Tokens.Colour.line,
-                                  lineWidth: isHighlighted ? 2 : 1)
+                                  lineWidth: isHighlighted ? 2.zoomed : 1)
             )
-            .animation(.easeInOut(duration: 0.25), value: isHighlighted)
+            .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
+                       value: isHighlighted)
             if let footnote {
                 Text(footnote)
                     .font(Tokens.Typography.meta)
@@ -87,9 +89,14 @@ struct SurfacePanel<Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .id(title ?? "")
         .transformPreference(PanelHelpEvidenceKey.self) { drawn in
             if let title, showsHeader { drawn[title] = help[title] != nil }
+        }
+
+        if let title {
+            panel.id(title)
+        } else {
+            panel
         }
     }
 }
@@ -114,15 +121,18 @@ struct EmptyState: View {
                 .accessibilityHidden(true)
             Text(message)
                 .font(Tokens.Typography.rowTitle)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
             if let detail {
                 Text(detail)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .padding(.horizontal, Tokens.Space.l)
         .frame(maxWidth: .infinity, minHeight: 96.zoomed)
         .multilineTextAlignment(.center)
-        .foregroundStyle(StoryStyle.supportingInk)
         .accessibilityElement(children: .combine)
     }
 }
@@ -145,6 +155,7 @@ struct IntegrityNotice: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(Tokens.Space.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Tokens.Colour.attention.opacity(0.06),
                     in: RoundedRectangle(cornerRadius: Tokens.Radius.nested,
                                          style: .continuous))

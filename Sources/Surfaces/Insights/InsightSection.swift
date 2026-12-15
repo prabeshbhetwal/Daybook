@@ -35,7 +35,15 @@ struct InsightSection: View {
     }
 
     var body: some View {
-        StoryTile(title: presentation.title, trailing: nil) {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            HStack(alignment: .center, spacing: Tokens.Space.xs) {
+                Text(presentation.title)
+                    .font(Tokens.Typography.label)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: Tokens.Space.xs)
+                methodButton
+            }
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
                 if let rhythm, rhythm.contains(where: { $0.seconds > 0 }) {
                     RhythmChart(hours: rhythm, height: 44.zoomed, compactLabels: true)
@@ -55,10 +63,10 @@ struct InsightSection: View {
                 }
             }
         }
-        // The method sits on the title's line, at the tile's corner: one quiet
-        // mark where a sentence-long link used to take a row of every tile.
-        .overlay(alignment: .topTrailing) { methodButton }
+        .padding(.vertical, Tokens.Space.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(presentation.title)
     }
 
     private var methodButton: some View {
@@ -66,13 +74,12 @@ struct InsightSection: View {
                    help: expanded.value ? "Hide how this is calculated" : presentation.disclosureLabel,
                    prominent: expanded.value,
                    label: expanded.value ? "Hide how \(presentation.title) is calculated"
-                                         : "\(presentation.disclosureLabel): \(presentation.title)") {
+                                         : "\(presentation.disclosureLabel): \(presentation.title)",
+                   isOn: expanded.value) {
             withAnimation(Tokens.Motion.animation(
                 expanded.value ? Tokens.Motion.dismiss : Tokens.Motion.reveal,
                 reduceMotion: reduceMotion)) { expanded.value.toggle() }
         }
-        .padding(.top, Tokens.Space.xs)
-        .padding(.trailing, Tokens.Space.xs)
     }
 }
 
@@ -92,10 +99,12 @@ struct CategoryShareBar: View {
                         RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous)
                             .fill(Tokens.Palette.workType(share.workType))
                             .frame(width: max(2.zoomed, width * share.share))
+                            .help("\(share.workType.displayName) · \(DurationText.percent(share.share))")
                     }
                 }
             }
             .frame(height: 8.zoomed)
+            .clipped()
             .accessibilityHidden(true)
             ChipFlow(spacing: Tokens.Space.m) {
                 ForEach(shares) { share in

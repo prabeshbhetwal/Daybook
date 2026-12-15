@@ -31,6 +31,6 @@ extension StoryRail {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(DurationText.spoken(in: "\(item.name): \(Tokens.duration(item.limit)) limit, \(DailyGoalList.siteLimitUnavailable.lowercased())"))
-        .help("Daybook cannot yet tell which kind of site a browser shows, so this limit is not counted")
+        .help("\(item.name) (\(Tokens.duration(item.limit)) limit) — Daybook cannot yet tell which kind of site a browser shows, so this limit is not counted")
     }
 }

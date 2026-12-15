@@ -53,14 +53,33 @@ final class AppIconProvider {
 
     private static func rasterise(_ source: NSImage, size: CGFloat) -> NSImage {
         let target = NSSize(width: size, height: size)
+        let scale: CGFloat = 2
+        let pixels = max(1, Int((size * scale).rounded()))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixels,
+            pixelsHigh: pixels,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return source }
+        rep.size = target
+        if let context = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            context.imageInterpolation = .high
+            source.draw(in: NSRect(origin: .zero, size: target),
+                        from: .zero,
+                        operation: .sourceOver,
+                        fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+        }
         let image = NSImage(size: target)
-        image.lockFocus()
-        NSGraphicsContext.current?.imageInterpolation = .high
-        source.draw(in: NSRect(origin: .zero, size: target),
-                    from: .zero,
-                    operation: .sourceOver,
-                    fraction: 1)
-        image.unlockFocus()
+        image.addRepresentation(rep)
         return image
     }
 }
@@ -98,7 +117,7 @@ struct AppIcon: View {
         let fingerprint = bundleID.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 3_600 }
         let hue = Double(fingerprint % 360) / 360
         return RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-            .fill(Color(hue: hue, saturation: 0.5, brightness: 0.72))
+            .fill(Color(hue: hue, saturation: 0.55, brightness: 0.52))
             .overlay(
                 Text(letter)
                     .font(Tokens.Typography.fitted(size * 0.55, weight: .semibold))

@@ -205,12 +205,18 @@ struct AppCategoryEditorForm: View {
         }
     }
 
+    /// White reaches 3:1 only on darker hues; lighter hues take near-black
+    /// (matching `SettingsPage.glyphColour`).
+    private static func previewGlyphColour(for hue: WorkTypeHue) -> Color {
+        [.grey, .orange, .green, .teal, .pink, .yellow].contains(hue) ? Color(white: 0.06) : .white
+    }
+
     private var headerRow: some View {
         let previewHue: WorkTypeHue = editor.isUtility ? .grey : editor.hue
         return HStack(spacing: Tokens.Space.m) {
             Image(systemName: editor.symbolName)
                 .font(Tokens.Typography.heading)
-                .foregroundStyle(.white)
+                .foregroundStyle(Self.previewGlyphColour(for: previewHue))
                 .frame(width: 44.zoomed, height: 44.zoomed)
                 .background(Tokens.Palette.hue(previewHue),
                             in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
@@ -223,6 +229,7 @@ struct AppCategoryEditorForm: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 280.zoomed)
                     .onChange(of: editor.name) { _, value in
+                        editor.validationMessage = nil
                         if value.count > AppPurposeDefinition.nameLimit {
                             editor.name = String(value.prefix(AppPurposeDefinition.nameLimit))
                         }
@@ -255,7 +262,8 @@ struct AppCategoryEditorForm: View {
                                    height: AccessibilityMetrics.minimumTargetSize)
                             .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StoryPressStyle(hovers: true,
+                                                 cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
                     .help(hue.displayName)
                     .accessibilityLabel(hue.displayName)
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -287,21 +295,34 @@ struct AppCategoryEditorForm: View {
             }
             if editor.iconMode == .symbol {
                 symbolGrid
-                DisclosureGroup("Custom system icon", isExpanded: $showsCustomIconField) {
+                DisclosureGroup(isExpanded: $showsCustomIconField) {
+                    let canUseSymbol = !editor.typedSymbol.trimmingCharacters(in: .whitespaces).isEmpty
                     HStack(spacing: Tokens.Space.s) {
                         TextField("System icon name, such as “cpu.fill”", text: $editor.typedSymbol)
                             .textFieldStyle(.roundedBorder)
                             .frame(maxWidth: 320.zoomed)
                             .onSubmit { editor.acceptTypedSymbol() }
+                            .onExitCommand {
+                                if !editor.typedSymbol.isEmpty {
+                                    editor.typedSymbol = ""
+                                } else {
+                                    showsCustomIconField = false
+                                }
+                            }
                             .accessibilityLabel("System icon name")
-                        Button("Use") { editor.acceptTypedSymbol() }
-                            .disabled(editor.typedSymbol.trimmingCharacters(in: .whitespaces).isEmpty)
-                            .accessibilityLabel("Use system icon")
+                        Group {
+                            Button("Use") { editor.acceptTypedSymbol() }
+                                .disabled(!canUseSymbol)
+                                .accessibilityLabel("Use system icon")
+                        }
+                        .help(canUseSymbol ? "Apply this system icon" : "Type a macOS system icon name first")
                     }
                     .padding(.top, Tokens.Space.xs)
+                } label: {
+                    Text("Custom system icon")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
                 }
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
             } else {
                 glyphPane
             }
@@ -358,14 +379,21 @@ struct AppCategoryEditorForm: View {
                 }
             }
             HStack(spacing: Tokens.Space.s) {
+                let canUseGlyph = !editor.glyphText.trimmingCharacters(in: .whitespaces).isEmpty
                 TextField("Letter, or a number up to \(WorkTypeSymbols.glyphNumberLimit)", text: $editor.glyphText)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 220.zoomed)
                     .onSubmit { editor.acceptGlyph() }
+                    .onExitCommand {
+                        if !editor.glyphText.isEmpty { editor.glyphText = "" }
+                    }
                     .accessibilityLabel("Letter or number")
-                Button("Use") { editor.acceptGlyph() }
-                    .disabled(editor.glyphText.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .accessibilityLabel("Use letter or number")
+                Group {
+                    Button("Use") { editor.acceptGlyph() }
+                        .disabled(!canUseGlyph)
+                        .accessibilityLabel("Use letter or number")
+                }
+                .help(canUseGlyph ? "Use this letter or number as the icon" : "Type a letter or number first")
                 Spacer(minLength: Tokens.Space.s)
                 Picker("Shape", selection: $editor.glyphStyle) {
                     ForEach(WorkTypeSymbols.GlyphStyle.allCases, id: \.self) { style in
@@ -399,7 +427,7 @@ struct AppCategoryEditorForm: View {
                     .strokeBorder(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2.zoomed))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
         .help(label)
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -429,14 +457,14 @@ struct AppCategoryEditorForm: View {
             editor.assignedBundleIDs.contains(normalised($0.bundleID))
         }
         let needle = editor.appSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unassignedApps = availableApps.filter {
+            !editor.assignedBundleIDs.contains(normalised($0.bundleID))
+        }
         let candidateApps: [InstalledApplication] = {
-            let unassigned = availableApps.filter {
-                !editor.assignedBundleIDs.contains(normalised($0.bundleID))
-            }
             if needle.isEmpty {
-                return Array(unassigned.prefix(8))
+                return Array(unassignedApps.prefix(8))
             }
-            return unassigned.filter {
+            return unassignedApps.filter {
                 $0.name.localizedCaseInsensitiveContains(needle)
                     || $0.bundleID.localizedCaseInsensitiveContains(needle)
             }
@@ -455,36 +483,56 @@ struct AppCategoryEditorForm: View {
             }
 
             if !assignedApps.isEmpty {
-                VStack(alignment: .leading, spacing: 2.zoomed) {
+                ChipFlow(spacing: Tokens.Space.xs) {
                     ForEach(assignedApps) { app in
-                        HStack(spacing: Tokens.Space.s) {
-                            AppIcon(bundleID: app.bundleID, size: 18.zoomed, appName: app.name)
-                            Text(app.name)
-                                .font(Tokens.Typography.body)
-                                .lineLimit(1)
-                            Spacer(minLength: Tokens.Space.s)
-                            Button {
-                                editor.assignedBundleIDs.remove(normalised(app.bundleID))
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
+                        Button {
+                            editor.assignedBundleIDs.remove(normalised(app.bundleID))
+                        } label: {
+                            HStack(spacing: Tokens.Space.xs) {
+                                AppIcon(bundleID: app.bundleID, size: 16.zoomed, appName: app.name)
+                                Text(app.name)
+                                    .font(Tokens.Typography.body)
+                                    .lineLimit(1)
+                                Image(systemName: "xmark")
                                     .font(Tokens.Typography.caption)
                                     .foregroundStyle(StoryStyle.supportingInk)
+                                    .accessibilityHidden(true)
                             }
-                            .buttonStyle(.plain)
-                            .help("Remove \(app.name) from this category")
-                            .accessibilityLabel("Remove \(app.name)")
+                            .padding(.horizontal, Tokens.Space.s)
+                            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                            .background(Tokens.Colour.focus.opacity(0.12), in: Capsule())
+                            .contentShape(Capsule())
                         }
-                        .padding(.horizontal, Tokens.Space.s)
-                        .padding(.vertical, 3.zoomed)
-                        .background(Tokens.Colour.surface,
-                                    in: RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
+                        .buttonStyle(StoryPressStyle(hovers: true,
+                                                     cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
+                        .help("Remove \(app.name) from this category")
+                        .accessibilityLabel("Remove \(app.name) from this category")
                     }
                 }
             }
 
-            TextField("Search apps to add…", text: $editor.appSearch)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Search apps to add")
+            HStack(spacing: Tokens.Space.xs) {
+                TextField("Search apps to add…", text: $editor.appSearch)
+                    .textFieldStyle(.roundedBorder)
+                    .onExitCommand {
+                        if !editor.appSearch.isEmpty { editor.appSearch = "" }
+                    }
+                    .accessibilityLabel("Search apps to add")
+                if !editor.appSearch.isEmpty {
+                    Button { editor.appSearch = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .frame(width: AccessibilityMetrics.minimumTargetSize,
+                                   height: AccessibilityMetrics.minimumTargetSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(StoryPressStyle(hovers: true,
+                                                 cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
+                    .help("Clear app search")
+                    .accessibilityLabel("Clear app search")
+                }
+            }
 
             if !candidateApps.isEmpty {
                 ScrollView {
@@ -502,9 +550,10 @@ struct AppCategoryEditorForm: View {
                                     Image(systemName: "plus.circle")
                                         .font(Tokens.Typography.caption)
                                         .foregroundStyle(Tokens.Colour.focus)
+                                        .accessibilityHidden(true)
                                 }
                                 .padding(.horizontal, Tokens.Space.s)
-                                .padding(.vertical, 4.zoomed)
+                                .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
@@ -517,10 +566,19 @@ struct AppCategoryEditorForm: View {
                             in: RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
                     .strokeBorder(Tokens.Colour.line, lineWidth: 1))
+                if needle.isEmpty && unassignedApps.count > candidateApps.count {
+                    Text("Showing \(candidateApps.count) of \(unassignedApps.count) apps. Search above to find more.")
+                        .font(Tokens.Typography.meta)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
             } else if !needle.isEmpty {
-                Text("No matching apps found.")
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
+                HStack(spacing: Tokens.Space.s) {
+                    Text("No matching apps found.")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                    Button("Clear Search") { editor.appSearch = "" }
+                        .buttonStyle(StoryLinkStyle())
+                }
             }
         }
     }
@@ -529,7 +587,6 @@ struct AppCategoryEditorForm: View {
         HStack(spacing: Tokens.Space.s) {
             Button(isNew ? "Add App Category" : "Save", action: save)
                 .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
             Button("Cancel", action: onFinished)
             Spacer(minLength: Tokens.Space.s)
             if let definition = selectedDefinition {

@@ -77,7 +77,7 @@ struct SettingsSidebarList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
+                ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: Tokens.Space.m) {
                         ForEach(visibleGroups, id: \.group.id) { bucket in
                             VStack(alignment: .leading, spacing: 2.zoomed) {

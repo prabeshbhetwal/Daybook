@@ -9,6 +9,7 @@ struct HistorySearchList: View {
     let entries: [JournalEntry]
     let lens: HistoryAppLens?
     let appName: String?
+    var onTakeFocus: (() -> Void)? = nil
 
     private enum Row: Identifiable {
         case month(Date)
@@ -57,10 +58,30 @@ struct HistorySearchList: View {
                         .padding(.top, Tokens.Space.l)
                         .accessibilityAddTraits(.isHeader)
                 case .day(let date, let facts, let items):
+                    let dayTitle = HistoryDayHeader.title(date,
+                                                          isToday: store.periodCalendar.isDate(date, inSameDayAs: store.now()))
                     HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
-                        Text(HistoryDayHeader.title(date, isToday: Calendar.current.isDate(date, inSameDayAs: store.now())))
-                            .font(Tokens.Typography.heading)
-                            .accessibilityAddTraits(.isHeader)
+                        Button {
+                            store.clearHistoryFilters()
+                            navigation.openHistory(day: date)
+                        } label: {
+                            HStack(spacing: Tokens.Space.xs) {
+                                Text(dayTitle)
+                                    .font(Tokens.Typography.heading)
+                                Image(systemName: "chevron.right")
+                                    .font(Tokens.Typography.caption)
+                                    .foregroundStyle(StoryStyle.supportingInk)
+                                    .accessibilityHidden(true)
+                            }
+                            .padding(.horizontal, Tokens.Space.xs)
+                            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+                        .padding(.horizontal, -Tokens.Space.xs)
+                        .help("Open \(dayTitle) in History")
+                        .accessibilityLabel("Open \(dayTitle) in History")
+                        .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: Tokens.Space.s)
                         Text(durations: facts)
                             .font(Tokens.Typography.body.monospacedDigit())
@@ -78,13 +99,28 @@ struct HistorySearchList: View {
     @ViewBuilder private func item(_ item: Item, on day: Date) -> some View {
         switch item {
         case .session(let session, let use):
-            HistorySessionRow(session: session, day: day,
+            let normalizedDay = SessionStore.historyCalendar.startOfDay(for: day)
+            let pick = HistorySessionPick(thread: session.threadID, day: normalizedDay)
+            let isPicked = navigation.historySession == pick
+            let isFocused = navigation.historyFocus == .session(thread: session.threadID, day: normalizedDay)
+            HistorySessionRow(session: session, day: normalizedDay,
                               apps: store.storyDayProjection(on: day).sessionDetails[session.id]?.apps ?? [],
                               note: use == nil ? store.journalNoteLine(for: session) : nil,
                               use: use, appName: appName, bundleID: store.historyFilter.appBundleID,
-                              isSelected: navigation.historySession == HistorySessionPick(thread: session.threadID, day: day)
-                                  || navigation.historyFocus == .session(thread: session.threadID, day: day),
-                              onSelect: { navigation.selectHistory(session: session.threadID, on: day) })
+                              isSelected: isPicked || isFocused,
+                              isKeyboardFocused: isFocused,
+                              onSelect: {
+                                  if isPicked {
+                                      navigation.navigateHistory(to: navigation.historyOpen.last)
+                                  } else {
+                                      navigation.selectHistory(session: session.threadID, on: day)
+                                      onTakeFocus?()
+                                  }
+                              },
+                              onOpenDay: {
+                                  store.clearHistoryFilters()
+                                  navigation.openHistory(day: day)
+                              })
         case .outside(let use):
             HistorySpineItem(time: Tokens.timeOfDayOnly(use.span.start), dot: .hollow(Tokens.Palette.appUse)) {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
@@ -189,6 +225,35 @@ struct HistorySearchList: View {
         let sessions = use.sessions == 1 ? "1 session" : "\(use.sessions) sessions"
         return "\(Tokens.preciseDuration(use.seconds)) of \(appName) in passing, across \(sessions), "
             + "under \(Int(HistoryAppLens.minimumUse)) seconds in each"
+    }
+
+    /// Ordered selectable session picks matching what the list renders, for ↑/↓ navigation.
+    static func sessionPicks(store: SessionStore, entries: [JournalEntry],
+                             lens: HistoryAppLens?) -> [HistorySessionPick] {
+        let calendar = SessionStore.historyCalendar
+        if let lens {
+            var byDay: [Date: [(start: Date, thread: UUID)]] = [:]
+            for use in lens.sessions {
+                guard let session = store.journalSession(thread: use.threadID, on: use.day) else { continue }
+                byDay[use.day, default: []].append((session.start, session.threadID))
+            }
+            return byDay.keys.sorted(by: >).flatMap { day in
+                let normalized = calendar.startOfDay(for: day)
+                return (byDay[day] ?? []).sorted { $0.start > $1.start }.map {
+                    HistorySessionPick(thread: $0.thread, day: normalized)
+                }
+            }
+        }
+        var picks: [HistorySessionPick] = []
+        for case .day(let day) in entries {
+            let normalized = calendar.startOfDay(for: day.date)
+            for entry in store.journalRows(on: day.date, only: day.threads) {
+                if case .session(let session) = entry {
+                    picks.append(HistorySessionPick(thread: session.threadID, day: normalized))
+                }
+            }
+        }
+        return picks
     }
 
     /// `28m · 1 session`, then `· 2 breaks` when breaks matched.

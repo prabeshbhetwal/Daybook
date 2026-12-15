@@ -5,13 +5,39 @@ import AppKit
 /// keeps Return and Space local to the focused answer on macOS 13 and avoids a
 /// window-scoped default shortcut that could fire from History search.
 final class AwayAnswerNSButton: NSButton {
+    var onHoverChange: ((Bool) -> Void)?
+    var onPressChange: ((Bool) -> Void)?
+    private var hoverArea: NSTrackingArea?
+
     override var acceptsFirstResponder: Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: bounds,
+                                  options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onHoverChange?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onHoverChange?(false)
+    }
 
     /// Accepting first responder unconditionally lets Tab reach an answer
     /// without Full Keyboard Access; it also means a click focuses it. The
     /// ring is for keyboard-arrived focus only, as with the scope control.
     override func mouseDown(with event: NSEvent) {
         focusRingType = .none
+        onPressChange?(true)
+        defer { onPressChange?(false) }
         super.mouseDown(with: event)
     }
 
@@ -34,6 +60,8 @@ final class AwayAnswerNSButton: NSButton {
 
 private struct AwayAnswerNativeButton: NSViewRepresentable {
     let label: String
+    let onHoverChange: (Bool) -> Void
+    let onPressChange: (Bool) -> Void
     let action: () -> Void
 
     final class Coordinator: NSObject {
@@ -60,6 +88,8 @@ private struct AwayAnswerNativeButton: NSViewRepresentable {
 
     private func configure(_ button: AwayAnswerNSButton, coordinator: Coordinator) {
         coordinator.action = action
+        button.onHoverChange = onHoverChange
+        button.onPressChange = onPressChange
         button.setAccessibilityRole(.button)
         // The label already ends with the caption; help repeating it made
         // VoiceOver read every answer's caption twice.
@@ -150,21 +180,23 @@ struct AwayAnswerGrid: View {
             }
             if onReason != nil { reasonField }
             if let error {
+                let errorShape = RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
                 VStack(alignment: .leading, spacing: 6.zoomed) {
                     Label("Answer not saved", systemImage: "exclamationmark.triangle")
                         .font(Tokens.Typography.caption)
+                        .foregroundStyle(Tokens.Colour.danger)
                     Text(error).font(Tokens.Typography.body)
                         .fixedSize(horizontal: false, vertical: true)
                     if let onRetry {
                         Button("Retry Saving", action: onRetry)
                             .buttonStyle(StoryLinkStyle())
-                            .font(Tokens.Typography.caption)
                             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                     }
                 }
                 .padding(Tokens.Space.m)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Tokens.Colour.attention.opacity(0.10), in: RoundedRectangle(cornerRadius: Tokens.Radius.well))
+                .background(Tokens.Colour.danger.opacity(0.10), in: errorShape)
+                .overlay(errorShape.strokeBorder(Tokens.Colour.danger.opacity(0.28), lineWidth: 1))
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Answer not saved")
             }
@@ -177,31 +209,53 @@ struct AwayAnswerGrid: View {
     /// break under that name; the field empties for next time.
     private var reasonField: some View {
         let hasText = !reason.text.trimmingCharacters(in: .whitespaces).isEmpty
+        let normalisedLength = reason.text.split(whereSeparator: \.isWhitespace).joined(separator: " ").count
+        let topPad = hasText ? max(1.zoomed, controlVerticalPadding - 3.zoomed)
+                             : controlVerticalPadding - 1.zoomed
+        let bottomPad = hasText ? max(3.zoomed, controlVerticalPadding - 1.zoomed)
+                                : controlVerticalPadding + 1.zoomed
         return HStack(spacing: Tokens.Space.s) {
-            Image(systemName: "pencil.line")
-                .font(compact ? Tokens.Typography.label : Tokens.Typography.control)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .accessibilityHidden(true)
-            TextField("Name it: dinner, a call, a walk", text: $reason.text)
-                .textFieldStyle(.plain)
-                .font(Tokens.Typography.answer(compact: compact, field: true))
-                .focused($reasonFocused)
-                .onSubmit(submitReason)
+            HStack(spacing: Tokens.Space.s) {
+                Image(systemName: "pencil.line")
+                    .font(compact ? Tokens.Typography.label : Tokens.Typography.control)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityHidden(true)
+                TextField("Name it: dinner, a call, a walk", text: $reason.text)
+                    .textFieldStyle(.plain)
+                    .font(Tokens.Typography.answer(compact: compact, field: true))
+                    .focused($reasonFocused)
+                    .onSubmit(submitReason)
+                    .accessibilityLabel("Break name")
+            }
+            .padding(.leading, controlHorizontalPadding)
+            // Same vertical room as the buttons (and the same optical shift), less
+            // the submit circle's overhang, so the field matches the row above.
+            .padding(.top, topPad)
+            .padding(.bottom, bottomPad)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { reasonFocused = true }
+
+            if normalisedLength >= 20 {
+                Text("\(normalisedLength)/24")
+                    .font(Tokens.Typography.meta.monospacedDigit())
+                    .foregroundStyle(normalisedLength > 24
+                                     ? AnyShapeStyle(Tokens.Colour.danger)
+                                     : AnyShapeStyle(StoryStyle.supportingInk))
+                    .fixedSize()
+                    .help("Break names keep up to 24 characters.")
+                    .accessibilityLabel("\(normalisedLength) of 24 characters")
+            }
+
             // Appears with the first character; Return does the same thing.
             if hasText {
                 SubmitArrowButton(help: "Save Reason (Return)", label: "Save the reason", action: submitReason)
                     .transition(Tokens.Motion.transition(.scale(scale: 0.9).combined(with: .opacity), reduceMotion: reduceMotion))
             }
         }
-        .animation(reduceMotion ? nil : Tokens.Motion.reveal,
+        .padding(.trailing, controlHorizontalPadding)
+        .animation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion),
                    value: hasText)
-        .padding(.horizontal, controlHorizontalPadding)
-        // Same vertical room as the buttons (and the same optical shift), less
-        // the submit circle's overhang, so the field matches the row above.
-        .padding(.top, hasText ? max(1.zoomed, controlVerticalPadding - 3.zoomed)
-                               : controlVerticalPadding - 1.zoomed)
-        .padding(.bottom, hasText ? max(3.zoomed, controlVerticalPadding - 1.zoomed)
-                                  : controlVerticalPadding + 1.zoomed)
         .fieldFocusChrome(reasonFocused)
         .help("Name the break and it is written down under that name")
     }
@@ -217,6 +271,7 @@ struct AwayAnswerGrid: View {
                 .font(compact ? Tokens.Typography.rowTitle : Tokens.Typography.heading)
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(StoryStyle.attentionInk)
+                .accessibilityLabel("Away \(DurationText.spoken(in: Tokens.duration(away)))")
             if let range {
                 Text(Tokens.timeRange(range.start, range.end))
                     .font(compact ? Tokens.Typography.caption : Tokens.Typography.body)
@@ -228,58 +283,92 @@ struct AwayAnswerGrid: View {
     }
 
     private func button(_ answer: Answer) -> some View {
-        card(answer)
-            // An overlay is sized by what it covers. A ZStack sibling asking
-            // for infinite height would instead let one card absorb whatever
-            // the window offered, which is how a resized prompt spread its
-            // answers down a whole display.
-            .overlay(
-                // The fill marks the recommended answer for sighted readers;
-                // this says it to everyone else.
-                AwayAnswerNativeButton(
-                    label: answer.prominent ? "\(answer.title), recommended. \(answer.caption)"
-                                            : "\(answer.title). \(answer.caption)",
-                    action: {
-                        if onAnswer(answer.decision) { reason.text = "" }
-                    })
-            )
-            .help(showsCaptions ? "" : answer.caption)
-    }
-
-    private func card(_ answer: Answer) -> some View {
-        VStack(alignment: .leading, spacing: 2.zoomed) {
-                Text(answer.title)
-                    .font(controlFont)
-                if showsCaptions {
-                    Text(answer.caption)
-                        .font(Tokens.Typography.body)
-                        .opacity(0.85)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        AwayAnswerCard(
+            title: answer.title,
+            caption: answer.caption,
+            prominent: answer.prominent,
+            showsCaptions: showsCaptions,
+            controlFont: controlFont,
+            horizontalPadding: controlHorizontalPadding,
+            verticalPadding: controlVerticalPadding,
+            onActivate: {
+                if onAnswer(answer.decision) { reason.text = "" }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-            .padding(.horizontal, controlHorizontalPadding)
-            // Optically centred: SF's line box carries more headroom than
-            // descent, so equal padding leaves the glyphs sitting low and the
-            // tails reading as tight against the edge. Measured at 2×: 23 px
-            // above the ink, 20 px below — hence a point shifted downward.
-            .padding(.top, controlVerticalPadding - 1.zoomed)
-            .padding(.bottom, controlVerticalPadding + 1.zoomed)
-            // Bounded by the row's fixed height, so this fills the row and
-            // not the window.
-            .frame(maxHeight: .infinity, alignment: .topLeading)
-            // Laid under the fill below, over the card's own surface, so the
-            // tint shows through the answer's colour instead of behind it.
-            .hoverHighlight(cornerRadius: Tokens.Radius.nested)
-            .background(answer.prominent ? AnyShapeStyle(Tokens.Colour.focus)
-                                         : AnyShapeStyle(Tokens.Colour.elevated),
-                        in: RoundedRectangle(cornerRadius: Tokens.Radius.nested,
-                                             style: .continuous))
-            .foregroundStyle(answer.prominent ? AnyShapeStyle(Tokens.Colour.onFocus)
-                                              : AnyShapeStyle(.primary))
-            .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested))
-            .accessibilityHidden(true)
+        )
+    }
+}
+
+private struct AwayAnswerCard: View {
+    let title: String
+    let caption: String
+    let prominent: Bool
+    let showsCaptions: Bool
+    let controlFont: Font
+    let horizontalPadding: CGFloat
+    let verticalPadding: CGFloat
+    let onActivate: () -> Void
+    @StateObject private var hovered = BoolBox()
+    @StateObject private var pressed = BoolBox()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+        VStack(alignment: .leading, spacing: 2.zoomed) {
+            Text(title)
+                .font(controlFont)
+            if showsCaptions {
+                Text(caption)
+                    .font(Tokens.Typography.body)
+                    // Keep recommended caption above 4.5:1 WCAG AA contrast on focus blue.
+                    .opacity(prominent ? 0.96 : 0.85)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+        .padding(.horizontal, horizontalPadding)
+        // Optically centred: SF's line box carries more headroom than
+        // descent, so equal padding leaves the glyphs sitting low and the
+        // tails reading as tight against the edge. Measured at 2×: 23 px
+        // above the ink, 20 px below — hence a point shifted downward.
+        .padding(.top, verticalPadding - 1.zoomed)
+        .padding(.bottom, verticalPadding + 1.zoomed)
+        // Bounded by the row's fixed height, so this fills the row and
+        // not the window.
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(prominent ? AnyShapeStyle(Tokens.Colour.focus)
+                              : AnyShapeStyle(Tokens.Colour.elevated),
+                    in: shape)
+        .overlay(
+            shape.fill(hovered.value ? Tokens.Colour.hover : Color.clear)
+                .allowsHitTesting(false)
+        )
+        .foregroundStyle(prominent ? AnyShapeStyle(Tokens.Colour.onFocus)
+                                   : AnyShapeStyle(.primary))
+        .brightness(pressed.value ? -0.08 : 0)
+        .scaleEffect(pressed.value && !reduceMotion ? 0.985 : 1)
+        .animation(Tokens.Motion.animation(Tokens.Motion.hover, reduceMotion: reduceMotion),
+                   value: hovered.value)
+        .animation(Tokens.Motion.animation(pressed.value ? Tokens.Motion.press : Tokens.Motion.release,
+                                           reduceMotion: reduceMotion),
+                   value: pressed.value)
+        .contentShape(shape)
+        .accessibilityHidden(true)
+        // An overlay is sized by what it covers. A ZStack sibling asking
+        // for infinite height would instead let one card absorb whatever
+        // the window offered, which is how a resized prompt spread its
+        // answers down a whole display.
+        .overlay(
+            // The fill marks the recommended answer for sighted readers;
+            // this says it to everyone else.
+            AwayAnswerNativeButton(
+                label: prominent ? "\(title), recommended. \(caption)"
+                                 : "\(title). \(caption)",
+                onHoverChange: { hovered.value = $0 },
+                onPressChange: { pressed.value = $0 },
+                action: onActivate)
+        )
+        .help(showsCaptions ? "" : caption)
     }
 }
 

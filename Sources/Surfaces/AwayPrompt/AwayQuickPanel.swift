@@ -6,6 +6,10 @@ private final class QuickPromptModel: ObservableObject {
     @Published var range: (start: Date, end: Date)?
     @Published var note: String?
     @Published var error: String?
+    /// Horizontal offset from the card's centre to point at Daybook's status
+    /// item even when the card clamps against the right edge of the display.
+    /// Nil hides the callout arrow on the corner fallback anchor.
+    @Published var arrowOffset: CGFloat? = 0
 }
 
 /// Carries the hosted view's measured size back to the panel. A reference
@@ -26,18 +30,31 @@ private struct QuickPromptView: View {
     let onAnswer: (UserDecision) -> Bool
     let onReason: (String) -> Bool
     let onRetry: () -> Void
-    /// Escape, with the keyboard in the card: the card has no close control.
+    /// Dismisses the floating card while keeping the question available in Daybook.
     var onDismiss: () -> Void = {}
+    var onHover: (Bool) -> Void = { _ in }
 
     var body: some View {
         VStack(spacing: 0) {
-            Triangle()
-                .fill(Tokens.Colour.surface)
-                .frame(width: 18.zoomed, height: 9.zoomed)
+            if let offset = model.arrowOffset {
+                Triangle()
+                    .fill(Tokens.Colour.surface)
+                    .frame(width: 18.zoomed, height: 9.zoomed)
+                    .offset(x: offset, y: 1)
+                    .zIndex(1)
+            }
             AwayAnswerGrid(away: model.away, range: model.range, compact: true,
                            note: model.note, error: model.error, onRetry: onRetry,
                            onAnswer: onAnswer, onReason: onReason)
                 .padding(Tokens.Space.m)
+                .overlay(alignment: .topTrailing) {
+                    Button("Later", action: onDismiss)
+                        .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                        .padding(.top, 7.zoomed)
+                        .padding(.trailing, Tokens.Space.m)
+                        .help("Dismiss for now; the question stays available in Daybook (Esc)")
+                        .accessibilityHint("Keeps the question available for later")
+                }
                 .frame(width: 300.zoomed, alignment: .leading)
                 .background(Tokens.Colour.surface,
                             in: RoundedRectangle(cornerRadius: Tokens.Radius.panel,
@@ -47,6 +64,7 @@ private struct QuickPromptView: View {
         }
         .fixedSize()
         .zoomRoot()
+        .onHover(perform: onHover)
         // SwiftUI reports its own laid-out size; the panel follows it. AppKit's
         // `fittingSize` and even the hosting view's intrinsic size lagged a
         // pass behind and clipped the last row of buttons.
@@ -112,6 +130,7 @@ final class AwayQuickPanel {
     private var generation = 0
     private var lastSize: CGSize?
     private var isShowing = false
+    private var isHovered = false
     /// Hears of a zoom change for as long as the panel lives.
     private var zoomFollower: ZoomFollower?
 
@@ -134,7 +153,8 @@ final class AwayQuickPanel {
         panel.contentView = FirstMouseHostingView(
             rootView: QuickPromptView(model: model, relay: relay,
                                       onAnswer: onAnswer, onReason: onReason, onRetry: onRetry,
-                                      onDismiss: { [weak self] in self?.dismiss() }))
+                                      onDismiss: { [weak self] in self?.dismiss() },
+                                      onHover: { [weak self] in self?.setHovered($0) }))
         relay.onSize = { [weak self] size in self?.layout(to: size) }
         panel.onKeyChange = { [weak self] in self?.scheduleFade() }
         panel.onCancel = { [weak self] in self?.dismiss() }
@@ -178,6 +198,7 @@ final class AwayQuickPanel {
         generation += 1
         fade?.cancel()
         isShowing = true
+        isHovered = false
         model.away = away
         model.range = range
         model.note = note
@@ -219,17 +240,21 @@ final class AwayQuickPanel {
         panel.orderFrontRegardless()
     }
 
+    private func setHovered(_ hovered: Bool) {
+        guard isHovered != hovered else { return }
+        isHovered = hovered
+        scheduleFade()
+    }
+
     /// Fades the card after twenty seconds, or sixty with VoiceOver on, which
-    /// needs the time to read it out; unless it has the keyboard: a
-    /// slow typist used to lose the card mid-word. Once they click away the
-    /// count starts again, half-typed reason or not, so a card with no close
-    /// control never stays over every Space for good; the reason itself
-    /// survives the fade until the away changes. After a failed save it
-    /// never fades.
+    /// needs the time to read it out; unless it has the keyboard or the pointer
+    /// is hovering over it: a slow reader or typist must not lose the card
+    /// mid-action. Once they leave the count starts again. After a failed save
+    /// it never fades.
     private func scheduleFade() {
         fade?.cancel()
         fade = nil
-        guard isShowing, model.error == nil, !panel.isKeyWindow else { return }
+        guard isShowing, model.error == nil, !panel.isKeyWindow, !isHovered else { return }
         let current = generation
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.generation == current else { return }
@@ -246,6 +271,7 @@ final class AwayQuickPanel {
         fade?.cancel()
         fade = nil
         isShowing = false
+        isHovered = false
         guard panel.isVisible || panel.alphaValue > 0 else { return }
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || panel.alphaValue == 0 {
             panel.alphaValue = 0
@@ -267,8 +293,11 @@ final class AwayQuickPanel {
     private func layout(to size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
         lastSize = size
-        let origin = AwayQuickPanel.anchor(for: size)
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        let placement = AwayQuickPanel.anchor(for: size)
+        if model.arrowOffset != placement.arrowOffset {
+            model.arrowOffset = placement.arrowOffset
+        }
+        panel.setFrame(NSRect(origin: placement.origin, size: size), display: true)
     }
 
     /// Centred under the status item when its window can be found; otherwise
@@ -276,7 +305,7 @@ final class AwayQuickPanel {
     /// frame, so the status-bar window is the best evidence there is. The
     /// margins to the screen's edge and the status item are the system's, not
     /// the interface's, so they stay fixed.
-    private static func anchor(for size: CGSize) -> NSPoint {
+    private static func anchor(for size: CGSize) -> (origin: NSPoint, arrowOffset: CGFloat?) {
         let screen = NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1_440, height: 900) // zoom: fixed, a screen's size
         let menuBarTop = screen?.frame.maxY ?? visible.maxY
@@ -285,8 +314,11 @@ final class AwayQuickPanel {
         }) {
             let x = item.frame.midX - size.width / 2
             let clampedX = min(max(x, visible.minX + 8), visible.maxX - size.width - 8)
-            return NSPoint(x: clampedX, y: item.frame.minY - size.height - 2)
+            let cardMidX = clampedX + size.width / 2
+            let maxOffset = max(0, size.width / 2 - Tokens.Radius.panel - 14.zoomed)
+            let arrowOffset = min(max(item.frame.midX - cardMidX, -maxOffset), maxOffset)
+            return (NSPoint(x: clampedX, y: item.frame.minY - size.height - 2), arrowOffset)
         }
-        return NSPoint(x: visible.maxX - size.width - 16, y: visible.maxY - size.height - 8)
+        return (NSPoint(x: visible.maxX - size.width - 16, y: visible.maxY - size.height - 8), nil)
     }
 }

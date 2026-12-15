@@ -78,7 +78,8 @@ struct TodayNotes: View {
         if let writer, usable {
             if let place = offers.yesterday {
                 YesterdayNotice(writer: writer, place: place, figures: offers.yesterdayFigures, recap: offers.yesterdayRecap,
-                                  perfectDay: offers.yesterdayPerfect) {
+                                  perfectDay: offers.yesterdayPerfect,
+                                  onViewYesterday: { store.selectDay(offset: 1) }) {
                     store.dismissYesterdayNote(place)
                     offers.yesterday = nil
                 }

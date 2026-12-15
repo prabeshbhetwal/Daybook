@@ -208,6 +208,10 @@ enum SettingsHelpText {
         HelpEntry("Keep sessions longer than", """
             A session shorter than this is not saved. If you set 1 minute, a session you stop after 40 \
             seconds leaves nothing behind. Breaks and time away shorter than this are not saved either.
+            """),
+        HelpEntry("Offer to continue for", """
+            How long after ending a session Daybook offers to pick it back up in the same thread. If you \
+            set 2 hours, continuing within that time joins the earlier stretch.
             """)
     ]
 

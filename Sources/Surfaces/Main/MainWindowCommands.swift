@@ -22,8 +22,12 @@ struct MainWindowCommands: Commands {
             Button("History") { route(to: .review) }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showHistory))
             Button("Find in History") {
-                navigation.findInHistory()
-                revealMainWindow()
+                if isSettingsWindowKey {
+                    navigation.focusSettingsSearch()
+                } else {
+                    navigation.findInHistory()
+                    revealMainWindow()
+                }
             }
             .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .findInHistory))
             Button("Go to Date…") {
@@ -31,11 +35,13 @@ struct MainWindowCommands: Commands {
                 revealMainWindow()
             }
             .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .goToDate))
-            Button("Ask Daybook…") {
-                navigation.openAsk()
-                revealMainWindow()
+            if AskModel.isOffered {
+                Button(navigation.isAskVisible ? "Close Ask Daybook" : "Ask Daybook…") {
+                    navigation.openAsk()
+                    if navigation.isAskVisible { revealMainWindow() }
+                }
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .askDaybook))
             }
-            .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .askDaybook))
             Divider()
             // Option-Command-arrows: ⌘[ and ⌘] are the tour card's Back and
             // Next, and ⌥⌘N, P, A, B and S belong to the Session menu.
@@ -70,6 +76,15 @@ struct MainWindowCommands: Commands {
     private func stepDay(by delta: Int) {
         navigation.stepHistoryDay(by: delta)
         revealMainWindow()
+    }
+
+    private var isSettingsWindowKey: Bool {
+        guard let key = NSApp.keyWindow else { return false }
+        if let raw = key.identifier?.rawValue,
+           raw == SettingsWindow.id || raw.hasPrefix(SettingsWindow.id + "-") {
+            return true
+        }
+        return key.title == "Settings"
     }
 
     private func revealMainWindow() {

@@ -39,6 +39,7 @@ struct AISuggestionRow: View {
             Spacer(minLength: Tokens.Space.s)
             Button("Use", action: use)
                 .buttonStyle(StoryLinkStyle())
+                .help(Self.useHint(for: suggestion))
                 .accessibilityLabel("Use suggestion")
                 .accessibilityHint(Self.useHint(for: suggestion))
         }

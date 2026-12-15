@@ -62,6 +62,8 @@ private final class BreakHUDModel: ObservableObject {
 private struct BreakHUDView: View {
     @ObservedObject var model: BreakHUDModel
     let onButton: (BreakHUDButton) -> Void
+    let onDismiss: () -> Void
+    let onHover: (Bool) -> Void
 
     var body: some View {
         if let content = model.content {
@@ -84,16 +86,28 @@ private struct BreakHUDView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if !content.buttons.isEmpty {
-                        HStack(spacing: Tokens.Space.s) {
+                        ChipFlow(spacing: Tokens.Space.s) {
                             ForEach(Array(content.buttons.enumerated()), id: \.offset) { _, button in
                                 Button(button.title) { onButton(button) }
                                     .buttonStyle(StoryActionStyle(tint: button.isPrimary ? StoryStyle.action : nil))
+                                    .accessibilityLabel(spokenLabel(for: button.title))
                             }
                         }
                         .padding(.top, Tokens.Space.xs)
                     }
                 }
                 Spacer(minLength: 0)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .frame(width: AccessibilityMetrics.minimumTargetSize,
+                               height: AccessibilityMetrics.minimumTargetSize)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.capsule))
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss")
             }
             .padding(Tokens.Space.m)
             .frame(width: Tokens.popoverWidth, alignment: .leading)
@@ -103,10 +117,21 @@ private struct BreakHUDView: View {
                 RoundedRectangle(cornerRadius: Tokens.Radius.panel)
                     .strokeBorder(Tokens.Colour.progress.opacity(0.38), lineWidth: 1)
             )
+            .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.panel))
+            .onTapGesture {
+                if content.buttons.isEmpty { onDismiss() }
+            }
+            .onHover(perform: onHover)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(DurationText.spoken(in: "\(content.title). \(content.detail)"))
+            .accessibilityAction(.escape, onDismiss)
             .zoomRoot()
         }
+    }
+
+    private func spokenLabel(for title: String) -> String {
+        if title == BreakChoice.extend.title { return BreakChoice.extend.spoken }
+        return DurationText.spoken(in: title)
     }
 }
 
@@ -127,6 +152,8 @@ final class BreakHUD {
     /// Cleared by `show`, set by the first press: the panel is still under the
     /// pointer while it fades, and a second click must not answer twice.
     private var answered = false
+    /// Pauses auto-dismiss while the pointer hovers over the HUD.
+    private var isHovered = false
     private var zoomFollower: ZoomFollower?
 
     init() {
@@ -143,11 +170,16 @@ final class BreakHUD {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.alphaValue = 0
-        let hostingView = FirstMouseHostingView(rootView: BreakHUDView(model: model, onButton: { _ in }))
+        let hostingView = FirstMouseHostingView(
+            rootView: BreakHUDView(model: model, onButton: { _ in }, onDismiss: {}, onHover: { _ in }))
         panel.contentView = hostingView
         self.panel = panel
         self.hostingView = hostingView
-        hostingView.rootView = BreakHUDView(model: model, onButton: { [weak self] in self?.pressed($0) })
+        hostingView.rootView = BreakHUDView(
+            model: model,
+            onButton: { [weak self] in self?.pressed($0) },
+            onDismiss: { [weak self] in self?.userDismissed() },
+            onHover: { [weak self] in self?.setHovered($0) })
         zoomFollower = ZoomFollower { [weak self] in
             if self?.panel.isVisible == true { self?.reposition() }
         }
@@ -162,6 +194,7 @@ final class BreakHUD {
         let thisGeneration = generation
         dismissWorkItem?.cancel()
         answered = false
+        isHovered = false
         panel.ignoresMouseEvents = false
         model.content = content
         pendingTimeout = content.onTimeout
@@ -180,6 +213,13 @@ final class BreakHUD {
         // VoiceOver cannot move into a panel that is never key: a listener
         // hears it once and needs time to act elsewhere.
         let shownFor = NSWorkspace.shared.isVoiceOverEnabled ? content.duration * 3 : content.duration
+        scheduleTimeout(after: shownFor, generation: thisGeneration)
+    }
+
+    private func scheduleTimeout(after delay: TimeInterval, generation thisGeneration: Int) {
+        dismissWorkItem?.cancel()
+        dismissWorkItem = nil
+        guard !isHovered else { return }
         let workItem = DispatchWorkItem { [weak self] in
             guard let self, thisGeneration == self.generation else { return }
             let timeout = self.pendingTimeout
@@ -188,7 +228,28 @@ final class BreakHUD {
             timeout?()
         }
         dismissWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + shownFor, execute: workItem)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+    }
+
+    private func setHovered(_ hovered: Bool) {
+        guard isHovered != hovered else { return }
+        isHovered = hovered
+        if hovered {
+            dismissWorkItem?.cancel()
+            dismissWorkItem = nil
+        } else if panel.isVisible && !answered {
+            let grace: TimeInterval = NSWorkspace.shared.isVoiceOverEnabled ? 9.0 : 3.0
+            scheduleTimeout(after: grace, generation: generation)
+        }
+    }
+
+    private func userDismissed() {
+        guard !answered else { return }
+        answered = true
+        let timeout = pendingTimeout
+        pendingTimeout = nil
+        dismiss()
+        timeout?()
     }
 
     /// What VoiceOver says. The buttons cannot be reached from a panel that is
@@ -204,10 +265,12 @@ final class BreakHUD {
     /// already dealt with what it asked.
     func dismiss() {
         panel.ignoresMouseEvents = true
+        isHovered = false
         generation += 1
         pendingTimeout = nil
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
+        FloatingHUDStack.shared.unregister(panel)
         fadeOutAndOrderOut(generation: generation)
     }
 
@@ -248,8 +311,11 @@ final class BreakHUD {
         let fitting = hostingView.fittingSize
         let width = max(fitting.width, Tokens.popoverWidth)
         let height = fitting.height > 0 ? fitting.height : 80.zoomed
+        let stackOffset = FloatingHUDStack.shared.topOffset(for: panel, on: screen, height: height) { [weak self] in
+            if self?.panel.isVisible == true { self?.reposition() }
+        }
         let origin = NSPoint(x: visible.maxX - width - Tokens.Space.l,
-                             y: visible.maxY - height - Tokens.Space.l)
+                             y: visible.maxY - height - Tokens.Space.l - stackOffset)
         panel.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)),
                        display: false)
     }

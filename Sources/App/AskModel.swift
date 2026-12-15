@@ -13,6 +13,9 @@ import FoundationModels
     /// Why Ask cannot answer at all, such as no model on this Mac. An answer
     /// that fails shows its notice on its own turn.
     @Published private(set) var notice: AskNotice?
+    /// Draft question text kept across close and panel↔sheet fallback so the
+    /// user never loses a half-typed question.
+    @Published var draftText: String = ""
     /// Whether the on-device model can be asked now (`ModelGate.modelAvailable`),
     /// as of the last time Ask checked: `prepare()`, `ask(_:)` and `newChat()`.
     /// Read from here by the views, since asking Apple's model costs more than a view should.
@@ -125,6 +128,7 @@ import FoundationModels
             return
         }
         notice = nil
+        draftText = ""
         let turn = AskTurn(question: trimmed)
         turns.append(turn)
         begin(turn.id, question: trimmed, retrying: false)
@@ -157,6 +161,7 @@ import FoundationModels
     func newChat() {
         closeRun()
         dropSession(carrying: false)
+        draftText = ""
         turns = []
         firstTurnToday = 0
         notice = nil

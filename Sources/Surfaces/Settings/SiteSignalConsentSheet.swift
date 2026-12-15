@@ -11,10 +11,44 @@ struct SiteSignalConsentSheet: View {
     private var candidates: [SiteSignalModel.Candidate] { model.appChoice?.candidates ?? [] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+        VStack(alignment: .leading, spacing: 0) {
             Text(purpose.title)
                 .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, Tokens.Space.xl)
+                .padding(.top, Tokens.Space.xl)
+                .padding(.bottom, Tokens.Space.m)
+
+            ViewThatFits(in: .vertical) {
+                sheetContent
+                ScrollView {
+                    sheetContent
+                }
+                .frame(height: 420.zoomed)
+            }
+
+            Divider()
+
+            HStack(spacing: Tokens.Space.s) {
+                Spacer(minLength: 0)
+                Button("Cancel", action: model.cancelAppChoice)
+                    .keyboardShortcut(.cancelAction)
+                Group {
+                    Button(purpose.confirmTitle, action: model.confirmApps)
+                        .disabled(!model.canConfirm)
+                        .accessibilityHint(model.canConfirm ? "" : "Tick at least one app first")
+                }
+                .help(model.canConfirm ? "" : "Tick at least one app first")
+            }
+            .padding(.horizontal, Tokens.Space.xl)
+            .padding(.vertical, Tokens.Space.m)
+        }
+        .frame(width: 420.zoomed, alignment: .leading)
+        .zoomRoot()
+    }
+
+    private var sheetContent: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
             Text(SiteSignalConstants.consentText)
                 .font(Tokens.Typography.body)
                 .fixedSize(horizontal: false, vertical: true)
@@ -39,17 +73,9 @@ struct SiteSignalConsentSheet: View {
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: Tokens.Space.s) {
-                Spacer(minLength: 0)
-                Button("Cancel", action: model.cancelAppChoice)
-                    .keyboardShortcut(.cancelAction)
-                Button(purpose.confirmTitle, action: model.confirmApps)
-                    .disabled(!model.canConfirm)
-                    .accessibilityHint(model.canConfirm ? "" : "Tick at least one app first")
-            }
         }
-        .padding(Tokens.Space.xl)
-        .frame(width: 420.zoomed, alignment: .leading)
-        .zoomRoot()
+        .padding(.horizontal, Tokens.Space.xl)
+        .padding(.bottom, Tokens.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

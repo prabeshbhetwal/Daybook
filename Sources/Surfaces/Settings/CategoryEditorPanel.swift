@@ -125,12 +125,19 @@ struct CategoryEditorPanelView: View {
             PanelHeader(title: "Session Categories",
                         subtitle: "What a session is filed under. Pick one to change it, or make a new one.",
                         onClose: onClose)
-            VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                chips
-                Divider()
-                CategoryEditorForm(model: model, editor: editor, onFinished: onClose, onSaved: onSaved)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                    chips
+                    Divider()
+                    CategoryEditorForm(model: model,
+                                       editor: editor,
+                                       onFinished: onClose,
+                                       onSaved: onSaved,
+                                       usesDefaultAction: true)
+                }
+                .padding(Tokens.Space.xl)
             }
-            .padding(Tokens.Space.xl)
+            .frame(maxHeight: .infinity)
         }
         .frame(width: CategoryEditorPanel.width)
         .background(Tokens.Colour.ground)
@@ -169,12 +176,14 @@ struct CategoryEditorPanelView: View {
                     .accessibilityHidden(true)
             } action: {
                 editor.beginNew()
+                editor.requestFocus()
             }
             ForEach(catalog.activeTypes) { type in
                 chip(title: type.displayName, selected: editor.selectedID == type.rawValue) {
                     WorkTypeMark(workType: type, size: 20.zoomed)
                 } action: {
                     editor.edit(catalog.definition(for: type))
+                    editor.requestFocus()
                 }
             }
         }

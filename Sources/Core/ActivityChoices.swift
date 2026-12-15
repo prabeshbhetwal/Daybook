@@ -53,6 +53,19 @@ enum SavedActivities {
         let pinned = Set(saved.map { key($0.name) })
         return quickStarts.filter { !pinned.contains(key($0.name)) }.prefix(limit).map { $0 }
     }
+
+    /// A non-empty typed draft that is neither already pinned nor already shown
+    /// in recents, so the chooser can offer one-click pinning for a brand-new
+    /// name without duplicating a row that already carries its own pin button.
+    static func pinnableDraft(_ draft: String, saved: [SavedActivity],
+                              recent: [QuickStart]) -> String? {
+        let name = normalisedName(draft)
+        guard !name.isEmpty, saved.count < limit else { return nil }
+        let target = key(name)
+        if saved.contains(where: { key($0.name) == target }) { return nil }
+        if recent.contains(where: { key($0.name) == target }) { return nil }
+        return name
+    }
 }
 
 /// Recent names are shortcuts, not new work categories. Their last explicitly

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Ask Daybook as a conversation: the transcript, and under it the composer.
@@ -8,14 +9,18 @@ struct AskChatView: View {
     @ObservedObject var model: AskModel
     /// What a source, in the text or in the list, opens.
     let onFollow: (AskLink) -> Void
-    /// The field's own text. Emptied once a question starts an answer.
-    @State private var text = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var fieldFocused: Bool
     /// Whether the cursor was in the field when the question in progress was
     /// asked, and has not left it since. Only then does it come back to the
     /// field with the answer: beside History, a finished answer must not pull
     /// the cursor out of History.
     @State private var askedFromField = false
+    /// Tracks whether this chat surface is mounted and visible so background
+    /// completions after dismiss do not speak aloud unprompted.
+    @State private var isVisible = false
+
+    private static let bottomAnchorID = "ask-bottom"
 
     init(model: AskModel, onFollow: @escaping (AskLink) -> Void) {
         self.model = model
@@ -36,14 +41,21 @@ struct AskChatView: View {
             composer
         }
         .onAppear {
+            isVisible = true
             model.prepare()
             focusField()
+        }
+        .onDisappear {
+            isVisible = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard isVisible, !model.canAsk || model.notice != nil else { return }
+            model.prepare()
         }
         // A new chat, from outside this view (the header's button), forgets
         // what was typed and leaves the cursor where the next question goes.
         .onChange(of: model.turns.isEmpty) { _, isEmpty in
             guard isEmpty else { return }
-            text = ""
             focusField()
         }
         // The cursor moved on while the answer was worked out, to History say: it stays there.
@@ -52,8 +64,8 @@ struct AskChatView: View {
         }
         .onChange(of: model.isAnswering) { wasAnswering, isAnswering in
             guard wasAnswering, !isAnswering else { return }
-            if askedFromField { fieldFocused = true }
-            if let last = model.turns.last, last.state == .answered {
+            if isVisible, askedFromField { fieldFocused = true }
+            if isVisible, let last = model.turns.last, last.state == .answered {
                 Announcement.post(Self.announcement(for: last))
             }
         }
@@ -81,17 +93,39 @@ struct AskChatView: View {
                                             onDismissOffer: { model.dismissOffer($0, in: turn.id) })
                                     .id(turn.id)
                             }
+                            Color.clear
+                                .frame(height: 1)
+                                .padding(.top, -Tokens.Space.xl)
+                                .id(Self.bottomAnchorID)
+                                .accessibilityHidden(true)
                         }
                     }
                     .padding(Tokens.Space.xl)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .topLeading)
                 }
                 .defaultScrollAnchor(.bottom)
-                // A question asked after scrolling up is brought into view.
+                // Keep newest question, streaming text, and newly attached offers/sources in view.
                 .onChange(of: model.turns.count) { _, _ in
-                    if let last = model.turns.last { reader.scrollTo(last.id, anchor: .bottom) }
+                    scrollToBottom(reader, animated: true)
+                }
+                .onChange(of: model.turns.last?.state) { _, _ in
+                    scrollToBottom(reader, animated: true)
+                }
+                .onChange(of: model.turns.last?.answer.count) { _, _ in
+                    scrollToBottom(reader, animated: false)
                 }
             }
+        }
+    }
+
+    private func scrollToBottom(_ reader: ScrollViewProxy, animated: Bool) {
+        guard !model.turns.isEmpty else { return }
+        if animated && !reduceMotion {
+            withAnimation(Tokens.Motion.reveal) {
+                reader.scrollTo(Self.bottomAnchorID, anchor: .bottom)
+            }
+        } else {
+            reader.scrollTo(Self.bottomAnchorID, anchor: .bottom)
         }
     }
 
@@ -109,9 +143,28 @@ struct AskChatView: View {
                         .foregroundStyle(StoryStyle.supportingInk)
                         .accessibilityAddTraits(.isHeader)
                     ForEach(AskModel.examples, id: \.self) { example in
-                        Button(example) { send(example) }
-                            .buttonStyle(StoryLinkStyle())
-                            .accessibilityHint("Asks this question")
+                        Button { send(example) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                                Image(systemName: "sparkles")
+                                    .font(Tokens.Typography.caption)
+                                    .foregroundStyle(StoryStyle.action)
+                                    .accessibilityHidden(true)
+                                Text(example)
+                                    .font(Tokens.Typography.label)
+                                    .foregroundStyle(StoryStyle.action)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, Tokens.Space.s)
+                            .padding(.vertical, Tokens.Space.xs)
+                            .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTargetSize, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+                        .padding(.horizontal, -Tokens.Space.s)
+                        .accessibilityLabel(example)
+                        .accessibilityHint("Asks this question")
                     }
                 }
             }
@@ -119,6 +172,18 @@ struct AskChatView: View {
     }
 
     // MARK: Composer
+
+    private var sendDisabled: Bool {
+        !model.canAsk || model.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var sendHelp: String {
+        if !model.canAsk { return "On-device AI isn't available" }
+        if model.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Type a question to send"
+        }
+        return "Send (Return)"
+    }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
@@ -133,8 +198,8 @@ struct AskChatView: View {
                         .keyboardShortcut(".", modifiers: .command)
                         .help("Stop Answering (⌘.)")
                 } else {
-                    SubmitArrowButton(help: "Send (Return)", label: "Send") { send(text) }
-                        .disabled(!model.canAsk || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    SubmitArrowButton(help: sendHelp, label: "Send") { send(model.draftText) }
+                        .disabled(sendDisabled)
                 }
             }
             footer
@@ -144,14 +209,22 @@ struct AskChatView: View {
     }
 
     /// Stays editable while an answer is worked out; Return does nothing until it is done.
-    /// One line high until the question needs more, then up to four.
+    /// Shift-Return adds a new line; plain Return sends. One line high until the question
+    /// needs more, then up to four.
     private var field: some View {
-        TextField("Question", text: $text,
+        TextField("Question", text: $model.draftText,
                   prompt: Text("Ask about your focus…").foregroundStyle(StoryStyle.supportingInk), axis: .vertical)
             .lineLimit(1...4)
             .textFieldStyle(.plain)
             .focused($fieldFocused)
-            .onSubmit { send(text) }
+            .onKeyPress(.return, phases: .down) { press in
+                if press.modifiers.contains(.shift) {
+                    model.draftText += "\n"
+                    return .handled
+                }
+                return .ignored
+            }
+            .onSubmit { send(model.draftText) }
             .accessibilityLabel("Question")
             .padding(.horizontal, Tokens.Space.m)
             .padding(.vertical, Tokens.Space.xs)
@@ -164,7 +237,6 @@ struct AskChatView: View {
         let fromField = fieldFocused
         model.ask(question)
         if model.isAnswering {
-            text = ""
             askedFromField = fromField
         }
     }
@@ -173,8 +245,10 @@ struct AskChatView: View {
     /// field stays, and the cursor is not pulled back when the answer ends.
     private func tryAgain(_ turn: AskTurn) {
         guard !model.isAnswering else { return }
+        let preservedDraft = model.draftText
         askedFromField = false
         model.tryAgain(turn.id)
+        if model.draftText != preservedDraft { model.draftText = preservedDraft }
     }
 
     /// The cursor goes to the field whenever the chat opens or starts over. Set

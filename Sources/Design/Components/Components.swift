@@ -42,15 +42,17 @@ struct StartButton: View {
     let action: () -> Void
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
         Button(action: action) {
             Label(title, systemImage: "play.fill")
                 .font(Tokens.Typography.label)
+                .lineLimit(1)
                 .frame(maxWidth: fills ? .infinity : nil, minHeight: height)
                 .padding(.horizontal, Tokens.Space.m)
-                .background(Tokens.Colour.focus,
-                            in: RoundedRectangle(cornerRadius: Tokens.Radius.nested,
-                                                 style: .continuous))
+                .background(Tokens.Colour.focus, in: shape)
                 .foregroundStyle(Tokens.Colour.onFocus)
+                .contentShape(shape)
+                .contentShape(.focusEffect, shape)
         }
         .buttonStyle(PressableStyle())
         .accessibilityLabel(title)
@@ -59,14 +61,35 @@ struct StartButton: View {
 
 struct IntentField: View {
     @Binding var text: String
+    /// When `true`, draws the shared focus chrome and lets clicks anywhere on
+    /// the padded box focus the text field. Defaults to `false` so callers
+    /// managing their own chrome (such as `FocusHero`'s automatic naming bar)
+    /// do not double-frame it.
+    var framed = false
     let onSubmit: () -> Void
+    @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        TextField("What are you working on?", text: $text)
-            .textFieldStyle(.plain)
-            .font(Tokens.Typography.rowTitle)
-            .onSubmit(onSubmit)
-            .accessibilityLabel("Session intent")
+        if framed {
+            let shape = RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+            TextField("What are you working on?", text: $text)
+                .textFieldStyle(.plain)
+                .font(Tokens.Typography.rowTitle)
+                .focused($fieldFocused)
+                .onSubmit(onSubmit)
+                .accessibilityLabel("Session intent")
+                .padding(.horizontal, Tokens.Space.s)
+                .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                .fieldFocusChrome(fieldFocused)
+                .contentShape(shape)
+                .onTapGesture { fieldFocused = true }
+        } else {
+            TextField("What are you working on?", text: $text)
+                .textFieldStyle(.plain)
+                .font(Tokens.Typography.rowTitle)
+                .onSubmit(onSubmit)
+                .accessibilityLabel("Session intent")
+        }
     }
 }
 
@@ -95,6 +118,7 @@ struct WorkTypePicker: View {
     }
 
     private var quietBody: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
         Menu {
             menuItems
         } label: {
@@ -102,27 +126,31 @@ struct WorkTypePicker: View {
                 Image(systemName: selection.symbolName)
                     .font(Tokens.Typography.label)
                     .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(Tokens.Palette.workType(selection))
+                    .foregroundStyle(StoryStyle.workTypeInk(selection))
+                    .accessibilityHidden(true)
                 Text(selection.displayName)
                     .font(Tokens.Typography.control)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 Image(systemName: "chevron.down")
                     .font(Tokens.Typography.caption)
                     .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, Tokens.Space.m)
-            .frame(height: height)
-            .background(Tokens.Colour.elevated,
-                        in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
-                .strokeBorder(Tokens.Colour.line))
-            .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+            .frame(maxWidth: Tokens.Control.rowMenuLabelWidth)
+            .frame(height: max(height, AccessibilityMetrics.minimumTargetSize))
+            .background(Tokens.Colour.elevated, in: shape)
+            .overlay(shape.strokeBorder(Tokens.Colour.line))
+            .hoverHighlight(cornerRadius: Tokens.Radius.nested)
+            .contentShape(shape)
+            .contentShape(.focusEffect, shape)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Category")
+        .help("Category: \(selection.displayName)")
         .accessibilityLabel("Category, \(selection.displayName)")
     }
 
@@ -223,12 +251,17 @@ extension EnvironmentValues {
 struct CloseButton: View {
     /// What VoiceOver says: "Close Settings".
     let label: String
-    /// The tooltip, when "Close" alone would not say what closes.
-    var help = "Close"
+    /// The tooltip, when "Close" alone would not say what closes. Defaults to
+    /// `"Close (Esc)"` when Escape triggers this button.
+    var help: String? = nil
     /// Whether Escape presses it. A sheet gives Escape away while an inline
     /// form is open.
     var escapes = true
     let action: () -> Void
+
+    private var tooltip: String {
+        help ?? (escapes ? "Close (Esc)" : "Close")
+    }
 
     var body: some View {
         Button(action: action) {
@@ -237,10 +270,12 @@ struct CloseButton: View {
                 .frame(width: AccessibilityMetrics.minimumTargetSize,
                        height: AccessibilityMetrics.minimumTargetSize)
                 .background(Tokens.Colour.elevated, in: Circle())
+                .contentShape(Circle())
+                .contentShape(.focusEffect, Circle())
         }
-        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: 14.zoomed))
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.capsule))
         .keyboardShortcut(escapes ? .cancelAction : nil)
-        .help(help)
+        .help(tooltip)
         .accessibilityLabel(label)
     }
 }
@@ -251,6 +286,9 @@ struct CloseButton: View {
 struct PanelHeader: View {
     let title: String
     var subtitle: String?
+    /// Whether Escape presses the close button. Set to `false` while an inline
+    /// sub-control owns Escape.
+    var escapes = true
     let onClose: () -> Void
 
     var body: some View {
@@ -268,7 +306,7 @@ struct PanelHeader: View {
                     }
                 }
                 Spacer(minLength: Tokens.Space.m)
-                CloseButton(label: "Close \(title)", action: onClose)
+                CloseButton(label: "Close \(title)", escapes: escapes, action: onClose)
             }
             .padding(.horizontal, Tokens.Space.xl)
             .padding(.vertical, Tokens.Space.m)
@@ -303,7 +341,7 @@ struct WorkTypeMark: View {
         Image(systemName: symbolOverride ?? workType.symbolName)
             .font(Tokens.Typography.fitted(size * 0.45, weight: .medium))
             .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(tint)
+            .foregroundStyle(StoryStyle.ink(hueOverride ?? workType.hue))
             .frame(width: size, height: size)
             .background(tint.opacity(0.13), in: Circle())
             .accessibilityHidden(true)

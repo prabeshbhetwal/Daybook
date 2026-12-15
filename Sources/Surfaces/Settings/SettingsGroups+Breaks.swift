@@ -34,8 +34,17 @@ extension SettingsGroups {
                     }
                 }
                 rowDivider
-                toggleRow("Show break countdown in the menu bar", isOn: $model.menuBarShowsBreakCountdown)
-                    .disabled(!model.showsMenuBarIcon)
+                Group {
+                    toggleRow("Show break countdown in the menu bar",
+                              detail: model.showsMenuBarIcon ? nil : "Show the icon in the menu bar is off in General.",
+                              isOn: $model.menuBarShowsBreakCountdown)
+                        .disabled(!model.showsMenuBarIcon)
+                }
+                .help(model.showsMenuBarIcon ? "" : "Turn on Show the icon in the menu bar in General.")
+                if !model.showsMenuBarIcon, let openSettingsSection {
+                    Button("Open General") { openSettingsSection(.general) }
+                        .buttonStyle(StoryLinkStyle())
+                }
             }
         }
     }
@@ -48,7 +57,10 @@ extension SettingsGroups {
                       detail: "Timed from recorded app use, not from sessions.",
                       isOn: $model.remindersEnabled)
             if !model.isTrackingEnabled {
-                explanation("Record app use is off in Privacy & Data, so break reminders are paused.")
+                crossPageNotice(
+                    "Record app use is off in Privacy & Data, so break reminders are paused.",
+                    linkTitle: "Open Privacy & Data",
+                    destination: .tracking)
             }
             rowDivider
             preferenceRow("Rhythm",
@@ -200,14 +212,17 @@ extension SettingsGroups {
                   detail: Self.guardDetail(pickedMinutes: model.breakGuardMinutes,
                                            comesAfter: model.guardComesAfter),
                   isOn: $model.breakGuardEnabled)
-        preferenceRow("Guard comes after") {
-            RowMenu("Guard comes after", selection: $model.breakGuardMinutes,
-                    options: Self.guardChoices(including: model.breakGuardMinutes)) {
-                Tokens.duration(TimeInterval($0 * 60))
+        Group {
+            preferenceRow("Guard comes after") {
+                RowMenu("Guard comes after", selection: $model.breakGuardMinutes,
+                        options: Self.guardChoices(including: model.breakGuardMinutes)) {
+                    Tokens.duration(TimeInterval($0 * 60))
+                }
             }
+            .padding(.leading, Tokens.Space.l)
+            .disabled(!model.breakGuardEnabled)
         }
-        .padding(.leading, Tokens.Space.l)
-        .disabled(!model.breakGuardEnabled)
+        .help(model.breakGuardEnabled ? "" : "Turn on Long-stretch guard above to choose when it appears.")
     }
 
     /// What the Long-stretch guard row says. The second sentence names the
@@ -244,7 +259,13 @@ private struct WeekdayPlanDisclosurePanel: View {
     let groups: SettingsGroups
     @ObservedObject var model: SettingsModel
     @Environment(\.highlightedSettingsPanel) private var highlightedPanel
-    @State private var isExpanded = false
+    @State private var isExpanded: Bool
+
+    init(groups: SettingsGroups, model: SettingsModel) {
+        self.groups = groups
+        self.model = model
+        self._isExpanded = State(initialValue: model.breakWeekdayPlans.contains { $0 != .usual })
+    }
 
     private var customDayCount: Int {
         model.breakWeekdayPlans.filter { $0 != .usual }.count
@@ -275,6 +296,9 @@ private struct WeekdayPlanDisclosurePanel: View {
                         .foregroundStyle(customDayCount > 0 ? StoryStyle.focus : StoryStyle.supportingInk)
                 }
             }
+        }
+        .onAppear {
+            if highlightedPanel == "Weekday plan" { isExpanded = true }
         }
         .onChange(of: highlightedPanel) { _, panel in
             if panel == "Weekday plan" { isExpanded = true }
@@ -327,6 +351,9 @@ private struct BreakOverridesDisclosurePanel: View {
                         .foregroundStyle(activeCount > 0 ? StoryStyle.focus : StoryStyle.supportingInk)
                 }
             }
+        }
+        .onAppear {
+            if highlightedPanel == "Overrides" { isExpanded = true }
         }
         .onChange(of: highlightedPanel) { _, panel in
             if panel == "Overrides" { isExpanded = true }

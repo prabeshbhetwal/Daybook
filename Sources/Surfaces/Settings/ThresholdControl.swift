@@ -81,6 +81,7 @@ struct ThresholdControl: View {
                 .multilineTextAlignment(.trailing)
                 .focused($fieldFocused)
                 .onSubmit(apply)
+                .onExitCommand(perform: cancelCustom)
                 .accessibilityLabel("\(label), minutes")
             Text("min")
                 .font(Tokens.Typography.body)
@@ -94,10 +95,23 @@ struct ThresholdControl: View {
         // A refusal belongs to the text that earned it.
         .onChange(of: draft.text) { rejected.value = false }
         .onChange(of: fieldFocused) { _, focused in
-            // Leaving an empty field, or one already refused, is not a new answer.
-            if !focused, !rejected.value, !draft.text.trimmingCharacters(in: .whitespaces).isEmpty {
+            guard !focused else { return }
+            if draft.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                cancelCustom()
+            } else if !rejected.value {
                 apply()
             }
+        }
+    }
+
+    private func cancelCustom() {
+        rejected.value = false
+        fieldFocused = false
+        if options.contains(selection) || isNever {
+            custom.value = false
+            draft.text = ""
+        } else {
+            draft.text = String(Int((selection / 60).rounded()))
         }
     }
 

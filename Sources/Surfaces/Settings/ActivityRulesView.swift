@@ -12,6 +12,9 @@ final class ActivityRuleEditorState: ObservableObject, FormDraft {
     @Published var customDwell = ""
     @Published var validationMessage: String?
     @Published var appQuery = ""
+    /// Metadata for apps chosen via `NSOpenPanel` outside the standard catalog,
+    /// so their real display name and icon stay visible in chips and rule cards.
+    @Published var addedApps: [String: InstalledApplication] = [:]
     /// True while the form describes a rule that is not saved yet.
     @Published var isNew = false
     /// The rule a Delete is waiting on the reader to confirm.
@@ -83,6 +86,7 @@ struct ActivityRulesView: View {
     @ObservedObject private var editor: ActivityRuleEditorState
     @Environment(\.focusInterfaceDensity) private var density
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scrollSettingsToID) private var scrollSettingsToID
 
     private static let editorID = "activity-rule-editor"
 
@@ -92,17 +96,11 @@ struct ActivityRulesView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            content
-                .onChange(of: editor.focusRequest) {
-                    // The form opens below the list, often out of sight.
-                    DispatchQueue.main.async {
-                        withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
-                            proxy.scrollTo(Self.editorID, anchor: .top)
-                        }
-                    }
-                }
-        }
+        content
+            .onChange(of: editor.focusRequest) {
+                // The form opens below the list, often out of sight.
+                scrollSettingsToID?(Self.editorID)
+            }
         .confirmationDialog("Delete “\(editor.pendingDeletion?.name ?? "")”?",
                             isPresented: Binding(get: { editor.pendingDeletion != nil },
                                                  set: { if !$0 { editor.pendingDeletion = nil } }),
@@ -135,6 +133,7 @@ struct ActivityRulesView: View {
                     ForEach(model.activityRules) { rule in
                         ActivityRuleCard(rule: rule,
                                          apps: model.installedAppCatalog.applications,
+                                         extraApps: editor.addedApps,
                                          isEditing: editor.selectedID == rule.id && !editor.isNew,
                                          onToggle: { enabled in
                                              var changed = rule
@@ -181,6 +180,7 @@ struct ActivityRulesView: View {
 struct ActivityRuleCard: View {
     let rule: ActivityRule
     let apps: [InstalledApplication]
+    var extraApps: [String: InstalledApplication] = [:]
     let isEditing: Bool
     let onToggle: (Bool) -> Void
     let onEdit: () -> Void
@@ -189,7 +189,8 @@ struct ActivityRuleCard: View {
 
     private var ruleApps: [InstalledApplication] {
         rule.bundleIDs.sorted().map { id in
-            apps.first { $0.bundleID == id }
+            extraApps[id]
+                ?? apps.first { $0.bundleID == id }
                 ?? InstalledApplication(bundleID: id, name: DailyGoalList.fallbackAppName(id), url: nil, isInstalled: false)
         }
     }
@@ -224,7 +225,7 @@ struct ActivityRuleCard: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(StoryPressStyle())
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
             .accessibilityLabel([rule.name, rule.workType.displayName, detail, rule.isEnabled ? nil : "off"]
                 .compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint("Edit this rule")
@@ -244,6 +245,7 @@ struct ActivityRuleCard: View {
                     .foregroundStyle(StoryStyle.supportingInk)
                     .frame(width: AccessibilityMetrics.minimumTargetSize,
                            height: AccessibilityMetrics.minimumTargetSize)
+                    .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -317,6 +319,7 @@ struct ActivityRuleForm: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var editor: ActivityRuleEditorState
     @FocusState private var nameFocused: Bool
+    @FocusState private var customDwellFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
@@ -365,6 +368,7 @@ struct ActivityRuleForm: View {
                             TextField("30 to 1800", text: $editor.customDwell)
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 96.zoomed)
+                                .focused($customDwellFocused)
                                 .onSubmit(save)
                                 .accessibilityLabel("Start after, whole seconds")
                             Text("seconds")
@@ -394,7 +398,15 @@ struct ActivityRuleForm: View {
             chosenApps
             runningNow
             InstalledAppPicker(catalog: model.installedAppCatalog,
-                               query: $editor.appQuery, selection: $editor.bundleIDs)
+                               query: $editor.appQuery,
+                               selection: $editor.bundleIDs,
+                               onAddCustomApp: { app in
+                                   editor.addedApps[app.bundleID] = app
+                                   editor.validationMessage = nil
+                               },
+                               onInvalidApp: { message in
+                                   editor.validationMessage = message
+                               })
             if let message = editor.validationMessage {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(Tokens.Typography.body).foregroundStyle(Tokens.Colour.danger)
@@ -422,6 +434,15 @@ struct ActivityRuleForm: View {
         .announcesChanges(to: editor.validationMessage)
         .onAppear(perform: takeFocusIfAsked)
         .onChange(of: editor.focusRequest) { takeFocusIfAsked() }
+        .onChange(of: editor.dwell) { _, next in
+            editor.validationMessage = nil
+            if next == -1 {
+                DispatchQueue.main.async { customDwellFocused = true }
+            }
+        }
+        .onChange(of: editor.name) { _, _ in editor.validationMessage = nil }
+        .onChange(of: editor.bundleIDs) { _, _ in editor.validationMessage = nil }
+        .onChange(of: editor.customDwell) { _, _ in editor.validationMessage = nil }
     }
 
     private func save() {
@@ -453,7 +474,8 @@ struct ActivityRuleForm: View {
                     .foregroundStyle(StoryStyle.supportingInk)
                 ChipFlow(spacing: Tokens.Space.xs) {
                     ForEach(editor.bundleIDs.sorted(), id: \.self) { id in
-                        let app = model.installedAppCatalog.applications.first { $0.bundleID == id }
+                        let app = editor.addedApps[id]
+                            ?? model.installedAppCatalog.applications.first { $0.bundleID == id }
                         let appName = app?.name ?? DailyGoalList.fallbackAppName(id)
                         Button {
                             editor.bundleIDs.remove(id)
@@ -462,18 +484,23 @@ struct ActivityRuleForm: View {
                                 if let url = app?.url {
                                     Image(nsImage: AppIconProvider.shared.icon(forFile: url.path, size: 14.zoomed))
                                         .resizable().frame(width: 14.zoomed, height: 14.zoomed)
+                                        .accessibilityHidden(true)
                                 }
                                 Text(appName).lineLimit(1)
                                 Image(systemName: "xmark")
                                     .font(Tokens.Typography.caption)
                                     .foregroundStyle(StoryStyle.supportingInk)
+                                    .accessibilityHidden(true)
                             }
                             .font(Tokens.Typography.body)
                             .padding(.horizontal, Tokens.Space.s)
-                            .frame(minHeight: 26.zoomed)
+                            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                             .background(Tokens.Colour.focus.opacity(0.12), in: Capsule())
+                            .contentShape(Capsule())
                         }
-                        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: 13.zoomed))
+                        .buttonStyle(StoryPressStyle(hovers: true,
+                                                     cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
+                        .help("Remove \(appName) from this activity")
                         .accessibilityLabel("Remove \(appName) from this activity")
                     }
                 }
@@ -499,19 +526,24 @@ struct ActivityRuleForm: View {
                                 if let url = app.url {
                                     Image(nsImage: AppIconProvider.shared.icon(forFile: url.path, size: 14.zoomed))
                                         .resizable().frame(width: 14.zoomed, height: 14.zoomed)
+                                        .accessibilityHidden(true)
                                 }
                                 Text(app.name).lineLimit(1)
                                 Image(systemName: "plus")
                                     .font(Tokens.Typography.caption)
                                     .foregroundStyle(StoryStyle.supportingInk)
+                                    .accessibilityHidden(true)
                             }
                             .font(Tokens.Typography.body)
                             .padding(.horizontal, Tokens.Space.s)
-                            .frame(minHeight: 26.zoomed)
+                            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                             .background(Tokens.Colour.elevated, in: Capsule())
                             .overlay(Capsule().strokeBorder(Tokens.Colour.line))
+                            .contentShape(Capsule())
                         }
-                        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: 13.zoomed))
+                        .buttonStyle(StoryPressStyle(hovers: true,
+                                                     cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
+                        .help("Add \(app.name) to this activity")
                         .accessibilityLabel("Add \(app.name) to this activity")
                     }
                 }
@@ -543,6 +575,8 @@ struct InstalledAppPicker: View {
     @ObservedObject var catalog: InstalledAppCatalog
     @Binding var query: String
     @Binding var selection: Set<String>
+    var onAddCustomApp: ((InstalledApplication) -> Void)? = nil
+    var onInvalidApp: ((String) -> Void)? = nil
 
     private var filtered: [InstalledApplication] {
         let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -560,16 +594,39 @@ struct InstalledAppPicker: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 // The list below carries this name for VoiceOver.
                 .accessibilityHidden(true)
-            HStack {
-                TextField("Search apps", text: $query).textFieldStyle(.roundedBorder)
+            HStack(spacing: Tokens.Space.xs) {
+                TextField("Search apps", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .onExitCommand {
+                        if !query.isEmpty { query = "" }
+                    }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .frame(width: AccessibilityMetrics.minimumTargetSize,
+                                   height: AccessibilityMetrics.minimumTargetSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(StoryPressStyle(hovers: true,
+                                                 cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
+                    .help("Clear app search")
+                    .accessibilityLabel("Clear app search")
+                }
                 IconButton(systemImage: "arrow.clockwise", help: "Refresh Installed Apps",
                            label: "Refresh installed apps") { catalog.refresh() }
             }
             ScrollView {
                 if filtered.isEmpty && !query.isEmpty {
-                    EmptyState("No matching apps",
-                               detail: "Try part of the app's name, or use Add App.",
-                               icon: "magnifyingglass")
+                    VStack(spacing: Tokens.Space.s) {
+                        EmptyState("No matching apps",
+                                   detail: "Try part of the app's name, or use Add App.",
+                                   icon: "magnifyingglass")
+                        Button("Clear Search") { query = "" }
+                            .buttonStyle(.bordered)
+                    }
+                    .padding(.vertical, Tokens.Space.s)
                 }
                 LazyVStack(alignment: .leading, spacing: 2.zoomed) {
                     ForEach(filtered) { application in
@@ -627,8 +684,12 @@ struct InstalledAppPicker: View {
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url,
-              let application = InstalledAppCatalog.application(at: url) else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let application = InstalledAppCatalog.application(at: url) else {
+            onInvalidApp?("That file isn't a macOS app Daybook can identify.")
+            return
+        }
+        onAddCustomApp?(application)
         selection.insert(application.bundleID)
     }
 }

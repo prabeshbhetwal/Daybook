@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// One question and what became of it: the question as a quiet pill, then the
@@ -59,13 +60,21 @@ struct AskTurnView: View {
         case let .lookingUp(line):
             HStack(spacing: Tokens.Space.s) {
                 ProgressView().controlSize(Tokens.Zoom.controlSize(.small))
-                if let line { Text(line).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk) }
+                if let line {
+                    Text(line)
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .accessibilityHidden(true)
         case .answering:
             prose
         case .answered:
             prose
+            if !turn.answer.isEmpty {
+                AskCopyAnswerButton(answer: turn.answer)
+            }
             let visibleOffers = turn.offers.filter { $0.status != .dismissed }
             if !visibleOffers.isEmpty {
                 VStack(alignment: .leading, spacing: Tokens.Space.s) {
@@ -87,15 +96,16 @@ struct AskTurnView: View {
         case .stopped:
             // What had streamed is dimmed, so a cut-off answer does not read as a finished one.
             if !turn.answer.isEmpty { prose(dimmed: true) }
-            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+            HStack(alignment: .center, spacing: Tokens.Space.m) {
                 Text("Stopped.")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .accessibilityHidden(true)
+                if !turn.answer.isEmpty { AskCopyAnswerButton(answer: turn.answer) }
                 if offersTryAgain { tryAgain }
             }
         case let .failed(notice):
-            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                 AskNoticeLine(notice: notice, tint: Tokens.Colour.danger, readsAloud: false, openSettings: openSettings)
                 if offersTryAgain { tryAgain }
             }
@@ -106,6 +116,7 @@ struct AskTurnView: View {
         Button("Try Again", action: onTryAgain)
             .buttonStyle(StoryLinkStyle())
             .disabled(!canTryAgain)
+            .help(canTryAgain ? "Ask this question again" : "Wait for the current answer or enable on-device AI")
             .accessibilityLabel(Self.tryAgainLabel(for: turn))
     }
 
@@ -203,7 +214,7 @@ struct AskNoticeLine: View {
     let openSettings: () -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             Text(notice.text)
                 .font(Tokens.Typography.body)
                 .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(StoryStyle.supportingInk))
@@ -213,6 +224,47 @@ struct AskNoticeLine: View {
                 Button("Open Settings", action: openSettings)
                     .buttonStyle(StoryLinkStyle())
             }
+        }
+    }
+}
+
+/// One-click copy for an Ask answer: writes plain `turn.answer` (without the
+/// display non-breaking spaces used for linked dates) and confirms briefly.
+private struct AskCopyAnswerButton: View {
+    let answer: String
+    @State private var copied = false
+    @State private var resetTask: Task<Void, Never>?
+
+    var body: some View {
+        Button(action: copy) {
+            HStack(spacing: Tokens.Space.xs) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(Tokens.Typography.caption)
+                    .symbolSwap()
+                Text(copied ? "Copied" : "Copy")
+                    .font(Tokens.Typography.body)
+            }
+            .foregroundStyle(copied ? StoryStyle.successInk : StoryStyle.supportingInk)
+            .padding(.horizontal, Tokens.Space.s)
+            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+        .padding(.horizontal, -Tokens.Space.s)
+        .help(copied ? "Copied to Clipboard" : "Copy Answer")
+        .accessibilityLabel(copied ? "Copied answer" : "Copy answer")
+        .onDisappear { resetTask?.cancel() }
+    }
+
+    private func copy() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(answer, forType: .string)
+        copied = true
+        Announcement.post("Copied")
+        resetTask?.cancel()
+        resetTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            if !Task.isCancelled { copied = false }
         }
     }
 }
@@ -229,6 +281,10 @@ struct AskSettingOfferCard: View {
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+    }
+
+    private var showsAppliedWash: Bool {
+        offer.status == .applied && offer.error == nil
     }
 
     var body: some View {
@@ -248,62 +304,87 @@ struct AskSettingOfferCard: View {
                     Spacer(minLength: Tokens.Space.xs)
                     Button("Undo", action: onUndo)
                         .buttonStyle(StoryLinkStyle())
+                        .help("Restore \(offer.title) to \(offer.currentLabel)")
+                        .accessibilityLabel("Undo \(offer.title)")
                 }
             case .undone:
                 Text("Restored \(offer.title) to \(offer.currentLabel).")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
             case .dismissed:
                 EmptyView()
             }
             if let error = offer.error {
                 Text(error)
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.body)
                     .foregroundStyle(Tokens.Colour.danger)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(Tokens.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Tokens.Colour.surface, in: shape)
-        .overlay(shape.strokeBorder(Tokens.Colour.line, lineWidth: 1))
+        .background(showsAppliedWash ? StoryStyle.successWash : Tokens.Colour.surface, in: shape)
+        .overlay(shape.strokeBorder(showsAppliedWash ? StoryStyle.successInk.opacity(0.25) : Tokens.Colour.line, lineWidth: 1))
     }
 
     @ViewBuilder private var pendingBody: some View {
         switch offer.kind {
         case .change:
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                HStack(spacing: Tokens.Space.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
                     Image(systemName: "slider.horizontal.3")
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .accessibilityHidden(true)
                     Text(offer.title)
                         .font(Tokens.Typography.label)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Text("\(offer.currentLabel) → \(offer.proposedLabel)")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: Tokens.Space.m) {
                     Button("Apply", action: onApply)
                         .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                        .help("Change \(offer.title) from \(offer.currentLabel) to \(offer.proposedLabel)")
+                        .accessibilityLabel("Apply \(offer.title): \(offer.proposedLabel)")
                     Button("Dismiss", action: onDismiss)
                         .buttonStyle(StoryLinkStyle())
+                        .help("Dismiss without changing \(offer.title)")
+                        .accessibilityLabel("Dismiss \(offer.title) suggestion")
                     Spacer(minLength: 0)
                 }
                 .padding(.top, Tokens.Space.xs)
             }
         case .openSettings:
-            HStack(spacing: Tokens.Space.s) {
-                Image(systemName: "gearshape")
+            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
+                    Image(systemName: "gearshape")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .accessibilityHidden(true)
+                    Text(offer.title)
+                        .font(Tokens.Typography.label)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Settings › \(offer.sectionTitle)")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
-                    .accessibilityHidden(true)
-                Text(offer.title)
-                    .font(Tokens.Typography.label)
-                    .lineLimit(1)
-                Spacer(minLength: Tokens.Space.xs)
-                Button("Open Settings", action: onOpenSettings)
-                    .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: Tokens.Space.m) {
+                    Button("Open Settings", action: onOpenSettings)
+                        .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                        .help("Open Settings › \(offer.sectionTitle)")
+                        .accessibilityLabel("Open \(offer.sectionTitle) in Settings")
+                    Button("Dismiss", action: onDismiss)
+                        .buttonStyle(StoryLinkStyle())
+                        .help("Dismiss")
+                        .accessibilityLabel("Dismiss \(offer.title) suggestion")
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, Tokens.Space.xs)
             }
         }
     }

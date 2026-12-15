@@ -27,8 +27,16 @@ struct SessionUnderline: View {
                 ActivityQuietChoiceView(store: store, choice: choice)
             }
             if let error = store.activityAutomationError {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(Tokens.Typography.body).foregroundStyle(Tokens.Colour.danger)
+                HStack(alignment: .center, spacing: Tokens.Space.s) {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(Tokens.Colour.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Tokens.Space.xs)
+                    IconButton(systemImage: "xmark", help: "Dismiss", label: "Dismiss error") {
+                        store.dismissActivityAutomationError()
+                    }
+                }
             }
         }
         .padding(.horizontal, Tokens.Space.xl)
@@ -60,13 +68,16 @@ struct ActivityQuietChoiceView: View {
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack {
+            ChipFlow(spacing: Tokens.Space.s) {
                 ForEach(choice.candidates, id: \.ruleID) { candidate in
                     // Tinted: the plain fill is the well this notice sits in,
                     // so the choices read as bare words, not buttons.
                     Button(candidate.name) { store.chooseActivity(ruleID: candidate.ruleID) }
                         .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
                 }
+                Button("Neither") { store.dismissPendingActivityChoice() }
+                    .buttonStyle(StoryLinkStyle())
+                    .help("Dismiss without starting a session")
             }
         }
         .padding(Tokens.Space.m)

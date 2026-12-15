@@ -36,17 +36,14 @@ struct NameCategoryNotice: View {
                     Image(systemName: "arrow.triangle.branch")
                         .foregroundStyle(Tokens.Palette.workType(tidy.target))
                 }
-                HStack(spacing: Tokens.Space.s) {
+                ChipFlow(spacing: Tokens.Space.s) {
                     Button("Move to \(tidy.target.displayName)") { move(tidy) }
                         .buttonStyle(StoryActionStyle(tint: Tokens.Palette.workType(tidy.target)))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help("Move to \(tidy.target.displayName)")
+                        .help("Move to \(tidy.target.displayName). Undo puts them back.")
                         .accessibilityHint("Files them under \(tidy.target.displayName). Undo puts them back.")
                     Button("Keep as Is") { store.engine.store.nameCategoryKept = tidy.signature; store.refresh() }
                         .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
-                        .fixedSize()
-                        .padding(.leading, Tokens.Space.s)
+                        .help("Leave these sessions and rules as they are")
                 }
             }
             .accessibilityElement(children: .contain)
@@ -74,5 +71,6 @@ struct NameCategoryNotice: View {
         store.undoNameCategoryTidy(undo.corrections)
         for rule in undo.rules { settings.saveActivityRule(rule) }
         moved = nil
+        Announcement.post("Moved items put back")
     }
 }

@@ -8,7 +8,6 @@ struct SubmitArrowButton: View {
     /// Spoken name when the tooltip is a sentence rather than a name.
     var label: String?
     let action: () -> Void
-    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
@@ -18,9 +17,10 @@ struct SubmitArrowButton: View {
                 .frame(width: AccessibilityMetrics.minimumTargetSize,
                        height: AccessibilityMetrics.minimumTargetSize)
                 .background(Tokens.Colour.focus, in: Circle())
+                .contentShape(Circle())
+                .contentShape(.focusEffect, Circle())
         }
-        .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.45)
+        .buttonStyle(PressableStyle())
         .help(help)
         .accessibilityLabel(label ?? help)
     }

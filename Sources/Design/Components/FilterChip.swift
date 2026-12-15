@@ -33,66 +33,93 @@ struct FilterChip<Icon: View, Items: View>: View {
     static var height: CGFloat { 32.zoomed }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous) }
 
+    private var isPopoverOpen: Bool { inPopover && popoverShown.value }
+
     private var label: some View {
         HStack(spacing: Tokens.Space.xs) {
             icon()
                 .frame(width: 16.zoomed, height: 16.zoomed)
-                .foregroundStyle(isActive ? AnyShapeStyle(ink) : AnyShapeStyle(StoryStyle.supportingInk))
+                .foregroundStyle(isActive || isPopoverOpen
+                                 ? AnyShapeStyle(ink)
+                                 : AnyShapeStyle(StoryStyle.supportingInk))
             Text(title)
                 .font(Tokens.Typography.control)
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 180.zoomed, alignment: .leading)
                 .foregroundStyle(isActive ? AnyShapeStyle(ink) : AnyShapeStyle(.primary))
             if !isActive {
                 Image(systemName: "chevron.down")
                     .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
+                    .rotationEffect(.degrees(isPopoverOpen ? 180 : 0))
+                    .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
+                               value: isPopoverOpen)
+                    .foregroundStyle(isPopoverOpen
+                                     ? AnyShapeStyle(ink)
+                                     : AnyShapeStyle(StoryStyle.supportingInk))
+                    .accessibilityHidden(true)
             }
         }
         .padding(.leading, Tokens.Space.m)
         .padding(.trailing, isActive ? Tokens.Space.xs : Tokens.Space.m)
         .frame(height: Self.height)
         .contentShape(shape)
+        .contentShape(.focusEffect, shape)
     }
 
     @ViewBuilder private var trigger: some View {
         if inPopover {
             Button { popoverShown.value.toggle() } label: { label }
-                .buttonStyle(.plain)
+                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
+                .accessibilityValue(popoverShown.value ? "Expanded" : "Collapsed")
                 .popover(isPresented: Binding(get: { popoverShown.value },
                                               set: { popoverShown.value = $0 }),
-                         arrowEdge: .bottom) { items() }
+                         arrowEdge: .bottom) {
+                    items()
+                        .zoomRoot()
+                        .onExitCommand { popoverShown.value = false }
+                }
         } else {
-            Menu { items() } label: { label }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
+            Menu { items() } label: {
+                label.hoverHighlight(cornerRadius: Tokens.Radius.nested)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
         }
     }
 
     var body: some View {
+        let highlighted = isActive || isPopoverOpen
         HStack(spacing: 0) {
             trigger
                 .fixedSize()
-                .help(isActive ? "Change \(filterName.lowercased())" : filterName)
+                .help(isActive ? "\(title) · Change \(filterName.lowercased())" : filterName)
                 .accessibilityLabel("\(filterName), selected \(title)")
             if isActive {
+                let clearShape = RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
                 Button(action: onClear) {
                     Image(systemName: "xmark")
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(ink)
                         .frame(width: AccessibilityMetrics.minimumTargetSize, height: Self.height)
-                        .contentShape(Rectangle())
+                        .contentShape(clearShape)
                 }
-                .buttonStyle(StoryPressStyle())
+                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
                 .help(clearLabel)
                 .accessibilityLabel(clearLabel)
-                .transition(.opacity)
+                .transition(Tokens.Motion.transition(.opacity, reduceMotion: reduceMotion))
             }
         }
-        .background(isActive ? AnyShapeStyle(tint.opacity(0.12)) : AnyShapeStyle(Tokens.Colour.elevated), in: shape)
-        .overlay(shape.strokeBorder(isActive ? tint.opacity(0.35) : Tokens.Colour.line))
-        .hoverHighlight(cornerRadius: Tokens.Radius.nested)
-        .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion), value: isActive)
+        .background(isActive
+                    ? AnyShapeStyle(tint.opacity(0.12))
+                    : isPopoverOpen
+                        ? AnyShapeStyle(tint.opacity(0.08))
+                        : AnyShapeStyle(Tokens.Colour.elevated),
+                    in: shape)
+        .overlay(shape.strokeBorder(highlighted ? tint.opacity(0.35) : Tokens.Colour.line))
+        .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
+                   value: highlighted)
         .fixedSize()
     }
 }

@@ -559,17 +559,18 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// bring the main window forward (or reopen it if closed).
     private func openAskFromSettings() {
         Task { @MainActor in
-            self.mainWindow.openAsk()
+            self.mainWindow.openAsk(toggle: false)
             self.windowOpener?.reopen()
         }
     }
 
-    /// Settings is a panel over the story and the welcome points at the story,
-    /// so the panel comes down with it.
+    /// Replaying the welcome tour reveals the main window on Story so the
+    /// coach overlay is immediately visible even when started from Settings.
     private func replayWelcome(from chapter: FirstRunChapter? = nil) {
         Task { @MainActor in
-            self.mainWindow.closeSheet()
+            self.mainWindow.returnToStory()
             self.firstRun.begin(at: chapter)
+            self.windowOpener?.reopen()
         }
     }
 

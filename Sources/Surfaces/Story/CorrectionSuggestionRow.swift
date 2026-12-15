@@ -52,6 +52,7 @@ struct CorrectionSuggestionRow: View {
             Spacer(minLength: Tokens.Space.s)
             Button(action, action: perform)
                 .buttonStyle(StoryLinkStyle())
+                .help(hint)
                 .accessibilityHint(hint)
         }
         .accessibilityElement(children: .contain)

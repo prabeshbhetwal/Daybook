@@ -41,6 +41,13 @@ extension AppShortcutCatalog {
     func swiftUIShortcut(for action: AppShortcutAction) -> KeyboardShortcut? {
         shortcut(for: action)?.swiftUIShortcut
     }
+
+    /// Formats a tooltip with the active shortcut glyphs when bound, or just
+    /// the plain label when the user cleared that shortcut (never empty `()`).
+    func tooltip(_ label: String, for action: AppShortcutAction) -> String {
+        guard let glyphs = shortcut(for: action)?.glyphs, !glyphs.isEmpty else { return label }
+        return "\(label) (\(glyphs))"
+    }
 }
 
 extension View {
@@ -61,8 +68,11 @@ struct ShortcutKeycapPill: View {
     let tokens: [String]
     let placeholder: String
     var isRecording: Bool = false
+    @StateObject private var hovered = BoolBox()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
         HStack(spacing: 3.zoomed) {
             if isRecording {
                 Text("Type keys…")
@@ -94,12 +104,25 @@ struct ShortcutKeycapPill: View {
         .padding(.horizontal, Tokens.Space.xs)
         .padding(.vertical, 3.zoomed)
         .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-        .background(isRecording ? Tokens.Colour.focus.opacity(0.10) : StoryStyle.well,
-                    in: RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
-                .strokeBorder(isRecording ? Tokens.Colour.focus : Tokens.Colour.line, lineWidth: 1)
+        .background(
+            shape.fill(isRecording ? Tokens.Colour.focus.opacity(0.10) : StoryStyle.well)
+                .shadow(color: StoryStyle.focus.opacity(isRecording ? 0.24 : 0), radius: 5.zoomed)
         )
-        .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
+        .overlay(
+            shape.fill(!isRecording && hovered.value ? Tokens.Colour.hover : Color.clear)
+                .allowsHitTesting(false)
+        )
+        .overlay(
+            shape.strokeBorder(isRecording ? Tokens.Colour.focus : Tokens.Colour.line,
+                               lineWidth: isRecording ? 1.5.zoomed : 1)
+        )
+        .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
+                   value: isRecording)
+        .animation(Tokens.Motion.animation(Tokens.Motion.hover, reduceMotion: reduceMotion),
+                   value: hovered.value)
+        .onHover { hovered.value = $0 }
+        .contentShape(shape)
+        .contentShape(.focusEffect, shape)
+        .accessibilityElement(children: .combine)
     }
 }

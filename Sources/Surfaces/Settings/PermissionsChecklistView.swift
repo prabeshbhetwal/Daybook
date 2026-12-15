@@ -96,6 +96,10 @@ private struct PermissionsChecklistBody: View {
                         onTestMouse: { permissions.verifyMouse(enableHapticsFirst: true) },
                         isTesting: permissions.isVerifyingMouse,
                         compact: compact)
+                    if !permissions.showsInputMonitoringFixGuide && showInputFixSteps {
+                        Button("Hide fix steps") { showInputFixSteps = false }
+                            .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                    }
                 } else if status != .granted || permissions.mxMaster4Connected {
                     Button("Not working? How to fix") { showInputFixSteps = true }
                         .buttonStyle(StoryLinkStyle())
@@ -105,6 +109,10 @@ private struct PermissionsChecklistBody: View {
                     AccessibilityFixBox(
                         onOpenSettings: { permissions.openSettings(for: .accessibility) },
                         compact: compact)
+                    if compact && showAccessibilityFixSteps {
+                        Button("Hide fix steps") { showAccessibilityFixSteps = false }
+                            .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                    }
                 } else if permissions.showsAccessibilityFixGuide {
                     Button("Not working? How to fix") { showAccessibilityFixSteps = true }
                         .buttonStyle(StoryLinkStyle())
@@ -183,9 +191,14 @@ private struct PermissionsChecklistBody: View {
                     Button("Open Settings") { permissions.openSettings(for: .accessibility) }
                         .buttonStyle(.bordered)
                 case .notEnabled, .notRequested:
-                    Button("Set Up…") { siteSignal.beginTurnOn(from: consentHost) }
-                        .buttonStyle(.bordered)
-                        .disabled(!siteSignal.canChangeSwitch)
+                    Group {
+                        Button("Set Up…") { siteSignal.beginTurnOn(from: consentHost) }
+                            .buttonStyle(.bordered)
+                            .disabled(!siteSignal.canChangeSwitch)
+                    }
+                    .help(siteSignal.canChangeSwitch
+                          ? "Choose which browsers Daybook reads and allow Accessibility access"
+                          : "Site signal is not yet available on this version of macOS")
                 case .restricted:
                     EmptyView()
                 }

@@ -122,6 +122,18 @@ final class SiteSignalModel: ObservableObject {
     var canChangeSwitch: Bool { gateOn || settings.isConsented }
     var canChangeApps: Bool { gateOn && settings.isConsented }
 
+    /// Display names of the browsers/apps currently enabled for the site signal,
+    /// so Settings can show them inline without requiring the consent sheet open.
+    var enabledAppNames: [String] {
+        let confirmed = settings.apps
+        guard !confirmed.isEmpty else { return [] }
+        let namesByID = Dictionary(webLinkApps().map { ($0.bundleID, $0.name) },
+                                   uniquingKeysWith: { first, _ in first })
+        return confirmed
+            .map { namesByID[$0] ?? DailyGoalList.fallbackAppName($0) }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
     /// On while consent is stored. Turning on only opens the consent sheet, and
     /// only with the gate open; nothing is stored before Turn On. Turning off
     /// takes effect at once (R12).

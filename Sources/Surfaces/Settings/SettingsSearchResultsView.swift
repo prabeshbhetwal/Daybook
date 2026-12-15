@@ -4,15 +4,34 @@ import SwiftUI
 /// 1. Ranked instant-jump hits (click or Return jumps to that page and pulse-highlights the panel)
 /// 2. Live inline matching Settings panels directly below so switches can be toggled on the spot.
 struct SettingsSearchResultsView: View {
+    static let initialHitLimit = 6
+
     @ObservedObject var model: SettingsModel
     let query: String
     let hits: [SettingsSearchHit]
     let selectedHitIndex: Int
+    @Binding var showAllHits: Bool
     let onJump: (SettingsSearchHit) -> Void
     let onClear: () -> Void
 
-    private var topHits: [SettingsSearchHit] {
-        Array(hits.prefix(6))
+    init(model: SettingsModel,
+         query: String,
+         hits: [SettingsSearchHit],
+         selectedHitIndex: Int,
+         showAllHits: Binding<Bool> = .constant(false),
+         onJump: @escaping (SettingsSearchHit) -> Void,
+         onClear: @escaping () -> Void) {
+        self.model = model
+        self.query = query
+        self.hits = hits
+        self.selectedHitIndex = selectedHitIndex
+        self._showAllHits = showAllHits
+        self.onJump = onJump
+        self.onClear = onClear
+    }
+
+    private var displayedHits: [SettingsSearchHit] {
+        showAllHits ? hits : Array(hits.prefix(Self.initialHitLimit))
     }
 
     private var matchingSections: [SettingsSection] {
@@ -51,9 +70,21 @@ struct SettingsSearchResultsView: View {
                     .accessibilityAddTraits(.isHeader)
 
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(topHits.enumerated()), id: \.element.id) { index, hit in
+                    ForEach(Array(displayedHits.enumerated()), id: \.element.id) { index, hit in
                         if index > 0 { Divider() }
                         jumpRow(hit, isSelected: index == selectedHitIndex)
+                    }
+                    if hits.count > Self.initialHitLimit {
+                        Divider()
+                        HStack {
+                            Button(showAllHits ? "Show Fewer" : "Show All \(hits.count) Matches") {
+                                showAllHits.toggle()
+                            }
+                            .buttonStyle(StoryLinkStyle())
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, Tokens.Space.m)
+                        .padding(.vertical, Tokens.Space.xs)
                     }
                 }
                 .padding(.vertical, Tokens.Space.xs)
@@ -128,7 +159,7 @@ struct SettingsSearchResultsView: View {
             .background(isSelected ? Tokens.Colour.focus.opacity(0.10) : Color.clear)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
         .accessibilityLabel("\(hit.entry.title), in \(hit.entry.page.title)")
         .accessibilityHint("Opens \(hit.entry.page.title) and highlights \(hit.entry.panelTitle)")
     }

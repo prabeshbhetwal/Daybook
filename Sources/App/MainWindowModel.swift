@@ -192,6 +192,9 @@ struct HistorySessionPick: Hashable {
     /// Asks History's search field for the cursor (⌘F). The field is always
     /// shown; the journal narrows to matches while a query or filter is active.
     @Published private(set) var historySearchFocusRequest = 0
+    /// Pending focus flag consumed on appear/change so ⌘F from Story focuses
+    /// History's search field reliably on its initial mount.
+    @Published private(set) var pendingHistorySearchFocus = false
     /// Asks History's chrome to open its calendar (⌘J, Go to Date…). Counted,
     /// so asking twice is two requests.
     @Published private(set) var historyCalendarRequest = 0
@@ -294,6 +297,7 @@ struct HistorySessionPick: Hashable {
             return
         }
         animated(Tokens.Motion.swap) {
+            reportSession = nil
             switch tab {
             case .review:
                 // History is the reading page across spans; the archive's
@@ -328,6 +332,7 @@ struct HistorySessionPick: Hashable {
     func openToday(date: Date) {
         requestedDate = date
         animated(Tokens.Motion.swap) {
+            reportSession = nil
             workspace = .story
             sheet = nil
             store?.selectDay(offset: 0)
@@ -561,6 +566,7 @@ struct HistorySessionPick: Hashable {
     @Published private(set) var settingsOpenRequest = 0
 
     func openSheet(_ kind: StorySheetKind) {
+        if reportSession != nil { reportSession = nil }
         sheet = kind
         if kind == .settings { settingsOpenRequest &+= 1 }
     }
@@ -699,6 +705,7 @@ struct HistorySessionPick: Hashable {
     /// story, with the cursor in the bar's activity field.
     func focusSessionControls() {
         animated(Tokens.Motion.swap) {
+            reportSession = nil
             sheet = nil
             workspace = .story
         }
@@ -711,6 +718,7 @@ struct HistorySessionPick: Hashable {
 
     func returnToStory() {
         animated(Tokens.Motion.swap) {
+            reportSession = nil
             sheet = nil
             workspace = .story
         }
@@ -719,7 +727,12 @@ struct HistorySessionPick: Hashable {
     /// History, with the cursor in its search field.
     func findInHistory() {
         open(tab: .review)
+        pendingHistorySearchFocus = true
         historySearchFocusRequest &+= 1
+    }
+
+    func consumeHistorySearchFocus() {
+        if pendingHistorySearchFocus { pendingHistorySearchFocus = false }
     }
 
     /// History, with its calendar open to pick a day.

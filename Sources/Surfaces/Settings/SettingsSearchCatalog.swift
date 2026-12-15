@@ -154,7 +154,7 @@ extension SettingsSearchEngine {
             id: "categories.list", title: "Session categories",
             subtitle: "Create, rename, colour, icon, retire or restore session categories.",
             panelTitle: "Session categories", section: .categories,
-            keywords: ["categories", "new category", "new session category", "category name", "colour", "color", "icon", "retire", "restore", "counts while watching", "work type"]),
+            keywords: ["categories", "new category", "new session category", "category name", "colour", "color", "icon", "retire", "restore", "counts while watching", "counts towards focus goals", "focus goals", "break reminders", "remind me to take breaks", "work type"]),
 
         // Automation
         SettingsSearchEntry(

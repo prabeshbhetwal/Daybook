@@ -11,6 +11,7 @@ struct AskChromeButton: View {
     /// Whether the side panel is open.
     var isActive = false
     let action: () -> Void
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     /// In the bar when Ask can run on this Mac and the Settings switch is on.
     /// A Mac that can never run Ask is not shown a way into it.
@@ -24,7 +25,7 @@ struct AskChromeButton: View {
             }
         }
         .buttonStyle(PressableStyle())
-        .help(isActive ? "Close Ask (⌘K)" : "Ask Daybook about your focus (⌘K)")
+        .help(shortcuts.tooltip(isActive ? "Close Ask" : "Ask Daybook about your focus", for: .askDaybook))
         .accessibilityLabel("Ask Daybook")
         .accessibilityHint(isActive ? "Closes the Ask panel" : "Ask a question about your focus history")
         .accessibilityAddTraits(isActive ? .isSelected : [])
@@ -58,6 +59,7 @@ struct AskChromeButton: View {
         .overlay {
             if isActive { Capsule().strokeBorder(StoryStyle.action, lineWidth: 1.zoomed) }
         }
+        .contentShape(Capsule())
         .foregroundStyle(.primary)
         .storyRenderEvidence(withWord ? .askButtonWithWord : .askButton)
     }
