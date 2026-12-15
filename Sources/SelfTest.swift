@@ -55,6 +55,12 @@ enum SelfTest: CheckSuite {
     // MARK: - Runner
 
     static func run() -> Bool {
+        // Keep macOS from App-Napping or throttling GCD sources when the host
+        // display dims during a long local self-test run.
+        let activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+            reason: "Daybook self-test")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
         // Earlier runs' suites that cfprefsd emptied after those runs ended.
         removeEmptiedPreferenceFiles()
         Diagnostics.writesUnifiedLog = false

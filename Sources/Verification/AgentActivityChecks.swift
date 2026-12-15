@@ -803,6 +803,11 @@ enum AgentActivityChecks: CheckSuite {
                 problems.append("could not inspect Unix socket permissions")
             }
 
+            // Drain any deferred AppKit/SwiftUI work queued by earlier tests
+            // before sending socket frames so a slow run-loop flush cannot
+            // starve socket delivery or consume the 5s wait budget.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+
             // Send one valid normalized wait_opened event with an async-style
             // post-connect delay (matching Bun/Node net.createConnection), plus
             // one malformed frame over the real Unix socket.
@@ -815,10 +820,6 @@ enum AgentActivityChecks: CheckSuite {
                 problems.append("sendUnixLine(malformed) failed: \(err)")
             }
 
-            // Drain any deferred AppKit/SwiftUI work queued by earlier tests
-            // before starting the socket delivery deadline so a slow first
-            // run-loop flush cannot expire the 5s budget on iteration 1.
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             let deadline = Date().addingTimeInterval(5.0)
             var turns = 0
             while store.agentAttentionItems.isEmpty && (turns < 10 || Date() < deadline) {
