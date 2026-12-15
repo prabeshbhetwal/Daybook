@@ -1,3 +1,4 @@
+#if !MAS_BUILD
 import Foundation
 
 /// The four check frequencies map to the intervals the updater stores, and
@@ -56,3 +57,4 @@ enum UpdatePreferenceChecks {
         return problems
     }
 }
+#endif

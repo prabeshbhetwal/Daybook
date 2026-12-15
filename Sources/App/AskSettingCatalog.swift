@@ -72,10 +72,17 @@ enum AskSettingCatalog {
             return openOnly(title: "Global shortcut", section: .keyboard, sectionTitle: "Keyboard",
                             reason: "The global keyboard shortcut needs a key-chord capture in Settings › Keyboard.")
         }
+        #if MAS_BUILD
+        if matches(key, ["haptic", "vibration", "trackpad"]) {
+            return openOnly(title: "Haptic feedback", section: .haptics, sectionTitle: "Haptics",
+                            reason: "Trackpad haptic feedback is configured in Settings › Haptics.")
+        }
+        #else
         if matches(key, ["haptic", "mx master", "vibration"]) {
             return openOnly(title: "Haptic feedback", section: .haptics, sectionTitle: "Haptics",
                             reason: "Haptic feedback can request macOS hardware permissions, so toggle it in Settings › Haptics.")
         }
+        #endif
         if matches(key, ["record app", "tracking", "usage recording"]) {
             return openOnly(title: "Record app use", section: .tracking, sectionTitle: "Privacy & Data",
                             reason: "Record app use controls privacy and disables goals and rules when turned off, so change it in Settings › Privacy & Data.")
@@ -84,21 +91,25 @@ enum AskSettingCatalog {
             return openOnly(title: "Use on-device AI", section: .aiAgents, sectionTitle: "AI & Agents",
                             reason: "On-device AI controls privacy features across Daybook, so change it in Settings › AI & Agents.")
         }
+        #if !MAS_BUILD
         if matches(key, ["site signal", "browser tab", "remember site"]) {
             return openOnly(title: "Site signal", section: .tracking, sectionTitle: "Privacy & Data",
                             reason: "Site signal requires explicit browser consent and Accessibility permissions in Settings › Privacy & Data.")
         }
+        #endif
         if matches(key, ["backup", "icloud"]) {
             return openOnly(title: "Automatic backups", section: .data, sectionTitle: "Privacy & Data",
                             reason: "Backup schedules, folders, and pruning affect your saved archives, so configure them in Settings › Privacy & Data.")
         }
+        #if !MAS_BUILD
         if matches(key, ["update", "sparkle"]) {
             return openOnly(title: "Updates", section: .updates, sectionTitle: "About & Updates",
                             reason: "Automatic update settings are managed in Settings › About & Updates.")
         }
+        #endif
         if matches(key, ["hand off", "handoff", "labs"]) {
             return openOnly(title: "Hand off to agent", section: .labs, sectionTitle: "AI & Agents",
-                            reason: "Experimental hand-off must be opted into under Experimental (Labs) in Settings › AI & Agents.")
+                            reason: "Hand off to agent is configured in Settings › AI & Agents.")
         }
         if matches(key, ["activity rule"]) {
             return openOnly(title: "Activity rules", section: .activities, sectionTitle: "Automation",

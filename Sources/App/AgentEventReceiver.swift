@@ -1,3 +1,4 @@
+#if !MAS_BUILD
 import Darwin
 import Foundation
 
@@ -274,3 +275,4 @@ final class AgentEventReceiver {
         }
     }
 }
+#endif

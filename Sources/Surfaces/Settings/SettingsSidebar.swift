@@ -76,16 +76,31 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .appearance: return "Appearance"
         case .story: return "Story & History"
         case .privacy: return "Privacy & Data"
-        case .about: return "About & Updates"
+        case .about:
+            #if MAS_BUILD
+            return "About"
+            #else
+            return "About & Updates"
+            #endif
         }
     }
 
     var subtitle: String {
         switch self {
         case .general: return "Startup, menu bar, Dock and confirmations."
-        case .permissions: return "Optional macOS access for haptics, dictation and login."
+        case .permissions:
+            #if MAS_BUILD
+            return "Optional macOS access for dictation and login."
+            #else
+            return "Optional macOS access for haptics, dictation and login."
+            #endif
         case .keyboard: return "Global shortcut and window keyboard commands."
-        case .haptics: return "Trackpad and MX Master 4 tactile feedback."
+        case .haptics:
+            #if MAS_BUILD
+            return "Force Touch trackpad tactile feedback."
+            #else
+            return "Trackpad and MX Master 4 tactile feedback."
+            #endif
         case .sessions: return "Daily goals, streaks, pace and session behaviour."
         case .categories: return "Organise session types, colours, icons and daily goals."
         case .automation: return "Start and pause sessions automatically from your apps."
@@ -93,11 +108,26 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .away: return "How Daybook handles idle pauses and time away."
         case .breaks: return "Break rhythms, weekday plans, overrides and reminders."
         case .pomodoro: return "Countdown pacing, presets, menu bar layout and session behaviour."
-        case .aiAgents: return "AI coding tools, agent time rules, on-device AI and experimental hand-off."
+        case .aiAgents:
+            #if MAS_BUILD
+            return "Agent time rules, on-device AI and agent hand-off."
+            #else
+            return "AI coding tools, agent time rules, on-device AI and agent hand-off."
+            #endif
         case .appearance: return "Theme, interface density and zoom level."
         case .story: return "Timestamps, entry details and card layout."
-        case .privacy: return "Recording, browser site signal, backups and local files."
-        case .about: return "Updates, release notes, version and diagnostics."
+        case .privacy:
+            #if MAS_BUILD
+            return "Recording, backups and local files."
+            #else
+            return "Recording, browser site signal, backups and local files."
+            #endif
+        case .about:
+            #if MAS_BUILD
+            return "Version, release notes, support and diagnostics."
+            #else
+            return "Updates, release notes, version and diagnostics."
+            #endif
         }
     }
 
@@ -151,8 +181,14 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var supportsRestoreDefaults: Bool {
         switch self {
         case .general, .keyboard, .haptics, .sessions, .automation, .away, .breaks, .pomodoro,
-             .aiAgents, .appearance, .story, .about:
+             .aiAgents, .appearance, .story:
             return true
+        case .about:
+            #if MAS_BUILD
+            return false
+            #else
+            return true
+            #endif
         case .permissions, .categories, .appCategories, .privacy:
             return false
         }
@@ -163,7 +199,11 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .automation:
             return "Resets automatic session switches and pause limits to defaults. Your saved activity rules stay untouched."
         case .aiAgents:
-            return "Resets agent quiet policy, Ask placement, on-device AI and experimental hand-off. Connected AI coding tool configs stay untouched."
+            #if MAS_BUILD
+            return "Resets agent quiet policy, Ask placement, on-device AI and agent hand-off."
+            #else
+            return "Resets agent quiet policy, Ask placement, on-device AI and agent hand-off. Connected AI coding tool configs stay untouched."
+            #endif
         case .sessions:
             return "Resets daily goal, streak, pace and session defaults. Your custom daily goals list and history stay untouched."
         case .about:

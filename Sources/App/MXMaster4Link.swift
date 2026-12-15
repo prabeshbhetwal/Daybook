@@ -1,3 +1,4 @@
+#if !MAS_BUILD
 import Foundation
 import IOKit.hid
 
@@ -245,3 +246,4 @@ final class MXMaster4Link: MouseHapticLink {
                              request, request.count) == kIOReturnSuccess
     }
 }
+#endif

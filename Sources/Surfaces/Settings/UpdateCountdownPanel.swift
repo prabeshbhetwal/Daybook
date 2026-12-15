@@ -1,3 +1,4 @@
+#if !MAS_BUILD
 import AppKit
 import SwiftUI
 
@@ -125,3 +126,4 @@ private struct UpdateCountdownView: View {
             + "the moments it takes may show as a short pause."
     }
 }
+#endif

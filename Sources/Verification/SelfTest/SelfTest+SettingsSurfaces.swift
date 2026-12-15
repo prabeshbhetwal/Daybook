@@ -102,7 +102,7 @@ extension SelfTest {
         expect(SettingsPage.matching("privacy").map(\.title) == ["Privacy & Data"],
                "searching privacy returns Privacy & Data", &problems)
 
-        let expectedControls: Set<SettingsControlKey> = [
+        var expectedControls: Set<SettingsControlKey> = [
             .dailyGoal, .categories, .breakThreshold, .longAwayCap, .fullPromptAfter,
             .reminders, .breakRhythm, .breakWeekdays, .breakOverrides, .workingHours, .breakEyes, .breakGuard,
             .breakOverSound, .menuBarShowsBreakCountdown,
@@ -115,11 +115,13 @@ extension SelfTest {
             .automaticSessions, .automaticGap, .rewards, .haptics, .hapticStrength, .hapticStyle, .hapticDuration, .appleIntelligence, .sessionsPerApp,
             .usageRecording, .appearance, .density, .zoom, .timelineLabels, .entryDetails,
             .idlePause, .streakMinimum, .minimumSession, .continueWindow, .defaultCategory,
-            .openAtLogin, .menuBarTime, .menuBarIcon, .dockIcon, .updateChecks, .updateFrequency,
-            .updateInstall, .railApps, .paceWindow, .suggestionWindow, .quietFold,
+            .openAtLogin, .menuBarTime, .menuBarIcon, .dockIcon, .railApps, .paceWindow, .suggestionWindow, .quietFold,
             .confirmations, .backupSchedule, .backupRetention, .backupDestination,
-            .agentQuiet, .agentLimit, .appsAtWork, .askButton, .askPlacement, .appCategories, .handOff
+            .agentQuiet, .agentLimit, .askButton, .askPlacement, .appCategories, .handOff
         ]
+        #if !MAS_BUILD
+        expectedControls.formUnion([.updateChecks, .updateFrequency, .updateInstall, .appsAtWork])
+        #endif
         let listedControls = SettingsSection.allCases.flatMap(\.mutableControlKeys)
         expect(Set(listedControls) == expectedControls,
                "Settings lists exactly the backed mutable controls", &problems)

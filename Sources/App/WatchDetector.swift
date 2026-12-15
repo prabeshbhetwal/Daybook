@@ -76,9 +76,47 @@ enum WatchDetector {
         return trimmed.allSatisfy { keepAwakeAssertNames.contains($0) }
     }
 
-    /// Resolves a process (or a WebKit/Chromium helper subprocess) to its
-    /// owning regular Dock application, walking up `pbi_ppid` when needed.
+    /// Classifies one process's display-sleep assertions into watching vs
+    /// kept-awake. When `owningAppBundleID` is nil (for example when App
+    /// Sandbox denies `proc_pidinfo` parent-PID traversal on a browser helper
+    /// subprocess), explicit media-playback assertions ("Video Wake Lock",
+    /// "Media Playback", etc.) still classify as watching and credit the
+    /// frontmost regular application when it is watchable.
+    static func classify(owningAppBundleID: String?,
+                         assertNames: [String],
+                         frontmostRegularBundleID: String?,
+                         overrides: [String: String] = [:]) -> (watching: Bool, watchedBundleID: String?) {
+        if let owningAppBundleID {
+            let watching = classifiesAsWatching(bundleID: owningAppBundleID,
+                                                assertNames: assertNames,
+                                                overrides: overrides)
+            return (watching, watching ? owningAppBundleID : nil)
+        }
+        // Sandbox-safe fallback when parent-PID lookup cannot resolve a browser
+        // or media helper subprocess to its owning Dock application.
+        if hasExplicitMediaAssertion(assertNames) {
+            let credited: String?
+            if let frontmost = frontmostRegularBundleID,
+               PurposeMap.knownPurpose(for: frontmost, activity: .passive, overrides: overrides)?.canBeWatched != false {
+                credited = frontmost
+            } else {
+                credited = nil
+            }
+            return (true, credited)
+        }
+        return (false, nil)
+    }
+
+    /// Resolves a process (or, outside App Sandbox, a WebKit/Chromium helper
+    /// subprocess) to its owning regular Dock application.
     private static func owningRegularApp(for pid: Int32) -> NSRunningApplication? {
+        #if MAS_BUILD
+        if let app = NSRunningApplication(processIdentifier: pid),
+           app.activationPolicy == .regular {
+            return app
+        }
+        return nil
+        #else
         var current = pid
         for _ in 0..<16 {
             if let app = NSRunningApplication(processIdentifier: current),
@@ -93,6 +131,7 @@ enum WatchDetector {
             current = parent
         }
         return nil
+        #endif
     }
 
     static func read(overrides: [String: String] = [:]) -> Reading {
@@ -101,6 +140,8 @@ enum WatchDetector {
         guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess,
               let byProcess = raw?.takeRetainedValue() as? [AnyHashable: Any] else { return reading }
         let own = ProcessInfo.processInfo.processIdentifier
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let frontmostRegularBundleID = frontmost?.activationPolicy == .regular ? frontmost?.bundleIdentifier : nil
         for (key, value) in byProcess {
             guard let pid = (key as? NSNumber)?.int32Value ?? (key as? Int).map(Int32.init),
                   pid != own,
@@ -110,12 +151,14 @@ enum WatchDetector {
             }
             guard !matching.isEmpty else { continue }
             let assertNames = matching.compactMap { $0["AssertName"] as? String }
-            if let app = owningRegularApp(for: pid),
-               classifiesAsWatching(bundleID: app.bundleIdentifier,
-                                    assertNames: assertNames,
-                                    overrides: overrides) {
+            let owner = owningRegularApp(for: pid)
+            let verdict = classify(owningAppBundleID: owner?.bundleIdentifier,
+                                   assertNames: assertNames,
+                                   frontmostRegularBundleID: frontmostRegularBundleID,
+                                   overrides: overrides)
+            if verdict.watching {
                 reading.watching = true
-                if let bundleID = app.bundleIdentifier { reading.watchedApps.insert(bundleID) }
+                if let bundleID = verdict.watchedBundleID { reading.watchedApps.insert(bundleID) }
             } else {
                 reading.keptAwake = true
             }

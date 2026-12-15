@@ -140,7 +140,7 @@ extension MachineEvent.Kind {
              .daybookStarted:
             return StoryPin(symbol: "smallcircle.filled.circle", tint: StoryStyle.supportingInk)
         // A run that ended without saying so is the one kind the rule flags.
-        case .crashed, .forceQuit, .powerLost, .kernelPanic:
+        case .crashed, .forceQuit, .powerLost, .kernelPanic, .endedUnexpectedly:
             return StoryPin(symbol: "exclamationmark.triangle", tint: StoryStyle.attentionInk)
         }
     }

@@ -68,7 +68,11 @@ final class SessionArchive {
     /// The live history folder: the app's own, unless launch found the folder
     /// from before the rename could not be moved (see `NameMigration`).
     static var defaultDirectory: URL {
-        NameMigration.keptLegacyDirectory ?? namedDirectory
+        #if MAS_BUILD
+        return namedDirectory
+        #else
+        return NameMigration.keptLegacyDirectory ?? namedDirectory
+        #endif
     }
 
     static var namedDirectory: URL {

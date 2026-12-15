@@ -59,7 +59,9 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
     case idlePause
     case agentQuiet
     case agentLimit
+    #if !MAS_BUILD
     case appsAtWork
+    #endif
     case handOff
     case streakMinimum
     case minimumSession
@@ -69,9 +71,11 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
     case menuBarTime
     case menuBarIcon
     case dockIcon
+    #if !MAS_BUILD
     case updateChecks
     case updateFrequency
     case updateInstall
+    #endif
     case railApps
     case paceWindow
     case suggestionWindow
@@ -135,7 +139,9 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
         case .idlePause: return \SettingsModel.idlePauseThreshold
         case .agentQuiet: return \SettingsModel.agentQuietPolicy
         case .agentLimit: return \SettingsModel.agentUnattendedLimit
+        #if !MAS_BUILD
         case .appsAtWork: return \SettingsModel.noticesAppsAtWork
+        #endif
         case .handOff: return \SettingsModel.offersHandOff
         case .streakMinimum: return \SettingsModel.streakMinimum
         case .minimumSession: return \SettingsModel.minimumRecordedSession
@@ -145,9 +151,11 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
         case .menuBarTime: return \SettingsModel.menuBarShowsTime
         case .menuBarIcon: return \SettingsModel.showsMenuBarIcon
         case .dockIcon: return \SettingsModel.dockIconMode
+        #if !MAS_BUILD
         case .updateChecks: return \SettingsModel.checksForUpdatesAutomatically
         case .updateFrequency: return \SettingsModel.updateFrequency
         case .updateInstall: return \SettingsModel.updateInstallMode
+        #endif
         case .railApps: return \SettingsModel.railAppCount
         case .paceWindow: return \SettingsModel.paceWindowDays
         case .suggestionWindow: return \SettingsModel.suggestionWindowDays
@@ -344,7 +352,7 @@ struct SettingsPrivacyDisclosure {
     /// Scannable disclosure groups shown under Settings › Privacy & Data.
     /// `storageDetail` is built from these exact items so prose and layout never drift.
     var sections: [Section] {
-        [
+        var result: [Section] = [
             Section(
                 id: "stored-locally",
                 title: "Stored on this Mac",
@@ -365,7 +373,31 @@ struct SettingsPrivacyDisclosure {
                 title: "Learning and automatic files",
                 subtitle: nil,
                 items: learningAndAutomaticItems
-            ),
+            )
+        ]
+
+        #if MAS_BUILD
+        result.append(
+            Section(
+                id: "leaves-this-mac",
+                title: "What can leave this Mac",
+                subtitle: "Two things only",
+                items: [
+                    Item(
+                        id: "icloud-backups",
+                        lead: "iCloud Drive backups",
+                        text: "Backups kept in iCloud Drive, which iCloud uploads to your own account "
+                            + "on the schedule set under Backups."),
+                    Item(
+                        id: "dictation",
+                        lead: "Dictation",
+                        text: "Uses Apple's speech recognition and may send the audio to Apple when "
+                            + "this Mac cannot recognise your language itself.")
+                ]
+            )
+        )
+        #else
+        result.append(contentsOf: [
             Section(
                 id: "leaves-this-mac",
                 title: "What can leave this Mac",
@@ -404,7 +436,9 @@ struct SettingsPrivacyDisclosure {
                         text: Self.agentActivityDetail.trimmingCharacters(in: .whitespaces))
                 ]
             )
-        ]
+        ])
+        #endif
+        return result
     }
 
     var storageDetail: String {
@@ -475,8 +509,15 @@ final class SettingsModel: ObservableObject {
     /// The archive directory displayed and revealed by Privacy. Fixtures pass
     /// their own temporary directory so this surface cannot reach live data.
     let dataDirectoryURL: URL
+    /// Explicit iCloud Drive folder override passed by checks/fixtures. Nil in
+    /// the live app so Mac App Store builds resolve their ubiquity container
+    /// asynchronously off the main thread.
+    private let explicitBackupRoot: URL?
+    private var resolvedICloudRoot: URL?
     /// iCloud Drive's folder, where backups go unless the reader chose another. Checks pass a scratch folder.
-    let backupRoot: URL
+    var backupRoot: URL {
+        explicitBackupRoot ?? resolvedICloudRoot ?? DataBackup.iCloudDriveRoot
+    }
     /// What Back Up Now did, shown under its button and announced.
     @Published private(set) var backupStatus: String?
     /// Read when the Privacy & Data page shows and after each backup, not watched.
@@ -530,7 +571,7 @@ final class SettingsModel: ObservableObject {
          diagnostics: SettingsDiagnostics = .unavailable,
          dataDirectory: URL = SessionArchive.defaultDirectory,
          openDataFolder: ((URL) -> Bool)? = nil,
-         backupRoot: URL = DataBackup.iCloudDriveRoot,
+         backupRoot: URL? = nil,
          trashBackup: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
          backupWork: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.global(qos: .utility).async(execute: $0) },
          installedAppCatalog: InstalledAppCatalog = InstalledAppCatalog(),
@@ -557,7 +598,12 @@ final class SettingsModel: ObservableObject {
         self.openDataFolder = openDataFolder
         self.diagnostics = diagnostics
         self.dataDirectoryURL = dataDirectory
-        self.backupRoot = backupRoot
+        self.explicitBackupRoot = backupRoot
+        #if MAS_BUILD
+        self.resolvedICloudRoot = backupRoot
+        #else
+        self.resolvedICloudRoot = backupRoot ?? DataBackup.iCloudDriveRoot
+        #endif
         self.trashBackup = trashBackup
         self.backupWork = backupWork
         self.installedAppCatalog = installedAppCatalog
@@ -1049,6 +1095,7 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    #if !MAS_BUILD
     /// The updater, in the running app only: fixtures and the self-test
     /// leave it nil, and the Updates page then says updates are off here.
     var updater: (any UpdateControlling)? {
@@ -1072,6 +1119,7 @@ final class SettingsModel: ObservableObject {
         get { updater?.installMode ?? .askFirst }
         set { updater?.installMode = newValue }
     }
+    #endif
 
     var dockIconMode: DockIconMode {
         get { DockIconMode(rawValue: store.dockIconModeRawValue) ?? .whileWindowOpen }
@@ -1252,6 +1300,9 @@ final class SettingsModel: ObservableObject {
             guard newValue != store.backupDestination else { return }
             write {
                 store.backupDestination = newValue
+                if newValue == .iCloudDrive {
+                    store.backupFolderBookmark = nil
+                }
                 store.backupLog = BackupLog()
             }
             refreshBackupState()
@@ -1283,10 +1334,20 @@ final class SettingsModel: ObservableObject {
         return next <= now ? .due : .at(next)
     }
 
-    private var backupFolderRoot: URL {
-        switch backupDestination {
-        case .iCloudDrive: return backupRoot
-        case .folder(let url): return url
+    private static func resolveBackupRoot(
+        for destination: BackupDestination,
+        explicitICloudRoot: URL?,
+        bookmarkData: Data?
+    ) -> (root: URL?, refreshedBookmark: Data?) {
+        switch destination {
+        case .iCloudDrive:
+            let root = explicitICloudRoot ?? DataBackup.resolveICloudDriveRoot()
+            return (root, nil)
+        case .folder(let fallback):
+            if let bookmarkData, let resolved = DataBackup.resolveBookmark(bookmarkData) {
+                return (resolved.url, resolved.refreshedData)
+            }
+            return (fallback, nil)
         }
     }
 
@@ -1309,7 +1370,8 @@ final class SettingsModel: ObservableObject {
             return
         }
         backupRunning = true
-        let destination = backupDestination, root = backupFolderRoot, retention = backupRetention
+        let destination = backupDestination, retention = backupRetention
+        let explicitRoot = explicitBackupRoot, bookmarkData = store.backupFolderBookmark
         let preferences = store.backupSnapshot, trash = trashBackup
         let source: URL?
         do {
@@ -1319,19 +1381,39 @@ final class SettingsModel: ObservableObject {
             return
         }
         backupWork { [weak self] in
-            let result = Result {
-                // No data folder yet: a path that does not exist makes an empty backup.
-                try DataBackup.make(from: source ?? root.appendingPathComponent("no-data-yet"),
-                                    preferences: preferences, into: root, at: date, automatic: automatic,
-                                    isICloudDrive: destination == .iCloudDrive)
-            }
-            if case .success = result, let cutoff = retention.cutoff(at: date, calendar: .current) {
-                DataBackup.pruneAutomatic(in: root, before: cutoff, trash: trash)
+            let resolved = Self.resolveBackupRoot(
+                for: destination,
+                explicitICloudRoot: explicitRoot,
+                bookmarkData: bookmarkData
+            )
+            let result: Result<URL, Error>
+            if let root = resolved.root {
+                result = DataBackup.withScopedAccess(to: root) { scopedRoot in
+                    let made = Result {
+                        // No data folder yet: a path that does not exist makes an empty backup.
+                        try DataBackup.make(from: source ?? scopedRoot.appendingPathComponent("no-data-yet"),
+                                            preferences: preferences, into: scopedRoot, at: date, automatic: automatic,
+                                            isICloudDrive: destination == .iCloudDrive)
+                    }
+                    if case .success = made, let cutoff = retention.cutoff(at: date, calendar: .current) {
+                        DataBackup.pruneAutomatic(in: scopedRoot, before: cutoff, trash: trash)
+                    }
+                    return made
+                }
+            } else {
+                result = .failure(DataBackup.Failure.noDestination)
             }
             // The clone is this backup's own scratch copy, not the reader's data.
             if let source { try? FileManager.default.removeItem(at: source) }
             let finish: () -> Void = {
-                self?.finishBackup(result, destination: destination, at: date, automatic: automatic)
+                guard let self else { return }
+                if destination == .iCloudDrive, let root = resolved.root, self.explicitBackupRoot == nil {
+                    self.resolvedICloudRoot = root
+                }
+                if let refreshed = resolved.refreshedBookmark, destination == self.store.backupDestination {
+                    self.store.backupFolderBookmark = refreshed
+                }
+                self.finishBackup(result, destination: destination, at: date, automatic: automatic)
             }
             if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
         }
@@ -1377,14 +1459,53 @@ final class SettingsModel: ObservableObject {
     /// reached iCloud. Uploads finish in their own time, so it reads again
     /// shortly after a backup.
     func refreshBackupState(rereading: Bool = true) {
+        let explicitRoot = explicitBackupRoot
+        #if !MAS_BUILD
         iCloudDriveIsOn = DataBackup.iCloudDriveIsOn(root: backupRoot)
+        #else
+        if let explicitRoot {
+            iCloudDriveIsOn = DataBackup.iCloudDriveIsOn(root: explicitRoot)
+        }
+        #endif
+        let destination = backupDestination
+        let bookmarkData = store.backupFolderBookmark
         // Read off the main thread: the backup may sit on a share that has
-        // stopped answering.
+        // stopped answering, and MAS ubiquity resolution must run off-main.
         let folder = store.backupLog.folderPath.map { URL(fileURLWithPath: $0) }
+        #if !MAS_BUILD
+        guard folder != nil else {
+            backupUploadState = nil
+            return
+        }
+        #else
+        if explicitRoot != nil, folder == nil {
+            backupUploadState = nil
+            return
+        }
+        #endif
         backupWork { [weak self] in
-            let state = folder.map { DataBackup.uploadState(of: $0) }
+            let cloudRoot = explicitRoot ?? DataBackup.resolveICloudDriveRoot()
+            let cloudIsOn = cloudRoot.map { DataBackup.iCloudDriveIsOn(root: $0) } ?? false
+            let resolvedCustom: (root: URL?, refreshedBookmark: Data?) = destination == .iCloudDrive
+                ? (nil, nil)
+                : Self.resolveBackupRoot(for: destination, explicitICloudRoot: explicitRoot, bookmarkData: bookmarkData)
+            let state: DataBackup.UploadState? = folder.map { target in
+                if let customRoot = resolvedCustom.root {
+                    return DataBackup.withScopedAccess(to: customRoot) { _ in
+                        DataBackup.uploadState(of: target)
+                    }
+                }
+                return DataBackup.uploadState(of: target)
+            }
             let publish: () -> Void = {
                 guard let self else { return }
+                if explicitRoot == nil {
+                    self.resolvedICloudRoot = cloudRoot
+                    self.iCloudDriveIsOn = cloudIsOn
+                }
+                if let refreshed = resolvedCustom.refreshedBookmark, destination == self.store.backupDestination {
+                    self.store.backupFolderBookmark = refreshed
+                }
                 self.backupUploadState = state
                 guard rereading, state == .waiting || state == .uploading else { return }
                 for delay in [10.0, 60.0] {
@@ -1418,14 +1539,57 @@ final class SettingsModel: ObservableObject {
             backupStatus = "Choose a folder outside Daybook's own data folder."
             return
         }
-        let iCloudRoot = backupRoot.resolvingSymlinksInPath().standardizedFileURL.path
-        backupDestination = chosen == iCloudRoot ? .iCloudDrive : .folder(url)
+        let iCloudRoot = (explicitBackupRoot ?? resolvedICloudRoot)?.resolvingSymlinksInPath().standardizedFileURL.path
+        if let iCloudRoot, chosen == iCloudRoot {
+            store.backupFolderBookmark = nil
+            backupDestination = .iCloudDrive
+            return
+        }
+        let bookmark = try? DataBackup.createBookmark(for: url)
+        if store.backupDestination == .folder(url) {
+            store.backupFolderBookmark = bookmark
+            refreshBackupState()
+        } else {
+            store.backupFolderBookmark = bookmark
+            backupDestination = .folder(url)
+        }
     }
 
     /// Opens the backups folder in Finder, or its parent while it is empty.
     func revealBackups() {
-        let folder = backupFolderRoot.appendingPathComponent(DataBackup.folderName, isDirectory: true)
-        NSWorkspace.shared.open(FileManager.default.fileExists(atPath: folder.path) ? folder : backupFolderRoot)
+        let destination = backupDestination
+        switch destination {
+        case .iCloudDrive:
+            if let root = explicitBackupRoot ?? resolvedICloudRoot {
+                let folder = root.appendingPathComponent(DataBackup.folderName, isDirectory: true)
+                NSWorkspace.shared.open(FileManager.default.fileExists(atPath: folder.path) ? folder : root)
+            } else {
+                backupWork { [weak self] in
+                    let resolved = DataBackup.resolveICloudDriveRoot()
+                    DispatchQueue.main.async { [weak self] in
+                        if let resolved {
+                            self?.resolvedICloudRoot = resolved
+                            let folder = resolved.appendingPathComponent(DataBackup.folderName, isDirectory: true)
+                            NSWorkspace.shared.open(FileManager.default.fileExists(atPath: folder.path) ? folder : resolved)
+                        }
+                    }
+                }
+            }
+        case .folder(let fallback):
+            let resolved = Self.resolveBackupRoot(
+                for: .folder(fallback),
+                explicitICloudRoot: explicitBackupRoot,
+                bookmarkData: store.backupFolderBookmark
+            )
+            if let refreshed = resolved.refreshedBookmark {
+                store.backupFolderBookmark = refreshed
+            }
+            let root = resolved.root ?? fallback
+            DataBackup.withScopedAccess(to: root) { scopedRoot in
+                let folder = scopedRoot.appendingPathComponent(DataBackup.folderName, isDirectory: true)
+                NSWorkspace.shared.open(FileManager.default.fileExists(atPath: folder.path) ? folder : scopedRoot)
+            }
+        }
     }
 
     /// Ensures a pristine install has something Finder can reveal. Returning a

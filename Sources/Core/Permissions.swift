@@ -3,8 +3,10 @@ import Foundation
 /// Every optional macOS permission Daybook can use. Core tracking, idle time,
 /// break timers, global shortcuts and trackpad haptics need none of these.
 enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
+    #if !MAS_BUILD
     case inputMonitoring
     case accessibility
+    #endif
     case microphone
     case speechRecognition
     case loginItem
@@ -13,8 +15,10 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
 
     var title: String {
         switch self {
+        #if !MAS_BUILD
         case .inputMonitoring: return "Input Monitoring"
         case .accessibility: return "Accessibility"
+        #endif
         case .microphone: return "Microphone"
         case .speechRecognition: return "Speech Recognition"
         case .loginItem: return "Open at Login"
@@ -23,8 +27,10 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
 
     var feature: String {
         switch self {
+        #if !MAS_BUILD
         case .inputMonitoring: return "MX Master 4 mouse haptics"
         case .accessibility: return "Browser site signal"
+        #endif
         case .microphone: return "Dictating session notes"
         case .speechRecognition: return "Turning voice notes into text"
         case .loginItem: return "Starting automatically when you sign in"
@@ -33,10 +39,12 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
 
     var purpose: String {
         switch self {
+        #if !MAS_BUILD
         case .inputMonitoring:
             return "Lets Daybook send haptic pulses to a Logitech MX Master 4 over Bluetooth. Trackpad haptics work without this."
         case .accessibility:
             return "Reads only the kind of site in the front tab of confirmed browsers and discards the address immediately. Never reads page titles or page content."
+        #endif
         case .microphone:
             return "Used only while you press the microphone button to dictate a session note."
         case .speechRecognition:
@@ -48,8 +56,10 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
 
     var settingsPath: String {
         switch self {
+        #if !MAS_BUILD
         case .inputMonitoring: return "System Settings › Privacy & Security › Input Monitoring"
         case .accessibility: return "System Settings › Privacy & Security › Accessibility"
+        #endif
         case .microphone: return "System Settings › Privacy & Security › Microphone"
         case .speechRecognition: return "System Settings › Privacy & Security › Speech Recognition"
         case .loginItem: return "System Settings › General › Login Items"
@@ -58,10 +68,12 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
 
     var settingsURLString: String {
         switch self {
+        #if !MAS_BUILD
         case .inputMonitoring:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
         case .accessibility:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        #endif
         case .microphone:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
         case .speechRecognition:
@@ -76,6 +88,7 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
     /// app updates: an old entry still looks turned on while macOS rejects the new build.
     var fixSteps: [String] {
         switch self {
+        #if !MAS_BUILD
         case .inputMonitoring:
             return [
                 "Open System Settings › Privacy & Security › Input Monitoring.",
@@ -90,6 +103,7 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
                 "Click + and add Daybook from /Applications/Daybook.app.",
                 "Quit and reopen Daybook so macOS recognises the new grant."
             ]
+        #endif
         case .microphone:
             return [
                 "Open System Settings › Privacy & Security › Microphone.",
@@ -148,36 +162,56 @@ enum DaybookPermissions {
                                               mouseConnected: Bool,
                                               status: PermissionStatus,
                                               mouseBlocked: Bool) -> Bool {
+        #if MAS_BUILD
+        return false
+        #else
         if mouseBlocked { return true }
         guard hapticsEnabled else { return false }
         if status == .denied { return true }
         return mouseConnected && !status.isReady
+        #endif
     }
 
     /// True when the Input Monitoring troubleshooting steps (remove −, re-add +,
     /// reopen) should be shown directly without making the person hunt for them.
     static func showsInputMonitoringFixGuide(status: PermissionStatus, mouseBlocked: Bool) -> Bool {
-        mouseBlocked || status == .denied
+        #if MAS_BUILD
+        return false
+        #else
+        return mouseBlocked || status == .denied
+        #endif
     }
 
     /// Permissions surfaced in the checklist. Accessibility appears only on
     /// macOS majors where the Site signal gate is open.
     static func visiblePermissions(siteSignalAvailable: Bool) -> [DaybookPermission] {
-        siteSignalAvailable
+        #if MAS_BUILD
+        return DaybookPermission.allCases
+        #else
+        return siteSignalAvailable
             ? DaybookPermission.allCases
             : DaybookPermission.allCases.filter { $0 != .accessibility }
+        #endif
     }
 
     /// True only when the person consented to Site signal and macOS has not
     /// granted (or has invalidated) Accessibility. Leaving Site signal off is
     /// never an error or warning.
     static func accessibilityNeedsAttention(siteSignalState: SiteSignalState) -> Bool {
-        siteSignalState == .awaitingPermission
+        #if MAS_BUILD
+        return false
+        #else
+        return siteSignalState == .awaitingPermission
+        #endif
     }
 
     /// True when the Accessibility stale-grant recovery guide should be offered.
     static func showsAccessibilityFixGuide(siteSignalState: SiteSignalState) -> Bool {
-        siteSignalState == .awaitingPermission
+        #if MAS_BUILD
+        return false
+        #else
+        return siteSignalState == .awaitingPermission
+        #endif
     }
 
     /// Short plain-language summary for the permissions checklist header.
@@ -186,6 +220,7 @@ enum DaybookPermissions {
                         mouseConnected: Bool,
                         mouseBlocked: Bool,
                         siteSignalState: SiteSignalState = .unavailable) -> String {
+        #if !MAS_BUILD
         let inputStatus = statuses[.inputMonitoring] ?? .notRequested
         if inputMonitoringNeedsAttention(hapticsEnabled: hapticsEnabled,
                                          mouseConnected: mouseConnected,
@@ -196,6 +231,7 @@ enum DaybookPermissions {
         if accessibilityNeedsAttention(siteSignalState: siteSignalState) {
             return "Accessibility needs attention before Daybook can read browser site kinds."
         }
+        #endif
         let shown = visiblePermissions(siteSignalAvailable: siteSignalState != .unavailable)
         if shown.allSatisfy({ statuses[$0] == .granted }) {
             return "Every optional permission is allowed."

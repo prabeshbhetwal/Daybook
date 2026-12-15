@@ -28,8 +28,10 @@ enum PolishAndCustomTaxonomyChecks: CheckSuite {
         guard fd >= 0 else { return nil }
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(url.path.utf8CString)
         let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
+        let fullBytes = Array(url.path.utf8CString)
+        let useRelative = fullBytes.count > maxLen
+        let bytes = useRelative ? Array(url.lastPathComponent.utf8CString) : fullBytes
         guard bytes.count <= maxLen else {
             Darwin.close(fd)
             return nil
@@ -39,6 +41,20 @@ enum PolishAndCustomTaxonomyChecks: CheckSuite {
                 for (index, byte) in bytes.enumerated() {
                     dest[index] = byte
                 }
+            }
+        }
+        let savedDir = useRelative ? Darwin.open(".", O_RDONLY) : -1
+        if useRelative {
+            guard savedDir >= 0, Darwin.chdir(url.deletingLastPathComponent().path) == 0 else {
+                if savedDir >= 0 { Darwin.close(savedDir) }
+                Darwin.close(fd)
+                return nil
+            }
+        }
+        defer {
+            if savedDir >= 0 {
+                _ = Darwin.fchdir(savedDir)
+                Darwin.close(savedDir)
             }
         }
         let len = socklen_t(MemoryLayout.size(ofValue: addr))
@@ -57,8 +73,10 @@ enum PolishAndCustomTaxonomyChecks: CheckSuite {
     private static func backupSkipsLiveUnixSockets() -> [String] {
         var problems: [String] = []
         let fm = FileManager.default
-        // UNIX socket paths have a 104-byte limit on macOS, so use a short /tmp path.
-        let base = URL(fileURLWithPath: "/tmp/dbk-sock-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        // Use the process's writable temporary directory (inside the App Sandbox
+        // container when sandboxed); bindUnixSocket falls back to a relative bind
+        // whenever the full path exceeds macOS's 104-byte sockaddr_un limit.
+        let base = fm.temporaryDirectory.appendingPathComponent("dbk-sock-\(UUID().uuidString.prefix(8))", isDirectory: true)
         let data = base.appendingPathComponent("data", isDirectory: true)
         let nested = data.appendingPathComponent("nested", isDirectory: true)
         let root = base.appendingPathComponent("root", isDirectory: true)
@@ -81,7 +99,7 @@ enum PolishAndCustomTaxonomyChecks: CheckSuite {
             if let fd2 { Darwin.close(fd2) }
         }
         guard fd1 != nil, fd2 != nil else {
-            return ["could not bind live UNIX domain sockets in /tmp"]
+            return ["could not bind live UNIX domain sockets in \(base.path)"]
         }
 
         do {

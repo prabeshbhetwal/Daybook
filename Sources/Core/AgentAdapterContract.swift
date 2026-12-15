@@ -70,6 +70,7 @@ struct AgentAdapterDescriptor: Identifiable, Equatable {
         }
     }
 
+    #if !MAS_BUILD
     /// Ready-to-copy command pointing at Daybook's staged local helper.
     func manualCopyCommand(installer: AgentAdapterInstaller) -> String {
         switch id {
@@ -124,6 +125,7 @@ struct AgentAdapterDescriptor: Identifiable, Equatable {
             ]
         }
     }
+    #endif
 }
 
 /// Envelope accepted over Daybook's local Unix socket when a lightweight hook

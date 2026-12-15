@@ -161,6 +161,7 @@ import FoundationModels
     /// A fresh session per search: nothing from one search leaks into the next.
     @available(macOS 26, *)
     private static func generate(_ leftover: String, today: String) async throws -> (phrases: [String], keep: [String]) {
+        guard ModelGate.modelAvailable else { throw CocoaError(.featureUnsupported) }
         let session = LanguageModelSession(instructions: instructions(today: today))
         let reply = try await session.respond(to: leftover, generating: RescuedSearch.self, options: options).content
         return (reply.phrases, reply.keep)

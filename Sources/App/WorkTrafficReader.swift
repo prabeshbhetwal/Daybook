@@ -18,6 +18,7 @@ enum WorkTrafficReader {
         let apps: [Int32: String]
     }
 
+    #if !MAS_BUILD
     private static let queue = DispatchQueue(label: "com.prabesh.daybook.work-traffic", qos: .utility)
 
     /// Reads on a background queue and hands the result to `completion` on the main queue.
@@ -105,4 +106,5 @@ enum WorkTrafficReader {
         }
         return current
     }
+    #endif
 }

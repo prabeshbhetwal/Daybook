@@ -734,8 +734,10 @@ enum Snapshotter {
         if let renderZoom { model.interfaceZoom = renderZoom }
         model.appearancePreference = item.appearance.preference
         model.showsTimelineLabels = showsTimelineLabels
+        #if !MAS_BUILD
         // The Updates page's controls appear only with an updater; this stand-in draws them without Sparkle.
         model.updater = SnapshotUpdater()
+        #endif
         FixtureFactory.giveAICategories(to: model)
         return model
     }
@@ -753,6 +755,7 @@ private extension View {
     }
 }
 
+#if !MAS_BUILD
 /// Settings' updater in a still image: fixed answers, no Sparkle, no network.
 private final class SnapshotUpdater: UpdateControlling {
     let canCheckForUpdates = true
@@ -762,3 +765,4 @@ private final class SnapshotUpdater: UpdateControlling {
     var installMode: UpdateInstallMode = .askFirst
     func checkForUpdates() {}
 }
+#endif

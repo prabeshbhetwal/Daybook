@@ -53,19 +53,22 @@ final class AgentActivityModel: ObservableObject {
         archive: AgentActivityArchive(directory: FileManager.default.temporaryDirectory
             .appendingPathComponent("daybook-agent-unavailable", isDirectory: true)),
         socketURL: nil,
-        installer: nil,
         startsReceiver: false)
 
     let preferences: AgentActivityPreferences
     let archive: AgentActivityArchive
     let engine: AgentActivityEngine
     let socketURL: URL?
+    #if !MAS_BUILD
     let installer: AgentAdapterInstaller?
+    #endif
 
     private let now: () -> Date
     private let calendar: () -> Calendar
     private let startsReceiver: Bool
+    #if !MAS_BUILD
     private var receiver: AgentEventReceiver?
+    #endif
     private var lastPruneDay: Date?
     private var lastTickSecond: Int = 0
     private var calendarObserver: NSObjectProtocol?
@@ -76,13 +79,48 @@ final class AgentActivityModel: ObservableObject {
     @Published private(set) var todayAccounting: AgentDayAccounting = .empty
     @Published private(set) var isListening: Bool = false
     @Published private(set) var rejectedEventCount: Int = 0
+    #if !MAS_BUILD
     @Published private(set) var detectedTools: [AgentAdapterInstaller.DetectedTool] = []
+    #endif
     @Published private(set) var installErrors: [String: String] = [:]
     @Published var setupSession: SetupSession?
     /// Bumped when live or archived agent state changes so `SessionStore` observers
     /// (MenuBarLabelModel, SessionUnderline, PopoverView) stay in sync.
     var onStateChanged: (() -> Void)?
 
+    #if MAS_BUILD
+    init(preferences: AgentActivityPreferences,
+         archive: AgentActivityArchive,
+         socketURL: URL?,
+         startsReceiver: Bool = false,
+         policy: AgentActivityEngine.Policy = .default,
+         now: @escaping () -> Date = Date.init,
+         calendar: @escaping () -> Calendar = { Calendar.current }) {
+        self.preferences = preferences
+        self.archive = archive
+        self.socketURL = socketURL
+        self.startsReceiver = false
+        self.now = now
+        self.calendar = calendar
+
+        let enabled = preferences.enabledAdapterIDs
+        self.enabledAdapterIDs = enabled
+        self.engine = AgentActivityEngine(now: now, policy: policy, enabledAdapterIDs: enabled)
+        self.engine.onIntervalRecorded = { [weak self] interval in
+            guard let self else { return }
+            do {
+                try self.archive.append(interval)
+            } catch {
+                Diagnostics.log("failed to persist agent activity interval: \(error)")
+            }
+        }
+        if let bounds = SessionRecord.dayBounds(now(), calendar: calendar()) {
+            let todayClosed = archive.intervals(in: DateInterval(start: bounds.start, end: bounds.end))
+            engine.loadRecordedIntervals(todayClosed)
+        }
+        publishState()
+    }
+    #else
     init(preferences: AgentActivityPreferences,
          archive: AgentActivityArchive,
          socketURL: URL?,
@@ -136,16 +174,22 @@ final class AgentActivityModel: ObservableObject {
             }
         }
     }
+    #endif
 
     deinit {
         if let observer = calendarObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        #if !MAS_BUILD
         receiver?.stop()
+        #endif
     }
 
     static func live(defaults: UserDefaults = .standard,
                      dataDirectory: URL = SessionArchive.defaultDirectory) -> AgentActivityModel {
+        #if MAS_BUILD
+        return .unavailable
+        #else
         let installer = AgentAdapterInstaller(
             adaptersRoot: dataDirectory.appendingPathComponent(AgentAdapterInstaller.folderName, isDirectory: true))
         return AgentActivityModel(
@@ -154,6 +198,7 @@ final class AgentActivityModel: ObservableObject {
             socketURL: dataDirectory.appendingPathComponent(AgentAdapterRegistry.socketFileName),
             installer: installer,
             startsReceiver: true)
+        #endif
     }
 
     // MARK: - Plain-English Read Models (Settings & Onboarding)
@@ -169,8 +214,12 @@ final class AgentActivityModel: ObservableObject {
     }
 
     var detectedAutomaticDescriptors: [AgentAdapterDescriptor] {
+        #if MAS_BUILD
+        return []
+        #else
         let installedIDs = Set(detectedTools.filter { $0.installed && $0.supportsAutomaticSetup }.map(\.id))
         return AgentAdapterRegistry.descriptors.filter { installedIDs.contains($0.id) }
+        #endif
     }
 
     /// Plain comma-separated list of supported tools detected on this Mac.
@@ -228,6 +277,7 @@ final class AgentActivityModel: ObservableObject {
 
     // MARK: - One-Click Setup Sheet Flow
 
+    #if !MAS_BUILD
     func refreshDetectedTools() {
         guard let installer else { return }
         let fresh = installer.detectAll()
@@ -341,6 +391,7 @@ final class AgentActivityModel: ObservableObject {
         syncReceiverState()
         publishState()
     }
+    #endif
 
     // MARK: - Opt-in Adapter Controls (Direct & Manual Tools)
 
@@ -361,6 +412,7 @@ final class AgentActivityModel: ObservableObject {
         publishState()
     }
 
+    #if !MAS_BUILD
     /// Enables or disables a manual-setup adapter (`codex-app-server`, `pi`, `custom`),
     /// staging bundled helpers onto disk immediately so copied commands work right away.
     func setManualAdapterEnabled(_ enabled: Bool, id: String) {
@@ -369,6 +421,7 @@ final class AgentActivityModel: ObservableObject {
         }
         setAdapterEnabled(enabled, id: id)
     }
+    #endif
 
     /// Descriptive live status for one adapter row (preserved for tests & diagnostics).
     func adapterStatusText(for id: String, at moment: Date? = nil) -> String {
@@ -390,6 +443,7 @@ final class AgentActivityModel: ObservableObject {
         return isListening ? "Listening · no events yet" : "Enabled"
     }
 
+    #if !MAS_BUILD
     func manualCommand(for id: String) -> String {
         let resolvedInstaller = installer ?? AgentAdapterInstaller()
         return AgentAdapterRegistry.descriptor(for: id)?.manualCopyCommand(installer: resolvedInstaller) ?? ""
@@ -411,6 +465,7 @@ final class AgentActivityModel: ObservableObject {
     func copySetupInstructions(for id: String) {
         copyManualCommand(for: id)
     }
+    #endif
 
     func clearRecordedActivity() {
         archive.clearAll()
@@ -469,7 +524,9 @@ final class AgentActivityModel: ObservableObject {
     }
 
     func shutdown() {
+        #if !MAS_BUILD
         receiver?.stop()
+        #endif
         if isListening { isListening = false }
     }
 
@@ -491,6 +548,9 @@ final class AgentActivityModel: ObservableObject {
     // MARK: - Private
 
     private func syncReceiverState() {
+        #if MAS_BUILD
+        if isListening { isListening = false }
+        #else
         guard startsReceiver, let socketURL else {
             if isListening { isListening = false }
             return
@@ -524,6 +584,7 @@ final class AgentActivityModel: ObservableObject {
             receiver = started ? created : nil
             isListening = started
         }
+        #endif
     }
 
     private func pruneOncePerDayIfNeeded() {

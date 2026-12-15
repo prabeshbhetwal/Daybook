@@ -22,12 +22,23 @@ enum SettingsWindow {
 /// nothing more, and with the width capped the button could only shrink it.
 /// The edges still resize it, and the page scrolls when it is short.
 private struct SettingsWindowChrome: NSViewRepresentable {
+    var onOpenChange: ((Bool) -> Void)?
+
     final class Probe: NSView {
         private var clearedInitialFocus = false
+        private weak var observedWindow: NSWindow?
+        private var visibilityObservation: NSKeyValueObservation?
+        private var closeObserver: NSObjectProtocol?
+        var onOpenChange: ((Bool) -> Void)?
+
+        deinit {
+            if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             apply()
+            observeWindowLifecycle()
             guard !clearedInitialFocus, let window else { return }
             clearedInitialFocus = true
             DispatchQueue.main.async { [weak window] in
@@ -35,6 +46,24 @@ private struct SettingsWindowChrome: NSViewRepresentable {
                       let editor = window.firstResponder as? NSTextView,
                       editor.string.isEmpty else { return }
                 window.makeFirstResponder(nil)
+            }
+        }
+
+        private func observeWindowLifecycle() {
+            guard let window, window !== observedWindow else { return }
+            if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+            visibilityObservation?.invalidate()
+            observedWindow = window
+            if window.isVisible { onOpenChange?(true) }
+            visibilityObservation = window.observe(\.isVisible, options: [.new]) { [weak self] window, _ in
+                if window.isVisible { self?.onOpenChange?(true) }
+            }
+            closeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                self?.onOpenChange?(false)
             }
         }
 
@@ -54,8 +83,16 @@ private struct SettingsWindowChrome: NSViewRepresentable {
         }
     }
 
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) { view.apply() }
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.onOpenChange = onOpenChange
+        return probe
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.onOpenChange = onOpenChange
+        view.apply()
+    }
 }
 
 /// The window's content: the Settings page with the environment the main
@@ -64,6 +101,7 @@ struct SettingsWindowContent: View {
     @ObservedObject var settings: SettingsModel
     @ObservedObject var navigation: MainWindowModel
     let store: SessionStore
+    var onOpenChange: ((Bool) -> Void)? = nil
 
     var body: some View {
         SettingsView(model: settings, navigation: navigation)
@@ -75,7 +113,7 @@ struct SettingsWindowContent: View {
                    minHeight: SettingsLayout.minimumWindowHeight, idealHeight: SettingsLayout.sheetHeight,
                    maxHeight: .infinity)
             .background(StoryStyle.canvas)
-            .background(SettingsWindowChrome())
+            .background(SettingsWindowChrome(onOpenChange: onOpenChange))
             .ignoresSafeArea(.container, edges: .top)
             .environment(\.focusInterfaceDensity, settings.interfaceDensity)
             .zoomRoot()

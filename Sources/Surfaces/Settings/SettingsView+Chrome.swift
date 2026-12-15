@@ -123,8 +123,13 @@ extension SettingsView {
         Group {
             if !trimmedQuery.isEmpty {
                 if hits.isEmpty {
+                    #if MAS_BUILD
+                    let emptyHint = "Try a term such as dark mode, haptics, backup or pomodoro."
+                    #else
+                    let emptyHint = "Try a term such as dark mode, haptics, claude, backup or pomodoro."
+                    #endif
                     EmptyState("No matching settings",
-                               detail: "Try a term such as dark mode, haptics, claude, backup or pomodoro.",
+                               detail: emptyHint,
                                icon: "magnifyingglass")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {

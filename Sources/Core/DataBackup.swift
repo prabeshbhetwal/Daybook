@@ -6,12 +6,101 @@ import Foundation
 /// and none is ever overwritten; only automatic ones past their keeping
 /// period are moved to the Trash.
 enum DataBackup {
-    /// iCloud Drive's folder on this Mac. Anything written here syncs to the
-    /// user's iCloud like any other document; the app needs no iCloud
-    /// entitlement to do it.
+    /// The iCloud container identifier used by Mac App Store builds.
+    static let iCloudContainerIdentifier = "iCloud.com.prabesh.daybook"
+
+    /// iCloud Drive's folder on this Mac. In Direct Download builds anything
+    /// written here syncs to the user's iCloud like any other document without
+    /// requiring an iCloud entitlement. In Mac App Store builds use
+    /// `resolveICloudDriveRoot(fileManager:)` off the main thread instead.
     static var iCloudDriveRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+    }
+
+    /// Resolves the iCloud Drive backup root. In Mac App Store builds this uses
+    /// Apple's sandboxed Ubiquity container (`Documents/`) and must be called
+    /// off the main thread so CloudDocs initialisation never stalls the UI.
+    static func resolveICloudDriveRoot(fileManager: FileManager = .default) -> URL? {
+        #if MAS_BUILD
+        guard fileManager.ubiquityIdentityToken != nil,
+              let container = fileManager.url(forUbiquityContainerIdentifier: nil) else {
+            return nil
+        }
+        let documents = container.appendingPathComponent("Documents", isDirectory: true)
+        if !fileManager.fileExists(atPath: documents.path) {
+            try? fileManager.createDirectory(at: documents, withIntermediateDirectories: true)
+        }
+        return documents
+        #else
+        return iCloudDriveRoot
+        #endif
+    }
+
+    /// Result of resolving a persisted security-scoped backup folder bookmark.
+    struct ResolvedBookmark: Equatable {
+        let url: URL
+        /// Non-nil when macOS reported the bookmark stale and regeneration succeeded.
+        let refreshedData: Data?
+    }
+
+    /// Creates an app-scoped security-scoped bookmark for a user-selected backup folder.
+    static func createBookmark(for url: URL) throws -> Data {
+        do {
+            return try url.bookmarkData(
+                options: [.withSecurityScope],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        } catch {
+            #if MAS_BUILD
+            throw error
+            #else
+            return try url.bookmarkData(
+                options: [],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+            #endif
+        }
+    }
+
+    /// Resolves a persisted backup folder bookmark, regenerating fresh bookmark
+    /// data whenever macOS reports `isStale`.
+    static func resolveBookmark(_ data: Data) -> ResolvedBookmark? {
+        var isStale = false
+        let resolved: URL?
+        if let scoped = try? URL(resolvingBookmarkData: data,
+                                 options: [.withSecurityScope],
+                                 relativeTo: nil,
+                                 bookmarkDataIsStale: &isStale) {
+            resolved = scoped
+        } else {
+            #if MAS_BUILD
+            resolved = nil
+            #else
+            isStale = false
+            resolved = try? URL(resolvingBookmarkData: data,
+                                options: [],
+                                relativeTo: nil,
+                                bookmarkDataIsStale: &isStale)
+            #endif
+        }
+        guard let url = resolved else { return nil }
+        var refreshed: Data?
+        if isStale {
+            refreshed = withScopedAccess(to: url) { try? createBookmark(for: $0) }
+        }
+        return ResolvedBookmark(url: url, refreshedData: refreshed)
+    }
+
+    /// Runs `body` while holding security-scoped access to `url` when needed,
+    /// always balancing `startAccessingSecurityScopedResource()` with
+    /// `stopAccessingSecurityScopedResource()`.
+    static func withScopedAccess<T>(to url: URL, _ body: (URL) throws -> T) rethrows -> T {
+        let started = url.startAccessingSecurityScopedResource()
+        defer { if started { url.stopAccessingSecurityScopedResource() } }
+        return try body(url)
     }
 
     static let folderName = "Daybook Backups"
@@ -55,11 +144,13 @@ enum DataBackup {
                 : Failure.folderMissing(fileManager.displayName(atPath: root.path))
         }
         let parent = root.appendingPathComponent(folderName, isDirectory: true)
+        #if !MAS_BUILD
         // Backups made before the rename join the new ones here, not at
         // launch: launch never reaches into iCloud Drive.
         NameMigration.carryFolder(from: root.appendingPathComponent(NameMigration.legacyBackupFolderName,
                                                                     isDirectory: true),
                                   to: parent, fileManager: fileManager)
+        #endif
         try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
         // A stage left by a copy that did not live to finish (a quit, a
         // crash, a shutdown). The folder may be shared with another Mac, in

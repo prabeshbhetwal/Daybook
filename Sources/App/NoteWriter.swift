@@ -266,6 +266,7 @@ enum NoteState: Equatable {
     /// A day and a week or month have a form each, a period's by how many sessions it names (`GeneratedNote.swift`).
     @available(macOS 26, *)
     private static func generate(_ facts: NoteFacts) async throws -> WrittenNote {
+        guard ModelGate.modelAvailable else { throw CocoaError(.featureUnsupported) }
         let session = LanguageModelSession(instructions: instructions)
         switch facts.kind {
         case .day:

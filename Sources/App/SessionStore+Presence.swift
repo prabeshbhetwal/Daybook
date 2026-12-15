@@ -275,6 +275,9 @@ extension SessionStore {
     /// pause or a locked night would otherwise read every 20 seconds for hours,
     /// for nothing. Typing stops the readings; the next quiet starts afresh.
     private func sampleWorkTraffic(now: Date, quiet: TimeInterval, screenInUse: Bool) {
+        #if MAS_BUILD
+        return
+        #else
         switch engine.state {
         case .running, .paused(reason: .watching), .awaitingUserDecision: break
         default: return
@@ -302,6 +305,7 @@ extension SessionStore {
             if let sent = reading.sent { self.workTraffic.observe(totals: sent, app: counting(sending: true), at: at) }
             self.workLoad.observe(totals: reading.cpu, app: counting(sending: false), at: at)
         }
+        #endif
     }
 
     /// The apps worked in since the running session began.
