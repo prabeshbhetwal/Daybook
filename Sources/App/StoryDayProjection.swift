@@ -81,6 +81,8 @@ struct StoryDayProjectionCacheKey: Hashable {
     var pomodoroRevision: Int = 0
     /// The person's app categories: a changed one regroups cards and redraws phases with no record written.
     var purposeOverridesDigest = ""
+    /// Custom app category definitions (`isFocused`/`canBeWatched`/renames) change derived shapes and labels.
+    var appPurposeGeneration: UInt64 = 0
     /// Whether unattended agent time counts toward the goal credit figure.
     var agentGoalRule: AgentGoalRule = .youOnly
     /// Recording-off captions on the card follow `isTrackingEnabled`.
@@ -121,6 +123,7 @@ extension SessionStore {
             leisureCount: leisureStore.blocks.count,
             pomodoroRevision: pomodoroLog.revision,
             purposeOverridesDigest: SessionActivityShape.digest(engine.store.purposeOverrides),
+            appPurposeGeneration: AppPurposeCatalog.shared.generation,
             agentGoalRule: engine.store.agentGoalRule,
             isTrackingEnabled: isTrackingEnabled)
         let runningTouchesDay = dayBounds.map { bounds in

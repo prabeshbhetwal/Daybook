@@ -42,13 +42,28 @@ struct HistoryRecord: Equatable {
     }
 
     /// The record as built from the day index, brought up to today's live
-    /// figures. `cachedToday` is today as that index held it. Today is the
-    /// latest day, so only a longer one takes the longest-day place.
-    func patched(live: HistoryDay?, cachedToday: HistoryDay?, calendar: Calendar) -> HistoryRecord {
+    /// figures. `cachedToday` is today as that index held it. When today was
+    /// the cached longest day and its live focus drops, `byDate` is rescanned
+    /// so another day can reclaim the record rather than keeping a stale peak.
+    func patched(live: HistoryDay?, cachedToday: HistoryDay?,
+                 byDate: [Date: HistoryDay]? = nil, calendar: Calendar) -> HistoryRecord {
         guard let live, live != cachedToday else { return self }
+        let today = calendar.startOfDay(for: live.date)
         let days = focusedDays - (Self.counts(cachedToday?.focused ?? 0) ? 1 : 0) + (Self.counts(live.focused) ? 1 : 0)
+        if let longestDay, calendar.isDate(longestDay, inSameDayAs: today) {
+            if Self.counts(live.focused) && live.focused >= longestFocus {
+                return HistoryRecord(longestDay: today, longestFocus: live.focused, focusedDays: days)
+            }
+            if var updated = byDate {
+                updated[today] = live
+                return Self.of(byDate: updated)
+            }
+            return HistoryRecord(longestDay: Self.counts(live.focused) ? today : nil,
+                                 longestFocus: Self.counts(live.focused) ? live.focused : 0,
+                                 focusedDays: days)
+        }
         let longer = Self.counts(live.focused) && live.focused > longestFocus
-        return HistoryRecord(longestDay: longer ? calendar.startOfDay(for: live.date) : longestDay,
+        return HistoryRecord(longestDay: longer ? today : longestDay,
                              longestFocus: longer ? live.focused : longestFocus, focusedDays: days)
     }
 }

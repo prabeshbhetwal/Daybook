@@ -263,7 +263,12 @@ final class SessionStore: ObservableObject {
     @Published var historyRangeEnd: Date?
     /// A name typed before the names loaded is read again once it has.
     @Published var historyAppNames: [String: String] = [:] {
-        didSet { if historyAppNames != oldValue { refoldHistorySearch() } }
+        didSet {
+            if historyAppNames != oldValue {
+                awardsCache = nil
+                refoldHistorySearch()
+            }
+        }
     }
     /// Source qualifications shown before History's derived filters and rows.
     /// Legacy evidence remains visible; defensive span omissions remain in the
@@ -383,6 +388,7 @@ final class SessionStore: ObservableObject {
     var awardsCache: (evidence: EvidenceRevision, dailyGoal: TimeInterval,
                       agentGoalRule: AgentGoalRule, streakMinimum: TimeInterval,
                       goalItems: [DailyGoalItem], goalResults: [String: [DailyGoalResult]],
+                      appPurposeGeneration: UInt64, historyAppNamesCount: Int,
                       minute: Int, live: LiveSessionKey,
                       facts: AwardFacts, goalAwards: [Award])?
     /// How many times the reading was actually built. Verification reads it to

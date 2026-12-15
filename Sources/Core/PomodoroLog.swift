@@ -119,14 +119,17 @@ final class PomodoroLog {
             threadID: entry.threadID,
             isStandalone: entry.isStandalone
         )
-        if let index = entries.firstIndex(where: { $0.id == sanitized.id }) {
-            entries[index] = sanitized
+        var candidate = entries
+        if let index = candidate.firstIndex(where: { $0.id == sanitized.id }) {
+            candidate[index] = sanitized
         } else {
-            entries.append(sanitized)
+            candidate.append(sanitized)
         }
+        guard save(candidate) else { return false }
+        entries = candidate
         revision &+= 1
         dayBucketCache = nil
-        return save()
+        return true
     }
 
     @discardableResult
@@ -141,12 +144,15 @@ final class PomodoroLog {
         let finalWork = (entries[index].outcome == .completed && nextOutcome == .completed)
             ? max(entries[index].actualWorkSeconds, bounded)
             : bounded
-        entries[index].end = max(entries[index].end, max(entries[index].start, end))
-        entries[index].actualWorkSeconds = finalWork
-        entries[index].outcome = nextOutcome
+        var candidate = entries
+        candidate[index].end = max(candidate[index].end, max(candidate[index].start, end))
+        candidate[index].actualWorkSeconds = finalWork
+        candidate[index].outcome = nextOutcome
+        guard save(candidate) else { return false }
+        entries = candidate
         revision &+= 1
         dayBucketCache = nil
-        return save()
+        return true
     }
 
     func entry(id: UUID) -> PomodoroRoundEntry? {
@@ -303,14 +309,14 @@ final class PomodoroLog {
         }
     }
 
-    private func save() -> Bool {
+    private func save(_ candidate: [PomodoroRoundEntry]) -> Bool {
         guard loadFailure == nil else { return false }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data: Data
         do {
-            data = try encoder.encode(Document(version: 1, entries: entries))
+            data = try encoder.encode(Document(version: 1, entries: candidate))
         } catch {
             Diagnostics.log("failed to encode \(Self.fileName): \(error)")
             return false

@@ -60,15 +60,21 @@ extension SessionStore {
         let saved = isPastDay
             ? engine.store.goalResultsByDay[DailyGoalList.dayKey(day, calendar: calendar)] ?? []
             : []
-        let credit = storyRailDay(on: day).creditByCategory
+        var cachedCredit: [String: TimeInterval]?
         return WorkType.startable.compactMap { type in
             if let result = saved.first(where: {
                 if case .category(let id) = $0.target, $0.kind == .target { return id == type.rawValue }
                 return false
-            }), result.paused != true {
+            }) {
+                guard result.paused != true else { return nil }
                 return CategoryGoalStatus(type: type, goal: result.amount, achieved: result.counted)
             }
             guard let goal = type.dailyGoal, goal > 0 else { return nil }
+            let credit = cachedCredit ?? {
+                let value = storyRailDay(on: day).creditByCategory
+                cachedCredit = value
+                return value
+            }()
             return CategoryGoalStatus(type: type, goal: goal, achieved: credit[type.rawValue] ?? 0)
         }
     }
@@ -125,13 +131,31 @@ extension SessionStore {
 
     /// How recorded beats classified ambiguous browsers on `day`, so activity
     /// limits read real active vs passive browser use instead of marking active
-    /// browser hours as unread.
+    /// browser hours as unread. Cached per day, beat archive revision, overrides,
+    /// and app-category catalogue generation so repeated StoryRail / PopoverGoalsCard
+    /// redraws never re-parse thousands of beats.
     func browserBeatClassification(on day: Date) -> BrowserBeatClassification {
+        let calendar = Calendar.current
         guard activityEvidence.enabled,
-              let bounds = Calendar.current.dateInterval(of: .day, for: day) else { return .empty }
+              let bounds = calendar.dateInterval(of: .day, for: day) else { return .empty }
+        let key = BrowserBeatCacheKey(
+            day: calendar.startOfDay(for: day),
+            timeZoneID: calendar.timeZone.identifier,
+            beatsRevision: activityEvidence.archive.revision,
+            overridesDigest: SessionActivityShape.digest(engine.store.purposeOverrides),
+            appPurposeGeneration: AppPurposeCatalog.shared.generation)
+        if let cached = activityEvidence.browserBeatCache[key] { return cached }
         let beats = activityEvidence.archive.beats(in: bounds)
-        guard !beats.isEmpty else { return .empty }
-        return BrowserBeatClassification.from(beats: beats, overrides: engine.store.purposeOverrides)
+        let result: BrowserBeatClassification = beats.isEmpty
+            ? .empty
+            : BrowserBeatClassification.from(beats: beats, overrides: engine.store.purposeOverrides)
+        activityEvidence.browserBeatCache[key] = result
+        activityEvidence.browserBeatCacheOrder.removeAll { $0 == key }
+        activityEvidence.browserBeatCacheOrder.append(key)
+        while activityEvidence.browserBeatCacheOrder.count > 16 {
+            activityEvidence.browserBeatCache.removeValue(forKey: activityEvidence.browserBeatCacheOrder.removeFirst())
+        }
+        return result
     }
 
     /// The app limits that count today, with the day's recorded use of each,
@@ -287,22 +311,42 @@ extension SessionStore {
         let calendar = Calendar.current
         let checkDaily: ((Date) -> Bool)? = (usage != nil && engine.store.dailyGoal > 0)
             ? { self.meetsDailyFocusGoal(on: $0) } : nil
+        var usageNames: [String: String] = [:]
+        if historyAppNames.isEmpty, let sessions = effectiveUsageSnapshot?.sessions ?? usage?.sessions {
+            for session in sessions {
+                usageNames[session.bundleID] = session.appName
+            }
+        }
         return computeGoalAwards(results: engine.store.goalResultsByDay,
                                  items: goalItems,
                                  dailyGoalMet: checkDaily,
+                                 appNames: usageNames,
                                  calendar: calendar)
     }
 
     func computeGoalAwards(results: [String: [DailyGoalResult]],
                            items: [DailyGoalItem],
                            dailyGoalMet: ((Date) -> Bool)?,
+                           appNames: [String: String] = [:],
                            calendar: Calendar) -> [Award] {
-        GoalDayResults.awards(results: results, items: items,
+        let rankedNames = Dictionary(rankedApps.map { ($0.bundleID, $0.appName) },
+                                     uniquingKeysWith: { first, _ in first })
+        return GoalDayResults.awards(results: results, items: items,
                               dailyGoalMet: dailyGoalMet,
                               name: { target in
                                   switch target {
                                   case .category(let id): return WorkType(rawValue: id).displayName
-                                  case .app(let id): return self.historyAppName(for: id)
+                                  case .app(let id):
+                                      if let known = self.historyAppNames[id], !known.isEmpty, known != id {
+                                          return known
+                                      }
+                                      if let known = appNames[id], !known.isEmpty, known != id {
+                                          return known
+                                      }
+                                      if let known = rankedNames[id], !known.isEmpty, known != id {
+                                          return known
+                                      }
+                                      return DailyGoalList.fallbackAppName(id)
                                   case .site(let raw): return DailyGoalList.siteGoalName(raw)
                                   case .activity(let raw): return AppPurpose(rawValue: raw)?.displayName ?? raw
                                   default: return "Goal"
