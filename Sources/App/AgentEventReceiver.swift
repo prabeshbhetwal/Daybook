@@ -10,21 +10,42 @@ import Foundation
 /// - Enforces per-user access (`0700` parent folder, `0600` socket file, plus
 ///   `getpeereid` UID verification matching the current user).
 /// - Strict byte cap (`AgentEventValidator.maxPayloadBytes`) per message and
-///   short socket read timeout (`SO_RCVTIMEO`) so malformed or oversized clients
-///   fail safely without stalling Daybook or blocking any agent hook.
+///   short per-client read deadline (`clientReadTimeoutSeconds`) driven by
+///   non-blocking `DispatchSourceRead` on a dedicated serial queue — zero
+///   blocking worker threads and zero dependence on libdispatch's shared
+///   concurrent pool.
 /// - Sensitive fields are stripped at the boundary during normalization before
 ///   any event is dispatched to the main actor.
 final class AgentEventReceiver {
+    private final class ClientConnection {
+        let fd: Int32
+        let readSource: DispatchSourceRead
+        let timeoutTimer: DispatchSourceTimer
+        var buffer: Data
+        var oversized = false
+
+        init(fd: Int32, readSource: DispatchSourceRead, timeoutTimer: DispatchSourceTimer) {
+            self.fd = fd
+            self.readSource = readSource
+            self.timeoutTimer = timeoutTimer
+            self.buffer = Data()
+            self.buffer.reserveCapacity(min(4_096, AgentEventValidator.maxPayloadBytes + 1))
+        }
+
+        func cancel() {
+            timeoutTimer.cancel()
+            readSource.cancel()
+        }
+    }
+
     let socketURL: URL
 
     private let queue = DispatchQueue(label: "com.prabesh.daybook.agent-event-receiver", qos: .userInitiated)
-    private let clientQueue = DispatchQueue(label: "com.prabesh.daybook.agent-event-clients",
-                                            qos: .userInitiated,
-                                            attributes: .concurrent)
     private let maxConcurrentClients = 16
-    private let clientSemaphore: DispatchSemaphore
+    private let clientReadTimeoutSeconds = 1
     private var serverFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
+    private var activeClients: [Int32: ClientConnection] = [:]
     private let stateLock = NSLock()
     private var running = false
 
@@ -46,7 +67,6 @@ final class AgentEventReceiver {
         self.now = now
         self.onEvents = onEvents
         self.onRejected = onRejected
-        self.clientSemaphore = DispatchSemaphore(value: maxConcurrentClients)
     }
 
     deinit {
@@ -145,9 +165,8 @@ final class AgentEventReceiver {
         serverFD = fd
         acceptSource = source
         running = true
-        stateLock.unlock()
-
         source.resume()
+        stateLock.unlock()
         return true
     }
 
@@ -155,12 +174,17 @@ final class AgentEventReceiver {
         stateLock.lock()
         let wasRunning = running
         let source = acceptSource
+        let clients = Array(activeClients.values)
         running = false
         acceptSource = nil
         serverFD = -1
+        activeClients.removeAll()
         stateLock.unlock()
 
         source?.cancel()
+        for client in clients {
+            client.cancel()
+        }
         if wasRunning {
             unlink(socketURL.path)
         }
@@ -194,71 +218,100 @@ final class AgentEventReceiver {
                 continue
             }
 
-            guard clientSemaphore.wait(timeout: .now()) == .success else {
-                close(clientFD)
-                continue
-            }
+            attachClient(clientFD)
+        }
+    }
 
-            // Capture the semaphore directly so deallocating `self` while a
-            // client block is in flight never releases a DispatchSemaphore with
-            // its count below the initial value (which traps in libdispatch).
-            let semaphore = clientSemaphore
-            clientQueue.async { [weak self] in
-                defer {
-                    close(clientFD)
-                    semaphore.signal()
+    private func attachClient(_ clientFD: Int32) {
+        _ = fcntl(clientFD, F_SETFD, FD_CLOEXEC)
+        let flags = fcntl(clientFD, F_GETFL, 0)
+        if flags >= 0 {
+            _ = fcntl(clientFD, F_SETFL, flags | O_NONBLOCK)
+        }
+        var noSigPipe: Int32 = 1
+        setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+
+        let readSource = DispatchSource.makeReadSource(fileDescriptor: clientFD, queue: queue)
+        readSource.setEventHandler { [weak self] in
+            self?.drainClient(fd: clientFD)
+        }
+        readSource.setCancelHandler {
+            close(clientFD)
+        }
+
+        let timeoutTimer = DispatchSource.makeTimerSource(queue: queue)
+        timeoutTimer.schedule(deadline: .now() + .seconds(clientReadTimeoutSeconds),
+                              leeway: .milliseconds(50))
+        timeoutTimer.setEventHandler { [weak self] in
+            self?.finishClient(fd: clientFD)
+        }
+
+        let connection = ClientConnection(fd: clientFD, readSource: readSource, timeoutTimer: timeoutTimer)
+        stateLock.lock()
+        let accepted = running && activeClients.count < maxConcurrentClients
+        if accepted {
+            activeClients[clientFD] = connection
+            timeoutTimer.resume()
+            readSource.resume()
+        }
+        stateLock.unlock()
+
+        if !accepted {
+            // Cancelled sources must still be resumed before deallocation.
+            timeoutTimer.cancel()
+            timeoutTimer.resume()
+            readSource.cancel()
+            readSource.resume()
+        }
+    }
+
+    private func drainClient(fd: Int32) {
+        stateLock.lock()
+        let connection = activeClients[fd]
+        stateLock.unlock()
+        guard let connection else { return }
+
+        let hardCap = AgentEventValidator.maxPayloadBytes + 1
+        var chunk = [UInt8](repeating: 0, count: 4_096)
+
+        while true {
+            let count = read(fd, &chunk, chunk.count)
+            if count > 0 {
+                if connection.buffer.count + count > hardCap {
+                    connection.oversized = true
+                    finishClient(fd: fd)
+                    return
                 }
-                self?.handleClient(clientFD)
+                connection.buffer.append(contentsOf: chunk[0..<count])
+            } else if count == 0 {
+                finishClient(fd: fd)
+                return
+            } else {
+                let err = errno
+                if err == EINTR { continue }
+                if err == EAGAIN || err == EWOULDBLOCK { return }
+                finishClient(fd: fd)
+                return
             }
         }
     }
 
-    private func handleClient(_ clientFD: Int32) {
-        _ = fcntl(clientFD, F_SETFD, FD_CLOEXEC)
-        // On macOS/BSD, accept() inherits O_NONBLOCK from the listening socket.
-        // Clear O_NONBLOCK so SO_RCVTIMEO governs async clients (e.g., Bun/Node
-        // net.createConnection) instead of returning EAGAIN before the first write.
-        let flags = fcntl(clientFD, F_GETFL, 0)
-        if flags >= 0 {
-            _ = fcntl(clientFD, F_SETFL, flags & ~O_NONBLOCK)
-        }
-        var noSigPipe: Int32 = 1
-        setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-        // Short receive deadline so a slow or stalled sender cannot hold a slot,
-        // while allowing async clients (Node/Bun) and loaded CI VMs enough headroom
-        // between connect() and the first write().
-        var timeout = timeval(tv_sec: 1, tv_usec: 0)
-        setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    private func finishClient(fd: Int32) {
+        stateLock.lock()
+        let connection = activeClients.removeValue(forKey: fd)
+        stateLock.unlock()
+        guard let connection else { return }
+        connection.cancel()
 
         let hardCap = AgentEventValidator.maxPayloadBytes + 1
-        var buffer = Data()
-        buffer.reserveCapacity(min(4_096, hardCap))
-        var chunk = [UInt8](repeating: 0, count: 4_096)
-        var oversized = false
-
-        while true {
-            let count = read(clientFD, &chunk, chunk.count)
-            if count > 0 {
-                if buffer.count + count > hardCap {
-                    oversized = true
-                    break
-                }
-                buffer.append(contentsOf: chunk[0..<count])
-            } else if count < 0 && errno == EINTR {
-                continue
-            } else {
-                break
-            }
-        }
-
-        if oversized {
+        if connection.oversized {
             onRejected?(.payloadTooLarge(bytes: hardCap))
             return
         }
-        guard !buffer.isEmpty else { return }
+        guard !connection.buffer.isEmpty else { return }
 
         // Support single JSON object OR newline-delimited JSON lines.
-        let lines = buffer.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true)
+        let lines = connection.buffer.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true)
         var collected: [AgentActivityEvent] = []
         let moment = now()
         for line in lines {

@@ -55,12 +55,14 @@ enum SelfTest: CheckSuite {
     // MARK: - Runner
 
     static func run() -> Bool {
-        // Keep macOS from App-Napping or throttling GCD sources when the host
-        // display dims during a long local self-test run.
+        // Keep macOS from App-Napping, sleeping, or throttling GCD sources
+        // during a long local self-test run.
         let activity = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+            options: [.userInitiated, .latencyCritical],
             reason: "Daybook self-test")
         defer { ProcessInfo.processInfo.endActivity(activity) }
+        SessionStore.usesSystemHardwareDefaults = false
+        defer { SessionStore.usesSystemHardwareDefaults = true }
         // Earlier runs' suites that cfprefsd emptied after those runs ended.
         removeEmptiedPreferenceFiles()
         Diagnostics.writesUnifiedLog = false
@@ -79,11 +81,17 @@ enum SelfTest: CheckSuite {
                 print("  [FAIL] \(number). \(test.0)")
                 for problem in problems {
                     print("         - \(problem)")
-                    failures.append("\(index + 1): \(problem)")
+                    failures.append("\(index + 1). \(test.0): \(problem)")
                 }
             }
         }
         cleanUp()
+        if !failures.isEmpty {
+            print("Failed checks:")
+            for failure in failures {
+                print("  - \(failure)")
+            }
+        }
         print("\(passed)/\(tests.count) passed")
         return failures.isEmpty
     }

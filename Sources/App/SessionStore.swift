@@ -572,6 +572,12 @@ final class SessionStore: ObservableObject {
     var usageSnapshotCache: (usageID: ObjectIdentifier, revision: Int, second: Int,
                              snapshot: AppUsageSnapshot)?
 
+    /// Live hardware probes (`CGDisplayIsAsleep`, `IdleMonitor`) are enabled
+    /// in the shipping app. `SelfTest.run()` sets this to `false` so checks
+    /// that omit `idle:` or `readDisplayAwake:` stay deterministic even when a
+    /// build Mac or headless CI runner sits untouched past display-sleep time.
+    static var usesSystemHardwareDefaults = true
+
     init(engine: SessionEngine,
          schedulesTicker: Bool = true,
          metadataArchive: SessionMetadataArchive? = nil,
@@ -592,15 +598,16 @@ final class SessionStore: ObservableObject {
                  .activate(options: ignoringOtherApps ? ignoreOtherApps : [])
          },
          now: @escaping () -> Date = Date.init,
-         idle: IdleMonitor = IdleMonitor(),
+         idle: IdleMonitor? = nil,
          readDisplayAwake: (() -> Bool)? = nil,
          frontmostApplication: @escaping () -> (bundleID: String?, name: String)? = {
              NSWorkspace.shared.frontmostApplication.map {
                  (bundleID: $0.bundleIdentifier, name: $0.localizedName ?? "Unknown")
              }
          }) {
-        self.idle = idle
-        self.readDisplayAwake = readDisplayAwake ?? (schedulesTicker
+        let useLiveHardware = Self.usesSystemHardwareDefaults && schedulesTicker
+        self.idle = idle ?? (useLiveHardware ? IdleMonitor() : .disabled)
+        self.readDisplayAwake = readDisplayAwake ?? (useLiveHardware
             ? { CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
             : { true })
         self.frontmostApplication = frontmostApplication

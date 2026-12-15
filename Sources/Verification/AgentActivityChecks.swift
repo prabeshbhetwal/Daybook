@@ -803,10 +803,18 @@ enum AgentActivityChecks: CheckSuite {
                 problems.append("could not inspect Unix socket permissions")
             }
 
-            // Drain any deferred AppKit/SwiftUI work queued by earlier tests
-            // before sending socket frames so a slow run-loop flush cannot
-            // starve socket delivery or consume the 5s wait budget.
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            // Drain all deferred main-queue work queued by earlier tests via a
+            // FIFO sentinel before sending socket frames. A short fixed
+            // `RunLoop.main.run(until:)` stops after the first slow item and
+            // can leave multi-second backlog ahead of socket delivery.
+            for _ in 0..<2 {
+                var drained = false
+                DispatchQueue.main.async { drained = true }
+                let drainDeadline = Date().addingTimeInterval(30.0)
+                while !drained && Date() < drainDeadline {
+                    _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+                }
+            }
 
             // Send one valid normalized wait_opened event with an async-style
             // post-connect delay (matching Bun/Node net.createConnection), plus
@@ -820,10 +828,8 @@ enum AgentActivityChecks: CheckSuite {
                 problems.append("sendUnixLine(malformed) failed: \(err)")
             }
 
-            let deadline = Date().addingTimeInterval(5.0)
-            var turns = 0
-            while store.agentAttentionItems.isEmpty && (turns < 10 || Date() < deadline) {
-                turns += 1
+            let deadline = Date().addingTimeInterval(10.0)
+            while (store.agentAttentionItems.isEmpty || model.rejectedEventCount == 0) && Date() < deadline {
                 _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
             }
 
