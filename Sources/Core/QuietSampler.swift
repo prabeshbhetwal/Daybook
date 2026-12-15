@@ -87,7 +87,7 @@ struct QuietSampler {
         if film {
             filmSeen = true
             filmEndedAt = nil
-        } else if lastSampleFilm, filmEndedAt == nil {
+        } else if (lastSampleFilm || filmSeen), filmEndedAt == nil {
             filmEndedAt = now
         }
         if !film, pastCap {
@@ -124,7 +124,7 @@ struct QuietSampler {
         if activeAgent, let agentSeen { lastAgentSeen = agentSeen }
         if film || activeAgent {
             lastSampleWatching = true
-            lastSampleFilm = film && !activeAgent
+            lastSampleFilm = film
             watchingEndedAt = nil
             let seconds = !activeAgent ? since(lastAgentSeen, quiet: quiet, now: now) : quiet
             return (.watchingObserved(seconds: seconds, byAgent: activeAgent), quiet)

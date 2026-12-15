@@ -109,9 +109,7 @@ extension SessionStore {
         guard previous != purpose else { return previous }
         objectWillChange.send()
         engine.store.savePurposeOverrides(PurposeMap.settingOverride(purpose, for: bundleID, in: overrides), at: now())
-        storyRailDayCache = nil
-        focusByPurposeCache = nil
-        AppCategorySuggestionsCache.invalidate(self)
+        invalidateTaxonomyCaches()
         TaxonomyStampTracker.record(self, stamp: taxonomyChangeStamp)
         refresh()
         NotificationCenter.default.post(name: Self.appPurposesDidChange, object: self)
@@ -148,18 +146,32 @@ extension SessionStore {
         return computed
     }
 
-    /// Invalidates goal/rail caches and notifies SwiftUI observers whenever
-    /// app categories, activity rules, or daily goals changed via Settings
+    /// Invalidates goal/rail/insight/activity caches and notifies SwiftUI observers
+    /// whenever app categories, activity rules, or daily goals changed via Settings
     /// (`SettingsModel` writes through `PersistenceStore` + `store.refresh()`).
     func notifyIfTaxonomyChanged() {
         guard TaxonomyStampTracker.update(self, to: taxonomyChangeStamp) else { return }
+        invalidateTaxonomyCaches()
+        objectWillChange.send()
+    }
+
+    private func invalidateTaxonomyCaches() {
         storyRailDayCache = nil
         focusByPurposeCache = nil
         insightReadingCache.removeAll()
+        insightReadingCacheOrder.removeAll()
+        insightFactsCache.removeAll()
+        insightFactsCacheOrder.removeAll()
         storyProjectionCache.removeAll()
+        storyProjectionCacheOrder.removeAll()
         yesterdayPerfectCache = nil
+        awardsCache = nil
+        activityEvidence.stamped.removeAll()
+        activityEvidence.memo.removeAll()
+        activityEvidence.settled.removeAll()
+        activityEvidence.browserBeatCache.removeAll()
+        activityEvidence.browserBeatCacheOrder.removeAll()
         AppCategorySuggestionsCache.invalidate(self)
-        objectWillChange.send()
     }
 
     var taxonomyChangeStamp: String {

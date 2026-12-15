@@ -170,10 +170,13 @@ struct AgentAdapterRawEnvelope {
         let mode = (rawObject["mode"] as? String).flatMap(AgentMode.init(rawValue:))
         let sourceInstance = AgentEventValidator.cleanIdentifier(rawObject["sourceInstance"] as? String) ?? "local"
         let timestamp: Date
-        if let tsStr = rawObject["timestamp"] as? String, let parsed = AgentTimestampParser.parse(tsStr) {
+        if let tsStr = rawObject["timestamp"] as? String, let parsed = AgentTimestampParser.parse(tsStr),
+           parsed.timeIntervalSince1970 > 0, parsed.timeIntervalSince1970 <= AgentEventValidator.maxUnixTimestampSeconds {
             timestamp = parsed
         } else if let tsNum = rawObject["timestamp"] as? Double, tsNum.isFinite, tsNum > 0 {
-            timestamp = Date(timeIntervalSince1970: tsNum > 100_000_000_000 ? tsNum / 1000.0 : tsNum)
+            let seconds = tsNum > 100_000_000_000 ? tsNum / 1000.0 : tsNum
+            timestamp = (seconds.isFinite && seconds > 0 && seconds <= AgentEventValidator.maxUnixTimestampSeconds)
+                ? Date(timeIntervalSince1970: seconds) : fallbackTimestamp
         } else {
             timestamp = fallbackTimestamp
         }
@@ -1010,21 +1013,28 @@ enum AgentAdapterNormalizer {
         if let s = any as? String, !s.isEmpty { return s }
         if let n = any as? Int { return String(n) }
         if let n = any as? Int64 { return String(n) }
-        if let n = any as? Double, n.isFinite, n == n.rounded() { return String(Int64(n)) }
+        if let n = any as? Double, let exact = Int64(exactly: n) { return String(exact) }
         return nil
     }
 
     private static func extractTimestamp(from dict: [String: Any], fallback: Date) -> Date {
-        if let str = dict["timestamp"] as? String, let parsed = AgentTimestampParser.parse(str) {
+        if let str = dict["timestamp"] as? String, let parsed = AgentTimestampParser.parse(str),
+           parsed.timeIntervalSince1970 > 0, parsed.timeIntervalSince1970 <= AgentEventValidator.maxUnixTimestampSeconds {
             return parsed
         }
         for key in ["timestamp", "created", "startedAtMs"] {
             if let num = dict[key] as? Double, num.isFinite, num > 0 {
-                return Date(timeIntervalSince1970: num > 100_000_000_000 ? num / 1000.0 : num)
+                let seconds = num > 100_000_000_000 ? num / 1000.0 : num
+                if seconds.isFinite, seconds > 0, seconds <= AgentEventValidator.maxUnixTimestampSeconds {
+                    return Date(timeIntervalSince1970: seconds)
+                }
             }
             if let num = dict[key] as? Int, num > 0 {
                 let d = Double(num)
-                return Date(timeIntervalSince1970: d > 100_000_000_000 ? d / 1000.0 : d)
+                let seconds = d > 100_000_000_000 ? d / 1000.0 : d
+                if seconds.isFinite, seconds > 0, seconds <= AgentEventValidator.maxUnixTimestampSeconds {
+                    return Date(timeIntervalSince1970: seconds)
+                }
             }
         }
         return fallback

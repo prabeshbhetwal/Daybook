@@ -6,8 +6,16 @@ import Foundation
 /// `Core` only.
 final class BeatArchive {
     private let directory: URL
-    /// Gregorian in the given calendar's zone: day names then read the same under any user calendar.
-    private let calendar: Calendar
+    /// Fixed Gregorian calendar when injected for tests; nil reads the live
+    /// `Calendar.current.timeZone` on each call so westward/eastward travel
+    /// never leaves day-file lookups pinned to the launch time zone.
+    private let fixedCalendar: Calendar?
+    private var activeCalendar: Calendar {
+        if let fixedCalendar { return fixedCalendar }
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = Calendar.current.timeZone
+        return gregorian
+    }
     private var cache: [String: [Beat]] = [:]
     /// Cached sorted list of `YYYY-MM-DD` day files on disk so repeated
     /// `covers(from:)` / `beats(in:)` queries do not call `contentsOfDirectory`
@@ -32,11 +40,15 @@ final class BeatArchive {
     static let folderName = "beats"
 
     init(directory: URL = SessionArchive.defaultDirectory.appendingPathComponent(BeatArchive.folderName),
-         calendar: Calendar = .current) {
-        var gregorian = Calendar(identifier: .gregorian)
-        gregorian.timeZone = calendar.timeZone
+         calendar: Calendar? = nil) {
         self.directory = directory
-        self.calendar = gregorian
+        if let calendar {
+            var gregorian = Calendar(identifier: .gregorian)
+            gregorian.timeZone = calendar.timeZone
+            self.fixedCalendar = gregorian
+        } else {
+            self.fixedCalendar = nil
+        }
     }
 
     func append(_ beat: Beat) throws {
@@ -75,10 +87,24 @@ final class BeatArchive {
         return found.values.sorted { ($0.start, $0.offset) < ($1.start, $1.offset) }
     }
 
-    /// Whether the files kept reach back to the day of `start`: false with none, or when the oldest
-    /// is a later day (a session from before it has only part of its beats, or none).
+    /// Whether the files kept reach back to `start`: false with none, or when
+    /// the oldest file is later than `start` even after accounting for beats
+    /// filed up to two local days ahead in an eastern time zone before westward
+    /// travel.
     func covers(from start: Date) -> Bool {
-        dayNames().first.map { $0 <= dayName(for: start) } ?? false
+        let names = dayNames()
+        guard let oldest = names.first else { return false }
+        let startDay = dayName(for: start)
+        if oldest <= startDay { return true }
+        let latestPossible = dayName(for: shifted(start, byDays: 2))
+        guard oldest <= latestPossible else { return false }
+        let threshold = start.addingTimeInterval(ActivityConstants.beatLength)
+        for name in names where name <= latestPossible {
+            if let earliest = beats(onDay: name).map(\.start).min(), earliest <= threshold {
+                return true
+            }
+        }
+        return false
     }
 
     var cachedDayCount: Int { cache.count }
@@ -125,12 +151,12 @@ final class BeatArchive {
     }
 
     private func dayName(for date: Date) -> String {
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        let parts = activeCalendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
     private func shifted(_ date: Date, byDays days: Int) -> Date {
-        calendar.date(byAdding: .day, value: days, to: date) ?? date
+        activeCalendar.date(byAdding: .day, value: days, to: date) ?? date
     }
 
     /// A day file is read once. Reading also leaves the file ready for an append: a line

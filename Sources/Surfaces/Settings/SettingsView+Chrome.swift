@@ -128,7 +128,7 @@ extension SettingsView {
                                icon: "magnifyingglass")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    scrollableContainer(id: "search:\(trimmedQuery)") {
+                    scrollableContainer(id: "search:\(trimmedQuery)", tracksHighlight: false) {
                         SettingsSearchResultsView(
                             model: model,
                             query: trimmedQuery,
@@ -139,7 +139,7 @@ extension SettingsView {
                     }
                 }
             } else {
-                scrollableContainer(id: "page:\(page.rawValue)") {
+                scrollableContainer(id: "page:\(page.rawValue)", tracksHighlight: true) {
                     pageContent(for: page)
                 }
             }
@@ -155,7 +155,11 @@ extension SettingsView {
     }
 
     @ViewBuilder
-    func scrollableContainer<Content: View>(id: String, @ViewBuilder content: () -> Content) -> some View {
+    func scrollableContainer<Content: View>(
+        id: String,
+        tracksHighlight: Bool = false,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
         let body = content()
             .padding(Tokens.Space.xl)
             .frame(maxWidth: SettingsLayout.detailMeasure + Tokens.Space.xl * 2, alignment: .topLeading)
@@ -167,9 +171,16 @@ extension SettingsView {
                     body
                 }
                 .id(id)
-                .onChange(of: navigation.settingsHighlightToken) { _, _ in
-                    guard let target = navigation.highlightedSettingsPanel else { return }
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                .onChange(of: navigation.settingsHighlightToken, initial: true) { _, token in
+                    guard tracksHighlight,
+                          let target = navigation.highlightedSettingsPanel else { return }
+                    // Wait one run-loop turn so freshly mounted pages and
+                    // auto-expanded disclosure panels lay out before scrolling.
+                    // Unanimated so macOS SwiftUI never drops a scroll on a
+                    // newly mounted ScrollView (matching HistoryTreeColumn).
+                    DispatchQueue.main.async {
+                        guard navigation.settingsHighlightToken == token,
+                              navigation.highlightedSettingsPanel == target else { return }
                         proxy.scrollTo(target, anchor: .top)
                     }
                 }
@@ -203,7 +214,12 @@ extension SettingsView {
             }
 
             ForEach(page.sections) { section in
-                SettingsGroups(model: model, section: section)
+                // Wrap in a VStack so ForEach's implicit `.id(section.id)` never
+                // shadows a single-panel section's `SurfacePanel.id(title)` in
+                // `ScrollViewReader` (e.g. Diagnostics, Hand off to agent).
+                VStack(alignment: .leading, spacing: 0) {
+                    SettingsGroups(model: model, section: section)
+                }
             }
 
             if page.supportsRestoreDefaults {

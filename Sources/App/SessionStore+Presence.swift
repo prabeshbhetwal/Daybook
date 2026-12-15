@@ -15,18 +15,20 @@ extension SessionStore {
     /// locks (`Cmd+Ctrl+Q`, Apple → Sleep) move input counters and stamp `now()`.
     func beginSystemAway(trigger: AwayTrigger) {
         let moment = now()
+        let currentInputCount = idle.inputCount()
         let startedAt: Date?
         if engine.isHandedOff {
             startedAt = nil
         } else if let rawStart = presenceGate.quietStartBeforeSystemAway(
             rawIdleSeconds: idle.idleSeconds(),
-            inputCount: idle.inputCount(),
+            inputCount: currentInputCount,
             at: moment) {
             let rawQuiet = moment.timeIntervalSince(rawStart)
             startedAt = quietSampler.effectiveQuietStart(rawQuiet: rawQuiet, at: moment)
         } else {
             startedAt = nil
         }
+        presenceGate.noteSystemAwayBegan(inputCount: currentInputCount, at: moment)
         engine.transition(on: .awayBegan(trigger: trigger, startedAt: startedAt))
         notePomodoroSystemAwayBegan(trigger: trigger, at: startedAt ?? moment)
     }
@@ -35,9 +37,18 @@ extension SessionStore {
     /// not let the HID reset count as a return.
     func noteMachineWake() {
         powerCoverageLapsed = true
-        presenceGate.noteMachineWake()
+        presenceGate.noteMachineWake(inputCount: idle.inputCount())
         deferredAutomationPending = true
         handleAgentActivitySleepWake()
+    }
+
+    /// Display-only wakes reset HID idle just like machine wakes, so presence
+    /// and deferred automation still wait for a person — without claiming the
+    /// Mac slept (power readings kept running, and live AI agents were not
+    /// suspended).
+    func noteDisplayWake() {
+        presenceGate.noteMachineWake(inputCount: idle.inputCount())
+        deferredAutomationPending = true
     }
 
     /// Captures the current frontmost app without delivering an activation. A
@@ -67,6 +78,10 @@ extension SessionStore {
                 _ = applyLongAwayResult()
                 // The engine drops it during a break or neutral Step Away.
                 if !isOnBreak && !isAway {
+                    // If the waiting activation just ended declared Step Away,
+                    // confirm the waiting tracker before switching apps so it
+                    // actually starts recording instead of staying queued.
+                    tracker?.confirmPresence(at: moment)
                     // A tracker still recording the app from before the pause
                     // moves to the one that came to the front; the same app is
                     // a no-op, as after a wake.
@@ -201,6 +216,12 @@ extension SessionStore {
             quietSampler.noteInput()
             tracker?.observeIdle(seconds: quiet)
             engine.transition(on: .idleObserved(seconds: quiet))
+            if case .active(let since) = observation {
+                // Re-sync attached Pomodoro after `.idleObserved(0)` finishes
+                // resolving an open `awayInterval` or `.paused(.idle)` that was
+                // still open when `confirmPresence` ran earlier in this tick.
+                notePomodoroSystemPresenceConfirmed(at: since)
+            }
             noteBeatReading(quiet < 5 ? .input : .quiet, watched: nil)
             return
         }

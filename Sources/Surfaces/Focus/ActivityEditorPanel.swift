@@ -112,14 +112,20 @@ struct ActivityEditorPanelView: View {
                         subtitle: "They lead the activity menu, in this order. Anything you type is kept "
                             + "as a recent name on its own; pin the ones you come back to.",
                         onClose: onClose)
-            VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                pinnedList
-                if !store.recentActivities.isEmpty, store.canPinActivity { recentPins }
-                form
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                    pinnedList
+                    if !store.recentActivities.isEmpty, store.canPinActivity { recentPins }
+                    form
+                }
+                .padding(Tokens.Space.xl)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(Tokens.Space.xl)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(width: ActivityEditorPanel.width)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(Tokens.Colour.ground)
         .background(OLEDWindowBackdrop(isOLED: OLEDAppearanceModel.shared.isOLED))
         .tint(Tokens.Colour.focus)

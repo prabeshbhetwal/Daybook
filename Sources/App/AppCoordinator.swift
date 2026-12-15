@@ -566,12 +566,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Settings is a panel over the story and the welcome points at the story,
-    /// so the panel comes down with it.
+    /// Settings is its own window and the welcome points at the story, so
+    /// replaying or continuing the tour closes Settings, returns to Story and
+    /// brings the main window forward.
     private func replayWelcome(from chapter: FirstRunChapter? = nil) {
         Task { @MainActor in
-            self.mainWindow.closeSheet()
-            self.firstRun.begin(at: chapter)
+            self.presentWelcomeTour(from: chapter)
         }
     }
 
@@ -832,10 +832,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     @MainActor private func showPomodoroWorkDone(_ pomo: ActivePomodoro) {
-        showingPomodoroHUD = true
         breakHUD.show(AppCoordinator.pomodoroWorkDoneContent(pomo, store: store) { [weak self] in
             MainActor.assumeIsolated { self?.showingPomodoroHUD = false }
         })
+        showingPomodoroHUD = true
         if engine.store.pomodoroWorkEndSound {
             NSSound(named: FocusConstants.pomodoroWorkEndSoundName)?.play()
         }
@@ -1095,7 +1095,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                 return
             }
             self.machineSleeping = false
-            self.store.noteMachineWake()
+            self.store.noteDisplayWake()
             self.prepareTrackingResume()
             self.store.refresh()
             self.sampleInput()

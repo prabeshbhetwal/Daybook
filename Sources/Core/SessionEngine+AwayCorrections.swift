@@ -47,10 +47,26 @@ extension SessionEngine {
         var removals: [SessionRecord] = []
         var additions: [SessionRecord] = []
         var liveCredit: TimeInterval = 0
-        if let record = receipt.insertedRecord {
-            guard archive.records.contains(where: { $0.id == record.id }) else {
+        if let expected = receipt.insertedRecord {
+            guard let record = archive.records.first(where: { $0.id == expected.id }) else {
                 awayDecisionError = "The original record is no longer available. Its correction history was kept. Reopen the day to see what is there now."
                 return false
+            }
+            if expected.workType == .breakTime {
+                // A standalone recorded break edited directly outside `nameBreak`
+                // keeps its newer edit rather than being erased by Undo.
+                guard record == expected else {
+                    awayDecisionError = "This record changed since the action. Its newer changes were kept. Review the day, then try again."
+                    return false
+                }
+            } else {
+                // Focus stretches inserted by `.mergeTime` share a session thread;
+                // independent name/type edits are not a conflict with undoing the credit.
+                guard record.start == expected.start, record.end == expected.end,
+                      record.workSeconds == expected.workSeconds else {
+                    awayDecisionError = "This session changed since the action. Its newer changes were kept. Review the day, then try again."
+                    return false
+                }
             }
             removals.append(record)
         }
@@ -239,9 +255,24 @@ extension SessionEngine {
             completedUndo = true
         }
         if receipt.creditedSeconds > 0, let expected = receipt.expectedCreditRecord {
-            var after = expected
-            after.workSeconds = max(0, expected.workSeconds - receipt.creditedSeconds)
-            completedUndo = archive.records.contains(after)
+            let expectedAfterWork = max(0, expected.workSeconds - receipt.creditedSeconds)
+            completedUndo = archive.records.contains { saved in
+                guard saved.id == expected.id,
+                      saved.start == expected.start,
+                      saved.end == expected.end,
+                      saved.threadID == expected.threadID,
+                      abs(saved.workSeconds - expectedAfterWork) < 0.000_001 else { return false }
+                if var expectedSpans = expected.exactPausedSpans {
+                    expectedSpans.append(receipt.range)
+                    expectedSpans.sort { $0.start < $1.start }
+                    let trusted = PauseAllocation.isTrusted(
+                        expectedSpans, start: saved.start, end: saved.end,
+                        pausedTotal: max(0, saved.span - saved.workSeconds))
+                    let expectedAfterSpans: [DateInterval]? = trusted ? expectedSpans : nil
+                    return saved.pausedSpans == expectedAfterSpans || saved.pausedSpans == expected.pausedSpans
+                }
+                return saved.pausedSpans == nil
+            }
         }
         if completedUndo {
             receipt.id = UUID()

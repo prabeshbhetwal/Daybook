@@ -433,10 +433,11 @@ enum PomodoroChecks: CheckSuite {
 
         h.persistence.pomodoroBreakReminderPolicy = .muteMainRhythm
         if let effective = h.store.resolvedBreakPlanForActivePomodoro(plan) {
-            expect(effective.rhythm == nil && effective.eyes && effective.guardLength == 5_400,
-                   "muteMainRhythm drops main rhythm while keeping Eyes and long-stretch guard", &problems)
+            expect(effective.mainRhythmMuted && effective.workLength(.cognitive) == nil
+                   && effective.rhythm == plan.rhythm && effective.eyes && effective.guardLength == 5_400,
+                   "muteMainRhythm silences main rhythm delivery while preserving rhythm metadata, Eyes and long-stretch guard", &problems)
         } else {
-            problems.append("muteMainRhythm should return a plan with rhythm == nil")
+            problems.append("muteMainRhythm should return a plan with mainRhythmMuted == true")
         }
 
         h.persistence.pomodoroBreakReminderPolicy = .muteAll

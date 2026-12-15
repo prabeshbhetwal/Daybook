@@ -4,13 +4,14 @@ import SwiftUI
 /// the store's own actions; Resume, Start and Stop end a break there too.
 struct FocusBreakButtons: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     var body: some View {
         HStack(spacing: Tokens.Space.s) {
             FocusActionButton(title: "End Break", symbol: "stop.fill", prominent: true) { store.endBreak() }
-                .help(store.isIdle
-                      ? "Ends the break (\(SessionShortcut.takeBreak.glyphs))"
-                      : "Ends the break and goes back to your session (\(SessionShortcut.takeBreak.glyphs))")
+                .help(shortcuts.tooltip(
+                    store.isIdle ? "Ends the break" : "Ends the break and goes back to your session",
+                    for: .takeBreak))
             FocusActionButton(title: BreakChoice.extend.title, symbol: "plus",
                               spoken: BreakChoice.extend.spoken) {
                 store.extendBreak()
@@ -25,6 +26,7 @@ struct FocusBreakButtons: View {
 /// Session menu's item is the default only.
 struct FocusTakeBreakMenu: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     /// The cup alone, for the window's bar.
     var compact = false
 
@@ -35,7 +37,7 @@ struct FocusTakeBreakMenu: View {
             FocusActionButton(title: "Take a Break", symbol: "cup.and.saucer", iconOnly: compact) {
                 store.startBreak()
             }
-            .help("Starts \(BreakChoice.startPhrase(minutes: minutes)) break (\(SessionShortcut.takeBreak.glyphs))")
+            .help(shortcuts.tooltip("Starts \(BreakChoice.startPhrase(minutes: minutes)) break", for: .takeBreak))
             .accessibilityHint("Starts \(BreakChoice.startPhrase(minutes: minutes)) break")
             Menu {
                 ForEach(BreakChoice.options, id: \.length) { option in

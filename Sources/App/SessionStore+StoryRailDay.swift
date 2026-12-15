@@ -61,7 +61,8 @@ extension SessionStore {
         let revision = evidenceRevision
         let dailyGoal = engine.store.dailyGoal
         let agentGoalRule = engine.store.agentGoalRule
-        let railTaxonomy = SessionActivityShape.digest(engine.store.purposeOverrides) + "|\(engine.store.activityRuleVersion)"
+        let railTaxonomy = SessionActivityShape.digest(engine.store.purposeOverrides)
+            + "|\(AppPurposeCatalog.shared.generation)|\(engine.store.activityRuleVersion)"
         let live = isCurrentDay || runningTouchesDay ? liveSessionKey : .idle
         if let cached = storyRailDayCache, cached.day == day, cached.revision == revision,
            cached.minute == minute, cached.dailyGoal == dailyGoal, cached.agentGoalRule == agentGoalRule,
@@ -117,7 +118,9 @@ extension SessionStore {
     /// with user overrides, or via enabled `ActivityRule`s) inside any
     /// `countsAsFocus` session.
     func categoryCredit(on day: Date, usage: [AppUsageSession],
-                        records: [SessionRecord]? = nil) -> [String: TimeInterval] {
+                        records: [SessionRecord]? = nil,
+                        onlyTypes: [WorkType]? = nil,
+                        cacheActivity: Bool = true) -> [String: TimeInterval] {
         guard let bounds = SessionRecord.dayBounds(day, calendar: Calendar.current) else { return [:] }
         let interval = DateInterval(start: bounds.start, end: bounds.end)
         let sourceRecords = records ?? engine.archive.records.filter { $0.end >= bounds.start && $0.start < bounds.end }
@@ -125,14 +128,20 @@ extension SessionStore {
         let ring = storyCreditedFocusSeconds(in: interval, records: sourceRecords, usage: usage, running: running)
         guard ring > 0 else { return [:] }
 
-        var types = Set(sourceRecords.filter {
-            $0.workSeconds(in: (start: bounds.start, end: bounds.end)) > 0 && $0.workType.countsAsFocus
-        }.map(\.workType))
-        if running != nil, engine.activeWorkType.countsAsFocus { types.insert(engine.activeWorkType) }
-        // Include startable focus categories in the catalogue so a user's
-        // Coding (or rule-backed) category goal credits matching apps used
-        // inside Deep work sessions even when zero sessions were filed directly under it.
-        types.formUnion(WorkType.goalable)
+        let types: [WorkType]
+        if let onlyTypes {
+            types = onlyTypes
+        } else {
+            var set = Set(sourceRecords.filter {
+                $0.workSeconds(in: (start: bounds.start, end: bounds.end)) > 0 && $0.workType.countsAsFocus
+            }.map(\.workType))
+            if running != nil, engine.activeWorkType.countsAsFocus { set.insert(engine.activeWorkType) }
+            // Include startable focus categories in the catalogue so a user's
+            // Coding (or rule-backed) category goal credits matching apps used
+            // inside Deep work sessions even when zero sessions were filed directly under it.
+            set.formUnion(WorkType.goalable)
+            types = Array(set)
+        }
 
         let enabledRules = engine.store.activityRules.filter(\.isEnabled)
         let overrides = engine.store.purposeOverrides
@@ -160,7 +169,10 @@ extension SessionStore {
             if let bridgedPurpose {
                 bridgedSeconds = focusByPurpose(on: day, excludingWorkType: type,
                                                 excludingSpans: explicitSpans,
-                                                ringOverride: ring)[bridgedPurpose.rawValue] ?? 0
+                                                ringOverride: ring,
+                                                dayRecords: sourceRecords,
+                                                dayUsage: usage,
+                                                cacheActivity: cacheActivity)[bridgedPurpose.rawValue] ?? 0
             }
 
             var ruleSeconds: TimeInterval = 0
@@ -169,18 +181,36 @@ extension SessionStore {
                 let otherRunning = (running != nil && engine.activeWorkType.countsAsFocus && engine.activeWorkType != type)
                     ? running : nil
                 if !otherRecords.isEmpty || otherRunning != nil {
-                    // Exclude intervals already credited via `bridgedPurpose`
-                    // (including beat-classified ambiguous browsers such as Dia)
-                    // so an enabled ActivityRule never double-counts (2x) them.
-                    let bridgedSpans = bridgedPurpose.map { purpose in
-                        bridgedCreditedSpans(on: day, purpose: purpose,
-                                             excludingWorkType: type,
-                                             excludingSpans: explicitSpans)
-                    } ?? []
+                    // Exclude only intervals actually credited via `bridgedPurpose`
+                    // (e.g. exact beat slices for ambiguous browsers such as Dia),
+                    // never entire mixed phases containing non-bridged rule apps.
+                    let needsBridgedSpans: Bool
+                    if let bridgedPurpose {
+                        needsBridgedSpans = bridgedPurpose.canBeWatched
+                            || usage.contains { seg in
+                                seg.end > seg.start
+                                    && ruleBundleIDs.contains(seg.bundleID.lowercased())
+                                    && ActivityCredit.isAmbiguous(seg.bundleID, overrides)
+                            }
+                    } else {
+                        needsBridgedSpans = false
+                    }
+                    let bridgedSpans: (allApps: [DateInterval], ambiguousOnly: [DateInterval])
+                    if needsBridgedSpans, let purpose = bridgedPurpose {
+                        bridgedSpans = bridgedCreditedSpans(on: day, purpose: purpose,
+                                                            excludingWorkType: type,
+                                                            excludingSpans: explicitSpans,
+                                                            dayRecords: sourceRecords,
+                                                            dayUsage: usage,
+                                                            cacheActivity: cacheActivity)
+                    } else {
+                        bridgedSpans = ([], [])
+                    }
                     let ruleUsage = ruleAttributedUsage(from: usage, ruleBundleIDs: ruleBundleIDs,
                                                         excludingPurpose: bridgedPurpose,
                                                         overrides: overrides,
-                                                        excludingSpans: explicitSpans + bridgedSpans)
+                                                        excludingSpans: explicitSpans + bridgedSpans.allApps,
+                                                        ambiguousExcludingSpans: bridgedSpans.ambiguousOnly)
                     if !ruleUsage.isEmpty {
                         ruleSeconds = storyCreditedFocusSeconds(in: interval, records: otherRecords,
                                                                 usage: ruleUsage, running: otherRunning,
@@ -226,36 +256,76 @@ extension SessionStore {
         return spans
     }
 
-    /// Phase spans inside other focus sessions already credited to `purpose`
-    /// by beat/activity derivation, so rule-attributed usage for ambiguous
-    /// browsers (Dia, Safari) never counts those same minutes a second time.
+    /// Exact spans inside other focus sessions already credited to `purpose`
+    /// by beat derivation (falling back to phase-level exclusion for ambiguous
+    /// browsers only when beats have expired), so rule-attributed usage never
+    /// double-counts bridged minutes while preserving non-bridged rule apps in
+    /// mixed phases.
     private func bridgedCreditedSpans(on day: Date,
                                       purpose: AppPurpose,
                                       excludingWorkType: WorkType,
-                                      excludingSpans: [DateInterval]) -> [DateInterval] {
+                                      excludingSpans: [DateInterval],
+                                      dayRecords: [SessionRecord],
+                                      dayUsage: [AppUsageSession],
+                                      cacheActivity: Bool) -> (allApps: [DateInterval], ambiguousOnly: [DateInterval]) {
         let calendar = Calendar.current
         let runningTouchesDay = calendar.dateInterval(of: .day, for: day).map { bounds in
             engine.runningSpan.map { $0.end > bounds.start && $0.start < bounds.end } ?? false
         } ?? false
-        let entries = SessionDigest.entries(records: engine.archive.records,
+        let recordsByID = Dictionary(dayRecords.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let entries = SessionDigest.entries(records: dayRecords,
                                             running: runningTouchesDay ? runningThread() : nil,
                                             now: now(), day: day, calendar: calendar)
-        var spans: [DateInterval] = []
+        let overrides = engine.store.purposeOverrides
+        let moment = now()
+        var exactSpans: [DateInterval] = []
+        var ambiguousPhaseSpans: [DateInterval] = []
         for entry in entries {
             guard case .session(let session) = entry else { continue }
             let focus = focusIntervals(of: session, excludingWorkType: excludingWorkType,
-                                       excludingSpans: excludingSpans)
-            guard !focus.isEmpty, let shape = sessionActivity(for: session) else { continue }
-            for phase in shape.phases where phase.counted && phase.end > phase.start && (phase.credited[purpose.rawValue] ?? 0) > 0 {
+                                       excludingSpans: excludingSpans, recordsByID: recordsByID)
+            guard !focus.isEmpty else { continue }
+            let bounds = DateInterval(start: session.start, end: max(session.start, session.end))
+            guard bounds.duration > 0 else { continue }
+            if let exact = bridgedPurposeExactSpans(for: session, purpose: purpose, bounds: bounds,
+                                                    recordsByID: recordsByID, at: moment) {
+                for slice in exact {
+                    for allowed in focus {
+                        if let overlap = slice.intersection(with: allowed), overlap.duration > 0 {
+                            exactSpans.append(overlap)
+                        }
+                    }
+                }
+                continue
+            }
+            guard let shape = sessionActivity(for: session, recordsByID: recordsByID,
+                                              dayUsage: dayUsage, cacheResult: cacheActivity),
+                  shape.fidelity == .beats else { continue }
+            for phase in shape.phases where phase.counted && phase.end > phase.start {
+                let credited = phase.credited[purpose.rawValue] ?? 0
+                guard credited > 0 else { continue }
                 let phaseSpan = DateInterval(start: phase.start, end: phase.end)
+                // Only exclude ambiguous browser usage in a stored beat phase when
+                // the phase's bridged credit exceeds fixed-purpose usage for `purpose`.
+                let fixedBridged = dayUsage.reduce(0.0) { total, seg in
+                    guard seg.end > phaseSpan.start && seg.start < phaseSpan.end,
+                          !ActivityCredit.isAmbiguous(seg.bundleID, overrides),
+                          PurposeMap.purpose(for: seg.bundleID, activity: .active, overrides: overrides) == purpose else {
+                        return total
+                    }
+                    let lo = max(seg.start, phaseSpan.start), hi = min(seg.end, phaseSpan.end)
+                    return hi > lo ? total + hi.timeIntervalSince(lo) : total
+                }
+                guard credited > fixedBridged + 1 else { continue }
                 for allowed in focus {
                     if let overlap = phaseSpan.intersection(with: allowed), overlap.duration > 0 {
-                        spans.append(overlap)
+                        ambiguousPhaseSpans.append(overlap)
+                        if purpose.canBeWatched { exactSpans.append(overlap) }
                     }
                 }
             }
         }
-        return AgentLane.merged(spans)
+        return (AgentLane.merged(exactSpans), AgentLane.merged(ambiguousPhaseSpans))
     }
 
     /// Usage segments belonging to an enabled `ActivityRule`'s apps that are
@@ -264,19 +334,23 @@ extension SessionStore {
                                      ruleBundleIDs: Set<String>,
                                      excludingPurpose: AppPurpose?,
                                      overrides: [String: String],
-                                     excludingSpans: [DateInterval]) -> [AppUsageSession] {
+                                     excludingSpans: [DateInterval],
+                                     ambiguousExcludingSpans: [DateInterval] = []) -> [AppUsageSession] {
         var result: [AppUsageSession] = []
         for seg in usage {
             let key = seg.bundleID.lowercased()
             guard ruleBundleIDs.contains(key), seg.end > seg.start else { continue }
+            let ambiguous = ActivityCredit.isAmbiguous(seg.bundleID, overrides)
             if let excludingPurpose,
-               !ActivityCredit.isAmbiguous(seg.bundleID, overrides),
+               !ambiguous,
                PurposeMap.purpose(for: seg.bundleID, activity: .active, overrides: overrides) == excludingPurpose {
                 continue
             }
-            let pieces = excludingSpans.isEmpty
+            let exclusions = ambiguous && !ambiguousExcludingSpans.isEmpty
+                ? excludingSpans + ambiguousExcludingSpans : excludingSpans
+            let pieces = exclusions.isEmpty
                 ? [DateInterval(start: seg.start, end: seg.end)]
-                : DailyGoalList.subtracting(excludingSpans, from: [DateInterval(start: seg.start, end: seg.end)])
+                : DailyGoalList.subtracting(exclusions, from: [DateInterval(start: seg.start, end: seg.end)])
             for piece in pieces {
                 result.append(AppUsageSession(bundleID: seg.bundleID, appName: seg.appName,
                                               start: piece.start, end: piece.end, endReason: seg.endReason))

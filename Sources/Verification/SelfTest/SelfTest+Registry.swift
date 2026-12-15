@@ -280,6 +280,12 @@ extension SelfTest {
             + PomodoroChecks.laterTests
             + SettingsPolishAndSigningChecks.tests
             + AppAndSettingsIconChecks.tests
+            + BreakCountdownFixChecks.tests
+            + BreaksPomodoroAuditFixChecks.tests
+            + SessionsPresenceAuditFixChecks.tests
+            + PersistenceProjectionsAuditFixChecks.tests
+            + AskSearchAuditFixChecks.tests
+            + UIChromeSettingsAuditFixChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

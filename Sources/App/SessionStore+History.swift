@@ -841,9 +841,12 @@ extension SessionStore {
         let restoreThreadID = state.previousThreadID
         var removed: [SessionRecord] = [], added: [SessionRecord] = []
         for record in engine.archive.records
-        where record.threadID == state.threadID || originals[record.id] != nil {
-            guard let original = originals[record.id] ?? (!state.archiveRecordIDs.contains(record.id)
-                && record.threadID == state.threadID
+        where record.threadID == state.threadID
+            || originals[record.id] != nil
+            || state.targetRecordIDs?.contains(record.id) == true {
+            let matchesTarget = !state.archiveRecordIDs.contains(record.id)
+                && (record.threadID == state.threadID || state.targetRecordIDs?.contains(record.id) == true)
+            guard let original = originals[record.id] ?? (matchesTarget
                 ? .init(recordID: record.id, name: state.originalFields.name, workType: state.originalFields.workType, provenance: state.originalFields.provenance) : nil)
             else { continue }
             var changed = record
@@ -858,7 +861,7 @@ extension SessionStore {
                 if let kept = original.provenance { changed.categorySource = kept.categorySource }
             case .removed: continue
             }
-            if let restoreThreadID { changed.threadID = restoreThreadID }
+            if let restoreThreadID, record.threadID == state.threadID { changed.threadID = restoreThreadID }
             if changed != record { removed.append(record); added.append(changed) }
         }
         let liveMatchesUndo = engine.state != .idle && (

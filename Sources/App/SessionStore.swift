@@ -263,7 +263,12 @@ final class SessionStore: ObservableObject {
     @Published var historyRangeEnd: Date?
     /// A name typed before the names loaded is read again once it has.
     @Published var historyAppNames: [String: String] = [:] {
-        didSet { if historyAppNames != oldValue { refoldHistorySearch() } }
+        didSet {
+            if historyAppNames != oldValue {
+                awardsCache = nil
+                refoldHistorySearch()
+            }
+        }
     }
     /// Source qualifications shown before History's derived filters and rows.
     /// Legacy evidence remains visible; defensive span omissions remain in the
@@ -338,6 +343,10 @@ final class SessionStore: ObservableObject {
     var previousSessionStateForPomodoro: SessionState = .idle
     var previousHandedOffForPomodoro = false
     var previousSessionThreadForPomodoro: UUID?
+    /// Bounded undo snapshots keyed by away decision ID so `undoAwayDecision`
+    /// rolls back Pomodoro work credit, round resets, and log mutations cleanly.
+    var pomodoroAwayUndoSnapshots: [UUID: PomodoroAwayUndoSnapshot] = [:]
+    var pomodoroAwayUndoOrder: [UUID] = []
     /// The planned time is up. True when the break-over HUD reached the
     /// screen; until then it is offered again each second.
     var onBreakOver: ((ActiveBreak) -> Bool)?
@@ -379,6 +388,7 @@ final class SessionStore: ObservableObject {
     var awardsCache: (evidence: EvidenceRevision, dailyGoal: TimeInterval,
                       agentGoalRule: AgentGoalRule, streakMinimum: TimeInterval,
                       goalItems: [DailyGoalItem], goalResults: [String: [DailyGoalResult]],
+                      appPurposeGeneration: UInt64, historyAppNamesCount: Int,
                       minute: Int, live: LiveSessionKey,
                       facts: AwardFacts, goalAwards: [Award])?
     /// How many times the reading was actually built. Verification reads it to
@@ -583,14 +593,16 @@ final class SessionStore: ObservableObject {
          },
          now: @escaping () -> Date = Date.init,
          idle: IdleMonitor = IdleMonitor(),
-         readDisplayAwake: @escaping () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) == 0 },
+         readDisplayAwake: (() -> Bool)? = nil,
          frontmostApplication: @escaping () -> (bundleID: String?, name: String)? = {
              NSWorkspace.shared.frontmostApplication.map {
                  (bundleID: $0.bundleIdentifier, name: $0.localizedName ?? "Unknown")
              }
          }) {
         self.idle = idle
-        self.readDisplayAwake = readDisplayAwake
+        self.readDisplayAwake = readDisplayAwake ?? (schedulesTicker
+            ? { CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
+            : { true })
         self.frontmostApplication = frontmostApplication
         self.engine = engine
         self.workType = engine.store.defaultWorkType

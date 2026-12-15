@@ -34,6 +34,13 @@ final class AgentActivityModel: ObservableObject {
         }
     }
 
+    /// Which window opened the Connect AI Tools sheet so the Main Window
+    /// (Welcome tour) and Settings never present duplicate sheets at once.
+    enum SetupHost: Equatable {
+        case settings
+        case mainWindow
+    }
+
     struct SetupCandidate: Identifiable, Equatable {
         let id: String
         let title: String
@@ -45,6 +52,7 @@ final class AgentActivityModel: ObservableObject {
 
     struct SetupSession: Equatable {
         let purpose: SetupPurpose
+        let host: SetupHost
         var candidates: [SetupCandidate]
     }
 
@@ -79,6 +87,8 @@ final class AgentActivityModel: ObservableObject {
     @Published private(set) var detectedTools: [AgentAdapterInstaller.DetectedTool] = []
     @Published private(set) var installErrors: [String: String] = [:]
     @Published var setupSession: SetupSession?
+    /// True while asking for confirmation before clearing recorded agent history.
+    @Published private(set) var pendingClearHistoryConfirmation = false
     /// Bumped when live or archived agent state changes so `SessionStore` observers
     /// (MenuBarLabelModel, SessionUnderline, PopoverView) stay in sync.
     var onStateChanged: (() -> Void)?
@@ -236,7 +246,7 @@ final class AgentActivityModel: ObservableObject {
         }
     }
 
-    func beginSetup(purpose: SetupPurpose) {
+    func beginSetup(purpose: SetupPurpose, from host: SetupHost = .settings) {
         refreshDetectedTools()
         let detectedByID = Dictionary(uniqueKeysWithValues: detectedTools.map { ($0.id, $0) })
         let candidates = AgentAdapterRegistry.descriptors
@@ -259,7 +269,11 @@ final class AgentActivityModel: ObservableObject {
                     ticked: ticked,
                     alreadyConfigured: configured)
             }
-        setupSession = SetupSession(purpose: purpose, candidates: candidates)
+        setupSession = SetupSession(purpose: purpose, host: host, candidates: candidates)
+    }
+
+    func isPresentingSheet(on host: SetupHost) -> Bool {
+        setupSession?.host == host
     }
 
     func setCandidateTicked(_ id: String, _ ticked: Bool) {
@@ -278,6 +292,11 @@ final class AgentActivityModel: ObservableObject {
     }
 
     func cancelSetup() {
+        setupSession = nil
+    }
+
+    func cancelSetup(from host: SetupHost) {
+        guard setupSession?.host == host else { return }
         setupSession = nil
     }
 
@@ -412,7 +431,22 @@ final class AgentActivityModel: ObservableObject {
         copyManualCommand(for: id)
     }
 
+    func requestClearRecordedActivity() {
+        pendingClearHistoryConfirmation = true
+    }
+
+    func cancelClearRecordedActivity() {
+        pendingClearHistoryConfirmation = false
+    }
+
+    func confirmClearRecordedActivity() {
+        guard pendingClearHistoryConfirmation else { return }
+        pendingClearHistoryConfirmation = false
+        clearRecordedActivity()
+    }
+
     func clearRecordedActivity() {
+        pendingClearHistoryConfirmation = false
         archive.clearAll()
         engine.clearRecordedIntervals()
         publishState()

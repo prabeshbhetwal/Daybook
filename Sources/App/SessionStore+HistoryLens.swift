@@ -5,6 +5,7 @@ struct HistoryLensRunning: Equatable {
     let thread: UUID
     let start: Date
     let minute: Int
+    let workType: WorkType
 }
 
 /// An app's story holds while the app, the evidence, the running session and
@@ -68,7 +69,8 @@ extension SessionStore {
     private func historyLensRunning() -> HistoryLensRunning? {
         guard let span = engine.runningSpan, engine.activeWorkType.countsAsFocus else { return nil }
         return HistoryLensRunning(thread: engine.activeThreadID, start: span.start,
-                                  minute: Int(span.end.timeIntervalSinceReferenceDate / 60))
+                                  minute: Int(span.end.timeIntervalSinceReferenceDate / 60),
+                                  workType: engine.activeWorkType)
     }
 
     /// One app's story over the given app use, whatever History's filter
@@ -98,9 +100,23 @@ extension SessionStore {
     }
 
     private func searchApps() -> [AppRank] {
-        let ids = Set(historySearchHits(limit: .max).flatMap(\.recordIDs))
-        let spans = engine.archive.records.filter { ids.contains($0.id) && $0.workType.countsAsFocus }
-            .map { DateInterval(start: $0.start, end: max($0.start, $0.end)) }
+        let calendar = periodCalendar
+        let hits = historySearchHits(limit: .max)
+        guard !hits.isEmpty else { return [] }
+        let recordsByID = Dictionary(engine.archive.records.map { ($0.id, $0) },
+                                     uniquingKeysWith: { first, _ in first })
+        var spans: [DateInterval] = []
+        for hit in hits {
+            guard let bounds = SessionRecord.dayBounds(hit.day, calendar: calendar) else { continue }
+            for id in hit.recordIDs {
+                guard let record = recordsByID[id], record.workType.countsAsFocus else { continue }
+                let start = max(record.start, bounds.start)
+                let end = min(record.end, bounds.end)
+                if end > start {
+                    spans.append(DateInterval(start: start, end: end))
+                }
+            }
+        }
         // Each second once, as the app's own story counts it.
         let totals = historySortedUsage().uniqueUse(within: spans)
         let overall = totals.values.reduce(0) { $0 + $1.total }

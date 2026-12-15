@@ -29,8 +29,9 @@ struct StoryQuietRun: Equatable {
     }
 
     var span: DateInterval? {
-        guard let first = moments.first, let last = moments.last else { return nil }
-        return DateInterval(start: first.start, end: max(first.start, last.end))
+        guard let earliest = moments.map(\.start).min(),
+              let latest = moments.map(\.end).max() else { return nil }
+        return DateInterval(start: earliest, end: max(earliest, latest))
     }
 
     var id: String { moments.first?.id ?? "quiet" }

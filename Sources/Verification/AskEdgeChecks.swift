@@ -123,7 +123,7 @@ enum AskEdgeChecks: CheckSuite {
             f.clock.value = now
 
             let cases: [(AskRequest, String)] = [
-                (.appTime(.today, app: "notes"), "Notes today: 40m in front (live frontmost active time; pauses after 3m idle); 30m during focus, 10m outside sessions; used in 1 session; visits: 12:10am–12:40am (30m), 8:40am–8:50am (10m); most in front from midnight to 1am (30m), then from 8am to 9am (10m)."),
+                (.appTime(.today, app: "notes"), "Notes today: 40m in front (live frontmost active time; pauses after 3m idle); all outside focus sessions; used in 1 session; visits: 12:10am–12:40am (30m), 8:40am–8:50am (10m); most in front from midnight to 1am (30m), then from 8am to 9am (10m)."),
                 (.appTime(.yesterday, app: "notes"), "Notes yesterday: 10m in front; all outside focus sessions; used in 0 sessions; visits: 12:00pm–12:10pm (10m); most in front from 12pm to 1pm (10m)."),
             ]
             for (request, want) in cases {

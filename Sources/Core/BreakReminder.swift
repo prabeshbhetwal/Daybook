@@ -32,6 +32,45 @@ struct BreakReminder {
         let breakLength: TimeInterval
     }
 
+    /// A notice dated after `now` (or non-finite) comes from a clock that
+    /// stepped backward and must not silence break reminders until wall time
+    /// catches up.
+    static func sanitizedNotice(_ last: BreakNotice?, now: Date) -> BreakNotice? {
+        guard let last, last.at.timeIntervalSinceReferenceDate.isFinite, last.at <= now else {
+            return nil
+        }
+        return last
+    }
+
+    /// Remaining seconds before a buttonless Eyes (`.micro`) notice may speak
+    /// again under `last` and `clock.snooze`. Zero when Eyes is free to fire now.
+    private static func microHoldRemaining(plan: BreakPlan, now: Date,
+                                           last: BreakNotice?, clock: BreakClock) -> TimeInterval {
+        guard let work = plan.workLength(.micro) else { return 0 }
+        var hold: TimeInterval = 0
+        var afterLater = false
+        if let snooze = clock.snooze {
+            if BreakTier.micro <= snooze.tier, now < snooze.until {
+                hold = max(hold, snooze.until.timeIntervalSince(now))
+            }
+            afterLater = snooze.tier == .micro
+        }
+        if let last, !(afterLater && last.at < (clock.snooze?.until ?? .distantPast)) {
+            let since = now.timeIntervalSince(last.at)
+            if since < minimumSpacing {
+                hold = max(hold, minimumSpacing - since)
+            }
+            let lastWork = plan.workLength(last.tier)
+                ?? (last.tier == .cognitive ? plan.rhythm?.work : nil)
+                ?? last.tier.workThreshold
+            let sameRhythm = last.work.map { $0 == lastWork } ?? true
+            if BreakTier.micro <= last.tier, since < work, sameRhythm {
+                hold = max(hold, work - since)
+            }
+        }
+        return hold
+    }
+
     /// What is due and what to say about it, under `plan`: every length and
     /// rest comes from the plan, none from the tier.
     ///
@@ -45,9 +84,10 @@ struct BreakReminder {
                          plan: BreakPlan = .standard,
                          clock: BreakClock = BreakClock(),
                          endOrdered: Bool = false) -> Evaluation {
-        // Floors and a Later that cannot be genuine are dropped here, not
-        // left to the caller: see `BreakClock.sanitized`.
+        // Floors, a Later, and any future notice that cannot be genuine are
+        // dropped here, not left to the caller: see `BreakClock.sanitized`.
         var clock = clock.sanitized(now: now)
+        let notice = sanitizedNotice(last, now: now)
         let tiers = plan.tiers
         let ordered = latestRun(stretches, now: now, reaching: plan.reach, endOrdered: endOrdered)
         var counted: [BreakTier: BreakRun] = [:]
@@ -57,16 +97,44 @@ struct BreakReminder {
             counted[tier] = found
             left[tier] = max(0, (plan.workLength(tier) ?? 0) - found.seconds)
         }
-        // Eyes keeps out of the way of a main break or the guard that is due or
-        // about to be: for this answer it counts as off, neither due nor next.
+        // Track whether each tier's raw work crossed its threshold before
+        // advancing an already-delivered buttonless Eyes notice to its next
+        // repeat window, so an active Later snooze is judged against real work.
+        let rawDue = tiers.reversed().first { left[$0] == 0 }
+        var snoozeDue = rawDue
+        var snoozeRunStart = clock.snooze.flatMap { counted[$0.tier]?.start }
+        // When Pomodoro mutes only `.cognitive` delivery, keep an active
+        // `.cognitive` Later snooze intact unless the user actually took a rest.
+        if plan.mainRhythmMuted, clock.snooze?.tier == .cognitive, let work = plan.rhythm?.work {
+            let mainRun = count(.cognitive, plan: plan, ordered: ordered, clock: clock, now: now)
+            if mainRun.seconds >= work {
+                snoozeDue = max(snoozeDue ?? .cognitive, .cognitive)
+                snoozeRunStart = mainRun.start
+            }
+        }
+        clock.dropStaleSnooze(due: snoozeDue, runStart: snoozeRunStart)
+
+        // Eyes has no buttons and a 30s look-away leaves no 3m idle gap, so
+        // once it has been delivered (or is held by repeat spacing / snooze)
+        // its remaining time advances to when it can next speak instead of
+        // staying stuck at 0 ("Break due") until the next deeper break.
+        if let rawMicroLeft = left[.micro] {
+            let hold = microHoldRemaining(plan: plan, now: now, last: notice, clock: clock)
+            if hold > rawMicroLeft {
+                left[.micro] = hold
+            }
+        }
+
+        // Eyes keeps out of the way of a main break or the guard that is due,
+        // about to be, or would quiet Eyes before it can come due: for this
+        // answer it counts as off, neither due nor next.
         var live = tiers
-        if tiers.contains(.micro), tiers.contains(where: {
-            $0 != .micro && (left[$0] ?? .infinity) <= BreakPlan.eyesQuietBefore
+        if let eyesLeft = left[.micro], tiers.contains(where: {
+            $0 != .micro && (left[$0] ?? .infinity) - eyesLeft <= BreakPlan.eyesQuietBefore + 1e-9
         }) {
             live.removeAll { $0 == .micro }
         }
         let due = live.reversed().first { left[$0] == 0 }
-        clock.dropStaleSnooze(due: due, runStart: clock.snooze.flatMap { counted[$0.tier]?.start })
 
         // Written out rather than chained: the inferred tuple type defeats the
         // type checker inside a `map`/`min` pipeline.
@@ -94,7 +162,7 @@ struct BreakReminder {
         var shown: BreakPrompt?
         if let tier = due, let found = counted[tier] {
             shown = prompt(for: tier, run: found, plan: plan, ordered: ordered,
-                           now: now, last: last, clock: clock, longBreak: longBreak)
+                           now: now, last: notice, clock: clock, longBreak: longBreak)
         }
         return Evaluation(due: due, next: next, prompt: shown, clock: clock,
                           breakLength: longBreak ?? plan.breakLength(flowWork: flowWork))

@@ -84,9 +84,28 @@ extension SettingsGroups {
 
     // MARK: - Menu bar
 
+    /// Enabled state for each control in the Pomodoro menu bar panel.
+    /// `Countdown format` and `When work finishes` stay enabled even when
+    /// Pomodoro is hidden from the menu bar because they also govern the
+    /// Popover card and Main Window toolbar pill.
+    struct PomodoroMenuBarControlsState: Equatable {
+        let showInMenuBarEnabled: Bool
+        let countdownFormatEnabled: Bool
+        let menuBarIconEnabled: Bool
+        let whenWorkFinishesEnabled: Bool
+
+        init(showsMenuBarIcon: Bool, mode: PomodoroMenuBarMode) {
+            showInMenuBarEnabled = showsMenuBarIcon
+            countdownFormatEnabled = true
+            menuBarIconEnabled = showsMenuBarIcon && mode.showsPomodoro
+            whenWorkFinishesEnabled = true
+        }
+    }
+
     private var pomodoroMenuBarPanel: some View {
         let iconOn = model.showsMenuBarIcon
-        let showsPomodoro = model.pomodoroMenuBarMode.showsPomodoro
+        let controls = PomodoroMenuBarControlsState(showsMenuBarIcon: iconOn,
+                                                    mode: model.pomodoroMenuBarMode)
         return SurfacePanel(title: "Pomodoro in the menu bar", layout: layout) {
             if !iconOn {
                 explanation("Show the icon in the menu bar is off in General, so the menu bar timer is hidden.")
@@ -96,7 +115,7 @@ extension SettingsGroups {
                 RowMenu("Show in menu bar", selection: $model.pomodoroMenuBarMode,
                         options: PomodoroMenuBarMode.allCases) { $0.title }
             }
-            .disabled(!iconOn)
+            .disabled(!controls.showInMenuBarEnabled)
             rowDivider
             preferenceRow("Countdown format") {
                 Picker("Countdown format", selection: $model.pomodoroMenuBarFormat) {
@@ -109,7 +128,7 @@ extension SettingsGroups {
                 .fixedSize()
                 .accessibilityLabel("Countdown format")
             }
-            .disabled(!iconOn || !showsPomodoro)
+            .disabled(!controls.countdownFormatEnabled)
             rowDivider
             preferenceRow("Menu bar icon") {
                 Picker("Menu bar icon", selection: $model.pomodoroMenuBarIcon) {
@@ -122,14 +141,14 @@ extension SettingsGroups {
                 .fixedSize()
                 .accessibilityLabel("Menu bar icon")
             }
-            .disabled(!iconOn || !showsPomodoro)
+            .disabled(!controls.menuBarIconEnabled)
             rowDivider
             preferenceRow("When work finishes",
                           detail: "How the countdown reads while waiting for you to start a break.") {
                 RowMenu("When work finishes", selection: $model.pomodoroOvertimeDisplay,
                         options: PomodoroOvertimeDisplay.allCases) { $0.title }
             }
-            .disabled(!iconOn || !showsPomodoro)
+            .disabled(!controls.whenWorkFinishesEnabled)
         }
     }
 

@@ -20,6 +20,8 @@ extension SessionStore {
         let streakMinimum = engine.store.streakMinimum
         let items = goalItems
         let results = engine.store.goalResultsByDay
+        let appPurposeGeneration = AppPurposeCatalog.shared.generation
+        let appNamesCount = historyAppNames.count
         let live = liveSessionKey
         let minute = engine.state != .idle ? Int(now().timeIntervalSinceReferenceDate / 60) : 0
         if let cached = awardsCache,
@@ -29,6 +31,8 @@ extension SessionStore {
            cached.streakMinimum == streakMinimum,
            cached.goalItems == items,
            cached.goalResults == results,
+           cached.appPurposeGeneration == appPurposeGeneration,
+           cached.historyAppNamesCount == appNamesCount,
            cached.minute == minute,
            cached.live == live {
             return (cached.facts, cached.goalAwards)
@@ -59,7 +63,15 @@ extension SessionStore {
             }
         }
         var usageByDay: [Date: [AppUsageSession]] = [:]
+        var usageAppNames: [String: (name: String, end: Date)] = [:]
         for session in snapshot?.sessions ?? [] {
+            if let existing = usageAppNames[session.bundleID] {
+                if session.end >= existing.end {
+                    usageAppNames[session.bundleID] = (session.appName, session.end)
+                }
+            } else {
+                usageAppNames[session.bundleID] = (session.appName, session.end)
+            }
             var cursor = calendar.startOfDay(for: session.start)
             var visited = 0
             while cursor < session.end && visited < HistoryStats.maximumCalendarDaysPerRecord {
@@ -106,6 +118,7 @@ extension SessionStore {
             bestStreak: streakBest)
 
         let goalMinutes = (DurationText.wholeSeconds(dailyGoal) ?? 0) / 60
+        let resolvedUsageNames = usageAppNames.mapValues(\.name)
         let computedGoalAwards = computeGoalAwards(
             results: results,
             items: items,
@@ -114,9 +127,11 @@ extension SessionStore {
                 let seconds = creditByDay[key] ?? credit(on: key)
                 return ((DurationText.wholeSeconds(seconds) ?? 0) / 60) >= goalMinutes
             } : nil,
+            appNames: resolvedUsageNames,
             calendar: calendar)
 
         awardsCache = (evidence, dailyGoal, agentGoalRule, streakMinimum, items, results,
+                       appPurposeGeneration, appNamesCount,
                        minute, live, facts, computedGoalAwards)
         return (facts, computedGoalAwards)
     }

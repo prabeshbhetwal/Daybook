@@ -262,7 +262,7 @@ struct AppUsageSnapshot {
                          accurateFrom: accurateFrom, revision: revision)
     }
 
-    private init(sessions: [AppUsageSession], accurateFrom: Date, revision: Int) {
+    init(sessions: [AppUsageSession], accurateFrom: Date, revision: Int) {
         self.sessions = sessions
         self.accurateFrom = accurateFrom
         self.revision = revision
@@ -680,6 +680,12 @@ final class AppUsageArchive {
         let changed = sessions != cache
         cache = sessions
         journalEntries = contents.lines.count
+        // If no snapshot file existed yet, preserve the earliest replayed start
+        // as `accurateFrom` before any snapshot save (including early saves on
+        // a corrupt journal line) so Day 1 usage is never downgraded to legacy.
+        if !hasSnapshotFile, let earliest = sessions.map(\.start).min(), earliest < metadata.accurateFrom {
+            metadata = AppUsageMetadata(schemaVersion: metadata.schemaVersion, accurateFrom: earliest)
+        }
         if let unreadableLine = replay.unreadableLine {
             guard !changed || save(sessions: sessions),
                   let aside = UnreadableFile.setAside(journal.url, prefix: "app-usage-journal-corrupt-",
@@ -693,11 +699,6 @@ final class AppUsageArchive {
             return
         }
         // Starting each launch from one clean snapshot keeps the journal short.
-        // If no snapshot file existed yet, preserve the earliest replayed start
-        // as `accurateFrom` so Day 1 usage is never downgraded to legacy.
-        if !hasSnapshotFile, let earliest = sessions.map(\.start).min(), earliest < metadata.accurateFrom {
-            metadata = AppUsageMetadata(schemaVersion: metadata.schemaVersion, accurateFrom: earliest)
-        }
         if !replay.changes.isEmpty { _ = compact(to: sessions) }
         // The next append must start on a line of its own. A journal that was
         // compacted away or moved aside needs nothing: the next append starts

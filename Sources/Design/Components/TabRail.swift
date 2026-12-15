@@ -10,8 +10,27 @@ enum AccessibilityMetrics {
 }
 
 extension AppTab {
-    func accessibilityLabel(isSelected: Bool) -> String {
-        "\(title), \(isSelected ? "selected" : "not selected"), Command \(commandNumber)"
+    /// Customisable keyboard action mapped to this tab in `MainWindowCommands`.
+    var shortcutAction: AppShortcutAction? {
+        switch self {
+        case .focus: return .showSessionControls
+        case .story, .today: return .showStory
+        case .review, .insights: return .showHistory
+        case .awards: return .showAwards
+        case .settings: return .openSettings
+        }
+    }
+
+    func accessibilityLabel(isSelected: Bool,
+                            catalog: AppShortcutCatalog = .shared) -> String {
+        let state = isSelected ? "selected" : "not selected"
+        guard let action = shortcutAction else {
+            return "\(title), \(state), Command \(commandNumber)"
+        }
+        guard let spoken = catalog.spoken(for: action) else {
+            return "\(title), \(state)"
+        }
+        return "\(title), \(state), \(spoken)"
     }
 }
 
