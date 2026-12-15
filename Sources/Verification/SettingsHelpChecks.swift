@@ -142,7 +142,8 @@ enum SettingsHelpChecks: CheckSuite {
         defer { MemoryDefaults.remove(named: suite) }
         let scratch = SelfTest.scratchDirectory()
         let model = SettingsModel(store: PersistenceStore(defaults: defaults), isTrackingEnabled: true,
-                                  onChange: {}, onTrackingChanged: { _ in }, replayWelcome: {},
+                                  onChange: {}, onTrackingChanged: { _ in },
+                                  readLoginItemStatus: { .notRegistered }, replayWelcome: {},
                                   dataDirectory: scratch, backupRoot: scratch,
                                   installedAppCatalog: FixtureFactory.installedAppCatalog())
         let rule = ActivityRule(name: "Coding", workType: .deepWork, bundleIDs: ["com.example.code"],
@@ -177,8 +178,10 @@ enum SettingsHelpChecks: CheckSuite {
         let host = hosted(view.environment(\.panelHelp, SettingsHelpText.groups)
             .frame(width: SettingsLayout.detailMeasure)
             .onPreferenceChange(PanelHelpEvidenceKey.self) { found.value = $0 })
-        host.window?.orderOut(nil)
-        host.window?.close()
+        let window = host.window
+        window?.orderOut(nil)
+        window?.contentView = nil
+        window?.close()
         return found.value
     }
 
@@ -186,7 +189,12 @@ enum SettingsHelpChecks: CheckSuite {
     /// in it: the stand-in view SwiftUI gives each one.
     @MainActor private static func controlFrames<V: View>(_ view: V) -> (NSRect, [NSRect]) {
         let host = hosted(view)
-        defer { host.window?.orderOut(nil); host.window?.close() }
+        defer {
+            let window = host.window
+            window?.orderOut(nil)
+            window?.contentView = nil
+            window?.close()
+        }
         var frames: [NSRect] = []
         func walk(_ view: NSView) {
             if String(describing: type(of: view)).contains("KeyViewProxy") {

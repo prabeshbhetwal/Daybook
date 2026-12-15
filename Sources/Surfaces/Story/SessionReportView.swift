@@ -45,8 +45,10 @@ struct SessionReportOverlay: View {
         .background(HostWindowReader { hostWindow.window = $0 })
         .onPreferenceChange(OpenInlineFormKey.self) { hasOpenForm.value = ($0 != nil) }
         .onAppear {
-            escape.install(window: { [weak hostWindow] in hostWindow?.window },
-                           hasOpenForm: { [weak hasOpenForm] in hasOpenForm?.value == true },
+            let windowBox = hostWindow
+            let formBox = hasOpenForm
+            escape.install(window: { [weak windowBox] in windowBox?.window },
+                           hasOpenForm: { [weak formBox] in formBox?.value == true },
                            action: onClose)
             // The card draws over the story without moving VoiceOver's
             // cursor, so say that it arrived.
