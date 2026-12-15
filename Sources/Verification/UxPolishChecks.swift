@@ -78,16 +78,16 @@ enum UxPolishChecks: CheckSuite {
             defer { catalog.apply(overrides: savedOverrides) }
 
             catalog.apply(overrides: [
-                AppShortcutAction.openAsk.rawValue: .disabled,
+                AppShortcutAction.askDaybook.rawValue: .disabled,
                 AppShortcutAction.startFocus.rawValue: .disabled,
             ])
-            expect(catalog.tooltip("Ask Daybook", for: .openAsk) == "Ask Daybook",
-                   "cleared app shortcut produced \(catalog.tooltip("Ask Daybook", for: .openAsk))", &problems)
+            expect(catalog.tooltip("Ask Daybook", for: .askDaybook) == "Ask Daybook",
+                   "cleared app shortcut produced \(catalog.tooltip("Ask Daybook", for: .askDaybook))", &problems)
             expect(SessionShortcut.start.tooltipSuffix.isEmpty,
                    "cleared session shortcut suffix was not empty: \(SessionShortcut.start.tooltipSuffix)", &problems)
 
             catalog.apply(overrides: [:])
-            let bound = catalog.tooltip("Ask Daybook", for: .openAsk)
+            let bound = catalog.tooltip("Ask Daybook", for: .askDaybook)
             expect(bound.contains("Ask Daybook (") && bound.hasSuffix(")"),
                    "bound app shortcut tooltip malformed: \(bound)", &problems)
             expect(SessionShortcut.start.tooltipSuffix.hasPrefix(" (")

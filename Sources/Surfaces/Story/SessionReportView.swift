@@ -94,7 +94,7 @@ final class EscapeKeyMonitor: ObservableObject {
                  action: @escaping () -> Void) {
         remove()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated { () -> NSEvent? in
+            let consumed = MainActor.assumeIsolated { () -> Bool in
                 guard event.keyCode == 53,
                       event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
                       let host = window(),
@@ -104,10 +104,11 @@ final class EscapeKeyMonitor: ObservableObject {
                       host.attachedSheet == nil,
                       !(host.childWindows?.contains { $0.isVisible && $0.canBecomeKey } ?? false),
                       !(host.firstResponder is NSTextView),
-                      !hasOpenForm() else { return event }
+                      !hasOpenForm() else { return false }
                 action()
-                return nil
+                return true
             }
+            return consumed ? nil : event
         }
     }
 

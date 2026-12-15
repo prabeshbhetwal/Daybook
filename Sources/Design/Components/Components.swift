@@ -119,7 +119,7 @@ struct WorkTypePicker: View {
 
     private var quietBody: some View {
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
-        Menu {
+        return Menu {
             menuItems
         } label: {
             HStack(spacing: Tokens.Space.xs) {
