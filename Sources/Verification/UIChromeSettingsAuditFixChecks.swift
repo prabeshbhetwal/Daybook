@@ -5,32 +5,41 @@ import SwiftUI
 /// Regression checks for all 12 UI, Chrome, Settings & Shortcuts audit fixes
 /// (H20–H24, M22–M27, L9).
 enum UIChromeSettingsAuditFixChecks: CheckSuite {
-    static let tests: [(String, () -> [String])] = [
-        ("Shortcut recorders stop on click outside, window/app focus loss, and enforce mutual exclusion (H20)",
-         shortcutRecorderFocusAndMutualExclusion),
-        ("Cmd-F routes to Settings search when Settings is key and to History otherwise (H21)",
-         contextualCmdFInSettingsVsHistory),
-        ("Session report Escape monitor only handles Escape in its own key window outside text editing (H22)",
-         escapeKeyMonitorScopedToReportWindowAndNonEditing),
-        ("Settings Smart Search jumps auto-expand collapsed disclosure panels and scroll to targets (H23)",
-         settingsSmartSearchAutoExpandsAndScrolls),
-        ("Replaying or continuing the tour closes Settings, returns to Story, and surfaces the window (H24)",
-         welcomeTourReplayClosesSettingsAndReturnsToStory),
-        ("Find in History from Story focuses on mount once without stealing later normal visits (M22)",
-         findInHistoryFromStoryFocusesOnceWithoutStealingLaterVisits),
-        ("SessionReportCache re-measures visit-timeline column widths when interface zoom changes (M23)",
-         sessionReportCacheRebuildsWidthsOnZoomChange),
-        ("Tooltips, keycaps, hints and tab labels follow customised and cleared shortcuts cleanly (M24)",
-         shortcutTooltipsAndLabelsFollowCustomAndClearedBindings),
-        ("Floating Activity and Category editor panels scroll vertically at 160% zoom (M25)",
-         floatingEditorPanelsScrollAtHighZoom),
-        ("Clear Agent History waits for explicit confirmation before deleting recorded activity (M26)",
-         clearAgentHistoryRequiresConfirmation),
-        ("AgentToolsSetupSheet tracks presenting host so Settings and Main Window never open duplicates (M27)",
-         agentToolsSetupSheetTracksPresentingHost),
-        ("Cmd-7 focusSessionControls from History defers focus until Story controls mount (L9)",
-         cmd7FocusSessionControlsFromHistoryHandsOffFocus),
-    ]
+    static var tests: [(String, () -> [String])] {
+        var list: [(String, () -> [String])] = [
+            ("Shortcut recorders stop on click outside, window/app focus loss, and enforce mutual exclusion (H20)",
+             shortcutRecorderFocusAndMutualExclusion),
+            ("Cmd-F routes to Settings search when Settings is key and to History otherwise (H21)",
+             contextualCmdFInSettingsVsHistory),
+            ("Session report Escape monitor only handles Escape in its own key window outside text editing (H22)",
+             escapeKeyMonitorScopedToReportWindowAndNonEditing),
+            ("Settings Smart Search jumps auto-expand collapsed disclosure panels and scroll to targets (H23)",
+             settingsSmartSearchAutoExpandsAndScrolls),
+            ("Replaying or continuing the tour closes Settings, returns to Story, and surfaces the window (H24)",
+             welcomeTourReplayClosesSettingsAndReturnsToStory),
+            ("Find in History from Story focuses on mount once without stealing later normal visits (M22)",
+             findInHistoryFromStoryFocusesOnceWithoutStealingLaterVisits),
+            ("SessionReportCache re-measures visit-timeline column widths when interface zoom changes (M23)",
+             sessionReportCacheRebuildsWidthsOnZoomChange),
+            ("Tooltips, keycaps, hints and tab labels follow customised and cleared shortcuts cleanly (M24)",
+             shortcutTooltipsAndLabelsFollowCustomAndClearedBindings),
+            ("Floating Activity and Category editor panels scroll vertically at 160% zoom (M25)",
+             floatingEditorPanelsScrollAtHighZoom),
+            ("Clear Agent History waits for explicit confirmation before deleting recorded activity (M26)",
+             clearAgentHistoryRequiresConfirmation),
+        ]
+        #if !MAS_BUILD
+        list.append(
+            ("AgentToolsSetupSheet tracks presenting host so Settings and Main Window never open duplicates (M27)",
+             agentToolsSetupSheetTracksPresentingHost)
+        )
+        #endif
+        list.append(
+            ("Cmd-7 focusSessionControls from History defers focus until Story controls mount (L9)",
+             cmd7FocusSessionControlsFromHistoryHandsOffFocus)
+        )
+        return list
+    }
 
     // MARK: - H20
 
@@ -803,7 +812,6 @@ enum UIChromeSettingsAuditFixChecks: CheckSuite {
                 preferences: prefs,
                 archive: archive,
                 socketURL: nil,
-                installer: nil,
                 startsReceiver: false,
                 now: { clock.value })
 
@@ -897,6 +905,7 @@ enum UIChromeSettingsAuditFixChecks: CheckSuite {
 
     // MARK: - M27
 
+    #if !MAS_BUILD
     private static func agentToolsSetupSheetTracksPresentingHost() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
@@ -909,7 +918,6 @@ enum UIChromeSettingsAuditFixChecks: CheckSuite {
                 preferences: AgentActivityPreferences(defaults: defaults),
                 archive: AgentActivityArchive(directory: dir),
                 socketURL: nil,
-                installer: nil,
                 startsReceiver: false)
 
             expect(!model.isPresentingSheet(on: .settings) && !model.isPresentingSheet(on: .mainWindow),
@@ -943,6 +951,7 @@ enum UIChromeSettingsAuditFixChecks: CheckSuite {
             return problems
         }
     }
+    #endif
 
     // MARK: - L9
 

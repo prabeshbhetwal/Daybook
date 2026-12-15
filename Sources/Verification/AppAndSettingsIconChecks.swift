@@ -875,15 +875,17 @@ enum AppAndSettingsIconChecks: CheckSuite {
                 let categoryPanel = CategoryEditorPanelView(
                     model: settings, panelModel: CategoryEditorPanelModel(), editor: CategoryEditorState(),
                     onClose: {}, onSaved: { _, _ in })
-                let updatePanel = UpdateCountdownView(
-                    version: "1.12.0", state: UpdateCountdownState(), onInstall: {}, onLater: {})
 
                 assertHostedOLEDWindowBlack("PopoverView", view: AnyView(popover))
                 assertHostedOLEDWindowBlack("MainWindowView.nativeSheetChrome",
                                             view: AnyView(mainWindow.nativeSheetChrome(Text("Sheet"))))
                 assertHostedOLEDWindowBlack("ActivityEditorPanelView", view: AnyView(activityPanel))
                 assertHostedOLEDWindowBlack("CategoryEditorPanelView", view: AnyView(categoryPanel))
+                #if !MAS_BUILD
+                let updatePanel = UpdateCountdownView(
+                    version: "1.12.0", state: UpdateCountdownState(), onInstall: {}, onLater: {})
                 assertHostedOLEDWindowBlack("UpdateCountdownView", view: AnyView(updatePanel))
+                #endif
 
                 // 3. PopoverView in OLED must not draw a sharp 0-radius border line around its outer corners.
                 if let png = Snapshotter.stillPNG(of: popover.environment(\.colorScheme, .dark),

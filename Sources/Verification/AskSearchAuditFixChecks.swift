@@ -296,13 +296,15 @@ enum AskSearchAuditFixChecks: CheckSuite {
 
     private static func guideRoutingDoesNotHijackCountdownsWhyOrSiteSignal() -> [String] {
         AskLookupChecks.withFixture { f, problems in
-            let cases: [(topic: String, mustContain: String, linkSection: SettingsSection)] = [
+            var cases: [(topic: String, mustContain: String, linkSection: SettingsSection)] = [
                 ("pomodoro countdown", "Pomodoro layers a backwards countdown", .pomodoro),
                 ("break countdown", "menu bar countdown is", .breaks),
                 ("why did my session pause?", "Pause after no input", .away),
                 ("why aren't break reminders firing?", "Break reminders are", .breaks),
-                ("browser site signal", "browser site signal", .tracking),
             ]
+            #if !MAS_BUILD
+            cases.append(("browser site signal", "browser site signal", .tracking))
+            #endif
             for item in cases {
                 let res = AskDaybookGuide.lookup(topic: item.topic, store: f.store)
                 expect(!res.text.contains("Daybook tracks three distinct numbers"),

@@ -184,7 +184,7 @@ enum MASComplianceChecks: CheckSuite {
         let marker = RunMarker(bootSessionID: "boot-1", launchedAt: launched, heartbeat: lastSeen, exit: nil, pid: 100)
 
         // Container-scoped DiagnosticReports path is never treated as readable host crash logs.
-        let containerPath = URL(fileURLWithPath: "/Users/example/Library/Containers/com.prabesh.daybook/Data/Library/Logs/DiagnosticReports")
+        let containerPath = URL(fileURLWithPath: "/tmp/example/Library/Containers/com.prabesh.daybook/Data/Library/Logs/DiagnosticReports")
         expect(!LaunchEvidence.canReadDiagnosticReports(at: containerPath),
                "container DiagnosticReports path must report unreadable", &problems)
 
