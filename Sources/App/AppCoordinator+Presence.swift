@@ -25,12 +25,52 @@ extension AppCoordinator {
             .removeDuplicates()
             .filter { $0 }
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.windowOpener?.open(nil) }
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if self.firstRun.progress?.current.effect != .showHistory {
+                        self.mainWindow.returnToStory()
+                    }
+                    self.windowOpener?.open(nil)
+                }
+            }
             .store(in: &windowRequests)
         reopenRequests
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.windowOpener?.reopen() }
             .store(in: &windowRequests)
+    }
+
+    /// Closes Settings, puts the main window on Story (unless the requested
+    /// chapter itself demonstrates History), starts or repositions the tour,
+    /// and brings the main window forward even when the tour was already open.
+    @MainActor func presentWelcomeTour(from chapter: FirstRunChapter? = nil) {
+        Self.presentWelcomeTour(
+            from: chapter,
+            mainWindow: mainWindow,
+            firstRun: firstRun,
+            windowOpener: windowOpener)
+    }
+
+    @MainActor static func presentWelcomeTour(
+        from chapter: FirstRunChapter? = nil,
+        mainWindow: MainWindowModel,
+        firstRun: FirstRunCoach,
+        windowOpener: WindowOpener?,
+        closeSettings: @MainActor () -> Void = { SettingsWindow.close() }
+    ) {
+        mainWindow.closeSettingsWindow()
+        closeSettings()
+        mainWindow.returnToStory()
+        if firstRun.isActive {
+            firstRun.jump(to: chapter ?? .welcome)
+        } else {
+            firstRun.begin(at: chapter)
+        }
+        if firstRun.progress?.current.effect == .showHistory {
+            mainWindow.open(tab: .review)
+        }
+        windowOpener?.open(nil)
     }
 }
 

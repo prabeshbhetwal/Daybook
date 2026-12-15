@@ -6,19 +6,33 @@ import SwiftUI
 /// it is always there to type into.
 struct HistoryFindBar: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     /// Bumped by ⌘F; each bump puts the cursor in the field.
     let focusRequest: Int
+    /// True when `focusRequest` arrived before this bar mounted (e.g. ⌘F from
+    /// Story), so it claims focus once without stealing focus on later visits.
+    var hasPendingFocus: Bool = false
+    var onConsumeFocusRequest: (() -> Void)? = nil
     /// "12 sessions", shown in the field while a search runs.
     var matchCount: String?
     /// Reads the unread words on Return; nil where there is no store to read.
     var rescue: SearchRescue?
     @FocusState private var fieldFocused: Bool
+    @State private var handledFocusRequest = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.undoManager) private var undoManager
     @Environment(\.rendersStill) private var rendersStill
 
-    static let searchableHint = "Searches session names, old names, notes, named breaks, apps, "
-        + "categories, dates and times of day. Command F puts the cursor here."
+    static var searchableHint: String {
+        searchableHint(for: AppShortcutCatalog.shared.shortcut(for: .findInHistory))
+    }
+
+    static func searchableHint(for shortcut: AppShortcut?) -> String {
+        let base = "Searches session names, old names, notes, named breaks, apps, "
+            + "categories, dates and times of day."
+        guard let spoken = shortcut?.spoken, !spoken.isEmpty else { return base }
+        return "\(base) \(spoken) puts the cursor here."
+    }
     private static let generalPrompt = "Search names, notes, apps, dates"
     static let exampleSeconds: TimeInterval = 3.5
 
@@ -46,7 +60,18 @@ struct HistoryFindBar: View {
                 }
             }
         }
-        .onChange(of: focusRequest) { fieldFocused = true }
+        .onChange(of: focusRequest, initial: true) { oldValue, newValue in
+            let isInitial = oldValue == newValue
+            let shouldFocus = isInitial
+                ? (hasPendingFocus || (onConsumeFocusRequest == nil && newValue > handledFocusRequest))
+                : (newValue != handledFocusRequest)
+            guard shouldFocus else { return }
+            handledFocusRequest = newValue
+            onConsumeFocusRequest?()
+            // Wait one run-loop turn when History mounts after a workspace swap
+            // so the text field exists in the window before claiming focus.
+            DispatchQueue.main.async { fieldFocused = true }
+        }
     }
 
     // MARK: Field
@@ -66,7 +91,7 @@ struct HistoryFindBar: View {
                     .onExitCommand { fieldFocused = false }
                     .onSubmit { rescue?.rescue(undoManager: undoManager) }
                     .accessibilityLabel("Find a session")
-                    .accessibilityHint(Self.searchableHint)
+                    .accessibilityHint(Self.searchableHint(for: shortcuts.shortcut(for: .findInHistory)))
             }
             if let rescue { HistoryRescueSpinner(rescue: rescue) }
             if !query.isEmpty {
@@ -91,8 +116,8 @@ struct HistoryFindBar: View {
                 .help("Clear Search")
                 .accessibilityLabel("Clear search")
                 .transition(.opacity)
-            } else if !fieldFocused {
-                keycap.transition(.opacity)
+            } else if !fieldFocused, let glyphs = shortcuts.glyphs(for: .findInHistory) {
+                keycap(glyphs).transition(.opacity)
             }
         }
         .padding(.horizontal, Tokens.Space.m)
@@ -144,8 +169,8 @@ struct HistoryFindBar: View {
             .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
     }
 
-    private var keycap: some View {
-        Text("⌘F")
+    private func keycap(_ glyphs: String) -> some View {
+        Text(glyphs)
             .font(Tokens.Typography.caption)
             .foregroundStyle(StoryStyle.supportingInk)
             .padding(.horizontal, 6.zoomed)

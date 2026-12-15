@@ -210,6 +210,7 @@ enum FocusHeroChromePart: Equatable {
 
 struct FocusHero: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     var intentFocused: FocusState<Bool>.Binding
     var compact = false
     /// Whether this consumer has a window's worth of horizontal room. `compact`
@@ -835,22 +836,24 @@ struct FocusHero: View {
     // keyboard route is discoverable from the pointer.
 
     private var startHelp: String {
-        "Starts a focus session (\(SessionShortcut.start.glyphs))"
+        shortcuts.tooltip("Starts a focus session", for: .startFocus)
     }
 
     private var pauseHelp: String {
-        "Pauses the focus clock; app use is still recorded (\(SessionShortcut.pauseOrResume.glyphs))"
+        shortcuts.tooltip("Pauses the focus clock; app use is still recorded", for: .pauseOrResume)
     }
 
     private var resumeHelp: String {
-        store.isAway
-            ? "Ends your time away and starts the focus clock again (\(SessionShortcut.pauseOrResume.glyphs))"
-            : "Starts the focus clock again (\(SessionShortcut.pauseOrResume.glyphs))"
+        shortcuts.tooltip(
+            store.isAway
+                ? "Ends your time away and starts the focus clock again"
+                : "Starts the focus clock again",
+            for: .pauseOrResume)
     }
 
     /// Away is Pause that also stops recording app use: nobody is at the Mac.
     private var awayHelp: String {
-        "Stops counting focus and app use until you're back (\(SessionShortcut.stepAway.glyphs))"
+        shortcuts.tooltip("Stops counting focus and app use until you're back", for: .stepAway)
     }
 
     /// A secondary action wherever a break may begin: the composition says
@@ -863,9 +866,10 @@ struct FocusHero: View {
     }
 
     private var stopHelp: String {
-        "Ends this session and records it. A stretch under "
-            + "\(Int(store.engine.store.minimumRecordedSession)) seconds is not kept "
-            + "(\(SessionShortcut.stop.glyphs))."
+        shortcuts.tooltip(
+            "Ends this session and records it. A stretch under "
+                + "\(Int(store.engine.store.minimumRecordedSession)) seconds is not kept.",
+            for: .stopSession)
     }
 }
 

@@ -190,7 +190,11 @@ private struct WindowShortcutsSection: View {
                         shortcut: current,
                         isRecording: isRecording,
                         onToggleRecording: { active in
-                            recordingAction = active ? action : nil
+                            if active {
+                                recordingAction = action
+                            } else if recordingAction == action {
+                                recordingAction = nil
+                            }
                             if active && errorAction == action {
                                 errorAction = nil
                                 errorMessage = nil

@@ -8,6 +8,36 @@ import SwiftUI
 enum SettingsWindow {
     static let id = "settings"
 
+    /// Weak reference to the live Settings NSWindow registered by
+    /// `SettingsWindowChrome`, so contextual commands (⌘F) and tour replay
+    /// can identify or close Settings reliably without relying on SwiftUI's
+    /// internal window identifier naming.
+    @MainActor private static weak var hostedWindow: NSWindow?
+
+    @MainActor static func register(_ window: NSWindow) {
+        hostedWindow = window
+    }
+
+    @MainActor static func isKeyWindow() -> Bool {
+        isKeyWindow(NSApp?.keyWindow)
+    }
+
+    @MainActor static func isKeyWindow(_ keyWindow: NSWindow?) -> Bool {
+        guard let keyWindow else { return false }
+        if let hostedWindow, keyWindow === hostedWindow { return true }
+        return keyWindow.identifier?.rawValue == id
+    }
+
+    /// Closes the Settings window when another flow (such as replaying the
+    /// welcome tour over Story) asks to dismiss it.
+    @MainActor static func close() {
+        hostedWindow?.close()
+        for window in NSApp?.windows ?? []
+            where window !== hostedWindow && window.identifier?.rawValue == id {
+            window.close()
+        }
+    }
+
     /// Brings the window forward from anywhere: a menu, the menu bar panel or
     /// the main window. An app without a Dock icon opens it behind the front
     /// app unless it activates first.
@@ -42,6 +72,7 @@ private struct SettingsWindowChrome: NSViewRepresentable {
         /// resets the window's size limits.
         func apply() {
             guard let window else { return }
+            SettingsWindow.register(window)
             if !window.styleMask.contains(.fullSizeContentView) {
                 window.styleMask.insert(.fullSizeContentView)
             }
@@ -64,6 +95,7 @@ struct SettingsWindowContent: View {
     @ObservedObject var settings: SettingsModel
     @ObservedObject var navigation: MainWindowModel
     let store: SessionStore
+    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         SettingsView(model: settings, navigation: navigation)
@@ -94,6 +126,10 @@ struct SettingsWindowContent: View {
             .environment(\.haptics) { moment in settings.playHaptic(moment) }
             // Keep native neutral macOS button bezels and segmented pickers;
             // accent tint is applied selectively to switches, links and focus rings.
+            .onChange(of: navigation.settingsCloseRequest) { _, _ in
+                SettingsWindow.close()
+                dismissWindow(id: SettingsWindow.id)
+            }
             // Closing the window is closing Settings. A sheet the main window
             // opened since is not this window's to take down.
             .onDisappear { if navigation.sheet == .settings { navigation.closeSheet() } }

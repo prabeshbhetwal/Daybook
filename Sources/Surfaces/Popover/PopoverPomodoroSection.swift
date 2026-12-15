@@ -5,6 +5,7 @@ import SwiftUI
 /// actions (`Pause`, `End`) are never confused with the focus session's own controls.
 struct PopoverPomodoroSection: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     var dense = false
     var onOpenSettings: () -> Void = {}
 
@@ -48,7 +49,7 @@ struct PopoverPomodoroSection: View {
                     store.startPomodoro()
                 }
                 .disabled(!store.canStartPomodoro)
-                .help(store.pomodoroStartDisabledReason ?? "Starts Pomodoro (\(SessionShortcut.pomodoro.glyphs))")
+                .help(store.pomodoroStartDisabledReason ?? shortcuts.tooltip("Starts Pomodoro", for: .togglePomodoro))
 
                 PomodoroQuickMenu(store: store, onOpenSettings: onOpenSettings)
             }
@@ -131,9 +132,9 @@ struct PopoverPomodoroSection: View {
             .accessibilityLabel(paused ? "Resume Pomodoro" : "Pause Pomodoro")
             .help(paused
                   ? (store.canResumePomodoro
-                     ? "Resumes the Pomodoro timer (\(SessionShortcut.pausePomodoro.glyphs))"
+                     ? shortcuts.tooltip("Resumes the Pomodoro timer", for: .pausePomodoro)
                      : "Resume your focus session to continue Pomodoro")
-                  : "Pauses only Pomodoro; your session keeps running (\(SessionShortcut.pausePomodoro.glyphs))")
+                  : shortcuts.tooltip("Pauses only Pomodoro; your session keeps running", for: .pausePomodoro))
         case .workOvertime:
             if store.canTakeBreak {
                 let breakMin = PomodoroConfig.wholeMinutes(pomo.nextBreakLength)
@@ -174,7 +175,7 @@ struct PopoverPomodoroSection: View {
                                   fillsWidth: true) {
                     store.stopPomodoro()
                 }
-                .help("Ends Pomodoro; your focus session keeps running (\(SessionShortcut.pomodoro.glyphs))")
+                .help(shortcuts.tooltip("Ends Pomodoro; your focus session keeps running", for: .togglePomodoro))
             }
         case .workOvertime:
             EqualWidthRow(spacing: Tokens.Space.xs) {
@@ -199,7 +200,7 @@ struct PopoverPomodoroSection: View {
                                   fillsWidth: true) {
                     store.stopPomodoro()
                 }
-                .help("Ends Pomodoro; your focus session keeps running (\(SessionShortcut.pomodoro.glyphs))")
+                .help(shortcuts.tooltip("Ends Pomodoro; your focus session keeps running", for: .togglePomodoro))
             }
         case .awaitingNextRound:
             HStack(spacing: Tokens.Space.xs) {
@@ -212,7 +213,7 @@ struct PopoverPomodoroSection: View {
                                   spoken: "End Pomodoro") {
                     store.stopPomodoro()
                 }
-                .help("Ends Pomodoro; your focus session keeps running")
+                .help(shortcuts.tooltip("Ends Pomodoro; your focus session keeps running", for: .togglePomodoro))
             }
         case .onBreak:
             EmptyView()
@@ -421,6 +422,7 @@ private struct PomodoroLayoutMenu: View {
 /// observing `store.clock` in its own leaf view so the toolbar stays off 1 Hz.
 struct PomodoroChromeControl: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     var onOpenSettings: () -> Void
     @State private var popoverOpen = false
 
@@ -438,9 +440,8 @@ struct PomodoroChromeControl: View {
             }
         }
         .buttonStyle(PressableStyle())
-        .help(store.isPomodoroActive
-              ? "Pomodoro controls (\(SessionShortcut.pomodoro.glyphs))"
-              : "Start Pomodoro (\(SessionShortcut.pomodoro.glyphs))")
+        .help(shortcuts.tooltip(store.isPomodoroActive ? "Pomodoro controls" : "Start Pomodoro",
+                                for: .togglePomodoro))
         .accessibilityLabel(store.isPomodoroActive ? "Pomodoro controls" : "Start Pomodoro")
         .popover(isPresented: $popoverOpen, arrowEdge: .bottom) {
             PopoverPomodoroSection(store: store, dense: true, onOpenSettings: {

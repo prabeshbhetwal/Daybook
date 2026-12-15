@@ -51,7 +51,7 @@ private struct LabsDisclosurePanel: View {
                 }
             }
         }
-        .onChange(of: highlightedPanel) { _, panel in
+        .onChange(of: highlightedPanel, initial: true) { _, panel in
             if panel == "Hand off to agent" { isExpanded = true }
         }
     }

@@ -22,8 +22,9 @@ struct MainWindowCommands: Commands {
             Button("History") { route(to: .review) }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showHistory))
             Button("Find in History") {
-                navigation.findInHistory()
-                revealMainWindow()
+                if navigation.performFindCommand(settingsWindowIsKey: SettingsWindow.isKeyWindow()) {
+                    revealMainWindow()
+                }
             }
             .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .findInHistory))
             Button("Go to Date…") {

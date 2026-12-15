@@ -564,12 +564,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Settings is a panel over the story and the welcome points at the story,
-    /// so the panel comes down with it.
+    /// Settings is its own window and the welcome points at the story, so
+    /// replaying or continuing the tour closes Settings, returns to Story and
+    /// brings the main window forward.
     private func replayWelcome(from chapter: FirstRunChapter? = nil) {
         Task { @MainActor in
-            self.mainWindow.closeSheet()
-            self.firstRun.begin(at: chapter)
+            self.presentWelcomeTour(from: chapter)
         }
     }
 

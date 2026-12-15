@@ -192,6 +192,7 @@ struct HistorySessionPick: Hashable {
     /// Asks History's search field for the cursor (⌘F). The field is always
     /// shown; the journal narrows to matches while a query or filter is active.
     @Published private(set) var historySearchFocusRequest = 0
+    private var consumedHistorySearchFocusRequest = 0
     /// Asks History's chrome to open its calendar (⌘J, Go to Date…). Counted,
     /// so asking twice is two requests.
     @Published private(set) var historyCalendarRequest = 0
@@ -209,6 +210,8 @@ struct HistorySessionPick: Hashable {
     @Published private(set) var settingsHighlightToken: UInt64 = 0
     /// Counter bumped when ⌘F asks the Settings top search bar for focus.
     @Published private(set) var settingsSearchFocusRequest: UInt64 = 0
+    /// Counter bumped when another flow asks the Settings window to close.
+    @Published private(set) var settingsCloseRequest: UInt64 = 0
     /// Pre-filled search text for Settings › App categories when jumped to from
     /// a timeline app row or session report.
     @Published var appCategorySearch: String = ""
@@ -636,6 +639,26 @@ struct HistorySessionPick: Hashable {
         settingsSearchFocusRequest &+= 1
     }
 
+    /// Asks the Settings window to close itself (e.g. before replaying the
+    /// welcome tour over Story).
+    func closeSettingsWindow() {
+        if sheet == .settings { closeSheet() }
+        settingsCloseRequest &+= 1
+    }
+
+    /// Routes the Find command (⌘F) contextually: when Settings is key it
+    /// focuses Search Daybook; otherwise it opens History and focuses History
+    /// search. Returns true when the main window should be brought forward.
+    @discardableResult
+    func performFindCommand(settingsWindowIsKey: Bool) -> Bool {
+        if settingsWindowIsKey {
+            focusSettingsSearch()
+            return false
+        }
+        findInHistory()
+        return true
+    }
+
     /// Opens Settings › Activities on App categories, optionally pre-filling
     /// the app search box so jumping from a timeline or report row lands right
     /// on that app.
@@ -710,10 +733,22 @@ struct HistorySessionPick: Hashable {
     }
 
     func returnToStory() {
+        consumeHistorySearchFocus()
         animated(Tokens.Motion.swap) {
             sheet = nil
             workspace = .story
         }
+    }
+
+    /// True when `findInHistory()` was requested before `HistoryFindBar`
+    /// mounted, so it can claim focus on mount without stealing focus on later
+    /// normal History visits.
+    var hasPendingHistorySearchFocus: Bool {
+        historySearchFocusRequest != consumedHistorySearchFocusRequest
+    }
+
+    func consumeHistorySearchFocus() {
+        consumedHistorySearchFocusRequest = historySearchFocusRequest
     }
 
     /// History, with the cursor in its search field.

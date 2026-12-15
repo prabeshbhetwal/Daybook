@@ -29,6 +29,7 @@ enum AskLayout {
 /// while they are the same, and the chat is drawn when `model` changes.
 struct AskPanel: View {
     @ObservedObject var model: AskModel
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     /// Where a source, in the text or in the list, opens, and what closes the panel.
     /// Not observed: the panel reads nothing of it.
     let navigation: MainWindowModel
@@ -56,7 +57,9 @@ struct AskPanel: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: Tokens.Space.s)
             AskNewChatButton(model: model)
-            IconButton(systemImage: "xmark", help: "Close Ask (⌘K)", action: navigation.closeAskPanel)
+            IconButton(systemImage: "xmark",
+                       help: shortcuts.tooltip("Close Ask", for: .askDaybook),
+                       action: navigation.closeAskPanel)
         }
         .padding(.horizontal, Tokens.Space.xl)
         .padding(.vertical, Tokens.Space.m)
