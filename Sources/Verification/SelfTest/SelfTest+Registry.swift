@@ -283,6 +283,7 @@ extension SelfTest {
             + BreaksPomodoroAuditFixChecks.tests
             + SessionsPresenceAuditFixChecks.tests
             + PersistenceProjectionsAuditFixChecks.tests
+            + AskSearchAuditFixChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

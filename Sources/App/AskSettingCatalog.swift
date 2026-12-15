@@ -63,12 +63,54 @@ enum AskSettingCatalog {
                 offers: [offer])
         }
 
+        func proposeAppPurpose(for matchedApp: (key: String, value: String)) -> AskLookupResult {
+            let currentPurpose = store.appPurpose(matchedApp.key)
+            let previousOverride = PurposeMap.override(for: matchedApp.key, in: store.purposeOverrides)?.rawValue ?? ""
+            if valFold == "reset" || valFold == "default" || valFold == "auto" {
+                return propose(idKey: "appPurpose:\(matchedApp.key)",
+                               title: "\(matchedApp.value) category",
+                               section: .appCategories, sectionTitle: "Activities",
+                               currentRaw: previousOverride, proposedRaw: "",
+                               currentLabel: currentPurpose.displayName, proposedLabel: "Automatic default")
+            }
+            guard let nextPurpose = parseAppPurpose(valFold) else {
+                let names = AppPurpose.allCases.map(\.displayName).joined(separator: ", ")
+                return AskLookupResult(text: "App categories support: \(names), or Default.",
+                                       links: [settingsLink(.appCategories, "Activities")])
+            }
+            return propose(idKey: "appPurpose:\(matchedApp.key)",
+                           title: "\(matchedApp.value) category",
+                           section: .appCategories, sectionTitle: "Activities",
+                           currentRaw: previousOverride, proposedRaw: nextPurpose.rawValue,
+                           currentLabel: currentPurpose.displayName, proposedLabel: nextPurpose.displayName)
+        }
+
+        // 0. Explicit per-app category overrides (checked first so app names like
+        // Zoom, Docker, or Shortcuts are never hijacked by general setting matchers).
+        let isDefaultSessionCategory = matches(key, ["default category", "new sessions start as",
+                                                     "default work type", "session category"])
+        if !isDefaultSessionCategory && matches(key, ["app category", "app purpose", "category", "purpose"]) {
+            let appQuery = extractAppCategoryQuery(from: key)
+            if !appQuery.isEmpty, let matchedApp = deterministicAppMatch(appQuery, in: store.historyAppNames) {
+                return proposeAppPurpose(for: matchedApp)
+            }
+            let targetName = appQuery.isEmpty ? rawSetting : appQuery
+            return openOnly(title: rawSetting.isEmpty ? "App categories" : rawSetting,
+                            section: .appCategories, sectionTitle: "Activities",
+                            reason: "I couldn't find “\(targetName)” in your recorded apps. Manage app categories in Settings › Activities.")
+        }
+        if !isDefaultSessionCategory,
+           let exactApp = exactAppMatch(key, in: store.historyAppNames),
+           valFold == "reset" || valFold == "default" || valFold == "auto" || parseAppPurpose(valFold) != nil {
+            return proposeAppPurpose(for: exactApp)
+        }
+
         // 1. Sensitive / system / privacy / complex settings -> Open Settings card only
         if matches(key, ["login", "open at login", "startup"]) {
             return openOnly(title: "Open at login", section: .general, sectionTitle: "General",
                             reason: "Open at login registers a macOS login item, so it must be toggled directly in Settings › General.")
         }
-        if matches(key, ["shortcut", "hotkey", "keyboard"]) {
+        if matchesWord(key, ["shortcut", "shortcuts", "hotkey", "hotkeys", "keyboard"]) {
             return openOnly(title: "Global shortcut", section: .keyboard, sectionTitle: "Keyboard",
                             reason: "The global keyboard shortcut needs a key-chord capture in Settings › Keyboard.")
         }
@@ -96,13 +138,123 @@ enum AskSettingCatalog {
             return openOnly(title: "Updates", section: .updates, sectionTitle: "About & Updates",
                             reason: "Automatic update settings are managed in Settings › About & Updates.")
         }
-        if matches(key, ["hand off", "handoff", "labs"]) {
+        if matches(key, ["hand off", "handoff"]) || matchesWord(key, ["labs"]) {
             return openOnly(title: "Hand off to agent", section: .labs, sectionTitle: "AI & Agents",
                             reason: "Experimental hand-off must be opted into under Experimental (Labs) in Settings › AI & Agents.")
         }
         if matches(key, ["activity rule"]) {
             return openOnly(title: "Activity rules", section: .activities, sectionTitle: "Automation",
                             reason: "Activity rules and rule automation are managed in Settings › Automation.")
+        }
+
+        // 1b. Pomodoro timer settings (checked before General menu-bar & Break matchers so
+        // Pomodoro keys like "pomodoro menu bar icon", "pomodoro cycle mode", or
+        // "pomodoro countdown" never hijack into General or Break rhythm).
+        if matches(key, ["pomodoro menu bar icon", "pomodoro icon", "pomodoro ring"]) {
+            let target: PomodoroMenuBarIcon?
+            if valFold.contains("deplet") || valFold.contains("pomodoro ring") {
+                target = .depletingPomodoroRing
+            } else if valFold.contains("goal") || valFold.contains("timer") {
+                target = .goalRingAndTimerMark
+            } else {
+                target = nil
+            }
+            guard let target else {
+                return AskLookupResult(text: "Pomodoro menu bar icon supports Goal ring + timer or Pomodoro ring.",
+                                       links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroMenuBarIcon", title: "Pomodoro menu bar icon", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: prefs.pomodoroMenuBarIcon.rawValue, proposedRaw: target.rawValue,
+                           currentLabel: prefs.pomodoroMenuBarIcon.title, proposedLabel: target.title)
+        }
+
+        if matches(key, ["pomodoro menu bar", "pomodoro display", "pomodoro layout", "pomodoro side"]) {
+            let target: PomodoroMenuBarMode?
+            if valFold.contains("session only") || valFold.contains("hide") || valFold == "off" {
+                target = .sessionOnly
+            } else if valFold.contains("pomodoro only") || valFold.contains("replace") {
+                target = .pomodoroOnly
+            } else if valFold.contains("pomodoro left") || (valFold.contains("left") && !valFold.contains("session left")) {
+                target = .pomodoroLeftSessionRight
+            } else if valFold.contains("session left") || valFold.contains("right") || valFold.contains("both") || valFold.contains("side") {
+                target = .sessionLeftPomodoroRight
+            } else {
+                target = nil
+            }
+            guard let target else {
+                return AskLookupResult(text: "Pomodoro menu bar display supports Pomodoro only, Pomodoro · Session, Session · Pomodoro, or Session only.",
+                                       links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroMenuBarMode", title: "Pomodoro in menu bar", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: prefs.pomodoroMenuBarMode.rawValue, proposedRaw: target.rawValue,
+                           currentLabel: prefs.pomodoroMenuBarMode.title, proposedLabel: target.title)
+        }
+
+        if matches(key, ["pomodoro format", "countdown format"]) {
+            let target: PomodoroMenuBarFormat?
+            if valFold.contains("second") || valFold.contains("24:35") || valFold.contains("mm:ss") {
+                target = .minutesAndSeconds
+            } else if valFold.contains("minute") || valFold.contains("calm") || valFold.contains("25m") {
+                target = .calmMinutes
+            } else {
+                target = nil
+            }
+            guard let target else {
+                return AskLookupResult(text: "Pomodoro countdown format supports 24:35 (minutes and seconds) or 25m (calm minutes).",
+                                       links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroMenuBarFormat", title: "Pomodoro countdown format", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: prefs.pomodoroMenuBarFormat.rawValue, proposedRaw: target.rawValue,
+                           currentLabel: prefs.pomodoroMenuBarFormat.title, proposedLabel: target.title)
+        }
+
+        if matches(key, ["pomodoro preset"]) {
+            let target: PomodoroPreset?
+            if valFold.contains("classic") || valFold.contains("25") { target = .classic }
+            else if valFold.contains("extend") || valFold.contains("50") { target = .extended }
+            else if valFold.contains("sprint") || valFold.contains("15") { target = .sprint }
+            else if valFold.contains("custom") { target = .custom }
+            else { target = nil }
+            guard let target else {
+                return AskLookupResult(text: "Pomodoro preset supports Classic (25/5), Extended (50/10), Short sprint (15/3), or Custom.",
+                                       links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroPreset", title: "Pomodoro preset", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: prefs.pomodoroPreset.rawValue, proposedRaw: target.rawValue,
+                           currentLabel: prefs.pomodoroPreset.pickerTitle, proposedLabel: target.pickerTitle)
+        }
+
+        if matches(key, ["pomodoro auto-start break", "pomodoro auto start break", "auto-start break", "auto start break"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Auto-start breaks supports On or Off.", links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroAutoStartBreak", title: "Auto-start breaks", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: flagRaw(prefs.pomodoroAutoStartBreak), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.pomodoroAutoStartBreak), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["pomodoro auto-start next", "auto-start next round", "auto start next round"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Auto-start next round supports On or Off.", links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroAutoStartNextRound", title: "Auto-start next round after break", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: flagRaw(prefs.pomodoroAutoStartNextRound), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.pomodoroAutoStartNextRound), proposedLabel: flagLabel(flag))
+        }
+
+        if matches(key, ["pomodoro sound", "round end sound"]) {
+            guard let flag = parseBool(valFold) else {
+                return AskLookupResult(text: "Pomodoro round-end sound supports On or Off.", links: [settingsLink(.pomodoro, "Pomodoro")])
+            }
+            return propose(idKey: "pomodoroWorkEndSound", title: "Play a sound when a round ends", section: .pomodoro, sectionTitle: "Pomodoro",
+                           currentRaw: flagRaw(prefs.pomodoroWorkEndSound), proposedRaw: flagRaw(flag),
+                           currentLabel: flagLabel(prefs.pomodoroWorkEndSound), proposedLabel: flagLabel(flag))
+        }
+
+        if matchesWord(key, ["pomodoro", "pomo"]) && !matches(key, ["break rhythm", "rhythm"]) {
+            return openOnly(title: rawSetting.isEmpty ? "Pomodoro" : rawSetting,
+                            section: .pomodoro, sectionTitle: "Pomodoro",
+                            reason: "Configure “\(rawSetting.isEmpty ? "Pomodoro" : rawSetting)” in Settings › Pomodoro.")
         }
 
         // 2. Safe, reversible settings
@@ -122,7 +274,11 @@ enum AskSettingCatalog {
             if valFold.contains("dark") { target = .dark }
             else if valFold.contains("light") { target = .light }
             else if valFold.contains("system") || valFold.contains("auto") { target = .system }
-            else { target = nil }
+            else if let flag = parseBool(valFold) {
+                if matches(key, ["dark mode", "dark"]) { target = flag ? .dark : .light }
+                else if matches(key, ["light mode", "light"]) { target = flag ? .light : .dark }
+                else { target = nil }
+            } else { target = nil }
             guard let target else {
                 return AskLookupResult(text: "Appearance supports System, Light, or Dark.",
                                        links: [settingsLink(.appearance, "Appearance")])
@@ -133,9 +289,15 @@ enum AskSettingCatalog {
                            proposedLabel: AskDaybookGuide.appearanceLabel(target.rawValue))
         }
 
-        if matches(key, ["density", "compact"]) {
-            let target: InterfaceDensity? = valFold.contains("compact") ? .compact
-                : (valFold.contains("comfort") || valFold.contains("normal") || valFold.contains("regular")) ? .comfortable : nil
+        if matches(key, ["density", "compact", "comfortable"]) {
+            let target: InterfaceDensity?
+            if valFold.contains("compact") { target = .compact }
+            else if valFold.contains("comfort") || valFold.contains("normal") || valFold.contains("regular") { target = .comfortable }
+            else if let flag = parseBool(valFold) {
+                if matches(key, ["compact"]) { target = flag ? .compact : .comfortable }
+                else if matches(key, ["comfortable"]) { target = flag ? .comfortable : .compact }
+                else { target = nil }
+            } else { target = nil }
             guard let target else {
                 return AskLookupResult(text: "Interface density supports Comfortable or Compact.",
                                        links: [settingsLink(.appearance, "Appearance")])
@@ -146,7 +308,7 @@ enum AskSettingCatalog {
                            proposedLabel: target == .compact ? "Compact" : "Comfortable")
         }
 
-        if matches(key, ["zoom", "scale", "text size"]) {
+        if matchesWord(key, ["zoom", "scale", "text size"]) {
             guard let pct = parseZoomPercent(valFold), let snapped = nearestInt(pct, in: zoomOptions) else {
                 return AskLookupResult(text: "Zoom supports 80% to 160% in 10% steps (e.g. 90%, 100%, 110%, 120%).",
                                        links: [settingsLink(.appearance, "Appearance")])
@@ -157,8 +319,14 @@ enum AskSettingCatalog {
         }
 
         if matches(key, ["ask placement", "open ask", "side panel", "ask panel", "ask sheet"]) {
-            let target: AskPlacement? = valFold.contains("panel") || valFold.contains("side") ? .panel
-                : valFold.contains("sheet") ? .sheet : nil
+            let target: AskPlacement?
+            if valFold.contains("panel") || valFold.contains("side") { target = .panel }
+            else if valFold.contains("sheet") { target = .sheet }
+            else if let flag = parseBool(valFold) {
+                if matches(key, ["side panel", "ask panel", "panel"]) { target = flag ? .panel : .sheet }
+                else if matches(key, ["ask sheet", "sheet"]) { target = flag ? .sheet : .panel }
+                else { target = nil }
+            } else { target = nil }
             guard let target else {
                 return AskLookupResult(text: "Open Ask in supports Sheet or Side panel.",
                                        links: [settingsLink(.aiAgents, "AI & Agents")])
@@ -220,15 +388,32 @@ enum AskSettingCatalog {
             guard let flag = parseBool(valFold) else {
                 return AskLookupResult(text: "Show icon in menu bar supports On or Off.", links: [settingsLink(.general, "General")])
             }
+            let current = prefs.showsMenuBarIcon
+            if current == flag {
+                return AskLookupResult(
+                    text: AskFacts.capped("Show icon in menu bar is already set to \(flagLabel(current))."),
+                    links: [settingsLink(.general, "General")])
+            }
+            // Capture the current dockIconMode so Undo restores it after hiding the menu bar icon forced Dock to Always.
+            let currentRaw = "\(flagRaw(current)):\(prefs.dockIconModeRawValue)"
+            let proposedRaw = flagRaw(flag)
             return propose(idKey: "showsMenuBarIcon", title: "Show icon in menu bar", section: .general, sectionTitle: "General",
-                           currentRaw: flagRaw(prefs.showsMenuBarIcon), proposedRaw: flagRaw(flag),
-                           currentLabel: flagLabel(prefs.showsMenuBarIcon), proposedLabel: flagLabel(flag))
+                           currentRaw: currentRaw, proposedRaw: proposedRaw,
+                           currentLabel: flagLabel(current), proposedLabel: flagLabel(flag))
         }
 
-        if matches(key, ["dock"]) {
-            let target: DockIconMode? = valFold.contains("always") ? .always
-                : (valFold.contains("never") || valFold == "off" || valFold.contains("hide")) ? .never
-                : (valFold.contains("window") || valFold.contains("open")) ? .whileWindowOpen : nil
+        if matchesWord(key, ["dock", "dock icon", "dock mode"]) {
+            guard prefs.showsMenuBarIcon else {
+                return AskLookupResult(
+                    text: "Dock icon stays Always while the menu bar icon is hidden. Turn Show icon in menu bar on in Settings › General first.",
+                    links: [settingsLink(.general, "General")])
+            }
+            let target: DockIconMode?
+            if valFold.contains("always") { target = .always }
+            else if valFold.contains("never") || valFold.contains("hide") { target = .never }
+            else if valFold.contains("window") || valFold.contains("open") { target = .whileWindowOpen }
+            else if let flag = parseBool(valFold) { target = flag ? .always : .never }
+            else { target = nil }
             guard let target else {
                 return AskLookupResult(text: "Dock icon supports While window is open, Always, or Never.", links: [settingsLink(.general, "General")])
             }
@@ -321,6 +506,10 @@ enum AskSettingCatalog {
         }
 
         if matches(key, ["auto session", "automatic session", "guess session"]) {
+            if prefs.activityRuleAutomationEnabled {
+                return openOnly(title: "Automatic sessions", section: .activities, sectionTitle: "Automation",
+                                reason: "Activity rules are currently driving automatic sessions (so “Guess sessions from the app in front” is off and disabled). Manage activity rules in Settings › Automation.")
+            }
             guard let flag = parseBool(valFold) else {
                 return AskLookupResult(text: "Automatic sessions supports On or Off.", links: [settingsLink(.automatic, "Automation")])
             }
@@ -348,109 +537,7 @@ enum AskSettingCatalog {
                            currentLabel: flagLabel(prefs.remindersEnabled), proposedLabel: flagLabel(flag))
         }
 
-        // Pomodoro timer settings (checked before broad break-rhythm matcher)
-        if matches(key, ["pomodoro menu bar", "pomodoro display", "pomodoro layout", "pomodoro side"]) {
-            let target: PomodoroMenuBarMode?
-            if valFold.contains("session only") || valFold.contains("hide") || valFold == "off" {
-                target = .sessionOnly
-            } else if valFold.contains("pomodoro only") || valFold.contains("replace") {
-                target = .pomodoroOnly
-            } else if valFold.contains("pomodoro left") || (valFold.contains("left") && !valFold.contains("session left")) {
-                target = .pomodoroLeftSessionRight
-            } else if valFold.contains("session left") || valFold.contains("right") || valFold.contains("both") || valFold.contains("side") {
-                target = .sessionLeftPomodoroRight
-            } else {
-                target = nil
-            }
-            guard let target else {
-                return AskLookupResult(text: "Pomodoro menu bar display supports Pomodoro only, Pomodoro · Session, Session · Pomodoro, or Session only.",
-                                       links: [settingsLink(.pomodoro, "Pomodoro")])
-            }
-            return propose(idKey: "pomodoroMenuBarMode", title: "Pomodoro in menu bar", section: .pomodoro, sectionTitle: "Pomodoro",
-                           currentRaw: prefs.pomodoroMenuBarMode.rawValue, proposedRaw: target.rawValue,
-                           currentLabel: prefs.pomodoroMenuBarMode.title, proposedLabel: target.title)
-        }
-
-        if matches(key, ["pomodoro format", "countdown format"]) {
-            let target: PomodoroMenuBarFormat?
-            if valFold.contains("second") || valFold.contains("24:35") || valFold.contains("mm:ss") {
-                target = .minutesAndSeconds
-            } else if valFold.contains("minute") || valFold.contains("calm") || valFold.contains("25m") {
-                target = .calmMinutes
-            } else {
-                target = nil
-            }
-            guard let target else {
-                return AskLookupResult(text: "Pomodoro countdown format supports 24:35 (minutes and seconds) or 25m (calm minutes).",
-                                       links: [settingsLink(.pomodoro, "Pomodoro")])
-            }
-            return propose(idKey: "pomodoroMenuBarFormat", title: "Pomodoro countdown format", section: .pomodoro, sectionTitle: "Pomodoro",
-                           currentRaw: prefs.pomodoroMenuBarFormat.rawValue, proposedRaw: target.rawValue,
-                           currentLabel: prefs.pomodoroMenuBarFormat.title, proposedLabel: target.title)
-        }
-
-        if matches(key, ["pomodoro icon", "pomodoro ring"]) {
-            let target: PomodoroMenuBarIcon?
-            if valFold.contains("deplet") || valFold.contains("pomodoro ring") {
-                target = .depletingPomodoroRing
-            } else if valFold.contains("goal") || valFold.contains("timer") {
-                target = .goalRingAndTimerMark
-            } else {
-                target = nil
-            }
-            guard let target else {
-                return AskLookupResult(text: "Pomodoro menu bar icon supports Goal ring + timer or Pomodoro ring.",
-                                       links: [settingsLink(.pomodoro, "Pomodoro")])
-            }
-            return propose(idKey: "pomodoroMenuBarIcon", title: "Pomodoro menu bar icon", section: .pomodoro, sectionTitle: "Pomodoro",
-                           currentRaw: prefs.pomodoroMenuBarIcon.rawValue, proposedRaw: target.rawValue,
-                           currentLabel: prefs.pomodoroMenuBarIcon.title, proposedLabel: target.title)
-        }
-
-        if matches(key, ["pomodoro preset"]) {
-            let target: PomodoroPreset?
-            if valFold.contains("classic") || valFold.contains("25") { target = .classic }
-            else if valFold.contains("extend") || valFold.contains("50") { target = .extended }
-            else if valFold.contains("sprint") || valFold.contains("15") { target = .sprint }
-            else if valFold.contains("custom") { target = .custom }
-            else { target = nil }
-            guard let target else {
-                return AskLookupResult(text: "Pomodoro preset supports Classic (25/5), Extended (50/10), Short sprint (15/3), or Custom.",
-                                       links: [settingsLink(.pomodoro, "Pomodoro")])
-            }
-            return propose(idKey: "pomodoroPreset", title: "Pomodoro preset", section: .pomodoro, sectionTitle: "Pomodoro",
-                           currentRaw: prefs.pomodoroPreset.rawValue, proposedRaw: target.rawValue,
-                           currentLabel: prefs.pomodoroPreset.pickerTitle, proposedLabel: target.pickerTitle)
-        }
-
-        if matches(key, ["pomodoro auto-start break", "pomodoro auto start break", "auto-start break", "auto start break"]) {
-            guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "Auto-start breaks supports On or Off.", links: [settingsLink(.pomodoro, "Pomodoro")])
-            }
-            return propose(idKey: "pomodoroAutoStartBreak", title: "Auto-start breaks", section: .pomodoro, sectionTitle: "Pomodoro",
-                           currentRaw: flagRaw(prefs.pomodoroAutoStartBreak), proposedRaw: flagRaw(flag),
-                           currentLabel: flagLabel(prefs.pomodoroAutoStartBreak), proposedLabel: flagLabel(flag))
-        }
-
-        if matches(key, ["pomodoro auto-start next", "auto-start next round", "auto start next round"]) {
-            guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "Auto-start next round supports On or Off.", links: [settingsLink(.pomodoro, "Pomodoro")])
-            }
-            return propose(idKey: "pomodoroAutoStartNextRound", title: "Auto-start next round after break", section: .pomodoro, sectionTitle: "Pomodoro",
-                           currentRaw: flagRaw(prefs.pomodoroAutoStartNextRound), proposedRaw: flagRaw(flag),
-                           currentLabel: flagLabel(prefs.pomodoroAutoStartNextRound), proposedLabel: flagLabel(flag))
-        }
-
-        if matches(key, ["pomodoro sound", "round end sound"]) {
-            guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "Pomodoro round-end sound supports On or Off.", links: [settingsLink(.pomodoro, "Pomodoro")])
-            }
-            return propose(idKey: "pomodoroWorkEndSound", title: "Play a sound when a round ends", section: .pomodoro, sectionTitle: "Pomodoro",
-                           currentRaw: flagRaw(prefs.pomodoroWorkEndSound), proposedRaw: flagRaw(flag),
-                           currentLabel: flagLabel(prefs.pomodoroWorkEndSound), proposedLabel: flagLabel(flag))
-        }
-
-        if matches(key, ["break rhythm", "rhythm", "pomodoro"]) {
+        if matches(key, ["break rhythm", "rhythm"]) {
             let target: BreakPreset?
             if valFold.contains("pomodoro") { target = .pomodoro }
             else if valFold.contains("steady") { target = .steady }
@@ -469,9 +556,18 @@ enum AskSettingCatalog {
             guard let flag = parseBool(valFold) else {
                 return AskLookupResult(text: "Working hours supports On or Off (configure exact hours in Settings › Breaks).", links: [settingsLink(.breaks, "Breaks")])
             }
-            let current = prefs.breakSchedule.workingHours != nil
+            let existing = prefs.breakSchedule.workingHours
+            let current = existing != nil
+            if current == flag {
+                return AskLookupResult(
+                    text: AskFacts.capped("Working hours is already set to \(flagLabel(current))."),
+                    links: [settingsLink(.breaks, "Breaks")])
+            }
+            // Encode exact start/end minutes so Undo restores custom WorkingHours rather than overwriting with 08:00–18:00.
+            let currentRaw = existing.map { "on:\($0.fromMinute):\($0.toMinute)" } ?? "off"
+            let proposedRaw = flag ? "on:\(8 * 60):\(18 * 60)" : "off"
             return propose(idKey: "workingHoursEnabled", title: "Working hours", section: .breaks, sectionTitle: "Breaks",
-                           currentRaw: flagRaw(current), proposedRaw: flagRaw(flag),
+                           currentRaw: currentRaw, proposedRaw: proposedRaw,
                            currentLabel: flagLabel(current), proposedLabel: flagLabel(flag))
         }
 
@@ -526,7 +622,7 @@ enum AskSettingCatalog {
             }
             return propose(idKey: "minimumRecordedSession", title: "Keep sessions longer than", section: .focus, sectionTitle: "Sessions",
                            currentRaw: String(Int(prefs.minimumRecordedSession)), proposedRaw: String(Int(snapped)),
-                           currentLabel: DurationText.compact(prefs.minimumRecordedSession), proposedLabel: DurationText.compact(snapped))
+                           currentLabel: DurationText.precise(prefs.minimumRecordedSession), proposedLabel: DurationText.precise(snapped))
         }
 
         if matches(key, ["continue window", "offer to continue"]) {
@@ -548,31 +644,11 @@ enum AskSettingCatalog {
                            currentLabel: prefs.defaultWorkType.displayName, proposedLabel: matched.displayName)
         }
 
-        // 3. Per-app category override (e.g. setting: "Dia" or "Dia category", value: "research")
-        let appQuery = key.replacingOccurrences(of: "app category", with: "")
-            .replacingOccurrences(of: "category", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // 3. Per-app category override fallback (e.g. setting: "Dia", value: "research")
+        let appQuery = extractAppCategoryQuery(from: key)
         if !appQuery.isEmpty,
            let matchedApp = deterministicAppMatch(appQuery, in: store.historyAppNames) {
-            let currentPurpose = store.appPurpose(matchedApp.key)
-            let previousOverride = PurposeMap.override(for: matchedApp.key, in: store.purposeOverrides)?.rawValue ?? ""
-            if valFold == "reset" || valFold == "default" || valFold == "auto" {
-                return propose(idKey: "appPurpose:\(matchedApp.key)",
-                               title: "\(matchedApp.value) category",
-                               section: .appCategories, sectionTitle: "Activities",
-                               currentRaw: previousOverride, proposedRaw: "",
-                               currentLabel: currentPurpose.displayName, proposedLabel: "Automatic default")
-            }
-            guard let nextPurpose = parseAppPurpose(valFold) else {
-                let names = AppPurpose.allCases.map(\.displayName).joined(separator: ", ")
-                return AskLookupResult(text: "App categories support: \(names), or Default.",
-                                       links: [settingsLink(.appCategories, "Activities")])
-            }
-            return propose(idKey: "appPurpose:\(matchedApp.key)",
-                           title: "\(matchedApp.value) category",
-                           section: .appCategories, sectionTitle: "Activities",
-                           currentRaw: previousOverride, proposedRaw: nextPurpose.rawValue,
-                           currentLabel: currentPurpose.displayName, proposedLabel: nextPurpose.displayName)
+            return proposeAppPurpose(for: matchedApp)
         }
 
         // Fallback: open General Settings
@@ -588,7 +664,12 @@ enum AskSettingCatalog {
         let prefs = store.engine.store
         if key.hasPrefix("appPurpose:") {
             let bundleID = String(key.dropFirst("appPurpose:".count))
-            let choice = rawValue.isEmpty ? nil : AppPurpose(rawValue: rawValue)
+            guard !bundleID.isEmpty else { return false }
+            if rawValue.isEmpty {
+                _ = store.setAppPurpose(nil, for: bundleID)
+                return true
+            }
+            guard let choice = AppPurpose(rawValue: rawValue) else { return false }
             _ = store.setAppPurpose(choice, for: bundleID)
             return true
         }
@@ -606,7 +687,7 @@ enum AskSettingCatalog {
             if let settings { settings.interfaceDensity = v } else { prefs.interfaceDensityRawValue = v.rawValue; store.refresh() }
             return true
         case "zoom":
-            guard let pct = Int(rawValue) else { return false }
+            guard let pct = Int(rawValue), (80...160).contains(pct) else { return false }
             if let settings { settings.interfaceZoom = Double(pct) / 100 }
             else { prefs.interfaceZoomPercent = pct; ZoomModel.shared.apply(percent: pct) }
             return true
@@ -635,11 +716,25 @@ enum AskSettingCatalog {
             if let settings { settings.menuBarShowsTime = v } else { prefs.menuBarShowsTime = v; store.refresh() }
             return true
         case "showsMenuBarIcon":
-            let v = rawValue == "1"
-            if let settings { settings.showsMenuBarIcon = v } else { prefs.showsMenuBarIcon = v; store.refresh() }
+            guard let parsed = parseMenuBarIconRaw(rawValue) else { return false }
+            if let settings {
+                settings.showsMenuBarIcon = parsed.shown
+                if parsed.shown, let restoreDock = parsed.dockMode {
+                    settings.dockIconMode = restoreDock
+                }
+            } else {
+                prefs.showsMenuBarIcon = parsed.shown
+                if !parsed.shown {
+                    prefs.dockIconModeRawValue = DockIconMode.always.rawValue
+                } else if let restoreDock = parsed.dockMode {
+                    prefs.dockIconModeRawValue = restoreDock.rawValue
+                }
+                store.refresh()
+            }
             return true
         case "dockIconMode":
             guard let v = DockIconMode(rawValue: rawValue) else { return false }
+            guard prefs.showsMenuBarIcon || v == .always else { return false }
             if let settings { settings.dockIconMode = v } else { prefs.dockIconModeRawValue = v.rawValue; store.refresh() }
             return true
         case "idlePauseThreshold":
@@ -667,6 +762,7 @@ enum AskSettingCatalog {
             if let settings { settings.agentUnattendedLimit = v } else { prefs.agentUnattendedLimit = v; store.refresh() }
             return true
         case "autoSessionsEnabled":
+            guard !prefs.activityRuleAutomationEnabled else { return false }
             let v = rawValue == "1"
             if let settings { settings.autoSessionsEnabled = v } else { prefs.autoSessionsEnabled = v; store.refresh() }
             return true
@@ -684,11 +780,16 @@ enum AskSettingCatalog {
             else { var schedule = prefs.breakSchedule; schedule.rhythm = v; prefs.breakSchedule = schedule; store.refresh() }
             return true
         case "workingHoursEnabled":
-            let v = rawValue == "1"
-            if let settings { settings.workingHoursEnabled = v }
-            else {
+            guard let targetHours = parseWorkingHoursRaw(rawValue, existing: prefs.breakSchedule.workingHours) else {
+                return false
+            }
+            if let settings {
+                var schedule = settings.breakSchedule
+                schedule.workingHours = targetHours
+                settings.breakSchedule = schedule
+            } else {
                 var schedule = prefs.breakSchedule
-                schedule.workingHours = v ? (schedule.workingHours ?? WorkingHours(fromMinute: 8 * 60, toMinute: 18 * 60)) : nil
+                schedule.workingHours = targetHours
                 prefs.breakSchedule = schedule
                 store.refresh()
             }
@@ -769,6 +870,77 @@ enum AskSettingCatalog {
         needles.contains { foldedKey.contains($0) }
     }
 
+    private static func matchesWord(_ foldedKey: String, _ needles: [String]) -> Bool {
+        needles.contains { needle in
+            var start = foldedKey.startIndex
+            while let range = foldedKey.range(of: needle, range: start..<foldedKey.endIndex) {
+                let beforeOK = range.lowerBound == foldedKey.startIndex
+                    || !(foldedKey[foldedKey.index(before: range.lowerBound)].isLetter
+                         || foldedKey[foldedKey.index(before: range.lowerBound)].isNumber)
+                let afterOK = range.upperBound == foldedKey.endIndex
+                    || !(foldedKey[range.upperBound].isLetter || foldedKey[range.upperBound].isNumber)
+                if beforeOK && afterOK { return true }
+                start = range.upperBound
+            }
+            return false
+        }
+    }
+
+    private static func extractAppCategoryQuery(from foldedKey: String) -> String {
+        var stripped = foldedKey
+        for token in ["app category", "app purpose", "category", "purpose"] {
+            stripped = stripped.replacingOccurrences(of: token, with: " ")
+        }
+        var words = stripped.split(whereSeparator: \.isWhitespace).map(String.init)
+        while let first = words.first, ["for", "of", "the", "app"].contains(first) { words.removeFirst() }
+        while let last = words.last, ["for", "of", "the", "app"].contains(last) { words.removeLast() }
+        return words.joined(separator: " ")
+    }
+
+    private static func normalizedAppName(_ text: String) -> String {
+        SearchWords.fold(text)
+            .replacingOccurrences(of: ".", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func exactAppMatch(_ query: String,
+                                      in appNames: [String: String]) -> (key: String, value: String)? {
+        let wanted = normalizedAppName(query)
+        guard !wanted.isEmpty else { return nil }
+        let sorted = appNames.sorted { lhs, rhs in
+            let lName = normalizedAppName(lhs.value), rName = normalizedAppName(rhs.value)
+            return lName == rName ? lhs.key < rhs.key : lName < rName
+        }
+        return sorted.first(where: { normalizedAppName($0.value) == wanted }).map { ($0.key, $0.value) }
+    }
+
+    private static func parseMenuBarIconRaw(_ raw: String) -> (shown: Bool, dockMode: DockIconMode?)? {
+        if raw == "1" { return (true, nil) }
+        if raw == "0" { return (false, nil) }
+        let parts = raw.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, let shown = parts[0] == "1" ? true : (parts[0] == "0" ? false : nil) else {
+            return nil
+        }
+        let dockRaw = String(parts[1])
+        guard !dockRaw.isEmpty, let mode = DockIconMode(rawValue: dockRaw) else { return nil }
+        return (shown, mode)
+    }
+
+    /// Parses encoded WorkingHours raw payloads (`"off"`, `"0"`, `"1"`, or `"on:<from>:<to>"`).
+    /// Returns `.some(nil)` to disable working hours, `.some(hours)` to enable with exact minutes,
+    /// or `nil` when `raw` is malformed.
+    private static func parseWorkingHoursRaw(_ raw: String, existing: WorkingHours?) -> WorkingHours?? {
+        if raw == "off" || raw == "0" { return .some(nil) }
+        if raw == "1" { return .some(existing ?? WorkingHours(fromMinute: 8 * 60, toMinute: 18 * 60)) }
+        let parts = raw.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "on",
+              let from = Int(parts[1]), let to = Int(parts[2]),
+              (0..<(24 * 60)).contains(from), (0..<(24 * 60)).contains(to) else {
+            return nil
+        }
+        return .some(WorkingHours(fromMinute: from, toMinute: to))
+    }
+
     private static func flagRaw(_ value: Bool) -> String { value ? "1" : "0" }
     private static func flagLabel(_ value: Bool) -> String { value ? "On" : "Off" }
 
@@ -790,17 +962,19 @@ enum AskSettingCatalog {
 
     private static func deterministicAppMatch(_ query: String,
                                               in appNames: [String: String]) -> (key: String, value: String)? {
+        let wanted = normalizedAppName(query)
+        guard !wanted.isEmpty else { return nil }
         let sorted = appNames.sorted { lhs, rhs in
-            let lName = SearchWords.fold(lhs.value), rName = SearchWords.fold(rhs.value)
+            let lName = normalizedAppName(lhs.value), rName = normalizedAppName(rhs.value)
             return lName == rName ? lhs.key < rhs.key : lName < rName
         }
-        if let exact = sorted.first(where: { SearchWords.fold($0.value) == query }) {
+        if let exact = sorted.first(where: { normalizedAppName($0.value) == wanted }) {
             return (exact.key, exact.value)
         }
-        if let prefixed = sorted.first(where: { SearchWords.fold($0.value).hasPrefix(query) }) {
+        if let prefixed = sorted.first(where: { normalizedAppName($0.value).hasPrefix(wanted) }) {
             return (prefixed.key, prefixed.value)
         }
-        return sorted.first(where: { SearchWords.fold($0.value).contains(query) }).map { ($0.key, $0.value) }
+        return sorted.first(where: { normalizedAppName($0.value).contains(wanted) }).map { ($0.key, $0.value) }
     }
 
     private static func parseDuration(_ folded: String) -> TimeInterval? {
@@ -814,7 +988,7 @@ enum AskSettingCatalog {
             for hit in regex.matches(in: cleaned, range: range) {
                 guard let numRange = Range(hit.range(at: 1), in: cleaned),
                       let unitRange = Range(hit.range(at: 2), in: cleaned),
-                      let num = Double(cleaned[numRange]) else { continue }
+                      let num = Double(cleaned[numRange]), num.isFinite else { continue }
                 let unit = cleaned[unitRange]
                 if unit.hasPrefix("h") { total += num * 3_600 }
                 else if unit.hasPrefix("m") { total += num * 60 }
@@ -822,13 +996,15 @@ enum AskSettingCatalog {
                 matched = true
             }
         }
-        return matched && total > 0 ? total : nil
+        return matched && total.isFinite && total > 0 ? total : nil
     }
 
     private static func parseZoomPercent(_ folded: String) -> Int? {
         let cleaned = folded.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
-        guard let value = Double(cleaned), value > 0 else { return nil }
-        return value <= 3 ? Int((value * 100).rounded()) : Int(value.rounded())
+        guard let value = Double(cleaned), value.isFinite, value > 0 else { return nil }
+        let percent = value <= 3 ? value * 100 : value
+        guard percent.isFinite, percent >= 10, percent <= 1_000 else { return nil }
+        return Int(percent.rounded())
     }
 
     private static func parseAppPurpose(_ folded: String) -> AppPurpose? {

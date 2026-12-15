@@ -138,13 +138,12 @@ import FoundationModels
     /// The unread words as the parser sees them: a quoted run is one word, so
     /// a quote is never broken (the same rule as `SearchTokens`).
     private static func words(_ leftover: String) -> [String] {
-        let quotes: Set<Character> = ["\"", "\u{201C}", "\u{201D}"]
         var words: [String] = []
         var open = false
         for piece in leftover.split(whereSeparator: \.isWhitespace) {
-            let opens = !open && quotes.contains(piece.first!)
+            let step = SearchTokens.quoteStep(piece: piece, inQuote: open)
             if open { words[words.count - 1] += " " + piece } else { words.append(String(piece)) }
-            if open || opens { open = !(quotes.contains(piece.last!) && (open || piece.count > 1)) }
+            if open || step.opens { open = !step.closes }
         }
         return words
     }

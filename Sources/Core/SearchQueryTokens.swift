@@ -30,19 +30,31 @@ struct SearchToken {
 
 /// A search split into words, quoted ones marked.
 struct SearchTokens {
+    private static let quotes: Set<Character> = ["\"", "\u{201C}", "\u{201D}"]
+
     let items: [SearchToken]
 
+    /// Whether `piece` opens or closes a quoted run, ignoring surrounding punctuation
+    /// (such as `"Mondays",` or `"last week".`) so following tokens are never trapped
+    /// inside an unclosed quote. Shared with `SearchRescue`.
+    static func quoteStep(piece: Substring, inQuote: Bool) -> (opens: Bool, closes: Bool) {
+        let bare = SearchToken.trimmed(String(piece))
+        let opens = !inQuote && bare.first.map(quotes.contains) == true
+        let literal = inQuote || opens
+        let closes = literal && bare.last.map(quotes.contains) == true && (inQuote || bare.count > 1)
+        return (opens, closes)
+    }
+
     init(_ text: String) {
-        let quotes: Set<Character> = ["\"", "\u{201C}", "\u{201D}"]
         var inQuote = false
         items = text.split(whereSeparator: \.isWhitespace).map { piece in
-            let opens = !inQuote && piece.first.map(quotes.contains) == true
+            let bare = SearchToken.trimmed(String(piece))
+            let opens = !inQuote && bare.first.map(Self.quotes.contains) == true
             let literal = inQuote || opens
             if literal {
-                // A quote closes on a word ending in one; a lone quote mark opens.
-                inQuote = !(piece.last.map(quotes.contains) == true && (inQuote || piece.count > 1))
+                // A quote closes on a word ending in one (ignoring trailing punctuation); a lone quote mark opens.
+                inQuote = !(bare.last.map(Self.quotes.contains) == true && (inQuote || bare.count > 1))
             }
-            let bare = SearchToken.trimmed(String(piece))
             return SearchToken(range: piece.startIndex..<piece.endIndex, text: String(piece), bare: bare,
                                word: bare.lowercased(), commaAfter: piece.hasSuffix(","), literal: literal)
         }
@@ -69,7 +81,8 @@ struct SearchTokens {
         while let piece = word(i + used) {
             // The caller checks what follows the number, so a lone "one" is a number here.
             var trial = reader
-            guard piece.split(separator: "-").allSatisfy({ trial.add(String($0), next: "hours") }) else { break }
+            let parts = piece.split(separator: "-", omittingEmptySubsequences: false)
+            guard !parts.isEmpty, parts.allSatisfy({ trial.add(String($0), next: "hours") }) else { break }
             reader = trial
             used += 1
         }

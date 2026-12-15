@@ -54,11 +54,21 @@ extension SessionStore {
         return wanted
     }
 
-    /// Whether every word of the search is in the running session's name.
+    /// Whether every word of the search matches the running session's title,
+    /// category name, or live note—consistent with how archived sessions match.
     private func askRunningMatches(_ words: String?) -> Bool {
         guard let words else { return true }
-        let name = SearchWords.fold(engine.sessionName)
-        return SearchWords.words(in: words).allSatisfy { name.contains($0) }
+        let terms = SearchWords.words(in: words)
+        guard !terms.isEmpty else { return true }
+        var parts = [
+            engine.activeWorkType.sessionTitle(named: engine.sessionName),
+            engine.activeWorkType.displayName,
+            engine.sessionName
+        ]
+        if let note = metadataArchive.metadata(for: engine.activeRecordID)?.note, !note.isEmpty {
+            parts.append(note)
+        }
+        return SearchWords.all(terms, in: SearchWords.fold(parts.joined(separator: " ")))
     }
 
     /// Each stretch the Story draws for the session on the day: its clipped

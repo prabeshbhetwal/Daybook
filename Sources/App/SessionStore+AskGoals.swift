@@ -32,21 +32,108 @@ extension SessionStore {
     }
 
     /// The days of the range, from the first day on record to today, whose
-    /// goal credit reached today's goal: counted as the notes count them,
-    /// without building full StoryDayProjections or thrashing the 96-day cache.
+    /// goal credit reached today's goal: pre-buckets focus records and usage
+    /// in one linear pass so multi-year ranges stay fast without thrashing
+    /// `AppUsageSnapshot`'s 8-day cache or `StoryDayProjection`'s 96-day cache.
     private func askGoalPeriod(_ range: AskRange, goal: TimeInterval) -> AskGoalPeriod {
         let calendar = periodCalendar
+        let dayCalendar = Calendar.current
         let interval = askInterval(range)
         let today = calendar.startOfDay(for: now())
-        let snapshot = effectiveUsageSnapshot
         var cursor = calendar.startOfDay(for: max(interval.start, historyTop().firstDay))
-        var met = 0, days = 0
+
+        struct DaySlot {
+            let day: Date
+            let start: Date
+            let end: Date
+        }
+        var slots: [DaySlot] = []
         while cursor < interval.end, cursor <= today {
-            days += 1
-            let daySnapshot = snapshot?.restricted(to: cursor)
-            if focusedActiveSeconds(on: cursor, usageSnapshot: daySnapshot) >= goal { met += 1 }
+            if let bounds = SessionRecord.dayBounds(cursor, calendar: dayCalendar) {
+                slots.append(DaySlot(day: cursor, start: bounds.start, end: bounds.end))
+            }
             cursor = HistoryTreeBuilder.dayAfter(cursor, calendar: calendar)
         }
-        return AskGoalPeriod(label: askTitled(range), met: met, days: days)
+        guard !slots.isEmpty else { return AskGoalPeriod(label: askTitled(range), met: 0, days: 0) }
+        guard let snapshot = effectiveUsageSnapshot else {
+            return AskGoalPeriod(label: askTitled(range), met: 0 >= goal ? slots.count : 0, days: slots.count)
+        }
+
+        let spanStart = slots[0].start
+        let spanEnd = slots[slots.count - 1].end
+
+        func firstSlot(endingAfter date: Date) -> Int {
+            var low = 0
+            var high = slots.count
+            while low < high {
+                let mid = (low + high) / 2
+                if slots[mid].end <= date { low = mid + 1 } else { high = mid }
+            }
+            return low
+        }
+
+        var recordsByDay: [[SessionRecord]] = Array(repeating: [], count: slots.count)
+        var hasFocus = Array(repeating: false, count: slots.count)
+        for record in engine.archive.records where record.workType.countsAsFocus
+            && record.end >= spanStart && record.start < spanEnd {
+            var i = firstSlot(endingAfter: record.start)
+            while i < slots.count && slots[i].start <= record.end {
+                recordsByDay[i].append(record)
+                hasFocus[i] = true
+                i += 1
+            }
+        }
+
+        let liveRunning: (start: Date, end: Date)? = engine.activeWorkType.countsAsFocus ? engine.runningSpan : nil
+        if let run = liveRunning, run.end > spanStart, run.start < spanEnd {
+            var i = firstSlot(endingAfter: run.start)
+            while i < slots.count && slots[i].start < run.end {
+                hasFocus[i] = true
+                i += 1
+            }
+        }
+
+        var usageByDay: [[AppUsageSession]] = Array(repeating: [], count: slots.count)
+        for session in snapshot.sessions where session.end > spanStart && session.start < spanEnd {
+            var i = firstSlot(endingAfter: session.start)
+            while i < slots.count && slots[i].start < session.end {
+                if hasFocus[i] { usageByDay[i].append(session) }
+                i += 1
+            }
+        }
+
+        let runningPaused = liveRunning == nil ? nil : engine.runningPausedSpans
+        let runningAgent = liveRunning == nil ? nil : engine.runningAgentSpans
+        let agentRule = engine.store.agentGoalRule
+        let currentNow = now()
+        var met = 0
+        for i in slots.indices {
+            if !hasFocus[i] {
+                if 0 >= goal { met += 1 }
+                continue
+            }
+            let slot = slots[i]
+            let touchesRunning = liveRunning.map { $0.end > slot.start && $0.start < slot.end } ?? false
+            let running = touchesRunning ? liveRunning : nil
+            let runningWork: TimeInterval?
+            if touchesRunning {
+                runningWork = dayCalendar.isDate(slot.day, inSameDayAs: currentNow)
+                    ? engine.elapsedToday()
+                    : engine.elapsed(in: (start: slot.start, end: slot.end))
+            } else {
+                runningWork = nil
+            }
+            let credit = FocusedActiveTime.seconds(
+                in: DateInterval(start: slot.start, end: slot.end),
+                records: recordsByDay[i],
+                usage: usageByDay[i],
+                running: running,
+                runningWork: runningWork,
+                runningPaused: touchesRunning ? runningPaused : nil,
+                runningAgent: touchesRunning ? runningAgent : nil,
+                agent: agentRule)
+            if credit >= goal { met += 1 }
+        }
+        return AskGoalPeriod(label: askTitled(range), met: met, days: slots.count)
     }
 }
