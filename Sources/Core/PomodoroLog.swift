@@ -163,10 +163,13 @@ final class PomodoroLog {
     func remove(id: UUID) -> Bool {
         guard loadFailure == nil,
               let index = entries.firstIndex(where: { $0.id == id }) else { return false }
-        entries.remove(at: index)
+        var candidate = entries
+        candidate.remove(at: index)
+        guard save(candidate) else { return false }
+        entries = candidate
         revision &+= 1
         dayBucketCache = nil
-        return save()
+        return true
     }
 
     /// Factual totals for the local calendar day containing `day`.
