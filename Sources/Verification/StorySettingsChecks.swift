@@ -29,11 +29,16 @@ enum StorySettingsChecks {
             (.privacy, [.tracking, .data]),
             (.about, [.updates, .advanced])
         ]
+        #if MAS_BUILD
+        let aboutTitle = "About"
+        #else
+        let aboutTitle = "About & Updates"
+        #endif
         if SettingsPage.allCases.map(\.title) != [
             "General", "Appearance", "Story & History", "Keyboard", "Haptics",
             "Sessions & Goals", "Session Categories", "App Categories", "Automation", "Away", "Breaks", "Pomodoro",
             "AI & Agents",
-            "Permissions", "Privacy & Data", "About & Updates"
+            "Permissions", "Privacy & Data", aboutTitle
         ] {
             failures.append("Settings did not expose the sixteen grouped pages in their required order")
         }
@@ -54,18 +59,22 @@ enum StorySettingsChecks {
         if !SettingsPage.matching("remember sites", siteSignalAvailable: false).isEmpty {
             failures.append("Searching remember sites matched while Site signal is unavailable")
         }
+        #if !MAS_BUILD
         if SettingsPage.matching("remember sites", siteSignalAvailable: true).first != .privacy {
             failures.append("Searching remember sites did not land on Privacy & Data when available")
         }
+        #endif
         if SettingsPage.matching("Story timestamps") != [.story] {
             failures.append("Searching Story timestamps did not land on Story & History")
         }
         if SettingsPage.matching("recovery") != [.about] {
             failures.append("Searching recovery did not land on About & Updates")
         }
+        #if !MAS_BUILD
         if SettingsPage.matching("how often") != [.about] {
             failures.append("Searching how often did not find About & Updates")
         }
+        #endif
         if SettingsPage.matching("new category").first != .categories {
             failures.append("Searching new category did not land on Categories")
         }

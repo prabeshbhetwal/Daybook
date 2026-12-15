@@ -7,13 +7,14 @@ extension AppCoordinator {
     /// login start never flashes a Dock icon before the setting is read.
     func applyPresence() {
         let regular = AppPresence.showsDockIcon(mode: settings.dockIconMode,
-                                                windowOpen: mainWindowOpen,
+                                                mainWindowOpen: mainWindowOpen,
+                                                settingsWindowOpen: settingsWindowOpen,
                                                 menuBarIconShown: settings.showsMenuBarIcon)
         let policy: NSApplication.ActivationPolicy = regular ? .regular : .accessory
         guard NSApp.activationPolicy() != policy else { return }
         NSApp.setActivationPolicy(policy)
         // Menus appear only once a regular app is active again.
-        if regular, mainWindowOpen { NSApp.activate(ignoringOtherApps: true) }
+        if regular, anyWindowOpen { NSApp.activate(ignoringOtherApps: true) }
     }
 
     /// What opens the window without the menu bar icon's help: the welcome

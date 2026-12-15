@@ -72,7 +72,7 @@ struct GapAnatomy: Equatable {
     private static let closers: [MachineEvent.Kind: MachineEvent.Kind] = [
         .lock: .unlock, .userSwitchedOut: .userSwitchedIn, .displaySleep: .displayWake, .systemSleep: .wake,
     ]
-    static let found: Set<MachineEvent.Kind> = [.crashed, .forceQuit, .powerLost, .kernelPanic]
+    static let found: Set<MachineEvent.Kind> = [.crashed, .forceQuit, .powerLost, .kernelPanic, .endedUnexpectedly]
     /// A run's end said at the time: off until Daybook opens again.
     private static let ended = MachineEvent.Kind.runEndings.subtracting(found)
     /// The Mac or Daybook coming up inside a hole. A new macOS is dated at

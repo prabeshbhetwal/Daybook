@@ -106,6 +106,7 @@ final class PersistenceStore {
         static let backupSchedule = "fc.backupSchedule"
         static let backupRetention = "fc.backupRetention"
         static let backupFolder = "fc.backupFolder"
+        static let backupFolderBookmark = "fc.backupFolderBookmark"
         static let backupLog = "fc.backupLog"
         static let backupOfferPending = "fc.backupOfferPending"
         static let activePomodoro = "fc.activePomodoro"
@@ -1005,6 +1006,16 @@ final class PersistenceStore {
         set { defaults.set(newValue.storedPath, forKey: Key.backupFolder) }
     }
 
+    /// App-scoped security-scoped bookmark for a user-selected backup folder so
+    /// sandboxed builds retain write access across relaunches.
+    var backupFolderBookmark: Data? {
+        get { defaults.data(forKey: Key.backupFolderBookmark) }
+        set {
+            if let newValue { defaults.set(newValue, forKey: Key.backupFolderBookmark) }
+            else { defaults.removeObject(forKey: Key.backupFolderBookmark) }
+        }
+    }
+
     /// Whether the one-time offer to back up every day is still to be answered.
     var backupOfferPending: Bool {
         get { defaults.bool(forKey: Key.backupOfferPending) }
@@ -1282,7 +1293,12 @@ final class PersistenceStore {
     /// Every preference this app stores, for a backup: its own `fc.` keys and
     /// nothing from the shared global domain.
     var backupSnapshot: [String: Any] {
-        defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("fc.") && !$0.key.hasPrefix(SiteSignalSettings.keyPrefix) && !AIAssignSetting.keys.contains($0.key) }
+        defaults.dictionaryRepresentation().filter {
+            $0.key.hasPrefix("fc.")
+                && $0.key != Key.backupFolderBookmark
+                && !$0.key.hasPrefix(SiteSignalSettings.keyPrefix)
+                && !AIAssignSetting.keys.contains($0.key)
+        }
     }
 
     /// Used by the self-test harness to leave no residue behind.
@@ -1315,7 +1331,7 @@ final class PersistenceStore {
                     Key.showsMenuBarIcon, Key.dockIconMode, Key.nameCategoryKept,
                     Key.paceWindowDays, Key.suggestionWindowDays, Key.breakTiersDisabled,
                     Key.quietFold, Key.welcomeLeftAt, Key.globalShortcut, Key.appShortcuts, Key.skippedConfirmations,
-                    Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupLog,
+                    Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupFolderBookmark, Key.backupLog,
                     Key.backupOfferPending, Key.recentActivities, Key.onboarded,
                     Key.activePomodoro, Key.pomodoroPreset, Key.pomodoroCustom, Key.pomodoroCycleMode,
                     Key.pomodoroMenuBarMode, Key.pomodoroMenuBarFormat, Key.pomodoroMenuBarIcon,

@@ -73,8 +73,10 @@ enum SiteSignalSurfaceChecks: CheckSuite {
         rig.model.isOn = false
         expect(rig.model.tiers(onDeviceAI: true).map(\.on) == [true, true, false],
                "with the signal off, what Daybook can see reads \(rig.model.tiers(onDeviceAI: true))", &problems)
+        #if !MAS_BUILD
         expect(SettingsPrivacyDisclosure.current.storageDetail.contains(
             "never reads page titles or page content"), "the privacy disclosure leaves out the site signal", &problems)
+        #endif
         expect(rig.model.state == .off && !rig.settings.isConsented, "switching off left consent stored", &problems)
         return problems
     }
@@ -272,9 +274,11 @@ enum SiteSignalSurfaceChecks: CheckSuite {
         let wanted = "Daybook keeps the sites you give a kind, with that kind, on this Mac. Sites it knows as banking, "
             + "health, government, sign-in or adult are never kept. Turning this off deletes the list."
         expect(SiteSignalConstants.rememberDisclosure == wanted, "Remember sites says something else", &problems)
+        #if !MAS_BUILD
         expect(SettingsPrivacyDisclosure.current.storageDetail.contains(
             "never one Daybook knows as banking, health, government, sign-in or adult"),
                "the privacy disclosure does not limit its claim to the sites Daybook knows", &problems)
+        #endif
         return problems
     }
 }

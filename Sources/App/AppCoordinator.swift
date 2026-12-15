@@ -29,7 +29,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // keeps the plain idle timer, whatever the Mac running it is doing.
         let created = SessionStore(engine: engine, powerMonitor: powerMonitor, idle: .system)
         // The engine's own preferences, `UserDefaults.standard`: the site signal's consent and the AI switch live beside them.
-        created.installSiteSignal(defaults: .standard); created.installCategoryAssistant(defaults: .standard)
+        #if !MAS_BUILD
+        created.installSiteSignal(defaults: .standard)
+        #endif
+        created.installCategoryAssistant(defaults: .standard)
         return created
     }()
     /// The Site signal panel's model, on the preferences the store's reader was installed with above.
@@ -51,7 +54,13 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// is on. Reads the setting at each pulse, so the switch takes effect at once.
     private(set) lazy var haptics = HapticPlayer(
         isEnabled: { [weak self] in self?.engine.store.hapticsEnabled ?? false },
-        mouse: MXMaster4Link(),
+        mouse: {
+            #if MAS_BUILD
+            return NoOpMouseHapticLink()
+            #else
+            return MXMaster4Link()
+            #endif
+        }(),
         profile: { [weak self] in self?.engine.store.hapticProfile ?? .standard })
     /// The Settings window's model. Writes go to the same preferences the
     /// engine reads; `onChange` refreshes every surface that shows them.
@@ -95,7 +104,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     let reopenRequests = PassthroughSubject<Void, Never>()
     /// The updater starts with the first thing that asks for it (the menu's
     /// command, or launch) and only ever in the running app.
+    #if !MAS_BUILD
     private(set) lazy var updater = AppUpdater()
+    #endif
     private let backups = BackupScheduler()
     /// A second copy launched while this one runs asks it to come forward.
     private var secondLaunchObserver: NSObjectProtocol?
@@ -110,6 +121,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     var mainWindowOpen = false {
         didSet { if mainWindowOpen != oldValue { applyPresence() } }
     }
+    /// Whether the Settings window is open: shown, or minimised to the Dock.
+    var settingsWindowOpen = false {
+        didSet { if settingsWindowOpen != oldValue { applyPresence() } }
+    }
+    /// True while either the main window or Settings is open.
+    var anyWindowOpen: Bool { mainWindowOpen || settingsWindowOpen }
 
     /// Input density, fed only at event boundaries — app activation, lock,
     /// unlock, wake — and never on a timer. A repeating timer would be the only
@@ -136,8 +153,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// True while `breakHUD` currently shows a Pomodoro work-complete notice,
     /// so `onPomodoroHUDDismiss` never dismisses an unrelated break HUD.
     @MainActor private var showingPomodoroHUD = false
+    #if DAYBOOK_VERIFICATION
     /// Holds the `--preview-away card` window so it is not released.
     @MainActor private var previewWindow: NSWindow?
+    #endif
     /// Whether the screen is locked, as the notifications have told us. A
     /// display waking behind a lock — a notification, a lid opened to a
     /// password field, a dark wake — is not the user back; the unlock is.
@@ -569,7 +588,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// Settings is its own window and the welcome points at the story, so
     /// replaying or continuing the tour closes Settings, returns to Story and
     /// brings the main window forward.
-    private func replayWelcome(from chapter: FirstRunChapter? = nil) {
+    func replayWelcome(from chapter: FirstRunChapter? = nil) {
         Task { @MainActor in
             self.presentWelcomeTour(from: chapter)
         }
@@ -577,13 +596,18 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     /// A Mac with history has plainly met the app before, whatever the flag
     /// says, so the build that first ships a welcome does not ambush anybody
-    /// already using it. `--onboarding` forces it for inspection.
+    /// already using it. `--onboarding` forces it for inspection in verification builds.
     private func presentWelcomeIfNew() {
+        #if DAYBOOK_VERIFICATION
+        let forced = CommandLine.arguments.contains("--onboarding")
+        #else
+        let forced = false
+        #endif
         guard FirstRunGate.shouldWelcome(
             onboarded: engine.store.hasOnboarded,
             hasSessionHistory: !engine.archive.records.isEmpty,
             hasUsageHistory: usage.hasSessions,
-            forced: CommandLine.arguments.contains("--onboarding")) else {
+            forced: forced) else {
             return
         }
         firstRun.begin()
@@ -624,7 +648,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         store.readWatching = { [weak engine] in
             WatchDetector.read(overrides: engine?.store.purposeOverrides ?? [:])
         }
+        #if !MAS_BUILD
         store.readWorkTraffic = WorkTrafficReader.read
+        #endif
         AgentPings.listen { [weak store] in store?.lastAgentPing = Date() }
         store.attach(agentActivity: agentActivity)
         // Apps the purpose rules do not know fall back to what they declare
@@ -648,11 +674,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         store.refresh()
         observeWindowRequests()
         applyPresence()
+        #if !MAS_BUILD
         updater.isBusy = { [weak self] in
             self.map { AppUpdater.wouldLoseWork(store: $0.store, settings: $0.settings) } ?? false
         }
         updater.onRelaunch = { [weak self] in self?.machineEvents.markUpdateRelaunch() }
-        settings.updater = updater; settings.aiCategories = AICategorySource(setting: AIAssignSetting(defaults: .standard), labels: store.aiLabelStore)
+        settings.updater = updater
+        #endif
+        settings.aiCategories = AICategorySource(setting: AIAssignSetting(defaults: .standard), labels: store.aiLabelStore)
         settings.readAppCategorySuggestions = { [weak self] in self?.store.appCategorySuggestions() ?? [] }
         // New or not by the welcome's own rule: recorded app use alone makes
         // an install an existing one, so its history is not uploaded unasked.
@@ -674,7 +703,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             self.presentWelcomeIfNew()
             self.awayPrompter.start()
+            #if DAYBOOK_VERIFICATION
             self.openRequestedPreview()
+            #endif
         }
         engine.onAwayQuestionNeedsAttention = { [weak self] in
             Task { @MainActor in self?.awayPrompter.reopenIfPending() }
@@ -842,6 +873,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         haptics.play(.breakDue)
     }
 
+    #if DAYBOOK_VERIFICATION
     /// `--preview-away quick|full|card|past`: shows the away prompt, or the main
     /// window at a pending card or a past day, without clicking through the
     /// menu-bar extra first.
@@ -869,6 +901,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
+    #endif
 
     /// Always quits. First it notes why, while the quit's Apple event is still
     /// the current one: only that event says restart, shut down or log out,

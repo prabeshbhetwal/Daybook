@@ -6,23 +6,41 @@ import SwiftUI
 /// polish, optional Accessibility permissions in onboarding/Settings and gated
 /// Settings search.
 enum PrivacyAndSiteSignalPermissionsChecks: CheckSuite {
-    static let tests: [(String, () -> [String])] = [
-        ("Privacy disclosure exposes four structured sections that stay in lockstep with storageDetail",
-         structuredPrivacyDisclosure),
-        ("Accessibility permission hides when gated off, stays calm when off, and guides repair when awaiting approval",
-         accessibilityPermissionLifecycle),
-        ("Accessibility Settings search follows Site signal availability and updated Privacy/Permissions views render cleanly",
-         gatedSearchAndSurfacesRender),
-        ("Per-browser SignalGate restricts macOS 27 setup and reads strictly to verified browsers",
-         perBrowserSignalGateEnforced),
-    ]
+    static var tests: [(String, () -> [String])] {
+        var list: [(String, () -> [String])] = [
+            ("Privacy disclosure exposes four structured sections that stay in lockstep with storageDetail",
+             structuredPrivacyDisclosure),
+        ]
+        #if !MAS_BUILD
+        list.append(
+            ("Accessibility permission hides when gated off, stays calm when off, and guides repair when awaiting approval",
+             accessibilityPermissionLifecycle)
+        )
+        #endif
+        list.append(
+            ("Accessibility Settings search follows Site signal availability and updated Privacy/Permissions views render cleanly",
+             gatedSearchAndSurfacesRender)
+        )
+        #if !MAS_BUILD
+        list.append(
+            ("Per-browser SignalGate restricts macOS 27 setup and reads strictly to verified browsers",
+             perBrowserSignalGateEnforced)
+        )
+        #endif
+        return list
+    }
 
     private static func structuredPrivacyDisclosure() -> [String] {
         var problems: [String] = []
         let disclosure = SettingsPrivacyDisclosure.current
         let sections = disclosure.sections
+        #if MAS_BUILD
+        expect(sections.map(\.id) == ["stored-locally", "learning-and-files", "leaves-this-mac"],
+               "expected three ordered MAS privacy disclosure sections, got \(sections.map(\.id))", &problems)
+        #else
         expect(sections.map(\.id) == ["stored-locally", "learning-and-files", "leaves-this-mac", "site-signal", "ai-coding-tools"],
                "expected five ordered privacy disclosure sections, got \(sections.map(\.id))", &problems)
+        #endif
         for section in sections {
             expect(!section.title.isEmpty && !section.items.isEmpty,
                    "privacy section \(section.id) must have a title and at least one item", &problems)
@@ -31,16 +49,22 @@ enum PrivacyAndSiteSignalPermissionsChecks: CheckSuite {
                        "privacy item \(item.id) must have a lead and text", &problems)
             }
         }
+        #if MAS_BUILD
+        expect(sections.first(where: { $0.id == "leaves-this-mac" })?.subtitle == "Two things only",
+               "What can leave this Mac must state Two things only", &problems)
+        #else
         expect(sections.first(where: { $0.id == "leaves-this-mac" })?.subtitle == "Three things only",
                "What can leave this Mac must state Three things only", &problems)
         expect(sections.first(where: { $0.id == "site-signal" })?.subtitle == "Optional, off by default",
                "Site signal section must state Optional, off by default", &problems)
+        #endif
         let joined = sections.flatMap(\.items).map(\.text).joined(separator: " ")
         expect(disclosure.storageDetail == joined,
                "storageDetail must derive directly from sections without drift", &problems)
         return problems
     }
 
+    #if !MAS_BUILD
     private static func accessibilityPermissionLifecycle() -> [String] {
         var problems: [String] = []
         let suite = "fc-selftest-accessibility-perm-\(UUID().uuidString)"
@@ -148,6 +172,7 @@ enum PrivacyAndSiteSignalPermissionsChecks: CheckSuite {
 
         return problems
     }
+    #endif
 
     private static func gatedSearchAndSurfacesRender() -> [String] {
         MainActor.assumeIsolated {
@@ -155,10 +180,12 @@ enum PrivacyAndSiteSignalPermissionsChecks: CheckSuite {
 
             expect(SettingsSection.matching("Accessibility", siteSignalAvailable: false).isEmpty,
                    "Accessibility must not match any Settings section while Site signal is unavailable", &problems)
+            #if !MAS_BUILD
             let enabledMatches = SettingsSection.matching("Accessibility", siteSignalAvailable: true)
             expect(enabledMatches.contains(.permissions) && enabledMatches.contains(.data),
                    "Accessibility must match Permissions and Privacy & Data when Site signal is available, got \(enabledMatches)",
                    &problems)
+            #endif
 
             let suite = "fc-selftest-privacy-render-\(UUID().uuidString)"
             defer { MemoryDefaults.remove(named: suite) }
@@ -226,6 +253,7 @@ enum PrivacyAndSiteSignalPermissionsChecks: CheckSuite {
         }
     }
 
+    #if !MAS_BUILD
     private static func perBrowserSignalGateEnforced() -> [String] {
         var problems: [String] = []
         let allowed27 = SignalGate.allowedBrowsers(for: 27)
@@ -301,4 +329,5 @@ enum PrivacyAndSiteSignalPermissionsChecks: CheckSuite {
 
         return problems
     }
+    #endif
 }

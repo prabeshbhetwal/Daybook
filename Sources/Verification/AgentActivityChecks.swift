@@ -8,26 +8,35 @@ import Foundation
 /// boundary redaction, local Unix socket safety, retention & backup exclusion,
 /// and status surface read models.
 enum AgentActivityChecks: CheckSuite {
-    static let tests: [(String, () -> [String])] = [
-        ("Acceptance 1: 2m agent work + 6m confirmed wait with no human work gives 0 human coding and 6m confirmed wait",
-         acceptance1ZeroHumanOnWait),
-        ("Acceptance 2: Human coding in repo B or repo A during repo A's wait attributes honestly without double counting",
-         acceptance2CrossAndSameRepoOverlap),
-        ("Acceptance 3: Same session ID across providers stays isolated, parallel waits resolve independently, duplicates add zero time",
-         acceptance3IsolationParallelAndIdempotency),
-        ("Acceptance 4: Pre-permission hooks, ordinary idle and completed turns never wait; closures work; late events never resurrect ended sessions",
-         acceptance4PrePermissionIdleClosuresAndResurrection),
-        ("Acceptance 5: Restart, disconnect, sleep/wake, clock jump and stale state expire to unknown without altering human totals",
-         acceptance5RecoveryDisconnectStaleAndClock),
-        ("Acceptance 6: Disabled adapters leave tracking unchanged; malformed/oversized/sensitive payloads fail or strip safely; retention and backups hold",
-         acceptance6SafetyRedactionRetentionAndDisabled),
-        ("Provider adapter contracts: Codex app-server, Codex CLI, Claude Code, OpenCode, Gemini CLI, Antigravity, Cursor, Pi, Copilot/VS Code and Custom v1",
-         providerAdapterContracts),
-        ("Local Unix socket transport and status surfaces deliver sanitized attention without blocking or fabricating links",
-         socketTransportAndSurfaces),
-        ("One-click agent auto-installer detects, wires, preserves user configs, fails safely on bad JSON, uninstalls cleanly and appears in onboarding",
-         autoInstallerConsentSheetAndOnboarding),
-    ]
+    static var tests: [(String, () -> [String])] {
+        var list: [(String, () -> [String])] = [
+            ("Acceptance 1: 2m agent work + 6m confirmed wait with no human work gives 0 human coding and 6m confirmed wait",
+             acceptance1ZeroHumanOnWait),
+            ("Acceptance 2: Human coding in repo B or repo A during repo A's wait attributes honestly without double counting",
+             acceptance2CrossAndSameRepoOverlap),
+            ("Acceptance 3: Same session ID across providers stays isolated, parallel waits resolve independently, duplicates add zero time",
+             acceptance3IsolationParallelAndIdempotency),
+            ("Acceptance 4: Pre-permission hooks, ordinary idle and completed turns never wait; closures work; late events never resurrect ended sessions",
+             acceptance4PrePermissionIdleClosuresAndResurrection),
+            ("Acceptance 5: Restart, disconnect, sleep/wake, clock jump and stale state expire to unknown without altering human totals",
+             acceptance5RecoveryDisconnectStaleAndClock),
+            ("Acceptance 6: Disabled adapters leave tracking unchanged; malformed/oversized/sensitive payloads fail or strip safely; retention and backups hold",
+             acceptance6SafetyRedactionRetentionAndDisabled),
+            ("Provider adapter contracts: Codex app-server, Codex CLI, Claude Code, OpenCode, Gemini CLI, Antigravity, Cursor, Pi, Copilot/VS Code and Custom v1",
+             providerAdapterContracts),
+        ]
+        #if !MAS_BUILD
+        list.append(
+            ("Local Unix socket transport and status surfaces deliver sanitized attention without blocking or fabricating links",
+             socketTransportAndSurfaces)
+        )
+        list.append(
+            ("One-click agent auto-installer detects, wires, preserves user configs, fails safely on bad JSON, uninstalls cleanly and appears in onboarding",
+             autoInstallerConsentSheetAndOnboarding)
+        )
+        #endif
+        return list
+    }
 
     private static let editor = "com.microsoft.VSCode"
     private static func at(_ minutes: Double) -> Date { SelfTest.base.addingTimeInterval(minutes * 60) }
@@ -540,6 +549,7 @@ enum AgentActivityChecks: CheckSuite {
             problems.append("DataBackup.clone failed on scratch directory")
         }
 
+        #if !MAS_BUILD
         // 4. Unavailable receiver never blocks hook script (`scripts/daybook-agent-hook.py` exits 0 fast with no decision).
         let hookScript = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("scripts/daybook-agent-hook.py")
@@ -591,6 +601,7 @@ enum AgentActivityChecks: CheckSuite {
                 problems.append("failed to run oversized Antigravity hook check: \(error)")
             }
         }
+        #endif
 
         return problems
     }
@@ -751,6 +762,7 @@ enum AgentActivityChecks: CheckSuite {
         return problems
     }
 
+    #if !MAS_BUILD
     // MARK: - Socket Transport & UI Read Models
 
     private static func socketTransportAndSurfaces() -> [String] {
@@ -803,10 +815,15 @@ enum AgentActivityChecks: CheckSuite {
                 problems.append("sendUnixLine(malformed) failed: \(err)")
             }
 
-            // Spin main run loop briefly so async dispatch delivers the event.
+            // Drain any deferred AppKit/SwiftUI work queued by earlier tests
+            // before starting the socket delivery deadline so a slow first
+            // run-loop flush cannot expire the 5s budget on iteration 1.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             let deadline = Date().addingTimeInterval(5.0)
-            while store.agentAttentionItems.isEmpty && Date() < deadline {
-                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            var turns = 0
+            while store.agentAttentionItems.isEmpty && (turns < 10 || Date() < deadline) {
+                turns += 1
+                _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
             }
 
             expect(store.agentAttentionItems.count == 1,
@@ -1112,4 +1129,5 @@ enum AgentActivityChecks: CheckSuite {
             return problems
         }
     }
+    #endif
 }

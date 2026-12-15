@@ -81,7 +81,9 @@ extension SettingsModel {
         case .aiAgents:
             agentQuietPolicy = .trackSeparately
             agentUnattendedLimit = FocusConstants.defaultAgentUnattendedLimit
+            #if !MAS_BUILD
             noticesAppsAtWork = true
+            #endif
             showsAskButton = true
             askPlacement = .sheet
             if ModelGate.modelAvailable {
@@ -102,9 +104,13 @@ extension SettingsModel {
             menuSessionCount = FocusConstants.defaultMenuSessions
 
         case .updates:
+            #if !MAS_BUILD
             checksForUpdatesAutomatically = true
             updateFrequency = .weekly
             updateInstallMode = .askFirst
+            #else
+            break
+            #endif
 
         case .labs:
             offersHandOff = false

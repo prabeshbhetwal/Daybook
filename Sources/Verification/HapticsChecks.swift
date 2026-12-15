@@ -42,6 +42,17 @@ enum HapticsChecks: CheckSuite {
 
     private static func tryMessages() -> [String] {
         var problems: [String] = []
+        #if MAS_BUILD
+        let trackpadOnly = "Sent to the trackpad: rest a finger on it to feel the pulse."
+        let expected: [(MouseLinkStatus, String)] = [
+            (.ready, trackpadOnly),
+            (.noMouse, trackpadOnly),
+            (.closed, trackpadOnly),
+            (.hapticsOff, trackpadOnly),
+            (.notPermitted, trackpadOnly),
+            (.noReply, trackpadOnly),
+        ]
+        #else
         let noMouse = "No MX Master 4 connected over Bluetooth. Sent to the trackpad: rest a finger on it to feel the pulse."
         let expected: [(MouseLinkStatus, String)] = [
             (.ready, "Sent to the MX Master 4 and the trackpad."),
@@ -51,6 +62,7 @@ enum HapticsChecks: CheckSuite {
             (.notPermitted, "macOS blocked access to the mouse. Allow Daybook in System Settings › Privacy & Security › Input Monitoring."),
             (.noReply, "The MX Master 4 did not answer. Move it to wake it, then try again."),
         ]
+        #endif
         for (status, message) in expected {
             expect(status.tryMessage == message, "\(status) says \"\(message)\", got \"\(status.tryMessage)\"",
                    &problems)

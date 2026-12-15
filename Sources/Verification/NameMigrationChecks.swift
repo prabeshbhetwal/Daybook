@@ -1,3 +1,4 @@
+#if !MAS_BUILD
 import Foundation
 
 /// The first launch after the rename carries history and preferences across
@@ -189,3 +190,4 @@ enum NameMigrationChecks: CheckSuite {
         return problems
     }
 }
+#endif

@@ -115,10 +115,17 @@ extension SettingsGroups {
     }
 
     var hapticsPanel: some View {
-        SurfacePanel(title: "Haptics", layout: layout) {
-            toggleRow("Haptic feedback", detail: "Trackpad or MX Master 4.", isOn: $model.hapticsEnabled)
+        #if MAS_BUILD
+        let hapticsDetail = "Force Touch trackpad."
+        let strengthDetail = "Gentler or firmer trackpad pulses."
+        #else
+        let hapticsDetail = "Trackpad or MX Master 4."
+        let strengthDetail = "Gentler or firmer pulses without changing your mouse app."
+        #endif
+        return SurfacePanel(title: "Haptics", layout: layout) {
+            toggleRow("Haptic feedback", detail: hapticsDetail, isOn: $model.hapticsEnabled)
             rowDivider
-            preferenceRow("Strength", detail: "Gentler or firmer pulses without changing your mouse app.") {
+            preferenceRow("Strength", detail: strengthDetail) {
                 Picker("Strength", selection: $model.hapticStrength) {
                     ForEach(HapticStrength.allCases, id: \.self) { level in
                         Text(level.title).tag(level)
@@ -167,6 +174,7 @@ extension SettingsGroups {
                 .buttonStyle(.bordered)
                 .disabled(!model.hapticsEnabled)
             }
+            #if !MAS_BUILD
             if model.hapticsEnabled && (permissions.inputMonitoringNeedsAttention || hapticTryResult == .notPermitted) {
                 rowDivider
                 if permissions.showsInputMonitoringFixGuide || hapticTryResult == .notPermitted {
@@ -186,6 +194,7 @@ extension SettingsGroups {
                     }
                 }
             }
+            #endif
         }
     }
 

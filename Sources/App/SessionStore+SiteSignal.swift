@@ -1,6 +1,14 @@
 import AppKit
+#if !MAS_BUILD
 import ApplicationServices
+#endif
 import Foundation
+
+#if MAS_BUILD
+private struct NoOpSiteAddressReader: SiteAddressReading {
+    func read(pid: pid_t, timeout: TimeInterval) -> SiteAddressRead { .failed }
+}
+#endif
 
 /// The kind of site in a confirmed browser's front tab, read at an activation and at each beat edge
 /// (never on a timer of its own) and written into the beat being recorded. Evidence only, as the beats are:
@@ -50,11 +58,18 @@ extension SessionStore {
                            allowsApp: ((String) -> Bool)? = nil, trusted: (() -> Bool)? = nil) {
         let worker = DispatchQueue(label: "\(FocusConstants.bundleIdentifier).site-signal", qos: .utility)
         let macOSMajor = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        #if MAS_BUILD
+        let addressReader: any SiteAddressReading = NoOpSiteAddressReader()
+        let trustCheck = trusted ?? { false }
+        #else
+        let addressReader: any SiteAddressReading = AXSiteAddressReader()
+        let trustCheck = trusted ?? { AXIsProcessTrusted() }
+        #endif
         activityEvidence.siteReader = SiteSignalReader(
-            settings: SiteSignalSettings(defaults: defaults), reader: AXSiteAddressReader(),
+            settings: SiteSignalSettings(defaults: defaults), reader: addressReader,
             gateOn: gateOn ?? { SignalGate.isOn(.siteKind, macOSMajor: macOSMajor) },
             allowsApp: allowsApp ?? { SignalGate.allowsSiteBrowser($0, macOSMajor: macOSMajor) },
-            trusted: trusted ?? { AXIsProcessTrusted() },
+            trusted: trustCheck,
             bundleID: { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier },
             run: { worker.async(execute: $0) },
             deliver: { DispatchQueue.main.async(execute: $0) },

@@ -1,3 +1,4 @@
+#if !MAS_BUILD
 import AppKit
 
 /// An update's countdown waits while a rule or category form is open, in
@@ -60,3 +61,4 @@ enum UpdateFormHoldChecks: CheckSuite {
         return (settings, { MemoryDefaults.remove(named: suite) })
     }
 }
+#endif

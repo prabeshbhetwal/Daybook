@@ -16,16 +16,24 @@ extension SignalKind {
 /// the same commit as its passing report under `docs/debug/`.
 enum SignalGate {
     /// Signal to the macOS majors a committed probe report passed on.
+    #if MAS_BUILD
+    static let passing: [SignalKind: Set<Int>] = [:]
+    #else
     static let passing: [SignalKind: Set<Int>] = [
         .siteKind: [27],
     ]
+    #endif
 
     /// Verified browser bundle identifiers per macOS major for `.siteKind`.
     /// When a macOS major has an entry here, only those verified browsers may
     /// be offered in Site signal setup or read at runtime.
+    #if MAS_BUILD
+    static let verifiedSiteBrowsers: [Int: Set<String>] = [:]
+    #else
     static let verifiedSiteBrowsers: [Int: Set<String>] = [
         27: ["com.apple.Safari", "company.thebrowser.dia"],
     ]
+    #endif
 
     static func isOn(_ signal: SignalKind, macOSMajor: Int) -> Bool {
         passing[signal]?.contains(macOSMajor) ?? false

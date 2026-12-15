@@ -18,7 +18,9 @@ extension EnvironmentValues {
 extension SettingsGroups {
     var agentsPanel: some View {
         VStack(alignment: .leading, spacing: layout.panelSpacing) {
+            #if !MAS_BUILD
             AgentAdaptersSettingsSection(groups: self)
+            #endif
 
             SurfacePanel(title: "Apps working for you", footnote: agentExplanation, layout: layout) {
                 preferenceRow("Agent at work", detail: agentPolicyDetail) {
@@ -34,11 +36,13 @@ extension SettingsGroups {
                                      neverTitle: "No limit")
                 }
                 .disabled(model.agentQuietPolicy != .countAsWork)
+                #if !MAS_BUILD
                 rowDivider
                 toggleRow("Notice apps working for you by themselves",
                           detail: "Reads network and processor load of apps used this session, never content.",
                           isOn: $model.noticesAppsAtWork)
                     .disabled(model.agentQuietPolicy == .ignore)
+                #endif
             }
         }
     }
@@ -67,6 +71,7 @@ extension SettingsGroups {
     }
 }
 
+#if !MAS_BUILD
 /// Calm, one-click AI coding tools panel under Settings › Away.
 /// Mirrors `SiteSignalSection`: one master switch opens the Connect sheet,
 /// automatically wires ticked tools, and cleanly removes observers on turn-off.
@@ -323,3 +328,4 @@ struct OnboardingAgentSetupCard: View {
         }
     }
 }
+#endif
