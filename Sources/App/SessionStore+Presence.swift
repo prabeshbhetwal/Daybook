@@ -9,6 +9,24 @@ extension SessionStore {
     /// yet. Read-only, for the coordinator: a reminder waits for the person.
     var isAwaitingPresence: Bool { presenceGate.isAwaitingConfirmation }
 
+    /// Apps currently holding a screen-awake watching assertion from the latest
+    /// cached powerd sample, without triggering extra polls.
+    var currentWatchedApps: Set<String> {
+        guard let cache = watchingCache, now().timeIntervalSince(cache.at) < 15 else { return [] }
+        return cache.value.watchedApps
+    }
+
+    /// True when a connected AI coding tool or explicit agent hook reports
+    /// active work on an awake, unlocked screen.
+    var isAgentActivelyWorking: Bool {
+        guard engine.store.agentQuietPolicy != .ignore,
+              !screenLocked, readDisplayAwake(), !presenceGate.isAwaitingConfirmation else { return false }
+        if agentWorkingCount > 0 { return true }
+        guard let ping = lastAgentPing else { return false }
+        let age = now().timeIntervalSince(ping)
+        return age >= 0 && age <= AgentPresence.window
+    }
+
     /// Records a system screen lock or sleep, backdating the absence to the
     /// user's last confirmed input when macOS auto-slept or auto-locked after
     /// they had already walked away (and nothing watched was active). Manual
@@ -155,6 +173,10 @@ extension SessionStore {
     /// How often continuous use is re-checked against the break thresholds,
     /// and a break whose end could not be saved is tried again.
     static let breakCheckSeconds = 5
+
+    /// How often heuristic auto-session evaluation runs on the existing 1 Hz
+    /// ticker so staying in a single app still satisfies the start dwell.
+    static let automationHeartbeatSeconds = 30
 
     /// Presence is categorical for the engine: once the gate confirms input,
     /// its age must not be reinterpreted as continued quiet. The tracker still
@@ -314,11 +336,13 @@ extension SessionStore {
             self.trafficReadPending = false
             guard let reading else { return }
             let used = self.appsUsedInSession(), watched = self.readWatching().watchedApps
+            let overrides = self.engine.store.purposeOverrides
             let own = Bundle.main.bundleIdentifier
             func counting(sending: Bool) -> (Int32) -> String? {
                 { pid in
                     reading.apps[pid].flatMap {
-                        WorkTraffic.counts($0, used: used, watched: watched, own: own, sending: sending) ? $0 : nil
+                        WorkTraffic.counts($0, used: used, watched: watched, own: own,
+                                           sending: sending, overrides: overrides) ? $0 : nil
                     }
                 }
             }
@@ -383,6 +407,11 @@ extension SessionStore {
         // this feature exists for. Every few seconds is enough for a
         // countdown shown in minutes, and keeps the archive walk off 1 Hz.
         if tick % SessionStore.breakCheckSeconds == 0 { refreshBreak() }
+        if tick % SessionStore.automationHeartbeatSeconds == 0,
+           engine.store.automationMode == .legacyHeuristic,
+           tracker?.currentBundleID != nil || (engine.state == .paused(reason: .manual) && engine.activeIsAuto) {
+            onAutomationHeartbeat?()
+        }
         updateTimeDrivenFigures()
     }
 

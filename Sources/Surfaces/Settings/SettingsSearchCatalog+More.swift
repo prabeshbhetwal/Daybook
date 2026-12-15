@@ -160,6 +160,11 @@ extension SettingsSearchEngine {
             panelTitle: "Story", section: .story,
             keywords: ["quiet fold", "gaps", "group", "collapse"]),
         SettingsSearchEntry(
+            id: "story.loosebridge", title: "Group loose app use across pauses",
+            subtitle: "Bridge short no-input pauses between outside-session stretches without inflating active time.",
+            panelTitle: "Story", section: .story,
+            keywords: ["loose app use", "outside a session", "no input", "bridge", "pauses", "group"]),
+        SettingsSearchEntry(
             id: "story.cardapps", title: "Apps shown in a card",
             subtitle: "How many top apps appear in Story and History cards.",
             panelTitle: "Story", section: .story,

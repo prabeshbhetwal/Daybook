@@ -65,7 +65,8 @@ extension SettingsSection {
                     "Auto-start breaks", "Auto-start next round after break",
                     "Play a sound when a round ends", "Break reminders during Pomodoro"]
         case .automatic:
-            return ["Guess sessions from the app in front", "Stop a paused automatic session after"]
+            return ["Guess sessions from the app in front", "Start automatic session after",
+                    "Count reading & AI tools with light typing", "Stop a paused automatic session after"]
         case .activities:
             return ["Use my activity rules", "Activity rules", "New Rule", "Activity name",
                     "Start after", "Use this rule", "Running now", "All apps", "Add App…", "Delete Rule"]
@@ -93,7 +94,8 @@ extension SettingsSection {
             return ["Appearance", "Interface density", "Zoom"]
         case .story:
             return ["Show Story timestamps", "Expand entry details by default",
-                    "Fold quiet stretches after", "Apps shown in a card", "Recent app visits"]
+                    "Fold quiet stretches after", "Group loose app use across pauses",
+                    "Apps shown in a card", "Recent app visits"]
         case .data:
             #if MAS_BUILD
             return ["Privacy", "Storage", "Privacy Policy…", "Support…",
@@ -142,7 +144,7 @@ extension SettingsSection {
                                 .pomodoroIdleStartBehavior, .pomodoroOnSessionStop, .pomodoroPauseBehavior,
                                 .pomodoroAwayBehavior, .pomodoroHandOffBehavior, .pomodoroAutoStartBreak,
                                 .pomodoroAutoStartNextRound, .pomodoroWorkEndSound, .pomodoroBreakReminderPolicy]
-        case .automatic: return [.automaticSessions, .automaticGap]
+        case .automatic: return [.automaticSessions, .automaticStartDwell, .automaticQuietReading, .automaticGap]
         case .activities: return [.activityRuleAutomation, .activityRules]
         case .appCategories: return [.appCategories]
         case .aiAgents:
@@ -153,7 +155,7 @@ extension SettingsSection {
             #endif
         case .tracking: return [.usageRecording]
         case .appearance: return [.appearance, .density, .zoom]
-        case .story: return [.timelineLabels, .entryDetails, .quietFold, .railApps, .sessionsPerApp]
+        case .story: return [.timelineLabels, .entryDetails, .quietFold, .looseGapBridge, .railApps, .sessionsPerApp]
         case .data: return [.backupSchedule, .backupDestination, .backupRetention]
         case .updates:
             #if MAS_BUILD

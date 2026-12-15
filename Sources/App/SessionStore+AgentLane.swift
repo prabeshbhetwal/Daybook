@@ -26,7 +26,8 @@ extension SessionStore {
             return
         }
         guard let ping = lastAlongsidePing, now.timeIntervalSince(ping) <= AgentPresence.window,
-              AgentPresence.worksAlongside(front: engine.currentAppBundleID, agentApp: app) else { return }
+              AgentPresence.worksAlongside(front: engine.currentAppBundleID, agentApp: app,
+                                           overrides: engine.store.purposeOverrides) else { return }
         engine.noteAgentAlongside(signal: ping, lastInput: lastInput, app: app)
     }
 
@@ -46,7 +47,10 @@ extension SessionStore {
     /// The app the agent works in, whose category its lane takes: the one in
     /// front if it is a work app, else the session's own app if that is one.
     private func agentApp() -> String? {
-        [engine.currentAppBundleID, engine.activeDetectedApp].compactMap { $0 }.first(where: AgentPresence.isWorkApp)
+        let overrides = engine.store.purposeOverrides
+        return [engine.currentAppBundleID, engine.activeDetectedApp]
+            .compactMap { $0 }
+            .first { AgentPresence.isWorkApp($0, overrides: overrides) }
     }
 
     /// The lane across a History row's records, cut to `bounds`; nil when none of them has one.

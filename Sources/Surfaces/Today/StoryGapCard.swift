@@ -21,8 +21,9 @@ struct StoryGapCard: View {
     }
 
     /// Even a piece of a hole an away answer split keeps its name and so
-    /// unfolds, though its own stretch may be nothing recorded.
-    private var canUnfold: Bool { Self.unfolds(reason) }
+    /// unfolds, though its own stretch may be nothing recorded. An idle hole
+    /// that also carries lock or display events unfolds to show that anatomy.
+    private var canUnfold: Bool { Self.unfolds(reason) || (reason == .idle && anatomy.isExplained) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {

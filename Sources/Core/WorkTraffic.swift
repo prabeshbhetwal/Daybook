@@ -112,10 +112,11 @@ struct WorkTraffic {
     /// not for computing, where it could be any runaway or idle-busy tool
     /// (Docker's virtual machine).
     static func counts(_ app: String, used: Set<String>, watched: Set<String>, own: String?,
-                       sending: Bool) -> Bool {
-        let workApp = AgentPresence.isWorkApp(app)
+                       sending: Bool, overrides: [String: String] = [:]) -> Bool {
+        let workApp = AgentPresence.isWorkApp(app, overrides: overrides)
         guard app != own, !watched.contains(app) else { return false }
-        if !workApp, [.communication, .media].contains(PurposeMap.purpose(for: app, activity: .active)) {
+        if !workApp, [.communication, .media].contains(PurposeMap.purpose(for: app, activity: .active,
+                                                                          overrides: overrides)) {
             return false
         }
         return used.contains(app) || (sending && workApp)

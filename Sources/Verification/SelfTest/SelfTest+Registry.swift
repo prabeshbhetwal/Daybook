@@ -288,6 +288,7 @@ extension SelfTest {
             + PolishAndCustomTaxonomyChecks.tests
             + PomodoroChecks.laterTests
             + SettingsPolishAndSigningChecks.tests
+            + ActivityCategorisationChecks.tests
             + AppAndSettingsIconChecks.tests
             + BreakCountdownFixChecks.tests
             + BreaksPomodoroAuditFixChecks.tests

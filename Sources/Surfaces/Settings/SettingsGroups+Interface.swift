@@ -102,6 +102,13 @@ extension SettingsGroups {
                         options: FocusConstants.quietFoldOptions) { $0 == 0 ? "Never" : "\($0) rows" }
             }
             rowDivider
+            preferenceRow("Group loose app use across pauses",
+                          detail: "Bridges short no-input pauses between outside-session stretches without counting idle time as active.") {
+                ThresholdControl(label: "Group loose app use across pauses",
+                                 selection: $model.looseGapBridge,
+                                 options: FocusConstants.looseGapBridgeOptions)
+            }
+            rowDivider
             preferenceRow("Apps shown in a card") {
                 RowMenu("Apps shown in a card", selection: $model.railAppCount,
                         options: FocusConstants.railAppOptions) { "\($0)" }

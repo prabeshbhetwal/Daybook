@@ -134,24 +134,53 @@ struct StoryLooseAppUse: View {
     @ObservedObject var store: SessionStore
     let span: DateInterval
     let seconds: TimeInterval
+    /// History is read-only for creating sessions; app categories stay editable everywhere.
+    var isHistory = false
     /// The day's shared open set drives this row, so Expand all reaches it;
     /// a row shown on its own keeps a flag of its own.
     var isOpen: Bool? = nil
     var onToggle: (() -> Void)? = nil
     @StateObject private var expanded = BoolBox()
     @Environment(\.focusInterfaceDensity) private var density
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openAppCategories) private var openAppCategories
 
     private var open: Bool { isOpen ?? expanded.value }
 
     private var power: PowerContextSummary? { store.ambientPowerSummary(within: span) }
 
+    private var pausedSeconds: TimeInterval { max(0, span.duration - seconds) }
+
+    private func categorySummary(for apps: [AppRank]) -> String? {
+        guard !apps.isEmpty else { return nil }
+        let groups = AppPurposeGroups.groups(apps) { store.appPurpose($0) }
+        return AppPurposeGroups.summary(groups) ?? "Uncategorised"
+    }
+
     var body: some View {
+        let apps = store.appRanks(within: [span])
+        let subtitleParts = [
+            Tokens.timeRange(span.start, span.end),
+            categorySummary(for: apps),
+            pausedSeconds >= 60 ? "\(Tokens.duration(pausedSeconds)) paused" : nil
+        ].compactMap { $0 }
+        let subtitle = subtitleParts.joined(separator: " · ")
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Button { if let onToggle { onToggle() } else { expanded.value.toggle() } } label: {
+            Button {
+                if let onToggle {
+                    onToggle()
+                } else {
+                    withAnimation(Tokens.Motion.animation(
+                        open ? Tokens.Motion.dismiss : Tokens.Motion.reveal,
+                        reduceMotion: reduceMotion)) {
+                        expanded.value.toggle()
+                    }
+                }
+            } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2.zoomed) {
                         Text("App use outside a session").font(Tokens.Typography.label)
-                        Text(Tokens.timeRange(span.start, span.end))
+                        Text(subtitle)
                             .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                         // No session covers this block, so the Mac's power is
                         // the one fact the story can add to it.
@@ -172,19 +201,112 @@ struct StoryLooseAppUse: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(StoryPressStyle())
+            .accessibilityLabel("App use outside a session, \(subtitle), \(Tokens.spent(seconds))"
+                                + (power.map { ". Power: \($0.headline)" } ?? ""))
             .accessibilityValue(open ? "Expanded" : "Collapsed")
             if open {
-                ForEach(Array(store.appRanks(within: [span]).enumerated()), id: \.element.id) { _, app in
-                    StoryAppRow(app: app)
+                ForEach(Array(apps.enumerated()), id: \.element.id) { _, app in
+                    StoryLooseAppRow(store: store, app: app)
+                        .hoverHighlight(cornerRadius: Tokens.Radius.mark)
+                        .contextMenu {
+                            if let openAppCategories {
+                                Button("Change Category in Settings…") {
+                                    openAppCategories(app.appName)
+                                }
+                            }
+                        }
+                        .accessibilityActions {
+                            if let openAppCategories {
+                                Button("Change Category in Settings…") {
+                                    openAppCategories(app.appName)
+                                }
+                            }
+                        }
                 }
                 if let detail = power?.detail {
                     Text(detail).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if !isHistory && store.canLogLooseAppUse(seconds: seconds) {
+                    logAsSessionRow
                 }
             }
         }
         .padding(StoryStyle.entryInsets(for: density))
         .background(StoryStyle.well.opacity(0.6),
                     in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
+    }
+
+    @ViewBuilder private var logAsSessionRow: some View {
+        let suggested = store.suggestedLogTarget(for: span)
+        let choices = WorkType.startable.filter { !$0.isBreak }
+        HStack(spacing: Tokens.Space.s) {
+            Button {
+                _ = store.logLooseAppUse(span: span, workType: suggested.workType, name: suggested.name)
+            } label: {
+                Label("Log as \(suggested.workType.displayName)", systemImage: "plus.circle")
+                    .font(Tokens.Typography.control)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(Tokens.Zoom.controlSize(.small))
+            .help("Record this \(Tokens.preciseDuration(seconds)) stretch as a \(suggested.workType.displayName) session (Undo available)")
+            if choices.count > 1 {
+                Menu {
+                    ForEach(choices, id: \.self) { type in
+                        Button {
+                            _ = store.logLooseAppUse(span: span, workType: type)
+                        } label: {
+                            Label(type.displayName, systemImage: type.symbolName)
+                        }
+                    }
+                } label: {
+                    Text("Other category")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .accessibilityLabel("Log this stretch under another session category")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, Tokens.Space.xs)
+    }
+}
+
+/// One app inside an expanded outside-session block, with an inline category
+/// pill so misclassified or uncategorised apps can be fixed right from Story.
+private struct StoryLooseAppRow: View {
+    @ObservedObject var store: SessionStore
+    let app: AppRank
+
+    var body: some View {
+        let purpose = store.appPurpose(app.bundleID)
+        let source = store.appPurposeSource(app.bundleID)
+        VStack(spacing: Tokens.Space.xs) {
+            HStack(spacing: 6.zoomed) {
+                AppIcon(bundleID: app.bundleID, size: 14.zoomed, appName: app.appName)
+                Text(app.appName).lineLimit(1).help(app.appName)
+                AppPurposePill(bundleID: app.bundleID, appName: app.appName,
+                               purpose: purpose, source: source) { choice in
+                    store.setAppPurpose(choice, for: app.bundleID)
+                }
+                .fixedSize()
+                Spacer(minLength: Tokens.Space.xs)
+                Text(durations: Tokens.preciseDuration(app.total))
+                    .monospacedDigit().foregroundStyle(StoryStyle.supportingInk)
+            }
+            .font(Tokens.Typography.body)
+            GeometryReader { geometry in
+                Capsule().fill(StoryStyle.line)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Tokens.Palette.purpose(purpose))
+                            .frame(width: geometry.size.width * min(1, max(0, app.share)))
+                    }
+            }
+            .frame(height: 3.zoomed)
+        }
+        .padding(.vertical, 3.zoomed)
+        .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
     }
 }

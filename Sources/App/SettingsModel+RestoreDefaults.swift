@@ -40,6 +40,8 @@ extension SettingsModel {
 
         case .automatic:
             autoSessionsEnabled = false
+            autoStartDwell = FocusConstants.autoStartDwell
+            autoSessionsIncludeQuietReading = true
             autoSessionPauseLimit = FocusConstants.defaultAutoSessionPauseLimit
 
         case .activities:
@@ -100,6 +102,7 @@ extension SettingsModel {
             showsTimelineLabels = true
             expandsEntryDetails = false
             quietFold = FocusConstants.defaultQuietFold
+            looseGapBridge = FocusConstants.defaultLooseGapBridge
             railAppCount = FocusConstants.defaultMenuApps
             menuSessionCount = FocusConstants.defaultMenuSessions
 

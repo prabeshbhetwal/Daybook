@@ -1,0 +1,333 @@
+import Foundation
+
+/// Regression checks for automatic session detection during reading/AI flows,
+/// user-configurable automation & Story grouping options, overnight gap
+/// labelling, noise-floor filtering, and reversible retroactive session logging.
+enum ActivityCategorisationChecks: CheckSuite {
+    static let tests: [(String, () -> [String])] = [
+        ("Quiet reading in fixed focused apps qualifies while confirmed browser video still vetoes",
+         quietFocusedAppsAndBrowserVeto),
+        ("AutoSessionDetector honours custom dwell, agent hold and 30s ticker heartbeat",
+         autoSessionDwellAgentHoldAndHeartbeat),
+        ("StoryChronology drops sub-5s slivers, bridges short idle pauses honestly, and names overnight locks",
+         storyChronologyBridgesShortIdleDropsSliversAndNamesOvernightLock),
+        ("Logging outside-session app use preserves exact active time and pauses with full Undo",
+         logLooseAppUseAndUndoRestoresCleanly),
+        ("New automation and Story grouping options persist, invalidate Story cache, and restore defaults",
+         newSettingsOptionsPersistAndRestoreDefaults),
+    ]
+
+    private static func at(_ minutes: Double) -> Date { SelfTest.base.addingTimeInterval(minutes * 60) }
+
+    private static func quietFocusedAppsAndBrowserVeto() -> [String] {
+        var problems: [String] = []
+        let window = (start: SelfTest.base, end: SelfTest.base.addingTimeInterval(900))
+
+        // Fixed focused app (Gemini) with light typing (.passive) qualifies when option is on,
+        // while .absent still scores 0.
+        let gemini = [AppUsageSession(bundleID: "com.google.GeminiMacOS", appName: "Gemini",
+                                      start: window.start, end: window.end)]
+        let quietScorer = FocusScorer(allowQuietFocusedApps: true)
+        let passiveGemini = quietScorer.score(segments: gemini, activity: .passive, window: window)
+        SelfTest.expectClose(passiveGemini.value, 1.0,
+                             "passive reading in a fixed focused app keeps full weight when option is on", &problems)
+        let absentGemini = quietScorer.score(segments: gemini, activity: .absent, window: window)
+        expect(absentGemini.value == 0, "absence never scores focus, got \(absentGemini.value)", &problems)
+
+        // Default scorer keeps legacy 0.4 passive weight.
+        let legacyPassive = FocusScorer().score(segments: gemini, activity: .passive, window: window)
+        SelfTest.expectClose(legacyPassive.value, 0.4, "default FocusScorer retains 0.4 passive weight", &problems)
+
+        // Passive Dia without video playback does not trigger media veto; with watchedApps it does.
+        let diaAndCode = [
+            AppUsageSession(bundleID: "company.thebrowser.dia", appName: "Dia",
+                            start: window.start, end: window.start.addingTimeInterval(300)),
+            AppUsageSession(bundleID: "com.example.t3code", appName: "T3 Code",
+                            start: window.start.addingTimeInterval(300), end: window.end),
+        ]
+        let overrides = ["com.example.t3code": AppPurpose.coding.rawValue]
+        let noVideo = FocusScorer(purposeOverrides: overrides, allowQuietFocusedApps: true, watchedApps: [])
+            .score(segments: diaAndCode, activity: .passive, window: window)
+        expect(noVideo.signals.mediaShare == 0 && noVideo.value >= FocusConstants.autoStartThreshold,
+               "passive Dia without playback must not veto user-coded app, got value=\(noVideo.value) media=\(noVideo.signals.mediaShare)",
+               &problems)
+        let withVideo = FocusScorer(purposeOverrides: overrides, allowQuietFocusedApps: true,
+                                    watchedApps: ["company.thebrowser.dia"])
+            .score(segments: diaAndCode, activity: .passive, window: window)
+        expect(withVideo.value == 0 && withVideo.signals.mediaShare > FocusConstants.mediaVetoShare,
+               "confirmed watched browser still triggers media veto, got value=\(withVideo.value)", &problems)
+
+        // User Coding overrides flow through AgentPresence and WorkTraffic.
+        expect(AgentPresence.isWorkApp("com.example.t3code", overrides: overrides),
+               "user Coding override makes app a work app for AgentPresence", &problems)
+        expect(WorkTraffic.counts("com.example.t3code", used: [], watched: [], own: FocusConstants.bundleIdentifier,
+                                  sending: true, overrides: overrides),
+               "WorkTraffic counts network sending from a user-overridden Coding app", &problems)
+        for builtIn in ["com.mitchellh.ghostty", "com.github.wez.wezterm", "net.kovidgoyal.kitty",
+                        "com.openai.codex", "com.t3tools.t3code"] {
+            expect(PurposeMap.purpose(for: builtIn, activity: .active) == .coding,
+                   "\(builtIn) maps to coding by default", &problems)
+            expect(CategoryManager.builtInMap[builtIn] == .work,
+                   "\(builtIn) is work in CategoryManager", &problems)
+            expect(AgentPresence.isWorkApp(builtIn),
+                   "\(builtIn) is a work app in AgentPresence", &problems)
+        }
+        return problems
+    }
+
+    private static func autoSessionDwellAgentHoldAndHeartbeat() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let t0 = SelfTest.base
+            let high = FocusScore(
+                value: 0.9,
+                signals: FocusSignals(focusedShare: 1.0, mediaShare: 0, activity: .active,
+                                      switchesPerMinute: 0, attended: 300,
+                                      dominantPurpose: .coding, dominantApp: "com.apple.dt.Xcode",
+                                      dominantAppName: "Xcode"),
+                explanation: "Xcode 5m")
+            let low = FocusScore.zero
+
+            // Custom 2-minute start dwell starts at 120s and backdates to t0.
+            var detector = AutoSessionDetector(autoSessionPauseLimit: 600)
+            detector.startDwell = 120
+            expect(detector.evaluate(score: high, at: t0, sessionRunning: false,
+                                     sessionWasAutoStarted: false, enginePaused: false) == .none,
+                   "first reading anchors qualifying run", &problems)
+            // Temporary dip while an agent works holds the run instead of discarding it.
+            expect(detector.evaluate(score: low, at: t0.addingTimeInterval(60), sessionRunning: false,
+                                     sessionWasAutoStarted: false, enginePaused: false,
+                                     holdQualifyingRun: true) == .none,
+                   "agent-held dip does not start early", &problems)
+            let started = detector.evaluate(score: high, at: t0.addingTimeInterval(120), sessionRunning: false,
+                                            sessionWasAutoStarted: false, enginePaused: false)
+            if case .start(_, _, let backdatedTo, _) = started {
+                expect(backdatedTo == t0, "held run preserved original t0 start, got \(backdatedTo)", &problems)
+            } else {
+                problems.append("expected .start at custom 120s dwell after agent-held pause, got \(started)")
+            }
+
+            // 1 Hz ticker fires automation heartbeat every 30s while observing a single app.
+            let clock = TestClock(t0)
+            let engine = SelfTest.makeEngine(clock)
+            engine.store.autoSessionsEnabled = true
+            let usage = AppUsageArchive(directory: SelfTest.scratchDirectory(), now: { clock.value })
+            let tracker = AppUsageTracker(archive: usage, ownBundleID: "fc.test.own",
+                                          idle: .disabled, now: { clock.value })
+            let store = SessionStore(engine: engine, schedulesTicker: false,
+                                     now: { clock.value }, idle: .disabled, readDisplayAwake: { true })
+            store.attach(tracker: tracker, usage: usage)
+            tracker.appActivated(bundleID: "com.google.GeminiMacOS", name: "Gemini")
+            var heartbeats = 0
+            store.onAutomationHeartbeat = { heartbeats += 1 }
+            for _ in 0..<60 {
+                clock.advance(1)
+                store.runTick()
+            }
+            expect(heartbeats == 2, "60 seconds in one app should fire 2 automation heartbeats, got \(heartbeats)",
+                   &problems)
+            return problems
+        }
+    }
+
+    private static func storyChronologyBridgesShortIdleDropsSliversAndNamesOvernightLock() -> [String] {
+        var problems: [String] = []
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: SelfTest.base)
+        let start = day.addingTimeInterval(12 * 3_600) // 12:00 pm local
+
+        // 1. Sub-5s residual sliver beside a session boundary is dropped.
+        let session = SessionRecord(name: "Morning", workType: .deepWork,
+                                    start: day.addingTimeInterval(1 * 3_600),
+                                    end: day.addingTimeInterval(2 * 3_600),
+                                    workSeconds: 3_600)
+        let sliverUsage = [
+            AppUsageSession(bundleID: "com.apple.dt.Xcode", appName: "Xcode",
+                            start: day.addingTimeInterval(1 * 3_600),
+                            end: day.addingTimeInterval(2 * 3_600 + 0.4),
+                            endReason: .idle),
+            AppUsageSession(bundleID: "com.apple.dt.Xcode", appName: "Xcode",
+                            start: start, end: start.addingTimeInterval(600),
+                            endReason: .appSwitch),
+        ]
+        let overnightEvents = [
+            MachineEvent(kind: .lock, at: day.addingTimeInterval(2 * 3_600 + 240)),
+            MachineEvent(kind: .displaySleep, at: day.addingTimeInterval(2 * 3_600 + 300)),
+        ]
+        let overnightMoments = StoryChronology.build(
+            records: [session], running: nil, usage: sliverUsage,
+            machineEvents: overnightEvents, day: day, now: start.addingTimeInterval(3_600))
+        let hasTinyAppUse = overnightMoments.contains {
+            if case .appUse(_, let s) = $0 { return s < AppUsageConstants.minimumSegment }
+            return false
+        }
+        expect(!hasTinyAppUse, "sub-5s boundary slivers must not emit <1s loose app-use cards", &problems)
+
+        // 2. Overnight (>1h) idle gap with lock/displaySleep is named "Mac locked", not "No input".
+        let gapReasons = overnightMoments.compactMap { moment -> StoryGapReason? in
+            if case .unrecorded(_, let reason) = moment { return reason }
+            return nil
+        }
+        expect(gapReasons == [.machine(.lock)],
+               "overnight idle gap with lock must read Mac locked, got \(gapReasons)", &problems)
+
+        // 3. Short idle pauses (3m, 5m, 3m) bridge into one card with exact active seconds;
+        //    a 90m pause stays separate, and 1m bridge keeps each 3m pause separate.
+        let fragmented = [
+            AppUsageSession(bundleID: "com.example.t3code", appName: "T3 Code",
+                            start: start, end: start.addingTimeInterval(60), endReason: .idle),
+            AppUsageSession(bundleID: "com.example.t3code", appName: "T3 Code",
+                            start: start.addingTimeInterval(240), end: start.addingTimeInterval(360), endReason: .idle),
+            AppUsageSession(bundleID: "com.example.t3code", appName: "T3 Code",
+                            start: start.addingTimeInterval(660), end: start.addingTimeInterval(840), endReason: .idle),
+            AppUsageSession(bundleID: "com.example.t3code", appName: "T3 Code",
+                            start: start.addingTimeInterval(6_240), end: start.addingTimeInterval(6_840), endReason: .appSwitch),
+        ]
+        let bridged = StoryChronology.build(records: [], running: nil, usage: fragmented,
+                                            day: day, now: start.addingTimeInterval(7_200),
+                                            looseGapBridge: 300)
+        let bridgedAppUses = bridged.compactMap { moment -> (DateInterval, TimeInterval)? in
+            if case .appUse(let span, let seconds) = moment { return (span, seconds) }
+            return nil
+        }
+        let bridgedGaps = bridged.compactMap { moment -> DateInterval? in
+            if case .unrecorded(let span, _) = moment { return span }
+            return nil
+        }
+        expect(bridgedAppUses.count == 2, "three short-idle stretches merge into one plus the later stretch, got \(bridgedAppUses.count)", &problems)
+        if let first = bridgedAppUses.first {
+            SelfTest.expectClose(first.1, 60 + 120 + 180, "bridged card preserves exact active seconds (360s)", &problems)
+            SelfTest.expectClose(first.0.duration, 840, "bridged card spans from first start to last end", &problems)
+        }
+        expect(bridgedGaps.count == 1 && abs(bridgedGaps[0].duration - 5_400) < 1,
+               "only the 90m pause emits a standalone gap, got \(bridgedGaps.count)", &problems)
+
+        // Setting looseGapBridge to 60s disables bridging 3m pauses.
+        let unbridged = StoryChronology.build(records: [], running: nil, usage: fragmented,
+                                              day: day, now: start.addingTimeInterval(7_200),
+                                              looseGapBridge: 60)
+        let unbridgedCount = unbridged.filter { if case .appUse = $0 { return true }; return false }.count
+        expect(unbridgedCount == 4, "1m loose bridge keeps all four stretches separate, got \(unbridgedCount)", &problems)
+
+        // A systemLock or non-idle gap inside a 3m window must never bridge.
+        let lockedBetween = [
+            AppUsageSession(bundleID: "com.example.t3code", appName: "T3 Code",
+                            start: start, end: start.addingTimeInterval(120), endReason: .systemLock),
+            AppUsageSession(bundleID: "com.example.t3code", appName: "T3 Code",
+                            start: start.addingTimeInterval(300), end: start.addingTimeInterval(480), endReason: .appSwitch),
+        ]
+        let splitOnLock = StoryChronology.build(records: [], running: nil, usage: lockedBetween,
+                                                day: day, now: start.addingTimeInterval(600),
+                                                looseGapBridge: 300)
+        let lockedAppUses = splitOnLock.filter { if case .appUse = $0 { return true }; return false }.count
+        expect(lockedAppUses == 2, "a systemLock boundary must never bridge, got \(lockedAppUses)", &problems)
+
+        let unrecordedBetween = [
+            AppUsageSession(bundleID: "com.example.t3code", appName: "T3 Code",
+                            start: start, end: start.addingTimeInterval(120), endReason: .appSwitch),
+            AppUsageSession(bundleID: "com.example.t3code", appName: "T3 Code",
+                            start: start.addingTimeInterval(300), end: start.addingTimeInterval(480), endReason: .appSwitch),
+        ]
+        let splitOnUnknown = StoryChronology.build(records: [], running: nil, usage: unrecordedBetween,
+                                                   day: day, now: start.addingTimeInterval(600),
+                                                   looseGapBridge: 300)
+        let unknownAppUses = splitOnUnknown.filter { if case .appUse = $0 { return true }; return false }.count
+        expect(unknownAppUses == 2, "a non-idle unrecorded gap must never bridge, got \(unknownAppUses)", &problems)
+
+        return problems
+    }
+
+    private static func logLooseAppUseAndUndoRestoresCleanly() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let clock = TestClock(at(120))
+            let engine = SelfTest.makeEngine(clock)
+            let usage = AppUsageArchive(directory: SelfTest.scratchDirectory(), now: { clock.value })
+            let tracker = AppUsageTracker(archive: usage, ownBundleID: "fc.test.own",
+                                          idle: .disabled, now: { clock.value })
+            let store = SessionStore(engine: engine, schedulesTicker: false,
+                                     now: { clock.value }, idle: .disabled, readDisplayAwake: { true })
+            store.attach(tracker: tracker, usage: usage)
+
+            // Two stretches separated by a 3-minute idle pause (bridged into one 11m span with 8m active).
+            _ = usage.record(AppUsageSession(bundleID: "com.apple.dt.Xcode", appName: "Xcode",
+                                             start: at(0), end: at(5), endReason: .idle))
+            _ = usage.record(AppUsageSession(bundleID: "com.apple.dt.Xcode", appName: "Xcode",
+                                             start: at(8), end: at(11), endReason: .appSwitch))
+            store.refresh()
+
+            let span = DateInterval(start: at(0), end: at(11))
+            let suggested = store.suggestedLogTarget(for: span)
+            expect(suggested.workType == .deepWork && suggested.name == "Coding",
+                   "Xcode stretch suggests Deep work / Coding, got \(suggested)", &problems)
+
+            let logged = store.logLooseAppUse(span: span, workType: suggested.workType, name: suggested.name)
+            expect(logged, "logging loose app use should succeed", &problems)
+            expect(engine.archive.records.count == 1, "archive holds one logged record", &problems)
+            if let record = engine.archive.records.first {
+                SelfTest.expectClose(record.workSeconds, 8 * 60,
+                                     "logged record counts exact 8m active time, not 11m wall span", &problems)
+                expect(record.pausedSpans == [DateInterval(start: at(5), end: at(8))],
+                       "internal 3m pause stored in pausedSpans, got \(String(describing: record.pausedSpans))",
+                       &problems)
+            }
+            // Duplicate/overlapping log is refused cleanly.
+            expect(!store.logLooseAppUse(span: span, workType: .deepWork),
+                   "overlapping loose log must be refused", &problems)
+            expect(store.editUndoKind == .addition("Coding"),
+                   "Edit > Undo advertises Undo Log Session, got \(String(describing: store.editUndoKind))", &problems)
+
+            // Undo removes the logged record and restores the loose outside-session card.
+            expect(store.undoLastCorrection(), "Undo of logged session should succeed", &problems)
+            expect(engine.archive.records.isEmpty, "Undo removes the logged record from archive", &problems)
+            let momentsAfterUndo = store.storyMoments(on: SelfTest.base)
+            let hasLooseAgain = momentsAfterUndo.contains {
+                if case .appUse(_, let s) = $0 { return abs(s - 8 * 60) < 1 }
+                return false
+            }
+            expect(hasLooseAgain, "Undo restores the original outside-session card", &problems)
+            return problems
+        }
+    }
+
+    private static func newSettingsOptionsPersistAndRestoreDefaults() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let suite = "fc-selftest-cat-options-\(UUID().uuidString)"
+            guard let defaults = MemoryDefaults.suite(named: suite) else { return ["no isolated defaults"] }
+            defer { MemoryDefaults.remove(named: suite) }
+
+            let prefs = PersistenceStore(defaults: defaults)
+            let model = SettingsModel(store: prefs, isTrackingEnabled: true,
+                                      onChange: {}, onTrackingChanged: { _ in })
+            expect(model.autoStartDwell == FocusConstants.autoStartDwell
+                   && model.autoSessionsIncludeQuietReading
+                   && model.looseGapBridge == FocusConstants.defaultLooseGapBridge,
+                   "defaults match documented baselines", &problems)
+
+            model.autoStartDwell = 120
+            model.autoSessionsIncludeQuietReading = false
+            model.looseGapBridge = 60
+
+            let reloaded = SettingsModel(store: PersistenceStore(defaults: defaults), isTrackingEnabled: true,
+                                         onChange: {}, onTrackingChanged: { _ in })
+            expect(reloaded.autoStartDwell == 120
+                   && !reloaded.autoSessionsIncludeQuietReading
+                   && reloaded.looseGapBridge == 60,
+                   "new automation and Story options survive reload", &problems)
+
+            reloaded.restoreDefaults(for: [.automatic, .story])
+            expect(reloaded.autoStartDwell == FocusConstants.autoStartDwell
+                   && reloaded.autoSessionsIncludeQuietReading
+                   && reloaded.looseGapBridge == FocusConstants.defaultLooseGapBridge,
+                   "Restore Defaults resets new automation and Story options cleanly", &problems)
+
+            // Verify Settings search finds the new options on the right pages.
+            expect(SettingsSearchEngine.search("Start automatic session after").first?.entry.page == .automation,
+                   "search finds Start automatic session after on Automation", &problems)
+            expect(SettingsSearchEngine.search("Group loose app use across pauses").first?.entry.page == .story,
+                   "search finds Group loose app use across pauses on Story & History", &problems)
+            return problems
+        }
+    }
+}

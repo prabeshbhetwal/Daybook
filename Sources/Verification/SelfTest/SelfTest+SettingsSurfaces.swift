@@ -112,10 +112,10 @@ extension SelfTest {
             .pomodoroHandOffBehavior, .pomodoroAutoStartBreak, .pomodoroAutoStartNextRound,
             .pomodoroWorkEndSound, .pomodoroBreakReminderPolicy,
             .activityRuleAutomation, .activityRules,
-            .automaticSessions, .automaticGap, .rewards, .haptics, .hapticStrength, .hapticStyle, .hapticDuration, .appleIntelligence, .sessionsPerApp,
+            .automaticSessions, .automaticStartDwell, .automaticQuietReading, .automaticGap, .rewards, .haptics, .hapticStrength, .hapticStyle, .hapticDuration, .appleIntelligence, .sessionsPerApp,
             .usageRecording, .appearance, .density, .zoom, .timelineLabels, .entryDetails,
             .idlePause, .streakMinimum, .minimumSession, .continueWindow, .defaultCategory,
-            .openAtLogin, .menuBarTime, .menuBarIcon, .dockIcon, .railApps, .paceWindow, .suggestionWindow, .quietFold,
+            .openAtLogin, .menuBarTime, .menuBarIcon, .dockIcon, .railApps, .paceWindow, .suggestionWindow, .quietFold, .looseGapBridge,
             .confirmations, .backupSchedule, .backupRetention, .backupDestination,
             .agentQuiet, .agentLimit, .askButton, .askPlacement, .appCategories, .handOff
         ]
