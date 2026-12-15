@@ -60,17 +60,39 @@ extension SettingsGroups {
 
     var automatic: some View {
         let rulesOn = model.activityRuleAutomationEnabled
+        let guessingOn = model.autoSessionsEnabled && !rulesOn
         return VStack(alignment: .leading, spacing: layout.panelSpacing) {
             SurfacePanel(title: "Automatic sessions", layout: layout) {
                 // While rules are on the guess is not in effect, so the switch
                 // reads off. Only its reading changes: the stored choice is
                 // kept for when rules are turned off again.
                 toggleRow("Guess sessions from the app in front",
-                          detail: rulesOn ? "Off while activity rules are on."
-                                          : "Work apps start a session; break apps pause it.",
-                          isOn: Binding(get: { model.autoSessionsEnabled && !rulesOn },
+                          detail: rulesOn ? "Off while activity rules are on below."
+                                          : (model.autoSessionsEnabled
+                                             ? "Focused apps start a session; break apps pause it."
+                                             : "Manual sessions only. Start sessions yourself or turn on activity rules below."),
+                          isOn: Binding(get: { guessingOn },
                                         set: { model.autoSessionsEnabled = $0 }))
                     .disabled(rulesOn)
+                rowDivider
+                Group {
+                    preferenceRow("Start automatic session after",
+                                  detail: "Sustained focused use before a session starts, backdated to when you began.") {
+                        ThresholdControl(label: "Start automatic session after",
+                                         selection: $model.autoStartDwell,
+                                         options: FocusConstants.autoStartDwellOptions)
+                    }
+                    .disabled(!guessingOn)
+                }
+                .help(guessingOn ? "" : "Turn on Guess sessions from the app in front above to change this.")
+                rowDivider
+                Group {
+                    toggleRow("Count reading & AI tools with light typing",
+                              detail: "Keeps Coding, Writing & AI and Design apps qualifying while reading or waiting on an AI, and avoids browser media vetoes unless video is playing.",
+                              isOn: $model.autoSessionsIncludeQuietReading)
+                        .disabled(!guessingOn)
+                }
+                .help(guessingOn ? "" : "Turn on Guess sessions from the app in front above to change this.")
                 rowDivider
                 preferenceRow("Stop a paused automatic session after") {
                     ThresholdControl(label: "Stop a paused automatic session after",

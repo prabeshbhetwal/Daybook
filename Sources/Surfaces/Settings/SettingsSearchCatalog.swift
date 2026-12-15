@@ -163,6 +163,16 @@ extension SettingsSearchEngine {
             panelTitle: "Automatic sessions", section: .automatic,
             keywords: ["automatic sessions", "auto start", "detect", "front app"]),
         SettingsSearchEntry(
+            id: "auto.dwell", title: "Start automatic session after",
+            subtitle: "How long focused work must hold before an automatic session begins.",
+            panelTitle: "Automatic sessions", section: .automatic,
+            keywords: ["auto start", "dwell", "wait", "automatic sessions"]),
+        SettingsSearchEntry(
+            id: "auto.quietreading", title: "Count reading & AI tools with light typing",
+            subtitle: "Keep Coding, Writing & AI and Design apps qualifying while reading or waiting on an AI.",
+            panelTitle: "Automatic sessions", section: .automatic,
+            keywords: ["reading", "ai", "passive", "browser", "media veto", "automatic sessions"]),
+        SettingsSearchEntry(
             id: "auto.limit", title: "Stop a paused automatic session after",
             subtitle: "End an automatic session once paused for this long.",
             panelTitle: "Automatic sessions", section: .automatic,

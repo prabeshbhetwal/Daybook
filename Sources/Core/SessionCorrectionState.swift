@@ -48,12 +48,13 @@ struct SessionStoreCorrectionState: Codable, Identifiable, Equatable {
     /// for a rename or a category. A build from before splits reads all three as a removal and its Undo of
     /// one refuses, since the head is still there. A rewrite took records out and wrote the same ones back
     /// changed (an AI-made label merged or removed, an AI pick kept): one Undo for any number of sessions.
-    enum Restructure: Equatable { case removal, split, merge, rewrite }
+    enum Restructure: Equatable { case removal, split, merge, rewrite, addition }
     var restructure: Restructure? {
         guard correction == .removed else { return nil }
         if let added = addedRecords, added.count == (removedRecords ?? []).count,
            Set(added.map(\.id)) == Set((removedRecords ?? []).map(\.id)) { return .rewrite }
         switch (removedRecords?.count ?? 0, addedRecords?.count ?? 0) {
+        case (0, 1): return .addition
         case (1, 2): return .split
         case (2, 1): return .merge
         default: return .removal

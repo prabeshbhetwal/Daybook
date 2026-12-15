@@ -129,6 +129,10 @@ enum SettingsHelpText {
             Gaps, and app use outside your sessions, fold into one line you can open. If you set 3 rows, \
             three or more such rows in a row become one line. Never shows every row.
             """),
+        HelpEntry("Group loose app use across pauses", """
+            Combines outside-session app stretches separated by short no-input pauses into one Story card. \
+            Only active app time counts towards the card total.
+            """),
         HelpEntry("Apps shown in a card", """
             How many apps the Top apps card lists in the Story and History. If you set 4, you see your top \
             4 apps.
@@ -256,6 +260,14 @@ enum SettingsHelpText {
             Daybook starts a focus session by itself after about 5 minutes in work apps, such as a code \
             editor, and pauses it when you move to a break app, such as a video player. You can undo one it \
             started.
+            """),
+        HelpEntry("Start automatic session after", """
+            How long focused work must last before Daybook starts a session on its own. Once that time is \
+            reached, the session is backdated to when you began.
+            """),
+        HelpEntry("Count reading & AI tools with light typing", """
+            Keeps Coding, Writing & AI and Design apps qualifying while you read or wait for an AI reply. \
+            Browsers still pause a session when a video is playing.
             """),
         HelpEntry("Stop a paused automatic session after", """
             A session Daybook started by itself ends once it has been paused this long. If you set 10 \

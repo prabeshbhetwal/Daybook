@@ -85,6 +85,8 @@ struct StoryDayProjectionCacheKey: Hashable {
     var agentGoalRule: AgentGoalRule = .youOnly
     /// Recording-off captions on the card follow `isTrackingEnabled`.
     var isTrackingEnabled = true
+    /// Pause-bridging threshold for loose outside-session app stretches.
+    var looseGapBridgeSeconds: Int = Int(FocusConstants.defaultLooseGapBridge)
 }
 
 struct StoryPeriodProjection: Identifiable {
@@ -122,7 +124,8 @@ extension SessionStore {
             pomodoroRevision: pomodoroLog.revision,
             purposeOverridesDigest: SessionActivityShape.digest(engine.store.purposeOverrides),
             agentGoalRule: engine.store.agentGoalRule,
-            isTrackingEnabled: isTrackingEnabled)
+            isTrackingEnabled: isTrackingEnabled,
+            looseGapBridgeSeconds: Int(engine.store.looseGapBridge))
         let runningTouchesDay = dayBounds.map { bounds in
             engine.runningSpan.map { $0.end > bounds.start && $0.start < bounds.end } ?? false
         } ?? false

@@ -37,9 +37,15 @@ struct FocusScore: Equatable {
 struct FocusScorer {
 
     private let purposeOverrides: [String: String]
+    private let allowQuietFocusedApps: Bool
+    private let watchedApps: Set<String>
 
-    init(purposeOverrides: [String: String] = [:]) {
+    init(purposeOverrides: [String: String] = [:],
+         allowQuietFocusedApps: Bool = false,
+         watchedApps: Set<String> = []) {
         self.purposeOverrides = purposeOverrides
+        self.allowQuietFocusedApps = allowQuietFocusedApps
+        self.watchedApps = watchedApps
     }
 
     func score(segments: [AppUsageSession], activity: InputActivity,
@@ -74,13 +80,29 @@ struct FocusScorer {
         guard attended > 0 else { return .zero }
 
         var focusedSeconds: TimeInterval = 0
+        var fixedFocusedSeconds: TimeInterval = 0
+        var ambiguousFocusedSeconds: TimeInterval = 0
         var mediaSeconds: TimeInterval = 0
         var purposeByApp: [String: AppPurpose] = [:]
         for (bundleID, seconds) in secondsByApp {
-            let purpose = PurposeMap.purpose(for: bundleID, activity: activity,
+            let unpinnedBrowser = PurposeMap.isAmbiguous(bundleID)
+                && PurposeMap.override(for: bundleID, in: purposeOverrides) == nil
+            let purpose: AppPurpose
+            if allowQuietFocusedApps, activity == .passive, unpinnedBrowser,
+               !watchedApps.contains(bundleID) {
+                // Passive reading in a browser with no screen-awake media
+                // playback is browsing/reading, not a film veto.
+                purpose = .research
+            } else {
+                purpose = PurposeMap.purpose(for: bundleID, activity: activity,
                                              overrides: purposeOverrides)
+            }
             purposeByApp[bundleID] = purpose
-            if purpose.isFocused { focusedSeconds += seconds }
+            if purpose.isFocused {
+                focusedSeconds += seconds
+                if unpinnedBrowser { ambiguousFocusedSeconds += seconds }
+                else { fixedFocusedSeconds += seconds }
+            }
             if purpose == .media { mediaSeconds += seconds }
         }
         let focusedShare = focusedSeconds / attended
@@ -119,16 +141,23 @@ struct FocusScorer {
             return FocusScore(value: 0, signals: signals, explanation: explanation)
         }
 
-        let activityWeight: Double
+        let weightedFocus: Double
         switch activity {
-        case .active: activityWeight = 1.0
-        case .passive: activityWeight = 0.4
-        case .absent: activityWeight = 0.0
+        case .active:
+            weightedFocus = focusedShare
+        case .passive:
+            if allowQuietFocusedApps {
+                weightedFocus = (fixedFocusedSeconds + ambiguousFocusedSeconds * 0.4) / attended
+            } else {
+                weightedFocus = focusedShare * 0.4
+            }
+        case .absent:
+            weightedFocus = 0.0
         }
 
         let churnPenalty = max(0, switchesPerMinute - FocusConstants.calmSwitchRate)
             * FocusConstants.switchPenaltyWeight
-        let value = min(1, max(0, focusedShare * activityWeight - churnPenalty))
+        let value = min(1, max(0, weightedFocus - churnPenalty))
 
         let rate = "\(DurationText.oneDecimal(switchesPerMinute)) switches/min"
         let explanation = dominantAppName.isEmpty

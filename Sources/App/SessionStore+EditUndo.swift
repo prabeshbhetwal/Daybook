@@ -11,6 +11,7 @@ enum EditUndoKind: Equatable {
     case removal(String)
     case split(String)
     case merge(String)
+    case addition(String)
     case awayAnswer(UserDecision)
 
     init(_ state: SessionStoreCorrectionState) {
@@ -22,6 +23,7 @@ enum EditUndoKind: Equatable {
             case .split?: self = .split(state.originalFields.name)
             case .merge?: self = .merge(state.originalFields.name)
             case .rewrite?: self = .category(state.originalFields.name)
+            case .addition?: self = .addition(state.originalFields.name)
             case .removal?, nil: self = .removal(state.originalFields.name)
             }
         }
@@ -39,6 +41,7 @@ enum EditUndoKind: Equatable {
         case .removal(let name): return Self.title("Remove Session", of: name)
         case .split(let name): return Self.title("Split", of: name)
         case .merge(let name): return Self.title("Merge Back", of: name)
+        case .addition(let name): return Self.title("Log Session", of: name)
         case .awayAnswer(.tookBreak): return "Undo Break"
         case .awayAnswer(.mergeTime): return "Undo Count as Focus"
         case .awayAnswer(.continueSession), .awayAnswer(.resetTimer): return "Undo Leave Uncounted"
