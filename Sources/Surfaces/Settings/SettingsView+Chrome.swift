@@ -123,12 +123,17 @@ extension SettingsView {
         Group {
             if !trimmedQuery.isEmpty {
                 if hits.isEmpty {
+                    #if MAS_BUILD
+                    let emptyHint = "Try a term such as dark mode, haptics, backup or pomodoro."
+                    #else
+                    let emptyHint = "Try a term such as dark mode, haptics, claude, backup or pomodoro."
+                    #endif
                     EmptyState("No matching settings",
-                               detail: "Try a term such as dark mode, haptics, claude, backup or pomodoro.",
+                               detail: emptyHint,
                                icon: "magnifyingglass")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    scrollableContainer(id: "search:\(trimmedQuery)") {
+                    scrollableContainer(id: "search:\(trimmedQuery)", tracksHighlight: false) {
                         SettingsSearchResultsView(
                             model: model,
                             query: trimmedQuery,
@@ -139,7 +144,7 @@ extension SettingsView {
                     }
                 }
             } else {
-                scrollableContainer(id: "page:\(page.rawValue)") {
+                scrollableContainer(id: "page:\(page.rawValue)", tracksHighlight: true) {
                     pageContent(for: page)
                 }
             }
@@ -155,7 +160,11 @@ extension SettingsView {
     }
 
     @ViewBuilder
-    func scrollableContainer<Content: View>(id: String, @ViewBuilder content: () -> Content) -> some View {
+    func scrollableContainer<Content: View>(
+        id: String,
+        tracksHighlight: Bool = false,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
         let body = content()
             .padding(Tokens.Space.xl)
             .frame(maxWidth: SettingsLayout.detailMeasure + Tokens.Space.xl * 2, alignment: .topLeading)
@@ -167,9 +176,16 @@ extension SettingsView {
                     body
                 }
                 .id(id)
-                .onChange(of: navigation.settingsHighlightToken) { _, _ in
-                    guard let target = navigation.highlightedSettingsPanel else { return }
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                .onChange(of: navigation.settingsHighlightToken, initial: true) { _, token in
+                    guard tracksHighlight,
+                          let target = navigation.highlightedSettingsPanel else { return }
+                    // Wait one run-loop turn so freshly mounted pages and
+                    // auto-expanded disclosure panels lay out before scrolling.
+                    // Unanimated so macOS SwiftUI never drops a scroll on a
+                    // newly mounted ScrollView (matching HistoryTreeColumn).
+                    DispatchQueue.main.async {
+                        guard navigation.settingsHighlightToken == token,
+                              navigation.highlightedSettingsPanel == target else { return }
                         proxy.scrollTo(target, anchor: .top)
                     }
                 }
@@ -182,7 +198,7 @@ extension SettingsView {
     func pageContent(for page: SettingsPage) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.l) {
             HStack(alignment: .center, spacing: Tokens.Space.m) {
-                SettingsPageIconTile(page: page, size: .hero)
+                SettingsPageIconTile(page: page, size: .hero, isActive: true)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text(page.title)
                         .font(Tokens.Typography.headline)
@@ -194,10 +210,21 @@ extension SettingsView {
                 Spacer(minLength: 0)
             }
 
-            Divider()
+            if OLEDAppearanceModel.shared.isOLED {
+                Rectangle()
+                    .fill(StoryStyle.line)
+                    .frame(height: 1)
+            } else {
+                Divider()
+            }
 
             ForEach(page.sections) { section in
-                SettingsGroups(model: model, section: section)
+                // Wrap in a VStack so ForEach's implicit `.id(section.id)` never
+                // shadows a single-panel section's `SurfacePanel.id(title)` in
+                // `ScrollViewReader` (e.g. Diagnostics, Hand off to agent).
+                VStack(alignment: .leading, spacing: 0) {
+                    SettingsGroups(model: model, section: section)
+                }
             }
 
             if page.supportsRestoreDefaults {

@@ -17,8 +17,24 @@ extension SettingsGroups {
                 }
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
+                rowDivider
+                HStack(spacing: Tokens.Space.s) {
+                    Button("Privacy Policy…") {
+                        NSWorkspace.shared.open(DaybookLinks.privacyPolicyURL)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("Opens Daybook's privacy policy in your browser")
+                    Button("Support…") {
+                        NSWorkspace.shared.open(DaybookLinks.supportURL)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("Opens Daybook's support page in your browser")
+                    Spacer(minLength: 0)
+                }
             }
+            #if !MAS_BUILD
             SiteSignalSection(groups: self, onDeviceAI: ModelGate.modelAvailable && model.useAppleIntelligence)
+            #endif
 
             backups
 
@@ -140,19 +156,16 @@ extension SettingsGroups {
         }
     }
 
-    /// Sparkle reads the release feed on GitHub; only the version is sent.
-    /// Layout opens About & Updates with Daybook's version, What's New, update
-    /// check status and Automatic updates preferences.
+    /// Layout opens About with Daybook's version, What's New, Privacy Policy,
+    /// Support and (in Direct Download builds) Sparkle update preferences.
     var updates: some View {
+        #if MAS_BUILD
+        MASAboutPanel(groups: self, model: model)
+        #else
         VStack(alignment: .leading, spacing: layout.panelSpacing) {
             SurfacePanel(layout: layout, showsHeader: false) {
                 HStack(spacing: Tokens.Space.m) {
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 44.zoomed, height: 44.zoomed)
-                        .clipShape(RoundedRectangle(cornerRadius: 10.zoomed, style: .continuous))
-                        .accessibilityHidden(true)
+                    DaybookAppIconView(dimension: 44.zoomed, cornerRadius: 10.zoomed)
                     VStack(alignment: .leading, spacing: 2.zoomed) {
                         Text("Daybook")
                             .font(Tokens.Typography.heading)
@@ -179,6 +192,20 @@ extension SettingsGroups {
                             .disabled(model.updater?.canCheckForUpdates != true)
                         Spacer(minLength: 0)
                     }
+                }
+                rowDivider
+                HStack(spacing: Tokens.Space.s) {
+                    Button("Privacy Policy…") {
+                        NSWorkspace.shared.open(DaybookLinks.privacyPolicyURL)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("Opens Daybook's privacy policy in your browser")
+                    Button("Support…") {
+                        NSWorkspace.shared.open(DaybookLinks.supportURL)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("Opens Daybook's support page in your browser")
+                    Spacer(minLength: 0)
                 }
             }
 
@@ -209,8 +236,10 @@ extension SettingsGroups {
                 }
             }
         }
+        #endif
     }
 
+    #if !MAS_BUILD
     private var releaseNotesURL: URL {
         let base = "https://github.com/prabeshbhetwal/Daybook/releases"
         let version = model.diagnostics.version.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -226,6 +255,7 @@ extension SettingsGroups {
         let when = ["Today", "Yesterday"].contains(day) ? day.lowercased() : "on \(day)"
         return "\(when.capitalized) at \(Tokens.timeOfDayOnly(date))"
     }
+    #endif
 
     var advanced: some View {
         DiagnosticsDisclosurePanel(groups: self, model: model)
@@ -303,7 +333,7 @@ private struct DiagnosticsDisclosurePanel: View {
                 }
             }
         }
-        .onChange(of: highlightedPanel) { _, panel in
+        .onChange(of: highlightedPanel, initial: true) { _, panel in
             if panel == "Diagnostics" { isExpanded = true }
         }
     }
@@ -363,3 +393,111 @@ struct PrivacyDisclosureView: View {
                     in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
     }
 }
+
+#if MAS_BUILD
+/// About panel for Mac App Store builds: displays version, in-app release
+/// notes (never linking to external `.dmg` downloads), Privacy Policy and
+/// Support links.
+private struct MASAboutPanel: View {
+    let groups: SettingsGroups
+    @ObservedObject var model: SettingsModel
+    @State private var showingReleaseNotes = false
+
+    var body: some View {
+        SurfacePanel(layout: groups.layout, showsHeader: false) {
+            HStack(spacing: Tokens.Space.m) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 44.zoomed, height: 44.zoomed)
+                    .clipShape(RoundedRectangle(cornerRadius: 10.zoomed, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2.zoomed) {
+                    Text("Daybook")
+                        .font(Tokens.Typography.heading)
+                    Text(model.diagnostics.versionSubtitle)
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
+                Spacer(minLength: Tokens.Space.s)
+                Button("What's New…") { showingReleaseNotes = true }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("Shows Daybook's release notes inside the app")
+            }
+            groups.rowDivider
+            groups.explanation("Updates are delivered through the Mac App Store.")
+            groups.rowDivider
+            HStack(spacing: Tokens.Space.s) {
+                Button("Privacy Policy…") {
+                    NSWorkspace.shared.open(DaybookLinks.privacyPolicyURL)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint("Opens Daybook's privacy policy in your browser")
+                Button("Support…") {
+                    NSWorkspace.shared.open(DaybookLinks.supportURL)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint("Opens Daybook's support page in your browser")
+                Spacer(minLength: 0)
+            }
+        }
+        .sheet(isPresented: $showingReleaseNotes) {
+            MASReleaseNotesSheet(versionSubtitle: model.diagnostics.versionSubtitle) {
+                showingReleaseNotes = false
+            }
+        }
+    }
+}
+
+/// Self-contained in-app release notes sheet for Mac App Store builds.
+private struct MASReleaseNotesSheet: View {
+    let versionSubtitle: String
+    let onDismiss: () -> Void
+
+    private let highlights: [(title: String, detail: String)] = [
+        ("Visual Appearance settings",
+         "Choose System, Light or Dark using interactive preview cards alongside Comfortable and Compact density and live interface zoom."),
+        ("Pomodoro countdown timer",
+         "Layer a countdown over any focus session or run it stand-alone from the menu bar, Today toolbar or keyboard shortcuts."),
+        ("Custom App and Session Categories",
+         "Create your own categories with custom icons, colours, Focus Score rules and daily goals or app time limits."),
+        ("Private on-device AI and local backups",
+         "Ask Daybook, daily notes and category suggestions run on-device, with optional iCloud Drive or user-selected folder backups.")
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                Text("What's New in Daybook")
+                    .font(Tokens.Typography.heading)
+                    .accessibilityAddTraits(.isHeader)
+                Text(versionSubtitle)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                ForEach(highlights, id: \.title) { item in
+                    VStack(alignment: .leading, spacing: 2.zoomed) {
+                        Text(item.title)
+                            .font(Tokens.Typography.settingsRow)
+                        Text(item.detail)
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            HStack {
+                Spacer(minLength: 0)
+                Button("Done", action: onDismiss)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(Tokens.Space.xl)
+        .frame(width: 440.zoomed, alignment: .leading)
+        .zoomRoot()
+    }
+}
+#endif

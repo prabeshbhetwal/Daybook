@@ -28,17 +28,37 @@ extension SessionEngine {
     @discardableResult
     func startBreak(length: TimeInterval, label: String? = nil) -> Bool {
         guard canStartBreak, length.isFinite, length > 0 else { return false }
-        // Resolve any open lock/sleep away interval first so starting a break
-        // right after wake never archives hours of unattended sleep as work.
+        // Resolve or fold any open lock/sleep away interval first so starting a
+        // break right after wake never archives unattended sleep as work or
+        // double-subtracts an overlap with an already-active pause.
+        var lockedFor: TimeInterval = 0
         if awayInterval != nil {
-            resolveAway()
-            guard canStartBreak else {
-                persist()
-                onStateChanged?(state)
-                if case .awaitingUserDecision(let away, let app) = state {
-                    onNeedsDecision?(away, app)
+            if case .paused(.watching) = state, let interval = awayInterval {
+                awayInterval = nil
+                let absent = self.interval(from: interval.start)
+                endWatchingPause(endingAt: interval.start)
+                resolve(away: absent, startedAt: interval.start)
+                guard canStartBreak else {
+                    persist()
+                    onStateChanged?(state)
+                    if case .awaitingUserDecision(let away, let app) = state {
+                        onNeedsDecision?(away, app)
+                    }
+                    return false
                 }
-                return false
+            } else if case .paused = state {
+                lockedFor = awayInterval.map { self.interval(from: $0.start) } ?? 0
+                foldOpenAwayIntoPause()
+            } else {
+                resolveAway()
+                guard canStartBreak else {
+                    persist()
+                    onStateChanged?(state)
+                    if case .awaitingUserDecision(let away, let app) = state {
+                        onNeedsDecision?(away, app)
+                    }
+                    return false
+                }
             }
         }
         let planned = min(length, BreakLength.maximum)
@@ -47,11 +67,16 @@ extension SessionEngine {
         // absence ends it, and the break stands alone. Resuming it would start
         // a new session for the break to pause. The result of that ending
         // stays, for the store to show.
-        let outgrown = absenceOutgrewCap()
+        let outgrown = absenceOutgrewCap() || (lockedFor >= store.longAwayCap && pauseStartDate != nil)
         if outgrown {
             // A refusal from an earlier try must not outlive a retry that works.
             awayDecisionError = nil
-            guard completeLongAway(intent: .endOnly).outcome.applied else { return false }
+            if absenceOutgrewCap() {
+                guard completeLongAway(intent: .endOnly).outcome.applied else { return false }
+            } else if let began = pauseStartDate {
+                endStretch(leftAt: began)
+                guard state == .idle else { return false }
+            }
         } else if case .paused = state {
             // Not `transition(on:)`: that would announce a running state that
             // lasts no time. A refused save leaves the pause standing.

@@ -26,6 +26,7 @@ RUN=0
 TEST=0
 CHECK=0
 RELEASE=0
+MAS=0
 for arg in "$@"; do
   case "$arg" in
     --run)     RUN=1 ;;
@@ -34,18 +35,24 @@ for arg in "$@"; do
     # Shipping build: omits Sources/Verification, SelfTest, snapshots, gallery,
     # and fixture harnesses so the release binary contains only app code.
     --release) RELEASE=1 ;;
+    # Mac App Store flavor: compiles with -DMAS_BUILD, enables App Sandbox
+    # entitlements, omits Sparkle and out-of-container agent helpers.
+    --mas)     MAS=1 ;;
     # The live app lives outside iCloud's Desktop and Documents, which
     # quarantine a bundle again after this script clears it
     # (docs/plans/2026-10-10-live-app-location.md), in the Applications
     # folder Finder shows.
     --install) TEST=1; LOCAL_APP_DIR="/Applications/${APP_NAME}.app" ;;
-    *) echo "usage: $0 [--run] [--test] [--check] [--release] [--install]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--run] [--test] [--check] [--release] [--mas] [--install]" >&2; exit 2 ;;
   esac
 done
 if [ "${RELEASE}" -eq 1 ]; then
   TEST=0
 fi
-SPARKLE_DIR="$("${PROJECT_DIR}/scripts/fetch-sparkle.sh")"
+SPARKLE_DIR=""
+if [ "${MAS}" -eq 0 ]; then
+  SPARKLE_DIR="$("${PROJECT_DIR}/scripts/fetch-sparkle.sh")"
+fi
 
 # Build only in an isolated directory. The local bundle remains untouched until
 # compilation, signing, strict verification, and any requested self-test pass.
@@ -71,6 +78,9 @@ cleanup() {
   # System Settings reopened Daybook by bundle identifier and Launch
   # Services picked an old worktree's copy.
   "${LSREGISTER}" -u "${APP_DIR}" >/dev/null 2>&1 || true
+  if [ -n "${SELFTEST_APP_DIR:-}" ]; then
+    "${LSREGISTER}" -u "${SELFTEST_APP_DIR}" >/dev/null 2>&1 || true
+  fi
   rm -rf "${STAGE_ROOT}" "${CANDIDATE_APP_DIR}"
   if [ -e "${LOCAL_APP_DIR}" ]; then rm -rf "${BACKUP_APP_DIR}"; fi
   if [ "${LOCK_HELD}" -eq 1 ]; then rmdir "${PROMOTION_LOCK}" || true; fi
@@ -85,7 +95,7 @@ MACOS_DIR="${APP_DIR}/Contents/MacOS"
 RESOURCES_DIR="${APP_DIR}/Contents/Resources"
 BINARY="${MACOS_DIR}/${APP_NAME}"
 
-mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
+mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}" "${RESOURCES_DIR}/en.lproj"
 
 # What a guard's grep pipeline found: true when its last stage printed a line.
 # grep exits 1 when it finds nothing and 2 when it could not search at all (a
@@ -235,9 +245,14 @@ if real_preference_suites; then
   exit 1
 fi
 
-echo "Compiling for ${TARGET_TRIPLE}…"
+echo "Compiling for ${TARGET_TRIPLE}$([ "${MAS}" -eq 1 ] && echo ' (Mac App Store)' || true)…"
 SOURCE_FILES=()
 SWIFTC_DEFINE_FLAGS=()
+CORE_DEFINE_FLAGS=()
+if [ "${MAS}" -eq 1 ]; then
+  SWIFTC_DEFINE_FLAGS+=(-DMAS_BUILD)
+  CORE_DEFINE_FLAGS+=(-DMAS_BUILD)
+fi
 if [ "${RELEASE}" -eq 1 ]; then
   while IFS= read -r source_file; do
     case "${source_file}" in
@@ -263,8 +278,14 @@ fi
 # no extra wall time, and the full build alone cannot see a Core file using an
 # App type.
 find Sources/Core -name '*.swift' -exec swiftc -typecheck -parse-as-library \
-  -swift-version 5 -warnings-as-errors -target "${TARGET_TRIPLE}" {} + &
+  -swift-version 5 -warnings-as-errors -target "${TARGET_TRIPLE}" \
+  ${CORE_DEFINE_FLAGS[@]+"${CORE_DEFINE_FLAGS[@]}"} {} + &
 CORE_CHECK=$!
+
+LINK_FLAGS=(-framework Cocoa)
+if [ "${MAS}" -eq 0 ]; then
+  LINK_FLAGS+=(-F "${SPARKLE_DIR}" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+fi
 
 # -Osize over -O: the code section is 41% smaller and the self-tests run no
 # slower (measured 2026-09-30: 17.0s against 19.4s), so there is nothing to
@@ -277,10 +298,7 @@ swiftc \
   -parse-as-library \
   -target "${TARGET_TRIPLE}" \
   ${SWIFTC_DEFINE_FLAGS[@]+"${SWIFTC_DEFINE_FLAGS[@]}"} \
-  -framework Cocoa \
-  -F "${SPARKLE_DIR}" \
-  -framework Sparkle \
-  -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+  "${LINK_FLAGS[@]}" \
   -o "${BINARY}" \
   "${SOURCE_FILES[@]}"
 
@@ -295,55 +313,114 @@ if [ -z "${FC_KEEP_SYMBOLS:-}" ]; then
   strip -x "${BINARY}"
 fi
 
-# The updater ships inside the app. Copied without extended attributes or
-# quarantine: the framework's symlinks carry com.apple.provenance, which
-# codesign rejects as "detritus".
-FRAMEWORKS_DIR="${APP_DIR}/Contents/Frameworks"
-mkdir -p "${FRAMEWORKS_DIR}"
-ditto --noextattr --noqtn "${SPARKLE_DIR}/Sparkle.framework" "${FRAMEWORKS_DIR}/Sparkle.framework"
+# The updater ships inside the Direct Download app only. Copied without
+# extended attributes or quarantine: the framework's symlinks carry
+# com.apple.provenance, which codesign rejects as "detritus".
+if [ "${MAS}" -eq 0 ]; then
+  FRAMEWORKS_DIR="${APP_DIR}/Contents/Frameworks"
+  mkdir -p "${FRAMEWORKS_DIR}"
+  ditto --noextattr --noqtn "${SPARKLE_DIR}/Sparkle.framework" "${FRAMEWORKS_DIR}/Sparkle.framework"
+fi
 
-# Optional app icon. The app is LSUIElement, so it never appears in the Dock.
+# Optional app icon. Compile the appearance-aware `.icon` bundle with `actool`
+# so macOS switches Finder/Dock/Spotlight between Light and Dark automatically,
+# while also bundling `AppIcon.icns` (macOS 14/15 fallback) and Light/Dark PNG
+# variants for runtime OS-appearance syncing and in-app Settings previews.
+ICON_BUNDLE="Assets/AppIcon.icon"
 ICON_SOURCE="Assets/AppIcon.png"
+ICON_DARK_SOURCE="Assets/AppIcon-Dark.png"
+ICON_TILE_LIGHT_SOURCE="${ICON_BUNDLE}/Assets/Daybook-Light.png"
+ICON_TILE_DARK_SOURCE="${ICON_BUNDLE}/Assets/Daybook-Dark.png"
 ICON_KEYS=""
-if [ -f "${ICON_SOURCE}" ]; then
+if [ -d "${ICON_BUNDLE}" ] || [ -f "${ICON_SOURCE}" ]; then
   ICON_CACHE_DIR=".build/icon-cache"
-  ICON_HASH="$(shasum -a 256 "${ICON_SOURCE}" | awk '{print $1}')"
-  CACHED_ICNS="${ICON_CACHE_DIR}/AppIcon-${ICON_HASH}.icns"
-  if [ -f "${CACHED_ICNS}" ]; then
-    cp "${CACHED_ICNS}" "${RESOURCES_DIR}/AppIcon.icns"
-  else
-    ICONSET_ROOT="${STAGE_ROOT}/icon-build"
-    ICONSET="${ICONSET_ROOT}/AppIcon.iconset"
-    mkdir -p "${ICONSET}" "${ICON_CACHE_DIR}"
+  ICON_INPUTS=()
+  for candidate in \
+    "${ICON_BUNDLE}/icon.json" \
+    "${ICON_TILE_LIGHT_SOURCE}" \
+    "${ICON_TILE_DARK_SOURCE}" \
+    "${ICON_SOURCE}" \
+    "${ICON_DARK_SOURCE}"; do
+    if [ -f "${candidate}" ]; then
+      ICON_INPUTS+=("${candidate}")
+    fi
+  done
+  ICON_HASH="$({ printf 'deploy=%s\n' "${DEPLOYMENT_TARGET}"; shasum -a 256 "${ICON_INPUTS[@]}"; } | shasum -a 256 | awk '{print $1}')"
+  ICON_CACHE_ENTRY="${ICON_CACHE_DIR}/${ICON_HASH}"
+  if [ ! -f "${ICON_CACHE_ENTRY}/AppIcon.icns" ]; then
+    ICON_BUILD="${STAGE_ROOT}/icon-build"
+    mkdir -p "${ICON_BUILD}/out" "${ICON_CACHE_DIR}"
 
-    WIDTH="$(sips -g pixelWidth "${ICON_SOURCE}" | awk '/pixelWidth/{print $2}')"
-    HEIGHT="$(sips -g pixelHeight "${ICON_SOURCE}" | awk '/pixelHeight/{print $2}')"
-    SQUARE="${ICON_SOURCE}"
-    if [ "${WIDTH}" != "${HEIGHT}" ]; then
-      SIDE="${WIDTH}"; [ "${HEIGHT}" -lt "${WIDTH}" ] && SIDE="${HEIGHT}"
-      SQUARE="${ICONSET_ROOT}/square.png"
-      echo "Icon source is ${WIDTH}x${HEIGHT}; centre-cropping to ${SIDE}x${SIDE}." >&2
-      sips -c "${SIDE}" "${SIDE}" "${ICON_SOURCE}" --out "${SQUARE}" >/dev/null
+    if [ -d "${ICON_BUNDLE}" ] && xcrun --find actool >/dev/null 2>&1; then
+      xcrun actool "${ICON_BUNDLE}" \
+        --compile "${ICON_BUILD}/out" \
+        --platform macosx \
+        --minimum-deployment-target "${DEPLOYMENT_TARGET}" \
+        --app-icon AppIcon \
+        --output-partial-info-plist "${ICON_BUILD}/partial.plist" \
+        --output-format human-readable-text >/dev/null
+    elif [ -f "${ICON_SOURCE}" ]; then
+      ICONSET="${ICON_BUILD}/AppIcon.iconset"
+      mkdir -p "${ICONSET}"
+      WIDTH="$(sips -g pixelWidth "${ICON_SOURCE}" | awk '/pixelWidth/{print $2}')"
+      HEIGHT="$(sips -g pixelHeight "${ICON_SOURCE}" | awk '/pixelHeight/{print $2}')"
+      SQUARE="${ICON_SOURCE}"
+      if [ "${WIDTH}" != "${HEIGHT}" ]; then
+        SIDE="${WIDTH}"; [ "${HEIGHT}" -lt "${WIDTH}" ] && SIDE="${HEIGHT}"
+        SQUARE="${ICON_BUILD}/square.png"
+        echo "Icon source is ${WIDTH}x${HEIGHT}; centre-cropping to ${SIDE}x${SIDE}." >&2
+        sips -c "${SIDE}" "${SIDE}" "${ICON_SOURCE}" --out "${SQUARE}" >/dev/null
+      fi
+      for spec in "16 icon_16x16" "32 icon_16x16@2x" "32 icon_32x32" "64 icon_32x32@2x" \
+                  "128 icon_128x128" "256 icon_128x128@2x" "256 icon_256x256" \
+                  "512 icon_256x256@2x" "512 icon_512x512" "1024 icon_512x512@2x"; do
+        size="${spec%% *}"
+        name="${spec##* }"
+        sips -s format png -z "${size}" "${size}" "${SQUARE}" \
+          --out "${ICONSET}/${name}.png" >/dev/null
+      done
+      iconutil -c icns "${ICONSET}" -o "${ICON_BUILD}/out/AppIcon.icns"
     fi
 
-    for spec in "16 icon_16x16" "32 icon_16x16@2x" "32 icon_32x32" "64 icon_32x32@2x" \
-                "128 icon_128x128" "256 icon_128x128@2x" "256 icon_256x256" \
-                "512 icon_256x256@2x" "512 icon_512x512" "1024 icon_512x512@2x"; do
-      size="${spec%% *}"
-      name="${spec##* }"
-      sips -s format png -z "${size}" "${size}" "${SQUARE}" \
-        --out "${ICONSET}/${name}.png" >/dev/null
-    done
+    if [ -f "${ICON_SOURCE}" ]; then
+      sips -s format png -z 512 512 "${ICON_SOURCE}" --out "${ICON_BUILD}/out/AppIconLight.png" >/dev/null
+    fi
+    if [ -f "${ICON_DARK_SOURCE}" ]; then
+      sips -s format png -z 512 512 "${ICON_DARK_SOURCE}" --out "${ICON_BUILD}/out/AppIconDark.png" >/dev/null
+    fi
+    if [ -f "${ICON_TILE_LIGHT_SOURCE}" ]; then
+      sips -s format png -z 256 256 "${ICON_TILE_LIGHT_SOURCE}" --out "${ICON_BUILD}/out/AppIconTileLight.png" >/dev/null
+    fi
+    if [ -f "${ICON_TILE_DARK_SOURCE}" ]; then
+      sips -s format png -z 256 256 "${ICON_TILE_DARK_SOURCE}" --out "${ICON_BUILD}/out/AppIconTileDark.png" >/dev/null
+    fi
 
-    iconutil -c icns "${ICONSET}" -o "${RESOURCES_DIR}/AppIcon.icns"
-    rm -f "${ICON_CACHE_DIR}"/AppIcon-*.icns
-    cp "${RESOURCES_DIR}/AppIcon.icns" "${CACHED_ICNS}"
-    rm -rf "${ICONSET_ROOT}"
+    rm -rf "${ICON_CACHE_DIR}"/*
+    mkdir -p "${ICON_CACHE_ENTRY}"
+    cp -R "${ICON_BUILD}/out/." "${ICON_CACHE_ENTRY}/"
+    rm -rf "${ICON_BUILD}"
   fi
+
+  for icon_asset in AppIcon.icns Assets.car AppIconLight.png AppIconDark.png AppIconTileLight.png AppIconTileDark.png; do
+    if [ -f "${ICON_CACHE_ENTRY}/${icon_asset}" ]; then
+      cp "${ICON_CACHE_ENTRY}/${icon_asset}" "${RESOURCES_DIR}/${icon_asset}"
+    fi
+  done
   ICON_KEYS=$'\t<key>CFBundleIconFile</key>\n\t<string>AppIcon</string>\n\t<key>CFBundleIconName</key>\n\t<string>AppIcon</string>'
-  echo "Icon: ${RESOURCES_DIR}/AppIcon.icns"
+  if [ -f "${RESOURCES_DIR}/Assets.car" ]; then
+    echo "Icon: ${RESOURCES_DIR}/Assets.car + ${RESOURCES_DIR}/AppIcon.icns"
+  else
+    echo "Icon: ${RESOURCES_DIR}/AppIcon.icns"
+  fi
 else
-  echo "No ${ICON_SOURCE} found — building without an app icon." >&2
+  echo "No ${ICON_BUNDLE} or ${ICON_SOURCE} found — building without an app icon." >&2
+fi
+
+FLAVOR_PLIST_KEYS=""
+if [ "${MAS}" -eq 0 ]; then
+  FLAVOR_PLIST_KEYS=$'\t<key>SUFeedURL</key>\n\t<string>'"${UPDATE_FEED_URL}"$'</string>\n\t<key>SUPublicEDKey</key>\n\t<string>'"${UPDATE_PUBLIC_KEY}"$'</string>\n\t<key>SUEnableAutomaticChecks</key>\n\t<true/>\n\t<key>SUScheduledCheckInterval</key>\n\t<integer>604800</integer>\n\t<key>SUAllowsAutomaticUpdates</key>\n\t<true/>'
+else
+  FLAVOR_PLIST_KEYS=$'\t<key>NSUbiquitousContainers</key>\n\t<dict>\n\t\t<key>iCloud.com.prabesh.daybook</key>\n\t\t<dict>\n\t\t\t<key>NSUbiquitousContainerIsDocumentScopePublic</key>\n\t\t\t<true/>\n\t\t\t<key>NSUbiquitousContainerName</key>\n\t\t\t<string>Daybook</string>\n\t\t\t<key>NSUbiquitousContainerSupportedFolderLevels</key>\n\t\t\t<string>Any</string>\n\t\t</dict>\n\t</dict>'
 fi
 
 cat > "${APP_DIR}/Contents/Info.plist" <<PLIST
@@ -351,6 +428,8 @@ cat > "${APP_DIR}/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
 	<key>CFBundleExecutable</key>
 	<string>${APP_NAME}</string>
 	<key>CFBundleIdentifier</key>
@@ -363,16 +442,13 @@ cat > "${APP_DIR}/Contents/Info.plist" <<PLIST
 	<string>${APP_VERSION}</string>
 	<key>CFBundleVersion</key>
 	<string>${APP_BUILD}</string>
-	<key>SUFeedURL</key>
-	<string>${UPDATE_FEED_URL}</string>
-	<key>SUPublicEDKey</key>
-	<string>${UPDATE_PUBLIC_KEY}</string>
-	<key>SUEnableAutomaticChecks</key>
-	<true/>
-	<key>SUScheduledCheckInterval</key>
-	<integer>604800</integer>
-	<key>SUAllowsAutomaticUpdates</key>
-	<true/>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 Prabesh Bhetwal. All rights reserved.</string>
+${FLAVOR_PLIST_KEYS}
 	<key>LSMinimumSystemVersion</key>
 	<string>${DEPLOYMENT_TARGET}</string>
 	<key>LSUIElement</key>
@@ -382,7 +458,7 @@ cat > "${APP_DIR}/Contents/Info.plist" <<PLIST
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Daybook listens only while you dictate a session note.</string>
+	<string>Daybook uses the microphone only while you click the dictate button to record spoken session notes.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Spoken session notes are turned into text, on this Mac where your language allows it.</string>
 ${ICON_KEYS}
@@ -392,20 +468,28 @@ PLIST
 
 printf 'APPL????' > "${APP_DIR}/Contents/PkgInfo"
 
-# Bundle the read-only AI agent adapter helpers as plain resource files so
-# strict code signing stays clean; Daybook stages executable copies into its
-# per-user Application Support folder when a user explicitly connects a tool.
-ADAPTER_RES_DIR="${RESOURCES_DIR}/AgentAdapters"
-mkdir -p "${ADAPTER_RES_DIR}/opencode"
-if [ -f "scripts/daybook-agent-hook.py" ]; then
-  install -m 0644 "scripts/daybook-agent-hook.py" "${ADAPTER_RES_DIR}/daybook-agent-hook.py"
+if [ -f "${PROJECT_DIR}/PrivacyInfo.xcprivacy" ]; then
+  install -m 0644 "${PROJECT_DIR}/PrivacyInfo.xcprivacy" "${RESOURCES_DIR}/PrivacyInfo.xcprivacy"
+elif [ "${MAS}" -eq 1 ]; then
+  echo "error: PrivacyInfo.xcprivacy is required for --mas builds" >&2
+  exit 1
 fi
-if [ -f "scripts/daybook-codex-bridge.py" ]; then
-  install -m 0644 "scripts/daybook-codex-bridge.py" "${ADAPTER_RES_DIR}/daybook-codex-bridge.py"
-fi
-if [ -f "adapters/opencode/package.json" ] && [ -f "adapters/opencode/server.mjs" ]; then
-  install -m 0644 "adapters/opencode/package.json" "${ADAPTER_RES_DIR}/opencode/package.json"
-  install -m 0644 "adapters/opencode/server.mjs" "${ADAPTER_RES_DIR}/opencode/server.mjs"
+
+# Bundle the read-only AI agent adapter helpers as plain resource files in
+# Direct Download builds only; App Store builds omit external-config scripts.
+if [ "${MAS}" -eq 0 ]; then
+  ADAPTER_RES_DIR="${RESOURCES_DIR}/AgentAdapters"
+  mkdir -p "${ADAPTER_RES_DIR}/opencode"
+  if [ -f "scripts/daybook-agent-hook.py" ]; then
+    install -m 0644 "scripts/daybook-agent-hook.py" "${ADAPTER_RES_DIR}/daybook-agent-hook.py"
+  fi
+  if [ -f "scripts/daybook-codex-bridge.py" ]; then
+    install -m 0644 "scripts/daybook-codex-bridge.py" "${ADAPTER_RES_DIR}/daybook-codex-bridge.py"
+  fi
+  if [ -f "adapters/opencode/package.json" ] && [ -f "adapters/opencode/server.mjs" ]; then
+    install -m 0644 "adapters/opencode/package.json" "${ADAPTER_RES_DIR}/opencode/package.json"
+    install -m 0644 "adapters/opencode/server.mjs" "${ADAPTER_RES_DIR}/opencode/server.mjs"
+  fi
 fi
 
 # Filesystem metadata can be re-applied by a file provider. Clear it both
@@ -488,7 +572,15 @@ sign_app_bundle() {
     done
     codesign --force "${extra_flags[@]+"${extra_flags[@]}"}" --sign "${SIGN_IDENTITY}" "${target}/Contents/Frameworks/Sparkle.framework" 2>>"${log}" || return 1
   fi
-  codesign --force "${extra_flags[@]+"${extra_flags[@]}"}" --sign "${SIGN_IDENTITY}" "${target}" 2>>"${log}"
+  local app_extra_flags=("${extra_flags[@]+"${extra_flags[@]}"}")
+  if [ "${MAS}" -eq 1 ]; then
+    if [ ! -f "${PROJECT_DIR}/Daybook-MAS.entitlements" ]; then
+      echo "error: Daybook-MAS.entitlements is missing" >>"${log}"
+      return 1
+    fi
+    app_extra_flags+=(--entitlements "${PROJECT_DIR}/Daybook-MAS.entitlements")
+  fi
+  codesign --force "${app_extra_flags[@]+"${app_extra_flags[@]}"}" --sign "${SIGN_IDENTITY}" "${target}" 2>>"${log}"
 }
 
 signed=0
@@ -523,9 +615,116 @@ if [ "${signed}" -ne 1 ]; then
 fi
 echo "Signed (${SIGN_LABEL}): ${APP_DIR}"
 
+verify_mas_bundle() {
+  local app="$1"
+  local bin="${app}/Contents/MacOS/${APP_NAME}"
+  local plist="${app}/Contents/Info.plist"
+  local res="${app}/Contents/Resources"
+  local fail=0
+
+  if otool -L "${bin}" | grep -iE 'Sparkle' >&2; then
+    echo "error: MAS binary links Sparkle" >&2
+    fail=1
+  fi
+  if nm -u "${bin}" | grep -E 'AXIsProcessTrusted|AXUIElement|IOHIDRequestAccess|IOHIDCheckAccess|IOHIDDeviceOpen|IOHIDDeviceCreate|IOHIDDeviceSetReport|IOHIDDeviceRegisterInputReportCallback|proc_listallpids|proc_pid_rusage|proc_pidinfo' >&2; then
+    echo "error: MAS binary references forbidden Accessibility, HID, or process-inspection symbols" >&2
+    fail=1
+  fi
+  if strings "${bin}" | grep -F '/usr/bin/nettop' >&2; then
+    echo "error: MAS binary references /usr/bin/nettop" >&2
+    fail=1
+  fi
+  if [ -e "${app}/Contents/Frameworks/Sparkle.framework" ]; then
+    echo "error: MAS bundle must not embed Sparkle.framework" >&2
+    fail=1
+  fi
+  if [ -e "${res}/AgentAdapters" ]; then
+    echo "error: MAS bundle must not embed AgentAdapters" >&2
+    fail=1
+  fi
+  if [ ! -f "${res}/PrivacyInfo.xcprivacy" ] || ! plutil -lint "${res}/PrivacyInfo.xcprivacy" >/dev/null; then
+    echo "error: MAS bundle is missing a valid PrivacyInfo.xcprivacy" >&2
+    fail=1
+  fi
+  if [ ! -d "${res}/en.lproj" ]; then
+    echo "error: MAS bundle is missing Resources/en.lproj" >&2
+    fail=1
+  fi
+  if ! plutil -lint "${plist}" >/dev/null; then
+    echo "error: MAS Info.plist failed plutil -lint" >&2
+    fail=1
+  fi
+  if grep -E '<key>SU(FeedURL|PublicEDKey|EnableAutomaticChecks|ScheduledCheckInterval|AllowsAutomaticUpdates)</key>' "${plist}" >&2; then
+    echo "error: MAS Info.plist must not contain Sparkle SU* keys" >&2
+    fail=1
+  fi
+  for required_key in LSApplicationCategoryType ITSAppUsesNonExemptEncryption CFBundleDevelopmentRegion NSHumanReadableCopyright NSUbiquitousContainers; do
+    if ! grep -q "<key>${required_key}</key>" "${plist}"; then
+      echo "error: MAS Info.plist is missing required key ${required_key}" >&2
+      fail=1
+    fi
+  done
+  local ent_out
+  ent_out="$(codesign -d --entitlements :- "${app}" 2>/dev/null || true)"
+  if ! echo "${ent_out}" | grep -q '<key>com.apple.security.app-sandbox</key>'; then
+    echo "error: MAS bundle signature is missing com.apple.security.app-sandbox" >&2
+    fail=1
+  fi
+  if ! echo "${ent_out}" | grep -q '<string>iCloud.com.prabesh.daybook</string>'; then
+    echo "error: MAS bundle signature is missing iCloud.com.prabesh.daybook entitlement" >&2
+    fail=1
+  fi
+  if [ "${fail}" -ne 0 ]; then
+    exit 1
+  fi
+  echo "MAS static binary, Info.plist, PrivacyInfo.xcprivacy, and sandbox entitlement checks passed."
+}
+
+if [ "${MAS}" -eq 1 ]; then
+  verify_mas_bundle "${APP_DIR}"
+fi
+
 if [ "${TEST}" -eq 1 ]; then
   echo
-  "${BINARY}" --selftest
+  if [ "${MAS}" -eq 1 ] && [ ! -f "${APP_DIR}/Contents/embedded.provisionprofile" ]; then
+    # Locally signed MAS builds without an Apple provisioning profile cannot
+    # execute with Apple-restricted `com.apple.developer.icloud-*` entitlements
+    # (macOS AMFI SIGKILLs unprovisioned developer keys). Clone the staged app
+    # and run `--selftest` under real App Sandbox with all non-restricted
+    # sandbox entitlements while leaving the staged MAS bundle untouched.
+    SELFTEST_APP_DIR="${STAGE_ROOT}/selftest/${APP_NAME}.app"
+    mkdir -p "${STAGE_ROOT}/selftest"
+    ditto --noextattr --noqtn "${APP_DIR}" "${SELFTEST_APP_DIR}"
+    LOCAL_SB_ENT="${STAGE_ROOT}/selftest-sandbox.entitlements"
+    cat > "${LOCAL_SB_ENT}" <<'ENT'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<key>com.apple.security.files.bookmarks.app-scope</key>
+	<true/>
+</dict>
+</plist>
+ENT
+    SELFTEST_SIGN_FLAGS=()
+    if [ -n "${SIGN_KEYCHAIN}" ]; then
+      SELFTEST_SIGN_FLAGS+=(--keychain "${SIGN_KEYCHAIN}")
+    fi
+    xattr -cr "${SELFTEST_APP_DIR}"
+    codesign --force "${SELFTEST_SIGN_FLAGS[@]+"${SELFTEST_SIGN_FLAGS[@]}"}" \
+      --entitlements "${LOCAL_SB_ENT}" --sign "${SIGN_IDENTITY}" "${SELFTEST_APP_DIR}" >/dev/null 2>&1
+    "${SELFTEST_APP_DIR}/Contents/MacOS/${APP_NAME}" --selftest
+  else
+    "${BINARY}" --selftest
+  fi
 fi
 
 if [ "${CHECK}" -eq 1 ]; then

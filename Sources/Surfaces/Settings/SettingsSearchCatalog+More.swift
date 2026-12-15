@@ -2,7 +2,51 @@ import Foundation
 
 extension SettingsSearchEngine {
     static func secondaryCatalog(siteSignalAvailable: Bool) -> [SettingsSearchEntry] {
-        [
+        #if MAS_BUILD
+        let aiToolsEntries: [SettingsSearchEntry] = [
+            SettingsSearchEntry(
+                id: "ai.agentpolicy", title: "Agent at work",
+                subtitle: "Decide how sessions behave while an AI agent works without your typing.",
+                panelTitle: "Apps working for you", section: .aiAgents,
+                keywords: ["track separately", "count with my time", "pause quietly", "unattended agent", "render", "build", "export", "agent time"]),
+        ]
+        let aboutEntries: [SettingsSearchEntry] = [
+            SettingsSearchEntry(
+                id: "about.info", title: "About Daybook",
+                subtitle: "View version information, release notes and support.",
+                panelTitle: "About", section: .updates,
+                keywords: ["what's new", "release notes", "changelog", "support", "help", "about"]),
+        ]
+        let siteSignalEntries: [SettingsSearchEntry] = []
+        #else
+        let aiToolsEntries: [SettingsSearchEntry] = [
+            SettingsSearchEntry(
+                id: "ai.codingtools", title: "Watch AI coding tools",
+                subtitle: "One-click setup to see when AI agents are working or waiting for approval.",
+                panelTitle: "AI coding tools", section: .aiAgents,
+                keywords: ["claude", "claude code", "codex", "opencode", "cursor", "antigravity", "gemini", "copilot", "pi", "agents", "handoff", "approval", "waiting", "hooks", "connected tools", "manual setup", "clear agent history"]),
+            SettingsSearchEntry(
+                id: "ai.agentpolicy", title: "Agent at work",
+                subtitle: "Decide how sessions behave while an AI agent works without your typing.",
+                panelTitle: "Apps working for you", section: .aiAgents,
+                keywords: ["track separately", "count with my time", "pause quietly", "unattended agent", "notice apps working", "render", "build", "export", "agent time"]),
+        ]
+        let aboutEntries: [SettingsSearchEntry] = [
+            SettingsSearchEntry(
+                id: "updates.auto", title: "Check for updates automatically",
+                subtitle: "Look for new versions of Daybook on a schedule and view release notes.",
+                panelTitle: "Automatic updates", section: .updates,
+                keywords: ["updates", "what's new", "release notes", "changelog", "how often", "frequency", "daily", "weekly", "fortnightly", "monthly", "when an update is found", "install automatically", "ask first", "check now", "last checked", "check for updates", "support"]),
+        ]
+        let siteSignalEntries: [SettingsSearchEntry] = siteSignalAvailable ? [
+            SettingsSearchEntry(
+                id: "privacy.sitesignal", title: "Site signal",
+                subtitle: "Read the kind of site in your front browser tab and remember sites.",
+                panelTitle: "Site signal", section: .data,
+                keywords: ["accessibility", "browser", "tabs", "remember sites", "domains", "youtube", "safari", "dia"])
+        ] : []
+        #endif
+        return [
         // App Categories
         SettingsSearchEntry(
             id: "appcat.browser", title: "App categories",
@@ -65,16 +109,7 @@ extension SettingsSearchEngine {
             keywords: ["sound", "chime", "audio", "tink", "play a sound", "countdown", "menu bar"]),
 
         // AI & Agents
-        SettingsSearchEntry(
-            id: "ai.codingtools", title: "Watch AI coding tools",
-            subtitle: "One-click setup to see when AI agents are working or waiting for approval.",
-            panelTitle: "AI coding tools", section: .aiAgents,
-            keywords: ["claude", "claude code", "codex", "opencode", "cursor", "antigravity", "gemini", "copilot", "pi", "agents", "handoff", "approval", "waiting", "hooks", "connected tools", "manual setup", "clear agent history"]),
-        SettingsSearchEntry(
-            id: "ai.agentpolicy", title: "Agent at work",
-            subtitle: "Decide how sessions behave while an AI agent works without your typing.",
-            panelTitle: "Apps working for you", section: .aiAgents,
-            keywords: ["track separately", "count with my time", "pause quietly", "unattended agent", "notice apps working", "render", "build", "export", "agent time"]),
+        ] + aiToolsEntries + [
         SettingsSearchEntry(
             id: "ai.ask", title: "Ask Daybook",
             subtitle: "Toolbar shortcut and Sheet or Side panel placement for ⌘K Ask.",
@@ -94,9 +129,9 @@ extension SettingsSearchEngine {
         // Appearance
         SettingsSearchEntry(
             id: "appearance.theme", title: "Appearance",
-            subtitle: "Switch between System, Light and Dark appearance.",
+            subtitle: "Switch between System, Light, Dark and pitch-black OLED mode.",
             panelTitle: "Interface", section: .appearance,
-            keywords: ["dark mode", "light mode", "theme", "night mode", "system", "colour scheme"]),
+            keywords: ["dark mode", "light mode", "oled", "pitch black", "true black", "black and white", "monochrome", "theme", "night mode", "system", "colour scheme"]),
         SettingsSearchEntry(
             id: "appearance.density", title: "Interface density",
             subtitle: "Choose Comfortable spacing or Compact high-density layout.",
@@ -148,9 +183,9 @@ extension SettingsSearchEngine {
             keywords: ["tracking", "recording", "usage", "privacy", "off"]),
         SettingsSearchEntry(
             id: "privacy.storage", title: "Privacy",
-            subtitle: "See what Daybook stores locally and what ever leaves this Mac.",
+            subtitle: "See what Daybook stores locally, what leaves this Mac and view our privacy policy.",
             panelTitle: "Privacy", section: .data,
-            keywords: ["storage", "local only", "icloud", "disclosure", "data"]),
+            keywords: ["storage", "local only", "icloud", "disclosure", "data", "privacy policy", "support"]),
         SettingsSearchEntry(
             id: "privacy.backups", title: "Backups",
             subtitle: "Automatic iCloud or folder backups, retention and Back Up Now.",
@@ -184,33 +219,23 @@ extension SettingsSearchEngine {
             panelTitle: "Pomodoro breaks and alerts", section: .pomodoro,
             keywords: ["pomodoro", "auto-start", "autostart", "sound", "chime", "mute break reminders", "alerts"]),
 
-        // About & Updates
-        SettingsSearchEntry(
-            id: "updates.auto", title: "Check for updates automatically",
-            subtitle: "Look for new versions of Daybook on a schedule and view release notes.",
-            panelTitle: "Automatic updates", section: .updates,
-            keywords: ["updates", "what's new", "release notes", "changelog", "how often", "frequency", "daily", "weekly", "fortnightly", "monthly", "when an update is found", "install automatically", "ask first", "check now", "last checked", "check for updates"]),
+        // About / Updates
+        ] + aboutEntries + [
 
-        // Experimental (Labs) — inside AI & Agents
+        // Hand off to agent — inside AI & Agents
         SettingsSearchEntry(
             id: "labs.handoff", title: "Hand off to agent",
-            subtitle: "Experimental Hand Off button beside Step Away for cloud agent runs.",
+            subtitle: "Optional Hand Off button beside Step Away for cloud agent runs.",
             panelTitle: "Hand off to agent", section: .labs,
-            keywords: ["experimental", "labs", "cloud task", "step back", "agent", "handoff"]),
+            keywords: ["cloud task", "step back", "agent", "handoff", "hand off"]),
 
-        // Diagnostics — inside About & Updates
+        // Diagnostics — inside About
         SettingsSearchEntry(
             id: "about.diagnostics", title: "Diagnostics",
             subtitle: "Daybook version, file recovery, accuracy date and Copy Diagnostics.",
             panelTitle: "Diagnostics", section: .advanced,
             keywords: ["version", "build", "recovery", "app use measured precisely since", "about", "info", "diagnostics", "troubleshooting", "copy diagnostics"]),
         ]
-        + (siteSignalAvailable ? [
-            SettingsSearchEntry(
-                id: "privacy.sitesignal", title: "Site signal",
-                subtitle: "Read the kind of site in your front browser tab and remember sites.",
-                panelTitle: "Site signal", section: .data,
-                keywords: ["accessibility", "browser", "tabs", "remember sites", "domains", "youtube", "safari", "dia"])
-        ] : [])
+        + siteSignalEntries
     }
 }

@@ -54,6 +54,22 @@ enum Tokens {
                 default: return (1, 1)
                 }
             }
+
+            /// Refined pure-black OLED swatches: true `#000000` pixel-off
+            /// ground and canvas, whisper-quiet hairlines (`8.5%`), velvety
+            /// obsidian elevation, and soft achromatic platinum accents that
+            /// avoid harsh wireframe contrast or white halation.
+            fileprivate var oledSwatch: (hex: UInt32, alpha: CGFloat) {
+                switch self {
+                case .ground, .surface, .onFocus: return (0x000000, 1)
+                case .elevated: return (0x121212, 1)
+                case .line: return (0xFFFFFF, 0.085)
+                case .hover: return (0xFFFFFF, 0.06)
+                case .focus, .progress: return (0xE4E4E4, 1)
+                case .attention: return (0xCCCCCC, 1)
+                case .danger: return (0xF2F2F2, 1)
+                }
+            }
         }
 
         struct Resolved: Equatable {
@@ -61,7 +77,13 @@ enum Tokens {
             let hex: UInt32
         }
 
-        static func resolved(_ token: Name, dark: Bool) -> Resolved {
+        static func resolved(_ token: Name, dark: Bool,
+                             oled: Bool = OLEDAppearanceModel.shared.isOLED) -> Resolved {
+            if oled {
+                let spec = token.oledSwatch
+                return Resolved(color: Color(nsColor: NSColor(hex: spec.hex, alpha: spec.alpha)),
+                                hex: spec.hex)
+            }
             let pair = token.swatch
             let alpha = token.alpha
             let light = NSColor(hex: pair.light, alpha: alpha.light)
@@ -70,16 +92,16 @@ enum Tokens {
                             hex: dark ? pair.dark : pair.light)
         }
 
-        static let ground = resolved(.ground, dark: false).color
-        static let surface = resolved(.surface, dark: false).color
-        static let elevated = resolved(.elevated, dark: false).color
-        static let line = resolved(.line, dark: false).color
-        static let hover = resolved(.hover, dark: false).color
-        static let focus = resolved(.focus, dark: false).color
-        static let onFocus = resolved(.onFocus, dark: false).color
-        static let progress = resolved(.progress, dark: false).color
-        static let attention = resolved(.attention, dark: false).color
-        static let danger = resolved(.danger, dark: false).color
+        static var ground: Color { resolved(.ground, dark: false).color }
+        static var surface: Color { resolved(.surface, dark: false).color }
+        static var elevated: Color { resolved(.elevated, dark: false).color }
+        static var line: Color { resolved(.line, dark: false).color }
+        static var hover: Color { resolved(.hover, dark: false).color }
+        static var focus: Color { resolved(.focus, dark: false).color }
+        static var onFocus: Color { resolved(.onFocus, dark: false).color }
+        static var progress: Color { resolved(.progress, dark: false).color }
+        static var attention: Color { resolved(.attention, dark: false).color }
+        static var danger: Color { resolved(.danger, dark: false).color }
     }
 
     enum Space {
@@ -239,11 +261,19 @@ enum Tokens {
         }
 
         /// The neutral grey of an aggregated "Other" bucket, never of one app.
-        static let untracked = Color(lightHex: 0x8E8E93, darkHex: 0x98989D)
-        static let warmGrey = Color(lightHex: 0x8E8E93, darkHex: 0x98989D)
+        static var untracked: Color {
+            OLEDAppearanceModel.shared.isOLED
+                ? Color.white.opacity(0.50)
+                : Color(lightHex: 0x8E8E93, darkHex: 0x98989D)
+        }
+        static var warmGrey: Color {
+            OLEDAppearanceModel.shared.isOLED
+                ? Color.white.opacity(0.50)
+                : Color(lightHex: 0x8E8E93, darkHex: 0x98989D)
+        }
         /// Every app mark: bar, strip, swatch and dot. Apps are told apart by
         /// icon and name, never by colour, so no two collide.
-        static let appUse = Tokens.Colour.focus
+        static var appUse: Color { Tokens.Colour.focus }
 
         /// Fixed identities, matching the approved design's composition legend:
         /// deep work indigo, meetings orange, admin teal, learning pink, rest
@@ -256,8 +286,33 @@ enum Tokens {
         static func purpose(_ purpose: AppPurpose) -> Color { hue(purpose.hue) }
 
         static func hue(_ hue: WorkTypeHue) -> Color {
+            if OLEDAppearanceModel.shared.isOLED {
+                return hue == .grey ? Color.white.opacity(0.54) : Color(white: 0.88)
+            }
             let colours = pair(hue)
             return Color(lightHex: colours.light, darkHex: colours.dark)
+        }
+
+        /// The true chromatic colour of a hue for colour pickers, unaffected by
+        /// OLED monochrome so category colours stay distinguishable while OLED
+        /// mode is active.
+        static func swatchHue(_ hue: WorkTypeHue) -> Color {
+            let colours = pair(hue)
+            return Color(lightHex: colours.light, darkHex: colours.dark)
+        }
+
+        /// High-contrast foreground ink for a symbol (such as a selection
+        /// checkmark) drawn directly on top of `swatchHue(_:)`. Reaches at
+        /// least 3:1 on every hue in Light, Dark, and OLED modes.
+        static func onSwatch(_ hue: WorkTypeHue) -> Color {
+            let lightInk: UInt32
+            switch hue {
+            case .teal, .orange, .green, .yellow:
+                lightInk = 0x0F1115
+            case .blue, .indigo, .pink, .purple, .red, .brown, .grey:
+                lightInk = 0xFFFFFF
+            }
+            return Color(lightHex: lightInk, darkHex: 0x0F1115)
         }
     }
 

@@ -300,7 +300,7 @@ struct SessionSpineTreeView: View {
                     .accessibilityHidden(true)
                 Image(systemName: block.purpose.symbolName)
                     .font(Tokens.Typography.caption)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Tokens.Colour.onFocus)
                     .frame(width: 16.zoomed, height: 16.zoomed)
                     .background(tint, in: RoundedRectangle(cornerRadius: 4.zoomed))
                     .accessibilityHidden(true)

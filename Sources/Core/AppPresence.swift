@@ -19,4 +19,15 @@ enum AppPresence {
         case .whileWindowOpen: return windowOpen
         }
     }
+
+    /// Keeps the Dock icon and app menus visible while either the main window
+    /// or the Settings window is open.
+    static func showsDockIcon(mode: DockIconMode,
+                              mainWindowOpen: Bool,
+                              settingsWindowOpen: Bool,
+                              menuBarIconShown: Bool) -> Bool {
+        showsDockIcon(mode: mode,
+                      windowOpen: mainWindowOpen || settingsWindowOpen,
+                      menuBarIconShown: menuBarIconShown)
+    }
 }

@@ -101,7 +101,15 @@ extension SettingsGroups {
         }
     }
 
-    var rowDivider: some View { Divider() }
+    @ViewBuilder var rowDivider: some View {
+        if OLEDAppearanceModel.shared.isOLED {
+            Rectangle()
+                .fill(StoryStyle.line)
+                .frame(height: 1)
+        } else {
+            Divider()
+        }
+    }
 
     func explanation(_ text: String) -> some View {
         detailText(text)

@@ -31,6 +31,7 @@ enum CategoryModel {
 
     @MainActor @available(macOS 26, *)
     static func ask(_ question: CategoryQuestion) async throws -> CategoryAnswerChoice {
+        guard ModelGate.modelAvailable else { throw CocoaError(.featureUnsupported) }
         let session = LanguageModelSession(instructions: instructions)
         let reply = try await session.respond(to: question.text, generating: CategoryAnswer.self,
                                               options: NameSuggester.options).content

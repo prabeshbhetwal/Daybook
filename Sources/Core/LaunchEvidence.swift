@@ -26,20 +26,37 @@ struct LaunchEvidence {
     /// When the login session at the Mac's own screen began. A log out ends
     /// it, so one that began after Daybook quit means the log out went ahead.
     var consoleLogin: Date?
+    /// Whether macOS diagnostic reports (`DiagnosticReports`) were readable
+    /// outside an App Sandbox container. When false, an unclean exit cannot
+    /// distinguish a crash or kernel panic from a force quit or power loss.
+    var diagnosticReportsReadable = true
 
     static let crashFolder = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/DiagnosticReports", isDirectory: true)
     static let panicFolder = URL(fileURLWithPath: "/Library/Logs/DiagnosticReports", isDirectory: true)
 
+    /// True only when `folder` lives outside an App Sandbox container and is
+    /// readable by this process.
+    static func canReadDiagnosticReports(at folder: URL, fileManager: FileManager = .default) -> Bool {
+        #if MAS_BUILD
+        return false
+        #else
+        guard !folder.path.contains("/Library/Containers/") else { return false }
+        return fileManager.isReadableFile(atPath: folder.path)
+        #endif
+    }
+
     /// Nil only when the kernel will not name this boot, and then nothing
     /// about the previous run can be worked out.
     static func gather(now: Date) -> LaunchEvidence? {
         guard let boot = BootSession.current() else { return nil }
+        let readable = canReadDiagnosticReports(at: crashFolder)
         return LaunchEvidence(
             bootSessionID: boot.id, bootTime: boot.start,
-            crashReports: crashReports(in: crashFolder),
-            panicReports: reports(in: panicFolder, prefix: "", pathExtension: "panic").map(\.date),
-            now: now, osVersion: SystemFacts.osVersion, consoleLogin: SystemFacts.consoleLogin())
+            crashReports: readable ? crashReports(in: crashFolder) : [],
+            panicReports: readable ? reports(in: panicFolder, prefix: "", pathExtension: "panic").map(\.date) : [],
+            now: now, osVersion: SystemFacts.osVersion, consoleLogin: SystemFacts.consoleLogin(),
+            diagnosticReportsReadable: readable)
     }
 
     static func crashReports(in folder: URL) -> [CrashReport] {

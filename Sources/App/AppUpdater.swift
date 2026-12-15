@@ -1,3 +1,4 @@
+#if !MAS_BUILD
 import AppKit
 import Combine
 import Sparkle
@@ -124,3 +125,4 @@ final class AppUpdater: NSObject, UpdateControlling, SPUUpdaterDelegate {
         noteCheck(updater)
     }
 }
+#endif

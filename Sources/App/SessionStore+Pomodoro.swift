@@ -273,11 +273,19 @@ extension SessionStore {
                 }
             } else if !restored.isStandalone {
                 if engine.state == .idle {
-                    switch engine.store.pomodoroOnSessionStop {
-                    case .endPomodoro:
-                        pomodoroEngine.stop()
-                    case .continueStandalone:
-                        pomodoroEngine.detachFromSession()
+                    if pomodoroEngine.expireIfStale(cap: engine.store.longAwayCap) {
+                        onPomodoroHUDDismiss?()
+                    } else {
+                        switch engine.store.pomodoroOnSessionStop {
+                        case .endPomodoro:
+                            pomodoroEngine.stop()
+                        case .continueStandalone:
+                            let unattended = screenLocked || !readDisplayAwake()
+                                || presenceGate.isAwaitingConfirmation
+                                || engine.lastLongAwayTransition?.outcome.applied == true
+                            pomodoroEngine.detachFromSession(cap: engine.store.longAwayCap,
+                                                             preservePauseAsSystemAbsent: unattended)
+                        }
                     }
                 } else {
                     pomodoroEngine.rebindAttachedSession(threadID: engine.activeThreadID)
@@ -373,12 +381,31 @@ extension SessionStore {
         // Handle session stop (only genuine transition to `.idle`, never across `replaceSession`).
         if currentState == .idle {
             if !isReplacingSessionForPomodoro {
-                switch engine.store.pomodoroOnSessionStop {
-                case .endPomodoro:
-                    pomodoroEngine.stop()
+                if pomodoroEngine.expireIfStale(cap: engine.store.longAwayCap) {
                     onPomodoroHUDDismiss?()
-                case .continueStandalone:
-                    pomodoroEngine.detachFromSession()
+                } else {
+                    switch engine.store.pomodoroOnSessionStop {
+                    case .endPomodoro:
+                        pomodoroEngine.stop()
+                        onPomodoroHUDDismiss?()
+                    case .continueStandalone:
+                        let wasUnattendedPause: Bool
+                        switch previousSessionStateForPomodoro {
+                        case .paused(.idle), .paused(.away), .paused(.systemSleep):
+                            wasUnattendedPause = true
+                        default:
+                            wasUnattendedPause = false
+                        }
+                        let unattended = wasUnattendedPause
+                            || screenLocked || !readDisplayAwake()
+                            || presenceGate.isAwaitingConfirmation
+                            || engine.lastLongAwayTransition?.outcome.applied == true
+                        pomodoroEngine.detachFromSession(cap: engine.store.longAwayCap,
+                                                         preservePauseAsSystemAbsent: unattended)
+                        if pomodoroEngine.active == nil {
+                            onPomodoroHUDDismiss?()
+                        }
+                    }
                 }
             }
             publishPomodoroState(at: now())
@@ -413,6 +440,13 @@ extension SessionStore {
             pomodoroEngine.pause(reason: .sessionPaused, at: pauseAt)
         } else if pomo.pauseReason == .sessionPaused {
             pomodoroEngine.resume(for: .sessionPaused)
+        } else if pomo.pauseReason == .systemAbsent,
+                  !screenLocked, readDisplayAwake(), !presenceGate.isAwaitingConfirmation {
+            if pomodoroEngine.expireIfStale(cap: engine.store.longAwayCap) {
+                onPomodoroHUDDismiss?()
+            } else {
+                pomodoroEngine.resume(for: .systemAbsent)
+            }
         }
         publishPomodoroState(at: now())
     }
@@ -463,15 +497,22 @@ extension SessionStore {
     /// so the caller triggers `completePomodoroWorkReachedZeroIfNeeded()` *after*
     /// `apply(engine.state)` clears `pendingAway`.
     @discardableResult
-    func notePomodoroAwayDecision(_ decision: UserDecision, range: DateInterval?) -> Bool {
+    func notePomodoroAwayDecision(_ decision: UserDecision, decisionID: UUID? = nil, range: DateInterval?) -> Bool {
         guard let pomo = pomodoroEngine.active,
               !pomo.isStandalone,
               pomo.phase == .working || pomo.phase == .workOvertime,
               engine.store.pomodoroPauseBehavior == .pauseWithSession else { return false }
 
-        // If `engine.decide` promoted a queued second absence or ended a held stretch,
-        // let `apply(engine.state)` / `syncPomodoroWithSessionState` settle it cleanly.
-        guard engine.state == .running else { return false }
+        // Handle both normal resolution (`.running`) and a promoted queued second
+        // absence (`.awaitingUserDecision`) so Absence 1's credit or break reset
+        // is never silently dropped when Absence 2 takes its place.
+        let awaitingAnother = isAwaitingUserDecision(engine.state)
+        guard engine.state == .running || awaitingAnother else { return false }
+
+        let moment = now()
+        let activeBefore = pomo
+        let logEntryBefore = pomo.currentRoundEntryID.flatMap { pomodoroLog.entry(id: $0) }
+        let logIDsBefore = Set(pomodoroLog.entries.map(\.id))
 
         var completed = false
         let awayBehavior = engine.store.pomodoroAwayBehavior
@@ -481,37 +522,93 @@ extension SessionStore {
             case .mergeTime:
                 if let range {
                     completed = pomodoroEngine.creditAwayRange(range)
-                    if let current = pomodoroEngine.active,
-                       let reason = current.pauseReason, reason != .manual {
+                    if awaitingAnother {
+                        pomodoroEngine.pause(reason: .sessionPaused, at: moment)
+                    } else if let current = pomodoroEngine.active,
+                              let reason = current.pauseReason, reason != .manual {
                         pomodoroEngine.resume(for: reason)
                     }
-                } else if let reason = pomo.pauseReason, reason != .manual {
+                } else if !awaitingAnother, let reason = pomo.pauseReason, reason != .manual {
                     pomodoroEngine.resume(for: reason)
                 }
             case .tookBreak:
                 if let range, range.duration >= pomo.config.shortBreakLength {
-                    pomodoroEngine.resetCurrentRoundAfterAwayBreak(awayDuration: range.duration)
-                } else if let reason = pomo.pauseReason, reason != .manual {
+                    onPomodoroHUDDismiss?()
+                    pomodoroEngine.resetCurrentRoundAfterAwayBreak(
+                        awayDuration: range.duration,
+                        awayStart: range.start,
+                        autoStartNext: engine.store.pomodoroAutoStartNextRound
+                    )
+                    if awaitingAnother {
+                        pomodoroEngine.pause(reason: .sessionPaused, at: moment)
+                    }
+                } else if !awaitingAnother, let reason = pomo.pauseReason, reason != .manual {
                     pomodoroEngine.resume(for: reason, awayRange: range)
                 }
             case .continueSession, .resetTimer:
-                if let reason = pomo.pauseReason, reason != .manual {
+                if !awaitingAnother, let reason = pomo.pauseReason, reason != .manual {
                     pomodoroEngine.resume(for: reason, awayRange: range)
                 }
             }
         case .excludeAwayAutoResume:
-            if let reason = pomo.pauseReason, reason != .manual {
+            if !awaitingAnother, let reason = pomo.pauseReason, reason != .manual {
                 pomodoroEngine.resume(for: reason, awayRange: range)
             }
         case .requireManualResume:
             if pomo.pauseStart != nil {
                 pomodoroEngine.upgradePauseToManual()
             } else {
-                pomodoroEngine.pause(reason: .manual, at: now())
+                pomodoroEngine.pause(reason: .manual, at: moment)
             }
         }
+
+        if let decisionID {
+            let createdLogIDs = pomodoroLog.entries
+                .filter { !logIDsBefore.contains($0.id) }
+                .map(\.id)
+            let after = pomodoroEngine.active
+            let mutatedLog = !createdLogIDs.isEmpty
+                || (logEntryBefore != nil && logEntryBefore != pomodoroLog.entry(id: logEntryBefore!.id))
+            if after != activeBefore || mutatedLog {
+                recordPomodoroAwayUndoSnapshot(PomodoroAwayUndoSnapshot(
+                    decisionID: decisionID,
+                    awayRange: range,
+                    appliedAt: moment,
+                    activeBefore: activeBefore,
+                    endedActiveOnDecision: after == nil,
+                    activeAfterRound: after?.round,
+                    logEntryBefore: logEntryBefore,
+                    createdLogEntryIDs: createdLogIDs
+                ))
+            }
+        }
+
         publishPomodoroState(at: now())
         return completed
+    }
+
+    /// Rolls back Pomodoro credit, overtime completion, round resets, and log
+    /// entries produced by an away decision when the user clicks Undo.
+    func rollbackPomodoroAwayDecision(id: UUID) {
+        guard let snapshot = pomodoroAwayUndoSnapshots.removeValue(forKey: id) else { return }
+        pomodoroAwayUndoOrder.removeAll { $0 == id }
+        pomodoroEngine.rollbackAwayDecision(snapshot, restoreActive: !isOnBreak)
+        if pomodoroEngine.active?.phase != .workOvertime {
+            onPomodoroHUDDismiss?()
+        }
+        publishPomodoroState(at: now())
+        refreshBreak()
+        updateTicker()
+    }
+
+    private func recordPomodoroAwayUndoSnapshot(_ snapshot: PomodoroAwayUndoSnapshot) {
+        pomodoroAwayUndoSnapshots[snapshot.decisionID] = snapshot
+        pomodoroAwayUndoOrder.removeAll { $0 == snapshot.decisionID }
+        pomodoroAwayUndoOrder.append(snapshot.decisionID)
+        while pomodoroAwayUndoOrder.count > 16 {
+            let evicted = pomodoroAwayUndoOrder.removeFirst()
+            pomodoroAwayUndoSnapshots.removeValue(forKey: evicted)
+        }
     }
 
     /// Invoked right after `apply(engine.state)` clears `pendingAway` when `.mergeTime`
@@ -549,14 +646,22 @@ extension SessionStore {
 
     /// Called once per second from `runTick()` right after `tickBreak()`.
     func tickPomodoro() {
-        guard pomodoroEngine.active != nil else {
+        guard let currentPomo = pomodoroEngine.active else {
             syncPomodoroClock(at: now())
             return
         }
         // Sync synchronously if `engine.state` or `isHandedOff` moved on this tick
-        // before the async `onStateChanged` hop arrives (e.g. idle expiry or away prompt).
+        // before the async `onStateChanged` hop arrives (e.g. idle expiry or away prompt),
+        // or if an attached `.systemAbsent` pause can now lift after `resolveAway()`
+        // cleared `currentNonCountingStart` while keeping `engine.state == .running`.
+        let needsAbsentSync = !currentPomo.isStandalone
+            && currentPomo.pauseReason == .systemAbsent
+            && engine.state == .running
+            && engine.currentNonCountingStart == nil
+            && !screenLocked && readDisplayAwake() && !presenceGate.isAwaitingConfirmation
         if engine.state != previousSessionStateForPomodoro
-            || engine.isHandedOff != previousHandedOffForPomodoro {
+            || engine.isHandedOff != previousHandedOffForPomodoro
+            || needsAbsentSync {
             syncPomodoroWithSessionState()
         }
         if pomodoroEngine.expireIfStale(cap: engine.store.longAwayCap) {
@@ -623,7 +728,7 @@ extension SessionStore {
         switch engine.store.pomodoroBreakReminderPolicy {
         case .muteMainRhythm:
             var adjusted = plan
-            adjusted.rhythm = nil
+            adjusted.mainRhythmMuted = true
             return adjusted
         case .muteAll:
             return nil
@@ -636,7 +741,7 @@ extension SessionStore {
 
     private func handlePomodoroWorkReachedZero() {
         guard let pomo = pomodoroEngine.active, pomo.phase == .workOvertime else { return }
-        if engine.store.pomodoroAutoStartBreak && canTakeBreak {
+        if engine.store.pomodoroAutoStartBreak && canTakeBreak && !engine.isHandedOff {
             onPomodoroWorkDoneAutoBreak?()
             startPomodoroBreak()
             return
@@ -645,6 +750,8 @@ extension SessionStore {
     }
 
     private func deliverPomodoroWorkDonePrompt(_ pomo: ActivePomodoro) {
+        guard !screenLocked, readDisplayAwake(), !isAwaitingPresence,
+              !(engine.state == .running && engine.currentNonCountingStart != nil) else { return }
         if onPomodoroWorkDone?(pomo) == true {
             pomodoroEngine.markWorkDoneNoticed()
         }

@@ -13,6 +13,11 @@ struct AskClip {
     /// The days those counting stretches fall on.
     let focusDays: Set<Date>
     let spans: [DateInterval]
+    /// Clipped spans of stretches whose category counts toward focus.
+    let focusSpans: [DateInterval]
+    /// Earliest clipped start among stretches that both count toward focus and
+    /// have positive work inside the range.
+    let workingFocusStart: Date?
 }
 
 /// Ask Daybook's session lists and the pieces every lookup shares: the
@@ -110,37 +115,180 @@ extension SessionStore {
     /// filter does, since the app was in front inside it.
     func askHits(matching filter: HistoryFilter?, in range: AskRange, needingWork: Bool = true) -> [AskClip] {
         let interval = askInterval(range)
-        let records = Dictionary(engine.archive.records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let hits = historySearchHits(matching: filter ?? HistoryFilter(), limit: .max, listingAll: filter == nil)
-        func days(_ stretches: [SessionRecord], within span: DateInterval) -> Set<Date> {
-            stretches.reduce(into: Set<Date>()) { $0.formUnion(askDays(of: $1, in: span)) }
+        let touching = engine.archive.records.filter { askTouches($0, interval) }
+        guard !touching.isEmpty else { return [] }
+        if let filter {
+            var scoped = filter
+            if let existing = scoped.span {
+                let start = max(existing.start, interval.start)
+                let end = min(existing.end, interval.end)
+                guard end > start else { return [] }
+                scoped.span = DateInterval(start: start, end: end)
+            } else {
+                scoped.span = interval
+            }
+            let records = Dictionary(touching.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let hits = historySearchHits(matching: scoped, limit: .max, listingAll: false)
+            return hits.compactMap { makeAskClip(for: $0, in: interval, records: records, needingWork: needingWork) }
         }
-        return hits.compactMap { hit -> AskClip? in
-            // Each search hit already belongs to one local day (`hit.day`).
-            // Intersecting with that day ensures a cross-midnight record split
-            // across two day hits is counted once per day rather than twice.
-            guard let dayBounds = SessionRecord.dayBounds(hit.day, calendar: periodCalendar) else { return nil }
-            let clippedStart = max(dayBounds.start, interval.start)
-            let clippedEnd = min(dayBounds.end, interval.end)
-            guard clippedEnd > clippedStart else { return nil }
+        return askAllClips(from: touching, in: interval, needingWork: needingWork)
+    }
+
+    /// Fast path for `askHits(matching: nil, in:)` over only records touching `interval`,
+    /// avoiding a full-archive sort, formatter build, and history scan on multi-year archives.
+    private func askAllClips(from touching: [SessionRecord],
+                             in interval: DateInterval,
+                             needingWork: Bool) -> [AskClip] {
+        let calendar = periodCalendar
+        struct ThreadDay: Hashable { let thread: UUID; let day: Date }
+        struct DayGroup {
+            let day: Date
+            var records: [SessionRecord]
+            var newestClippedStart: Date
+        }
+        var groups: [DayGroup] = []
+        var groupIndex: [ThreadDay: Int] = [:]
+        for record in touching.sorted(by: { $0.start > $1.start }) {
+            let startDay = calendar.startOfDay(for: max(record.start, interval.start))
+            let duration = record.end.timeIntervalSince(record.start)
+            let probe = duration > 0 ? record.end.addingTimeInterval(-min(0.001, duration / 2)) : record.end
+            let endDay = max(startDay, calendar.startOfDay(for: min(probe, interval.end)))
+            var cursor = startDay
+            var steps = 0
+            while cursor <= endDay && steps < HistoryStats.maximumCalendarDaysPerRecord {
+                steps += 1
+                if interval.holds(cursor), let bounds = SessionRecord.dayBounds(cursor, calendar: calendar) {
+                    let clippedStart = max(record.start, bounds.start)
+                    let key = ThreadDay(thread: record.threadID, day: cursor)
+                    if let index = groupIndex[key] {
+                        groups[index].records.append(record)
+                        if clippedStart > groups[index].newestClippedStart {
+                            groups[index].newestClippedStart = clippedStart
+                        }
+                    } else {
+                        groupIndex[key] = groups.count
+                        groups.append(DayGroup(day: cursor, records: [record], newestClippedStart: clippedStart))
+                    }
+                }
+                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+                let nextDay = calendar.startOfDay(for: next)
+                if nextDay <= cursor { break }
+                cursor = nextDay
+            }
+        }
+        groups.sort {
+            $0.day == $1.day ? $0.newestClippedStart > $1.newestClippedStart : $0.day > $1.day
+        }
+        var clips: [AskClip] = []
+        clips.reserveCapacity(groups.count)
+        for group in groups {
+            let records = group.records
+            let first = records[0]
+            if first.workType.isBreak { continue }
+            let day = group.day
+            guard let bounds = SessionRecord.dayBounds(day, calendar: calendar) else { continue }
+            let clippedStart = max(bounds.start, interval.start)
+            let clippedEnd = min(bounds.end, interval.end)
+            guard clippedEnd > clippedStart else { continue }
             let clipped = DateInterval(start: clippedStart, end: clippedEnd)
-            let inside = hit.recordIDs.compactMap { records[$0] }.filter { askTouches($0, clipped) }
+            let inside = records.filter { askTouches($0, clipped) }
             let worked = inside.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) }
-            guard !inside.isEmpty, !needingWork || worked > 0 else { return nil }
+            guard !inside.isEmpty, !needingWork || worked > 0 else { continue }
             let counting = inside.filter(\.workType.countsAsFocus)
-            return AskClip(hit: hit, worked: worked,
-                           focusWorked: counting.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) },
-                           days: days(inside, within: clipped), focusDays: days(counting, within: clipped),
-                           spans: inside.map {
-                               let start = max($0.start, clipped.start)
-                               return DateInterval(start: start, end: max(start, min($0.end, clipped.end)))
-                           })
+            let dayWorked = records.reduce(0) { $0 + $1.workSeconds(on: day, calendar: calendar) }
+            let dayCounting = records.filter(\.workType.countsAsFocus)
+                .map { $0.workSeconds(on: day, calendar: calendar) }
+                .filter { $0 > 0 }
+            let clippedSpans = inside.map {
+                let start = max($0.start, clipped.start)
+                return DateInterval(start: start, end: max(start, min($0.end, clipped.end)))
+            }
+            let focusSpans = counting.map {
+                let start = max($0.start, clipped.start)
+                return DateInterval(start: start, end: max(start, min($0.end, clipped.end)))
+            }
+            let workingFocusStart = counting
+                .filter { $0.workSeconds(in: (clipped.start, clipped.end)) > 0 }
+                .map { max($0.start, clipped.start) }
+                .min()
+            let hitStart = clippedSpans.map(\.start).min() ?? day
+            let hitEnd = clippedSpans.map(\.end).max() ?? hitStart
+            let hitID = calendar.isDate(first.start, inSameDayAs: day)
+                ? first.id : Self.askDeterministicDayHitID(recordID: first.id, day: day)
+            let hit = HistorySearchHit(id: hitID, threadID: first.threadID,
+                                       name: first.workType.sessionTitle(named: first.name),
+                                       workType: first.workType,
+                                       start: hitStart, end: hitEnd,
+                                       worked: dayWorked,
+                                       focusWorked: dayCounting.isEmpty ? nil : dayCounting.reduce(0, +),
+                                       day: day,
+                                       noteSnippet: nil, matchedApps: [],
+                                       recordIDs: records.map(\.id))
+            clips.append(AskClip(hit: hit, worked: worked,
+                                 focusWorked: counting.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) },
+                                 days: askClipDays(inside, within: clipped),
+                                 focusDays: askClipDays(counting, within: clipped),
+                                 spans: clippedSpans,
+                                 focusSpans: focusSpans,
+                                 workingFocusStart: workingFocusStart))
         }
+        return clips
+    }
+
+    private func makeAskClip(for hit: HistorySearchHit,
+                             in interval: DateInterval,
+                             records: [UUID: SessionRecord],
+                             needingWork: Bool) -> AskClip? {
+        // Each search hit already belongs to one local day (`hit.day`).
+        // Intersecting with that day ensures a cross-midnight record split
+        // across two day hits is counted once per day rather than twice.
+        guard let dayBounds = SessionRecord.dayBounds(hit.day, calendar: periodCalendar) else { return nil }
+        let clippedStart = max(dayBounds.start, interval.start)
+        let clippedEnd = min(dayBounds.end, interval.end)
+        guard clippedEnd > clippedStart else { return nil }
+        let clipped = DateInterval(start: clippedStart, end: clippedEnd)
+        let inside = hit.recordIDs.compactMap { records[$0] }.filter { askTouches($0, clipped) }
+        let worked = inside.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) }
+        guard !inside.isEmpty, !needingWork || worked > 0 else { return nil }
+        let counting = inside.filter(\.workType.countsAsFocus)
+        let spans = inside.map {
+            let start = max($0.start, clipped.start)
+            return DateInterval(start: start, end: max(start, min($0.end, clipped.end)))
+        }
+        let focusSpans = counting.map {
+            let start = max($0.start, clipped.start)
+            return DateInterval(start: start, end: max(start, min($0.end, clipped.end)))
+        }
+        let workingFocusStart = counting
+            .filter { $0.workSeconds(in: (clipped.start, clipped.end)) > 0 }
+            .map { max($0.start, clipped.start) }
+            .min()
+        return AskClip(hit: hit, worked: worked,
+                       focusWorked: counting.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) },
+                       days: askClipDays(inside, within: clipped),
+                       focusDays: askClipDays(counting, within: clipped),
+                       spans: spans,
+                       focusSpans: focusSpans,
+                       workingFocusStart: workingFocusStart)
+    }
+
+    private func askClipDays(_ stretches: [SessionRecord], within span: DateInterval) -> Set<Date> {
+        stretches.reduce(into: Set<Date>()) { $0.formUnion(askDays(of: $1, in: span)) }
+    }
+
+    private static func askDeterministicDayHitID(recordID: UUID, day: Date) -> UUID {
+        var bytes = recordID.uuid
+        let stamp = UInt64(bitPattern: Int64(day.timeIntervalSinceReferenceDate.rounded())).bigEndian
+        withUnsafeBytes(of: stamp) { raw in
+            bytes.8 ^= raw[0]; bytes.9 ^= raw[1]; bytes.10 ^= raw[2]; bytes.11 ^= raw[3]
+            bytes.12 ^= raw[4]; bytes.13 ^= raw[5]; bytes.14 ^= raw[6]; bytes.15 ^= raw[7]
+        }
+        return UUID(uuid: bytes)
     }
 
     /// Whether a record overlaps the range; one with no length, by the
     /// instant it happened, as `workSeconds(in:)` places it.
-    private func askTouches(_ record: SessionRecord, _ interval: DateInterval) -> Bool {
+    func askTouches(_ record: SessionRecord, _ interval: DateInterval) -> Bool {
         record.span > 0 ? record.start < interval.end && record.end > interval.start
                         : record.end >= interval.start && record.end < interval.end
     }

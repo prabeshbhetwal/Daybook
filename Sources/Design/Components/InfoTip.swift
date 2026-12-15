@@ -133,8 +133,18 @@ private struct TipBubble: View {
         .multilineTextAlignment(.leading)
         .padding(.horizontal, Tokens.Space.m)
         .padding(.vertical, Tokens.Space.s)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
-        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(.quaternary)) // ink: quiet, a drawn mark
+        .background {
+            let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control)
+            if OLEDAppearanceModel.shared.isOLED {
+                shape.fill(Color.black)
+            } else {
+                shape.fill(.regularMaterial)
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: Tokens.Radius.control)
+                .strokeBorder(OLEDAppearanceModel.shared.isOLED ? AnyShapeStyle(Tokens.Colour.line) : AnyShapeStyle(.quaternary)) // ink: quiet, a drawn mark
+        )
         .shadow(color: .black.opacity(0.28), radius: 10.zoomed, y: 3.zoomed)
     }
 }

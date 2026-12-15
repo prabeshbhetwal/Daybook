@@ -81,6 +81,7 @@ private struct PermissionsChecklistBody: View {
                 trailingControls(for: permission, status: status)
             }
 
+            #if !MAS_BUILD
             if permission == .inputMonitoring {
                 if let result = permissions.mouseVerifyResult {
                     Text(result.tryMessage)
@@ -110,11 +111,13 @@ private struct PermissionsChecklistBody: View {
                         .buttonStyle(StoryLinkStyle())
                 }
             }
+            #endif
         }
         .padding(.vertical, compact ? 2.zoomed : Tokens.Space.xs)
     }
 
     private func detailLine(for permission: DaybookPermission, status: PermissionStatus) -> String {
+        #if !MAS_BUILD
         if permission == .inputMonitoring {
             let mouseNote = permissions.mxMaster4Connected
                 ? "MX Master 4 detected over Bluetooth."
@@ -126,6 +129,7 @@ private struct PermissionsChecklistBody: View {
                 ? "Reads only the kind of site in confirmed browsers (optional)."
                 : permission.purpose
         }
+        #endif
         return compact ? permission.feature : permission.purpose
     }
 
@@ -156,6 +160,7 @@ private struct PermissionsChecklistBody: View {
     @ViewBuilder
     private func trailingControls(for permission: DaybookPermission, status: PermissionStatus) -> some View {
         HStack(spacing: Tokens.Space.s) {
+            #if !MAS_BUILD
             if permission == .inputMonitoring {
                 if status == .granted {
                     Button(permissions.isVerifyingMouse ? "Testing…" : "Test Mouse") {
@@ -190,27 +195,36 @@ private struct PermissionsChecklistBody: View {
                     EmptyView()
                 }
             } else {
-                switch status {
-                case .granted:
-                    EmptyView()
-                case .notRequested:
-                    Button("Allow") { permissions.request(permission) }
-                        .buttonStyle(.bordered)
-                case .notEnabled:
-                    Button("Turn On") { permissions.request(permission) }
-                        .buttonStyle(.bordered)
-                case .denied, .needsApproval:
-                    Button("Open Settings") { permissions.openSettings(for: permission) }
-                        .buttonStyle(.bordered)
-                case .restricted:
-                    EmptyView()
-                }
+                standardTrailingControls(for: permission, status: status)
             }
+            #else
+            standardTrailingControls(for: permission, status: status)
+            #endif
         }
         .fixedSize()
     }
+
+    @ViewBuilder
+    private func standardTrailingControls(for permission: DaybookPermission, status: PermissionStatus) -> some View {
+        switch status {
+        case .granted:
+            EmptyView()
+        case .notRequested:
+            Button("Allow") { permissions.request(permission) }
+                .buttonStyle(.bordered)
+        case .notEnabled:
+            Button("Turn On") { permissions.request(permission) }
+                .buttonStyle(.bordered)
+        case .denied, .needsApproval:
+            Button("Open Settings") { permissions.openSettings(for: permission) }
+                .buttonStyle(.bordered)
+        case .restricted:
+            EmptyView()
+        }
+    }
 }
 
+#if !MAS_BUILD
 /// Step-by-step repair instructions for Input Monitoring, including removing
 /// a stale entry left behind after an app update and reopening Daybook.
 struct InputMonitoringFixBox: View {
@@ -303,3 +317,4 @@ private struct PermissionFixBox<ExtraAction: View>: View {
         )
     }
 }
+#endif

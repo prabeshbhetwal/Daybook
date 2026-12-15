@@ -1,6 +1,183 @@
 import AppKit
 import SwiftUI
 
+/// Enforces single-active-recorder mutual exclusion across all global and
+/// window shortcut recorders so two `.keyDown` monitors can never compete.
+final class ShortcutRecordingCoordinator {
+    static let shared = ShortcutRecordingCoordinator()
+
+    private(set) var activeID: UUID?
+    private var cancelActive: (() -> Void)?
+
+    func begin(id: UUID, cancel: @escaping () -> Void) {
+        if let currentID = activeID, currentID != id {
+            let previousCancel = cancelActive
+            activeID = nil
+            cancelActive = nil
+            previousCancel?()
+        }
+        activeID = id
+        cancelActive = cancel
+    }
+
+    func end(id: UUID) {
+        guard activeID == id else { return }
+        activeID = nil
+        cancelActive = nil
+    }
+
+    func cancelCurrent() {
+        guard activeID != nil else { return }
+        let cancel = cancelActive
+        activeID = nil
+        cancelActive = nil
+        cancel?()
+    }
+}
+
+/// Manages local key/mouse event monitors and window/app focus observers for a
+/// single shortcut recorder pill. Stops recording cleanly on click outside,
+/// window key resignation, app deactivation, or another recorder starting.
+final class ShortcutRecorderSession: ObservableObject {
+    let id = UUID()
+    let coordinator: ShortcutRecordingCoordinator
+    weak var hostView: NSView?
+
+    private(set) var isActive = false
+    private var keyMonitor: Any?
+    private var mouseMonitor: Any?
+    private var resignKeyObserver: NSObjectProtocol?
+    private var resignActiveObserver: NSObjectProtocol?
+    private var onCancel: (() -> Void)?
+
+    init(coordinator: ShortcutRecordingCoordinator = .shared) {
+        self.coordinator = coordinator
+    }
+
+    deinit {
+        tearDownObservers()
+        coordinator.end(id: id)
+    }
+
+    func start(onCancel: @escaping () -> Void, onKeyDown: @escaping (NSEvent) -> NSEvent?) {
+        coordinator.begin(id: id) { [weak self] in
+            self?.cancel()
+        }
+        tearDownObservers()
+        self.onCancel = onCancel
+        isActive = true
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isActive else { return event }
+            if let hostWindow = self.hostView?.window,
+               let eventWindow = event.window,
+               eventWindow !== hostWindow {
+                self.cancel()
+                return event
+            }
+            return onKeyDown(event)
+        }
+
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            guard let self, self.isActive else { return event }
+            _ = self.handleMouseDown(window: event.window, locationInWindow: event.locationInWindow)
+            return event
+        }
+
+        let hostWindow = hostView?.window
+        resignKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: hostWindow,
+            queue: .main
+        ) { [weak self] _ in
+            self?.cancel()
+        }
+
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.cancel()
+        }
+    }
+
+    /// Returns true if the click landed outside this recorder and cancelled it.
+    /// Clicks inside this recorder stay active so the pill's Button toggle runs.
+    @discardableResult
+    func handleMouseDown(window: NSWindow?, locationInWindow: NSPoint) -> Bool {
+        guard isActive else { return false }
+        if isClickInsideHost(window: window, locationInWindow: locationInWindow) {
+            return false
+        }
+        cancel()
+        return true
+    }
+
+    func isClickInsideHost(window: NSWindow?, locationInWindow: NSPoint) -> Bool {
+        guard let hostView, let hostWindow = hostView.window,
+              let window, window === hostWindow else {
+            return false
+        }
+        let point = hostView.convert(locationInWindow, from: nil)
+        return hostView.bounds.contains(point)
+    }
+
+    func stop() {
+        tearDownObservers()
+        onCancel = nil
+        isActive = false
+        coordinator.end(id: id)
+    }
+
+    func cancel() {
+        guard isActive else { return }
+        let cancelHandler = onCancel
+        stop()
+        cancelHandler?()
+    }
+
+    private func tearDownObservers() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
+        if let resignKeyObserver { NotificationCenter.default.removeObserver(resignKeyObserver) }
+        resignKeyObserver = nil
+        if let resignActiveObserver { NotificationCenter.default.removeObserver(resignActiveObserver) }
+        resignActiveObserver = nil
+    }
+}
+
+/// Captures the backing NSView of a recorder button so click-outside checks
+/// measure hit bounds accurately in window coordinates.
+private struct RecorderHostAnchor: NSViewRepresentable {
+    let onAttach: (NSView) -> Void
+
+    final class Probe: NSView {
+        var onAttach: ((NSView) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onAttach?(self)
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.onAttach = onAttach
+        onAttach(view)
+        return view
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.onAttach = onAttach
+        onAttach(view)
+    }
+}
+
 /// A keycap button that shows the global chord and, pressed, takes the next one
 /// typed. Escape cancels. The keys are read by a local monitor and swallowed, so
 /// the sheet's own shortcuts do not answer them while recording.
@@ -8,7 +185,7 @@ struct ShortcutRecorder: View {
     let shortcut: GlobalShortcut?
     let onRecord: (GlobalShortcut) -> Void
     @State private var isRecording = false
-    @State private var monitor: Any?
+    @StateObject private var session = ShortcutRecorderSession()
 
     var body: some View {
         Button {
@@ -19,6 +196,7 @@ struct ShortcutRecorder: View {
                                isRecording: isRecording)
         }
         .buttonStyle(.plain)
+        .background(RecorderHostAnchor { session.hostView = $0 })
         .accessibilityLabel(isRecording
             ? "Recording. Type the keys; Escape cancels."
             : "Shortcut, \(shortcut?.spoken ?? "off"). Press to record a new one.")
@@ -27,7 +205,9 @@ struct ShortcutRecorder: View {
 
     private func start() {
         isRecording = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        session.start(onCancel: {
+            isRecording = false
+        }, onKeyDown: { event in
             if event.keyCode == 53 { stop(); return nil }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             var modifiers: UInt32 = 0
@@ -42,12 +222,11 @@ struct ShortcutRecorder: View {
             stop()
             onRecord(chord)
             return nil
-        }
+        })
     }
 
     private func stop() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
+        session.stop()
         isRecording = false
     }
 }
@@ -61,7 +240,7 @@ struct AppShortcutRecorder: View {
     let isRecording: Bool
     let onToggleRecording: (Bool) -> Void
     let onRecord: (AppShortcut?) -> Void
-    @State private var monitor: Any?
+    @StateObject private var session = ShortcutRecorderSession()
 
     var body: some View {
         Button {
@@ -72,6 +251,7 @@ struct AppShortcutRecorder: View {
                                isRecording: isRecording)
         }
         .buttonStyle(.plain)
+        .background(RecorderHostAnchor { session.hostView = $0 })
         .help(isRecording
               ? "Press a key combination, Delete to clear, or Escape to cancel"
               : "Click to change shortcut for \(actionTitle)")
@@ -88,8 +268,9 @@ struct AppShortcutRecorder: View {
     }
 
     private func installMonitor() {
-        removeMonitor()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        session.start(onCancel: {
+            onToggleRecording(false)
+        }, onKeyDown: { event in
             // Escape cancels without changing the binding.
             if event.keyCode == 53 {
                 removeMonitor()
@@ -122,11 +303,10 @@ struct AppShortcutRecorder: View {
             onToggleRecording(false)
             onRecord(recorded)
             return nil
-        }
+        })
     }
 
     private func removeMonitor() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
+        session.stop()
     }
 }

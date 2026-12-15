@@ -31,7 +31,7 @@ struct MachineEvent: Codable, Equatable {
         /// that are read by what followed them (`MachineEventLog`).
         case powerOffUnknown
         /// How a run ended without saying so, worked out at the next launch.
-        case crashed, forceQuit, powerLost, kernelPanic
+        case crashed, forceQuit, powerLost, kernelPanic, endedUnexpectedly
         case macStarted, daybookStarted
         /// The Mac came back on a different macOS; `detail` is the new one.
         case macOSUpdated
@@ -103,6 +103,7 @@ extension MachineEvent.Kind {
         case .forceQuit: return "Daybook was force quit"
         case .powerLost: return "Mac lost power or was forced off"
         case .kernelPanic: return "Mac restarted after a problem"
+        case .endedUnexpectedly: return "Daybook ended unexpectedly"
         case .macStarted: return "Mac started up"
         case .daybookStarted: return "Daybook opened"
         case .macOSUpdated: return "macOS updated"
@@ -113,7 +114,7 @@ extension MachineEvent.Kind {
     static let runEndings: Set<Self> = [.logOut, .restart, .shutDown, .quit, .updateRelaunch, .quitByApp,
                                         .logOutCancelled, .restartCancelled, .shutDownCancelled,
                                         .restartOrShutDown, .powerOffUnknown,
-                                        .crashed, .forceQuit, .powerLost, .kernelPanic]
+                                        .crashed, .forceQuit, .powerLost, .kernelPanic, .endedUnexpectedly]
 
     /// What means the Mac went down and came back, or was turned off: a
     /// restart or shut down as macOS said it, one worked out afterwards (a
@@ -130,6 +131,7 @@ extension MachineEvent.Kind {
     static let gapCauses: [(kind: Self, title: String)] = [
         (.powerLost, "Mac lost power"), (.kernelPanic, "Mac restarted after a problem"),
         (.crashed, "Daybook crashed"), (.forceQuit, "Daybook was force quit"),
+        (.endedUnexpectedly, "Daybook ended unexpectedly"),
         (.macOSUpdated, "Mac updating macOS"),
         (.shutDown, "Mac shut down"), (.restart, "Mac restarted"),
         (.restartOrShutDown, "Mac restarted or shut down"), (.logOut, "Logged out"),

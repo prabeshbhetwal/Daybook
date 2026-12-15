@@ -50,6 +50,7 @@ enum ChromeSessionControl {
 struct StoryChromeBar: View {
     @ObservedObject var store: SessionStore
     @ObservedObject var navigation: MainWindowModel
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     /// Whether Ask's button is in the bar: Ask can run on this Mac and the
     /// Settings switch is on.
     var showsAsk = false
@@ -92,7 +93,7 @@ struct StoryChromeBar: View {
             }
             .buttonStyle(PressableStyle())
             .focused($focusedControl, equals: .settings)
-            .help("Open Settings (⌘,)")
+            .help(shortcuts.tooltip("Open Settings", for: .openSettings))
             .accessibilityLabel("Settings")
             .coachAnchor(.settings)
         }
@@ -109,15 +110,22 @@ struct StoryChromeBar: View {
                    value: navigation.workspace)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Toolbar")
-        .onChange(of: navigation.focusRestorationRequest) { _, target in
+        .onChange(of: navigation.workspace) { _, workspace in
+            if workspace != .story { intentFocused = false }
+        }
+        .onChange(of: navigation.focusRestorationRequest, initial: true) { _, target in
             guard let target else { return }
-            switch target {
-            case .sessionControls:
-                // The field is only in the story's bar; History has the pill.
-                if navigation.workspace == .story { intentFocused = true } else { focusedControl = .session }
-            case .settings: focusedControl = .settings
-            }
             navigation.consumeFocusRestorationRequest()
+            // Switching from History mounts FocusHero on this pass; wait one
+            // run-loop turn so its activity field exists before taking focus.
+            DispatchQueue.main.async {
+                switch target {
+                case .sessionControls:
+                    // The field is only in the story's bar; History has the pill.
+                    if navigation.workspace == .story { intentFocused = true } else { focusedControl = .session }
+                case .settings: focusedControl = .settings
+                }
+            }
         }
         .onChange(of: intentFocused) { _, focused in if focused { navigation.noteActivityFieldEngaged() } }
         // ⌘J: the calendar is on History's chrome, which this request has
@@ -133,7 +141,8 @@ struct StoryChromeBar: View {
     private var backSlot: some View {
         ZStack {
             if navigation.workspace != .story {
-                IconButton(systemImage: "chevron.left", help: "Back to Story (⌘1)") {
+                IconButton(systemImage: "chevron.left",
+                           help: shortcuts.tooltip("Back to Story", for: .showStory)) {
                     navigation.returnToStory()
                 }
                 .transition(Tokens.Motion.transition(
@@ -192,7 +201,7 @@ struct StoryChromeBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
-        .help("History (⌘2)")
+        .help(shortcuts.tooltip("History", for: .showHistory))
     }
 
     @StateObject private var historyCalendarShown = BoolBox()
@@ -208,7 +217,7 @@ struct StoryChromeBar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
-        .help("Go to Date (⌘J)")
+        .help(shortcuts.tooltip("Go to Date", for: .goToDate))
         .accessibilityHint("Opens the calendar; the day you pick is selected in the list")
         .popover(isPresented: Binding(get: { historyCalendarShown.value },
                                       set: { historyCalendarShown.value = $0 }),

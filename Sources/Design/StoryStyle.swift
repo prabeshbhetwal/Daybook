@@ -3,40 +3,74 @@ import SwiftUI
 /// Reference-specific measures for the Story shell. Operational surfaces keep
 /// their established controls; Story has one warm canvas and a quiet rail.
 enum StoryStyle {
-    static let canvas = Color(lightHex: 0xFBFAF8, darkHex: 0x1D1D1F)
-    static let rail = Color(lightHex: 0xF6F5F3, darkHex: 0x232325)
-    static let card = Color(lightHex: 0xFFFFFF, darkHex: 0x2C2C2E)
-    static let well = Color(lightHex: 0xF0EFED, darkHex: 0x343437)
+    static var canvas: Color {
+        OLEDAppearanceModel.shared.isOLED ? .black : Color(lightHex: 0xFBFAF8, darkHex: 0x1D1D1F)
+    }
+    static var rail: Color {
+        OLEDAppearanceModel.shared.isOLED ? .black : Color(lightHex: 0xF6F5F3, darkHex: 0x232325)
+    }
+    static var card: Color {
+        OLEDAppearanceModel.shared.isOLED
+            ? Color(nsColor: NSColor(hex: 0x060606))
+            : Color(lightHex: 0xFFFFFF, darkHex: 0x2C2C2E)
+    }
+    static var well: Color {
+        OLEDAppearanceModel.shared.isOLED
+            ? Color(nsColor: NSColor(hex: 0x0B0B0B))
+            : Color(lightHex: 0xF0EFED, darkHex: 0x343437)
+    }
     /// Focus figures and states share the one action ink: an indigo beside
     /// the blue read as a second accent.
-    static let focus = action
+    static var focus: Color { action }
     /// Links and text actions. The light value is a shade under Apple's
     /// #0071E3, which fell to 4.1:1 on the well and the rail.
-    static let action = Tokens.Colour.focus
+    static var action: Color { Tokens.Colour.focus }
     /// Supporting text that has to be read, and the symbols beside it: a role
     /// under a label, a footer, a placeholder, a state not reached yet.
     /// `.secondary` is 3.8:1 on the light surfaces, under the 4.5:1 text
     /// needs; this is the primary ink at 75%, 5.3:1 or better in the rendered
     /// pixels of caption and body text on every surface and wash, in both
     /// appearances (SupportingInkChecks).
-    static let supportingInk = Color.primary.opacity(0.75)
-    static let successInk = Color(lightHex: 0x087C3B, darkHex: 0x73D79A)
+    static var supportingInk: Color {
+        OLEDAppearanceModel.shared.isOLED ? Color.white.opacity(0.56) : Color.primary.opacity(0.75)
+    }
+    static var successInk: Color {
+        OLEDAppearanceModel.shared.isOLED ? Color(white: 0.90) : Color(lightHex: 0x087C3B, darkHex: 0x73D79A)
+    }
     /// Warning text and glyphs. System orange stays for tints and borders;
     /// as text it was 2:1 in light mode. This is Apple's high-contrast orange.
-    static let attentionInk = Color(lightHex: 0xC93400, darkHex: 0xFF9F0A)
-    static let successWash = Color(lightHex: 0xEFF8EF, darkHex: 0x25352B)
+    static var attentionInk: Color {
+        OLEDAppearanceModel.shared.isOLED ? Color(white: 0.84) : Color(lightHex: 0xC93400, darkHex: 0xFF9F0A)
+    }
+    static var successWash: Color {
+        OLEDAppearanceModel.shared.isOLED ? .black : Color(lightHex: 0xEFF8EF, darkHex: 0x25352B)
+    }
     /// The Mac's states inside a hole in the day. Each step further from the
-    /// desk is more ink: darker in light appearance, lighter in dark.
-    static let macLocked = Color(lightHex: 0x9C9CA5, darkHex: 0x636369)
-    static let macAsleep = Color(lightHex: 0x6C6C75, darkHex: 0x98989F)
-    static let macOff = Color(lightHex: 0x3A3A3C, darkHex: 0xD1D1D6)
+    /// desk is more ink: darker in light appearance, lighter in dark and OLED.
+    static var macLocked: Color {
+        OLEDAppearanceModel.shared.isOLED ? Color.white.opacity(0.32) : Color(lightHex: 0x9C9CA5, darkHex: 0x636369)
+    }
+    static var macAsleep: Color {
+        OLEDAppearanceModel.shared.isOLED ? Color.white.opacity(0.54) : Color(lightHex: 0x6C6C75, darkHex: 0x98989F)
+    }
+    static var macOff: Color {
+        OLEDAppearanceModel.shared.isOLED ? Color.white.opacity(0.80) : Color(lightHex: 0x3A3A3C, darkHex: 0xD1D1D6)
+    }
     /// The stripes of time no event explains.
-    static let macHatch = Color(lightHex: 0xC4C4CC, darkHex: 0x5A5A5E)
+    static var macHatch: Color {
+        OLEDAppearanceModel.shared.isOLED ? Color.white.opacity(0.24) : Color(lightHex: 0xC4C4CC, darkHex: 0x5A5A5E)
+    }
     /// The Mac in use, on the day's Mac bar: the step nearest the desk, so
-    /// the least ink, yet still a track against the card in dark appearance.
-    static let macInUse = Color(lightHex: 0xFFFFFF, darkHex: 0x434347)
-    static let line = Color(light: NSColor.black.withAlphaComponent(0.07),
-                            dark: NSColor.white.withAlphaComponent(0.09))
+    /// the least ink, yet still a track against the card in dark and OLED.
+    static var macInUse: Color {
+        OLEDAppearanceModel.shared.isOLED ? Color.white.opacity(0.14) : Color(lightHex: 0xFFFFFF, darkHex: 0x434347)
+    }
+    static var line: Color {
+        OLEDAppearanceModel.shared.isOLED
+            ? Color.white.opacity(0.065)
+            : Color(light: NSColor.black.withAlphaComponent(0.07),
+                    dark: NSColor.white.withAlphaComponent(0.09))
+    }
     static var columnInsets: EdgeInsets {
         EdgeInsets(top: 26.zoomed, leading: 30.zoomed, bottom: 34.zoomed, trailing: 30.zoomed)
     }
@@ -58,6 +92,9 @@ enum StoryStyle {
     static func workTypeInk(_ type: WorkType) -> Color { ink(type.hue) }
 
     static func ink(_ hue: WorkTypeHue) -> Color {
+        if OLEDAppearanceModel.shared.isOLED {
+            return hue == .grey ? supportingInk : Color(white: 0.90)
+        }
         switch hue {
         case .indigo: return focus
         // Light: 4.6:1 or better on white and the canvas, and on the orange

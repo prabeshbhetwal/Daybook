@@ -14,10 +14,10 @@ extension SelfTest {
             let tabLabels = AppTab.allCases.map {
                 $0.accessibilityLabel(isSelected: $0 == .review)
             }
-            expect(tabLabels.contains("Review, selected, Command 4"),
-                   "the selected tab label announces selection and its command", &problems)
-            expect(tabLabels.contains("Focus, not selected, Command 1"),
-                   "unselected tab labels announce their state", &problems)
+            expect(tabLabels.contains("Review, selected, Command-2"),
+                   "the selected tab label announces selection and its live command", &problems)
+            expect(tabLabels.contains("Focus, not selected, Command-7"),
+                   "unselected tab labels announce their state and live command", &problems)
             expect(Set(AppTab.allCases.map(\.commandNumber)) == Set(1...7),
                    "Command 1 through Command 7 map uniquely to the seven tabs", &problems)
             expect(AppTab.review.moved(by: -1) == .story

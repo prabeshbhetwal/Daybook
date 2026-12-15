@@ -109,7 +109,12 @@ enum HapticsAndPermissionsChecks: CheckSuite {
                    && SettingsControlKey.hapticDuration.modelKeyPath == \SettingsModel.hapticDuration,
                    "new haptic SettingsControlKeys must map to SettingsModel properties", &problems)
 
-            for query in ["double tap", "long roll", "input monitoring", "subtle"] {
+            #if MAS_BUILD
+            let queries = ["double tap", "long roll", "subtle"]
+            #else
+            let queries = ["double tap", "long roll", "input monitoring", "subtle"]
+            #endif
+            for query in queries {
                 expect(SettingsSection.matching(query).contains(.haptics),
                        "Settings search for \"\(query)\" must return Haptics", &problems)
             }
@@ -289,12 +294,14 @@ enum HapticsAndPermissionsChecks: CheckSuite {
             openURL: { openedURLs.append($0.absoluteString) },
             openLoginItemsPane: { openedLoginItems += 1 })
 
+        #if !MAS_BUILD
         // Requesting Input Monitoring when not yet decided invokes prompt and falls back to Input Monitoring pane.
         model.request(.inputMonitoring)
         expect(requestedInput == 1
                && openedURLs == [DaybookPermission.inputMonitoring.settingsURLString],
                "Input Monitoring request should prompt then open Privacy_ListenEvent when not immediately granted, got \(requestedInput) \(openedURLs)",
                &problems)
+        #endif
 
         // Requesting Microphone grants inline; denied Speech opens Privacy_SpeechRecognition.
         model.request(.microphone)
@@ -309,6 +316,7 @@ enum HapticsAndPermissionsChecks: CheckSuite {
         expect(registeredLogin == 1 && openedLoginItems == 1 && model.status(for: .loginItem) == .needsApproval,
                "Login item needing approval should open Login Items settings", &problems)
 
+        #if !MAS_BUILD
         // Stale ad-hoc grant: OS probe reports .granted while opening the mouse returns .notPermitted.
         // Subsequent refresh() calls (e.g. returning from System Settings) must keep the failure and fix guide
         // visible until a later mouse verification succeeds.
@@ -341,6 +349,9 @@ enum HapticsAndPermissionsChecks: CheckSuite {
                && !model.inputMonitoringNeedsAttention
                && !model.showsInputMonitoringFixGuide,
                "A .ready mouse probe must clear Input Monitoring attention and fix guide", &problems)
+        #else
+        _ = (inputStatus, requestedInput, hapticsEnabled, mouseResult)
+        #endif
 
         // Toggling SettingsModel.opensAtLogin immediately synchronises PermissionsModel's loginItem row.
         MainActor.assumeIsolated {

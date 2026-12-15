@@ -8,6 +8,7 @@ import SwiftUI
 /// bar is short of room the word goes and the sparkles stay. While Ask's side
 /// panel is open the button looks pressed, and the same press closes it.
 struct AskChromeButton: View {
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     /// Whether the side panel is open.
     var isActive = false
     let action: () -> Void
@@ -24,7 +25,7 @@ struct AskChromeButton: View {
             }
         }
         .buttonStyle(PressableStyle())
-        .help(isActive ? "Close Ask (⌘K)" : "Ask Daybook about your focus (⌘K)")
+        .help(shortcuts.tooltip(isActive ? "Close Ask" : "Ask Daybook about your focus", for: .askDaybook))
         .accessibilityLabel("Ask Daybook")
         .accessibilityHint(isActive ? "Closes the Ask panel" : "Ask a question about your focus history")
         .accessibilityAddTraits(isActive ? .isSelected : [])

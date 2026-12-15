@@ -62,7 +62,7 @@ struct AILabelActions: View {
             link("Rename…", hint: "Keeps \(type.displayName) under a name you type.") {
                 typed = type.displayName
                 renaming = true
-                nameFocused = true
+                DispatchQueue.main.async { nameFocused = true }
             }
             retireActions(type)
         case .retiredLabel(let type):

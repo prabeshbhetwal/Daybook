@@ -210,7 +210,7 @@ struct AppCategoryEditorForm: View {
         return HStack(spacing: Tokens.Space.m) {
             Image(systemName: editor.symbolName)
                 .font(Tokens.Typography.heading)
-                .foregroundStyle(.white)
+                .foregroundStyle(Tokens.Colour.onFocus)
                 .frame(width: 44.zoomed, height: 44.zoomed)
                 .background(Tokens.Palette.hue(previewHue),
                             in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
@@ -245,8 +245,16 @@ struct AppCategoryEditorForm: View {
                     let isSelected = editor.hue == hue
                     Button { editor.hue = hue } label: {
                         Circle()
-                            .fill(Tokens.Palette.hue(hue))
+                            .fill(Tokens.Palette.swatchHue(hue))
                             .frame(width: 22.zoomed, height: 22.zoomed)
+                            .overlay {
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(Tokens.Typography.micro)
+                                        .foregroundStyle(Tokens.Palette.onSwatch(hue))
+                                        .accessibilityHidden(true)
+                                }
+                            }
                             .overlay(
                                 Circle().strokeBorder(Color.primary.opacity(isSelected ? 0.9 : 0),
                                                       lineWidth: 2.zoomed)

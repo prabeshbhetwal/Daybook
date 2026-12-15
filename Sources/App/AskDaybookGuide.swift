@@ -14,9 +14,17 @@ enum AskDaybookGuide {
                     names: names.isEmpty ? [label, "Settings"] : names + ["Settings"])
         }
 
-        // 1. How app time vs focus time vs goal credit are counted
-        if matches(query, anyOf: ["app time", "count", "front", "background", "top app", "why",
-                                  "difference", "math", "goal credit", "accuracy", "measure", "dia", "browser"]) {
+        // 1. How app time vs focus time vs goal credit are counted.
+        // Anchored so countdowns, site signal, and "why ..." questions about
+        // pauses or break reminders reach their own guides below.
+        let isSiteSignal = matches(query, anyOf: ["site signal", "browser tab", "remember site"])
+        let isCountingQuestion = !isSiteSignal
+            && !matches(query, anyOf: ["pomodoro", "pomo", "countdown"])
+            && (matches(query, anyOf: ["app time", "browser time", "frontmost", "background", "top app",
+                                       "difference", "math", "goal credit", "accuracy", "measure",
+                                       "counted", "counting"])
+                || matchesWord(query, anyOf: ["count", "counts", "front", "dia"]))
+        if isCountingQuestion {
             let tracking = store.isTrackingEnabled ? "on" : "off"
             let idle = durationOrNever(prefs.idlePauseThreshold)
             let goal = DurationText.compact(prefs.dailyGoal)
@@ -31,27 +39,11 @@ enum AskDaybookGuide {
                         settingsLink(.focus, "Settings · Sessions & Goals", names: ["Sessions & Goals", "Sessions", "Daily goal"])])
         }
 
-        // 2. Away, idle pauses, watching breaks, agent hand-off
-        if matches(query, anyOf: ["away", "idle", "pause", "watch", "sleep", "lock", "agent", "hand off", "handoff"]) {
-            let idle = durationOrNever(prefs.idlePauseThreshold)
-            let prompt = durationOrNever(prefs.breakThreshold)
-            let cap = durationOrNever(prefs.longAwayCap)
-            let full = prefs.fullPromptAfter.map { $0 > 0 ? DurationText.compact($0) : "Never" } ?? "Never"
-            let agent = agentPolicyLabel(prefs.agentQuietPolicy)
-            let limit = durationOrNever(prefs.agentUnattendedLimit)
-            let notices = prefs.noticesAppsAtWork ? "on" : "off"
-            let text = "Away settings right now: Pause after no input is \(idle); Ask me after (away prompt) is \(prompt); "
-                + "Stop session after is \(cap); Full-screen prompt after is \(full). "
-                + "Agent at work is \(agent) (unattended limit \(limit); notice apps working by themselves is \(notices)). "
-                + "Short absences under the threshold pause quietly; longer absences ask whether to count as focus, record as a break, or leave uncounted—always undoable."
-            return AskLookupResult(
-                text: AskFacts.capped(text),
-                links: [settingsLink(.away, "Settings · Away", names: ["Away"]),
-                        settingsLink(.aiAgents, "Settings · AI & Agents", names: ["AI & Agents", "Agent at work"])])
-        }
-
-        // 2b. Pomodoro timer, menu bar layout, coupling and rounds
-        if matches(query, anyOf: ["pomodoro", "pomo", "countdown"]) && !matches(query, anyOf: ["break rhythm", "working hour", "eye"]) {
+        // 2. Pomodoro timer, menu bar layout, coupling and rounds (checked before
+        // Away and Breaks so "pomodoro countdown" and "pomodoro pause" land here,
+        // while "break countdown" and "break rhythm" still route to Breaks below).
+        if (matches(query, anyOf: ["pomodoro", "pomo"]) && !matches(query, anyOf: ["break rhythm", "working hour", "eye"]))
+            || (matches(query, anyOf: ["countdown"]) && !matches(query, anyOf: ["break", "remind"])) {
             let preset = prefs.pomodoroPreset.pickerTitle
             let cycle = prefs.pomodoroCycleMode.title
             let menuBar = prefs.pomodoroMenuBarMode.title
@@ -68,6 +60,30 @@ enum AskDaybookGuide {
             return AskLookupResult(
                 text: AskFacts.capped(text),
                 links: [settingsLink(.pomodoro, "Settings · Pomodoro", names: ["Pomodoro"])])
+        }
+
+        // 2b. Away, idle pauses, watching breaks, agent hand-off
+        if matches(query, anyOf: ["away", "idle", "pause", "watch", "sleep", "lock", "agent", "hand off", "handoff"]) {
+            let idle = durationOrNever(prefs.idlePauseThreshold)
+            let prompt = durationOrNever(prefs.breakThreshold)
+            let cap = durationOrNever(prefs.longAwayCap)
+            let full = prefs.fullPromptAfter.map { $0 > 0 ? DurationText.compact($0) : "Never" } ?? "Never"
+            let agent = agentPolicyLabel(prefs.agentQuietPolicy)
+            let limit = durationOrNever(prefs.agentUnattendedLimit)
+            #if MAS_BUILD
+            let agentDetail = "Agent at work is \(agent) (unattended limit \(limit)). "
+            #else
+            let notices = prefs.noticesAppsAtWork ? "on" : "off"
+            let agentDetail = "Agent at work is \(agent) (unattended limit \(limit); notice apps working by themselves is \(notices)). "
+            #endif
+            let text = "Away settings right now: Pause after no input is \(idle); Ask me after (away prompt) is \(prompt); "
+                + "Stop session after is \(cap); Full-screen prompt after is \(full). "
+                + agentDetail
+                + "Short absences under the threshold pause quietly; longer absences ask whether to count as focus, record as a break, or leave uncounted—always undoable."
+            return AskLookupResult(
+                text: AskFacts.capped(text),
+                links: [settingsLink(.away, "Settings · Away", names: ["Away"]),
+                        settingsLink(.aiAgents, "Settings · AI & Agents", names: ["AI & Agents", "Agent at work"])])
         }
 
         // 3. Breaks, reminders, rhythms, working hours
@@ -108,15 +124,22 @@ enum AskDaybookGuide {
         // 5. Sessions, automatic sessions, activity rules, categories, phases, timeline tree, edits/undo
         if matches(query, anyOf: ["session", "auto", "rule", "categor", "phase", "tree", "nested", "timeline",
                                   "split", "rename", "undo", "stretch", "continue"]) {
-            let auto = prefs.autoSessionsEnabled ? "on" : "off"
+            let autoSummary: String
+            switch prefs.automationMode {
+            case .activityRules:
+                autoSummary = "driven by activity rules (guess sessions from the app in front is off while activity rules are on)"
+            case .legacyHeuristic:
+                autoSummary = "on (guessing from the app in front; custom activity rules are off)"
+            case .off:
+                autoSummary = "off (custom activity rules are off)"
+            }
             let autoStop = durationOrNever(prefs.autoSessionPauseLimit)
-            let rulesOn = prefs.activityRuleAutomationEnabled ? "on" : "off"
-            let minRec = DurationText.compact(prefs.minimumRecordedSession)
+            let minRec = DurationText.precise(prefs.minimumRecordedSession)
             let cont = DurationText.compact(prefs.continueWindow)
             let defCat = prefs.defaultWorkType.displayName
             let overrides = store.purposeOverrides.count
-            let text = "Session settings right now: Default category is \(defCat); automatic sessions are \(auto) "
-                + "(stop paused auto session after \(autoStop)); custom activity rules are \(rulesOn); "
+            let text = "Session settings right now: Default category is \(defCat); automatic sessions are \(autoSummary) "
+                + "(stop paused auto session after \(autoStop)); "
                 + "keep sessions longer than \(minRec); offer to continue for \(cont); \(overrides) custom app category override\(overrides == 1 ? "" : "s"). "
                 + "Renaming or recategorising a stretch edits only that stretch (detaching it if needed) with full Undo. "
                 + "Opening a session on the Today spine expands its activity breakdown and chronological app tree."
@@ -150,26 +173,48 @@ enum AskDaybookGuide {
                 links: [settingsLink(.appearance, "Settings · Appearance", names: ["Appearance"])])
         }
 
-        // 7. Privacy, AI, site signal, backups, updates, data, labs
-        if matches(query, anyOf: ["privacy", "data", "ai", "intelligence", "on-device", "local", "cloud",
-                                  "site", "backup", "icloud", "update", "version", "sparkle", "lab"]) {
+        // 7. Privacy, AI, site signal, backups, updates, data, hand-off
+        #if MAS_BUILD
+        let privacyKeywords = ["privacy", "data", "ai", "intelligence", "on-device", "local", "cloud",
+                               "backup", "icloud", "version", "about", "support"]
+        #else
+        let privacyKeywords = ["privacy", "data", "ai", "intelligence", "on-device", "local", "cloud",
+                               "site", "backup", "icloud", "update", "version", "sparkle", "lab"]
+        #endif
+        if matches(query, anyOf: privacyKeywords) {
             let tracking = store.isTrackingEnabled ? "on" : "off"
             let ai = prefs.useAppleIntelligence ? "on" : "off"
+            #if MAS_BUILD
+            let text = "Privacy & Data right now: Your sessions, app use, notes, and on-device AI stay locally on this Mac. "
+                + "Only two optional things ever leave this Mac: iCloud Drive backups (if turned on) and Apple dictation when this Mac can't recognise your language locally. "
+                + "Record app use is \(tracking); on-device AI (day notes, History search help, suggestions) is \(ai). "
+                + "Backups live in Settings › Privacy & Data; version, release notes, privacy policy and diagnostics in Settings › About; agent hand-off in Settings › AI & Agents."
+            return AskLookupResult(
+                text: AskFacts.capped(text),
+                links: [settingsLink(.tracking, "Settings · Privacy & Data", names: ["Privacy & Data"]),
+                        settingsLink(.updates, "Settings · About", names: ["About"])])
+            #else
             let text = "Privacy & Data right now: Your sessions, app use, notes, and on-device AI stay locally on this Mac. "
                 + "Only three optional things ever leave this Mac: iCloud Drive backups (if turned on), version-only update checks, and Apple dictation when this Mac can't recognise your language locally. "
                 + "Record app use is \(tracking); on-device AI (day notes, History search help, suggestions) is \(ai). "
-                + "Backups and browser site signal live in Settings › Privacy & Data; updates in Settings › About & Updates; experimental hand-off in Settings › AI & Agents."
+                + "Backups and browser site signal live in Settings › Privacy & Data; updates in Settings › About & Updates; agent hand-off in Settings › AI & Agents."
             return AskLookupResult(
                 text: AskFacts.capped(text),
                 links: [settingsLink(.tracking, "Settings · Privacy & Data", names: ["Privacy & Data"]),
                         settingsLink(.updates, "Settings · About & Updates", names: ["About & Updates"])])
+            #endif
         }
 
         // 8. Fallback: compact overview of all Daybook areas + current headline settings
         let goal = DurationText.compact(prefs.dailyGoal)
         let appearance = appearanceLabel(prefs.appearanceRawValue)
         let askPlace = prefs.askPlacement == .panel ? "Side panel" : "Sheet"
-        let auto = prefs.autoSessionsEnabled ? "on" : "off"
+        let auto: String
+        switch prefs.automationMode {
+        case .activityRules: auto = "on (activity rules)"
+        case .legacyHeuristic: auto = "on"
+        case .off: auto = "off"
+        }
         let reminders = prefs.remindersEnabled ? "on" : "off"
         let prompt = durationOrNever(prefs.breakThreshold)
         let text = "Daybook tracks focus sessions, live frontmost app time (paused after 3m idle), breaks, goals, streaks, and on-device insights—all locally on this Mac. "
@@ -187,6 +232,22 @@ enum AskDaybookGuide {
         keywords.contains { foldedQuery.contains($0) }
     }
 
+    private static func matchesWord(_ foldedQuery: String, anyOf keywords: [String]) -> Bool {
+        keywords.contains { word in
+            var start = foldedQuery.startIndex
+            while let range = foldedQuery.range(of: word, range: start..<foldedQuery.endIndex) {
+                let beforeOK = range.lowerBound == foldedQuery.startIndex
+                    || !(foldedQuery[foldedQuery.index(before: range.lowerBound)].isLetter
+                         || foldedQuery[foldedQuery.index(before: range.lowerBound)].isNumber)
+                let afterOK = range.upperBound == foldedQuery.endIndex
+                    || !(foldedQuery[range.upperBound].isLetter || foldedQuery[range.upperBound].isNumber)
+                if beforeOK && afterOK { return true }
+                start = range.upperBound
+            }
+            return false
+        }
+    }
+
     static func durationOrNever(_ seconds: TimeInterval) -> String {
         seconds <= 0 || FocusConstants.isNever(seconds) ? "Never" : DurationText.compact(seconds)
     }
@@ -195,6 +256,7 @@ enum AskDaybookGuide {
         switch raw {
         case "light": return "Light"
         case "dark": return "Dark"
+        case "oled": return "OLED"
         default: return "System"
         }
     }

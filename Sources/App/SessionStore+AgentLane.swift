@@ -54,10 +54,11 @@ extension SessionStore {
     }
 
     /// The lane across a History row's records, cut to `bounds`; nil when none of them has one.
-    func agentLane(of session: DaySession, in bounds: DateInterval, at moment: Date) -> [AgentSpan]? {
+    func agentLane(of session: DaySession, in bounds: DateInterval, at moment: Date,
+                   recordsByID: [UUID: SessionRecord]? = nil) -> [AgentSpan]? {
         let lanes = session.recordIDs.map { id -> [AgentSpan]? in
             if engine.state != .idle, id == engine.activeRecordID { return engine.agentSpansSoFar(until: moment) }
-            return engine.archive.records.first(where: { $0.id == id })?.agentLane
+            return (recordsByID?[id] ?? engine.archive.records.first(where: { $0.id == id }))?.agentLane
         }
         guard lanes.contains(where: { $0 != nil }) else { return nil }
         return lanes.flatMap { $0 ?? [] }.compactMap { $0.clipped(from: bounds.start, to: bounds.end) }
@@ -70,7 +71,10 @@ extension SessionStore {
                              on day: Date,
                              rule: AgentGoalRule,
                              excludingWorkType: WorkType? = nil,
-                             excludingSpans: [DateInterval] = []) -> [String: TimeInterval] {
+                             excludingSpans: [DateInterval] = [],
+                             recordsByID: [UUID: SessionRecord]? = nil,
+                             dayUsage: [AppUsageSession]? = nil,
+                             cacheActivity: Bool = true) -> [String: TimeInterval] {
         guard rule.policy == .countAsWork,
               let bounds = Calendar.current.dateInterval(of: .day, for: day) else { return [:] }
         let overrides = engine.store.purposeOverrides
@@ -79,10 +83,12 @@ extension SessionStore {
         for session in sessions {
             let focus = focusIntervals(of: session,
                                        excludingWorkType: excludingWorkType,
-                                       excludingSpans: excludingSpans)
+                                       excludingSpans: excludingSpans,
+                                       recordsByID: recordsByID)
             guard !focus.isEmpty else { continue }
-            let phases = sessionActivity(for: session)?.phases ?? []
-            for span in rule.goalSpans(agentLane(of: session, in: bounds, at: now()) ?? []) {
+            let phases = sessionActivity(for: session, recordsByID: recordsByID,
+                                         dayUsage: dayUsage, cacheResult: cacheActivity)?.phases ?? []
+            for span in rule.goalSpans(agentLane(of: session, in: bounds, at: now(), recordsByID: recordsByID) ?? []) {
                 let purpose = PurposeMap.purpose(for: span.app, activity: .active, overrides: overrides)
                 let pieces = focus.compactMap { span.clipped(from: $0.start, to: $0.end) }
                 guard span.isAlongside else { spans[purpose, default: []] += pieces; continue }

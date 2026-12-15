@@ -117,7 +117,9 @@ extension SessionStore {
         correctionRetry = nil
         publishCorrectionError(nil)
         publishCanUndoCorrection(engine.lastResolvedAwayDecision != nil)
-        let pomodoroReachedZero = !reviewing ? notePomodoroAwayDecision(decision, range: pendingRange) : false
+        let pomodoroReachedZero = !reviewing
+            ? notePomodoroAwayDecision(decision, decisionID: id, range: pendingRange)
+            : false
         apply(engine.state)
         if pomodoroReachedZero && engine.state == .running {
             completePomodoroWorkReachedZeroIfNeeded()
@@ -140,6 +142,7 @@ extension SessionStore {
             correctionRetry = .awayUndo(id)
             return false
         }
+        rollbackPomodoroAwayDecision(id: id)
         correctionRetry = nil
         publishCorrectionError(nil)
         // An earlier field correction can still be undone: taking an away

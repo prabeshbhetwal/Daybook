@@ -88,9 +88,18 @@ final class PermissionsModel: ObservableObject {
                      isHapticsEnabled: @escaping () -> Bool,
                      enableHaptics: @escaping () -> Void,
                      siteSignalState: @escaping () -> SiteSignalState = { .unavailable }) -> PermissionsModel {
-        PermissionsModel(
-            checkInputMonitoring: { MXMaster4Link.inputMonitoringAccess() },
-            requestInputMonitoring: { MXMaster4Link.requestInputMonitoringAccess() },
+        #if MAS_BUILD
+        let checkInput: () -> PermissionStatus = { .notRequested }
+        let requestInput: () -> Bool = { false }
+        let checkMouse: () -> Bool = { false }
+        #else
+        let checkInput: () -> PermissionStatus = { MXMaster4Link.inputMonitoringAccess() }
+        let requestInput: () -> Bool = { MXMaster4Link.requestInputMonitoringAccess() }
+        let checkMouse: () -> Bool = { MXMaster4Link.isMouseConnected() }
+        #endif
+        return PermissionsModel(
+            checkInputMonitoring: checkInput,
+            requestInputMonitoring: requestInput,
             checkMicrophone: {
                 switch AVCaptureDevice.authorizationStatus(for: .audio) {
                 case .authorized: return .granted
@@ -132,7 +141,7 @@ final class PermissionsModel: ObservableObject {
                 catch { Diagnostics.log("login item registration failed: \(error.localizedDescription)", level: .info) }
             },
             checkSiteSignalState: siteSignalState,
-            isMouseConnected: { MXMaster4Link.isMouseConnected() },
+            isMouseConnected: checkMouse,
             isHapticsEnabled: isHapticsEnabled,
             enableHaptics: enableHaptics,
             verifyMousePulse: { completion in
@@ -152,15 +161,23 @@ final class PermissionsModel: ObservableObject {
     }
 
     var inputMonitoringNeedsAttention: Bool {
-        DaybookPermissions.inputMonitoringNeedsAttention(
+        #if MAS_BUILD
+        return false
+        #else
+        return DaybookPermissions.inputMonitoringNeedsAttention(
             hapticsEnabled: isHapticsEnabled(),
             mouseConnected: mxMaster4Connected,
             status: status(for: .inputMonitoring),
             mouseBlocked: mouseVerifyResult?.isPermissionBlocked == true)
+        #endif
     }
 
     var accessibilityNeedsAttention: Bool {
-        DaybookPermissions.accessibilityNeedsAttention(siteSignalState: siteSignalState)
+        #if MAS_BUILD
+        return false
+        #else
+        return DaybookPermissions.accessibilityNeedsAttention(siteSignalState: siteSignalState)
+        #endif
     }
 
     var needsAttention: Bool {
@@ -168,13 +185,21 @@ final class PermissionsModel: ObservableObject {
     }
 
     var showsInputMonitoringFixGuide: Bool {
-        DaybookPermissions.showsInputMonitoringFixGuide(
+        #if MAS_BUILD
+        return false
+        #else
+        return DaybookPermissions.showsInputMonitoringFixGuide(
             status: status(for: .inputMonitoring),
             mouseBlocked: mouseVerifyResult?.isPermissionBlocked == true)
+        #endif
     }
 
     var showsAccessibilityFixGuide: Bool {
-        DaybookPermissions.showsAccessibilityFixGuide(siteSignalState: siteSignalState)
+        #if MAS_BUILD
+        return false
+        #else
+        return DaybookPermissions.showsAccessibilityFixGuide(siteSignalState: siteSignalState)
+        #endif
     }
 
     var summaryText: String {
@@ -191,6 +216,15 @@ final class PermissionsModel: ObservableObject {
     /// A concrete `.notPermitted` failure from testing the mouse overrides a
     /// stale Input Monitoring probe until a subsequent mouse test succeeds.
     func refresh() {
+        #if MAS_BUILD
+        siteSignalState = .unavailable
+        statuses = [
+            .microphone: checkMicrophone(),
+            .speechRecognition: checkSpeech(),
+            .loginItem: checkLoginItem()
+        ]
+        mxMaster4Connected = false
+        #else
         let probedInput = checkInputMonitoring()
         let currentSiteState = checkSiteSignalState()
         siteSignalState = currentSiteState
@@ -208,6 +242,7 @@ final class PermissionsModel: ObservableObject {
             .loginItem: checkLoginItem()
         ]
         mxMaster4Connected = isMouseConnected()
+        #endif
     }
 
     /// Requests one permission using macOS's native prompt, or opens the right
@@ -215,6 +250,7 @@ final class PermissionsModel: ObservableObject {
     /// Accessibility never prompts blindly here: opt-in flows through `SiteSignalConsentSheet`.
     func request(_ permission: DaybookPermission) {
         switch permission {
+        #if !MAS_BUILD
         case .inputMonitoring:
             let current = checkInputMonitoring()
             if current == .notRequested {
@@ -231,6 +267,7 @@ final class PermissionsModel: ObservableObject {
             if siteSignalState == .awaitingPermission {
                 openSettings(for: .accessibility)
             }
+        #endif
         case .microphone:
             if checkMicrophone() == .notRequested {
                 requestMicrophone { [weak self] in self?.refresh() }
@@ -277,11 +314,13 @@ final class PermissionsModel: ObservableObject {
                 self.isVerifyingMouse = false
                 self.mouseVerifyResult = result
                 self.refresh()
+                #if !MAS_BUILD
                 if result == .notPermitted {
                     self.statuses[.inputMonitoring] = .denied
                 } else if result == .ready || result == .hapticsOff {
                     self.statuses[.inputMonitoring] = .granted
                 }
+                #endif
             }
             if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
         }

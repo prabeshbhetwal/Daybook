@@ -238,6 +238,7 @@ struct NameSuggestion: Equatable {
     /// A fresh session per question: nothing from one session leaks into the next.
     @available(macOS 26, *)
     private static func generate(_ facts: NameFacts) async throws -> NameChoice {
+        guard ModelGate.modelAvailable else { throw CocoaError(.featureUnsupported) }
         let session = LanguageModelSession(instructions: instructions)
         // With no earlier name to pick, the only answers are a fresh name or none.
         if facts.candidates.isEmpty {

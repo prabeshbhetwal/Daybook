@@ -14,6 +14,9 @@ extension SessionStore {
     /// though the engine would take a break from one.
     var canTakeBreak: Bool {
         engine.canStartBreak && !hasUnresolvedAwayDecision && !isAwaitingPresence
+            && !screenLocked && readDisplayAwake()
+            && !(engine.state == .running && engine.currentNonCountingStart != nil)
+            && !engine.isHandedOff
             && engine.state != .paused(reason: .watching)
     }
 

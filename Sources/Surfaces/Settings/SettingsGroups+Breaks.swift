@@ -276,7 +276,7 @@ private struct WeekdayPlanDisclosurePanel: View {
                 }
             }
         }
-        .onChange(of: highlightedPanel) { _, panel in
+        .onChange(of: highlightedPanel, initial: true) { _, panel in
             if panel == "Weekday plan" { isExpanded = true }
         }
     }
@@ -328,7 +328,7 @@ private struct BreakOverridesDisclosurePanel: View {
                 }
             }
         }
-        .onChange(of: highlightedPanel) { _, panel in
+        .onChange(of: highlightedPanel, initial: true) { _, panel in
             if panel == "Overrides" { isExpanded = true }
         }
     }

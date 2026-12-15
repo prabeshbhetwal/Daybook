@@ -75,12 +75,19 @@ extension SettingsSection {
                     "Search apps", "Recently used", "Changed by you", "All apps",
                     "Use Daybook's choice"] + AppPurpose.allCases.map(\.displayName)
         case .aiAgents:
+            #if MAS_BUILD
+            return ["Agent at work", "Unattended agent time counts for",
+                    "Ask Daybook", "Show Ask in the toolbar", "Open Ask", "Open Ask in",
+                    "Let AI assign categories to automatic sessions"]
+                + (ModelGate.modelAvailable ? ["Use on-device AI"] : [])
+            #else
             return ["Watch AI coding tools", "Connected tools", "Manual setup & other tools", "Clear Agent History",
                     "Agent at work", "Unattended agent time counts for",
                     "Notice apps working for you by themselves", "Let your agent tell Daybook when it works",
                     "Ask Daybook", "Show Ask in the toolbar", "Open Ask", "Open Ask in",
                     "Let AI assign categories to automatic sessions"]
                 + (ModelGate.modelAvailable ? ["Use on-device AI"] : [])
+            #endif
         case .tracking:
             return ["Record app use"]
         case .appearance:
@@ -90,17 +97,33 @@ extension SettingsSection {
                     "Fold quiet stretches after", "Group loose app use across pauses",
                     "Apps shown in a card", "Recent app visits"]
         case .data:
-            return ["Privacy", "Storage", "Backups", "Back up automatically",
+            #if MAS_BUILD
+            return ["Privacy", "Storage", "Privacy Policy…", "Support…",
+                    "Backups", "Back up automatically",
+                    "Back up to", "Keep automatic backups", "Last backup", "Next backup", "Back Up Now",
+                    "Show Backups", "Reveal Data Folder"]
+            #else
+            return ["Privacy", "Storage", "Privacy Policy…", "Support…",
+                    "Backups", "Back up automatically",
                     "Back up to", "Keep automatic backups", "Last backup", "Next backup", "Back Up Now",
                     "Show Backups", "Reveal Data Folder", "Site signal", "Read the kind of site in the front browser tab",
                     "Remember sites"]
+            #endif
         case .updates:
+            #if MAS_BUILD
+            return ["About", "What's New…", "Support…"]
+            #else
             return ["Check for updates automatically", "How often", "When an update is found",
-                    "Check for Updates", "Last checked", "What's New…"]
+                    "Check for Updates", "Last checked", "What's New…", "Support…"]
+            #endif
         case .advanced:
             return ["Diagnostics", "Recovery", "App use measured precisely since", "Copy Diagnostics"]
         case .labs:
+            #if MAS_BUILD
+            return ["Hand off to agent"]
+            #else
             return ["Labs", "Hand off to agent"]
+            #endif
         }
     }
 
@@ -124,12 +147,22 @@ extension SettingsSection {
         case .automatic: return [.automaticSessions, .automaticStartDwell, .automaticQuietReading, .automaticGap]
         case .activities: return [.activityRuleAutomation, .activityRules]
         case .appCategories: return [.appCategories]
-        case .aiAgents: return [.agentQuiet, .agentLimit, .appsAtWork, .askButton, .askPlacement, .appleIntelligence]
+        case .aiAgents:
+            #if MAS_BUILD
+            return [.agentQuiet, .agentLimit, .askButton, .askPlacement, .appleIntelligence]
+            #else
+            return [.agentQuiet, .agentLimit, .appsAtWork, .askButton, .askPlacement, .appleIntelligence]
+            #endif
         case .tracking: return [.usageRecording]
         case .appearance: return [.appearance, .density, .zoom]
         case .story: return [.timelineLabels, .entryDetails, .quietFold, .looseGapBridge, .railApps, .sessionsPerApp]
         case .data: return [.backupSchedule, .backupDestination, .backupRetention]
-        case .updates: return [.updateChecks, .updateFrequency, .updateInstall]
+        case .updates:
+            #if MAS_BUILD
+            return []
+            #else
+            return [.updateChecks, .updateFrequency, .updateInstall]
+            #endif
         case .advanced: return []
         case .labs: return [.handOff]
         }
@@ -145,16 +178,26 @@ extension SettingsControlKey {
     var searchTerms: [String] {
         switch self {
         case .zoom: return ["Text size", "Bigger", "Smaller", "Scale"]
-        case .appearance: return ["Dark mode", "Light mode", "Theme"]
-        case .haptics: return ["MX Master 4", "Mouse", "Trackpad", "Input Monitoring", "Vibration", "Permissions"]
+        case .appearance: return ["Dark mode", "Light mode", "OLED", "Pitch black", "True black", "Theme"]
+        case .haptics:
+            #if MAS_BUILD
+            return ["Trackpad", "Vibration", "Tactile", "Force Touch"]
+            #else
+            return ["MX Master 4", "Mouse", "Trackpad", "Input Monitoring", "Vibration", "Permissions"]
+            #endif
         case .hapticStrength: return ["Subtle", "Balanced", "Strong", "Intensity", "Haptic"]
         case .hapticStyle: return ["Single tap", "Double tap", "Long roll", "Pattern", "Haptic"]
         case .hapticDuration: return ["Short", "Medium", "Long", "Duration", "Haptic"]
         case .confirmations: return ["Don't ask again", "Warnings", "Dialogs"]
-        case .agentQuiet: return ["AI", "Agent", "Claude", "Codex", "OpenCode", "Cursor", "Gemini", "Antigravity", "Hooks",
-                                   "Render", "Export", "Build", "Track separately", "Count with my time"]
+        case .agentQuiet:
+            #if MAS_BUILD
+            return ["AI", "Agent", "Render", "Export", "Build", "Track separately", "Count with my time"]
+            #else
+            return ["AI", "Agent", "Claude", "Codex", "OpenCode", "Cursor", "Gemini", "Antigravity", "Hooks",
+                    "Render", "Export", "Build", "Track separately", "Count with my time"]
+            #endif
         case .agentLimit: return ["Unattended", "Agent limit", "No limit"]
-        case .handOff: return ["Experimental", "Agent", "Step back", "Cloud task", "Hand off"]
+        case .handOff: return ["Agent", "Step back", "Cloud task", "Hand off"]
         case .breakRhythm: return BreakPreset.allCases.map(\.title)
         case .backupSchedule: return ["iCloud", "Schedule", "Copy"]
         case .backupDestination: return ["iCloud Drive", "Folder", "External disk"]

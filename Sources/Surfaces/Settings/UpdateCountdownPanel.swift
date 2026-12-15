@@ -1,3 +1,4 @@
+#if !MAS_BUILD
 import AppKit
 import SwiftUI
 
@@ -84,7 +85,7 @@ final class UpdateCountdownState: ObservableObject {
     @Published var waiting = false
 }
 
-private struct UpdateCountdownView: View {
+struct UpdateCountdownView: View {
     let version: String
     @ObservedObject var state: UpdateCountdownState
     let onInstall: () -> Void
@@ -113,6 +114,9 @@ private struct UpdateCountdownView: View {
         }
         .padding(Tokens.Space.xl)
         .frame(width: 380.zoomed)
+        .background(Tokens.Colour.ground)
+        .background(OLEDWindowBackdrop(isOLED: OLEDAppearanceModel.shared.isOLED))
+        .tint(OLEDAppearanceModel.shared.isOLED ? StoryStyle.action : nil)
         .zoomRoot()
     }
 
@@ -125,3 +129,4 @@ private struct UpdateCountdownView: View {
             + "the moments it takes may show as a short pause."
     }
 }
+#endif

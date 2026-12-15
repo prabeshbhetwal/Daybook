@@ -196,6 +196,20 @@ struct ActivePomodoro: Codable, Equatable {
     }
 }
 
+/// Exact Pomodoro state captured immediately before an away decision is
+/// applied, allowing `Undo` to roll back credited work, overtime transitions,
+/// round resets, and `PomodoroLog` mutations cleanly.
+struct PomodoroAwayUndoSnapshot: Equatable {
+    let decisionID: UUID
+    let awayRange: DateInterval?
+    let appliedAt: Date
+    let activeBefore: ActivePomodoro
+    let endedActiveOnDecision: Bool
+    let activeAfterRound: Int?
+    let logEntryBefore: PomodoroRoundEntry?
+    let createdLogEntryIDs: [UUID]
+}
+
 /// Pure, headless Core state machine for Daybook's Pomodoro layer.
 /// Injects its clock (`now`) and persists independently of `SessionEngine`.
 final class PomodoroEngine {
@@ -372,27 +386,106 @@ final class PomodoroEngine {
         return false
     }
 
-    /// Resets the current work round after an away prompt answered `"It was a break"`
-    /// whose duration was at least a Pomodoro short break.
-    func resetCurrentRoundAfterAwayBreak(awayDuration: TimeInterval) {
+    /// Resets or advances the current work round after an away prompt answered
+    /// `"It was a break"` whose duration was at least a Pomodoro short break.
+    /// Finalises the round at the pause/absence start (never across the break into
+    /// the successor stretch), finishes a completed single block cleanly, advances
+    /// `round` when completing `.workOvertime`, and respects `autoStartNext`.
+    func resetCurrentRoundAfterAwayBreak(awayDuration: TimeInterval,
+                                         awayStart: Date? = nil,
+                                         autoStartNext: Bool = true) {
         guard var current = active,
               current.phase == .working || current.phase == .workOvertime else { return }
         let moment = now()
-        finaliseRoundIfNeeded(current, at: moment, outcomeIfWorking: .stoppedEarly)
+        let wasWorkOvertime = current.phase == .workOvertime
+        let rawEnd = [current.pauseStart, awayStart].compactMap { $0 }.min() ?? moment
+        let endAt = min(moment, max(current.phaseStartedAt, rawEnd))
+        finaliseRoundIfNeeded(current, at: endAt, outcomeIfWorking: .stoppedEarly)
+
+        if wasWorkOvertime, current.config.cycleMode == .singleBlock {
+            active = nil
+            persist()
+            return
+        }
+
         if let longLen = current.config.longBreakLength, awayDuration >= longLen {
             current.round = 1
+        } else if wasWorkOvertime {
+            current.round = current.isNextBreakLong ? 1 : min(current.round + 1, 10_000)
         }
-        current.phase = .working
-        current.phaseStartedAt = moment
-        current.targetDuration = current.config.workLength
-        current.pausedSpans = []
-        current.pauseStart = nil
-        current.pauseReason = nil
-        current.workReachedZeroAt = nil
-        current.workDoneNoticed = false
-        current.currentRoundEntryID = nil
-        current.savedAt = moment
-        active = current
+
+        if wasWorkOvertime, !autoStartNext {
+            current.phase = .awaitingNextRound
+            current.phaseStartedAt = moment
+            current.pausedSpans = []
+            current.pauseStart = nil
+            current.pauseReason = nil
+            current.workReachedZeroAt = nil
+            current.workDoneNoticed = false
+            current.currentRoundEntryID = nil
+            current.savedAt = moment
+            active = current
+            persist()
+            return
+        }
+
+        beginWorkRound(&current, at: moment)
+    }
+
+    /// Rolls back a Pomodoro change produced by an away decision when the user
+    /// clicks Undo. Removes any log entry created by that decision, restores an
+    /// updated entry to its prior values, and — when `restoreActive` is true and
+    /// the same Pomodoro run is still in place — restores the pre-decision clock
+    /// with the away interval paused cleanly.
+    func rollbackAwayDecision(_ snapshot: PomodoroAwayUndoSnapshot, restoreActive: Bool) {
+        for createdID in snapshot.createdLogEntryIDs {
+            log?.remove(id: createdID)
+        }
+        if let beforeEntry = snapshot.logEntryBefore {
+            log?.record(beforeEntry)
+        }
+        guard restoreActive else { return }
+        let canRestore: Bool
+        if snapshot.endedActiveOnDecision {
+            canRestore = (active == nil)
+        } else if let current = active, current.id == snapshot.activeBefore.id {
+            if case .onBreak = current.phase {
+                canRestore = false
+            } else {
+                canRestore = (snapshot.activeAfterRound == nil || current.round == snapshot.activeAfterRound)
+            }
+        } else {
+            canRestore = false
+        }
+        guard canRestore else {
+            if var current = active,
+               current.id == snapshot.activeBefore.id,
+               !snapshot.createdLogEntryIDs.isEmpty,
+               current.completedRounds > snapshot.activeBefore.completedRounds {
+                current.completedRounds = snapshot.activeBefore.completedRounds
+                current.savedAt = now()
+                active = current
+                persist()
+            }
+            return
+        }
+        var restored = snapshot.activeBefore
+        let moment = now()
+        if let pauseStart = restored.pauseStart,
+           let reason = restored.pauseReason,
+           reason != .manual {
+            let pauseEnd = max(pauseStart, min(snapshot.appliedAt, moment))
+            if pauseEnd > pauseStart {
+                restored.pausedSpans.append(PomodoroPauseSpan(start: pauseStart,
+                                                              end: pauseEnd,
+                                                              reason: reason,
+                                                              awayRange: snapshot.awayRange))
+            }
+            restored.pauseStart = nil
+            restored.pauseReason = nil
+        }
+        restored.savedAt = moment
+        active = restored
         persist()
     }
 
@@ -527,19 +620,27 @@ final class PomodoroEngine {
     }
 
     /// Detaches Pomodoro into standalone mode when the session stops under
-    /// `continueStandalone`.
-    func detachFromSession() {
+    /// `continueStandalone`. Expires stale pauses past `cap` first, and when
+    /// `preservePauseAsSystemAbsent` is true keeps an existing `.sessionPaused`
+    /// pause open at its original `pauseStart` as `.systemAbsent` instead of
+    /// unpausing an unattended timer or clamping its pause start forward.
+    func detachFromSession(cap: TimeInterval? = nil, preservePauseAsSystemAbsent: Bool = false) {
+        if let cap, expireIfStale(cap: cap) { return }
         guard var current = active, !current.isStandalone else { return }
         let moment = now()
         current.isStandalone = true
         current.attachedThreadID = nil
         if current.pauseReason == .sessionPaused, let start = current.pauseStart {
-            if moment > start {
-                current.pausedSpans.append(PomodoroPauseSpan(start: start, end: moment,
-                                                             reason: .sessionPaused, awayRange: nil))
+            if preservePauseAsSystemAbsent {
+                current.pauseReason = .systemAbsent
+            } else {
+                if moment > start {
+                    current.pausedSpans.append(PomodoroPauseSpan(start: start, end: moment,
+                                                                 reason: .sessionPaused, awayRange: nil))
+                }
+                current.pauseStart = nil
+                current.pauseReason = nil
             }
-            current.pauseStart = nil
-            current.pauseReason = nil
         }
         current.savedAt = moment
         active = current
@@ -580,7 +681,6 @@ final class PomodoroEngine {
             }
         case .working:
             if let pauseStart = current.pauseStart,
-               current.pauseReason == .systemAbsent || current.pauseReason == .manual,
                moment.timeIntervalSince(pauseStart) >= cap {
                 finaliseRoundIfNeeded(current, at: pauseStart, outcomeIfWorking: .stoppedEarly)
                 active = nil

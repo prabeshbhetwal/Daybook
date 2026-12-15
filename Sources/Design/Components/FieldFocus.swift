@@ -12,12 +12,14 @@ private struct FieldFocusChrome: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
+        let isOLED = OLEDAppearanceModel.shared.isOLED
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let focusStroke = isOLED ? Color.white.opacity(0.45) : StoryStyle.focus
         content
             // The halo sits on the fill alone, so the text never blurs with it.
             .background(shape.fill(fill)
-                .shadow(color: StoryStyle.focus.opacity(focused ? 0.28 : 0), radius: 6.zoomed))
-            .overlay(shape.strokeBorder(focused ? StoryStyle.focus : Tokens.Colour.line,
+                .shadow(color: focusStroke.opacity(focused ? (isOLED ? 0.14 : 0.28) : 0), radius: 6.zoomed))
+            .overlay(shape.strokeBorder(focused ? focusStroke : Tokens.Colour.line,
                                         lineWidth: focused ? 1.5.zoomed : 1))
             .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
                        value: focused)
@@ -32,10 +34,12 @@ private struct KeyboardFocusRing: ViewModifier {
     let cornerRadius: CGFloat
 
     func body(content: Content) -> some View {
+        let isOLED = OLEDAppearanceModel.shared.isOLED
         content.overlay {
             if focused {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3.zoomed)
+                    .strokeBorder(isOLED ? Color.white.opacity(0.45) : Color(nsColor: .keyboardFocusIndicatorColor),
+                                  lineWidth: isOLED ? 2.zoomed : 3.zoomed)
             }
         }
     }

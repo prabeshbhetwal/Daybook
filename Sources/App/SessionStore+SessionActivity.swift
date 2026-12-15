@@ -15,6 +15,8 @@ struct SessionActivityKey: Equatable {
     let signals: Set<SignalKind>
     /// The Agent lane: time in it is credited apart from the person's.
     var agent: [AgentSpan]? = nil
+    /// Custom app category definitions (`isFocused`/`canBeWatched`) affect derived phases.
+    var appPurposeGeneration: UInt64 = 0
 }
 
 struct SessionActivityMemo {
@@ -36,8 +38,10 @@ struct SessionActivityMemoKey: Hashable {
 struct SettledRecord {
     let record: SessionRecord
     let sidecar: Int?
-    /// The purpose overrides it was looked at under; its category's watching setting is read afresh.
+    /// The purpose overrides and app-category catalogue it was looked at under;
+    /// its category's watching setting is read afresh.
     let overridesDigest: String
+    let appPurposeGeneration: UInt64
     let countsWhileWatching: Bool
 }
 
@@ -56,42 +60,88 @@ extension SessionStore {
     /// evidence. `apps` is the session's app use when the caller has it.
     /// A row that is not running is read again only when its stamp moves, so an open card redrawn
     /// every second reads no beat file in between (`SessionActivityStamp`).
-    func sessionActivity(for session: DaySession, apps: RecordedActivity? = nil) -> SessionActivityShape? {
+    func sessionActivity(for session: DaySession,
+                         apps: RecordedActivity? = nil,
+                         recordsByID: [UUID: SessionRecord]? = nil,
+                         dayUsage: [AppUsageSession]? = nil,
+                         dayTimeline: [TimelineSegment]? = nil,
+                         cacheResult: Bool = true) -> SessionActivityShape? {
         let bounds = DateInterval(start: session.start, end: max(session.start, session.end))
         guard bounds.duration > 0 else { return nil }
         let row = SessionActivityMemoKey(session)
+        let purposeGeneration = AppPurposeCatalog.shared.generation
         let stamp = session.isRunning ? nil : SessionActivityStamp(
             end: session.end, recordIDs: session.recordIDs, beats: activityEvidence.archive.revision,
             evidence: evidenceRevision, overridesDigest: SessionActivityShape.digest(engine.store.purposeOverrides),
+            appPurposeGeneration: purposeGeneration,
             countsWhileWatching: session.workType.countsWhileWatching)
         if let stamp, let read = activityEvidence.stamped[row], read.stamp == stamp { return read.shape }
-        let shape = readActivity(for: session, bounds: bounds, apps: apps)
-        if let stamp {
+        let shape = readActivity(for: session, bounds: bounds, apps: apps,
+                                 recordsByID: recordsByID, dayUsage: dayUsage,
+                                 dayTimeline: dayTimeline, cacheResult: cacheResult)
+        if let stamp, cacheResult {
             if activityEvidence.stamped.count >= Self.activityMemoLimit { activityEvidence.stamped.removeAll() }
             activityEvidence.stamped[row] = (stamp, shape)
         }
         return shape
     }
 
-    private func readActivity(for session: DaySession, bounds: DateInterval, apps: RecordedActivity?) -> SessionActivityShape? {
+    /// Exact non-agent beat slices credited to `purpose` inside `session`, or
+    /// `nil` when beats do not cover the session whole (so callers can fall back
+    /// to stored shape / apps-only handling without over-excluding mixed phases).
+    func bridgedPurposeExactSpans(for session: DaySession,
+                                  purpose: AppPurpose,
+                                  bounds: DateInterval,
+                                  recordsByID: [UUID: SessionRecord]?,
+                                  at moment: Date) -> [DateInterval]? {
+        let evidence = activityEvidence
+        guard evidence.enabled, evidence.archive.covers(from: bounds.start) else { return nil }
+        let beats = evidence.archive.beats(in: bounds)
+        guard !beats.isEmpty else { return nil }
+        let records = countedRecords(of: session, in: bounds, at: moment, recordsByID: recordsByID)
+        let counted = CountedTime.spans(records: records, beats: beats)
+        let reach = session.isRunning ? beats.map(\.end).max() ?? moment : moment
+        let tested = session.isRunning ? counted.compactMap { span in
+            span.start < reach ? DateInterval(start: span.start, end: min(span.end, reach)) : nil
+        } : counted
+        guard ActivityDerivation.recordsWhole(tested, beats: beats) else { return nil }
+        let overrides = engine.store.purposeOverrides
+        let signals = SignalKind.carried(by: beats)
+        let agent = agentLane(of: session, in: bounds, at: moment, recordsByID: recordsByID)
+        let slices = ActivityCredit.credit(CreditInput(beats: beats, counted: counted,
+                                                       signals: signals, purposeOverrides: overrides,
+                                                       agent: agent))
+        return slices.compactMap { slice -> DateInterval? in
+            guard slice.purpose == purpose, slice.state != .agent, slice.end > slice.start else { return nil }
+            return DateInterval(start: slice.start, end: slice.end)
+        }
+    }
+
+    private func readActivity(for session: DaySession, bounds: DateInterval, apps: RecordedActivity?,
+                              recordsByID: [UUID: SessionRecord]?,
+                              dayUsage: [AppUsageSession]?,
+                              dayTimeline: [TimelineSegment]?,
+                              cacheResult: Bool) -> SessionActivityShape? {
         let evidence = activityEvidence
         let moment = now()
-        let records = countedRecords(of: session, in: bounds, at: moment)
+        let records = countedRecords(of: session, in: bounds, at: moment, recordsByID: recordsByID)
         // Beats over only part of the counted time pass over the kept summary too: an edit that added counted
         // time leaves it stale, and the app use covers the session whole.
         var partlyRecorded = false
         if evidence.archive.covers(from: bounds.start) {
             let beats = evidence.archive.beats(in: bounds)
             if !beats.isEmpty {
-                if let shape = derivedActivity(for: session, bounds: bounds, records: records, beats: beats, at: moment) {
+                if let shape = derivedActivity(for: session, bounds: bounds, records: records, beats: beats,
+                                               recordsByID: recordsByID, cacheResult: cacheResult, at: moment) {
                     return shape
                 }
                 partlyRecorded = true
             }
         }
         let kept = session.recordIDs.compactMap { metadataArchive.metadata(for: $0)?.activityShape }
-        let recorded = apps ?? RecordedActivity(segments: timelineSegments(of: session, on: session.start),
-                                                spans: session.spans)
+        let recorded = apps ?? RecordedActivity(
+            segments: timelineSegments(of: session, on: session.start, dayTimeline: dayTimeline, dayUsage: dayUsage),
+            spans: session.spans)
         if !partlyRecorded, !kept.isEmpty, kept.count == session.recordIDs.count,
            !keptSummaryIsStale(kept, apps: recorded), let joined = SessionActivityShape.joined(kept) {
             return joined.clipped(to: bounds)
@@ -101,7 +151,7 @@ extension SessionStore {
         // lane time is credited separately by `agentFocusByPurpose`.
         return ActivityDerivation.appsOnly(recorded, bounds: bounds, purposeOverrides: engine.store.purposeOverrides,
                                            counted: records.isEmpty ? nil : CountedTime.spans(records: records, beats: []),
-                                           agent: agentLane(of: session, in: bounds, at: moment))
+                                           agent: agentLane(of: session, in: bounds, at: moment, recordsByID: recordsByID))
     }
 
     /// A summary kept under other app categories, once its beats are gone, is stale only when the
@@ -113,19 +163,30 @@ extension SessionStore {
         let overrides = engine.store.purposeOverrides
         let digest = SessionActivityShape.digest(overrides), none = SessionActivityShape.digest([:])
         let stale = kept.filter { ($0.overridesDigest ?? none) != digest }
-        guard let savedBy = stale.map(\.bounds.end).min() else { return false }
+        guard !stale.isEmpty else { return false }
         // Only an app whose category changed after the summary was made: one already chosen then is in it.
         let changes = engine.store.purposeOverrideChanges
-        let changed = Set(overrides.keys.map { $0.lowercased() }).filter {
-            (changes[$0].map { Date(timeIntervalSinceReferenceDate: $0) } ?? .distantFuture) > savedBy
+        let appIDs = Set(apps.intervals.compactMap { $0.bundleID?.lowercased() })
+        return stale.contains { shape in
+            let savedBy = shape.bounds.end
+            let hadOverrides = (shape.overridesDigest ?? none) != none
+            return overrides.contains { key, value in
+                let lowered = key.lowercased()
+                guard appIDs.contains(lowered) else { return false }
+                // A cleared choice ("") matches the no-override state of a summary saved with none.
+                if value.isEmpty && !hadOverrides { return false }
+                let changedAt = changes[lowered].map { Date(timeIntervalSinceReferenceDate: $0) } ?? .distantFuture
+                return changedAt > savedBy
+            }
         }
-        return apps.intervals.contains { $0.bundleID.map { changed.contains($0.lowercased()) } ?? false }
     }
 
     /// Nil when the beats leave part of the counted time unrecorded (app use switched on partway): the row
     /// then reads its summary or apps rather than lend a neighbour's purpose to time nothing recorded.
     private func derivedActivity(for session: DaySession, bounds: DateInterval,
                                  records: [(bounds: DateInterval, paused: [DateInterval]?)], beats: [Beat],
+                                 recordsByID: [UUID: SessionRecord]?,
+                                 cacheResult: Bool,
                                  at moment: Date) -> SessionActivityShape? {
         let counted = CountedTime.spans(records: records, beats: beats)
         // A running row's counted time runs to now while its last beat is still open: it is tested to the last
@@ -136,11 +197,13 @@ extension SessionStore {
         } : counted
         guard ActivityDerivation.recordsWhole(tested, beats: beats) else { return nil }
         let overrides = engine.store.purposeOverrides, watching = session.workType.countsWhileWatching
-        let signals = SignalKind.carried(by: beats), agent = agentLane(of: session, in: bounds, at: moment)
+        let signals = SignalKind.carried(by: beats)
+        let agent = agentLane(of: session, in: bounds, at: moment, recordsByID: recordsByID)
         let key = SessionActivityKey(bounds: bounds, counted: counted, beats: beats.count,
                                      algorithmVersion: ActivityConstants.algorithmVersion, isRunning: session.isRunning,
                                      countsWhileWatching: watching, overridesDigest: SessionActivityShape.digest(overrides),
-                                     signals: signals, agent: agent)
+                                     signals: signals, agent: agent,
+                                     appPurposeGeneration: AppPurposeCatalog.shared.generation)
         let row = SessionActivityMemoKey(session)
         if let memo = activityEvidence.memo[row], memo.key == key { return memo.shape }
         let shape = ActivityDerivation.derive(DerivationInput(
@@ -148,20 +211,23 @@ extension SessionStore {
                                 agent: agent),
             bounds: bounds, countsWhileWatching: watching,
             isRunning: session.isRunning, now: moment))
-        if activityEvidence.memo.count >= Self.activityMemoLimit { activityEvidence.memo.removeAll() }
-        activityEvidence.memo[row] = SessionActivityMemo(key: key, shape: shape)
+        if cacheResult {
+            if activityEvidence.memo.count >= Self.activityMemoLimit { activityEvidence.memo.removeAll() }
+            activityEvidence.memo[row] = SessionActivityMemo(key: key, shape: shape)
+        }
         return shape
     }
 
     /// Each record's own pauses, the running one's from the engine, cut to `bounds`; nothing is read from
     /// the beats' presence.
     private func countedRecords(of session: DaySession, in bounds: DateInterval,
-                                at moment: Date) -> [(bounds: DateInterval, paused: [DateInterval]?)] {
+                                at moment: Date,
+                                recordsByID: [UUID: SessionRecord]? = nil) -> [(bounds: DateInterval, paused: [DateInterval]?)] {
         session.recordIDs.compactMap { id -> (bounds: DateInterval, paused: [DateInterval]?)? in
             let record: (start: Date, end: Date, paused: [DateInterval]?)
             if engine.state != .idle, id == engine.activeRecordID {
                 record = (engine.sessionStartDate, moment, engine.pausedSpansSoFar(until: moment))
-            } else if let found = engine.archive.records.first(where: { $0.id == id }) {
+            } else if let found = recordsByID?[id] ?? engine.archive.records.first(where: { $0.id == id }) {
                 // The record's pauses only when they add up to its work, as everywhere else: an undone Away answer
                 // lowers the work and leaves the pauses, and the beats then say what was paused.
                 record = (found.start, found.end, found.exactPausedSpans)
@@ -185,13 +251,25 @@ extension SessionStore {
 
     /// The foreground-app segments inside the session's stretches.
     func timelineSegments(of session: DaySession, on day: Date,
-                          dayTimeline: [TimelineSegment]? = nil) -> [TimelineSegment] {
+                          dayTimeline: [TimelineSegment]? = nil,
+                          dayUsage: [AppUsageSession]? = nil) -> [TimelineSegment] {
         guard let usage else { return [] }
         var segments: [TimelineSegment] = []
-        // Reuse the projection's precomputed day timeline when supplied;
-        // otherwise build it once from that day's restricted usage.
-        let timeline = dayTimeline ?? DashboardStats(sessions: engine.archive, usage: usage,
-            usageSnapshot: effectiveUsageSnapshot?.restricted(to: day)).timeline(for: day)
+        // Reuse the projection's precomputed day timeline (or pre-bucketed day
+        // usage) when supplied; otherwise build once from that day's snapshot.
+        let timeline: [TimelineSegment]
+        if let dayTimeline {
+            timeline = dayTimeline
+        } else if let dayUsage {
+            let snapshot = AppUsageSnapshot(sessions: dayUsage,
+                                            accurateFrom: usage.metadata.accurateFrom,
+                                            revision: usage.revision)
+            timeline = DashboardStats(sessions: engine.archive, usage: usage,
+                                      usageSnapshot: snapshot).timeline(for: day)
+        } else {
+            timeline = DashboardStats(sessions: engine.archive, usage: usage,
+                usageSnapshot: effectiveUsageSnapshot?.restricted(to: day)).timeline(for: day)
+        }
         for segment in timeline {
             for span in session.spans {
                 let start = max(segment.start, span.start), end = min(segment.end, span.end)
@@ -254,15 +332,19 @@ extension SessionStore {
                                        overrides: (all: [String: String], digest: String)) -> Bool {
         let evidence = activityEvidence
         let watching = record.workType.countsWhileWatching
+        let purposeGeneration = AppPurposeCatalog.shared.generation
         if let settled = evidence.settled[record.id], settled.record == record,
-           settled.overridesDigest == overrides.digest, settled.countsWhileWatching == watching,
+           settled.overridesDigest == overrides.digest, settled.appPurposeGeneration == purposeGeneration,
+           settled.countsWhileWatching == watching,
            settled.sidecar.map({ $0 == metadataArchive.revision }) ?? true { return false }
         // The beat holding the record's last seconds is still open while recording goes on: written now, the
         // summary would stay without them, as nothing below reads beats again once it matches. Next heartbeat.
         if evidence.recording, record.end > moment.addingTimeInterval(-ActivityConstants.beatLength) { return false }
         func settle(sidecar: Int? = nil) -> Bool {
             evidence.settled[record.id] = SettledRecord(record: record, sidecar: sidecar,
-                                                        overridesDigest: overrides.digest, countsWhileWatching: watching)
+                                                        overridesDigest: overrides.digest,
+                                                        appPurposeGeneration: purposeGeneration,
+                                                        countsWhileWatching: watching)
             return false
         }
         let bounds = DateInterval(start: record.start, end: record.end)
