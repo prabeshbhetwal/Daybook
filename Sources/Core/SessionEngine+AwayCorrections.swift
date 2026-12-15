@@ -52,12 +52,21 @@ extension SessionEngine {
                 awayDecisionError = "The original record is no longer available. Its correction history was kept. Reopen the day to see what is there now."
                 return false
             }
-            // Name/type edits (and stretch detach/re-attach) are independent
-            // fields, not a conflict with removing this exact inserted stretch.
-            guard record.start == expected.start, record.end == expected.end,
-                  record.workSeconds == expected.workSeconds else {
-                awayDecisionError = "This session changed since the action. Its newer changes were kept. Review the day, then try again."
-                return false
+            if expected.workType == .breakTime {
+                // A standalone recorded break edited directly outside `nameBreak`
+                // keeps its newer edit rather than being erased by Undo.
+                guard record == expected else {
+                    awayDecisionError = "This record changed since the action. Its newer changes were kept. Review the day, then try again."
+                    return false
+                }
+            } else {
+                // Focus stretches inserted by `.mergeTime` share a session thread;
+                // independent name/type edits are not a conflict with undoing the credit.
+                guard record.start == expected.start, record.end == expected.end,
+                      record.workSeconds == expected.workSeconds else {
+                    awayDecisionError = "This session changed since the action. Its newer changes were kept. Review the day, then try again."
+                    return false
+                }
             }
             removals.append(record)
         }
