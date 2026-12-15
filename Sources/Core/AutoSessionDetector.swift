@@ -23,6 +23,9 @@ enum AutoDecision: Equatable {
 struct AutoSessionDetector {
 
     var autoSessionPauseLimit: TimeInterval
+    /// Sustained qualification time required before starting an automatic
+    /// session. Backdated to when the run began once reached.
+    var startDwell = FocusConstants.autoStartDwell
     /// Set per evaluation from `PurposeLearner`, so the app can be slower to
     /// start for an app whose sessions the user keeps rejecting. Defaults to the
     /// shared constant until enough answers exist to move it.
@@ -75,13 +78,15 @@ struct AutoSessionDetector {
     mutating func evaluate(score: FocusScore, at moment: Date,
                            sessionRunning: Bool,
                            sessionWasAutoStarted: Bool,
-                           enginePaused: Bool) -> AutoDecision {
+                           enginePaused: Bool,
+                           holdQualifyingRun: Bool = false) -> AutoDecision {
         guard sessionRunning else {
             // Nothing open right now, so any pause/end bookkeeping left over
             // from a prior auto session is stale — the engine already
             // considers that session over.
             clearRunningState()
-            return evaluateForStart(score: score, at: moment)
+            return evaluateForStart(score: score, at: moment,
+                                    holdQualifyingRun: holdQualifyingRun)
         }
 
         // Rule 1: the app may guess about its own guesses, never about a
@@ -132,7 +137,8 @@ struct AutoSessionDetector {
 
     // MARK: - Not running: watching for a start
 
-    private mutating func evaluateForStart(score: FocusScore, at moment: Date) -> AutoDecision {
+    private mutating func evaluateForStart(score: FocusScore, at moment: Date,
+                                           holdQualifyingRun: Bool = false) -> AutoDecision {
         if let suppressedUntil {
             guard moment >= suppressedUntil else {
                 qualifyingRunStart = nil
@@ -141,14 +147,14 @@ struct AutoSessionDetector {
             self.suppressedUntil = nil
         }
         guard score.value >= startThreshold else {
-            qualifyingRunStart = nil
+            if !holdQualifyingRun { qualifyingRunStart = nil }
             return .none
         }
 
         let runStart = qualifyingRunStart ?? moment
         qualifyingRunStart = runStart
 
-        guard moment.timeIntervalSince(runStart) >= FocusConstants.autoStartDwell else {
+        guard moment.timeIntervalSince(runStart) >= startDwell else {
             return .none
         }
 

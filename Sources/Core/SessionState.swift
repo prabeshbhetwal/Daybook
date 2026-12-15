@@ -694,6 +694,16 @@ enum FocusConstants {
     /// Quiet rows fold into one line once a run reaches this; 0 never folds.
     static let quietFoldOptions: [Int] = [0, 2, 3, 5, 8]
     static let defaultQuietFold = 3
+    /// Consecutive outside-session app stretches separated by an idle pause
+    /// no longer than this group into one Story row without counting the pause
+    /// itself as active time.
+    static let defaultLooseGapBridge: TimeInterval = 5 * 60
+    static let looseGapBridgeOptions: [TimeInterval] = [60, 3 * 60, 5 * 60, 10 * 60, 15 * 60]
+    /// An idle-started gap that later locked or darkened the display still
+    /// reads "No input" up to this length; past it (e.g. an overnight
+    /// plugged-in Mac that never entered system sleep), the lasting machine
+    /// state names the gap.
+    static let idleLockDisplayLimit: TimeInterval = 3_600
     static let streakMinimumOptions: [TimeInterval] = [5 * 60, 10 * 60, 15 * 60, 25 * 60, 30 * 60, 45 * 60, 60 * 60]
     static let minimumRecordedSessionOptions: [TimeInterval] = [10, 30, 60, 120, 300]
     static let continueWindowOptions: [TimeInterval] = [1 * 3_600, 2 * 3_600, 4 * 3_600, 6 * 3_600, 12 * 3_600, 24 * 3_600]
@@ -752,6 +762,7 @@ enum FocusConstants {
     /// The pattern must hold this long before a session starts; the session is
     /// then backdated to when the stretch began, so the wait is not lost.
     static let autoStartDwell: TimeInterval = 5 * 60
+    static let autoStartDwellOptions: [TimeInterval] = [2 * 60, 3 * 60, 5 * 60, 10 * 60, 15 * 60]
     /// Once started, a session cannot be auto-ended before this — one trip to
     /// Slack must not undo it.
     static let autoMinRunDwell: TimeInterval = 3 * 60

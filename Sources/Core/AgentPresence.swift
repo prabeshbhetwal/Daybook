@@ -50,6 +50,7 @@ enum AgentPresence {
     /// app Daybook counts as coding (`PurposeMap`) is a work app too.
     static let appBundleIDs: Set<String> = [
         "com.anthropic.claudefordesktop", "com.openai.codex", "com.openai.chat", "com.google.GeminiMacOS",
+        "com.t3tools.t3code",
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
         "dev.warp.Warp-Stable", "com.github.wez.wezterm", "net.kovidgoyal.kitty"
     ]
@@ -57,13 +58,19 @@ enum AgentPresence {
     /// An app whose busy network is an agent at work, not a film or a sync.
     /// An agent in `agentApp` works alongside the person when they are in a different app. With
     /// the agent's own app in front the time is the person's.
-    static func worksAlongside(front: String?, agentApp: String?) -> Bool {
-        guard let agentApp, isWorkApp(agentApp) else { return false }
+    static func worksAlongside(front: String?, agentApp: String?,
+                               overrides: [String: String] = [:]) -> Bool {
+        guard let agentApp, isWorkApp(agentApp, overrides: overrides) else { return false }
         return front != agentApp
     }
 
     static func isWorkApp(_ bundleID: String) -> Bool {
-        appBundleIDs.contains(bundleID) || PurposeMap.purpose(for: bundleID, activity: .active) == .coding
+        isWorkApp(bundleID, overrides: [:])
+    }
+
+    static func isWorkApp(_ bundleID: String, overrides: [String: String]) -> Bool {
+        appBundleIDs.contains(bundleID)
+            || PurposeMap.purpose(for: bundleID, activity: .active, overrides: overrides) == .coding
     }
 
     static let timeBreakdownExplanation =

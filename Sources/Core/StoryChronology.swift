@@ -89,7 +89,8 @@ enum StoryChronology {
     static func build(records: [SessionRecord], running: RunningThread?,
                       usage: [AppUsageSession], machineEvents: [MachineEvent] = [],
                       eventLogStart: Date? = nil, leisure: [LeisureBlock] = [], day: Date, now: Date,
-                      calendar: Calendar = .current) -> [StoryMoment] {
+                      calendar: Calendar = .current,
+                      looseGapBridge: TimeInterval = FocusConstants.defaultLooseGapBridge) -> [StoryMoment] {
         guard let bounds = calendar.dateInterval(of: .day, for: day) else { return [] }
         var entries = records.filter { $0.end > bounds.start && $0.start < bounds.end }
             .flatMap { record in
@@ -120,20 +121,29 @@ enum StoryChronology {
         var result = entries.map(StoryMoment.entry) + leisure.map(StoryMoment.leisure)
         // Represent app use not already explained by a session or named rest.
         let evidence = recorded.flatMap { subtract($0, occupied: occupied) }
-        let loose = mergeLoose(evidence, occupied: occupied)
+        let loose = mergeLoose(evidence, occupied: occupied, usage: usage,
+                               events: machineEvents, bridge: max(60, looseGapBridge))
+        var looseSpans: [DateInterval] = []
         for span in loose {
-            // Bounds may bridge a small unknown gap. Sum only actual outside
+            // Bounds may bridge a short pause. Sum only actual outside
             // evidence, preserving the archive's canonical (even overlapping
             // legacy) values rather than inventing observation inside the gap.
             let seconds = evidence.reduce(0.0) { total, observed in
                 total + max(0, min(span.end, observed.end)
                     .timeIntervalSince(max(span.start, observed.start)))
             }
-            if seconds > 0 { result.append(.appUse(span, seconds: seconds)) }
+            // Drop sub-noise-floor slivers (e.g. < 5s boundary skew beside a
+            // session edge) so they never appear as "<1s" timeline cards.
+            if seconds >= AppUsageConstants.minimumSegment {
+                result.append(.appUse(span, seconds: seconds))
+                looseSpans.append(span)
+            }
         }
         // Only internal, evidenced boundaries: no invented wake/start-of-day or
-        // away classification. Tiny switch gaps are left implicit, not inflated.
-        let coverage = merge(occupied + recorded)
+        // away classification. Tiny switch gaps and pauses already grouped into
+        // a loose card are left implicit, not duplicated as separate gap rows.
+        let keptRecorded = recorded.filter { $0.duration >= AppUsageConstants.minimumSegment }
+        let coverage = merge(occupied + looseSpans + keptRecorded)
         for pair in zip(coverage, coverage.dropFirst()) {
             if pair.1.start.timeIntervalSince(pair.0.end) >= 60 {
                 let gap = DateInterval(start: pair.0.end, end: pair.1.start)
@@ -160,7 +170,13 @@ enum StoryChronology {
         let fallback = gapReason(endingAt: gap.start, in: usage, events: events, eventLogStart: eventLogStart)
         guard let cause = MachineEvent.Kind.gapCauses.first(where: { inside.contains($0.kind) })?.kind
         else { return fallback }
-        if fallback == .idle, cause == .lock || cause == .displaySleep { return .idle }
+        // A short idle stretch that triggers auto-lock or display sleep still
+        // reads "No input"; past an hour (such as an overnight plugged-in Mac
+        // that never entered system sleep), the lasting machine state names it.
+        if fallback == .idle, cause == .lock || cause == .displaySleep,
+           gap.duration <= FocusConstants.idleLockDisplayLimit {
+            return .idle
+        }
         return .machine(cause)
     }
 
@@ -218,10 +234,15 @@ enum StoryChronology {
         return result
     }
 
-    /// Groups ordinary tiny unrecorded switch gaps, but never bridges through a
-    /// known focus/rest interval. Such an occupied interval is evidence, not a
-    /// presentation detail that a compact row may erase.
-    private static func mergeLoose(_ ranges: [DateInterval], occupied: [DateInterval]) -> [DateInterval] {
+    /// Groups ordinary tiny unrecorded switch gaps and short idle pauses up to
+    /// `bridge`, but never bridges through a known focus/rest/leisure interval,
+    /// a system lock, or a machine event (sleep, lock, restart, crash, quit).
+    private static func mergeLoose(_ ranges: [DateInterval],
+                                   occupied: [DateInterval],
+                                   usage: [AppUsageSession],
+                                   events: [MachineEvent],
+                                   bridge: TimeInterval) -> [DateInterval] {
+        let gapCauseKinds = Set(MachineEvent.Kind.gapCauses.map(\.kind))
         var result: [DateInterval] = []
         for range in ranges.sorted(by: { $0.start < $1.start }) where range.duration > 0 {
             guard let last = result.last else { result.append(range); continue }
@@ -233,8 +254,24 @@ enum StoryChronology {
             let crossesOccupied = gap.duration > 0 && occupied.contains { interval in
                 interval.end > gap.start && interval.start < gap.end
             }
-            if range.start.timeIntervalSince(last.end) <= 60 && !crossesOccupied {
+            guard !crossesOccupied else {
+                result.append(range)
+                continue
+            }
+            if gap.duration <= 60 {
                 result[result.count - 1] = DateInterval(start: last.start, end: max(last.end, range.end))
+            } else if gap.duration <= bridge {
+                let endingAtGap = usage.filter { abs($0.end.timeIntervalSince(gap.start)) < 1 }
+                let endedByIdle = endingAtGap.contains { $0.endReason == .idle }
+                let endedByLock = endingAtGap.contains { $0.endReason == .systemLock }
+                let hasMachineCause = events.contains {
+                    gapCauseKinds.contains($0.kind) && $0.falls(in: gap)
+                }
+                if endedByIdle && !endedByLock && !hasMachineCause {
+                    result[result.count - 1] = DateInterval(start: last.start, end: max(last.end, range.end))
+                } else {
+                    result.append(range)
+                }
             } else {
                 result.append(range)
             }

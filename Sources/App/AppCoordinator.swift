@@ -201,12 +201,16 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let usageSnapshot = store.effectiveUsageSnapshot ?? AppUsageSnapshot(archive: usage, tracker: tracker)
         let window = (start: moment.addingTimeInterval(-FocusConstants.focusWindow),
                       end: moment)
-        let score = FocusScorer(purposeOverrides: engine.store.purposeOverrides)
+        let score = FocusScorer(
+            purposeOverrides: engine.store.purposeOverrides,
+            allowQuietFocusedApps: engine.store.autoSessionsIncludeQuietReading,
+            watchedApps: store.currentWatchedApps)
             .score(segments: usageSnapshot.sessions, activity: density.activity, window: window)
 
-        // Rebuilt each pass so a break length changed in settings takes effect
-        // rather than being frozen at whatever it was on first use.
+        // Rebuilt each pass so a break length or start wait changed in settings
+        // takes effect rather than being frozen at whatever it was on first use.
         detector.autoSessionPauseLimit = engine.store.autoSessionPauseLimit
+        detector.startDwell = engine.store.autoStartDwell
         // Learned per app: sessions the user keeps make the app quicker to
         // start for that app, sessions they undo make it slower.
         detector.startThreshold = PurposeLearner(signals: engine.store.autoStartLearning)
@@ -234,7 +238,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             let decision = detector.evaluate(score: score, at: moment,
                                              sessionRunning: engine.state != .idle,
                                              sessionWasAutoStarted: engine.activeIsAuto,
-                                             enginePaused: engine.state.isPaused)
+                                             enginePaused: engine.state.isPaused,
+                                             holdQualifyingRun: store.isAgentActivelyWorking)
             apply(decision)
         } else if engine.store.automationMode != .activityRules {
             // While absent during an existing session, leave detector's
@@ -630,8 +635,16 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         store.attach(tracker: tracker, usage: usage)
         // A break restored at launch is still a break: nothing records until it ends.
         if store.isOnBreak { tracker.suspend() }
-        store.onDeferredAutomationReady = { [weak self] in self?.scheduleAutomation() }
+        store.onDeferredAutomationReady = { [weak self] in
+            self?.sampleInput()
+            self?.scheduleAutomation()
+        }
         store.onAutomationStateChanged = { [weak self] in self?.scheduleAutomation() }
+        store.onAutomationHeartbeat = { [weak self] in
+            guard let self, !self.screenLocked, !self.machineSleeping, !self.store.isAwaitingPresence else { return }
+            self.sampleInput()
+            self.scheduleAutomation()
+        }
         store.onActivityChoiceSelected = { [weak self] ruleID in
             guard let self else { return }
             if self.activityAutomation.choose(ruleID: ruleID, using: self.activityRuleInput()) == nil {

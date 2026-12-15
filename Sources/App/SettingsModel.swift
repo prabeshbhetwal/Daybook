@@ -37,6 +37,8 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
     case pomodoroWorkEndSound
     case pomodoroBreakReminderPolicy
     case automaticSessions
+    case automaticStartDwell
+    case automaticQuietReading
     case activityRuleAutomation
     case activityRules
     case appCategories
@@ -76,6 +78,7 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
     case paceWindow
     case suggestionWindow
     case quietFold
+    case looseGapBridge
     case confirmations
     case backupSchedule
     case backupRetention
@@ -113,6 +116,8 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
         case .pomodoroWorkEndSound: return \SettingsModel.pomodoroWorkEndSound
         case .pomodoroBreakReminderPolicy: return \SettingsModel.pomodoroBreakReminderPolicy
         case .automaticSessions: return \SettingsModel.autoSessionsEnabled
+        case .automaticStartDwell: return \SettingsModel.autoStartDwell
+        case .automaticQuietReading: return \SettingsModel.autoSessionsIncludeQuietReading
         case .activityRuleAutomation: return \SettingsModel.activityRuleAutomationEnabled
         case .activityRules: return \SettingsModel.activityRules
         case .appCategories: return \SettingsModel.purposeOverrides
@@ -152,6 +157,7 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
         case .paceWindow: return \SettingsModel.paceWindowDays
         case .suggestionWindow: return \SettingsModel.suggestionWindowDays
         case .quietFold: return \SettingsModel.quietFold
+        case .looseGapBridge: return \SettingsModel.looseGapBridge
         case .confirmations: return \SettingsModel.skippedConfirmations
         case .backupSchedule: return \SettingsModel.backupSchedule
         case .backupRetention: return \SettingsModel.backupRetention
@@ -922,6 +928,16 @@ final class SettingsModel: ObservableObject {
         set { write { store.autoSessionPauseLimit = newValue } }
     }
 
+    var autoStartDwell: TimeInterval {
+        get { store.autoStartDwell }
+        set { write { store.autoStartDwell = newValue } }
+    }
+
+    var autoSessionsIncludeQuietReading: Bool {
+        get { store.autoSessionsIncludeQuietReading }
+        set { write { store.autoSessionsIncludeQuietReading = newValue } }
+    }
+
     var idlePauseThreshold: TimeInterval {
         get { store.idlePauseThreshold }
         set { write { store.idlePauseThreshold = newValue } }
@@ -1122,6 +1138,11 @@ final class SettingsModel: ObservableObject {
     var quietFold: Int {
         get { store.quietFold }
         set { write { store.quietFold = newValue } }
+    }
+
+    var looseGapBridge: TimeInterval {
+        get { store.looseGapBridge }
+        set { write { store.looseGapBridge = newValue } }
     }
 
     /// The confirmations "Don't ask again" turned off; Settings turns each

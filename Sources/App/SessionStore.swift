@@ -513,7 +513,8 @@ final class SessionStore: ObservableObject {
         didSet {
             guard let ping = lastAgentPing else { lastAlongsidePing = nil; return }
             if AgentPresence.worksAlongside(front: engine.currentAppBundleID,
-                                            agentApp: engine.activeDetectedApp) {
+                                            agentApp: engine.activeDetectedApp,
+                                            overrides: engine.store.purposeOverrides) {
                 lastAlongsidePing = ping
             }
         }
@@ -535,6 +536,9 @@ final class SessionStore: ObservableObject {
     /// wake has been matched to genuine presence.
     var onDeferredAutomationReady: (() -> Void)?
     var onAutomationStateChanged: (() -> Void)?
+    /// Periodic heartbeat from the existing 1 Hz ticker so single-app stretches
+    /// and auto-pause timeouts evaluate without waiting for an app switch.
+    var onAutomationHeartbeat: (() -> Void)?
 
     // Internal for SessionStore+Dashboard.swift; views still never touch this.
     let engine: SessionEngine
