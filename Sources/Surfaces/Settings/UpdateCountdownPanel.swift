@@ -84,7 +84,7 @@ final class UpdateCountdownState: ObservableObject {
     @Published var waiting = false
 }
 
-private struct UpdateCountdownView: View {
+struct UpdateCountdownView: View {
     let version: String
     @ObservedObject var state: UpdateCountdownState
     let onInstall: () -> Void
@@ -113,6 +113,9 @@ private struct UpdateCountdownView: View {
         }
         .padding(Tokens.Space.xl)
         .frame(width: 380.zoomed)
+        .background(Tokens.Colour.ground)
+        .background(OLEDWindowBackdrop(isOLED: OLEDAppearanceModel.shared.isOLED))
+        .tint(OLEDAppearanceModel.shared.isOLED ? StoryStyle.action : nil)
         .zoomRoot()
     }
 

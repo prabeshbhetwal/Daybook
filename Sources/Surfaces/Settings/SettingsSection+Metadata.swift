@@ -143,7 +143,7 @@ extension SettingsControlKey {
     var searchTerms: [String] {
         switch self {
         case .zoom: return ["Text size", "Bigger", "Smaller", "Scale"]
-        case .appearance: return ["Dark mode", "Light mode", "Theme"]
+        case .appearance: return ["Dark mode", "Light mode", "OLED", "Pitch black", "True black", "Theme"]
         case .haptics: return ["MX Master 4", "Mouse", "Trackpad", "Input Monitoring", "Vibration", "Permissions"]
         case .hapticStrength: return ["Subtle", "Balanced", "Strong", "Intensity", "Haptic"]
         case .hapticStyle: return ["Single tap", "Double tap", "Long roll", "Pattern", "Haptic"]

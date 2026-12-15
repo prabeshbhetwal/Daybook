@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Colour-coded rounded-square macOS Settings icon tile shared between the
-/// floating sidebar, hero page headers, and smart search results.
+/// Borderless monochrome S06 (*Precision Line*) Settings icon shared between
+/// the floating sidebar, hero page headers, and smart search results. Adapts
+/// cleanly across Light, Dark, and pitch-black OLED appearances.
 struct SettingsPageIconTile: View {
     enum Size {
         case mini
@@ -19,36 +20,31 @@ struct SettingsPageIconTile: View {
             }
         }
 
-        var cornerRadius: CGFloat {
+        /// Optical glyph box inside the bounding slot (preserves clean margins
+        /// while giving borderless linework generous legibility at 18–32pt).
+        var glyphDimension: CGFloat {
             switch self {
-            case .mini: return 5.zoomed
-            case .sidebar: return 6.zoomed
-            case .result: return 6.zoomed
-            case .hero: return 8.zoomed
+            case .mini: return 16.zoomed
+            case .sidebar: return 19.zoomed
+            case .result: return 20.zoomed
+            case .hero: return 28.zoomed
             }
-        }
-
-        var font: Font {
-            self == .hero ? Tokens.Typography.heading : Tokens.Typography.micro
         }
     }
 
     let page: SettingsPage
     var size: Size = .sidebar
+    var isActive: Bool = false
 
     var body: some View {
-        Image(systemName: page.symbol)
-            .font(size.font)
-            .foregroundStyle(page.glyphColour)
+        SettingsPageVectorGlyph(page: page, dimension: size.glyphDimension, isActive: isActive)
             .frame(width: size.dimension, height: size.dimension)
-            .background(Tokens.Palette.hue(page.hue),
-                        in: RoundedRectangle(cornerRadius: size.cornerRadius, style: .continuous))
             .accessibilityHidden(true)
     }
 }
 
-/// Tessera-inspired floating grouped sidebar with muted category headings,
-/// vivid icon tiles, optional search match pills, and pinned Daybook version footer.
+/// Tessera-inspired floating grouped sidebar with category headings, optional
+/// subcategories, monochrome S06 icons, search match pills, and pinned Daybook footer.
 struct SettingsSidebarList: View {
     let pages: [SettingsPage]
     let matchCounts: [SettingsPage: Int]
@@ -66,11 +62,20 @@ struct SettingsSidebarList: View {
         self._selected = selected
     }
 
-    private var visibleGroups: [(group: SettingsSidebarGroup, pages: [SettingsPage])] {
+    private struct SidebarBucket: Identifiable {
+        let group: SettingsSidebarGroup
+        let subgroups: [SettingsSidebarSubgroup]
+        var id: String { group.id }
+    }
+
+    private var visibleGroups: [SidebarBucket] {
         let allowed = Set(pages)
         return SettingsSidebarGroup.allCases.compactMap { group in
-            let list = group.pages.filter(allowed.contains)
-            return list.isEmpty ? nil : (group, list)
+            let subs: [SettingsSidebarSubgroup] = group.subgroups.compactMap { sub in
+                let matched = sub.pages.filter(allowed.contains)
+                return matched.isEmpty ? nil : SettingsSidebarSubgroup(id: sub.id, title: sub.title, pages: matched)
+            }
+            return subs.isEmpty ? nil : SidebarBucket(group: group, subgroups: subs)
         }
     }
 
@@ -79,17 +84,34 @@ struct SettingsSidebarList: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                        ForEach(visibleGroups, id: \.group.id) { bucket in
-                            VStack(alignment: .leading, spacing: 2.zoomed) {
+                        ForEach(Array(visibleGroups.enumerated()), id: \.element.id) { index, bucket in
+                            if index > 0 {
+                                sidebarDivider
+                            }
+                            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                                 Text(bucket.group.title)
                                     .font(Tokens.Typography.groupLabel)
+                                    .textCase(.uppercase)
+                                    .tracking(0.5)
                                     .foregroundStyle(StoryStyle.supportingInk)
                                     .padding(.horizontal, Tokens.Space.s)
-                                    .padding(.bottom, 2.zoomed)
                                     .accessibilityAddTraits(.isHeader)
-                                ForEach(bucket.pages) { page in
-                                    row(for: page)
-                                        .id(page)
+
+                                ForEach(Array(bucket.subgroups.enumerated()), id: \.element.id) { subIndex, sub in
+                                    VStack(alignment: .leading, spacing: 2.zoomed) {
+                                        if let subtitle = sub.title {
+                                            Text(subtitle)
+                                                .font(Tokens.Typography.meta)
+                                                .foregroundStyle(subcategoryInk)
+                                                .padding(.horizontal, Tokens.Space.s)
+                                                .padding(.top, subIndex == 0 ? 2.zoomed : Tokens.Space.s)
+                                                .accessibilityAddTraits(.isHeader)
+                                        }
+                                        ForEach(sub.pages) { page in
+                                            row(for: page)
+                                                .id(page)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -102,8 +124,7 @@ struct SettingsSidebarList: View {
                     proxy.scrollTo(next)
                 }
             }
-            Divider()
-                .padding(.horizontal, Tokens.Space.s)
+            sidebarDivider
             sidebarFooter
         }
         .onMoveCommand { direction in
@@ -113,7 +134,7 @@ struct SettingsSidebarList: View {
             case .down: delta = 1
             default: return
             }
-            let visiblePages = visibleGroups.flatMap(\.pages)
+            let visiblePages = visibleGroups.flatMap { $0.subgroups.flatMap(\.pages) }
             guard let next = (focused ?? selected).neighbour(in: visiblePages, by: delta) else { return }
             selected = next
             focused = next
@@ -127,7 +148,7 @@ struct SettingsSidebarList: View {
         let count = matchCounts[page] ?? 0
         return Button { selected = page } label: {
             HStack(spacing: Tokens.Space.s) {
-                SettingsPageIconTile(page: page, size: .sidebar)
+                SettingsPageIconTile(page: page, size: .sidebar, isActive: isSelected)
                 Text(page.title)
                     .font(Tokens.Typography.control.weight(isSelected ? .semibold : .regular))
                     .lineLimit(1)
@@ -143,12 +164,12 @@ struct SettingsSidebarList: View {
             }
             .padding(.horizontal, Tokens.Space.s)
             .frame(maxWidth: .infinity, minHeight: 30.zoomed, alignment: .leading)
-            .background(isSelected ? Tokens.Colour.focus.opacity(0.14) : Color.clear,
+            .background(isSelected ? selectedRowFill : Color.clear,
                         in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
             .overlay {
                 if isSelected {
                     RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
-                        .strokeBorder(Tokens.Colour.focus.opacity(0.35), lineWidth: 1)
+                        .strokeBorder(selectedRowBorder, lineWidth: 1)
                 }
             }
             .keyboardFocusRing(focused == page, cornerRadius: Tokens.Radius.well)
@@ -161,14 +182,42 @@ struct SettingsSidebarList: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    @ViewBuilder private var sidebarDivider: some View {
+        if OLEDAppearanceModel.shared.isOLED {
+            Rectangle()
+                .fill(StoryStyle.line)
+                .frame(height: 1)
+                .padding(.horizontal, Tokens.Space.s)
+        } else {
+            Divider()
+                .overlay(Tokens.Colour.line)
+                .padding(.horizontal, Tokens.Space.s)
+        }
+    }
+
+    private var subcategoryInk: Color {
+        OLEDAppearanceModel.shared.isOLED
+            ? Color.white.opacity(0.46)
+            : StoryStyle.supportingInk
+    }
+
+    private var selectedRowFill: Color {
+        OLEDAppearanceModel.shared.isOLED
+            ? Color.white.opacity(0.095)
+            : Color(light: NSColor(hex: 0x1D1D1F, alpha: 0.085),
+                    dark: NSColor(hex: 0xFFFFFF, alpha: 0.115))
+    }
+
+    private var selectedRowBorder: Color {
+        OLEDAppearanceModel.shared.isOLED
+            ? Color.white.opacity(0.11)
+            : Color(light: NSColor(hex: 0x1D1D1F, alpha: 0.15),
+                    dark: NSColor(hex: 0xFFFFFF, alpha: 0.18))
+    }
+
     private var sidebarFooter: some View {
         HStack(spacing: Tokens.Space.s) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 24.zoomed, height: 24.zoomed)
-                .clipShape(RoundedRectangle(cornerRadius: 6.zoomed, style: .continuous))
-                .accessibilityHidden(true)
+            DaybookAppIconView(dimension: 24.zoomed, cornerRadius: 6.zoomed)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Daybook")
                     .font(Tokens.Typography.settingsRow)

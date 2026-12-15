@@ -182,7 +182,7 @@ extension SettingsView {
     func pageContent(for page: SettingsPage) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.l) {
             HStack(alignment: .center, spacing: Tokens.Space.m) {
-                SettingsPageIconTile(page: page, size: .hero)
+                SettingsPageIconTile(page: page, size: .hero, isActive: true)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text(page.title)
                         .font(Tokens.Typography.headline)
@@ -194,7 +194,13 @@ extension SettingsView {
                 Spacer(minLength: 0)
             }
 
-            Divider()
+            if OLEDAppearanceModel.shared.isOLED {
+                Rectangle()
+                    .fill(StoryStyle.line)
+                    .frame(height: 1)
+            } else {
+                Divider()
+            }
 
             ForEach(page.sections) { section in
                 SettingsGroups(model: model, section: section)

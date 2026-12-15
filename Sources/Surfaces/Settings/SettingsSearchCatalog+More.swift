@@ -94,9 +94,9 @@ extension SettingsSearchEngine {
         // Appearance
         SettingsSearchEntry(
             id: "appearance.theme", title: "Appearance",
-            subtitle: "Switch between System, Light and Dark appearance.",
+            subtitle: "Switch between System, Light, Dark and pitch-black OLED mode.",
             panelTitle: "Interface", section: .appearance,
-            keywords: ["dark mode", "light mode", "theme", "night mode", "system", "colour scheme"]),
+            keywords: ["dark mode", "light mode", "oled", "pitch black", "true black", "black and white", "monochrome", "theme", "night mode", "system", "colour scheme"]),
         SettingsSearchEntry(
             id: "appearance.density", title: "Interface density",
             subtitle: "Choose Comfortable spacing or Compact high-density layout.",

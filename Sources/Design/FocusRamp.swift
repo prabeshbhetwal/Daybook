@@ -19,8 +19,11 @@ enum FocusRamp {
     /// canvas and a card.
     static func fill(_ step: HistoryFocusStep) -> Color {
         guard step != .none else { return none }
+        if OLEDAppearanceModel.shared.isOLED {
+            return Color(white: 0.90).opacity(strength(step, dark: true))
+        }
         func tint(dark: Bool) -> NSColor {
-            NSColor(hex: Tokens.Colour.resolved(.focus, dark: dark).hex,
+            NSColor(hex: Tokens.Colour.resolved(.focus, dark: dark, oled: false).hex,
                     alpha: strength(step, dark: dark))
         }
         return Color(light: tint(dark: false), dark: tint(dark: true))

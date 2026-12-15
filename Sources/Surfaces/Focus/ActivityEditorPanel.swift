@@ -121,6 +121,7 @@ struct ActivityEditorPanelView: View {
         }
         .frame(width: ActivityEditorPanel.width)
         .background(Tokens.Colour.ground)
+        .background(OLEDWindowBackdrop(isOLED: OLEDAppearanceModel.shared.isOLED))
         .tint(Tokens.Colour.focus)
         .zoomRoot()
         .onAppear(perform: consume)

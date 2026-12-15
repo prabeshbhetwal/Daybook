@@ -195,6 +195,7 @@ enum AskDaybookGuide {
         switch raw {
         case "light": return "Light"
         case "dark": return "Dark"
+        case "oled": return "OLED"
         default: return "System"
         }
     }

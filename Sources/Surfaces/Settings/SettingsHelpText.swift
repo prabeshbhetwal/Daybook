@@ -103,8 +103,8 @@ enum SettingsHelpText {
 
     static let interface: [HelpEntry] = [
         HelpEntry("Appearance", """
-            Light or Dark sets how Daybook looks. System follows your Mac, so Daybook changes when your \
-            Mac does.
+            Light, Dark or OLED sets how Daybook looks. OLED uses pure black surfaces with refined monochrome ink and quiet hairlines. \
+            System follows your Mac, so Daybook changes when your Mac does.
             """),
         HelpEntry("Interface density", """
             Compact fits more on the screen, with less space between things. Comfortable gives everything \

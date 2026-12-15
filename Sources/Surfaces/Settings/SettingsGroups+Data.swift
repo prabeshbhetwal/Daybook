@@ -147,12 +147,7 @@ extension SettingsGroups {
         VStack(alignment: .leading, spacing: layout.panelSpacing) {
             SurfacePanel(layout: layout, showsHeader: false) {
                 HStack(spacing: Tokens.Space.m) {
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 44.zoomed, height: 44.zoomed)
-                        .clipShape(RoundedRectangle(cornerRadius: 10.zoomed, style: .continuous))
-                        .accessibilityHidden(true)
+                    DaybookAppIconView(dimension: 44.zoomed, cornerRadius: 10.zoomed)
                     VStack(alignment: .leading, spacing: 2.zoomed) {
                         Text("Daybook")
                             .font(Tokens.Typography.heading)

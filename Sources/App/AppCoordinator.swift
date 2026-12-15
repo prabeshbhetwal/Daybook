@@ -100,6 +100,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// A second copy launched while this one runs asks it to come forward.
     private var secondLaunchObserver: NSObjectProtocol?
     private var sheetQuitObserver: NSObjectProtocol?
+    private var appearanceObservation: NSKeyValueObservation?
+    private var osThemeObserver: NSObjectProtocol?
     /// SwiftUI's window actions, handed over by the scene. They live here, not
     /// in the menu bar icon's view, so they still work with the icon hidden.
     var windowOpener: WindowOpener?
@@ -597,6 +599,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let displayAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
         store.screenLocked = screenLocked
         applyApplicationAppearance(settings.appearancePreference)
+        observeOSAppearanceForAppIcon()
         ZoomModel.shared.apply(percent: InterfaceZoom.nearestPercent(toScale: settings.interfaceZoom))
         machineEvents.start(evidence: LaunchEvidence.gather(now: Date()))
         store.machineEventLog = machineEvents.log
@@ -888,6 +891,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         agentActivity.shutdown()
         monitor.stop()
         hotKey.unregister()
+        appearanceObservation?.invalidate()
+        appearanceObservation = nil
+        if let osThemeObserver {
+            DistributedNotificationCenter.default().removeObserver(osThemeObserver)
+            self.osThemeObserver = nil
+        }
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
@@ -917,6 +926,27 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// remain pinned for the running macOS app.
     private func applyApplicationAppearance(_ preference: AppearancePreference) {
         preference.apply(to: NSApp)
+        DaybookAppIcon.syncApplicationIcon(for: NSApp)
+    }
+
+    /// Keeps the running app icon (`NSApp.applicationIconImage`) aligned with
+    /// macOS Appearance changes on macOS 14–15. On macOS 26+, the OS renders
+    /// the compiled `Assets.car` icon natively across Light, Dark, Clear, and
+    /// Tinted Liquid Glass modes.
+    private func observeOSAppearanceForAppIcon() {
+        guard !DaybookAppIcon.usesNativeAssetCatalogIcon else { return }
+        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { _, _ in
+            DispatchQueue.main.async {
+                DaybookAppIcon.syncApplicationIcon(for: NSApp)
+            }
+        }
+        osThemeObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil,
+            queue: .main
+        ) { _ in
+            DaybookAppIcon.syncApplicationIcon(for: NSApp)
+        }
     }
 
     /// Captures the frontmost app without recording it. The candidate becomes

@@ -117,14 +117,15 @@ enum AskSettingCatalog {
                            currentLabel: DurationText.compact(prefs.dailyGoal), proposedLabel: DurationText.compact(snapped))
         }
 
-        if matches(key, ["appearance", "theme", "dark mode", "light mode"]) {
+        if matches(key, ["appearance", "theme", "dark mode", "light mode", "oled", "pitch black", "true black"]) {
             let target: AppearancePreference?
-            if valFold.contains("dark") { target = .dark }
+            if valFold.contains("oled") || valFold.contains("pitch black") || valFold.contains("true black") { target = .oled }
+            else if valFold.contains("dark") { target = .dark }
             else if valFold.contains("light") { target = .light }
             else if valFold.contains("system") || valFold.contains("auto") { target = .system }
             else { target = nil }
             guard let target else {
-                return AskLookupResult(text: "Appearance supports System, Light, or Dark.",
+                return AskLookupResult(text: "Appearance supports System, Light, Dark, or OLED.",
                                        links: [settingsLink(.appearance, "Appearance")])
             }
             return propose(idKey: "appearance", title: "Appearance", section: .appearance, sectionTitle: "Appearance",

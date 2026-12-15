@@ -1,7 +1,14 @@
 import SwiftUI
 
+/// Optional visual subcategory inside a top-level Settings sidebar group.
+struct SettingsSidebarSubgroup: Identifiable, Equatable {
+    let id: String
+    let title: String?
+    let pages: [SettingsPage]
+}
+
 /// Sidebar groups following native macOS Settings conventions:
-/// App (with Appearance right after General) → Focus → Intelligence → Daybook (Permissions, Privacy, Updates).
+/// App (with Appearance right after General) → Focus (Tracking / Rhythm) → Intelligence → Daybook (Permissions, Privacy, Updates).
 enum SettingsSidebarGroup: String, CaseIterable, Identifiable {
     case app
     case focus
@@ -19,13 +26,29 @@ enum SettingsSidebarGroup: String, CaseIterable, Identifiable {
         }
     }
 
-    var pages: [SettingsPage] {
+    var subgroups: [SettingsSidebarSubgroup] {
         switch self {
-        case .app: return [.general, .appearance, .story, .keyboard, .haptics]
-        case .focus: return [.sessions, .categories, .appCategories, .automation, .away, .breaks, .pomodoro]
-        case .intelligence: return [.aiAgents]
-        case .daybook: return [.permissions, .privacy, .about]
+        case .app:
+            return [SettingsSidebarSubgroup(id: "app", title: nil,
+                                            pages: [.general, .appearance, .story, .keyboard, .haptics])]
+        case .focus:
+            return [
+                SettingsSidebarSubgroup(id: "focus.tracking", title: "Tracking",
+                                        pages: [.sessions, .categories, .appCategories, .automation]),
+                SettingsSidebarSubgroup(id: "focus.rhythm", title: "Rhythm",
+                                        pages: [.away, .breaks, .pomodoro]),
+            ]
+        case .intelligence:
+            return [SettingsSidebarSubgroup(id: "intelligence", title: nil,
+                                            pages: [.aiAgents])]
+        case .daybook:
+            return [SettingsSidebarSubgroup(id: "daybook", title: nil,
+                                            pages: [.permissions, .privacy, .about])]
         }
+    }
+
+    var pages: [SettingsPage] {
+        subgroups.flatMap(\.pages)
     }
 }
 

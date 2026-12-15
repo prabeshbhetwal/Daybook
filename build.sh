@@ -302,48 +302,98 @@ FRAMEWORKS_DIR="${APP_DIR}/Contents/Frameworks"
 mkdir -p "${FRAMEWORKS_DIR}"
 ditto --noextattr --noqtn "${SPARKLE_DIR}/Sparkle.framework" "${FRAMEWORKS_DIR}/Sparkle.framework"
 
-# Optional app icon. The app is LSUIElement, so it never appears in the Dock.
+# Optional app icon. Compile the appearance-aware `.icon` bundle with `actool`
+# so macOS switches Finder/Dock/Spotlight between Light and Dark automatically,
+# while also bundling `AppIcon.icns` (macOS 14/15 fallback) and Light/Dark PNG
+# variants for runtime OS-appearance syncing and in-app Settings previews.
+ICON_BUNDLE="Assets/AppIcon.icon"
 ICON_SOURCE="Assets/AppIcon.png"
+ICON_DARK_SOURCE="Assets/AppIcon-Dark.png"
+ICON_TILE_LIGHT_SOURCE="${ICON_BUNDLE}/Assets/Daybook-Light.png"
+ICON_TILE_DARK_SOURCE="${ICON_BUNDLE}/Assets/Daybook-Dark.png"
 ICON_KEYS=""
-if [ -f "${ICON_SOURCE}" ]; then
+if [ -d "${ICON_BUNDLE}" ] || [ -f "${ICON_SOURCE}" ]; then
   ICON_CACHE_DIR=".build/icon-cache"
-  ICON_HASH="$(shasum -a 256 "${ICON_SOURCE}" | awk '{print $1}')"
-  CACHED_ICNS="${ICON_CACHE_DIR}/AppIcon-${ICON_HASH}.icns"
-  if [ -f "${CACHED_ICNS}" ]; then
-    cp "${CACHED_ICNS}" "${RESOURCES_DIR}/AppIcon.icns"
-  else
-    ICONSET_ROOT="${STAGE_ROOT}/icon-build"
-    ICONSET="${ICONSET_ROOT}/AppIcon.iconset"
-    mkdir -p "${ICONSET}" "${ICON_CACHE_DIR}"
+  ICON_INPUTS=()
+  for candidate in \
+    "${ICON_BUNDLE}/icon.json" \
+    "${ICON_TILE_LIGHT_SOURCE}" \
+    "${ICON_TILE_DARK_SOURCE}" \
+    "${ICON_SOURCE}" \
+    "${ICON_DARK_SOURCE}"; do
+    if [ -f "${candidate}" ]; then
+      ICON_INPUTS+=("${candidate}")
+    fi
+  done
+  ICON_HASH="$({ printf 'deploy=%s\n' "${DEPLOYMENT_TARGET}"; shasum -a 256 "${ICON_INPUTS[@]}"; } | shasum -a 256 | awk '{print $1}')"
+  ICON_CACHE_ENTRY="${ICON_CACHE_DIR}/${ICON_HASH}"
+  if [ ! -f "${ICON_CACHE_ENTRY}/AppIcon.icns" ]; then
+    ICON_BUILD="${STAGE_ROOT}/icon-build"
+    mkdir -p "${ICON_BUILD}/out" "${ICON_CACHE_DIR}"
 
-    WIDTH="$(sips -g pixelWidth "${ICON_SOURCE}" | awk '/pixelWidth/{print $2}')"
-    HEIGHT="$(sips -g pixelHeight "${ICON_SOURCE}" | awk '/pixelHeight/{print $2}')"
-    SQUARE="${ICON_SOURCE}"
-    if [ "${WIDTH}" != "${HEIGHT}" ]; then
-      SIDE="${WIDTH}"; [ "${HEIGHT}" -lt "${WIDTH}" ] && SIDE="${HEIGHT}"
-      SQUARE="${ICONSET_ROOT}/square.png"
-      echo "Icon source is ${WIDTH}x${HEIGHT}; centre-cropping to ${SIDE}x${SIDE}." >&2
-      sips -c "${SIDE}" "${SIDE}" "${ICON_SOURCE}" --out "${SQUARE}" >/dev/null
+    if [ -d "${ICON_BUNDLE}" ] && xcrun --find actool >/dev/null 2>&1; then
+      xcrun actool "${ICON_BUNDLE}" \
+        --compile "${ICON_BUILD}/out" \
+        --platform macosx \
+        --minimum-deployment-target "${DEPLOYMENT_TARGET}" \
+        --app-icon AppIcon \
+        --output-partial-info-plist "${ICON_BUILD}/partial.plist" \
+        --output-format human-readable-text >/dev/null
+    elif [ -f "${ICON_SOURCE}" ]; then
+      ICONSET="${ICON_BUILD}/AppIcon.iconset"
+      mkdir -p "${ICONSET}"
+      WIDTH="$(sips -g pixelWidth "${ICON_SOURCE}" | awk '/pixelWidth/{print $2}')"
+      HEIGHT="$(sips -g pixelHeight "${ICON_SOURCE}" | awk '/pixelHeight/{print $2}')"
+      SQUARE="${ICON_SOURCE}"
+      if [ "${WIDTH}" != "${HEIGHT}" ]; then
+        SIDE="${WIDTH}"; [ "${HEIGHT}" -lt "${WIDTH}" ] && SIDE="${HEIGHT}"
+        SQUARE="${ICON_BUILD}/square.png"
+        echo "Icon source is ${WIDTH}x${HEIGHT}; centre-cropping to ${SIDE}x${SIDE}." >&2
+        sips -c "${SIDE}" "${SIDE}" "${ICON_SOURCE}" --out "${SQUARE}" >/dev/null
+      fi
+      for spec in "16 icon_16x16" "32 icon_16x16@2x" "32 icon_32x32" "64 icon_32x32@2x" \
+                  "128 icon_128x128" "256 icon_128x128@2x" "256 icon_256x256" \
+                  "512 icon_256x256@2x" "512 icon_512x512" "1024 icon_512x512@2x"; do
+        size="${spec%% *}"
+        name="${spec##* }"
+        sips -s format png -z "${size}" "${size}" "${SQUARE}" \
+          --out "${ICONSET}/${name}.png" >/dev/null
+      done
+      iconutil -c icns "${ICONSET}" -o "${ICON_BUILD}/out/AppIcon.icns"
     fi
 
-    for spec in "16 icon_16x16" "32 icon_16x16@2x" "32 icon_32x32" "64 icon_32x32@2x" \
-                "128 icon_128x128" "256 icon_128x128@2x" "256 icon_256x256" \
-                "512 icon_256x256@2x" "512 icon_512x512" "1024 icon_512x512@2x"; do
-      size="${spec%% *}"
-      name="${spec##* }"
-      sips -s format png -z "${size}" "${size}" "${SQUARE}" \
-        --out "${ICONSET}/${name}.png" >/dev/null
-    done
+    if [ -f "${ICON_SOURCE}" ]; then
+      sips -s format png -z 512 512 "${ICON_SOURCE}" --out "${ICON_BUILD}/out/AppIconLight.png" >/dev/null
+    fi
+    if [ -f "${ICON_DARK_SOURCE}" ]; then
+      sips -s format png -z 512 512 "${ICON_DARK_SOURCE}" --out "${ICON_BUILD}/out/AppIconDark.png" >/dev/null
+    fi
+    if [ -f "${ICON_TILE_LIGHT_SOURCE}" ]; then
+      sips -s format png -z 256 256 "${ICON_TILE_LIGHT_SOURCE}" --out "${ICON_BUILD}/out/AppIconTileLight.png" >/dev/null
+    fi
+    if [ -f "${ICON_TILE_DARK_SOURCE}" ]; then
+      sips -s format png -z 256 256 "${ICON_TILE_DARK_SOURCE}" --out "${ICON_BUILD}/out/AppIconTileDark.png" >/dev/null
+    fi
 
-    iconutil -c icns "${ICONSET}" -o "${RESOURCES_DIR}/AppIcon.icns"
-    rm -f "${ICON_CACHE_DIR}"/AppIcon-*.icns
-    cp "${RESOURCES_DIR}/AppIcon.icns" "${CACHED_ICNS}"
-    rm -rf "${ICONSET_ROOT}"
+    rm -rf "${ICON_CACHE_DIR}"/*
+    mkdir -p "${ICON_CACHE_ENTRY}"
+    cp -R "${ICON_BUILD}/out/." "${ICON_CACHE_ENTRY}/"
+    rm -rf "${ICON_BUILD}"
   fi
+
+  for icon_asset in AppIcon.icns Assets.car AppIconLight.png AppIconDark.png AppIconTileLight.png AppIconTileDark.png; do
+    if [ -f "${ICON_CACHE_ENTRY}/${icon_asset}" ]; then
+      cp "${ICON_CACHE_ENTRY}/${icon_asset}" "${RESOURCES_DIR}/${icon_asset}"
+    fi
+  done
   ICON_KEYS=$'\t<key>CFBundleIconFile</key>\n\t<string>AppIcon</string>\n\t<key>CFBundleIconName</key>\n\t<string>AppIcon</string>'
-  echo "Icon: ${RESOURCES_DIR}/AppIcon.icns"
+  if [ -f "${RESOURCES_DIR}/Assets.car" ]; then
+    echo "Icon: ${RESOURCES_DIR}/Assets.car + ${RESOURCES_DIR}/AppIcon.icns"
+  else
+    echo "Icon: ${RESOURCES_DIR}/AppIcon.icns"
+  fi
 else
-  echo "No ${ICON_SOURCE} found — building without an app icon." >&2
+  echo "No ${ICON_BUNDLE} or ${ICON_SOURCE} found — building without an app icon." >&2
 fi
 
 cat > "${APP_DIR}/Contents/Info.plist" <<PLIST

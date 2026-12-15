@@ -134,6 +134,7 @@ struct CategoryEditorPanelView: View {
         }
         .frame(width: CategoryEditorPanel.width)
         .background(Tokens.Colour.ground)
+        .background(OLEDWindowBackdrop(isOLED: OLEDAppearanceModel.shared.isOLED))
         .tint(Tokens.Colour.focus)
         .zoomRoot()
         .onAppear(perform: consumeTicket)

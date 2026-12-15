@@ -22,8 +22,11 @@ enum SettingsWindow {
 /// nothing more, and with the width capped the button could only shrink it.
 /// The edges still resize it, and the page scrolls when it is short.
 private struct SettingsWindowChrome: NSViewRepresentable {
+    let isOLED: Bool
+
     final class Probe: NSView {
         private var clearedInitialFocus = false
+        var isOLED = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -48,14 +51,22 @@ private struct SettingsWindowChrome: NSViewRepresentable {
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.isMovableByWindowBackground = true
+            window.backgroundColor = isOLED ? .black : .windowBackgroundColor
             window.standardWindowButton(.zoomButton)?.isEnabled = false
             window.collectionBehavior.remove(.fullScreenPrimary)
             window.collectionBehavior.insert(.fullScreenNone)
         }
     }
 
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) { view.apply() }
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.isOLED = isOLED
+        return view
+    }
+    func updateNSView(_ view: Probe, context: Context) {
+        view.isOLED = isOLED
+        view.apply()
+    }
 }
 
 /// The window's content: the Settings page with the environment the main
@@ -75,7 +86,7 @@ struct SettingsWindowContent: View {
                    minHeight: SettingsLayout.minimumWindowHeight, idealHeight: SettingsLayout.sheetHeight,
                    maxHeight: .infinity)
             .background(StoryStyle.canvas)
-            .background(SettingsWindowChrome())
+            .background(SettingsWindowChrome(isOLED: OLEDAppearanceModel.shared.isOLED))
             .ignoresSafeArea(.container, edges: .top)
             .environment(\.focusInterfaceDensity, settings.interfaceDensity)
             .zoomRoot()
@@ -92,8 +103,9 @@ struct SettingsWindowContent: View {
                 }
             }
             .environment(\.haptics) { moment in settings.playHaptic(moment) }
-            // Keep native neutral macOS button bezels and segmented pickers;
-            // accent tint is applied selectively to switches, links and focus rings.
+            .tint(OLEDAppearanceModel.shared.isOLED ? StoryStyle.action : nil)
+            // Keep native neutral macOS button bezels and segmented pickers in Light/Dark;
+            // OLED tints controls in refined platinum so system blue never bleeds through.
             // Closing the window is closing Settings. A sheet the main window
             // opened since is not this window's to take down.
             .onDisappear { if navigation.sheet == .settings { navigation.closeSheet() } }
