@@ -41,13 +41,6 @@ extension AppShortcutCatalog {
     func swiftUIShortcut(for action: AppShortcutAction) -> KeyboardShortcut? {
         shortcut(for: action)?.swiftUIShortcut
     }
-
-    /// Formats a tooltip with the active shortcut glyphs when bound, or just
-    /// the plain label when the user cleared that shortcut (never empty `()`).
-    func tooltip(_ label: String, for action: AppShortcutAction) -> String {
-        guard let glyphs = shortcut(for: action)?.glyphs, !glyphs.isEmpty else { return label }
-        return "\(label) (\(glyphs))"
-    }
 }
 
 extension View {

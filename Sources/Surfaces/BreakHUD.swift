@@ -308,7 +308,8 @@ final class BreakHUD {
     static func measuredFittingSize(for content: BreakHUDContent) -> CGSize {
         let model = BreakHUDModel()
         model.content = content
-        let host = NSHostingView(rootView: BreakHUDView(model: model, onButton: { _ in }))
+        let host = NSHostingView(
+            rootView: BreakHUDView(model: model, onButton: { _ in }, onDismiss: {}, onHover: { _ in }))
         host.layoutSubtreeIfNeeded()
         return host.fittingSize
     }
