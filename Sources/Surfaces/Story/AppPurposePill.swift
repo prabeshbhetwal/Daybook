@@ -138,7 +138,7 @@ struct AppPurposePicker: View {
             HStack(spacing: Tokens.Space.s) {
                 Image(systemName: purpose.symbolName)
                     .font(Tokens.Typography.caption)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Tokens.Colour.onFocus)
                     .frame(width: 22.zoomed, height: 22.zoomed)
                     .background(Tokens.Palette.purpose(purpose),
                                 in: RoundedRectangle(cornerRadius: Tokens.Radius.mark))

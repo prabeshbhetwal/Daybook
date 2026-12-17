@@ -1,3 +1,4 @@
+#if !MAS_BUILD
 import Foundation
 
 /// The app was called FocusContinuity until October 2026. Its first launch
@@ -96,3 +97,4 @@ enum NameMigration {
         defaults.setPersistentDomain(current, forName: domain)
     }
 }
+#endif

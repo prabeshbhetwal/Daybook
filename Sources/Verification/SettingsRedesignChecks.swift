@@ -40,26 +40,35 @@ enum SettingsRedesignChecks: CheckSuite {
         var problems: [String] = []
 
         // Multi-word & synonym queries in natural language order.
-        let naturalQueries: [(String, SettingsPage)] = [
+        var naturalQueries: [(String, SettingsPage)] = [
             ("dark mode", .appearance),
             ("light theme", .appearance),
             ("font bigger", .appearance),
-            ("mouse haptic", .haptics),
-            ("mx master vibration", .haptics),
-            ("claude approval", .aiAgents),
-            ("opencode waiting", .aiAgents),
-            ("codex hooks", .aiAgents),
             ("icloud backup", .privacy),
             ("data folder", .privacy),
             ("break sound", .breaks),
             ("20-20-20", .breaks),
             ("global hotkey", .keyboard),
             ("menu bar time", .general),
-            ("daily update", .about),
             ("what's new", .about),
             ("copy diagnostics", .about),
             ("cloud handoff", .aiAgents),
         ]
+        #if MAS_BUILD
+        naturalQueries += [
+            ("trackpad haptic", .haptics),
+            ("privacy policy", .privacy),
+        ]
+        #else
+        naturalQueries += [
+            ("mouse haptic", .haptics),
+            ("mx master vibration", .haptics),
+            ("claude approval", .aiAgents),
+            ("opencode waiting", .aiAgents),
+            ("codex hooks", .aiAgents),
+            ("daily update", .about),
+        ]
+        #endif
         for (query, expectedPage) in naturalQueries {
             let hits = SettingsSearchEngine.search(query)
             expect(hits.first?.entry.page == expectedPage,
@@ -68,17 +77,21 @@ enum SettingsRedesignChecks: CheckSuite {
         }
         expect(SettingsSearchEngine.search("browser tabs", siteSignalAvailable: false).isEmpty,
                "browser tabs search stays empty when Site signal is unavailable", &problems)
+        #if !MAS_BUILD
         expect(SettingsSearchEngine.search("browser tabs", siteSignalAvailable: true).first?.entry.page == .privacy,
                "browser tabs search ranks Privacy & Data first when Site signal is available", &problems)
+        #endif
 
         // Typo tolerance (edit distance 1 on 4+ character tokens).
-        let typos: [(String, SettingsPage)] = [
+        var typos: [(String, SettingsPage)] = [
             ("appearence", .appearance),
             ("haptcs", .haptics),
             ("keybord", .keyboard),
             ("pomodro", .pomodoro),
-            ("claud", .aiAgents),
         ]
+        #if !MAS_BUILD
+        typos.append(("claud", .aiAgents))
+        #endif
         for (query, expectedPage) in typos {
             let hits = SettingsSearchEngine.search(query)
             expect(hits.first?.entry.page == expectedPage,
@@ -221,8 +234,13 @@ enum SettingsRedesignChecks: CheckSuite {
             let privacyGuide = AskDaybookGuide.lookup(topic: "privacy updates ai", store: store)
             expect(!privacyGuide.text.contains("Sparkle") && !privacyGuide.text.contains("search rescue"),
                    "AskDaybookGuide privacy answer still leaked internal terms: \(privacyGuide.text)", &problems)
+            #if MAS_BUILD
+            expect(privacyGuide.text.contains("Two") || privacyGuide.text.contains("two optional"),
+                   "AskDaybookGuide privacy answer should align with Two things only disclosure", &problems)
+            #else
             expect(privacyGuide.text.contains("Three") || privacyGuide.text.contains("three optional"),
                    "AskDaybookGuide privacy answer should align with Three things only disclosure", &problems)
+            #endif
 
             let sessionGuide = AskDaybookGuide.lookup(topic: "session timeline tree", store: store)
             expect(!sessionGuide.text.contains("Hybrid category filter pills"),

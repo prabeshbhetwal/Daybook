@@ -18,7 +18,9 @@ extension EnvironmentValues {
 extension SettingsGroups {
     var agentsPanel: some View {
         VStack(alignment: .leading, spacing: layout.panelSpacing) {
+            #if !MAS_BUILD
             AgentAdaptersSettingsSection(groups: self)
+            #endif
 
             SurfacePanel(title: "Apps working for you", footnote: agentExplanation, layout: layout) {
                 preferenceRow("Agent at work", detail: agentPolicyDetail) {
@@ -37,6 +39,7 @@ extension SettingsGroups {
                     .disabled(model.agentQuietPolicy != .countAsWork)
                 }
                 .help(model.agentQuietPolicy == .countAsWork ? "" : "Available when Agent at work is set to Count with my time.")
+                #if !MAS_BUILD
                 rowDivider
                 Group {
                     toggleRow("Notice apps working for you by themselves",
@@ -45,6 +48,7 @@ extension SettingsGroups {
                         .disabled(model.agentQuietPolicy == .ignore)
                 }
                 .help(model.agentQuietPolicy == .ignore ? "Change Agent at work above from Ignore to turn this on." : "")
+                #endif
             }
         }
     }
@@ -73,6 +77,7 @@ extension SettingsGroups {
     }
 }
 
+#if !MAS_BUILD
 /// Calm, one-click AI coding tools panel under Settings › Away.
 /// Mirrors `SiteSignalSection`: one master switch opens the Connect sheet,
 /// automatically wires ticked tools, and cleanly removes observers on turn-off.
@@ -91,7 +96,6 @@ private struct AgentAdaptersPanel: View {
     @State private var showManualTools = false
     @State private var copiedAdapterID: String?
     @State private var copiedAgentSetup = false
-    @State private var confirmingClearHistory = false
     @State private var clearHistoryRevision = 0
 
     private var hasRecordedAgentHistory: Bool {
@@ -116,7 +120,7 @@ private struct AgentAdaptersPanel: View {
             get: { agentActivity.isMasterEnabled },
             set: { wantsOn in
                 if wantsOn {
-                    agentActivity.beginSetup(purpose: .turnOn)
+                    agentActivity.beginSetup(purpose: .turnOn, from: .settings)
                 } else {
                     agentActivity.turnOffAll()
                 }
@@ -137,7 +141,7 @@ private struct AgentAdaptersPanel: View {
                     "Connected tools",
                     detail: "Waiting time is always kept separate from your own coding time.") {
                     Button("Choose Tools…") {
-                        agentActivity.beginSetup(purpose: .chooseTools)
+                        agentActivity.beginSetup(purpose: .chooseTools, from: .settings)
                     }
                     .buttonStyle(.bordered)
                     .accessibilityHint("Choose which AI coding tools Daybook connects to automatically")
@@ -192,34 +196,39 @@ private struct AgentAdaptersPanel: View {
                 groups.rowDivider
                 HStack {
                     Group {
-                        Button("Clear Agent History") {
-                            confirmingClearHistory = true
+                        Button("Clear Agent History…") {
+                            agentActivity.requestClearRecordedActivity()
                         }
                         .buttonStyle(.bordered)
                         .disabled(!hasHistory)
-                        .accessibilityHint("Deletes locally recorded AI tool work and wait intervals without affecting your coding history")
+                        .accessibilityHint("Asks before deleting locally recorded AI tool work and wait intervals without affecting your coding history")
                     }
                     .help(hasHistory
                           ? "Deletes locally recorded AI tool work and wait times"
                           : "No recorded AI tool history to clear")
+                    .confirmationDialog("Clear recorded agent history?",
+                                        isPresented: Binding(
+                                            get: { agentActivity.pendingClearHistoryConfirmation },
+                                            set: { if !$0 { agentActivity.cancelClearRecordedActivity() } }
+                                        ),
+                                        titleVisibility: .visible) {
+                        Button("Clear Agent History", role: .destructive) {
+                            agentActivity.confirmClearRecordedActivity()
+                            clearHistoryRevision &+= 1
+                        }
+                        Button("Cancel", role: .cancel) {
+                            agentActivity.cancelClearRecordedActivity()
+                        }
+                    } message: {
+                        Text("Deletes locally recorded AI tool work and wait intervals. Your coding sessions are kept. This cannot be undone.")
+                    }
                     Spacer(minLength: 0)
                 }
             }
         }
-        .confirmationDialog("Clear AI agent history?",
-                            isPresented: $confirmingClearHistory,
-                            titleVisibility: .visible) {
-            Button("Clear Agent History", role: .destructive) {
-                agentActivity.clearRecordedActivity()
-                clearHistoryRevision &+= 1
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Deletes locally recorded AI tool work and wait intervals from this Mac. Your own focus sessions stay untouched.")
-        }
         .sheet(isPresented: Binding(
-            get: { agentActivity.setupSession != nil },
-            set: { if !$0 { agentActivity.cancelSetup() } }
+            get: { agentActivity.isPresentingSheet(on: .settings) },
+            set: { if !$0 { agentActivity.cancelSetup(from: .settings) } }
         )) {
             AgentToolsSetupSheet(model: agentActivity)
         }
@@ -353,7 +362,8 @@ struct OnboardingAgentSetupCard: View {
 
             HStack(spacing: Tokens.Space.s) {
                 Button(agentActivity.isMasterEnabled ? "Choose Tools…" : "Connect AI Tools…") {
-                    agentActivity.beginSetup(purpose: agentActivity.isMasterEnabled ? .chooseTools : .turnOn)
+                    agentActivity.beginSetup(purpose: agentActivity.isMasterEnabled ? .chooseTools : .turnOn,
+                                             from: .mainWindow)
                 }
                 .buttonStyle(.bordered)
                 .accessibilityHint("Choose which AI coding tools on this Mac Daybook connects to automatically")
@@ -364,8 +374,8 @@ struct OnboardingAgentSetupCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(StoryStyle.well, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested))
         .sheet(isPresented: Binding(
-            get: { agentActivity.setupSession != nil },
-            set: { if !$0 { agentActivity.cancelSetup() } }
+            get: { agentActivity.isPresentingSheet(on: .mainWindow) },
+            set: { if !$0 { agentActivity.cancelSetup(from: .mainWindow) } }
         )) {
             AgentToolsSetupSheet(model: agentActivity)
         }
@@ -374,3 +384,4 @@ struct OnboardingAgentSetupCard: View {
         }
     }
 }
+#endif

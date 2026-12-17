@@ -89,12 +89,32 @@ extension SettingsGroups {
 
     // MARK: - Menu bar
 
+    /// Enabled state for each control in the Pomodoro menu bar panel.
+    /// `Countdown format` and `When work finishes` stay enabled even when
+    /// Pomodoro is hidden from the menu bar because they also govern the
+    /// Popover card and Main Window toolbar pill.
+    struct PomodoroMenuBarControlsState: Equatable {
+        let showInMenuBarEnabled: Bool
+        let countdownFormatEnabled: Bool
+        let menuBarIconEnabled: Bool
+        let whenWorkFinishesEnabled: Bool
+
+        init(showsMenuBarIcon: Bool, mode: PomodoroMenuBarMode) {
+            showInMenuBarEnabled = showsMenuBarIcon
+            countdownFormatEnabled = true
+            menuBarIconEnabled = showsMenuBarIcon && mode.showsPomodoro
+            whenWorkFinishesEnabled = true
+        }
+    }
+
     private var pomodoroMenuBarPanel: some View {
         let iconOn = model.showsMenuBarIcon
-        let showsPomodoro = model.pomodoroMenuBarMode.showsPomodoro
-        let menuBarDetailHelp = !iconOn
-            ? "Turn on Show the icon in the menu bar in General."
-            : (!showsPomodoro ? "Choose a Pomodoro menu bar layout above to customise this." : "")
+        let controls = PomodoroMenuBarControlsState(showsMenuBarIcon: iconOn,
+                                                    mode: model.pomodoroMenuBarMode)
+        let menuBarOffHelp = "Turn on Show the icon in the menu bar in General."
+        let menuBarIconHelp = !iconOn
+            ? menuBarOffHelp
+            : (!controls.menuBarIconEnabled ? "Choose a Pomodoro menu bar layout above to customise this." : "")
         return SurfacePanel(title: "Pomodoro in the menu bar", layout: layout) {
             if !iconOn {
                 crossPageNotice(
@@ -108,9 +128,9 @@ extension SettingsGroups {
                     RowMenu("Show in menu bar", selection: $model.pomodoroMenuBarMode,
                             options: PomodoroMenuBarMode.allCases) { $0.title }
                 }
-                .disabled(!iconOn)
+                .disabled(!controls.showInMenuBarEnabled)
             }
-            .help(iconOn ? "" : "Turn on Show the icon in the menu bar in General.")
+            .help(controls.showInMenuBarEnabled ? "" : menuBarOffHelp)
             rowDivider
             Group {
                 preferenceRow("Countdown format") {
@@ -124,9 +144,9 @@ extension SettingsGroups {
                     .fixedSize()
                     .accessibilityLabel("Countdown format")
                 }
-                .disabled(!iconOn || !showsPomodoro)
+                .disabled(!controls.countdownFormatEnabled)
             }
-            .help(menuBarDetailHelp)
+            .help(controls.countdownFormatEnabled ? "" : menuBarOffHelp)
             rowDivider
             Group {
                 preferenceRow("Menu bar icon") {
@@ -140,9 +160,9 @@ extension SettingsGroups {
                     .fixedSize()
                     .accessibilityLabel("Menu bar icon")
                 }
-                .disabled(!iconOn || !showsPomodoro)
+                .disabled(!controls.menuBarIconEnabled)
             }
-            .help(menuBarDetailHelp)
+            .help(menuBarIconHelp)
             rowDivider
             Group {
                 preferenceRow("When work finishes",
@@ -150,9 +170,9 @@ extension SettingsGroups {
                     RowMenu("When work finishes", selection: $model.pomodoroOvertimeDisplay,
                             options: PomodoroOvertimeDisplay.allCases) { $0.title }
                 }
-                .disabled(!iconOn || !showsPomodoro)
+                .disabled(!controls.whenWorkFinishesEnabled)
             }
-            .help(menuBarDetailHelp)
+            .help(controls.whenWorkFinishesEnabled ? "" : menuBarOffHelp)
         }
     }
 

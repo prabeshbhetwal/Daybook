@@ -15,7 +15,77 @@ extension SettingsSearchEngine {
     }
 
     private static func primaryCatalog(siteSignalAvailable: Bool) -> [SettingsSearchEntry] {
-        [
+        #if MAS_BUILD
+        let permissionsEntry = SettingsSearchEntry(
+            id: "permissions.checklist", title: "Permissions",
+            subtitle: "Manage optional macOS access for Login Items and dictation.",
+            panelTitle: "Permissions", section: .permissions,
+            keywords: ["microphone", "speech", "dictation", "login items", "system settings", "allow"])
+        let hapticsEntries: [SettingsSearchEntry] = [
+            SettingsSearchEntry(
+                id: "haptics.toggle", title: "Haptic feedback",
+                subtitle: "Gentle tactile taps on your Force Touch trackpad.",
+                panelTitle: "Haptics", section: .haptics,
+                keywords: ["trackpad", "vibration", "tactile", "force touch"]),
+            SettingsSearchEntry(
+                id: "haptics.strength", title: "Strength",
+                subtitle: "Choose subtle, balanced or strong haptic pulse intensity.",
+                panelTitle: "Haptics", section: .haptics,
+                keywords: ["subtle", "balanced", "strong", "intensity", "haptic", "trackpad"]),
+            SettingsSearchEntry(
+                id: "haptics.style", title: "Style",
+                subtitle: "Pick single tap, double tap or long roll for break and notice pulses.",
+                panelTitle: "Haptics", section: .haptics,
+                keywords: ["single tap", "double tap", "long roll", "pattern", "haptic"]),
+            SettingsSearchEntry(
+                id: "haptics.length", title: "Length",
+                subtitle: "Set how long break and notice haptic cues repeat.",
+                panelTitle: "Haptics", section: .haptics,
+                keywords: ["short", "medium", "long", "duration", "haptic"]),
+            SettingsSearchEntry(
+                id: "haptics.try", title: "Try haptic feedback",
+                subtitle: "Preview your chosen haptic pattern on your trackpad right now.",
+                panelTitle: "Haptics", section: .haptics,
+                keywords: ["preview", "haptic", "trackpad"]),
+        ]
+        #else
+        let permissionsEntry = SettingsSearchEntry(
+            id: "permissions.checklist", title: "Permissions",
+            subtitle: siteSignalAvailable
+                ? "Manage optional macOS access for Login Items, mouse haptics, Accessibility and dictation."
+                : "Manage optional macOS access for Login Items, mouse haptics and dictation.",
+            panelTitle: "Permissions", section: .permissions,
+            keywords: (siteSignalAvailable ? ["accessibility"] : [])
+                + ["input monitoring", "microphone", "speech", "dictation", "login items", "system settings", "allow"])
+        let hapticsEntries: [SettingsSearchEntry] = [
+            SettingsSearchEntry(
+                id: "haptics.toggle", title: "Haptic feedback",
+                subtitle: "Gentle tactile taps on your trackpad or Logitech MX Master 4 mouse.",
+                panelTitle: "Haptics", section: .haptics,
+                keywords: ["mx master 4", "mouse", "trackpad", "vibration", "tactile", "input monitoring", "logitech"]),
+            SettingsSearchEntry(
+                id: "haptics.strength", title: "Strength",
+                subtitle: "Choose subtle, balanced or strong haptic pulse intensity.",
+                panelTitle: "Haptics", section: .haptics,
+                keywords: ["subtle", "balanced", "strong", "intensity", "haptic", "mouse"]),
+            SettingsSearchEntry(
+                id: "haptics.style", title: "Style",
+                subtitle: "Pick single tap, double tap or long roll for break and notice pulses.",
+                panelTitle: "Haptics", section: .haptics,
+                keywords: ["single tap", "double tap", "long roll", "pattern", "haptic"]),
+            SettingsSearchEntry(
+                id: "haptics.length", title: "Length",
+                subtitle: "Set how long break and notice haptic cues repeat.",
+                panelTitle: "Haptics", section: .haptics,
+                keywords: ["short", "medium", "long", "duration", "haptic"]),
+            SettingsSearchEntry(
+                id: "haptics.try", title: "Try haptic feedback",
+                subtitle: "Preview your chosen haptic pattern right now.",
+                panelTitle: "Haptics", section: .haptics,
+                keywords: ["test mouse", "preview", "haptic", "mx master"]),
+        ]
+        #endif
+        return [
         // General
         SettingsSearchEntry(
             id: "general.login", title: "Open at login",
@@ -54,14 +124,7 @@ extension SettingsSearchEngine {
             keywords: ["onboarding", "welcome", "tour", "guide", "tutorial"]),
 
         // Permissions
-        SettingsSearchEntry(
-            id: "permissions.checklist", title: "Permissions",
-            subtitle: siteSignalAvailable
-                ? "Manage optional macOS access for Login Items, mouse haptics, Accessibility and dictation."
-                : "Manage optional macOS access for Login Items, mouse haptics and dictation.",
-            panelTitle: "Permissions", section: .permissions,
-            keywords: (siteSignalAvailable ? ["accessibility"] : [])
-                + ["input monitoring", "microphone", "speech", "dictation", "login items", "system settings", "allow"]),
+        permissionsEntry,
 
         // Keyboard
         SettingsSearchEntry(
@@ -74,33 +137,7 @@ extension SettingsSearchEngine {
             subtitle: "View and customise session, Pomodoro, navigation and view keyboard shortcuts.",
             panelTitle: "Window shortcuts", section: .keyboard,
             keywords: ["keyboard", "shortcuts", "keys", "cheatsheet", "commands", "customise", "customize", "pomodoro", "⌘k", "⌘f", "⌘,"]),
-
-        // Haptics
-        SettingsSearchEntry(
-            id: "haptics.toggle", title: "Haptic feedback",
-            subtitle: "Gentle tactile taps on your trackpad or Logitech MX Master 4 mouse.",
-            panelTitle: "Haptics", section: .haptics,
-            keywords: ["mx master 4", "mouse", "trackpad", "vibration", "tactile", "input monitoring", "logitech"]),
-        SettingsSearchEntry(
-            id: "haptics.strength", title: "Strength",
-            subtitle: "Choose subtle, balanced or strong haptic pulse intensity.",
-            panelTitle: "Haptics", section: .haptics,
-            keywords: ["subtle", "balanced", "strong", "intensity", "haptic", "mouse"]),
-        SettingsSearchEntry(
-            id: "haptics.style", title: "Style",
-            subtitle: "Pick single tap, double tap or long roll for break and notice pulses.",
-            panelTitle: "Haptics", section: .haptics,
-            keywords: ["single tap", "double tap", "long roll", "pattern", "haptic"]),
-        SettingsSearchEntry(
-            id: "haptics.length", title: "Length",
-            subtitle: "Set how long break and notice haptic cues repeat.",
-            panelTitle: "Haptics", section: .haptics,
-            keywords: ["short", "medium", "long", "duration", "haptic"]),
-        SettingsSearchEntry(
-            id: "haptics.try", title: "Try haptic feedback",
-            subtitle: "Preview your chosen haptic pattern right now.",
-            panelTitle: "Haptics", section: .haptics,
-            keywords: ["test mouse", "preview", "haptic", "mx master"]),
+        ] + hapticsEntries + [
 
         // Sessions & Goals
         SettingsSearchEntry(
@@ -162,6 +199,16 @@ extension SettingsSearchEngine {
             subtitle: "Start focus automatically in work apps and pause in break apps.",
             panelTitle: "Automatic sessions", section: .automatic,
             keywords: ["automatic sessions", "auto start", "detect", "front app"]),
+        SettingsSearchEntry(
+            id: "auto.dwell", title: "Start automatic session after",
+            subtitle: "How long focused work must hold before an automatic session begins.",
+            panelTitle: "Automatic sessions", section: .automatic,
+            keywords: ["auto start", "dwell", "wait", "automatic sessions"]),
+        SettingsSearchEntry(
+            id: "auto.quietreading", title: "Count reading & AI tools with light typing",
+            subtitle: "Keep Coding, Writing & AI and Design apps qualifying while reading or waiting on an AI.",
+            panelTitle: "Automatic sessions", section: .automatic,
+            keywords: ["reading", "ai", "passive", "browser", "media veto", "automatic sessions"]),
         SettingsSearchEntry(
             id: "auto.limit", title: "Stop a paused automatic session after",
             subtitle: "End an automatic session once paused for this long.",

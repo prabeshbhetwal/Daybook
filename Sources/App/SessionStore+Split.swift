@@ -109,9 +109,16 @@ extension SessionStore {
         let back = state.removedRecords ?? [], out = state.addedRecords ?? []
         guard !waitsForOwedWork(on: Set((back + out).map(\.id)), blocked: blocked) else { return false }
         let present = Set(engine.archive.records.map(\.id)).subtracting(out.map(\.id))
-        guard !back.isEmpty, back.allSatisfy({ !present.contains($0.id) }) else {
-            publishCorrectionError("That session is already back, or its stretches were rewritten since. Reopen the day to see it.")
-            return false
+        if state.restructure == .addition {
+            guard !out.isEmpty, out.allSatisfy({ engine.archive.records.contains($0) }) else {
+                publishCorrectionError("That logged session has already been removed or changed. Reopen the day to see it.")
+                return false
+            }
+        } else {
+            guard !back.isEmpty, back.allSatisfy({ !present.contains($0.id) }) else {
+                publishCorrectionError("That session is already back, or its stretches were rewritten since. Reopen the day to see it.")
+                return false
+            }
         }
         // The second part's note lives in the sidecar and goes with its record; Merge Back refuses such a part too.
         if state.restructure == .split, let tail = state.restructuredParts?.tail,
@@ -125,7 +132,9 @@ extension SessionStore {
         } ?? []
         let done = engine.commitCorrection(before: before, removing: out, adding: back, fields: corrections.filter { $0.id != state.id },
                                            owing: owedWork(steps) + owedForgetting(state))
-        let landed = done || back.allSatisfy { engine.archive.records.contains($0) }
+        let landed = done || (state.restructure == .addition
+            ? out.allSatisfy { !engine.archive.records.contains($0) }
+            : back.allSatisfy { engine.archive.records.contains($0) })
         let labelsOwed = landed && state.restructure == .rewrite ? aiLabelsFollowUndo(of: back) : nil
         let finished = finishRestructure(done: done, landed: landed, retry: .undo(state))
         // The label file did not follow the records back: said, and Retry of this Undo finishes it (`undo`).
@@ -194,7 +203,7 @@ extension SessionStoreCorrectionState {
         case .merge?:
             guard let head = added.first?.id, let tail = removed.first(where: { $0.id != head }) else { return nil }
             return (head, tail)
-        case .removal?, .rewrite?, nil:
+        case .removal?, .rewrite?, .addition?, nil:
             return nil
         }
     }
@@ -205,6 +214,7 @@ extension SessionStoreCorrectionState {
         case .split?: return "Session split"
         case .merge?: return "Sessions merged"
         case .rewrite?: return "Category changed"
+        case .addition?: return "Session logged"
         case .removal?, nil: return "Session removed"
         }
     }

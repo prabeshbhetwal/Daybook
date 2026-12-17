@@ -6,6 +6,7 @@ import SwiftUI
 /// dragged: a slider that moved under the pointer would carry the drag with it.
 struct ZoomControl: View {
     @ObservedObject var model: SettingsModel
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     /// What the slider and the percent show: the pointer's position during a
     /// drag, the model's zoom otherwise.
     @State private var draft: Double
@@ -81,7 +82,6 @@ struct ZoomControl: View {
     /// slot, so it never pushes the row about as it comes and goes.
     private var resetButton: some View {
         let atDefault = percent == InterfaceZoom.defaultPercent
-        let resetGlyphs = model.appShortcut(for: .actualSize)?.glyphs
         return Button { model.interfaceZoom = 1 } label: {
             Image(systemName: "arrow.counterclockwise")
                 .font(Tokens.Typography.label)
@@ -92,7 +92,7 @@ struct ZoomControl: View {
         }
         .buttonStyle(StoryPressStyle(hovers: true,
                                      cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
-        .help(resetGlyphs.map { "Actual Size (\($0))" } ?? "Actual Size")
+        .help(shortcuts.tooltip("Actual Size", for: .actualSize))
         .accessibilityLabel("Actual size")
         .accessibilityHint("Sets the zoom back to 100 percent")
         .opacity(atDefault ? 0 : 1)

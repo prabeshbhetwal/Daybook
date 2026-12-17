@@ -26,6 +26,7 @@ struct InsightReadingKey: Hashable {
     let minute: Int
     let agentGoalRule: AgentGoalRule
     let purposeOverridesDigest: String
+    let appPurposeGeneration: UInt64
     let activityRuleVersion: UInt64
     let live: SessionStore.LiveSessionKey
 }
@@ -94,15 +95,24 @@ extension SessionStore {
                                  calendar: Calendar) -> InsightReadingKey {
         let day = calendar.startOfDay(for: anchor)
         let today = calendar.startOfDay(for: now())
-        let anchorEnd = calendar.date(byAdding: .day, value: 1, to: day) ?? day
-        let liveTouchesAnchor = engine.runningSpan.map { $0.start < anchorEnd } ?? false
-        let minute = (day >= today || liveTouchesAnchor)
+        let clampedAnchor = min(today, day)
+        let anchorBounds: DateInterval?
+        switch scope {
+        case .day: anchorBounds = calendar.dateInterval(of: .day, for: clampedAnchor)
+        case .week: anchorBounds = calendar.dateInterval(of: .weekOfYear, for: clampedAnchor)
+        case .month: anchorBounds = calendar.dateInterval(of: .month, for: clampedAnchor)
+        }
+        let includesToday = anchorBounds.map { today >= $0.start && today < $0.end } ?? (day >= today)
+        let rangeEnd = anchorBounds?.end ?? (calendar.date(byAdding: .day, value: 1, to: day) ?? day)
+        let liveTouchesRange = engine.runningSpan.map { $0.start < rangeEnd } ?? false
+        let minute = (includesToday || liveTouchesRange)
             ? Int(now().timeIntervalSinceReferenceDate / 60) : 0
         let live = minute != 0 ? liveSessionKey : .idle
         return InsightReadingKey(scope: scope, anchor: day, limit: limit,
                                  evidence: evidenceRevision, minute: minute,
                                  agentGoalRule: engine.store.agentGoalRule,
                                  purposeOverridesDigest: SessionActivityShape.digest(engine.store.purposeOverrides),
+                                 appPurposeGeneration: AppPurposeCatalog.shared.generation,
                                  activityRuleVersion: engine.store.activityRuleVersion,
                                  live: live)
     }
@@ -121,6 +131,7 @@ extension SessionStore {
                                      facts: insightRangeFacts(periods: periods, scope: scope,
                                                               calendar: calendar))
         insightReadingCache[key] = reading
+        insightReadingCacheOrder.removeAll { $0 == key }
         insightReadingCacheOrder.append(key)
         while insightReadingCacheOrder.count > 8 {
             insightReadingCache.removeValue(forKey: insightReadingCacheOrder.removeFirst())
@@ -144,6 +155,7 @@ extension SessionStore {
                                              scope: scope,
                                              calendar: calendar)
         insightFactsCache[key] = facts
+        insightFactsCacheOrder.removeAll { $0 == key }
         insightFactsCacheOrder.append(key)
         while insightFactsCacheOrder.count > 8 {
             insightFactsCache.removeValue(forKey: insightFactsCacheOrder.removeFirst())
@@ -314,7 +326,9 @@ extension SessionStore {
                 // The card's own accounting: focus with app use recorded.
                 let credit = categoryCredit(on: dayKey,
                                             usage: usageByDay[dayKey] ?? [],
-                                            records: recordsByDay[dayKey] ?? [])
+                                            records: recordsByDay[dayKey] ?? [],
+                                            onlyTypes: goalTypes,
+                                            cacheActivity: false)
                 for type in goalTypes where (credit[type.rawValue] ?? 0) >= (type.dailyGoal ?? .infinity) {
                     met[type, default: 0] += 1
                 }

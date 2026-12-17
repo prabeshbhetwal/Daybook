@@ -372,9 +372,11 @@ struct WelcomeCoachCard: View {
                     }
                     .frame(maxHeight: permissionsMaxHeight)
                 }
+                #if !MAS_BUILD
                 if card.showsAgentSetup {
                     OnboardingAgentSetupCard(agentActivity: agentActivity)
                 }
+                #endif
                 if let note = card.note { self.note(note) }
             }
         }

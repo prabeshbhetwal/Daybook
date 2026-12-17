@@ -23,9 +23,9 @@ struct FocusBreakButtons: View {
     @ViewBuilder private var buttons: some View {
         FocusActionButton(title: "End Break", symbol: "stop.fill", prominent: true,
                           fillsWidth: fillsWidth) { store.endBreak() }
-            .help(store.isIdle
-                  ? "Ends the break\(SessionShortcut.takeBreak.tooltipSuffix)"
-                  : "Ends the break and goes back to your session\(SessionShortcut.takeBreak.tooltipSuffix)")
+            .help(shortcuts.tooltip(
+                store.isIdle ? "Ends the break" : "Ends the break and goes back to your session",
+                for: .takeBreak))
         FocusActionButton(title: BreakChoice.extend.title, symbol: "clock.badge.plus",
                           spoken: BreakChoice.extend.spoken, fillsWidth: fillsWidth) {
             store.extendBreak()
@@ -51,7 +51,7 @@ struct FocusTakeBreakMenu: View {
             FocusActionButton(title: "Take a Break", symbol: "cup.and.saucer", iconOnly: compact) {
                 store.startBreak()
             }
-            .help("Starts \(BreakChoice.startPhrase(minutes: minutes)) break\(SessionShortcut.takeBreak.tooltipSuffix)")
+            .help(shortcuts.tooltip("Starts \(BreakChoice.startPhrase(minutes: minutes)) break", for: .takeBreak))
             .accessibilityHint("Starts \(BreakChoice.startPhrase(minutes: minutes)) break")
             Menu {
                 ForEach(BreakChoice.options, id: \.length) { option in

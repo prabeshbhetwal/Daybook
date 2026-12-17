@@ -175,25 +175,32 @@ struct IntegrityNotice: View {
 /// second while anything is live, and a menu redrawn while it is open loses
 /// the item under the pointer: the highlight blinks off each second. A menu
 /// is wrapped in one of these, keyed by everything it shows, so it redraws
-/// only when that does. Nothing inside may observe the store itself. The
-/// zoom counts as content: the menu's sizes and fonts were read in the
-/// parent's body at one zoom, so a new zoom draws it again.
+/// only when that does. Nothing inside may observe the store itself. Both
+/// interface zoom and OLED screen mode count as content: the menu's sizes,
+/// fonts and colours were read in the parent's body at one setting, and Dark
+/// and OLED share `.darkAqua`, so a change of zoom or OLED draws it again.
 struct RedrawsOn<Value: Equatable, Content: View>: View, Equatable {
     let value: Value
     let content: Content
     /// The zoom `content` was built at, read where this is made: in the
     /// parent's body, so a change of zoom reaches it.
     let zoom: Int
+    /// Whether OLED monochrome was active when `content` was built, read in
+    /// the parent's body so Dark ↔ OLED transitions reach it.
+    let isOLED: Bool
 
     init(value: Value, content: Content) {
         self.value = value
         self.content = content
         zoom = ZoomModel.shared.percent
+        isOLED = OLEDAppearanceModel.shared.isOLED
     }
 
     var body: some View { content }
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.value == rhs.value && lhs.zoom == rhs.zoom }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.value == rhs.value && lhs.zoom == rhs.zoom && lhs.isOLED == rhs.isOLED
+    }
 }
 
 extension View {

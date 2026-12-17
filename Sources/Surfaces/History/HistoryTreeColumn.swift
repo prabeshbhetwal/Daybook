@@ -32,9 +32,10 @@ struct HistoryTree: View {
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
                 // The count is in the field; the headline below adds it up.
-                HistoryFindBar(store: store, focusRequest: navigation.historySearchFocusRequest,
-                               pendingFocus: navigation.pendingHistorySearchFocus,
-                               onConsumeFocus: { navigation.consumeHistorySearchFocus() },
+                HistoryFindBar(store: store,
+                               focusRequest: navigation.historySearchFocusRequest,
+                               hasPendingFocus: navigation.hasPendingHistorySearchFocus,
+                               onConsumeFocusRequest: { navigation.consumeHistorySearchFocus() },
                                matchCount: searched.map { Self.fieldCount($0, lens: lens) },
                                rescue: navigation.searchRescue)
                     .coachAnchor(.search)

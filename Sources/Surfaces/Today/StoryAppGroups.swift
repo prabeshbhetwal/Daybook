@@ -55,7 +55,7 @@ struct StoryAppGroups: View {
         HStack(spacing: Tokens.Space.s) {
             Image(systemName: group.purpose.symbolName)
                 .font(Tokens.Typography.caption)
-                .foregroundStyle(.white)
+                .foregroundStyle(Tokens.Colour.onFocus)
                 .frame(width: 20.zoomed, height: 20.zoomed)
                 .background(Tokens.Palette.purpose(group.purpose),
                             in: RoundedRectangle(cornerRadius: Tokens.Radius.mark))

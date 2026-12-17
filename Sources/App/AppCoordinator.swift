@@ -29,7 +29,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // keeps the plain idle timer, whatever the Mac running it is doing.
         let created = SessionStore(engine: engine, powerMonitor: powerMonitor, idle: .system)
         // The engine's own preferences, `UserDefaults.standard`: the site signal's consent and the AI switch live beside them.
-        created.installSiteSignal(defaults: .standard); created.installCategoryAssistant(defaults: .standard)
+        #if !MAS_BUILD
+        created.installSiteSignal(defaults: .standard)
+        #endif
+        created.installCategoryAssistant(defaults: .standard)
         return created
     }()
     /// The Site signal panel's model, on the preferences the store's reader was installed with above.
@@ -51,7 +54,13 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// is on. Reads the setting at each pulse, so the switch takes effect at once.
     private(set) lazy var haptics = HapticPlayer(
         isEnabled: { [weak self] in self?.engine.store.hapticsEnabled ?? false },
-        mouse: MXMaster4Link(),
+        mouse: {
+            #if MAS_BUILD
+            return NoOpMouseHapticLink()
+            #else
+            return MXMaster4Link()
+            #endif
+        }(),
         profile: { [weak self] in self?.engine.store.hapticProfile ?? .standard })
     /// The Settings window's model. Writes go to the same preferences the
     /// engine reads; `onChange` refreshes every surface that shows them.
@@ -95,11 +104,15 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     let reopenRequests = PassthroughSubject<Void, Never>()
     /// The updater starts with the first thing that asks for it (the menu's
     /// command, or launch) and only ever in the running app.
+    #if !MAS_BUILD
     private(set) lazy var updater = AppUpdater()
+    #endif
     private let backups = BackupScheduler()
     /// A second copy launched while this one runs asks it to come forward.
     private var secondLaunchObserver: NSObjectProtocol?
     private var sheetQuitObserver: NSObjectProtocol?
+    private var appearanceObservation: NSKeyValueObservation?
+    private var osThemeObserver: NSObjectProtocol?
     /// SwiftUI's window actions, handed over by the scene. They live here, not
     /// in the menu bar icon's view, so they still work with the icon hidden.
     var windowOpener: WindowOpener?
@@ -108,6 +121,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     var mainWindowOpen = false {
         didSet { if mainWindowOpen != oldValue { applyPresence() } }
     }
+    /// Whether the Settings window is open: shown, or minimised to the Dock.
+    var settingsWindowOpen = false {
+        didSet { if settingsWindowOpen != oldValue { applyPresence() } }
+    }
+    /// True while either the main window or Settings is open.
+    var anyWindowOpen: Bool { mainWindowOpen || settingsWindowOpen }
 
     /// Input density, fed only at event boundaries — app activation, lock,
     /// unlock, wake — and never on a timer. A repeating timer would be the only
@@ -134,8 +153,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// True while `breakHUD` currently shows a Pomodoro work-complete notice,
     /// so `onPomodoroHUDDismiss` never dismisses an unrelated break HUD.
     @MainActor private var showingPomodoroHUD = false
+    #if DAYBOOK_VERIFICATION
     /// Holds the `--preview-away card` window so it is not released.
     @MainActor private var previewWindow: NSWindow?
+    #endif
     /// Whether the screen is locked, as the notifications have told us. A
     /// display waking behind a lock — a notification, a lid opened to a
     /// password field, a dark wake — is not the user back; the unlock is.
@@ -201,12 +222,16 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let usageSnapshot = store.effectiveUsageSnapshot ?? AppUsageSnapshot(archive: usage, tracker: tracker)
         let window = (start: moment.addingTimeInterval(-FocusConstants.focusWindow),
                       end: moment)
-        let score = FocusScorer(purposeOverrides: engine.store.purposeOverrides)
+        let score = FocusScorer(
+            purposeOverrides: engine.store.purposeOverrides,
+            allowQuietFocusedApps: engine.store.autoSessionsIncludeQuietReading,
+            watchedApps: store.currentWatchedApps)
             .score(segments: usageSnapshot.sessions, activity: density.activity, window: window)
 
-        // Rebuilt each pass so a break length changed in settings takes effect
-        // rather than being frozen at whatever it was on first use.
+        // Rebuilt each pass so a break length or start wait changed in settings
+        // takes effect rather than being frozen at whatever it was on first use.
         detector.autoSessionPauseLimit = engine.store.autoSessionPauseLimit
+        detector.startDwell = engine.store.autoStartDwell
         // Learned per app: sessions the user keeps make the app quicker to
         // start for that app, sessions they undo make it slower.
         detector.startThreshold = PurposeLearner(signals: engine.store.autoStartLearning)
@@ -234,7 +259,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             let decision = detector.evaluate(score: score, at: moment,
                                              sessionRunning: engine.state != .idle,
                                              sessionWasAutoStarted: engine.activeIsAuto,
-                                             enginePaused: engine.state.isPaused)
+                                             enginePaused: engine.state.isPaused,
+                                             holdQualifyingRun: store.isAgentActivelyWorking)
             apply(decision)
         } else if engine.store.automationMode != .activityRules {
             // While absent during an existing session, leave detector's
@@ -564,25 +590,29 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Replaying the welcome tour reveals the main window on Story so the
-    /// coach overlay is immediately visible even when started from Settings.
-    private func replayWelcome(from chapter: FirstRunChapter? = nil) {
+    /// Settings is its own window and the welcome points at the story, so
+    /// replaying or continuing the tour closes Settings, returns to Story and
+    /// brings the main window forward.
+    func replayWelcome(from chapter: FirstRunChapter? = nil) {
         Task { @MainActor in
-            self.mainWindow.returnToStory()
-            self.firstRun.begin(at: chapter)
-            self.windowOpener?.reopen()
+            self.presentWelcomeTour(from: chapter)
         }
     }
 
     /// A Mac with history has plainly met the app before, whatever the flag
     /// says, so the build that first ships a welcome does not ambush anybody
-    /// already using it. `--onboarding` forces it for inspection.
+    /// already using it. `--onboarding` forces it for inspection in verification builds.
     private func presentWelcomeIfNew() {
+        #if DAYBOOK_VERIFICATION
+        let forced = CommandLine.arguments.contains("--onboarding")
+        #else
+        let forced = false
+        #endif
         guard FirstRunGate.shouldWelcome(
             onboarded: engine.store.hasOnboarded,
             hasSessionHistory: !engine.archive.records.isEmpty,
             hasUsageHistory: usage.hasSessions,
-            forced: CommandLine.arguments.contains("--onboarding")) else {
+            forced: forced) else {
             return
         }
         firstRun.begin()
@@ -598,6 +628,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let displayAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
         store.screenLocked = screenLocked
         applyApplicationAppearance(settings.appearancePreference)
+        observeOSAppearanceForAppIcon()
         ZoomModel.shared.apply(percent: InterfaceZoom.nearestPercent(toScale: settings.interfaceZoom))
         machineEvents.start(evidence: LaunchEvidence.gather(now: Date()))
         store.machineEventLog = machineEvents.log
@@ -622,7 +653,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         store.readWatching = { [weak engine] in
             WatchDetector.read(overrides: engine?.store.purposeOverrides ?? [:])
         }
+        #if !MAS_BUILD
         store.readWorkTraffic = WorkTrafficReader.read
+        #endif
         AgentPings.listen { [weak store] in store?.lastAgentPing = Date() }
         store.attach(agentActivity: agentActivity)
         // Apps the purpose rules do not know fall back to what they declare
@@ -631,8 +664,16 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         store.attach(tracker: tracker, usage: usage)
         // A break restored at launch is still a break: nothing records until it ends.
         if store.isOnBreak { tracker.suspend() }
-        store.onDeferredAutomationReady = { [weak self] in self?.scheduleAutomation() }
+        store.onDeferredAutomationReady = { [weak self] in
+            self?.sampleInput()
+            self?.scheduleAutomation()
+        }
         store.onAutomationStateChanged = { [weak self] in self?.scheduleAutomation() }
+        store.onAutomationHeartbeat = { [weak self] in
+            guard let self, !self.screenLocked, !self.machineSleeping, !self.store.isAwaitingPresence else { return }
+            self.sampleInput()
+            self.scheduleAutomation()
+        }
         store.onActivityChoiceSelected = { [weak self] ruleID in
             guard let self else { return }
             if self.activityAutomation.choose(ruleID: ruleID, using: self.activityRuleInput()) == nil {
@@ -646,11 +687,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         store.refresh()
         observeWindowRequests()
         applyPresence()
+        #if !MAS_BUILD
         updater.isBusy = { [weak self] in
             self.map { AppUpdater.wouldLoseWork(store: $0.store, settings: $0.settings) } ?? false
         }
         updater.onRelaunch = { [weak self] in self?.machineEvents.markUpdateRelaunch() }
-        settings.updater = updater; settings.aiCategories = AICategorySource(setting: AIAssignSetting(defaults: .standard), labels: store.aiLabelStore)
+        settings.updater = updater
+        #endif
+        settings.aiCategories = AICategorySource(setting: AIAssignSetting(defaults: .standard), labels: store.aiLabelStore)
         settings.readAppCategorySuggestions = { [weak self] in self?.store.appCategorySuggestions() ?? [] }
         // New or not by the welcome's own rule: recorded app use alone makes
         // an install an existing one, so its history is not uploaded unasked.
@@ -672,7 +716,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             self.presentWelcomeIfNew()
             self.awayPrompter.start()
+            #if DAYBOOK_VERIFICATION
             self.openRequestedPreview()
+            #endif
         }
         engine.onAwayQuestionNeedsAttention = { [weak self] in
             Task { @MainActor in self?.awayPrompter.reopenIfPending() }
@@ -830,16 +876,17 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     @MainActor private func showPomodoroWorkDone(_ pomo: ActivePomodoro) {
-        showingPomodoroHUD = true
         breakHUD.show(AppCoordinator.pomodoroWorkDoneContent(pomo, store: store) { [weak self] in
             MainActor.assumeIsolated { self?.showingPomodoroHUD = false }
         })
+        showingPomodoroHUD = true
         if engine.store.pomodoroWorkEndSound {
             NSSound(named: FocusConstants.pomodoroWorkEndSoundName)?.play()
         }
         haptics.play(.breakDue)
     }
 
+    #if DAYBOOK_VERIFICATION
     /// `--preview-away quick|full|card|past`: shows the away prompt, or the main
     /// window at a pending card or a past day, without clicking through the
     /// menu-bar extra first.
@@ -867,6 +914,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
+    #endif
 
     /// Always quits. First it notes why, while the quit's Apple event is still
     /// the current one: only that event says restart, shut down or log out,
@@ -889,6 +937,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         agentActivity.shutdown()
         monitor.stop()
         hotKey.unregister()
+        appearanceObservation?.invalidate()
+        appearanceObservation = nil
+        if let osThemeObserver {
+            DistributedNotificationCenter.default().removeObserver(osThemeObserver)
+            self.osThemeObserver = nil
+        }
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
@@ -918,6 +972,27 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// remain pinned for the running macOS app.
     private func applyApplicationAppearance(_ preference: AppearancePreference) {
         preference.apply(to: NSApp)
+        DaybookAppIcon.syncApplicationIcon(for: NSApp)
+    }
+
+    /// Keeps the running app icon (`NSApp.applicationIconImage`) aligned with
+    /// macOS Appearance changes on macOS 14–15. On macOS 26+, the OS renders
+    /// the compiled `Assets.car` icon natively across Light, Dark, Clear, and
+    /// Tinted Liquid Glass modes.
+    private func observeOSAppearanceForAppIcon() {
+        guard !DaybookAppIcon.usesNativeAssetCatalogIcon else { return }
+        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.initial, .new]) { _, _ in
+            DispatchQueue.main.async {
+                DaybookAppIcon.syncApplicationIcon(for: NSApp)
+            }
+        }
+        osThemeObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil,
+            queue: .main
+        ) { _ in
+            DaybookAppIcon.syncApplicationIcon(for: NSApp)
+        }
     }
 
     /// Captures the frontmost app without recording it. The candidate becomes
@@ -1066,7 +1141,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                 return
             }
             self.machineSleeping = false
-            self.store.noteMachineWake()
+            self.store.noteDisplayWake()
             self.prepareTrackingResume()
             self.store.refresh()
             self.sampleInput()

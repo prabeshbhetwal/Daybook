@@ -23,7 +23,7 @@ extension SettingsModel {
             resetAllAppShortcuts()
 
         case .haptics:
-            hapticsEnabled = true
+            hapticsEnabled = false
             hapticStrength = HapticProfile.standard.strength
             hapticStyle = HapticProfile.standard.style
             hapticDuration = HapticProfile.standard.duration
@@ -40,6 +40,8 @@ extension SettingsModel {
 
         case .automatic:
             autoSessionsEnabled = false
+            autoStartDwell = FocusConstants.autoStartDwell
+            autoSessionsIncludeQuietReading = true
             autoSessionPauseLimit = FocusConstants.defaultAutoSessionPauseLimit
 
         case .activities:
@@ -81,7 +83,9 @@ extension SettingsModel {
         case .aiAgents:
             agentQuietPolicy = .trackSeparately
             agentUnattendedLimit = FocusConstants.defaultAgentUnattendedLimit
+            #if !MAS_BUILD
             noticesAppsAtWork = true
+            #endif
             showsAskButton = true
             askPlacement = .sheet
             if ModelGate.modelAvailable {
@@ -98,13 +102,18 @@ extension SettingsModel {
             showsTimelineLabels = true
             expandsEntryDetails = false
             quietFold = FocusConstants.defaultQuietFold
+            looseGapBridge = FocusConstants.defaultLooseGapBridge
             railAppCount = FocusConstants.defaultMenuApps
             menuSessionCount = FocusConstants.defaultMenuSessions
 
         case .updates:
+            #if !MAS_BUILD
             checksForUpdatesAutomatically = true
             updateFrequency = .weekly
             updateInstallMode = .askFirst
+            #else
+            break
+            #endif
 
         case .labs:
             offersHandOff = false

@@ -50,10 +50,10 @@ enum ChromeSessionControl {
 struct StoryChromeBar: View {
     @ObservedObject var store: SessionStore
     @ObservedObject var navigation: MainWindowModel
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     /// Whether Ask's button is in the bar: Ask can run on this Mac and the
     /// Settings switch is on.
     var showsAsk = false
-    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     @FocusState private var focusedControl: StoryChromeFocus?
     /// The activity field in the bar, so ⌘7 and the tour can hand it the cursor.
     @FocusState private var intentFocused: Bool
@@ -111,20 +111,22 @@ struct StoryChromeBar: View {
                    value: navigation.workspace)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Toolbar")
-        .onChange(of: navigation.focusRestorationRequest) { _, target in
+        .onChange(of: navigation.workspace) { _, workspace in
+            if workspace != .story { intentFocused = false }
+        }
+        .onChange(of: navigation.focusRestorationRequest, initial: true) { _, target in
             guard let target else { return }
-            switch target {
-            case .sessionControls:
-                // The field is only in the story's bar; History has the pill.
-                // Defer a run-loop turn when switching from History so FocusHero mounts first.
-                if navigation.workspace == .story {
-                    DispatchQueue.main.async { intentFocused = true }
-                } else {
-                    focusedControl = .session
-                }
-            case .settings: focusedControl = .settings
-            }
             navigation.consumeFocusRestorationRequest()
+            // Switching from History mounts FocusHero on this pass; wait one
+            // run-loop turn so its activity field exists before taking focus.
+            DispatchQueue.main.async {
+                switch target {
+                case .sessionControls:
+                    // The field is only in the story's bar; History has the pill.
+                    if navigation.workspace == .story { intentFocused = true } else { focusedControl = .session }
+                case .settings: focusedControl = .settings
+                }
+            }
         }
         .onChange(of: intentFocused) { _, focused in if focused { navigation.noteActivityFieldEngaged() } }
         // ⌘J: the calendar is on History's chrome, which this request has

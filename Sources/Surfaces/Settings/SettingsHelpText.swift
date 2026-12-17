@@ -6,7 +6,7 @@ import Foundation
 /// as the panel shows it, and says what changes for the person, in plain words.
 enum SettingsHelpText {
     static var groups: [String: [HelpEntry]] {
-        [
+        var map: [String: [HelpEntry]] = [
             "Menu bar, Dock and login": menuBar, "Ask Daybook": ask,
             "Global shortcut": globalShortcutHelp, "Window shortcuts": windowShortcutsHelp,
             "Haptics": haptics, "Confirmations": confirmations, "Interface": interface, "Story": story,
@@ -14,7 +14,6 @@ enum SettingsHelpText {
             "On-device AI": onDeviceAIPanel, "Automatic sessions": automatic,
             "Activity rules": activityRules, "App categories": appCategories, "Rules": rules, "New rule": ruleForm, "Edit rule": ruleForm,
             "Stepping away": steppingAway, "Apps working for you": appsWorking,
-            "AI coding tools": aiCodingTools,
             "Reminders": reminders, "Weekday plan": weekdayPlan, "Overrides": overrides,
             "Working hours": workingHours, "Eyes and long stretches": eyesAndStretches,
             "When a break ends": breakEnds,
@@ -22,25 +21,35 @@ enum SettingsHelpText {
             "Pomodoro in the menu bar": pomodoroMenuBar,
             "Pomodoro sessions and pauses": pomodoroSessions,
             "Pomodoro breaks and alerts": pomodoroBreaks,
-            "App use": appUse, "Daily goals": dailyGoals, "Privacy": privacy, "Backups": backups, "Automatic updates": updates
+            "App use": appUse, "Daily goals": dailyGoals, "Privacy": privacy, "Backups": backups
         ]
+        #if !MAS_BUILD
+        map["AI coding tools"] = aiCodingTools
+        map["Automatic updates"] = updates
+        #endif
+        return map
     }
 
     /// Panels with no info mark, because each already says all it does.
-    static let unexplained: Set<String> = [
-        // Buttons that replay the welcome tour, under a line saying how long it takes.
-        "Getting started",
-        // The folder's path and a button that shows it in Finder; nothing to set.
-        "Data folder",
+    static var unexplained: Set<String> {
+        var set: Set<String> = [
+            // Buttons that replay the welcome tour, under a line saying how long it takes.
+            "Getting started",
+            // The folder's path and a button that shows it in Finder; nothing to set.
+            "Data folder",
+            // The version, the build and a recovery report, to read; nothing to set.
+            "Diagnostics",
+            // Hand off: the switch's own line and the line under it say what a hand-off does and how it ends.
+            "Hand off to agent",
+            // Each permission row states its live status, what feature uses it and how to fix it.
+            "Permissions"
+        ]
+        #if !MAS_BUILD
         // Each row says what is read and kept, in the consent sheet's words; a card would restate them.
-        "Site signal",
-        // The version, the build and a recovery report, to read; nothing to set.
-        "Diagnostics",
-        // Labs: the switch's own line and the line under it say what a hand-off does and how it ends.
-        "Hand off to agent",
-        // Each permission row states its live status, what feature uses it and how to fix it.
-        "Permissions"
-    ]
+        set.insert("Site signal")
+        #endif
+        return set
+    }
 
     // MARK: - General
 
@@ -103,8 +112,8 @@ enum SettingsHelpText {
 
     static let interface: [HelpEntry] = [
         HelpEntry("Appearance", """
-            Light or Dark sets how Daybook looks. System follows your Mac, so Daybook changes when your \
-            Mac does.
+            Light, Dark or OLED sets how Daybook looks. OLED uses pure black surfaces with refined monochrome ink and quiet hairlines. \
+            System follows your Mac, so Daybook changes when your Mac does.
             """),
         HelpEntry("Interface density", """
             Compact fits more on the screen, with less space between things. Comfortable gives everything \
@@ -129,6 +138,10 @@ enum SettingsHelpText {
             Gaps, and app use outside your sessions, fold into one line you can open. If you set 3 rows, \
             three or more such rows in a row become one line. Never shows every row.
             """),
+        HelpEntry("Group loose app use across pauses", """
+            Combines outside-session app stretches separated by short no-input pauses into one Story card. \
+            Only active app time counts towards the card total.
+            """),
         HelpEntry("Apps shown in a card", """
             How many apps the Top apps card lists in the Story and History. If you set 4, you see your top \
             4 apps.
@@ -139,6 +152,28 @@ enum SettingsHelpText {
             """)
     ]
 
+    #if MAS_BUILD
+    static let haptics: [HelpEntry] = [
+        HelpEntry("Haptic feedback", """
+            Your trackpad gives a small tap at moments such as a session starting or stopping, a break being \
+            due or over, or your goal being reached.
+            """),
+        HelpEntry("Strength", """
+            Chooses how gentle or firm alerts feel on your trackpad, from a light whisper tap to a sharper knock.
+            """),
+        HelpEntry("Style", """
+            Picks the pattern used for break reminders and notices: one crisp tap, a quick double tap or a \
+            longer rolling pulse. Small interface taps stay single.
+            """),
+        HelpEntry("Length", """
+            Sets how long break and notice cues repeat, from one short beat to a longer sequence that is \
+            harder to miss while typing or moving the pointer.
+            """),
+        HelpEntry("Try haptic feedback", """
+            Try plays a break pulse on your trackpad now using your chosen strength, style and length.
+            """)
+    ]
+    #else
     static let haptics: [HelpEntry] = [
         HelpEntry("Haptic feedback", """
             Your trackpad, or a Logitech MX Master 4 mouse, gives a small tap at moments such as a session \
@@ -161,6 +196,7 @@ enum SettingsHelpText {
             blocked access to the mouse.
             """)
     ]
+    #endif
 
     // MARK: - Sessions
 
@@ -260,6 +296,14 @@ enum SettingsHelpText {
             Daybook starts a focus session by itself after about 5 minutes in work apps, such as a code \
             editor, and pauses it when you move to a break app, such as a video player. You can undo one it \
             started.
+            """),
+        HelpEntry("Start automatic session after", """
+            How long focused work must last before Daybook starts a session on its own. Once that time is \
+            reached, the session is backdated to when you began.
+            """),
+        HelpEntry("Count reading & AI tools with light typing", """
+            Keeps Coding, Writing & AI and Design apps qualifying while you read or wait for an AI reply. \
+            Browsers still pause a session when a video is playing.
             """),
         HelpEntry("Stop a paused automatic session after", """
             A session Daybook started by itself ends once it has been paused this long. If you set 10 \

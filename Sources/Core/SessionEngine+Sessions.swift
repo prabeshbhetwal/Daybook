@@ -14,11 +14,23 @@ extension SessionEngine {
         // If a second absence outgrew `longAwayCap` while awaiting a decision,
         // hold it here first so Stop or Reset ends the stretch where it began.
         if isAwaitingCorrection { holdSecondAbsence() }
-        // A question held at a second absence past the cap already stopped
-        // the stretch there; Stop or Reset must not stretch it to now.
+        // A question held at a second absence past the cap — or an unattended
+        // pause / open absence already past `longAwayCap` (e.g. overnight Step
+        // Away or Pause with the ticker stopped) — already stopped the stretch
+        // where the user left; Stop, Start, or Reset must not stretch it to now.
         // Likewise, a declared hand-off past its unattended limit stops at the
         // limit so overflow is never silently credited to the "You" lane.
-        let held = isAwaitingCorrection ? pauseStartDate : nil
+        let held: Date? = {
+            if isAwaitingCorrection { return pauseStartDate }
+            if absenceOutgrewCap(), let began = pauseStartDate {
+                return awayInterval.map { min(began, max(pauseFloor, $0.start)) } ?? began
+            }
+            if let away = awayInterval, interval(from: away.start) >= store.longAwayCap {
+                let awayStart = max(pauseFloor, away.start)
+                return pauseStartDate.map { min($0, awayStart) } ?? awayStart
+            }
+            return nil
+        }()
         let handOffLimitEnd: Date? = {
             guard isHandedOff, let since = handOffSince,
                   !FocusConstants.isNever(store.agentUnattendedLimit) else { return nil }

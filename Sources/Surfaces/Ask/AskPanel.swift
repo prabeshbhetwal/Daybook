@@ -29,10 +29,10 @@ enum AskLayout {
 /// while they are the same, and the chat is drawn when `model` changes.
 struct AskPanel: View {
     @ObservedObject var model: AskModel
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     /// Where a source, in the text or in the list, opens, and what closes the panel.
     /// Not observed: the panel reads nothing of it.
     let navigation: MainWindowModel
-    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     var body: some View {
         VStack(spacing: 0) {

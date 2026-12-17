@@ -158,7 +158,8 @@ extension SessionStore {
         }
         return HistoryRowFactsBuilder.facts(
             rows: rows, top: state.top,
-            record: record.patched(live: liveToday(calendar), cachedToday: state.cachedToday, calendar: calendar),
+            record: record.patched(live: liveToday(calendar), cachedToday: state.cachedToday,
+                                   byDate: state.byDate, calendar: calendar),
             calendar: calendar)
     }
 

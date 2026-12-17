@@ -63,7 +63,22 @@ extension SessionEngine {
         state = .paused(reason: reason)
     }
 
+    /// Folds any open lock/sleep `awayInterval` into `pauseStartDate` and clears
+    /// `awayInterval` so exiting a pause never leaves a dangling away interval
+    /// that a subsequent `.idleObserved` or `resolveAway` would subtract again.
+    func foldOpenAwayIntoPause() {
+        guard let interval = awayInterval else { return }
+        let awayStart = min(max(interval.start, pauseFloor), now())
+        if let began = pauseStartDate {
+            if awayStart < began { pauseStartDate = awayStart }
+        } else {
+            pauseStartDate = awayStart
+        }
+        awayInterval = nil
+    }
+
     func leavePause() {
+        foldOpenAwayIntoPause()
         if let start = pauseStartDate {
             let end = now()
             totalPausedDuration += interval(from: start)
@@ -116,6 +131,7 @@ extension SessionEngine {
     /// was a break" does. Resuming the same stretch instead read "45 minutes"
     /// to someone who had been back for four. A shorter away stays a pause.
     func endDeclaredAway() {
+        foldOpenAwayIntoPause()
         guard let began = pauseStartDate else {
             state = .running
             return
@@ -165,6 +181,7 @@ extension SessionEngine {
     /// ago and the seconds since belong to whatever pause follows.
     func endWatchingPause(endingAt moment: Date? = nil) {
         cancelDwell()
+        foldOpenAwayIntoPause()
         let end = min(moment ?? now(), now())
         if let began = pauseStartDate {
             let watched = max(0, end.timeIntervalSince(began))
@@ -208,6 +225,7 @@ extension SessionEngine {
     /// live pause is lifted *without* banking it: `resolve` banks the same
     /// seconds itself.
     func endIdlePause() {
+        foldOpenAwayIntoPause()
         guard let began = pauseStartDate else {
             state = .running
             return

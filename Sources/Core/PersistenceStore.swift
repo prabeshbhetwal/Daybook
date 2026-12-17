@@ -14,6 +14,8 @@ final class PersistenceStore {
         static let dismissedAppCategorySuggestions = "fc.dismissedAppCategorySuggestions"
         static let dailyGoal = "fc.dailyGoal"
         static let autoSessions = "fc.autoSessions"
+        static let autoStartDwell = "fc.autoStartDwell"
+        static let autoSessionsIncludeQuietReading = "fc.autoSessionsIncludeQuietReading"
         static let rewardsEnabled = "fc.rewardsEnabled"
         static let hapticsEnabled = "fc.hapticsEnabled"
         static let hapticStrength = "fc.hapticStrength"
@@ -96,6 +98,7 @@ final class PersistenceStore {
         // Phase 1's reminder switches. Read through `legacyDisabledBreakTiers`; nothing writes it.
         static let breakTiersDisabled = "fc.breakTiersDisabled"
         static let quietFold = "fc.quietFold"
+        static let looseGapBridge = "fc.looseGapBridge"
         static let nameCategoryKept = "fc.nameCategoryKept"
         static let onboarded = "fc.onboarded"
         static let welcomeLeftAt = "fc.welcomeLeftAt"
@@ -106,6 +109,7 @@ final class PersistenceStore {
         static let backupSchedule = "fc.backupSchedule"
         static let backupRetention = "fc.backupRetention"
         static let backupFolder = "fc.backupFolder"
+        static let backupFolderBookmark = "fc.backupFolderBookmark"
         static let backupLog = "fc.backupLog"
         static let backupOfferPending = "fc.backupOfferPending"
         static let activePomodoro = "fc.activePomodoro"
@@ -832,6 +836,25 @@ final class PersistenceStore {
         set { defaults.set(newValue, forKey: Key.autoSessionPauseLimit) }
     }
 
+    /// How long sustained focused work must hold before heuristic automatic
+    /// sessions begin (backdated to the start of the qualifying run).
+    var autoStartDwell: TimeInterval {
+        get {
+            let stored = defaults.double(forKey: Key.autoStartDwell)
+            return stored >= 60 ? stored : FocusConstants.autoStartDwell
+        }
+        set { defaults.set(max(60, newValue), forKey: Key.autoStartDwell) }
+    }
+
+    /// When on (default), fixed focused apps (Coding, Writing & AI, Design)
+    /// keep qualifying during light-typing reading/AI-review stretches, and
+    /// passive browser reading does not trigger a media veto unless a media
+    /// playback assertion is active.
+    var autoSessionsIncludeQuietReading: Bool {
+        get { defaults.object(forKey: Key.autoSessionsIncludeQuietReading) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.autoSessionsIncludeQuietReading) }
+    }
+
     /// Quiet at the keyboard for this long pauses a running session.
     var idlePauseThreshold: TimeInterval {
         get {
@@ -1005,6 +1028,16 @@ final class PersistenceStore {
         set { defaults.set(newValue.storedPath, forKey: Key.backupFolder) }
     }
 
+    /// App-scoped security-scoped bookmark for a user-selected backup folder so
+    /// sandboxed builds retain write access across relaunches.
+    var backupFolderBookmark: Data? {
+        get { defaults.data(forKey: Key.backupFolderBookmark) }
+        set {
+            if let newValue { defaults.set(newValue, forKey: Key.backupFolderBookmark) }
+            else { defaults.removeObject(forKey: Key.backupFolderBookmark) }
+        }
+    }
+
     /// Whether the one-time offer to back up every day is still to be answered.
     var backupOfferPending: Bool {
         get { defaults.bool(forKey: Key.backupOfferPending) }
@@ -1044,6 +1077,16 @@ final class PersistenceStore {
             return max(0, stored)
         }
         set { defaults.set(max(0, newValue), forKey: Key.quietFold) }
+    }
+
+    /// Idle pauses up to this duration between outside-session app stretches
+    /// group into a single Story card without inventing active seconds.
+    var looseGapBridge: TimeInterval {
+        get {
+            let stored = defaults.double(forKey: Key.looseGapBridge)
+            return stored >= 60 ? stored : FocusConstants.defaultLooseGapBridge
+        }
+        set { defaults.set(max(60, newValue), forKey: Key.looseGapBridge) }
     }
 
     /// The category a fresh session starts under before you choose one.
@@ -1282,14 +1325,19 @@ final class PersistenceStore {
     /// Every preference this app stores, for a backup: its own `fc.` keys and
     /// nothing from the shared global domain.
     var backupSnapshot: [String: Any] {
-        defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("fc.") && !$0.key.hasPrefix(SiteSignalSettings.keyPrefix) && !AIAssignSetting.keys.contains($0.key) }
+        defaults.dictionaryRepresentation().filter {
+            $0.key.hasPrefix("fc.")
+                && $0.key != Key.backupFolderBookmark
+                && !$0.key.hasPrefix(SiteSignalSettings.keyPrefix)
+                && !AIAssignSetting.keys.contains($0.key)
+        }
     }
 
     /// Used by the self-test harness to leave no residue behind.
     func removeAll() {
         let keys = [Key.state, Key.overrides, Key.threshold, Key.name,
                     Key.menuSessions, Key.menuApps, Key.trackingDisabled,
-                    Key.purposeOverrides, Key.purposeOverrideChanges, Key.appPurposes, Key.dismissedAppCategorySuggestions, Key.dailyGoal, Key.autoSessions,
+                    Key.purposeOverrides, Key.purposeOverrideChanges, Key.appPurposes, Key.dismissedAppCategorySuggestions, Key.dailyGoal, Key.autoSessions, Key.autoStartDwell, Key.autoSessionsIncludeQuietReading,
                     Key.rewardsEnabled, Key.hapticsEnabled, Key.hapticStrength, Key.hapticStyle, Key.hapticDuration, Key.rewardLog, Key.learning,
                     Key.useAppleIntelligence, Key.yesterdayNoteDismissedDay,
                     Key.logGrouping,
@@ -1314,8 +1362,8 @@ final class PersistenceStore {
                     Key.continueWindow, Key.defaultWorkType, Key.menuBarShowsTime,
                     Key.showsMenuBarIcon, Key.dockIconMode, Key.nameCategoryKept,
                     Key.paceWindowDays, Key.suggestionWindowDays, Key.breakTiersDisabled,
-                    Key.quietFold, Key.welcomeLeftAt, Key.globalShortcut, Key.appShortcuts, Key.skippedConfirmations,
-                    Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupLog,
+                    Key.quietFold, Key.looseGapBridge, Key.welcomeLeftAt, Key.globalShortcut, Key.appShortcuts, Key.skippedConfirmations,
+                    Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupFolderBookmark, Key.backupLog,
                     Key.backupOfferPending, Key.recentActivities, Key.onboarded,
                     Key.activePomodoro, Key.pomodoroPreset, Key.pomodoroCustom, Key.pomodoroCycleMode,
                     Key.pomodoroMenuBarMode, Key.pomodoroMenuBarFormat, Key.pomodoroMenuBarIcon,

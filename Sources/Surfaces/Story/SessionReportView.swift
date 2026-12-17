@@ -24,7 +24,6 @@ struct SessionReportOverlay: View {
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var escape = EscapeKeyMonitor()
-    @StateObject private var hostWindow = WeakWindowBox()
     @StateObject private var hasOpenForm = BoolBox()
 
     var body: some View {
@@ -42,13 +41,11 @@ struct SessionReportOverlay: View {
                     .opacity.combined(with: .scale(scale: 0.96, anchor: .center)),
                     reduceMotion: reduceMotion))
         }
-        .background(HostWindowReader { hostWindow.window = $0 })
+        .background(SessionReportWindowProbe { escape.hostWindow = $0 })
         .onPreferenceChange(OpenInlineFormKey.self) { hasOpenForm.value = ($0 != nil) }
         .onAppear {
-            let windowBox = hostWindow
             let formBox = hasOpenForm
-            escape.install(window: { [weak windowBox] in windowBox?.window },
-                           hasOpenForm: { [weak formBox] in formBox?.value == true },
+            escape.install(hasOpenForm: { [weak formBox] in formBox?.value == true },
                            action: onClose)
             // The card draws over the story without moving VoiceOver's
             // cursor, so say that it arrived.
@@ -58,23 +55,10 @@ struct SessionReportOverlay: View {
     }
 }
 
-private final class WeakWindowBox: ObservableObject {
-    weak var window: NSWindow?
-}
-
-private struct HostWindowReader: NSViewRepresentable {
+/// Captures the NSWindow hosting `SessionReportOverlay` so Escape stays scoped
+/// to that window rather than intercepting Escape in Settings or other windows.
+private struct SessionReportWindowProbe: NSViewRepresentable {
     let onWindow: (NSWindow?) -> Void
-
-    func makeNSView(context: Context) -> Probe {
-        let view = Probe()
-        view.onWindow = onWindow
-        return view
-    }
-
-    func updateNSView(_ nsView: Probe, context: Context) {
-        nsView.onWindow = onWindow
-        onWindow(nsView.window)
-    }
 
     final class Probe: NSView {
         var onWindow: ((NSWindow?) -> Void)?
@@ -84,34 +68,75 @@ private struct HostWindowReader: NSViewRepresentable {
             onWindow?(window)
         }
     }
+
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.onWindow = onWindow
+        return view
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.onWindow = onWindow
+        onWindow(view.window)
+    }
 }
 
-/// Escape closes the report whichever control has focus inside its own key
-/// window, unless an inline form, text field, menu, sheet, or popover owns it.
+/// Escape closes the report whichever non-editing control has focus in its own
+/// window. `onExitCommand` only fires for the focused view, and a report often
+/// has nothing focused — but Escape must never steal keystrokes from another
+/// window, an active text field / field editor, an inline form, or a child sheet/popover.
 final class EscapeKeyMonitor: ObservableObject {
     private var monitor: Any?
+    weak var hostWindow: NSWindow?
 
-    func install(window: @escaping () -> NSWindow?,
-                 hasOpenForm: @escaping () -> Bool,
+    func install(hasOpenForm: @escaping () -> Bool = { false },
                  action: @escaping () -> Void) {
         remove()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let consumed = MainActor.assumeIsolated { () -> Bool in
-                guard event.keyCode == 53,
-                      event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-                      let host = window(),
-                      event.window === host,
-                      host.isKeyWindow,
-                      NSApp.modalWindow == nil,
-                      host.attachedSheet == nil,
-                      !(host.childWindows?.contains { $0.isVisible && $0.canBecomeKey } ?? false),
-                      !(host.firstResponder is NSTextView),
-                      !hasOpenForm() else { return false }
-                action()
-                return true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self,
+                  !hasOpenForm(),
+                  Self.shouldHandleEscape(
+                      keyCode: event.keyCode,
+                      modifierFlags: event.modifierFlags,
+                      eventWindow: event.window,
+                      hostWindow: self.hostWindow,
+                      hasModalWindow: NSApp?.modalWindow != nil) else {
+                return event
             }
-            return consumed ? nil : event
+            action()
+            return nil
         }
+    }
+
+    static func shouldHandleEscape(
+        keyCode: UInt16,
+        modifierFlags: NSEvent.ModifierFlags,
+        eventWindow: NSWindow?,
+        hostWindow: NSWindow?,
+        hostIsKeyWindow: Bool? = nil,
+        firstResponder: NSResponder? = nil,
+        hasAttachedSheet: Bool? = nil,
+        hasVisibleKeyableChildWindow: Bool? = nil,
+        hasModalWindow: Bool = false
+    ) -> Bool {
+        guard keyCode == 53 else { return false }
+        guard modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else { return false }
+        guard !hasModalWindow else { return false }
+        guard let hostWindow, let eventWindow, eventWindow === hostWindow else { return false }
+        guard hostIsKeyWindow ?? hostWindow.isKeyWindow else { return false }
+        if hasAttachedSheet ?? (hostWindow.attachedSheet != nil) { return false }
+        let childOpen = hasVisibleKeyableChildWindow
+            ?? (hostWindow.childWindows ?? []).contains(where: { $0.isVisible && $0.canBecomeKey })
+        if childOpen { return false }
+        let responder = firstResponder ?? hostWindow.firstResponder
+        if let textView = responder as? NSTextView,
+           textView.isEditable || textView.isFieldEditor || textView.hasMarkedText() {
+            return false
+        }
+        if responder is NSTextField {
+            return false
+        }
+        return true
     }
 
     func remove() {

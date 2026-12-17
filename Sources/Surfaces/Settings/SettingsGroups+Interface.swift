@@ -16,13 +16,13 @@ extension SettingsGroups {
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text("Appearance")
                         .font(Tokens.Typography.settingsRow)
-                    Text("Follow your Mac automatically, or keep Daybook in Light or Dark mode.")
+                    Text("Follow your Mac automatically, or pick Light, Dark, or pitch-black OLED mode.")
                         .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                HStack(spacing: Tokens.Space.m) {
+                HStack(spacing: Tokens.Space.s) {
                     AppearanceThemeCard(
                         title: "System",
                         mode: .system,
@@ -40,6 +40,12 @@ extension SettingsGroups {
                         mode: .dark,
                         isSelected: model.appearancePreference == .dark
                     ) { model.appearancePreference = .dark }
+
+                    AppearanceThemeCard(
+                        title: "OLED",
+                        mode: .oled,
+                        isSelected: model.appearancePreference == .oled
+                    ) { model.appearancePreference = .oled }
                 }
             }
 
@@ -99,6 +105,13 @@ extension SettingsGroups {
                         options: FocusConstants.quietFoldOptions) { $0 == 0 ? "Never" : "\($0) rows" }
             }
             rowDivider
+            preferenceRow("Group loose app use across pauses",
+                          detail: "Bridges short no-input pauses between outside-session stretches without counting idle time as active.") {
+                ThresholdControl(label: "Group loose app use across pauses",
+                                 selection: $model.looseGapBridge,
+                                 options: FocusConstants.looseGapBridgeOptions)
+            }
+            rowDivider
             preferenceRow("Apps shown in a card") {
                 RowMenu("Apps shown in a card", selection: $model.railAppCount,
                         options: FocusConstants.railAppOptions) { "\($0)" }
@@ -112,10 +125,17 @@ extension SettingsGroups {
     }
 
     var hapticsPanel: some View {
-        SurfacePanel(title: "Haptics", layout: layout) {
-            toggleRow("Haptic feedback", detail: "Trackpad or MX Master 4.", isOn: $model.hapticsEnabled)
+        #if MAS_BUILD
+        let hapticsDetail = "Force Touch trackpad."
+        let strengthDetail = "Gentler or firmer trackpad pulses."
+        #else
+        let hapticsDetail = "Trackpad or MX Master 4."
+        let strengthDetail = "Gentler or firmer pulses without changing your mouse app."
+        #endif
+        return SurfacePanel(title: "Haptics", layout: layout) {
+            toggleRow("Haptic feedback", detail: hapticsDetail, isOn: $model.hapticsEnabled)
             rowDivider
-            preferenceRow("Strength", detail: "Gentler or firmer pulses without changing your mouse app.") {
+            preferenceRow("Strength", detail: strengthDetail) {
                 Picker("Strength", selection: $model.hapticStrength) {
                     ForEach(HapticStrength.allCases, id: \.self) { level in
                         Text(level.title).tag(level)
@@ -170,6 +190,7 @@ extension SettingsGroups {
                 }
                 .help(model.hapticsEnabled ? "Plays a sample haptic pulse now." : "Turn on Haptic feedback above first.")
             }
+            #if !MAS_BUILD
             if model.hapticsEnabled && (permissions.inputMonitoringNeedsAttention || hapticTryResult == .notPermitted) {
                 rowDivider
                 if permissions.showsInputMonitoringFixGuide || hapticTryResult == .notPermitted {
@@ -193,6 +214,7 @@ extension SettingsGroups {
                     }
                 }
             }
+            #endif
         }
     }
 
@@ -203,25 +225,34 @@ extension SettingsGroups {
 
 // MARK: - Appearance Visual Controls
 
-/// Tactile macOS System Settings-style mini Daybook thumbnail card for System, Light or Dark theme.
+/// Tactile macOS System Settings-style mini Daybook thumbnail card for System, Light, Dark, or OLED theme.
 private struct AppearanceThemeCard: View {
+    private enum PreviewTheme {
+        case light
+        case dark
+        case oled
+    }
+
     let title: String
     let mode: AppearancePreference
     let isSelected: Bool
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        let isOLEDAppearance = OLEDAppearanceModel.shared.isOLED
+        let activeBorder = isOLEDAppearance ? Color.white.opacity(0.68) : Tokens.Colour.focus
+        let activeWidth: CGFloat = isOLEDAppearance ? 1.5.zoomed : 2.zoomed
+        return Button(action: action) {
             VStack(spacing: Tokens.Space.s) {
                 thumbnail
                     .frame(height: 82.zoomed)
                     .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
-                            .strokeBorder(isSelected ? Tokens.Colour.focus : Tokens.Colour.line,
-                                          lineWidth: isSelected ? 2.zoomed : 1)
+                            .strokeBorder(isSelected ? activeBorder : Tokens.Colour.line,
+                                          lineWidth: isSelected ? activeWidth : 1)
                     )
-                    .shadow(color: Color.black.opacity(isSelected ? 0.14 : 0.06),
+                    .shadow(color: Color.black.opacity(isOLEDAppearance ? 0 : (isSelected ? 0.14 : 0.06)),
                             radius: isSelected ? 4.zoomed : 2.zoomed, y: 1)
 
                 HStack(spacing: Tokens.Space.xs) {
@@ -241,14 +272,16 @@ private struct AppearanceThemeCard: View {
     @ViewBuilder private var thumbnail: some View {
         switch mode {
         case .light:
-            miniWindow(dark: false)
+            miniWindow(theme: .light)
         case .dark:
-            miniWindow(dark: true)
+            miniWindow(theme: .dark)
+        case .oled:
+            miniWindow(theme: .oled)
         case .system:
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    miniWindow(dark: true)
-                    miniWindow(dark: false)
+                    miniWindow(theme: .dark)
+                    miniWindow(theme: .light)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .mask(
                             HStack(spacing: 0) {
@@ -265,74 +298,93 @@ private struct AppearanceThemeCard: View {
         }
     }
 
-    private func miniWindow(dark: Bool) -> some View {
-        let canvas = Color(nsColor: NSColor(hex: dark ? 0x1D1D1F : 0xFBFAF8))
-        let rail = Color(nsColor: NSColor(hex: dark ? 0x252528 : 0xF2F0EC))
-        let card = Color(nsColor: NSColor(hex: dark ? 0x2F2F33 : 0xFFFFFF))
-        let line = Color(nsColor: NSColor(hex: dark ? 0xFFFFFF : 0x000000, alpha: dark ? 0.10 : 0.08))
-        let barStrong = Color(nsColor: NSColor(hex: dark ? 0xE5E5EA : 0x2C2C2E, alpha: dark ? 0.72 : 0.65))
-        let barSoft = Color(nsColor: NSColor(hex: dark ? 0x98989D : 0x8E8E93, alpha: 0.42))
-        let accent = Color(nsColor: NSColor(hex: dark ? 0x75B5FF : 0x0068D1))
+    private func miniWindow(theme: PreviewTheme) -> some View {
+        let isOLED = theme == .oled
+        let dark = theme == .dark
+        let canvas = isOLED ? Color.black : Color(nsColor: NSColor(hex: dark ? 0x1D1D1F : 0xFBFAF8))
+        let rail = isOLED ? Color(white: 0.04) : Color(nsColor: NSColor(hex: dark ? 0x252528 : 0xF2F0EC))
+        let card = isOLED ? Color(white: 0.075) : Color(nsColor: NSColor(hex: dark ? 0x2F2F33 : 0xFFFFFF))
+        let line = isOLED
+            ? Color.white.opacity(0.10)
+            : Color(nsColor: NSColor(hex: dark ? 0xFFFFFF : 0x000000, alpha: dark ? 0.10 : 0.08))
+        let barStrong = isOLED
+            ? Color.white.opacity(0.78)
+            : Color(nsColor: NSColor(hex: dark ? 0xE5E5EA : 0x2C2C2E, alpha: dark ? 0.72 : 0.65))
+        let barSoft = isOLED
+            ? Color.white.opacity(0.22)
+            : Color(nsColor: NSColor(hex: dark ? 0x98989D : 0x8E8E93, alpha: 0.42))
+        let accent = isOLED
+            ? Color.white.opacity(0.84)
+            : Color(nsColor: NSColor(hex: dark ? 0x75B5FF : 0x0068D1))
+        let dot1 = isOLED ? Color.white.opacity(0.30) : Color(nsColor: NSColor(hex: 0xFF5F57))
+        let dot2 = isOLED ? Color.white.opacity(0.22) : Color(nsColor: NSColor(hex: 0xFEBC2E))
+        let dot3 = isOLED ? Color.white.opacity(0.15) : Color(nsColor: NSColor(hex: 0x28C840))
 
         return VStack(spacing: 0) {
-            // Mini titlebar with traffic lights
+            // Mini titlebar with traffic lights (quiet graphite dots in OLED)
             HStack(spacing: 3.zoomed) {
-                Circle().fill(Color(nsColor: NSColor(hex: 0xFF5F57))).frame(width: 5.zoomed, height: 5.zoomed)
-                Circle().fill(Color(nsColor: NSColor(hex: 0xFEBC2E))).frame(width: 5.zoomed, height: 5.zoomed)
-                Circle().fill(Color(nsColor: NSColor(hex: 0x28C840))).frame(width: 5.zoomed, height: 5.zoomed)
+                Circle().fill(dot1).frame(width: 4.zoomed, height: 4.zoomed)
+                Circle().fill(dot2).frame(width: 4.zoomed, height: 4.zoomed)
+                Circle().fill(dot3).frame(width: 4.zoomed, height: 4.zoomed)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 7.zoomed)
+            .padding(.horizontal, 6.zoomed)
             .padding(.top, 6.zoomed)
             .padding(.bottom, 5.zoomed)
 
-            HStack(spacing: 5.zoomed) {
+            HStack(spacing: 4.zoomed) {
                 // Mini sidebar rail
                 VStack(alignment: .leading, spacing: 4.zoomed) {
                     RoundedRectangle(cornerRadius: 2.zoomed)
-                        .fill(accent.opacity(0.28))
-                        .frame(height: 6.zoomed)
-                    RoundedRectangle(cornerRadius: 2.zoomed)
-                        .fill(barSoft)
+                        .fill(accent.opacity(isOLED ? 0.22 : 0.28))
                         .frame(height: 5.zoomed)
                     RoundedRectangle(cornerRadius: 2.zoomed)
                         .fill(barSoft)
-                        .frame(height: 5.zoomed)
+                        .frame(height: 4.zoomed)
+                    RoundedRectangle(cornerRadius: 2.zoomed)
+                        .fill(barSoft)
+                        .frame(height: 4.zoomed)
                     Spacer(minLength: 0)
                 }
-                .padding(5.zoomed)
-                .frame(width: 34.zoomed)
+                .padding(4.zoomed)
+                .frame(width: 26.zoomed)
                 .background(rail, in: RoundedRectangle(cornerRadius: 5.zoomed, style: .continuous))
+                .overlay {
+                    if isOLED {
+                        RoundedRectangle(cornerRadius: 5.zoomed, style: .continuous)
+                            .strokeBorder(line, lineWidth: 1)
+                    }
+                }
 
                 // Mini Story cards
-                VStack(alignment: .leading, spacing: 5.zoomed) {
-                    VStack(alignment: .leading, spacing: 4.zoomed) {
-                        HStack(spacing: 4.zoomed) {
-                            Circle().fill(accent).frame(width: 6.zoomed, height: 6.zoomed)
+                VStack(alignment: .leading, spacing: 4.zoomed) {
+                    VStack(alignment: .leading, spacing: 3.zoomed) {
+                        HStack(spacing: 3.zoomed) {
+                            Circle().fill(accent).frame(width: 5.zoomed, height: 5.zoomed)
                             RoundedRectangle(cornerRadius: 2.zoomed)
                                 .fill(barStrong)
-                                .frame(width: 44.zoomed, height: 5.zoomed)
-                            Spacer(minLength: 0)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 4.zoomed)
                         }
                         RoundedRectangle(cornerRadius: 2.zoomed)
                             .fill(barSoft)
-                            .frame(height: 4.zoomed)
+                            .frame(height: 3.zoomed)
                     }
-                    .padding(6.zoomed)
+                    .padding(5.zoomed)
                     .background(card, in: RoundedRectangle(cornerRadius: 5.zoomed, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 5.zoomed, style: .continuous)
                         .strokeBorder(line, lineWidth: 1))
 
-                    HStack(spacing: 4.zoomed) {
+                    HStack(spacing: 3.zoomed) {
                         RoundedRectangle(cornerRadius: 2.zoomed)
                             .fill(barSoft)
-                            .frame(height: 4.zoomed)
+                            .frame(height: 3.zoomed)
                         RoundedRectangle(cornerRadius: 2.zoomed)
-                            .fill(accent.opacity(0.65))
-                            .frame(width: 24.zoomed, height: 4.zoomed)
+                            .fill(accent.opacity(isOLED ? 0.45 : 0.65))
+                            .frame(width: 18.zoomed, height: 3.zoomed)
                     }
-                    .padding(.horizontal, 6.zoomed)
-                    .padding(.vertical, 5.zoomed)
+                    .padding(.horizontal, 5.zoomed)
+                    .padding(.vertical, 4.zoomed)
                     .background(card, in: RoundedRectangle(cornerRadius: 5.zoomed, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 5.zoomed, style: .continuous)
                         .strokeBorder(line, lineWidth: 1))
@@ -341,8 +393,8 @@ private struct AppearanceThemeCard: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 6.zoomed)
-            .padding(.bottom, 6.zoomed)
+            .padding(.horizontal, 5.zoomed)
+            .padding(.bottom, 5.zoomed)
         }
         .background(canvas)
         .accessibilityHidden(true)
@@ -358,12 +410,16 @@ private struct InterfaceDensityCard: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        let isOLED = OLEDAppearanceModel.shared.isOLED
+        let selectedFill = isOLED ? Color.white.opacity(0.075) : Tokens.Colour.focus.opacity(0.10)
+        let idleFill = isOLED ? StoryStyle.card : Tokens.Colour.surface.opacity(0.6)
+        let selectedStroke = isOLED ? Color.white.opacity(0.28) : Tokens.Colour.focus
+        return Button(action: action) {
             HStack(spacing: Tokens.Space.m) {
                 densityGlyph
                     .frame(width: 34.zoomed, height: 28.zoomed)
                     .padding(4.zoomed)
-                    .background(Tokens.Colour.surface,
+                    .background(isOLED ? Color.black : Tokens.Colour.surface,
                                 in: RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
                         .strokeBorder(Tokens.Colour.line, lineWidth: 1))
@@ -381,18 +437,18 @@ private struct InterfaceDensityCard: View {
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
                         .font(Tokens.Typography.control)
-                        .foregroundStyle(Tokens.Colour.focus)
+                        .foregroundStyle(isOLED ? Color.white.opacity(0.84) : Tokens.Colour.focus)
                         .accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, Tokens.Space.m)
             .padding(.vertical, Tokens.Space.s)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isSelected ? Tokens.Colour.focus.opacity(0.10) : Tokens.Colour.surface.opacity(0.6),
+            .background(isSelected ? selectedFill : idleFill,
                         in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
-                    .strokeBorder(isSelected ? Tokens.Colour.focus : Tokens.Colour.line,
+                    .strokeBorder(isSelected ? selectedStroke : Tokens.Colour.line,
                                   lineWidth: isSelected ? 1.5.zoomed : 1)
             )
             .contentShape(Rectangle())
@@ -424,7 +480,8 @@ private struct AppearanceLivePreview: View {
     let density: InterfaceDensity
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+        let isOLED = OLEDAppearanceModel.shared.isOLED
+        return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             Text("Preview")
                 .font(Tokens.Typography.groupLabel)
                 .foregroundStyle(StoryStyle.supportingInk)
@@ -432,10 +489,16 @@ private struct AppearanceLivePreview: View {
             HStack(spacing: Tokens.Space.m) {
                 Image(systemName: "laptopcomputer")
                     .font(Tokens.Typography.body)
-                    .foregroundStyle(Tokens.Colour.onFocus)
+                    .foregroundStyle(isOLED ? Color(white: 0.92) : Tokens.Colour.onFocus)
                     .frame(width: 26.zoomed, height: 26.zoomed)
-                    .background(Tokens.Colour.focus,
+                    .background(isOLED ? Color.white.opacity(0.09) : Tokens.Colour.focus,
                                 in: RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
+                    .overlay {
+                        if isOLED {
+                            RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                        }
+                    }
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: density == .compact ? 1 : 3.zoomed) {

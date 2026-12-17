@@ -293,18 +293,18 @@ struct SessionChronologyTree: Equatable {
             }
         }
 
-        var nodes: [Node] = []
+        var nodeGroups: [[Node]] = []
         var currentVisits: [AppVisit] = []
         var rawBlockCount = 0
 
         func flushVisits() {
             guard !currentVisits.isEmpty else { return }
-            let (blocks, rawCount) = buildSegmentBlocks(from: currentVisits,
+            let (groups, rawCount) = buildSegmentBlocks(from: currentVisits,
                                                         hopThreshold: hopThreshold,
                                                         maxGlanceVisits: maxGlanceVisits,
                                                         windowBridge: windowBridgeSeconds)
             rawBlockCount += rawCount
-            nodes.append(contentsOf: blocks.map { .block($0) })
+            nodeGroups.append(contentsOf: groups.map { $0.map { .block($0) } })
             currentVisits.removeAll(keepingCapacity: true)
         }
 
@@ -314,44 +314,53 @@ struct SessionChronologyTree: Equatable {
                 currentVisits.append(visit)
             case .breakNode(let brk):
                 flushVisits()
-                nodes.append(.breakNode(brk))
+                nodeGroups.append([.breakNode(brk)])
             case .gap(let start, let end):
                 guard end.timeIntervalSince(start) >= minGapSeconds else { continue }
                 flushVisits()
-                nodes.append(.gap(start: start, end: end))
+                nodeGroups.append([.gap(start: start, end: end)])
             }
         }
         flushVisits()
 
         // Drop leading/trailing gaps so only interior unrecorded stretches show as nodes.
-        while case .gap = nodes.first { nodes.removeFirst() }
-        while case .gap = nodes.last { nodes.removeLast() }
+        while let first = nodeGroups.first, first.count == 1, case .gap = first[0] {
+            nodeGroups.removeFirst()
+        }
+        while let last = nodeGroups.last, last.count == 1, case .gap = last[0] {
+            nodeGroups.removeLast()
+        }
 
         // Demote isolated micro-blips (< microBlipThreshold) only when the session
         // also contains substantial work blocks; tiny live sessions and active peer
         // categories sharing an interleaved stretch stay normal.
-        let hasSubstantialBlock = nodes.contains { node in
-            if case .block(let block) = node { return block.activeSeconds >= microBlipThreshold }
-            return false
-        }
-        if hasSubstantialBlock, microBlipThreshold > 0 {
-            nodes = nodes.map { node in
-                guard case .block(let block) = node,
-                      !block.isPeerBlock,
-                      block.activeSeconds < microBlipThreshold else {
-                    return node
-                }
-                return .block(CategoryBlock(id: block.id, purpose: block.purpose,
-                                            start: block.start, end: block.end,
-                                            activeSeconds: block.activeSeconds,
-                                            apps: block.apps, quickHops: block.quickHops,
-                                            briefSwitchApps: block.briefSwitchApps,
-                                            isBriefCheck: true,
-                                            isPeerBlock: false))
+        let hasSubstantialBlock = nodeGroups.contains { group in
+            group.contains { node in
+                if case .block(let block) = node { return block.activeSeconds >= microBlipThreshold }
+                return false
             }
         }
+        if hasSubstantialBlock, microBlipThreshold > 0 {
+            nodeGroups = nodeGroups.map { group in
+                group.map { node in
+                    guard case .block(let block) = node,
+                          !block.isPeerBlock,
+                          block.activeSeconds < microBlipThreshold else {
+                        return node
+                    }
+                    return .block(CategoryBlock(id: block.id, purpose: block.purpose,
+                                                start: block.start, end: block.end,
+                                                activeSeconds: block.activeSeconds,
+                                                apps: block.apps, quickHops: block.quickHops,
+                                                briefSwitchApps: block.briefSwitchApps,
+                                                isBriefCheck: true,
+                                                isPeerBlock: false))
+                }
+            }
+        }
+        let nodes = nodeGroups.flatMap { $0 }
 
-        let chapterEntries = buildChapterEntries(from: nodes,
+        let chapterEntries = buildChapterEntries(from: nodeGroups,
                                                  chapterGapSeconds: chapterGapSeconds,
                                                  calendar: calendar)
 
@@ -390,7 +399,7 @@ struct SessionChronologyTree: Equatable {
     private static func buildSegmentBlocks(from visits: [AppVisit],
                                            hopThreshold: TimeInterval,
                                            maxGlanceVisits: Int,
-                                           windowBridge: TimeInterval) -> ([CategoryBlock], Int) {
+                                           windowBridge: TimeInterval) -> ([[CategoryBlock]], Int) {
         // Pass 1: group consecutive visits with the same AppPurpose.
         var runs: [MutableRun] = []
         var segmentSecondsByPurpose: [AppPurpose: TimeInterval] = [:]
@@ -501,19 +510,19 @@ struct SessionChronologyTree: Equatable {
 
         // Pass 3: group interleaved rapid-switching stretches into peer category
         // blocks while preserving distinct sustained (>= 4m) sequential phases.
-        let blocks = emitBlocks(from: runs,
+        let groups = emitBlocks(from: runs,
                                 isTrivialGlance: isTrivialGlance,
                                 canAbsorb: canAbsorb,
                                 windowBridge: windowBridge)
-        return (blocks, rawCount)
+        return (groups, rawCount)
     }
 
     private static func emitBlocks(from runs: [MutableRun],
                                    isTrivialGlance: (AppPurpose) -> Bool,
                                    canAbsorb: (TimeInterval, MutableRun) -> Bool,
-                                   windowBridge: TimeInterval) -> [CategoryBlock] {
+                                   windowBridge: TimeInterval) -> [[CategoryBlock]] {
         guard runs.count > 1 else {
-            return runs.map { makeBlock(from: $0, isPeerBlock: false, windowBridge: windowBridge) }
+            return runs.map { [makeBlock(from: $0, isPeerBlock: false, windowBridge: windowBridge)] }
         }
 
         var linked = Array(repeating: false, count: runs.count - 1)
@@ -548,16 +557,16 @@ struct SessionChronologyTree: Equatable {
             cursor += 1
         }
 
-        var blocks: [CategoryBlock] = []
+        var groups: [[CategoryBlock]] = []
         var startIdx = 0
         while startIdx < runs.count {
             var endIdx = startIdx
             while endIdx < linked.count && linked[endIdx] { endIdx += 1 }
 
             if startIdx == endIdx {
-                blocks.append(makeBlock(from: runs[startIdx], isPeerBlock: false, windowBridge: windowBridge))
+                groups.append([makeBlock(from: runs[startIdx], isPeerBlock: false, windowBridge: windowBridge)])
             } else {
-                blocks.append(contentsOf: collapseInterleavedCluster(
+                groups.append(collapseInterleavedCluster(
                     Array(runs[startIdx...endIdx]),
                     isTrivialGlance: isTrivialGlance,
                     canAbsorb: canAbsorb,
@@ -565,7 +574,7 @@ struct SessionChronologyTree: Equatable {
             }
             startIdx = endIdx + 1
         }
-        return blocks
+        return groups
     }
 
     private static func collapseInterleavedCluster(_ cluster: [MutableRun],
@@ -689,20 +698,20 @@ struct SessionChronologyTree: Equatable {
 
     // MARK: - Chapters
 
-    private static func buildChapterEntries(from nodes: [Node],
+    private static func buildChapterEntries(from groups: [[Node]],
                                             chapterGapSeconds: TimeInterval,
                                             calendar: Calendar) -> [ChapterEntry] {
-        guard !nodes.isEmpty else { return [] }
+        guard !groups.isEmpty else { return [] }
 
         // Step 1: split on major interior unrecorded gaps (>= chapterGapSeconds).
         enum RawChunk {
-            case work([Node])
+            case work([[Node]])
             case gap(start: Date, end: Date)
         }
         var chunks: [RawChunk] = []
-        var buffer: [Node] = []
-        for node in nodes {
-            if case .gap(let start, let end) = node,
+        var buffer: [[Node]] = []
+        for group in groups {
+            if group.count == 1, case .gap(let start, let end) = group[0],
                end.timeIntervalSince(start) >= chapterGapSeconds {
                 if !buffer.isEmpty {
                     chunks.append(.work(buffer))
@@ -710,26 +719,28 @@ struct SessionChronologyTree: Equatable {
                 }
                 chunks.append(.gap(start: start, end: end))
             } else {
-                buffer.append(node)
+                buffer.append(group)
             }
         }
         if !buffer.isEmpty { chunks.append(.work(buffer)) }
 
         // Step 2: if any single stretch is still long (> defaultChapterRowThreshold)
-        // and spans multiple parts of day, split cleanly at the part-of-day boundary.
+        // and spans multiple parts of day, split cleanly at the part-of-day boundary
+        // while keeping each interleaved peer cluster intact in chronological order.
         var entries: [ChapterEntry] = []
         for chunk in chunks {
             switch chunk {
             case .gap(let start, let end):
                 entries.append(.gap(start: start, end: end))
             case .work(let stretch):
-                let nonGapCount = stretch.reduce(0) { count, node in
+                let flat = stretch.flatMap { $0 }
+                let nonGapCount = flat.reduce(0) { count, node in
                     if case .gap = node { return count }
                     return count + 1
                 }
                 if nonGapCount > defaultChapterRowThreshold {
                     entries.append(contentsOf: splitByPartOfDay(stretch, calendar: calendar))
-                } else if let chapter = makeChapter(from: stretch, calendar: calendar) {
+                } else if let chapter = makeChapter(from: flat, calendar: calendar) {
                     entries.append(.chapter(chapter))
                 }
             }
@@ -737,7 +748,7 @@ struct SessionChronologyTree: Equatable {
         return entries
     }
 
-    private static func splitByPartOfDay(_ nodes: [Node], calendar: Calendar) -> [ChapterEntry] {
+    private static func splitByPartOfDay(_ groups: [[Node]], calendar: Calendar) -> [ChapterEntry] {
         var entries: [ChapterEntry] = []
         var current: [Node] = []
         var currentBucket: Int?
@@ -761,17 +772,18 @@ struct SessionChronologyTree: Equatable {
             current.removeAll(keepingCapacity: true)
         }
 
-        for node in nodes {
-            if case .gap = node {
-                current.append(node)
+        for group in groups {
+            if group.count == 1, case .gap = group[0] {
+                current.append(group[0])
                 continue
             }
-            let bucket = dayPartBucket(for: node.start, calendar: calendar)
+            guard let groupStart = group.map(\.start).min() else { continue }
+            let bucket = dayPartBucket(for: groupStart, calendar: calendar)
             if let prev = currentBucket, prev != bucket {
                 flushCurrent()
             }
             currentBucket = bucket
-            current.append(node)
+            current.append(contentsOf: group)
         }
         flushCurrent()
         return entries
@@ -802,7 +814,9 @@ struct SessionChronologyTree: Equatable {
         var trimmed = rawNodes
         while case .gap = trimmed.first { trimmed.removeFirst() }
         while case .gap = trimmed.last { trimmed.removeLast() }
-        guard let first = trimmed.first, let last = trimmed.last else { return nil }
+        guard let earliestStart = trimmed.map(\.start).min(),
+              let latestEnd = trimmed.map(\.end).max() else { return nil }
+        let chapterEnd = max(earliestStart, latestEnd)
 
         var byPurpose: [AppPurpose: TimeInterval] = [:]
         var activeSeconds: TimeInterval = 0
@@ -853,10 +867,10 @@ struct SessionChronologyTree: Equatable {
             }
         }
 
-        let title = chapterTitle(for: first.start, calendar: calendar)
-        let id = "chapter-\(Int(first.start.timeIntervalSinceReferenceDate))-\(Int(last.end.timeIntervalSinceReferenceDate))"
+        let title = chapterTitle(for: earliestStart, calendar: calendar)
+        let id = "chapter-\(Int(earliestStart.timeIntervalSinceReferenceDate))-\(Int(chapterEnd.timeIntervalSinceReferenceDate))"
         return Chapter(id: id, title: title, summary: summary,
-                       start: first.start, end: last.end,
+                       start: earliestStart, end: chapterEnd,
                        activeSeconds: activeSeconds,
                        blockCount: blockCount, breakCount: breakCount,
                        dominantPurpose: ranked.first?.purpose,

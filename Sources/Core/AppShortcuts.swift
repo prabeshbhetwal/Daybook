@@ -372,4 +372,29 @@ final class AppShortcutCatalog: ObservableObject {
         }
         return result
     }
+
+    /// Appends the bound shortcut glyphs in parentheses, or returns `base`
+    /// cleanly without empty parentheses when the shortcut has been cleared.
+    /// Preserves a trailing full stop so sentence tooltips stay grammatical.
+    static func formatTooltip(_ base: String, shortcut: AppShortcut?) -> String {
+        guard let glyphs = shortcut?.glyphs, !glyphs.isEmpty else { return base }
+        if base.hasSuffix(".") {
+            return "\(base.dropLast()) (\(glyphs))."
+        }
+        return "\(base) (\(glyphs))"
+    }
+
+    func tooltip(_ base: String, for action: AppShortcutAction) -> String {
+        Self.formatTooltip(base, shortcut: shortcut(for: action))
+    }
+
+    func glyphs(for action: AppShortcutAction) -> String? {
+        guard let glyphs = shortcut(for: action)?.glyphs, !glyphs.isEmpty else { return nil }
+        return glyphs
+    }
+
+    func spoken(for action: AppShortcutAction) -> String? {
+        guard let spoken = shortcut(for: action)?.spoken, !spoken.isEmpty else { return nil }
+        return spoken
+    }
 }

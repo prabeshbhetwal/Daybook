@@ -27,22 +27,30 @@ extension SettingsHelpText {
             """)
     ]
 
-    static let appsWorking: [HelpEntry] = [
-        HelpEntry("Agent at work", """
-            What your session does while an AI agent works and you are not typing. Track separately \
-            shows its time apart from yours, Count with my time adds it to your goals, and the other \
-            two pause or treat it as away.
-            """),
-        HelpEntry("Unattended agent time counts for", """
-            With Count with my time, agent time stops counting towards your goals once you have been \
-            away from the keyboard this long. It is still recorded and shown as Agent time.
-            """),
-        HelpEntry("Notice apps working for you by themselves", """
-            Daybook checks whether a coding or AI app you used this session is busy sending data or \
-            working hard, to tell that it is working for you. It never reads what the app holds.
-            """)
-    ]
+    static var appsWorking: [HelpEntry] {
+        var entries = [
+            HelpEntry("Agent at work", """
+                What your session does while an AI agent works and you are not typing. Track separately \
+                shows its time apart from yours, Count with my time adds it to your goals, and the other \
+                two pause or treat it as away.
+                """),
+            HelpEntry("Unattended agent time counts for", """
+                With Count with my time, agent time stops counting towards your goals once you have been \
+                away from the keyboard this long. It is still recorded and shown as Agent time.
+                """)
+        ]
+        #if !MAS_BUILD
+        entries.append(
+            HelpEntry("Notice apps working for you by themselves", """
+                Daybook checks whether a coding or AI app you used this session is busy sending data or \
+                working hard, to tell that it is working for you. It never reads what the app holds.
+                """)
+        )
+        #endif
+        return entries
+    }
 
+    #if !MAS_BUILD
     static let aiCodingTools: [HelpEntry] = [
         HelpEntry("Watch AI coding tools", """
             Shows in the menu bar when an AI coding tool is working or waiting for your approval or reply. \
@@ -67,6 +75,7 @@ extension SettingsHelpText {
             coding history stay untouched.
             """)
     ]
+    #endif
 
     // MARK: - Breaks
 
@@ -179,11 +188,18 @@ extension SettingsHelpText {
         (ModelGate.modelAvailable ? [onDeviceAI] : []) + [aiAssign]
     }
 
+    #if MAS_BUILD
+    static let aiAssign = HelpEntry("Let AI assign categories to automatic sessions", """
+        It sees minutes per activity, depth, up to two app names and up to 20 category names; never names, \
+        notes, titles, addresses or app identifiers. Off, it is still asked, for a suggestion only.
+        """)
+    #else
     static let aiAssign = HelpEntry("Let AI assign categories to automatic sessions", """
         It sees minutes per activity, depth, up to two app names, the site kind if the site signal is on and \
         up to 20 category names; never names, notes, titles, addresses or app identifiers. Off, it is still \
         asked, for a suggestion only.
         """)
+    #endif
 
     static let onDeviceAI = HelpEntry("Use on-device AI", """
         Lets on-device AI write day notes, suggest names and categories and help History search. Each question \
@@ -214,6 +230,7 @@ extension SettingsHelpText {
 
     // MARK: - About
 
+    #if !MAS_BUILD
     static let updates: [HelpEntry] = [
         HelpEntry("Check for updates automatically", """
             Daybook looks for a newer version by itself. The only thing it sends is the version number you \
@@ -230,4 +247,5 @@ extension SettingsHelpText {
             Check Now looks for a newer version straight away.
             """)
     ]
+    #endif
 }

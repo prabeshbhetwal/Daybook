@@ -125,6 +125,7 @@ struct CategoryEditorPanelView: View {
             PanelHeader(title: "Session Categories",
                         subtitle: "What a session is filed under. Pick one to change it, or make a new one.",
                         onClose: onClose)
+                .fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: Tokens.Space.m) {
                     chips
@@ -136,11 +137,14 @@ struct CategoryEditorPanelView: View {
                                        usesDefaultAction: true)
                 }
                 .padding(Tokens.Space.xl)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(width: CategoryEditorPanel.width)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(Tokens.Colour.ground)
+        .background(OLEDWindowBackdrop(isOLED: OLEDAppearanceModel.shared.isOLED))
         .tint(Tokens.Colour.focus)
         .zoomRoot()
         .onAppear(perform: consumeTicket)

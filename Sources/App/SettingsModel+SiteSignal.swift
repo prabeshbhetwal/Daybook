@@ -1,5 +1,7 @@
 import AppKit
+#if !MAS_BUILD
 import ApplicationServices
+#endif
 import Foundation
 
 /// The Site signal panel's model: consent, the confirmed apps and the remembered
@@ -56,6 +58,16 @@ final class SiteSignalModel: ObservableObject {
     /// The app's own: the gate for this macOS, the real trust check and prompt,
     /// and `defaults`, which must be the preferences the reader was installed with.
     static func live(defaults: UserDefaults) -> SiteSignalModel {
+        #if MAS_BUILD
+        return SiteSignalModel(
+            settings: SiteSignalSettings(defaults: defaults),
+            gateOn: false,
+            allowedBrowsers: [],
+            isTrusted: { false },
+            promptForTrust: {},
+            open: { _ in },
+            webLinkApps: { [] })
+        #else
         let macOSMajor = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         return SiteSignalModel(
             settings: SiteSignalSettings(defaults: defaults),
@@ -69,6 +81,7 @@ final class SiteSignalModel: ObservableObject {
             },
             open: { NSWorkspace.shared.open($0) },
             webLinkApps: WebLinkApps.current)
+        #endif
     }
 
     private let settings: SiteSignalSettings

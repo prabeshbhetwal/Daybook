@@ -132,7 +132,7 @@ struct SettingsSearchResultsView: View {
     private func jumpRow(_ hit: SettingsSearchHit, isSelected: Bool) -> some View {
         Button { onJump(hit) } label: {
             HStack(spacing: Tokens.Space.s) {
-                SettingsPageIconTile(page: hit.entry.page, size: .result)
+                SettingsPageIconTile(page: hit.entry.page, size: .result, isActive: isSelected)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text(hit.entry.title)
                         .font(Tokens.Typography.settingsRow)

@@ -1,3 +1,4 @@
+#if !MAS_BUILD
 import ApplicationServices
 import Foundation
 
@@ -64,3 +65,4 @@ struct AXSiteAddressReader: SiteAddressReading {
         return (value as! AXUIElement)
     }
 }
+#endif

@@ -1,0 +1,245 @@
+name: Daybook
+options:
+  bundleIdPrefix: com.prabesh
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  defaultConfig: Release
+
+configs:
+  Debug: debug
+  Release: release
+
+settings:
+  base:
+    PRODUCT_NAME: Daybook
+    PRODUCT_MODULE_NAME: Daybook
+    MARKETING_VERSION: "1.13.0"
+    CURRENT_PROJECT_VERSION: "39"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    SWIFT_VERSION: "5.0"
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    DEVELOPMENT_LANGUAGE: en
+    COMBINE_HIDPI_IMAGES: YES
+    ENABLE_HARDENED_RUNTIME: YES
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    DEAD_CODE_STRIPPING: YES
+    GENERATE_INFOPLIST_FILE: NO
+    CODE_SIGN_STYLE: Automatic
+  configs:
+    Debug:
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+      SWIFT_COMPILATION_MODE: singlefile
+      ONLY_ACTIVE_ARCH: YES
+      COPY_PHASE_STRIP: NO
+    Release:
+      # Mirrors build.sh: -Osize + WMO reduces the code section ~41% with no
+      # runtime penalty because Daybook is idle-bound.
+      SWIFT_OPTIMIZATION_LEVEL: "-Osize"
+      SWIFT_COMPILATION_MODE: wholemodule
+      ONLY_ACTIVE_ARCH: NO
+      DEPLOYMENT_POSTPROCESSING: YES
+      STRIP_INSTALLED_PRODUCT: YES
+      STRIP_STYLE: non-global
+
+targets:
+  # ---------------------------------------------------------------------------
+  # Mac App Store target (App Sandbox, Universal binary, -DMAS_BUILD)
+  # Zero Sparkle, zero HID++/Input Monitoring, zero Accessibility Site Signal,
+  # zero AI CLI hook installers / AF_UNIX socket, zero /usr/bin/nettop, and
+  # zero legacy FocusContinuity migration.
+  # ---------------------------------------------------------------------------
+  Daybook-MAS:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources
+        excludes:
+          # Test, verification, snapshot, gallery and fixture harnesses
+          - "Verification/**"
+          - "SelfTest.swift"
+          - "Surfaces/Snapshot*.swift"
+          - "Surfaces/GalleryView.swift"
+          - "Surfaces/FixtureFactory+HistoryFront.swift"
+          # Direct-Download-only subsystems compile out cleanly via #if !MAS_BUILD
+      # Icon Composer / Asset Catalog (compiled by actool into Assets.car)
+      - path: Assets/AppIcon.icon
+        optional: true
+        buildPhase: resources
+      - path: Assets/Assets.xcassets
+        optional: true
+        buildPhase: resources
+      # Apple Privacy Manifest (Required Reason APIs)
+      - path: PrivacyInfo.xcprivacy
+        optional: true
+        buildPhase: resources
+      # English localization bundle
+      - path: en.lproj
+        optional: true
+        buildPhase: resources
+    dependencies:
+      # FoundationModels ships on macOS 26+; weak-linking preserves macOS 14–15 launch.
+      - sdk: FoundationModels.framework
+        weak: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.prabesh.daybook
+        ARCHS: "$(ARCHS_STANDARD)"
+        ENABLE_APP_SANDBOX: YES
+        CODE_SIGN_ENTITLEMENTS: Daybook-MAS.entitlements
+        OTHER_SWIFT_FLAGS: "$(inherited) -parse-as-library"
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG MAS_BUILD"
+        Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAS_BUILD"
+    info:
+      path: Build/Info-MAS.plist
+      properties:
+        CFBundleDevelopmentRegion: en
+        CFBundleDisplayName: Daybook
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleIconFile: AppIcon
+        CFBundleIconName: AppIcon
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleName: Daybook
+        CFBundlePackageType: APPL
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.productivity
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        LSUIElement: true
+        NSHighResolutionCapable: true
+        NSHumanReadableCopyright: "Copyright © 2026 Prabesh Bhetwal. All rights reserved."
+        NSMicrophoneUsageDescription: "Daybook uses the microphone only while you click the dictate button to record spoken session notes."
+        NSPrincipalClass: NSApplication
+        NSSpeechRecognitionUsageDescription: "Spoken session notes are turned into text, on this Mac where your language allows it."
+        NSUbiquitousContainers:
+          iCloud.com.prabesh.daybook:
+            NSUbiquitousContainerIsDocumentScopePublic: true
+            NSUbiquitousContainerName: Daybook
+            NSUbiquitousContainerSupportedFolderLevels: Any
+
+  # ---------------------------------------------------------------------------
+  # Direct Download target (Developer ID + Sparkle, matching build.sh)
+  # Includes Sparkle auto-updater, MX Master 4 HID++ haptics, Browser Site
+  # Signal, AI coding tool adapters, WorkTrafficReader and legacy migration.
+  # Run `./scripts/fetch-sparkle.sh` once before generating/building this target.
+  # ---------------------------------------------------------------------------
+  Daybook-Direct:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources
+        excludes:
+          # Shipping Direct target omits test/verification/snapshot harnesses
+          - "Verification/**"
+          - "SelfTest.swift"
+          - "Surfaces/Snapshot*.swift"
+          - "Surfaces/GalleryView.swift"
+          - "Surfaces/FixtureFactory+HistoryFront.swift"
+      - path: Assets/AppIcon.icon
+        optional: true
+        buildPhase: resources
+      - path: Assets/Assets.xcassets
+        optional: true
+        buildPhase: resources
+      - path: PrivacyInfo.xcprivacy
+        optional: true
+        buildPhase: resources
+      - path: en.lproj
+        optional: true
+        buildPhase: resources
+    dependencies:
+      - framework: .build/vendor/Sparkle-2.10.0/Sparkle.framework
+        embed: true
+        codeSign: true
+      - sdk: FoundationModels.framework
+        weak: true
+    preBuildScripts:
+      - name: Fetch Sparkle Framework
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          "${PROJECT_DIR}/scripts/fetch-sparkle.sh" >/dev/null
+    postBuildScripts:
+      - name: Bundle Read-Only Agent Adapters
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          ADAPTER_RES_DIR="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/AgentAdapters"
+          mkdir -p "${ADAPTER_RES_DIR}/opencode"
+          if [ -f "${PROJECT_DIR}/scripts/daybook-agent-hook.py" ]; then
+            install -m 0644 "${PROJECT_DIR}/scripts/daybook-agent-hook.py" "${ADAPTER_RES_DIR}/daybook-agent-hook.py"
+          fi
+          if [ -f "${PROJECT_DIR}/scripts/daybook-codex-bridge.py" ]; then
+            install -m 0644 "${PROJECT_DIR}/scripts/daybook-codex-bridge.py" "${ADAPTER_RES_DIR}/daybook-codex-bridge.py"
+          fi
+          if [ -f "${PROJECT_DIR}/adapters/opencode/package.json" ] && [ -f "${PROJECT_DIR}/adapters/opencode/server.mjs" ]; then
+            install -m 0644 "${PROJECT_DIR}/adapters/opencode/package.json" "${ADAPTER_RES_DIR}/opencode/package.json"
+            install -m 0644 "${PROJECT_DIR}/adapters/opencode/server.mjs" "${ADAPTER_RES_DIR}/opencode/server.mjs"
+          fi
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.prabesh.daybook
+        ARCHS: "$(ARCHS_STANDARD)"
+        ENABLE_APP_SANDBOX: NO
+        FRAMEWORK_SEARCH_PATHS: "$(inherited) $(PROJECT_DIR)/.build/vendor/Sparkle-2.10.0"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
+        OTHER_SWIFT_FLAGS: "$(inherited) -parse-as-library"
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
+        Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited)"
+    info:
+      path: Build/Info-Direct.plist
+      properties:
+        CFBundleDevelopmentRegion: en
+        CFBundleDisplayName: Daybook
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleIconFile: AppIcon
+        CFBundleIconName: AppIcon
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleName: Daybook
+        CFBundlePackageType: APPL
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.productivity
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        LSUIElement: true
+        NSHighResolutionCapable: true
+        NSHumanReadableCopyright: "Copyright © 2026 Prabesh Bhetwal. All rights reserved."
+        NSMicrophoneUsageDescription: "Daybook uses the microphone only while you click the dictate button to record spoken session notes."
+        NSPrincipalClass: NSApplication
+        NSSpeechRecognitionUsageDescription: "Spoken session notes are turned into text, on this Mac where your language allows it."
+        SUAllowsAutomaticUpdates: true
+        SUEnableAutomaticChecks: true
+        SUFeedURL: "https://github.com/prabeshbhetwal/Daybook/releases/latest/download/appcast.xml"
+        SUPublicEDKey: "oVMwFmTRL3FCl/weIGgo7MQsJFRvSD7muBW936KkiQk="
+        SUScheduledCheckInterval: 604800
+
+schemes:
+  Daybook-MAS:
+    build:
+      targets:
+        Daybook-MAS: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  Daybook-Direct:
+    build:
+      targets:
+        Daybook-Direct: all
+    run:
+      config: Debug
+    archive:
+      config: Release

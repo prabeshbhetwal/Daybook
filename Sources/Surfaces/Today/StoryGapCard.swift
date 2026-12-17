@@ -21,8 +21,9 @@ struct StoryGapCard: View {
     }
 
     /// Even a piece of a hole an away answer split keeps its name and so
-    /// unfolds, though its own stretch may be nothing recorded.
-    private var canUnfold: Bool { Self.unfolds(reason) }
+    /// unfolds, though its own stretch may be nothing recorded. An idle hole
+    /// that also carries lock or display events unfolds to show that anatomy.
+    private var canUnfold: Bool { Self.unfolds(reason) || (reason == .idle && anatomy.isExplained) }
 
     var body: some View {
         let insets = StoryStyle.entryInsets(for: density)
@@ -149,7 +150,7 @@ extension MachineEvent.Kind {
              .daybookStarted:
             return StoryPin(symbol: "smallcircle.filled.circle", tint: StoryStyle.supportingInk)
         // A run that ended without saying so is the one kind the rule flags.
-        case .crashed, .forceQuit, .powerLost, .kernelPanic:
+        case .crashed, .forceQuit, .powerLost, .kernelPanic, .endedUnexpectedly:
             return StoryPin(symbol: "exclamationmark.triangle", tint: StoryStyle.attentionInk)
         }
     }

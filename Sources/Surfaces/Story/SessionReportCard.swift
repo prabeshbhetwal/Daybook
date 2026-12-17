@@ -5,22 +5,27 @@ import SwiftUI
 /// nothing in it changes while the card is open, though the store publishes
 /// every second. A running session's is rebuilt as it grows.
 final class SessionReportCache: ObservableObject {
-    private var built: (report: SessionReport, list: ReportActivityList, categories: String, metadata: Int)?
+    private var built: (report: SessionReport, list: ReportActivityList, categories: String, metadata: Int, zoomPercent: Int)?
 
-    /// Kept until the session changes, an app's category does, or stretch notes change:
-    /// edits made from the report itself redraw its lines at once.
-    func build(for session: DaySession, store: SessionStore) -> (report: SessionReport, list: ReportActivityList) {
+    /// Kept until the session, an app's category, stretch notes, or interface zoom changes:
+    /// edits made from the report itself redraw its lines at once, and a zoom change
+    /// re-measures visit-timeline column widths so timestamps and durations never clip.
+    func build(for session: DaySession, store: SessionStore,
+               zoomPercent: Int = ZoomModel.shared.percent) -> (report: SessionReport, list: ReportActivityList) {
         let categories = SessionActivityShape.digest(store.purposeOverrides)
         let metadata = store.evidenceRevision.metadata
-        if !session.isRunning, let built, built.report.session == session,
-           built.categories == categories, built.metadata == metadata {
+        if !session.isRunning, let built,
+           built.report.session == session,
+           built.categories == categories,
+           built.metadata == metadata,
+           built.zoomPercent == zoomPercent {
             return (built.report, built.list)
         }
         let report = SessionReport.make(for: session, store: store)
         let list = ReportActivityList.make(
             listed: report.listedIntervals, power: report.power(for:),
             gapTitle: { report.gapReasons[$0.id]?.title ?? "Not recorded" })
-        built = (report, list, categories, metadata)
+        built = (report, list, categories, metadata, zoomPercent)
         return (report, list)
     }
 
@@ -66,7 +71,8 @@ struct SessionReportCard: View {
         let filing = filed?.standing(in: store.corrections)
         let current = session.isRunning ? (store.liveReportSession(matching: session) ?? session) : session
         let shown = filing.map { current.recategorised(as: $0.category) } ?? current
-        let (report, list) = cache.build(for: shown, store: store)
+        let zoomPercent = ZoomModel.shared.percent
+        let (report, list) = cache.build(for: shown, store: store, zoomPercent: zoomPercent)
         let ai = self.ai ?? cache.ai(for: shown, store: store)
         StorySheet(title: "Session report", onClose: onClose) {
             ScrollView {

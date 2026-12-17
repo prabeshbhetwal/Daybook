@@ -89,7 +89,13 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             topChromeBar(hits: hits)
                 .fixedSize(horizontal: false, vertical: true)
-            Divider()
+            if OLEDAppearanceModel.shared.isOLED {
+                Rectangle()
+                    .fill(StoryStyle.line)
+                    .frame(height: 1)
+            } else {
+                Divider()
+            }
             HStack(spacing: Tokens.Space.m) {
                 if sidebarVisible {
                     floatingSidebar(pages: pages, matchCounts: matchCounts)

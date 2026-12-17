@@ -24,6 +24,10 @@ final class ActivityEvidence {
     var stamped: [SessionActivityMemoKey: (stamp: SessionActivityStamp, shape: SessionActivityShape?)] = [:]
     /// Records the snapshot sweep has nothing to do for as they stand, so it does not look again.
     var settled: [UUID: SettledRecord] = [:]
+    /// Cached per-day ambiguous-browser beat classification so StoryRail and
+    /// PopoverGoalsCard renders do not re-read thousands of beats on every tick.
+    var browserBeatCache: [BrowserBeatCacheKey: BrowserBeatClassification] = [:]
+    var browserBeatCacheOrder: [BrowserBeatCacheKey] = []
     /// The session archive's revision when `refresh()` last wrote summaries after a stop.
     var sweptRevision = -1
     /// Asks which kind of site a confirmed browser's front tab shows; nil until the app builds one,
@@ -74,6 +78,15 @@ final class ActivityEvidence {
     }
 }
 
+/// Cache key for `SessionStore.browserBeatClassification(on:)`.
+struct BrowserBeatCacheKey: Hashable {
+    let day: Date
+    let timeZoneID: String
+    let beatsRevision: Int
+    let overridesDigest: String
+    let appPurposeGeneration: UInt64
+}
+
 /// Everything a row that is not running is read from: its bounds and records, the beats on disk (the
 /// archive's revision moves on each append and prune), the records, app use and summaries
 /// (`EvidenceRevision`, without the day and the live overlay, which do not touch an ended row), and
@@ -87,10 +100,11 @@ struct SessionActivityStamp: Equatable {
     let usage: Int
     let metadata: Int
     let overridesDigest: String
+    let appPurposeGeneration: UInt64
     let countsWhileWatching: Bool
 
     init(end: Date, recordIDs: [UUID], beats: Int, evidence: SessionStore.EvidenceRevision, overridesDigest: String,
-         countsWhileWatching: Bool) {
+         appPurposeGeneration: UInt64 = AppPurposeCatalog.shared.generation, countsWhileWatching: Bool) {
         self.end = end
         self.recordIDs = recordIDs
         self.beats = beats
@@ -99,6 +113,7 @@ struct SessionActivityStamp: Equatable {
         usage = evidence.usage
         metadata = evidence.metadata
         self.overridesDigest = overridesDigest
+        self.appPurposeGeneration = appPurposeGeneration
         self.countsWhileWatching = countsWhileWatching
     }
 }

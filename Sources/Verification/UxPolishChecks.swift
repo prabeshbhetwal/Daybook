@@ -142,10 +142,10 @@ enum UxPolishChecks: CheckSuite {
             navigation.findInHistory()
             expect(navigation.reportSession == nil,
                    "findInHistory left reportSession mounted behind History", &problems)
-            expect(navigation.pendingHistorySearchFocus,
-                   "findInHistory did not set pendingHistorySearchFocus for first mount", &problems)
+            expect(navigation.hasPendingHistorySearchFocus,
+                   "findInHistory did not set hasPendingHistorySearchFocus for first mount", &problems)
             navigation.consumeHistorySearchFocus()
-            expect(!navigation.pendingHistorySearchFocus,
+            expect(!navigation.hasPendingHistorySearchFocus,
                    "consumeHistorySearchFocus did not clear pending flag", &problems)
 
             navigation.openReport(for: dummySession)

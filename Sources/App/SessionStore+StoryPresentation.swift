@@ -37,7 +37,8 @@ extension SessionStore {
                                           machineEvents: machineEvents(on: day),
                                           eventLogStart: machineEventLog?.events.first?.at,
                                           leisure: bounds.map(leisureBlocks(on:)) ?? [],
-                                          day: day, now: now()).reversed())
+                                          day: day, now: now(),
+                                          looseGapBridge: engine.store.looseGapBridge).reversed())
             .filter { moment in
                 if case .entry(.session(let session)) = moment, session.isRunning {
                     return runningIsOnDay

@@ -22,10 +22,7 @@ struct MainWindowCommands: Commands {
             Button("History") { route(to: .review) }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showHistory))
             Button("Find in History") {
-                if isSettingsWindowKey {
-                    navigation.focusSettingsSearch()
-                } else {
-                    navigation.findInHistory()
+                if navigation.performFindCommand(settingsWindowIsKey: SettingsWindow.isKeyWindow()) {
                     revealMainWindow()
                 }
             }
@@ -76,15 +73,6 @@ struct MainWindowCommands: Commands {
     private func stepDay(by delta: Int) {
         navigation.stepHistoryDay(by: delta)
         revealMainWindow()
-    }
-
-    private var isSettingsWindowKey: Bool {
-        guard let key = NSApp.keyWindow else { return false }
-        if let raw = key.identifier?.rawValue,
-           raw == SettingsWindow.id || raw.hasPrefix(SettingsWindow.id + "-") {
-            return true
-        }
-        return key.title == "Settings"
     }
 
     private func revealMainWindow() {

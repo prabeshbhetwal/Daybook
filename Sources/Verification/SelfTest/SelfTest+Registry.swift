@@ -7,7 +7,16 @@ extension SelfTest {
     /// Every check in run order. A check's position is its number in the
     /// output, and comments cite those numbers, so new checks go at the end.
     static var registeredTests: [(String, () -> [String])] {
-        earlierCoreTests + laterCoreTests
+        #if MAS_BUILD
+        let updatePreferenceTests: [(String, () -> [String])] = []
+        let nameMigrationTests: [(String, () -> [String])] = []
+        let updateFormHoldTests: [(String, () -> [String])] = []
+        #else
+        let updatePreferenceTests = UpdatePreferenceChecks.tests
+        let nameMigrationTests = NameMigrationChecks.tests
+        let updateFormHoldTests = UpdateFormHoldChecks.tests
+        #endif
+        return earlierCoreTests + laterCoreTests
             + StoryAccountingChecks.tests + StoryNavigationChecks.tests + UsagePersistenceChecks.tests
             + UnreadableHistoryChecks.tests
             + PreferenceChecks.tests
@@ -20,12 +29,12 @@ extension SelfTest {
             + StoryIntegrationChecks.tests + CategoryChecks.tests + SessionReportChecks.tests
             + SavedActivityChecks.tests + FirstRunChecks.tests + EfficiencyChecks.tests
             + RedundancyChecks.tests + HistoryJournalChecks.tests + HistoryTreeChecks.tests
-            + HistorySearchChecks.tests + HistoryPathChecks.tests + AppPresenceChecks.tests + NameCategoryChecks.tests + StoryRailFiguresChecks.tests + UpdatePreferenceChecks.tests + BreakCountingChecks.tests
+            + HistorySearchChecks.tests + HistoryPathChecks.tests + AppPresenceChecks.tests + NameCategoryChecks.tests + StoryRailFiguresChecks.tests + updatePreferenceTests + BreakCountingChecks.tests
             + SessionAccessibilityChecks.tests + SettingsAccessibilityChecks.tests
             + DayStoryAccessibilityChecks.tests + RailAccessibilityChecks.tests
             + LongAwayRestoreChecks.tests + PanelRestChecks.tests
             + AutomaticNamingChecks.tests + GlobalShortcutChecks.tests + ClockTextChecks.tests
-            + NameMigrationChecks.tests
+            + nameMigrationTests
             + HistoryAppLensChecks.tests
             + JournalRecoveryChecks.tests
             + PercentTextChecks.tests
@@ -85,7 +94,7 @@ extension SelfTest {
             + SessionShapeUnexplainedStopChecks.tests
             + GapUnexplainedStopChecks.tests
             + SheetQuitChecks.tests
-            + UpdateFormHoldChecks.tests
+            + updateFormHoldTests
             + SessionMetadataJournalChecks.tests
             + MachineRunCardChecks.tests
             + AppUsageJournalChecks.tests
@@ -279,6 +288,15 @@ extension SelfTest {
             + PolishAndCustomTaxonomyChecks.tests
             + PomodoroChecks.laterTests
             + SettingsPolishAndSigningChecks.tests
+            + ActivityCategorisationChecks.tests
+            + AppAndSettingsIconChecks.tests
+            + BreakCountdownFixChecks.tests
+            + BreaksPomodoroAuditFixChecks.tests
+            + SessionsPresenceAuditFixChecks.tests
+            + PersistenceProjectionsAuditFixChecks.tests
+            + AskSearchAuditFixChecks.tests
+            + UIChromeSettingsAuditFixChecks.tests
+            + MASComplianceChecks.tests
             + UxPolishChecks.tests
     }
 

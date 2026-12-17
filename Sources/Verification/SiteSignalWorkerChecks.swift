@@ -3,10 +3,15 @@ import Foundation
 /// The site reader's worker: a stale answer is dropped where it arrives, and a
 /// browser that answers slowly cannot hold the worker. Fakes only.
 enum SiteSignalWorkerChecks: CheckSuite {
-    static let tests: [(String, () -> [String])] = [
-        ("An answer that arrives after recording ended or a newer request is dropped", staleAnswerDropped),
-        ("A read gives up once it has taken a second", readDeadline),
-    ]
+    static var tests: [(String, () -> [String])] {
+        var list: [(String, () -> [String])] = [
+            ("An answer that arrives after recording ended or a newer request is dropped", staleAnswerDropped),
+        ]
+        #if !MAS_BUILD
+        list.append(("A read gives up once it has taken a second", readDeadline))
+        #endif
+        return list
+    }
 
     private typealias Rig = SiteSignalChecks.Rig
 
@@ -35,6 +40,7 @@ enum SiteSignalWorkerChecks: CheckSuite {
         return problems
     }
 
+    #if !MAS_BUILD
     /// A tree whose web area is the sixth element met, breadth-first.
     private static func walk(secondsPerElement: TimeInterval) -> String {
         let children: [Int: [Int]] = [0: [1, 2, 3], 1: [4], 3: [5]]
@@ -63,4 +69,5 @@ enum SiteSignalWorkerChecks: CheckSuite {
         expect(slow == "timed out", "a browser taking 0.3 s per element gave \(slow)", &problems)
         return problems
     }
+    #endif
 }

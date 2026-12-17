@@ -3,6 +3,7 @@ name: Check
 # Builds and checks an isolated runner bundle; no release is published.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

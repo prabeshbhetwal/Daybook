@@ -8,10 +8,10 @@ import SwiftUI
 /// bar is short of room the word goes and the sparkles stay. While Ask's side
 /// panel is open the button looks pressed, and the same press closes it.
 struct AskChromeButton: View {
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     /// Whether the side panel is open.
     var isActive = false
     let action: () -> Void
-    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     /// In the bar when Ask can run on this Mac and the Settings switch is on.
     /// A Mac that can never run Ask is not shown a way into it.

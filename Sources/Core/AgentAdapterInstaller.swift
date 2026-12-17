@@ -1,3 +1,4 @@
+#if !MAS_BUILD
 import Foundation
 
 /// Safe, reversible local detector and auto-installer for documented AI coding
@@ -635,3 +636,4 @@ struct AgentAdapterInstaller {
         return nil
     }
 }
+#endif

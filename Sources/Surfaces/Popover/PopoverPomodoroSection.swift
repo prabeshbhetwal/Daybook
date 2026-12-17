@@ -60,7 +60,7 @@ struct PopoverPomodoroSection: View {
                     }
                     .disabled(!store.canStartPomodoro)
                 }
-                .help(store.pomodoroStartDisabledReason ?? "Starts Pomodoro\(SessionShortcut.pomodoro.tooltipSuffix)")
+                .help(store.pomodoroStartDisabledReason ?? shortcuts.tooltip("Starts Pomodoro", for: .togglePomodoro))
 
                 PomodoroQuickMenu(store: store, onOpenSettings: onOpenSettings)
             }
@@ -152,9 +152,9 @@ struct PopoverPomodoroSection: View {
             }
             .help(paused
                   ? (store.canResumePomodoro
-                     ? "Resumes the Pomodoro timer\(SessionShortcut.pausePomodoro.tooltipSuffix)"
+                     ? shortcuts.tooltip("Resumes the Pomodoro timer", for: .pausePomodoro)
                      : "Resume your focus session to continue Pomodoro")
-                  : "Pauses only Pomodoro; your session keeps running\(SessionShortcut.pausePomodoro.tooltipSuffix)")
+                  : shortcuts.tooltip("Pauses only Pomodoro; your session keeps running", for: .pausePomodoro))
         case .workOvertime:
             if store.canTakeBreak {
                 let breakMin = PomodoroConfig.wholeMinutes(pomo.nextBreakLength)
@@ -195,7 +195,7 @@ struct PopoverPomodoroSection: View {
                                   fillsWidth: true) {
                     store.stopPomodoro()
                 }
-                .help("Ends Pomodoro; your focus session keeps running\(SessionShortcut.pomodoro.tooltipSuffix)")
+                .help(shortcuts.tooltip("Ends Pomodoro; your focus session keeps running", for: .togglePomodoro))
             }
         case .workOvertime:
             EqualWidthRow(spacing: Tokens.Space.xs) {
@@ -220,7 +220,7 @@ struct PopoverPomodoroSection: View {
                                   fillsWidth: true) {
                     store.stopPomodoro()
                 }
-                .help("Ends Pomodoro; your focus session keeps running\(SessionShortcut.pomodoro.tooltipSuffix)")
+                .help(shortcuts.tooltip("Ends Pomodoro; your focus session keeps running", for: .togglePomodoro))
             }
         case .awaitingNextRound:
             HStack(spacing: Tokens.Space.xs) {
@@ -233,7 +233,7 @@ struct PopoverPomodoroSection: View {
                                   spoken: "End Pomodoro") {
                     store.stopPomodoro()
                 }
-                .help("Ends Pomodoro; your focus session keeps running\(SessionShortcut.pomodoro.tooltipSuffix)")
+                .help(shortcuts.tooltip("Ends Pomodoro; your focus session keeps running", for: .togglePomodoro))
             }
         case .onBreak:
             EmptyView()
@@ -495,9 +495,8 @@ struct PomodoroChromeControl: View {
                 .accessibilityValue(popoverOpen ? "Expanded" : "Collapsed")
             }
         }
-        .help(store.isPomodoroActive
-              ? "Pomodoro controls\(SessionShortcut.pomodoro.tooltipSuffix)"
-              : "Start Pomodoro\(SessionShortcut.pomodoro.tooltipSuffix)")
+        .help(shortcuts.tooltip(store.isPomodoroActive ? "Pomodoro controls" : "Start Pomodoro",
+                                for: .togglePomodoro))
         .popover(isPresented: $popoverOpen, arrowEdge: .bottom) {
             PopoverPomodoroSection(store: store, dense: true, showsCardChrome: false, onOpenSettings: {
                 popoverOpen = false

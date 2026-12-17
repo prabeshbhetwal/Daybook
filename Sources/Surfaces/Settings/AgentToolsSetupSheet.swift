@@ -1,3 +1,4 @@
+#if !MAS_BUILD
 import SwiftUI
 
 /// Plain-English one-click setup sheet for AI coding tools.
@@ -131,3 +132,4 @@ struct AgentToolsSetupSheet: View {
         .toggleStyle(.checkbox)
     }
 }
+#endif

@@ -9,24 +9,44 @@ extension SessionStore {
     /// yet. Read-only, for the coordinator: a reminder waits for the person.
     var isAwaitingPresence: Bool { presenceGate.isAwaitingConfirmation }
 
+    /// Apps currently holding a screen-awake watching assertion from the latest
+    /// cached powerd sample, without triggering extra polls.
+    var currentWatchedApps: Set<String> {
+        guard let cache = watchingCache, now().timeIntervalSince(cache.at) < 15 else { return [] }
+        return cache.value.watchedApps
+    }
+
+    /// True when a connected AI coding tool or explicit agent hook reports
+    /// active work on an awake, unlocked screen.
+    var isAgentActivelyWorking: Bool {
+        guard engine.store.agentQuietPolicy != .ignore,
+              !screenLocked, readDisplayAwake(), !presenceGate.isAwaitingConfirmation else { return false }
+        if agentWorkingCount > 0 { return true }
+        guard let ping = lastAgentPing else { return false }
+        let age = now().timeIntervalSince(ping)
+        return age >= 0 && age <= AgentPresence.window
+    }
+
     /// Records a system screen lock or sleep, backdating the absence to the
     /// user's last confirmed input when macOS auto-slept or auto-locked after
     /// they had already walked away (and nothing watched was active). Manual
     /// locks (`Cmd+Ctrl+Q`, Apple → Sleep) move input counters and stamp `now()`.
     func beginSystemAway(trigger: AwayTrigger) {
         let moment = now()
+        let currentInputCount = idle.inputCount()
         let startedAt: Date?
         if engine.isHandedOff {
             startedAt = nil
         } else if let rawStart = presenceGate.quietStartBeforeSystemAway(
             rawIdleSeconds: idle.idleSeconds(),
-            inputCount: idle.inputCount(),
+            inputCount: currentInputCount,
             at: moment) {
             let rawQuiet = moment.timeIntervalSince(rawStart)
             startedAt = quietSampler.effectiveQuietStart(rawQuiet: rawQuiet, at: moment)
         } else {
             startedAt = nil
         }
+        presenceGate.noteSystemAwayBegan(inputCount: currentInputCount, at: moment)
         engine.transition(on: .awayBegan(trigger: trigger, startedAt: startedAt))
         notePomodoroSystemAwayBegan(trigger: trigger, at: startedAt ?? moment)
     }
@@ -35,9 +55,18 @@ extension SessionStore {
     /// not let the HID reset count as a return.
     func noteMachineWake() {
         powerCoverageLapsed = true
-        presenceGate.noteMachineWake()
+        presenceGate.noteMachineWake(inputCount: idle.inputCount())
         deferredAutomationPending = true
         handleAgentActivitySleepWake()
+    }
+
+    /// Display-only wakes reset HID idle just like machine wakes, so presence
+    /// and deferred automation still wait for a person — without claiming the
+    /// Mac slept (power readings kept running, and live AI agents were not
+    /// suspended).
+    func noteDisplayWake() {
+        presenceGate.noteMachineWake(inputCount: idle.inputCount())
+        deferredAutomationPending = true
     }
 
     /// Captures the current frontmost app without delivering an activation. A
@@ -67,6 +96,10 @@ extension SessionStore {
                 _ = applyLongAwayResult()
                 // The engine drops it during a break or neutral Step Away.
                 if !isOnBreak && !isAway {
+                    // If the waiting activation just ended declared Step Away,
+                    // confirm the waiting tracker before switching apps so it
+                    // actually starts recording instead of staying queued.
+                    tracker?.confirmPresence(at: moment)
                     // A tracker still recording the app from before the pause
                     // moves to the one that came to the front; the same app is
                     // a no-op, as after a wake.
@@ -141,6 +174,10 @@ extension SessionStore {
     /// and a break whose end could not be saved is tried again.
     static let breakCheckSeconds = 5
 
+    /// How often heuristic auto-session evaluation runs on the existing 1 Hz
+    /// ticker so staying in a single app still satisfies the start dwell.
+    static let automationHeartbeatSeconds = 30
+
     /// Presence is categorical for the engine: once the gate confirms input,
     /// its age must not be reinterpreted as continued quiet. The tracker still
     /// receives the honest `since` date separately.
@@ -201,6 +238,12 @@ extension SessionStore {
             quietSampler.noteInput()
             tracker?.observeIdle(seconds: quiet)
             engine.transition(on: .idleObserved(seconds: quiet))
+            if case .active(let since) = observation {
+                // Re-sync attached Pomodoro after `.idleObserved(0)` finishes
+                // resolving an open `awayInterval` or `.paused(.idle)` that was
+                // still open when `confirmPresence` ran earlier in this tick.
+                notePomodoroSystemPresenceConfirmed(at: since)
+            }
             noteBeatReading(quiet < 5 ? .input : .quiet, watched: nil)
             return
         }
@@ -275,6 +318,9 @@ extension SessionStore {
     /// pause or a locked night would otherwise read every 20 seconds for hours,
     /// for nothing. Typing stops the readings; the next quiet starts afresh.
     private func sampleWorkTraffic(now: Date, quiet: TimeInterval, screenInUse: Bool) {
+        #if MAS_BUILD
+        return
+        #else
         switch engine.state {
         case .running, .paused(reason: .watching), .awaitingUserDecision: break
         default: return
@@ -290,11 +336,13 @@ extension SessionStore {
             self.trafficReadPending = false
             guard let reading else { return }
             let used = self.appsUsedInSession(), watched = self.readWatching().watchedApps
+            let overrides = self.engine.store.purposeOverrides
             let own = Bundle.main.bundleIdentifier
             func counting(sending: Bool) -> (Int32) -> String? {
                 { pid in
                     reading.apps[pid].flatMap {
-                        WorkTraffic.counts($0, used: used, watched: watched, own: own, sending: sending) ? $0 : nil
+                        WorkTraffic.counts($0, used: used, watched: watched, own: own,
+                                           sending: sending, overrides: overrides) ? $0 : nil
                     }
                 }
             }
@@ -302,6 +350,7 @@ extension SessionStore {
             if let sent = reading.sent { self.workTraffic.observe(totals: sent, app: counting(sending: true), at: at) }
             self.workLoad.observe(totals: reading.cpu, app: counting(sending: false), at: at)
         }
+        #endif
     }
 
     /// The apps worked in since the running session began.
@@ -358,6 +407,11 @@ extension SessionStore {
         // this feature exists for. Every few seconds is enough for a
         // countdown shown in minutes, and keeps the archive walk off 1 Hz.
         if tick % SessionStore.breakCheckSeconds == 0 { refreshBreak() }
+        if tick % SessionStore.automationHeartbeatSeconds == 0,
+           engine.store.automationMode == .legacyHeuristic,
+           tracker?.currentBundleID != nil || (engine.state == .paused(reason: .manual) && engine.activeIsAuto) {
+            onAutomationHeartbeat?()
+        }
         updateTimeDrivenFigures()
     }
 

@@ -81,10 +81,14 @@ struct StoryDayProjectionCacheKey: Hashable {
     var pomodoroRevision: Int = 0
     /// The person's app categories: a changed one regroups cards and redraws phases with no record written.
     var purposeOverridesDigest = ""
+    /// Custom app category definitions (`isFocused`/`canBeWatched`/renames) change derived shapes and labels.
+    var appPurposeGeneration: UInt64 = 0
     /// Whether unattended agent time counts toward the goal credit figure.
     var agentGoalRule: AgentGoalRule = .youOnly
     /// Recording-off captions on the card follow `isTrackingEnabled`.
     var isTrackingEnabled = true
+    /// Pause-bridging threshold for loose outside-session app stretches.
+    var looseGapBridgeSeconds: Int = Int(FocusConstants.defaultLooseGapBridge)
 }
 
 struct StoryPeriodProjection: Identifiable {
@@ -121,8 +125,10 @@ extension SessionStore {
             leisureCount: leisureStore.blocks.count,
             pomodoroRevision: pomodoroLog.revision,
             purposeOverridesDigest: SessionActivityShape.digest(engine.store.purposeOverrides),
+            appPurposeGeneration: AppPurposeCatalog.shared.generation,
             agentGoalRule: engine.store.agentGoalRule,
-            isTrackingEnabled: isTrackingEnabled)
+            isTrackingEnabled: isTrackingEnabled,
+            looseGapBridgeSeconds: Int(engine.store.looseGapBridge))
         let runningTouchesDay = dayBounds.map { bounds in
             engine.runningSpan.map { $0.end > bounds.start && $0.start < bounds.end } ?? false
         } ?? false

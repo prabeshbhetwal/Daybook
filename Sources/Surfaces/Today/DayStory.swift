@@ -326,6 +326,7 @@ struct DayStory: View {
                     storyRow(time: span.start, tint: Tokens.Palette.appUse, dotSize: 7.zoomed,
                              isFirst: isFirst, isLast: isLast) {
                         StoryLooseAppUse(store: store, span: span, seconds: seconds,
+                                         isHistory: isHistory,
                                          isOpen: opened.ids.contains(item.id),
                                          onToggle: { toggle(item.id) })
                     }

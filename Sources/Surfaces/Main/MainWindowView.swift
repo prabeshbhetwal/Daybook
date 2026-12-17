@@ -127,6 +127,7 @@ struct MainWindowView: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: minimum.width, minHeight: minimum.height)
         .background(ZoomWindowFit(base: Self.contentBase(askPanelOpen: askPanelShown)) { screenVisible.value = $0 })
+        .background(OLEDWindowBackdrop(isOLED: OLEDAppearanceModel.shared.isOLED))
         .background(StoryStyle.canvas)
         // The title bar is hidden, but the window's name is still what the
         // Window menu, Mission Control and the Dock menu list it by.
@@ -166,20 +167,7 @@ struct MainWindowView: View {
         }
         .sheet(item: Binding(get: { presentsNativeSheets ? Self.nativeSheet(navigation.sheet) : nil },
                              set: { if $0 == nil { navigation.closeSheet() } })) { presented in
-            sheetContent(presented, within: windowSize.value == .zero ? nil : windowSize.value)
-                .environment(\.focusInterfaceDensity, settings.interfaceDensity)
-                .zoomRoot()
-                .environment(\.focusShowsTimelineLabels, settings.showsTimelineLabels)
-                // A native sheet is its own view tree: the panels the window
-                // opens must be reachable from it too, or a category menu in
-                // Settings loses its Add and Edit items.
-                .environment(\.openAppCategories) { query in navigation.openAppCategories(search: query) }
-                .environment(\.openCategoryEditor, openCategoryEditor)
-                .environment(\.openActivityEditor, openActivityEditor)
-                .environment(\.confirmationPolicy, settings.confirmationPolicy)
-                .environment(\.haptics) { moment in settings.playHaptic(moment) }
-                .environment(\.tipCenter, tipCenter)
-                .tint(StoryStyle.action)
+            nativeSheetChrome(sheetContent(presented, within: windowSize.value == .zero ? nil : windowSize.value))
         }
         .accessibilityElement(children: .contain)
     }
@@ -231,6 +219,28 @@ struct MainWindowView: View {
             }
         }
         .transition(Tokens.Motion.transition(Tokens.Motion.unfold, reduceMotion: reduceMotion))
+    }
+
+    /// Chrome and environment shared by every native sheet attached to the
+    /// main window (Awards and Ask). A native sheet hosts its own `NSWindow`
+    /// and SwiftUI tree, so it needs `OLEDWindowBackdrop`, `.tint`, zoom and
+    /// panel routes attached directly.
+    func nativeSheetChrome<Content: View>(_ content: Content) -> some View {
+        content
+            .background(OLEDWindowBackdrop(isOLED: OLEDAppearanceModel.shared.isOLED))
+            .environment(\.focusInterfaceDensity, settings.interfaceDensity)
+            .zoomRoot()
+            .environment(\.focusShowsTimelineLabels, settings.showsTimelineLabels)
+            // A native sheet is its own view tree: the panels the window
+            // opens must be reachable from it too, or a category menu in
+            // Settings loses its Add and Edit items.
+            .environment(\.openAppCategories) { query in navigation.openAppCategories(search: query) }
+            .environment(\.openCategoryEditor, openCategoryEditor)
+            .environment(\.openActivityEditor, openActivityEditor)
+            .environment(\.confirmationPolicy, settings.confirmationPolicy)
+            .environment(\.haptics) { moment in settings.playHaptic(moment) }
+            .environment(\.tipCenter, tipCenter)
+            .tint(StoryStyle.action)
     }
 
     /// Attached panels over the story.

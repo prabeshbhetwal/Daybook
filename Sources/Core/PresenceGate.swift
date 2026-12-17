@@ -83,10 +83,22 @@ struct PresenceGate {
         return moment.addingTimeInterval(-quiet)
     }
 
-    mutating func noteMachineWake() {
+    /// Snapshots the live input counter when macOS enters lock or sleep so the
+    /// click or keystroke that triggered sleep cannot later look like post-wake
+    /// human input on the first tick after an unlocked dark wake.
+    mutating func noteSystemAwayBegan(inputCount: UInt64?, at moment: Date) {
+        guard let inputCount else { return }
+        if let previous = lastInputCount, inputCount != previous {
+            lastInputMovedAt = moment
+        }
+        lastInputCount = inputCount
+    }
+
+    mutating func noteMachineWake(inputCount: UInt64? = nil) {
         suppressingWakeReset = true
         lastPostWakeIdle = nil
         wakeDropAwaitingCount = false
+        if let inputCount { lastInputCount = inputCount }
     }
 
     mutating func confirm(at moment: Date) {
@@ -147,8 +159,10 @@ struct PresenceGate {
         if suppressingWakeReset {
             // Counted human input after a wake is direct proof of return even on
             // the first post-wake sample or when raw idle did not drop below
-            // the previous sample.
-            if counterMoved {
+            // the previous sample — provided HID idle is genuinely recent.
+            // Synthetic events can increment the counter without resetting HID
+            // idle and must never confirm presence or backdate hours into sleep.
+            if counterMoved, idle < Self.activeThreshold {
                 let since = moment.addingTimeInterval(-idle)
                 confirm(at: moment)
                 return .active(since: since)
@@ -161,8 +175,14 @@ struct PresenceGate {
             // wake or an app declaring activity resets the timer with none.
             // The count may arrive one sample after the drop it explains.
             let dropped = idle < previous
-            if dropped, !inputMoved { wakeDropAwaitingCount = true }
-            guard inputMoved, dropped || wakeDropAwaitingCount else {
+            if dropped, !inputMoved {
+                wakeDropAwaitingCount = idle < Self.activeThreshold
+            } else if !dropped, idle >= Self.activeThreshold {
+                wakeDropAwaitingCount = false
+            }
+            let confirmedDrop = dropped && (!hasCounters || idle < Self.activeThreshold)
+            let confirmedLateCount = wakeDropAwaitingCount && idle < Self.activeThreshold
+            guard inputMoved, confirmedDrop || confirmedLateCount else {
                 lastPostWakeIdle = idle
                 return .quiet(seconds: quietSeconds(raw: quiet, at: moment))
             }

@@ -31,6 +31,9 @@ private struct SiteSignalPanel: View {
     let onDeviceAI: Bool
 
     var body: some View {
+        #if MAS_BUILD
+        EmptyView()
+        #else
         // Hide completely on unsupported macOS versions unless stored consent
         // exists to withdraw — avoids permanently disabled switches and fake pills.
         if model.state != .unavailable || model.canChangeSwitch {
@@ -81,6 +84,7 @@ private struct SiteSignalPanel: View {
             }
             .announcesChanges(to: model.refused ? SiteSignalModel.refusal : nil)
         }
+        #endif
     }
 
     @ViewBuilder private var rememberedSites: some View {

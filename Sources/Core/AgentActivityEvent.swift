@@ -279,7 +279,15 @@ struct AgentActivityEvent: Codable, Equatable {
         if let eventID, !eventID.isEmpty {
             return "id|\(sessionKey.storageKey)|\(eventID)"
         }
-        let ms = Int64((timestamp.timeIntervalSince1970 * 1000.0).rounded())
+        let rawMs = (timestamp.timeIntervalSince1970 * 1000.0).rounded()
+        let msText: String
+        if let exact = Int64(exactly: rawMs) {
+            msText = String(exact)
+        } else if rawMs.isNaN {
+            msText = "nan"
+        } else {
+            msText = rawMs > 0 ? "max" : "min"
+        }
         return [
             "fp",
             sessionKey.storageKey,
@@ -289,7 +297,7 @@ struct AgentActivityEvent: Codable, Equatable {
             waitKind?.rawValue ?? "",
             resolution?.rawValue ?? "",
             endReason?.rawValue ?? "",
-            String(ms)
+            msText
         ].joined(separator: "|")
     }
 
@@ -329,6 +337,9 @@ enum AgentEventValidator {
     static let maxDisplayNameChars = 128
     static let maxWorkspacePathBytes = 1_024
     static let maxLinkBytes = 512
+    /// Upper bound for validated Unix timestamps (year 10000 UTC), well inside
+    /// exact IEEE-754 millisecond precision and `Int64` range.
+    static let maxUnixTimestampSeconds: TimeInterval = 253_402_300_800
 
     /// Keys explicitly stripped and never accepted in any raw/normalized envelope.
     static let forbiddenSensitiveKeys: Set<String> = [
@@ -393,11 +404,18 @@ enum AgentEventValidator {
                 }
                 // Accept Unix milliseconds (> 1e11) or Unix seconds.
                 let seconds = num > 100_000_000_000 ? num / 1000.0 : num
+                guard seconds.isFinite, seconds > 0, seconds <= AgentEventValidator.maxUnixTimestampSeconds else {
+                    throw DecodingError.dataCorruptedError(in: container, debugDescription: "timestamp out of range")
+                }
                 self = .date(Date(timeIntervalSince1970: seconds))
                 return
             }
             if let text = try? container.decode(String.self) {
                 if let parsed = AgentTimestampParser.parse(text) {
+                    let seconds = parsed.timeIntervalSince1970
+                    guard seconds.isFinite, seconds > 0, seconds <= AgentEventValidator.maxUnixTimestampSeconds else {
+                        throw DecodingError.dataCorruptedError(in: container, debugDescription: "timestamp out of range")
+                    }
                     self = .date(parsed)
                     return
                 }
@@ -447,6 +465,10 @@ enum AgentEventValidator {
         }
         guard let timestamp = wire.timestamp?.value ?? fallbackTimestamp else {
             return .failure(.missingRequiredField("timestamp"))
+        }
+        let unixSeconds = timestamp.timeIntervalSince1970
+        guard unixSeconds.isFinite, unixSeconds > 0, unixSeconds <= maxUnixTimestampSeconds else {
+            return .failure(.invalidField("timestamp"))
         }
         let waitKind: AgentWaitKind?
         if let rawWait = wire.waitKind {

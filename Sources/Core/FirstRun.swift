@@ -393,7 +393,52 @@ enum FirstRunScript {
                  anchor: .streakTile)
         ]),
 
-        Chapter(id: .menuBar, cards: [
+        Chapter(id: .menuBar, cards: menuBarCards),
+
+        Chapter(id: .finish, cards: [
+            Card(sentence: "That's the whole app.",
+                 body: "Two records, read side by side: what you decided, and what "
+                     + "your Mac saw.",
+                 note: "This tour is in Settings › General whenever you want it "
+                     + "again.",
+                 forward: "Start My Day")
+        ])
+    ]
+
+    private static var menuBarCards: [Card] {
+        #if MAS_BUILD
+        let gearBody = "General for login and the menu bar. Sessions & Goals for your daily "
+            + "goal and streak, Session Categories and App Categories for how work is "
+            + "organised, Automation for rules, Away for pauses, Breaks and Pomodoro "
+            + "for pacing, AI & Agents for agent time and on-device AI, and Privacy "
+            + "& Data for recording and backups."
+        let recordBody = "It is a handful of files in your own Library folder, and there "
+            + "is no account. Backups are off until you turn them on; then they "
+            + "copy it to your own iCloud Drive or to a folder you choose. "
+            + "Otherwise only dictation may send audio to Apple when this Mac can't "
+            + "recognise your language itself. Settings › Privacy & Data sets the backups, "
+            + "shows you the folder and lets you turn recording off entirely."
+        let permissionsBody = "Core tracking, breaks and trackpad taps need no permissions. Allow "
+            + "any below if you want dictated notes or automatic login."
+        #else
+        let gearBody = "General for login and the menu bar. Sessions & Goals for your daily "
+            + "goal and streak, Session Categories and App Categories for how work is "
+            + "organised, Automation for rules, Away for pauses, Breaks and Pomodoro "
+            + "for pacing, AI & Agents for coding tools and on-device AI, and Privacy "
+            + "& Data for recording and backups."
+        let recordBody = "It is a handful of files in your own Library folder, and there "
+            + "is no account. Backups are off until you turn them on; then they "
+            + "copy it to your own iCloud Drive or to a folder you choose. "
+            + "Otherwise only the update check asks GitHub for anything, and "
+            + "dictation may send audio to Apple when this Mac can't recognise "
+            + "your language itself. Settings › Privacy & Data sets the backups, shows "
+            + "you the folder and lets you turn recording off entirely."
+        let permissionsBody = "Core tracking, breaks and trackpad taps need no permissions. Allow "
+            + "any below if you want MX Master 4 mouse haptics, dictated notes or "
+            + "automatic login."
+        #endif
+
+        var cards: [Card] = [
             Card(sentence: "The app lives in your menu bar.",
                  body: "You can close this window and keep working. The ring in the "
                      + "menu bar is today's goal, filling as you go. Click it for Start, "
@@ -411,27 +456,18 @@ enum FirstRunScript {
                      + "While VoiceOver is on, Control-Option-Space stays VoiceOver's own.",
                  anchor: .sessionControl),
             Card(sentence: "Everything adjustable is behind the gear.",
-                 body: "General for login and the menu bar. Sessions & Goals for your daily "
-                     + "goal and streak, Session Categories and App Categories for how work is "
-                     + "organised, Automation for rules, Away for pauses, Breaks and Pomodoro "
-                     + "for pacing, AI & Agents for coding tools and on-device AI, and Privacy "
-                     + "& Data for recording and backups.",
+                 body: gearBody,
                  anchor: .settings),
             Card(sentence: "Your record is yours.",
-                 body: "It is a handful of files in your own Library folder, and there "
-                     + "is no account. Backups are off until you turn them on; then they "
-                     + "copy it to your own iCloud Drive or to a folder you choose. "
-                     + "Otherwise only the update check asks GitHub for anything, and "
-                     + "dictation may send audio to Apple when this Mac can't recognise "
-                     + "your language itself. Settings › Privacy & Data sets the backups, shows "
-                     + "you the folder and lets you turn recording off entirely.",
+                 body: recordBody,
                  anchor: .settings),
             Card(sentence: "Set up optional Mac permissions.",
-                 body: "Core tracking, breaks and trackpad taps need no permissions. Allow "
-                     + "any below if you want MX Master 4 mouse haptics, dictated notes or "
-                     + "automatic login.",
+                 body: permissionsBody,
                  anchor: .settings,
-                 showsPermissions: true),
+                 showsPermissions: true)
+        ]
+        #if !MAS_BUILD
+        cards.append(
             Card(sentence: "See when AI coding tools need you.",
                  body: "If you use AI coding tools, Daybook can show when one is working "
                      + "or waiting for your approval, without counting wait time as your "
@@ -440,17 +476,10 @@ enum FirstRunScript {
                  note: AgentPresence.timeBreakdownExplanation,
                  anchor: .settings,
                  showsAgentSetup: true)
-        ]),
-
-        Chapter(id: .finish, cards: [
-            Card(sentence: "That's the whole app.",
-                 body: "Two records, read side by side: what you decided, and what "
-                     + "your Mac saw.",
-                 note: "This tour is in Settings › General whenever you want it "
-                     + "again.",
-                 forward: "Start My Day")
-        ])
-    ]
+        )
+        #endif
+        return cards
+    }
 
     static func chapter(_ id: FirstRunChapter) -> Chapter {
         // Every chapter has an entry; the lookup is total by construction and

@@ -50,12 +50,18 @@ struct PopoverView: View {
                  : metrics.outerPadding)
         .frame(width: metrics.width)
         .background(Tokens.Colour.ground)
-        .background(.regularMaterial)
+        .background {
+            if !OLEDAppearanceModel.shared.isOLED {
+                Rectangle().fill(.regularMaterial)
+            }
+        }
+        .background(OLEDWindowBackdrop(isOLED: OLEDAppearanceModel.shared.isOLED))
         .environment(\.focusInterfaceDensity, settings.interfaceDensity)
         .zoomRoot()
         .environment(\.focusShowsTimelineLabels, settings.showsTimelineLabels)
         .environment(\.openCategoryEditor, onOpenCategoryEditor)
         .environment(\.openActivityEditor, onOpenActivityEditor)
+        .tint(OLEDAppearanceModel.shared.isOLED ? StoryStyle.action : nil)
         .tipLayer(tips)
         .onAppear {
             store.refresh()

@@ -26,8 +26,10 @@ enum Entry {
             exit(Snapshotter.run(directory: URL(fileURLWithPath: path)) ? 0 : 1)
         }
         #endif
+        #if !MAS_BUILD
         quitLegacyApp()
         NameMigration.run()
+        #endif
         guard holdInstanceLock() else { return }
         DaybookApp.main()
     }
@@ -54,6 +56,7 @@ enum Entry {
         }
     }
 
+    #if !MAS_BUILD
     /// A copy still running under the old name writes the same history, so it
     /// is asked to quit before the folder moves, and stopped if it will not.
     private static func quitLegacyApp() {
@@ -72,6 +75,7 @@ enum Entry {
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
     }
+    #endif
 }
 
 struct DaybookApp: App {
@@ -144,12 +148,16 @@ struct DaybookApp: App {
                             state: coordinator.sessionCommandState)
             EditCommands(store: coordinator.store, state: editCommands)
             ZoomCommands(settings: coordinator.settings)
+            #if !MAS_BUILD
             UpdateCommands(updater: coordinator.updater)
+            #endif
+            HelpCommands(onShowWelcomeTour: { coordinator.replayWelcome() })
         }
 
         Window("Settings", id: SettingsWindow.id) {
             SettingsWindowContent(settings: coordinator.settings, navigation: coordinator.mainWindow,
-                                  store: coordinator.store)
+                                  store: coordinator.store,
+                                  onOpenChange: { coordinator.settingsWindowOpen = $0 })
                 .environment(\.siteSignal, coordinator.siteSignal)
                 .environment(\.agentActivity, coordinator.agentActivity)
                 .environment(\.permissions, coordinator.permissions)
@@ -161,6 +169,7 @@ struct DaybookApp: App {
         .commandsRemoved()
     }
 
+    #if !MAS_BUILD
     /// "Check for Updates…" under About in the Daybook menu, where
     /// Mac apps keep it.
     struct UpdateCommands: Commands {
@@ -170,6 +179,21 @@ struct DaybookApp: App {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { updater.checkForUpdates() }
                     .disabled(!updater.canCheckForUpdates)
+            }
+        }
+    }
+    #endif
+
+    /// Replaces the empty default macOS Help item with useful Daybook links.
+    struct HelpCommands: Commands {
+        let onShowWelcomeTour: () -> Void
+
+        var body: some Commands {
+            CommandGroup(replacing: .help) {
+                Button("Show Welcome Tour") { onShowWelcomeTour() }
+                Divider()
+                Button("Daybook Support…") { NSWorkspace.shared.open(DaybookLinks.supportURL) }
+                Button("Privacy Policy…") { NSWorkspace.shared.open(DaybookLinks.privacyPolicyURL) }
             }
         }
     }

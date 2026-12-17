@@ -9,6 +9,9 @@ enum MouseLinkStatus: Equatable {
     /// pulse; it is felt only under a resting finger, which the system does
     /// not report, so each line says where the pulse went, not what was felt.
     var tryMessage: String {
+        #if MAS_BUILD
+        return "Sent to the trackpad: rest a finger on it to feel the pulse."
+        #else
         switch self {
         case .ready:
             return "Sent to the MX Master 4 and the trackpad."
@@ -21,6 +24,7 @@ enum MouseLinkStatus: Equatable {
         case .noReply:
             return "The MX Master 4 did not answer. Move it to wake it, then try again."
         }
+        #endif
     }
     /// True when macOS Input Monitoring refused access to the mouse.
     var isPermissionBlocked: Bool { self == .notPermitted }
@@ -44,6 +48,16 @@ extension MouseHapticLink {
         play(waveform)
         completion(true)
     }
+}
+
+/// No-op mouse link injected in builds without Bluetooth HID mouse haptics
+/// (Mac App Store builds). Trackpad haptics continue working natively.
+final class NoOpMouseHapticLink: MouseHapticLink {
+    func open() {}
+    func close() {}
+    func play(_ waveform: UInt8) {}
+    func play(_ waveform: UInt8, completion: @escaping (Bool) -> Void) { completion(false) }
+    func rediscover(completion: @escaping (MouseLinkStatus) -> Void) { completion(.closed) }
 }
 
 /// Sends each haptic moment to the trackpad and the mouse while the setting

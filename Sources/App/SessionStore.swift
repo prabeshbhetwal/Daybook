@@ -263,7 +263,12 @@ final class SessionStore: ObservableObject {
     @Published var historyRangeEnd: Date?
     /// A name typed before the names loaded is read again once it has.
     @Published var historyAppNames: [String: String] = [:] {
-        didSet { if historyAppNames != oldValue { refoldHistorySearch() } }
+        didSet {
+            if historyAppNames != oldValue {
+                awardsCache = nil
+                refoldHistorySearch()
+            }
+        }
     }
     /// Source qualifications shown before History's derived filters and rows.
     /// Legacy evidence remains visible; defensive span omissions remain in the
@@ -338,6 +343,10 @@ final class SessionStore: ObservableObject {
     var previousSessionStateForPomodoro: SessionState = .idle
     var previousHandedOffForPomodoro = false
     var previousSessionThreadForPomodoro: UUID?
+    /// Bounded undo snapshots keyed by away decision ID so `undoAwayDecision`
+    /// rolls back Pomodoro work credit, round resets, and log mutations cleanly.
+    var pomodoroAwayUndoSnapshots: [UUID: PomodoroAwayUndoSnapshot] = [:]
+    var pomodoroAwayUndoOrder: [UUID] = []
     /// The planned time is up. True when the break-over HUD reached the
     /// screen; until then it is offered again each second.
     var onBreakOver: ((ActiveBreak) -> Bool)?
@@ -379,6 +388,7 @@ final class SessionStore: ObservableObject {
     var awardsCache: (evidence: EvidenceRevision, dailyGoal: TimeInterval,
                       agentGoalRule: AgentGoalRule, streakMinimum: TimeInterval,
                       goalItems: [DailyGoalItem], goalResults: [String: [DailyGoalResult]],
+                      appPurposeGeneration: UInt64, historyAppNamesCount: Int,
                       minute: Int, live: LiveSessionKey,
                       facts: AwardFacts, goalAwards: [Award])?
     /// How many times the reading was actually built. Verification reads it to
@@ -513,7 +523,8 @@ final class SessionStore: ObservableObject {
         didSet {
             guard let ping = lastAgentPing else { lastAlongsidePing = nil; return }
             if AgentPresence.worksAlongside(front: engine.currentAppBundleID,
-                                            agentApp: engine.activeDetectedApp) {
+                                            agentApp: engine.activeDetectedApp,
+                                            overrides: engine.store.purposeOverrides) {
                 lastAlongsidePing = ping
             }
         }
@@ -535,6 +546,9 @@ final class SessionStore: ObservableObject {
     /// wake has been matched to genuine presence.
     var onDeferredAutomationReady: (() -> Void)?
     var onAutomationStateChanged: (() -> Void)?
+    /// Periodic heartbeat from the existing 1 Hz ticker so single-app stretches
+    /// and auto-pause timeouts evaluate without waiting for an app switch.
+    var onAutomationHeartbeat: (() -> Void)?
 
     // Internal for SessionStore+Dashboard.swift; views still never touch this.
     let engine: SessionEngine
@@ -562,6 +576,12 @@ final class SessionStore: ObservableObject {
     var usageSnapshotCache: (usageID: ObjectIdentifier, revision: Int, second: Int,
                              snapshot: AppUsageSnapshot)?
 
+    /// Live hardware probes (`CGDisplayIsAsleep`, `IdleMonitor`) are enabled
+    /// in the shipping app. `SelfTest.run()` sets this to `false` so checks
+    /// that omit `idle:` or `readDisplayAwake:` stay deterministic even when a
+    /// build Mac or headless CI runner sits untouched past display-sleep time.
+    static var usesSystemHardwareDefaults = true
+
     init(engine: SessionEngine,
          schedulesTicker: Bool = true,
          metadataArchive: SessionMetadataArchive? = nil,
@@ -582,15 +602,18 @@ final class SessionStore: ObservableObject {
                  .activate(options: ignoringOtherApps ? ignoreOtherApps : [])
          },
          now: @escaping () -> Date = Date.init,
-         idle: IdleMonitor = IdleMonitor(),
-         readDisplayAwake: @escaping () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) == 0 },
+         idle: IdleMonitor? = nil,
+         readDisplayAwake: (() -> Bool)? = nil,
          frontmostApplication: @escaping () -> (bundleID: String?, name: String)? = {
              NSWorkspace.shared.frontmostApplication.map {
                  (bundleID: $0.bundleIdentifier, name: $0.localizedName ?? "Unknown")
              }
          }) {
-        self.idle = idle
-        self.readDisplayAwake = readDisplayAwake
+        let useLiveHardware = Self.usesSystemHardwareDefaults && schedulesTicker
+        self.idle = idle ?? (useLiveHardware ? IdleMonitor() : .disabled)
+        self.readDisplayAwake = readDisplayAwake ?? (useLiveHardware
+            ? { CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
+            : { true })
         self.frontmostApplication = frontmostApplication
         self.engine = engine
         self.workType = engine.store.defaultWorkType

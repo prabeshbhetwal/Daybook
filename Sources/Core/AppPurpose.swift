@@ -41,14 +41,21 @@ struct AppPurpose: Hashable, Codable, Identifiable, CaseIterable, RawRepresentab
         self.rawValue = rawValue
     }
 
+    /// Decodes any non-empty stored identifier without requiring it to remain
+    /// active in `AppPurposeCatalog.shared`, mirroring `WorkType.init(from:)`:
+    /// deleting a custom app category must not wipe historical `activityShape`
+    /// or `headSummary` entries from `session-metadata.json` on reload.
+    /// `AppPurposeCatalog.shared.definition(for:)` supplies safe fallback
+    /// metadata on display while `AppPurpose(rawValue:)` stays strict for live
+    /// catalogue lookups.
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
-        guard let purpose = AppPurpose(rawValue: raw) else {
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw DecodingError.dataCorrupted(
                 DecodingError.Context(codingPath: decoder.codingPath,
-                                      debugDescription: "Unknown AppPurpose: \(raw)"))
+                                      debugDescription: "Empty AppPurpose"))
         }
-        self = purpose
+        self = AppPurpose(uncheckedRawValue: raw)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -102,6 +109,11 @@ enum PurposeMap {
         "com.apple.Terminal": .fixed(.coding),
         "com.googlecode.iterm2": .fixed(.coding),
         "dev.warp.Warp-Stable": .fixed(.coding),
+        "com.mitchellh.ghostty": .fixed(.coding),
+        "com.github.wez.wezterm": .fixed(.coding),
+        "net.kovidgoyal.kitty": .fixed(.coding),
+        "com.openai.codex": .fixed(.coding),
+        "com.t3tools.t3code": .fixed(.coding),
         "com.google.antigravity": .fixed(.coding),
         "com.google.antigravity-ide": .fixed(.coding),
         "com.mongodb.compass": .fixed(.coding),

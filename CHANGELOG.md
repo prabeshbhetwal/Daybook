@@ -5,6 +5,26 @@ This file drives both GitHub Release notes and in-app update descriptions.
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-16
+
+### Added
+- **OLED appearance mode:** Added a true pitch-black **OLED** theme option in **Settings › Appearance** with high-contrast glyphs, chromatic category colour pickers, monotonic Mac-activity bars and matching OLED window, popover and sheet backdrops.
+- **Refreshed App Icon & Settings icons:** Updated Light and Dark Daybook app icons (including macOS 26 Liquid Glass support) alongside refreshed monochrome sidebar icons across Settings.
+- **Outside-session categorisation & logging in Story:** Change any app's category directly inside an expanded **App use outside a session** block, log outside-session stretches straight into a focus session (with Undo), and control how short pauses group loose app use via **Settings › Story & History**.
+- **Smarter automatic session controls:** Customise **Start automatic session after** dwell time and toggle **Count reading & AI tools with light typing** in **Settings › Sessions & Goals** so reading docs or waiting on an AI tool stays counted accurately.
+- **Help menu links & custom backup bookmarks:** Added **Privacy Policy** and **Support** links in the Help menu and Settings, plus reliable security-scoped access for custom backup folders across relaunches.
+
+### Changed
+- **Clearer Story pause anatomy:** Idle gaps that include lock or display-sleep events can now expand in Story to show what happened during the pause.
+- **Reliable local AI agent event listener:** Switched the local agent event receiver to non-blocking event-driven I/O so alerts arrive cleanly even under heavy system load.
+
+### Fixed
+- **Break countdown accuracy:** Stopped showing a phantom **Look away** countdown when a deeper Pomodoro or main break will silence it before it comes due, rounded popover break countdowns up consistently to match active timers, and advanced break status cleanly after Eyes prompts and clock changes.
+- **Pomodoro & away reliability:** Prevented automatic Pomodoro breaks from firing behind a locked screen, sleeping display or Agent Hand-Off; fixed away-decision resolution from Pomodoro overtime, queued second-absence Undo, stale-pause expiry under standalone continuation, and atomic Pomodoro history deletes.
+- **Sessions, presence & Step Away:** Fixed double-subtraction and spurious away prompts when stopping or breaking from a paused state, hardened post-wake presence confirmation against pre-sleep input and synthetic counters, ensured every exit path from **Step Away** resumes tracking, and preserved Undo after renaming or recategorising away-credited stretches.
+- **History, goals, awards & Ask Daybook:** Preserved stored session activity when deleting custom App Categories, fixed westward time-zone beat lookups and cross-midnight search clipping, updated goal and award caches immediately on taxonomy edits, and fixed Ask Daybook app ranking, Settings Undo, custom working hours, and quoted search filters.
+- **Keyboard shortcuts, Settings & zoom polish:** Stopped shortcut recorders cleanly on click-outside or focus loss, routed `Cmd+F` cleanly between Settings and History, fixed Escape handling in Session Reports, auto-expanded collapsed Settings panels from Smart Search, added confirmation before clearing agent history, and made floating editors scroll cleanly at up to 160% zoom.
+
 ## [1.12.0] - 2026-12-13
 
 ### Added

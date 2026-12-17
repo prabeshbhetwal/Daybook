@@ -78,6 +78,7 @@ private struct BreakHUDView: View {
                     Text(content.title)
                         .font(Tokens.Typography.label)
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     if !content.detail.isEmpty {
                         Text(content.detail)
                             .font(Tokens.Typography.body)
@@ -93,10 +94,11 @@ private struct BreakHUDView: View {
                                     .accessibilityLabel(spokenLabel(for: button.title))
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, Tokens.Space.xs)
                     }
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(Tokens.Typography.caption)
@@ -299,6 +301,16 @@ final class BreakHUD {
                 self.panel.orderOut(nil)
             }
         })
+    }
+
+    /// Measures the rendered `BreakHUDView` fitting size for `content` at the
+    /// current interface zoom, and reports whether `panel` is currently shown.
+    static func measuredFittingSize(for content: BreakHUDContent) -> CGSize {
+        let model = BreakHUDModel()
+        model.content = content
+        let host = NSHostingView(rootView: BreakHUDView(model: model, onButton: { _ in }))
+        host.layoutSubtreeIfNeeded()
+        return host.fittingSize
     }
 
     /// Top-right of the screen the pointer is on: that is the one being looked at.

@@ -195,7 +195,11 @@ enum BeatArchiveChecks: CheckSuite {
 
     private static func signalsAreOffUntilAProbePasses() -> [String] {
         var problems: [String] = []
+        #if MAS_BUILD
+        let expectedPassing: [SignalKind: Set<Int>] = [:]
+        #else
         let expectedPassing: [SignalKind: Set<Int>] = [.siteKind: [27]]
+        #endif
         for signal in SignalKind.allCases {
             let allowed = expectedPassing[signal] ?? []
             for major in 14...30 {
@@ -204,9 +208,15 @@ enum BeatArchiveChecks: CheckSuite {
                        "\(signal) on macOS \(major) should be \(want ? "on" : "off")", &problems)
             }
         }
+        #if MAS_BUILD
+        expect(!SignalGate.allowsSiteBrowser("com.apple.Safari", macOSMajor: 27)
+               && !SignalGate.allowsSiteBrowser("company.thebrowser.dia", macOSMajor: 27),
+               "MAS_BUILD must keep site signal browsers blocked unconditionally", &problems)
+        #else
         expect(SignalGate.allowsSiteBrowser("com.apple.Safari", macOSMajor: 27)
                && SignalGate.allowsSiteBrowser("company.thebrowser.dia", macOSMajor: 27),
                "verified browsers Safari and Dia must be allowed on macOS 27", &problems)
+        #endif
         expect(!SignalGate.allowsSiteBrowser("com.google.Chrome", macOSMajor: 27)
                && !SignalGate.allowsSiteBrowser("com.apple.Safari", macOSMajor: 26),
                "unverified browsers and unprobed macOS majors must remain blocked", &problems)

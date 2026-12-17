@@ -699,6 +699,9 @@ extension SessionStore {
 
     func correctionScopeNote(expectedID: UUID) -> String? {
         guard let correction = corrections.first(where: { $0.id == expectedID }) else { return nil }
+        if correction.restructure == .addition {
+            return "Undo removes this logged session and restores the outside-session app use."
+        }
         let isRestructure = correction.removedRecords != nil || correction.addedRecords != nil
         if isRestructure {
             return "Undo restores the session exactly as it was before this change."
@@ -841,9 +844,12 @@ extension SessionStore {
         let restoreThreadID = state.previousThreadID
         var removed: [SessionRecord] = [], added: [SessionRecord] = []
         for record in engine.archive.records
-        where record.threadID == state.threadID || originals[record.id] != nil {
-            guard let original = originals[record.id] ?? (!state.archiveRecordIDs.contains(record.id)
-                && record.threadID == state.threadID
+        where record.threadID == state.threadID
+            || originals[record.id] != nil
+            || state.targetRecordIDs?.contains(record.id) == true {
+            let matchesTarget = !state.archiveRecordIDs.contains(record.id)
+                && (record.threadID == state.threadID || state.targetRecordIDs?.contains(record.id) == true)
+            guard let original = originals[record.id] ?? (matchesTarget
                 ? .init(recordID: record.id, name: state.originalFields.name, workType: state.originalFields.workType, provenance: state.originalFields.provenance) : nil)
             else { continue }
             var changed = record
@@ -858,7 +864,7 @@ extension SessionStore {
                 if let kept = original.provenance { changed.categorySource = kept.categorySource }
             case .removed: continue
             }
-            if let restoreThreadID { changed.threadID = restoreThreadID }
+            if let restoreThreadID, record.threadID == state.threadID { changed.threadID = restoreThreadID }
             if changed != record { removed.append(record); added.append(changed) }
         }
         let liveMatchesUndo = engine.state != .idle && (
@@ -903,6 +909,141 @@ extension SessionStore {
         publishCorrectionError("This field changed after the correction. Its newer value was kept. Review it, then try again.")
         correctionRetry = .undo(state)
         return false
+    }
+
+    /// Whether an outside-session app-use stretch of `seconds` can be logged as
+    /// a session right now (writeable archive, no pending away decision, and at
+    /// least the minimum length).
+    func canLogLooseAppUse(seconds: TimeInterval) -> Bool {
+        !hasUnresolvedAwayDecision && !engine.archive.isReadOnly
+            && seconds >= engine.store.minimumRecordedSession
+    }
+
+    /// Suggested session category and title for retroactively logging a loose
+    /// outside-session app stretch, derived from its dominant observed app.
+    func suggestedLogTarget(for span: DateInterval) -> (workType: WorkType, name: String) {
+        let dominantBundleID = dominantObservedBundleID(within: span) ?? appRanks(within: [span]).first?.bundleID
+        guard let topBundleID = dominantBundleID else {
+            return (engine.store.defaultWorkType, "")
+        }
+        let purpose = appPurpose(topBundleID)
+        let suggestedType: WorkType
+        if purpose != .utility {
+            suggestedType = AutoSessionDetector.workType(for: purpose)
+        } else {
+            suggestedType = engine.categories.suggestedWorkType(for: topBundleID)
+        }
+        let type = (!suggestedType.isBreak && WorkType.startable.contains(suggestedType))
+            ? suggestedType : engine.store.defaultWorkType
+        let suggestedName = AutoSessionDetector.sessionName(forApp: topBundleID, purpose: purpose)
+        let name = SessionNaming.resolve(name: suggestedName, workType: type).name
+        return (type, name)
+    }
+
+    private func dominantObservedBundleID(within span: DateInterval) -> String? {
+        let rawSessions = effectiveUsageSnapshot?.restricted(to: span).sessions
+            ?? usage?.sessions.filter { $0.end > span.start && $0.start < span.end } ?? []
+        var totals: [String: TimeInterval] = [:]
+        for seg in rawSessions {
+            let s = max(seg.start, span.start)
+            let e = min(seg.end, span.end)
+            if e > s { totals[seg.bundleID, default: 0] += e.timeIntervalSince(s) }
+        }
+        return totals.max { lhs, rhs in
+            lhs.value == rhs.value ? lhs.key > rhs.key : lhs.value < rhs.value
+        }?.key
+    }
+
+    /// Retroactively logs a past outside-session app-use stretch as a real
+    /// session, preserving exact observed hands-on time (any internal idle
+    /// pauses become explicit `pausedSpans`) with full atomic Undo.
+    @discardableResult
+    func logLooseAppUse(span: DateInterval, workType: WorkType, name: String? = nil) -> Bool {
+        guard !hasUnresolvedAwayDecision,
+              span.end > span.start,
+              !workType.isBreak,
+              WorkType.startable.contains(workType),
+              !engine.archive.isReadOnly,
+              engine.prepareCorrection() else {
+            if let error = engine.awayDecisionError { publishCorrectionError(error) }
+            return false
+        }
+        let overlapsArchived = engine.archive.records.contains { $0.end > span.start && $0.start < span.end }
+        let overlapsRunning = engine.runningSpan.map { $0.end > span.start && $0.start < span.end } ?? false
+        guard !overlapsArchived && !overlapsRunning else {
+            publishCorrectionError("That time already overlaps an existing session. Nothing was changed.")
+            return false
+        }
+        let rawSessions = effectiveUsageSnapshot?.restricted(to: span).sessions
+            ?? usage?.sessions.filter { $0.end > span.start && $0.start < span.end } ?? []
+        let clipped = rawSessions.compactMap { seg -> DateInterval? in
+            let s = max(seg.start, span.start)
+            let e = min(seg.end, span.end)
+            return e > s ? DateInterval(start: s, end: e) : nil
+        }.sorted { $0.start < $1.start }
+
+        var merged: [DateInterval] = []
+        for interval in clipped {
+            if let last = merged.last, interval.start <= last.end {
+                merged[merged.count - 1] = DateInterval(start: last.start, end: max(last.end, interval.end))
+            } else {
+                merged.append(interval)
+            }
+        }
+        guard let first = merged.first, let last = merged.last else {
+            publishCorrectionError("No recorded app use was found in that interval.")
+            return false
+        }
+        let observedSeconds = merged.reduce(0.0) { $0 + $1.duration }
+        guard observedSeconds >= engine.store.minimumRecordedSession else {
+            publishCorrectionError("Only stretches of at least \(DurationText.precise(engine.store.minimumRecordedSession)) can be logged as a session.")
+            return false
+        }
+        var internalPauses: [DateInterval] = []
+        for pair in zip(merged, merged.dropFirst()) where pair.1.start > pair.0.end {
+            internalPauses.append(DateInterval(start: pair.0.end, end: pair.1.start))
+        }
+        let dominantApp = dominantObservedBundleID(within: span) ?? appRanks(within: [span]).first?.bundleID
+        let rawName = name ?? suggestedLogTarget(for: span).name
+        let resolved = SessionNaming.resolve(name: rawName, workType: workType)
+        let threadID = UUID()
+        let record = SessionRecord(
+            name: resolved.name,
+            workType: resolved.workType,
+            start: first.start,
+            end: last.end,
+            workSeconds: observedSeconds,
+            detectedApp: dominantApp,
+            threadID: threadID,
+            isAuto: false,
+            pausedSpans: internalPauses.isEmpty ? nil : internalPauses,
+            origin: .manual,
+            categorySource: .user,
+            nameByApp: false)
+
+        let before = engine.snapshot()
+        let receipt = SessionStoreCorrectionState(
+            sequence: (before.correctionGeneration ?? 0) + 1,
+            threadID: threadID,
+            correction: .removed,
+            archiveSnapshot: nil,
+            originalFields: .init(name: record.name, workType: record.workType, provenance: nil),
+            archiveRecordIDs: [],
+            removedRecords: [],
+            addedRecords: [record],
+            madeAt: now(),
+            targetRecordIDs: [record.id])
+        let done = engine.commitCorrection(before: before, removing: [], adding: [record],
+                                           fields: corrections + [receipt])
+        guard done else {
+            publishCorrectionError(engine.awayDecisionError)
+            return false
+        }
+        publishCanUndoCorrection(true)
+        publishCorrectionError(nil)
+        correctionRetry = nil
+        refresh()
+        return true
     }
 
     /// Starts a new stretch of the same work. Continuing never reopens a closed

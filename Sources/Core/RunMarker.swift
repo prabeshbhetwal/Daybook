@@ -110,6 +110,9 @@ struct RunMarker: Codable, Equatable {
                 }) {
                     events.append(MachineEvent(kind: .crashed, at: lastSeen,
                                                latest: max(lastSeen, report.date)))
+                } else if !launch.diagnosticReportsReadable {
+                    events.append(MachineEvent(kind: .endedUnexpectedly, at: lastSeen,
+                                               latest: max(lastSeen, windowEnd)))
                 } else if rebooted {
                     let panicked = launch.panicReports.contains { $0 >= lastSeen && $0 <= launch.now }
                     events.append(MachineEvent(kind: panicked ? .kernelPanic : .powerLost,
