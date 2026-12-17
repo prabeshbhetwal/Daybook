@@ -118,8 +118,10 @@ enum UxPolishChecks: CheckSuite {
                    "needsResolution fixture did not have an unresolved away decision", &problems)
             blockedStore.intent = "Existing draft"
             blockedStore.workType = .deepWork
-            blockedStore.start(intent: "Blocked draft", workType: .admin)
-            expect(blockedStore.intent == "Existing draft" && blockedStore.workType == .deepWork,
+            let startedWhileBlocked = blockedStore.start(intent: "Blocked draft", workType: .admin)
+            expect(!startedWhileBlocked
+                   && blockedStore.intent == "Existing draft"
+                   && blockedStore.workType == .deepWork,
                    "blocked start(intent:workType:) mutated live draft intent or workType", &problems)
             return problems
         }

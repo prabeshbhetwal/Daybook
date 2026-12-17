@@ -63,7 +63,7 @@ struct PopoverNewSessionButton: View {
     }
 
     private func start() {
-        store.start(intent: draftIntent, workType: draftWorkType)
+        guard store.start(intent: draftIntent, workType: draftWorkType) else { return }
         draftIntent = ""
         isPresented = false
     }

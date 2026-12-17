@@ -62,8 +62,10 @@ extension SessionStore {
 
     /// Starts a session using explicit draft values without mutating the live
     /// store fields beforehand (e.g. from New session popovers while running).
-    func start(intent draftIntent: String, workType draftWorkType: WorkType) {
-        guard !hasUnresolvedAwayDecision else { return }
+    /// Returns `true` when the session started or adopted, `false` if blocked.
+    @discardableResult
+    func start(intent draftIntent: String, workType draftWorkType: WorkType) -> Bool {
+        guard !hasUnresolvedAwayDecision else { return false }
         let previousIntent = intent
         let previousWorkType = workType
         intent = draftIntent
@@ -71,7 +73,9 @@ extension SessionStore {
         if !startSessionFromDraft() {
             intent = previousIntent
             workType = previousWorkType
+            return false
         }
+        return true
     }
 
     /// The running or paused session's actual work category, independent of any
