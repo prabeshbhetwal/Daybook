@@ -120,7 +120,7 @@ final class EscapeKeyMonitor: ObservableObject {
         hasModalWindow: Bool = false
     ) -> Bool {
         guard keyCode == 53 else { return false }
-        guard modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else { return false }
+        guard modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
         guard !hasModalWindow else { return false }
         guard let hostWindow, let eventWindow, eventWindow === hostWindow else { return false }
         guard hostIsKeyWindow ?? hostWindow.isKeyWindow else { return false }

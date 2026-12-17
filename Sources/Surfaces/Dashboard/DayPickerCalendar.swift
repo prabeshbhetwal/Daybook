@@ -127,7 +127,11 @@ struct DayPickerCalendar: View {
             }
             Spacer(minLength: Tokens.Space.s)
             if !calendar.isDate(selected, inSameDayAs: today) || !isCurrentMonth {
-                Button("Today") { pick(today) }
+                Button("Today") {
+                    shown.month = today
+                    shown.focusedDay = today
+                    pick(today)
+                }
                     .buttonStyle(StoryLinkStyle())
                     .help("Jump to today")
                     .accessibilityLabel("Jump to today")

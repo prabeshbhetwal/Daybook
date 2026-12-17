@@ -50,7 +50,7 @@ final class AwayAnswerNSButton: NSButton {
         focusRingType = .default
         let commandModifiers: NSEvent.ModifierFlags = [.command, .option, .control]
         if event.modifierFlags.intersection(commandModifiers).isEmpty,
-           event.keyCode == 36 || event.keyCode == 49 {
+           event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49 {
             performClick(nil)
         } else {
             super.keyDown(with: event)
@@ -336,13 +336,15 @@ private struct AwayAnswerCard: View {
         // Bounded by the row's fixed height, so this fills the row and
         // not the window.
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(prominent ? AnyShapeStyle(Tokens.Colour.focus)
-                              : AnyShapeStyle(Tokens.Colour.elevated),
-                    in: shape)
-        .overlay(
-            shape.fill(hovered.value ? Tokens.Colour.hover : Color.clear)
-                .allowsHitTesting(false)
-        )
+        .background {
+            ZStack {
+                shape.fill(prominent ? AnyShapeStyle(Tokens.Colour.focus)
+                                     : AnyShapeStyle(Tokens.Colour.elevated))
+                if hovered.value {
+                    shape.fill(Tokens.Colour.hover)
+                }
+            }
+        }
         .foregroundStyle(prominent ? AnyShapeStyle(Tokens.Colour.onFocus)
                                    : AnyShapeStyle(.primary))
         .brightness(pressed.value ? -0.08 : 0)

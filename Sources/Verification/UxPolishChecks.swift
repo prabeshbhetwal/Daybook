@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -111,6 +112,14 @@ enum UxPolishChecks: CheckSuite {
             store.start(intent: "Standup", workType: .meetings)
             expect(store.activeWorkType == .meetings && store.activeIntent == "Standup",
                    "start(intent:workType:) did not start the draft session", &problems)
+
+            store.intent = "Existing draft"
+            store.workType = .deepWork
+            store.pendingAway = 900
+            store.start(intent: "Blocked draft", workType: .admin)
+            expect(store.intent == "Existing draft" && store.workType == .deepWork,
+                   "blocked start(intent:workType:) mutated live draft intent or workType", &problems)
+            store.pendingAway = nil
             return problems
         }
     }
@@ -166,6 +175,16 @@ enum UxPolishChecks: CheckSuite {
             navigation.askModel?.newChat()
             expect(navigation.askModel?.draftText.isEmpty == true,
                    "newChat did not clear draftText", &problems)
+
+            let reportWin = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 400, height: 300),
+                                     styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            reportWin.isReleasedWhenClosed = false
+            defer { reportWin.close() }
+            expect(EscapeKeyMonitor.shouldHandleEscape(
+                keyCode: 53, modifierFlags: [.capsLock], eventWindow: reportWin, hostWindow: reportWin,
+                hostIsKeyWindow: true, firstResponder: reportWin,
+                hasAttachedSheet: false, hasVisibleKeyableChildWindow: false, hasModalWindow: false),
+                "Escape with Caps Lock active did not close session report", &problems)
             return problems
         }
     }
@@ -207,6 +226,11 @@ enum UxPolishChecks: CheckSuite {
             expect(store.pendingActivityChoice != nil, "presentActivityChoice did not set choice", &problems)
             store.dismissPendingActivityChoice()
             expect(store.pendingActivityChoice == nil, "dismissPendingActivityChoice did not clear choice", &problems)
+
+            store.activityAutomationError = "Could not record automatic session"
+            expect(store.activityAutomationError != nil, "activityAutomationError was not set", &problems)
+            store.dismissActivityAutomationError()
+            expect(store.activityAutomationError == nil, "dismissActivityAutomationError did not clear error", &problems)
         }
         return problems
     }
