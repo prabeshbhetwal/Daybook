@@ -5,6 +5,19 @@ This file drives both GitHub Release notes and in-app update descriptions.
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-18
+
+### Added
+- **Inline activity pinning:** Pin or unpin any recent or pinned activity with a single click straight inside the activity chooser—no separate pinning form required—pin newly typed activity names inline, and undo accidental unpins immediately.
+
+### Changed
+- **App-wide interactive polish:** Tightened keyboard navigation, Escape and focus behaviour, hover and press feedback, disabled-state clarity, hit-target sizing, contrast, dynamic shortcut tooltips, confirmation prompts on destructive actions, and copy/scroll ergonomics across Focus, the menu-bar popover, Today, History, Calendar, Awards, Settings, Ask Daybook, Away prompts, and onboarding.
+- **Clearer navigation and controls:** Added a Clear Search button in Settings, improved the Calendar **Today** jump when viewing another month, supported numeric keypad Enter alongside Return and Space when answering Away prompts, and preserved your new-session activity draft if starting is blocked by a pending away question.
+
+### Fixed
+- **Instant General settings:** Cached login-item status across redraws so opening **Settings › General** no longer pauses while checking system login-item state.
+- **Settings search for Ask Daybook:** Searching Settings for Apple Intelligence still routes to **Settings › AI & Agents** for Ask Daybook even when Apple Intelligence is turned off, while keeping the unavailable on-device toggle hidden.
+
 ## [1.13.0] - 2026-12-16
 
 ### Added
