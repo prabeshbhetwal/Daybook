@@ -301,6 +301,7 @@ struct HistorySessionPick: Hashable {
             return
         }
         animated(Tokens.Motion.swap) {
+            reportSession = nil
             switch tab {
             case .review:
                 // History is the reading page across spans; the archive's
@@ -335,6 +336,7 @@ struct HistorySessionPick: Hashable {
     func openToday(date: Date) {
         requestedDate = date
         animated(Tokens.Motion.swap) {
+            reportSession = nil
             workspace = .story
             sheet = nil
             store?.selectDay(offset: 0)
@@ -568,6 +570,7 @@ struct HistorySessionPick: Hashable {
     @Published private(set) var settingsOpenRequest = 0
 
     func openSheet(_ kind: StorySheetKind) {
+        if reportSession != nil { reportSession = nil }
         sheet = kind
         if kind == .settings { settingsOpenRequest &+= 1 }
     }
@@ -726,6 +729,7 @@ struct HistorySessionPick: Hashable {
     /// story, with the cursor in the bar's activity field.
     func focusSessionControls() {
         animated(Tokens.Motion.swap) {
+            reportSession = nil
             sheet = nil
             workspace = .story
         }
@@ -739,6 +743,7 @@ struct HistorySessionPick: Hashable {
     func returnToStory() {
         consumeHistorySearchFocus()
         animated(Tokens.Motion.swap) {
+            reportSession = nil
             sheet = nil
             workspace = .story
         }

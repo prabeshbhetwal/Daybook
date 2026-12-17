@@ -38,6 +38,7 @@ extension MainWindowModel {
     /// there is no such day.
     func stepHistoryDay(by delta: Int) {
         guard let day = historyDayTarget(by: delta) else { return }
+        if reportSession != nil { closeReport() }
         open(tab: .review)
         openHistory(day: day)
     }

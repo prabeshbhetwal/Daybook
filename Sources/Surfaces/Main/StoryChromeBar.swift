@@ -89,7 +89,8 @@ struct StoryChromeBar: View {
                     .frame(width: AccessibilityMetrics.minimumTargetSize,
                            height: AccessibilityMetrics.minimumTargetSize)
                     .foregroundStyle(StoryStyle.supportingInk)
-                    .hoverHighlight(cornerRadius: Tokens.Radius.well)
+                    .contentShape(Circle())
+                    .hoverHighlight(cornerRadius: Tokens.Radius.capsule)
             }
             .buttonStyle(PressableStyle())
             .focused($focusedControl, equals: .settings)
@@ -130,7 +131,16 @@ struct StoryChromeBar: View {
         .onChange(of: intentFocused) { _, focused in if focused { navigation.noteActivityFieldEngaged() } }
         // ⌘J: the calendar is on History's chrome, which this request has
         // just brought up if the story was showing.
-        .onChange(of: navigation.historyCalendarRequest) { historyCalendarShown.value = true }
+        .onChange(of: navigation.historyCalendarRequest) {
+            DispatchQueue.main.async {
+                if navigation.workspace == .history { historyCalendarShown.value = true }
+            }
+        }
+        .onChange(of: navigation.workspace) { _, workspace in
+            if workspace != .history, historyCalendarShown.value {
+                historyCalendarShown.value = false
+            }
+        }
     }
 
     /// The way back, in a slot that exists in every workspace. "‹ Story" used
@@ -142,7 +152,8 @@ struct StoryChromeBar: View {
         ZStack {
             if navigation.workspace != .story {
                 IconButton(systemImage: "chevron.left",
-                           help: shortcuts.tooltip("Back to Story", for: .showStory)) {
+                           help: shortcuts.tooltip("Back to Story", for: .showStory),
+                           label: "Back to Story") {
                     navigation.returnToStory()
                 }
                 .transition(Tokens.Motion.transition(
@@ -241,6 +252,7 @@ struct StoryChromeBar: View {
 struct StorySessionControl: View {
     @ObservedObject var store: SessionStore
     @ObservedObject private var clock: SessionClockModel
+    @ObservedObject private var shortcuts = AppShortcutCatalog.shared
     var focus: FocusState<StoryChromeFocus?>.Binding
     var onDetails: () -> Void
 
@@ -249,6 +261,18 @@ struct StorySessionControl: View {
         self.clock = store.clock
         self.focus = focus
         self.onDetails = onDetails
+    }
+
+    private var liveHelp: String {
+        let base: String
+        if store.pendingAway != nil {
+            base = "Review away question"
+        } else if store.isPaused {
+            base = "Resume or manage paused session"
+        } else {
+            base = "Open session controls"
+        }
+        return shortcuts.tooltip(base, for: .showSessionControls)
     }
 
     var body: some View {
@@ -263,10 +287,12 @@ struct StorySessionControl: View {
                 .padding(.horizontal, Tokens.Space.m)
                 .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                 .background(Tokens.Colour.focus, in: Capsule())
+                .contentShape(Capsule())
                 .foregroundStyle(Tokens.Colour.onFocus)
             }
             .buttonStyle(PressableStyle())
             .focused(focus, equals: .session)
+            .help(shortcuts.tooltip("Start Focus…", for: .showSessionControls))
             .accessibilityLabel("Start Focus…")
             .accessibilityHint("Opens the session controls to choose an activity")
         } else {
@@ -301,9 +327,11 @@ struct StorySessionControl: View {
                 .padding(.horizontal, Tokens.Space.m)
                 .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                 .background(StoryStyle.focus.opacity(0.12), in: Capsule())
+                .contentShape(Capsule())
             }
             .buttonStyle(PressableStyle())
             .focused(focus, equals: .session)
+            .help(liveHelp)
             .accessibilityLabel("Session, \(Tokens.spokenElapsed(clock.elapsed)), "
                                 + (store.pendingAway != nil ? "away question waiting"
                                    : store.isPaused ? "paused" : "running"))

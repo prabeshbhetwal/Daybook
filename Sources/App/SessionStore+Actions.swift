@@ -34,7 +34,12 @@ extension SessionStore {
     /// one when the work type differs. Background recording is unaffected
     /// either way: app usage is captured all day regardless of sessions.
     func start() {
-        guard !hasUnresolvedAwayDecision, endBreakIfNeeded() else { return }
+        _ = startSessionFromDraft()
+    }
+
+    @discardableResult
+    private func startSessionFromDraft() -> Bool {
+        guard !hasUnresolvedAwayDecision, endBreakIfNeeded() else { return false }
         // A name spelled like a category is that category (see SessionNaming).
         (intent, workType) = SessionNaming.resolve(name: intent, workType: workType)
         let wasAway = isAway
@@ -44,7 +49,7 @@ extension SessionStore {
                 onAwayEnded?()
             }
         } else {
-            guard replaceSession(workType: workType, intent: intent) else { return }
+            guard replaceSession(workType: workType, intent: intent) else { return false }
         }
         engine.store.rememberActivity(name: intent, workType: workType)
         // Remember the pairing of the app in front and the category chosen,
@@ -52,7 +57,30 @@ extension SessionStore {
         engine.store.rememberCategoryChoice(workType, for: tracker?.currentBundleID)
         intent = ""
         refresh()
+        return true
     }
+
+    /// Starts a session using explicit draft values without mutating the live
+    /// store fields beforehand (e.g. from New session popovers while running).
+    /// Returns `true` when the session started or adopted, `false` if blocked.
+    @discardableResult
+    func start(intent draftIntent: String, workType draftWorkType: WorkType) -> Bool {
+        guard !hasUnresolvedAwayDecision else { return false }
+        let previousIntent = intent
+        let previousWorkType = workType
+        intent = draftIntent
+        workType = draftWorkType
+        if !startSessionFromDraft() {
+            intent = previousIntent
+            workType = previousWorkType
+            return false
+        }
+        return true
+    }
+
+    /// The running or paused session's actual work category, independent of any
+    /// unsaved draft choice in the New session popover or automatic naming form.
+    var activeWorkType: WorkType { engine.activeWorkType }
 
     func startQuick(_ quick: QuickStart) {
         guard !hasUnresolvedAwayDecision, endBreakIfNeeded() else { return }

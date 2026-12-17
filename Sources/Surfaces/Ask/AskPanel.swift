@@ -57,9 +57,10 @@ struct AskPanel: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: Tokens.Space.s)
             AskNewChatButton(model: model)
-            IconButton(systemImage: "xmark",
-                       help: shortcuts.tooltip("Close Ask", for: .askDaybook),
-                       action: navigation.closeAskPanel)
+            CloseButton(label: "Close Ask",
+                        help: shortcuts.tooltip("Close Ask", for: .askDaybook),
+                        escapes: false,
+                        action: navigation.closeAskPanel)
         }
         .padding(.horizontal, Tokens.Space.xl)
         .padding(.vertical, Tokens.Space.m)

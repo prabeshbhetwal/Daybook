@@ -77,41 +77,49 @@ struct HistoryTreeRow: View {
     }
 
     private var header: some View {
-        Button { navigation.toggleHistory(row.place) } label: {
-            if isPeriod {
-                HistoryPeriodRow(store: store, row: row, facts: facts,
-                                 isCurrent: row.place.span.holds(store.historyTop().today),
-                                 isOpen: isOpen, isFocused: isFocused)
-            } else {
-                plainHeader
+        let titleText = HistoryRowText.title(row.place, today: today, calendar: SessionStore.historyCalendar)
+        let factsText = HistoryRowText.facts(row, today: today)
+        let rowHelp = showsFacts ? "\(titleText) · \(factsText)" : titleText
+        return Group {
+            Button { navigation.toggleHistory(row.place) } label: {
+                if isPeriod {
+                    HistoryPeriodRow(store: store, row: row, facts: facts,
+                                     isCurrent: row.place.span.holds(store.historyTop().today),
+                                     isOpen: isOpen, isFocused: isFocused)
+                } else {
+                    plainHeader(titleText: titleText, factsText: factsText)
+                }
+            }
+            .buttonStyle(StoryPressStyle(hovers: Self.buttonTints(isEmpty: row.isEmpty, isPeriod: isPeriod),
+                                         cornerRadius: isPeriod ? StoryStyle.entryRadius : Tokens.Radius.nested))
+            .disabled(row.isEmpty)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(HistoryRowText.spoken(row, today: today, isOpen: isOpen, depth: depth,
+                                                      calendar: SessionStore.historyCalendar, facts: facts))
+            .accessibilityAddTraits(row.isEmpty
+                ? (isFocused ? .isSelected : [])
+                : (isFocused ? [.isButton, .isSelected] : .isButton))
+            .accessibilityHint(row.isEmpty ? "" : HistoryTree.keyboardHint)
+            // The header's own click, for a reader who looks for it in a menu.
+            .contextMenu {
+                RowContextMenu(items: HistoryRowMenu.items(isEmpty: row.isEmpty, isOpen: isOpen)) { _ in
+                    navigation.toggleHistory(row.place)
+                }
             }
         }
-        .buttonStyle(StoryPressStyle(hovers: Self.buttonTints(isEmpty: row.isEmpty, isPeriod: isPeriod),
-                                     cornerRadius: isPeriod ? StoryStyle.entryRadius : Tokens.Radius.nested))
-        .disabled(row.isEmpty)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(HistoryRowText.spoken(row, today: today, isOpen: isOpen, depth: depth,
-                                                  calendar: SessionStore.historyCalendar, facts: facts))
-        .accessibilityAddTraits(isFocused ? [.isButton, .isSelected] : .isButton)
-        .accessibilityHint(row.isEmpty ? "" : HistoryTree.keyboardHint)
-        // The header's own click, for a reader who looks for it in a menu.
-        .contextMenu {
-            RowContextMenu(items: HistoryRowMenu.items(isEmpty: row.isEmpty, isOpen: isOpen)) { _ in
-                navigation.toggleHistory(row.place)
-            }
-        }
+        .help(isPeriod ? "" : rowHelp)
     }
 
-    private var plainHeader: some View {
+    private func plainHeader(titleText: String, factsText: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
             Self.dot(row)
-            Text(HistoryRowText.title(row.place, today: today, calendar: SessionStore.historyCalendar))
+            Text(titleText)
                 .font(row.place.level == .day ? Tokens.Typography.label
                                               : Tokens.Typography.rowTitle)
                 .lineLimit(1)
             Spacer(minLength: Tokens.Space.s)
             if showsFacts {
-                Text(durations: HistoryRowText.facts(row, today: today))
+                Text(durations: factsText)
                     .font(Tokens.Typography.body.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
                     .lineLimit(1)
@@ -160,7 +168,8 @@ struct HistoryTreeRow: View {
 
     @ViewBuilder private var bars: some View {
         if row.place.level == .day {
-            HistoryDayStrip(date: row.place.start, entries: store.storyDayProjection(on: row.place.start).sessions, height: 6.zoomed)
+            HistoryDayStrip(date: row.place.start, entries: store.storyDayProjection(on: row.place.start).sessions,
+                            height: 6.zoomed, calendar: SessionStore.historyCalendar)
                 .frame(width: 120.zoomed)
         } else if !row.bars.isEmpty {
             HistoryMonthBars(daily: row.bars.map(\.focused))

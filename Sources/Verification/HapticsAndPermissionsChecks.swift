@@ -398,6 +398,27 @@ enum HapticsAndPermissionsChecks: CheckSuite {
             settings.opensAtLogin = false
             expect(!settings.opensAtLogin && syncedPermissions.status(for: .loginItem) == .notEnabled,
                    "turning Open at login off must refresh PermissionsModel to notEnabled", &problems)
+
+            // Repeated reads during SwiftUI layout reuse the cached status until
+            // an explicit refresh or toggle, avoiding repeated SMAppService XPCs.
+            var statusReads = 0
+            let cachedSettings = SettingsModel(
+                store: PersistenceStore(defaults: defaults),
+                isTrackingEnabled: true,
+                onChange: {},
+                onTrackingChanged: { _ in },
+                readLoginItemStatus: { statusReads += 1; return serviceStatus },
+                setLoginItemEnabled: { enable in serviceStatus = enable ? .enabled : .notRegistered },
+                installedAppCatalog: apps)
+            _ = cachedSettings.opensAtLogin
+            _ = cachedSettings.loginItemNeedsApproval
+            _ = cachedSettings.opensAtLogin
+            expect(statusReads == 1,
+                   "login-item status reads should be cached across layout passes, got \(statusReads)", &problems)
+            serviceStatus = .requiresApproval
+            cachedSettings.refreshSystemStatus()
+            expect(statusReads == 2 && cachedSettings.loginItemNeedsApproval && !cachedSettings.opensAtLogin,
+                   "refreshSystemStatus must re-read login-item approval state", &problems)
         }
 
         return problems

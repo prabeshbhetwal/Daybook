@@ -23,17 +23,21 @@ struct GapTrack: View {
                     .frame(height: barHeight)
                     .offset(y: barTop)
                 ForEach(anatomy.stretches.filter { $0.state == .uncertain }.map(\.span), id: \.self) { window in
+                    let left = max(0, x(window.start, width) - 2.zoomed)
+                    let right = min(width, x(window.end, width) + 2.zoomed)
                     RoundedRectangle(cornerRadius: 5.zoomed)
                         .strokeBorder(StoryStyle.attentionInk,
                                       style: StrokeStyle(lineWidth: 1.5.zoomed, dash: [3.zoomed, 2.zoomed]))
-                        .frame(width: x(window.end, width) - x(window.start, width) + 4.zoomed,
+                        .frame(width: max(4.zoomed, right - left),
                                height: barHeight + 8.zoomed)
-                        .offset(x: x(window.start, width) - 2.zoomed, y: barTop - 4.zoomed)
+                        .offset(x: min(left, max(0, width - 4.zoomed)), y: barTop - 4.zoomed)
                 }
                 ForEach(anatomy.marks, id: \.self) { mark in
+                    let markWidth = 2.zoomed
                     Capsule().fill(Color.primary.opacity(0.7))
-                        .frame(width: 2.zoomed, height: barHeight + 8.zoomed)
-                        .offset(x: x(mark, width) - 1.zoomed, y: barTop - 4.zoomed)
+                        .frame(width: markWidth, height: barHeight + 8.zoomed)
+                        .offset(x: min(max(0, x(mark, width) - markWidth / 2), max(0, width - markWidth)),
+                                y: barTop - 4.zoomed)
                 }
                 Group {
                     Text(Tokens.timeOfDayOnly(span.start))

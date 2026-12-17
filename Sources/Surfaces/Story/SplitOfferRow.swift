@@ -64,9 +64,11 @@ struct SplitOfferRow: View {
                 Spacer(minLength: Tokens.Space.s)
                 Button("Keep Together") { keepTogether(offer) }
                     .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                    .help("Leaves this session whole and does not offer this split again.")
                     .accessibilityHint("Leaves this session whole and does not offer this split again.")
                 Button("Split") { split(offer) }
                     .buttonStyle(StoryLinkStyle())
+                    .help("Splits this session at \(DateFormats.clockTime(offer.at)). Undo is in the Edit menu.")
                     .accessibilityHint("Splits this session at \(DateFormats.clockTime(offer.at)). Undo is in the Edit menu.")
             }
             if case .ask = offer.choice {
@@ -91,6 +93,7 @@ struct SplitOfferRow: View {
             Spacer(minLength: Tokens.Space.s)
             Button("Merge Back") { merge(offer) }
                 .buttonStyle(StoryLinkStyle())
+                .help("Joins the two parts into one session again. Undo is in the Edit menu.")
                 .accessibilityHint("Joins the two parts into one session again. Undo is in the Edit menu.")
         }
         .accessibilityElement(children: .contain)

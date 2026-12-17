@@ -19,6 +19,7 @@ private struct StoryActionLabel<Label: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
         label
             .font(Tokens.Typography.label)
             // A button says its whole label. At 80% a row offered "Continue
@@ -29,12 +30,14 @@ private struct StoryActionLabel<Label: View>: View {
             .padding(.horizontal, 11.zoomed)
             .padding(.vertical, 5.zoomed)
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-            .background(fill, in: RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
-            .contentShape(Rectangle())
+            .background(fill, in: shape)
+            .overlay(shape.fill(untintedOverlay).allowsHitTesting(false))
+            .contentShape(shape)
+            .contentShape(.focusEffect, shape)
             .opacity(enabled ? 1 : 0.45)
             .animation(Tokens.Motion.animation(Tokens.Motion.hover, reduceMotion: reduceMotion),
                        value: hovered.value)
-            .scaleEffect(reduceMotion ? 1 : pressed ? 0.97 : 1)
+            .scaleEffect(enabled && pressed && !reduceMotion ? 0.97 : 1)
             .animation(Tokens.Motion.animation(pressed ? Tokens.Motion.press : Tokens.Motion.release,
                                                reduceMotion: reduceMotion),
                        value: pressed)
@@ -42,7 +45,17 @@ private struct StoryActionLabel<Label: View>: View {
     }
 
     private var fill: Color {
-        if let tint { return tint.opacity(pressed ? 0.24 : hovered.value ? 0.19 : 0.13) }
-        return hovered.value || pressed ? Tokens.Colour.hover : StoryStyle.well
+        if let tint {
+            guard enabled else { return tint.opacity(0.13) }
+            return tint.opacity(pressed ? 0.24 : hovered.value ? 0.19 : 0.13)
+        }
+        return StoryStyle.well
+    }
+
+    private var untintedOverlay: Color {
+        guard tint == nil, enabled else { return .clear }
+        if pressed { return Color.primary.opacity(0.10) }
+        if hovered.value { return Color.primary.opacity(0.05) }
+        return .clear
     }
 }

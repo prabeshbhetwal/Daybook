@@ -64,7 +64,7 @@ struct FocusContinuations: View {
         let threads = store.continuableThreads
         let rows = FocusContinuationSource.rows(
             threads: threads, quickStarts: store.quickStarts, limit: limit,
-            excluding: isSwitching ? (store.activeIntent, store.workType) : nil)
+            excluding: isSwitching ? (store.activeIntent, store.activeWorkType) : nil)
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.xs) {
                 SectionHeader(title: rowsTitle(threads: threads), compact: compact)
@@ -118,6 +118,9 @@ struct FocusContinuations: View {
                                        action: isSwitching ? .switchTo : .start,
                                        workType: quick.workType, compact: compact)
             }
+            .accessibilityHint(isSwitching
+                               ? "Ends the current session and switches to this activity"
+                               : "Starts this activity")
         }
     }
 
@@ -165,12 +168,10 @@ private struct FocusContinuationLabel: View {
                 Text(title)
                     .font(Tokens.Typography.rowTitle)
                     .lineLimit(1)
-                    .help(title)
                 Text(detail)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .lineLimit(1)
-                    .help(detail)
             }
             Spacer(minLength: Tokens.Space.s)
             trailing
@@ -178,7 +179,17 @@ private struct FocusContinuationLabel: View {
         .padding(.horizontal, Tokens.Space.s)
         .frame(minHeight: compact ? 40.zoomed : 46.zoomed)
         .contentShape(Rectangle())
+        .help(rowHelp)
         .accessibilityElement(children: .combine)
+    }
+
+    private var rowHelp: String {
+        switch action {
+        case .start: return "Start \(title) · \(detail)"
+        case .switchTo: return "Switch to \(title) · \(detail)"
+        case .duration: return "Continue \(title) · \(detail)"
+        case .current: return "\(title) · \(detail)"
+        }
     }
 
     @ViewBuilder private var trailing: some View {
@@ -229,6 +240,7 @@ struct FocusBreakLine: View {
                                  ? AnyShapeStyle(StoryStyle.attentionInk)
                                  : AnyShapeStyle(StoryStyle.supportingInk))
                 .lineLimit(1)
+                .help(store.breakLabel)
                 .accessibilityLabel("Break status: \(store.breakLabel)")
         }
     }

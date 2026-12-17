@@ -88,21 +88,29 @@ struct HistoryFindBar: View {
                 TextField("", text: queryBinding)
                     .textFieldStyle(.plain)
                     .focused($fieldFocused)
-                    .onExitCommand { fieldFocused = false }
+                    .onExitCommand {
+                        if !query.isEmpty {
+                            store.setHistoryQuery("")
+                        } else if store.historyFilter.isActive {
+                            store.clearHistoryFilters()
+                        } else {
+                            fieldFocused = false
+                        }
+                    }
                     .onSubmit { rescue?.rescue(undoManager: undoManager) }
                     .accessibilityLabel("Find a session")
                     .accessibilityHint(Self.searchableHint(for: shortcuts.shortcut(for: .findInHistory)))
             }
             if let rescue { HistoryRescueSpinner(rescue: rescue) }
+            if let matchCount {
+                Text(matchCount)
+                    .font(Tokens.Typography.body.monospacedDigit())
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .transition(.opacity)
+            }
             if !query.isEmpty {
-                if let matchCount {
-                    Text(matchCount)
-                        .font(Tokens.Typography.body.monospacedDigit())
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .transition(.opacity)
-                }
                 Button { store.setHistoryQuery("") } label: {
                     // The glyph is about 14pt; the frame lifts the target to the
                     // minimum. The field is taller than that, so it does not grow.
@@ -116,15 +124,20 @@ struct HistoryFindBar: View {
                 .help("Clear Search")
                 .accessibilityLabel("Clear search")
                 .transition(.opacity)
-            } else if !fieldFocused, let glyphs = shortcuts.glyphs(for: .findInHistory) {
+            } else if !fieldFocused, matchCount == nil, !store.historyFilter.isActive,
+                      let glyphs = shortcuts.glyphs(for: .findInHistory) {
                 keycap(glyphs).transition(.opacity)
             }
         }
         .padding(.horizontal, Tokens.Space.m)
         .frame(height: FilterChip<EmptyView, EmptyView>.height)
         .fieldFocusChrome(fieldFocused)
+        .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+        .onTapGesture { fieldFocused = true }
         .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
                    value: query.isEmpty)
+        .animation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion),
+                   value: matchCount == nil)
     }
 
     /// While the field waits, it offers things worth typing, taken from the
@@ -181,17 +194,21 @@ struct HistoryFindBar: View {
 
     // MARK: Filters
 
-    /// Only while an app or category filter is on: the typed words clear with
-    /// the field's own button.
+    /// Shown while an app/category filter or multiple search criteria are active:
+    /// a single typed phrase clears with the field's own × button.
     @ViewBuilder private var clearButton: some View {
         let filter = store.historyFilter
-        if filter.appBundleID != nil || filter.workType != nil {
+        let parsed = store.historyParsedSearch
+        let multipleCriteria = parsed.phrases.count > 1
+            || (!parsed.phrases.isEmpty && !parsed.leftover.isEmpty)
+        if filter.appBundleID != nil || filter.workType != nil || multipleCriteria {
             Button("Clear") {
                 store.clearHistoryFilters()
                 fieldFocused = false
             }
             .buttonStyle(StoryLinkStyle())
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+            .help("Clear search and all filters")
             .accessibilityLabel("Clear search and filters")
         }
     }

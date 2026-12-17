@@ -143,6 +143,9 @@ struct StoryRail: View {
             if !enabled { navigation.nameSuggester?.cancelAll() } else if day == nil { navigation.nameSuggester?.refresh() }
         }
         .onAppear { arrangement.synchronise(settings.storyTileOrder) }
+        .onChange(of: shownTiles.count) { _, count in
+            if arrangement.isArranging && count <= 1 { arrangement.finish() }
+        }
         .onExitCommand { arrangement.escape() }
     }
 
@@ -150,38 +153,54 @@ struct StoryRail: View {
     /// cards", and while arranging every move sat two levels down in it —
     /// though each card already had its own menu, its drag handle and its
     /// accessibility actions for the same moves. The pencil enters, the tick
-    /// saves and leaves; Reset shows only while there is an order to reset.
+    /// leaves; Reset shows only while the order differs from the default.
     private func arrangeControl(_ shownTiles: [StoryTileKind]) -> some View {
-        HStack(spacing: Tokens.Space.m) {
-            Button {
-                if arrangement.isArranging {
-                    settings.storyTileOrder = arrangement.order
-                    arrangement.finish()
-                } else {
-                    arrangement.synchronise(settings.storyTileOrder)
-                    arrangement.begin()
+        let canArrange = shownTiles.count > 1 || arrangement.isArranging
+        let arrangeHelp = arrangement.isArranging ? "Done arranging (Esc)"
+            : canArrange ? "Arrange Cards" : "More than one card is needed to reorder"
+        return HStack(spacing: Tokens.Space.m) {
+            ZStack {
+                Button {
+                    if arrangement.isArranging {
+                        settings.storyTileOrder = arrangement.order
+                        arrangement.finish()
+                    } else {
+                        arrangement.synchronise(settings.storyTileOrder)
+                        arrangement.begin()
+                    }
+                } label: {
+                    Label(arrangement.isArranging ? "Done" : "Arrange Cards",
+                          systemImage: arrangement.isArranging ? "checkmark" : "pencil")
+                        .labelStyle(.iconOnly)
+                        .symbolSwap()
+                        .font(Tokens.Typography.label)
+                        .frame(width: AccessibilityMetrics.minimumTargetSize,
+                               height: AccessibilityMetrics.minimumTargetSize)
+                        .background(arrangement.isArranging ? AnyShapeStyle(StoryStyle.action)
+                                                            : AnyShapeStyle(Tokens.Colour.elevated),
+                                    in: Circle())
+                        .foregroundStyle(arrangement.isArranging ? AnyShapeStyle(Tokens.Colour.onFocus)
+                                                                 : AnyShapeStyle(StoryStyle.supportingInk))
+                        .contentShape(Circle())
                 }
-            } label: {
-                Label(arrangement.isArranging ? "Done" : "Arrange Cards",
-                      systemImage: arrangement.isArranging ? "checkmark" : "pencil")
-                    .labelStyle(.iconOnly)
-                    .symbolSwap()
-                    .font(Tokens.Typography.label)
-                    .frame(width: AccessibilityMetrics.minimumTargetSize,
-                           height: AccessibilityMetrics.minimumTargetSize)
-                    .background(arrangement.isArranging ? AnyShapeStyle(StoryStyle.action)
-                                                        : AnyShapeStyle(Tokens.Colour.elevated),
-                                in: Circle())
-                    .foregroundStyle(arrangement.isArranging ? AnyShapeStyle(Tokens.Colour.onFocus)
-                                                             : AnyShapeStyle(StoryStyle.supportingInk))
-                    .contentShape(Circle())
+                .buttonStyle(PressableStyle())
+                .disabled(!canArrange)
+                .accessibilityLabel(arrangement.isArranging ? "Done arranging cards" : "Arrange Cards")
             }
-            .buttonStyle(PressableStyle())
-            .help(arrangement.isArranging ? "Save this order" : "Arrange Cards")
-            .accessibilityLabel(arrangement.isArranging ? "Save card order" : "Arrange Cards")
-            if arrangement.isArranging {
+            .help(arrangeHelp)
+            .background {
+                if arrangement.isArranging {
+                    Button("Done Arranging") { arrangement.escape() }
+                        .keyboardShortcut(.cancelAction)
+                        .frame(width: 0, height: 0)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                }
+            }
+            if arrangement.isArranging, arrangement.order != StoryTileKind.allCases {
                 Button("Reset Order") { resetOrder() }
                     .buttonStyle(StoryLinkStyle())
+                    .help("Restore the default card order")
                     .accessibilityLabel("Reset card order")
             }
         }
@@ -330,6 +349,7 @@ struct StoryRail: View {
     private func resetOrder() {
         arrangement.reset()
         settings.storyTileOrder = arrangement.order
+        Announcement.post("Card order reset")
     }
 
     /// The welcome rings tiles by kind.
@@ -421,6 +441,9 @@ struct StoryRail: View {
                         Text("No daily goal set")
                             .font(Tokens.Typography.body)
                             .foregroundStyle(StoryStyle.supportingInk)
+                        Button("Set a Goal") { navigation.openSettings(section: .focus) }
+                            .buttonStyle(StoryLinkStyle())
+                            .help("Open Settings to set a daily focus goal")
                     }
                 }
                 Spacer(minLength: 0)
@@ -459,7 +482,6 @@ struct StoryRail: View {
                 if day == nil && store.streak == 0 {
                     Button("Awards") { navigation.openSheet(.awards) }
                         .buttonStyle(StoryLinkStyle())
-                        .padding(.vertical, -7.zoomed)
                         .coachAnchor(.awards)
                 }
             }
@@ -603,7 +625,10 @@ struct StoryRail: View {
                                            countedFocus: store.storyHandsOnFocusSeconds(on: shownDay))
         let minutes = { (value: Int) in TimeInterval(value * 60) }
         let trackedValue = minutes(rows.total)
-        return StoryTile(title: "On this Mac", trailing: nil) {
+        return StoryTile(title: "On this Mac", trailing: nil,
+                         info: [HelpEntry("Recorded app use", "Total foreground app time recorded on this Mac, in and out of focus sessions."),
+                                HelpEntry("During focus", "App time that overlapped active focus and counts toward your daily goal."),
+                                HelpEntry("Outside sessions", "App time recorded with no focus session running, plus any time during pauses.")]) {
             HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
                 Text(durations: Tokens.preciseDuration(trackedValue))
                     .rollingDigits(Tokens.preciseDuration(trackedValue))
@@ -620,12 +645,15 @@ struct StoryRail: View {
                         Rectangle()
                             .fill(Tokens.Palette.appUse)
                             .frame(width: geometry.size.width * width(of: minutes(rows.duringFocus), total: trackedValue))
+                            .help("During focus · \(Tokens.duration(minutes(rows.duringFocus)))")
                         Rectangle()
                             .fill(Tokens.Palette.appUse.opacity(0.7))
                             .frame(width: geometry.size.width * width(of: minutes(rows.duringPauses), total: trackedValue))
+                            .help("During pauses · \(Tokens.duration(minutes(rows.duringPauses)))")
                         Rectangle()
                             .fill(Tokens.Palette.appUse.opacity(0.42))
                             .frame(width: geometry.size.width * width(of: minutes(rows.outside), total: trackedValue))
+                            .help("Outside sessions · \(Tokens.duration(minutes(rows.outside)))")
                     }
                 }
                 .frame(height: 7.zoomed)
@@ -688,6 +716,16 @@ struct StoryRail: View {
                                                          total: apps.count, dayLabel: dayLabel)) {
             ForEach(Array(apps.prefix(limit).enumerated()), id: \.element.id) { _, app in
                 StoryAppRow(app: app) { selectedApp.text = app.bundleID }
+                    .contextMenu {
+                        Button("Change Category in Settings…") {
+                            navigation.openAppCategories(search: app.appName)
+                        }
+                    }
+                    .accessibilityActions {
+                        Button("Change Category in Settings…") {
+                            navigation.openAppCategories(search: app.appName)
+                        }
+                    }
                     .popover(isPresented: Binding(
                         get: { selectedApp.text == app.bundleID },
                         set: { if !$0 && selectedApp.text == app.bundleID { selectedApp.text = "" } })) {
@@ -741,8 +779,10 @@ struct StoryRail: View {
             HStack(spacing: 3.zoomed) {
                 ForEach(Array(past.enumerated()), id: \.offset) { _, entry in
                     streakDot(filled: entry.met ? 1 : 0)
+                        .help("\(Tokens.dayLabel(entry.day)) · \(entry.met ? "Met \(minimumText) minimum" : "Under \(minimumText) minimum")")
                 }
                 streakDot(filled: min(1, today / max(1, minimum)), isToday: true)
+                    .help("Today · \(Tokens.preciseDuration(today)) of \(minimumText) minimum")
             }
             // The strip's news is which days met the minimum; the streak
             // length is already the card's trailing figure.
@@ -767,11 +807,8 @@ struct StoryRail: View {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
-                // The link style lifts the target to 28pt; the negative
-                // padding keeps the row where the 15pt word had it.
                 Button("Awards") { navigation.openSheet(.awards) }
                     .buttonStyle(StoryLinkStyle())
-                    .padding(.vertical, -7.zoomed)
                     .coachAnchor(.awards)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -863,14 +900,22 @@ struct StoryTile<Content: View>: View {
                 }
                 if !info.isEmpty { InfoMark(title: title, entries: info) }
                 if let moves {
-                    IconButton(systemImage: "arrow.up", help: "Move \(moves.name) up") {
-                        moves.move(-1)
+                    let upHelp = moves.canMoveUp ? "Move \(moves.name) up" : "\(moves.name) is already at the top"
+                    let downHelp = moves.canMoveDown ? "Move \(moves.name) down" : "\(moves.name) is already at the bottom"
+                    ZStack {
+                        IconButton(systemImage: "arrow.up", help: upHelp, label: "Move \(moves.name) up") {
+                            moves.move(-1)
+                        }
+                        .disabled(!moves.canMoveUp)
                     }
-                    .disabled(!moves.canMoveUp)
-                    IconButton(systemImage: "arrow.down", help: "Move \(moves.name) down") {
-                        moves.move(1)
+                    .help(upHelp)
+                    ZStack {
+                        IconButton(systemImage: "arrow.down", help: downHelp, label: "Move \(moves.name) down") {
+                            moves.move(1)
+                        }
+                        .disabled(!moves.canMoveDown)
                     }
-                    .disabled(!moves.canMoveDown)
+                    .help(downHelp)
                 }
             }
             content

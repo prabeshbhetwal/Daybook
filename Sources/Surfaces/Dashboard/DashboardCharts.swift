@@ -14,6 +14,8 @@ struct RhythmChart: View {
     var compactLabels = false
     /// The chart's width, measured, so the icons appear only where they fit.
     @State private var width: CGFloat = 0
+    @State private var hoveredHour: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if hours.allSatisfy({ $0.seconds == 0 }) {
@@ -31,11 +33,18 @@ struct RhythmChart: View {
                         Group {
                             if let onHourTap {
                                 Button { onHourTap(hour.hour) } label: { bar(for: hour) }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(StoryPressStyle(hovers: false, cornerRadius: Tokens.Radius.mark))
                             } else {
                                 bar(for: hour)
                             }
                         }
+                            .onHover { inside in
+                                if inside {
+                                    hoveredHour = hour.hour
+                                } else if hoveredHour == hour.hour {
+                                    hoveredHour = nil
+                                }
+                            }
                             .help("\(DateFormats.hourLabel(hour.hour)) · "
                                   + Tokens.preciseDuration(hour.seconds)
                                   + (hour.seconds > 0 ? hour.topAppName.map { " · \($0)" } ?? "" : "")
@@ -84,15 +93,23 @@ struct RhythmChart: View {
                         .font(Tokens.Typography.caption).foregroundStyle(StoryStyle.supportingInk)
                         .accessibilityHidden(true)
                 } else {
-                  HStack(spacing: barSpacing) {
-                    ForEach(Array(hours.enumerated()), id: \.element.id) { index, hour in
-                        Text(index % labelStep == 0 ? DateFormats.hourLabel(hour.hour) : "")
-                            .font(Tokens.Typography.body)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                    }
-                  }
+                    Text(" ")
+                        .frame(maxWidth: .infinity)
+                        .overlay {
+                            HStack(spacing: barSpacing) {
+                                ForEach(Array(hours.enumerated()), id: \.element.id) { index, hour in
+                                    Color.clear.overlay(alignment: index == 0 ? Alignment.leading
+                                                        : (index == hours.count - 1 ? .trailing : .center)) {
+                                        if index % labelStep == 0 {
+                                            Text(DateFormats.hourLabel(hour.hour)).fixedSize()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .accessibilityHidden(true)
                 }
             }
             .background(GeometryReader { proxy in
@@ -124,12 +141,19 @@ struct RhythmChart: View {
     /// 24-hour day does not collide.
     private var labelStep: Int { hours.count <= 12 ? 1 : (hours.count <= 18 ? 2 : 3) }
     private func bar(for hour: RhythmHour) -> some View {
-        RoundedRectangle(cornerRadius: Tokens.Radius.mark, style: .continuous)
-            .fill(hour.seconds > 0 ? AnyShapeStyle(Tokens.Palette.appUse)
-                                   : AnyShapeStyle(Tokens.Colour.elevated))
-            .frame(height: max(3.zoomed, height * CGFloat(hour.seconds / scaleMaximum)))
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
+        let hovered = hoveredHour == hour.hour
+        return ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: Tokens.Radius.mark, style: .continuous)
+                .fill(hovered ? Tokens.Colour.hover : Color.clear)
+            RoundedRectangle(cornerRadius: Tokens.Radius.mark, style: .continuous)
+                .fill(hour.seconds > 0 ? AnyShapeStyle(Tokens.Palette.appUse)
+                                       : AnyShapeStyle(Tokens.Colour.elevated))
+                .frame(height: max(3.zoomed, height * CGFloat(hour.seconds / scaleMaximum)))
+                .brightness(hovered && hour.seconds > 0 ? 0.06 : 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .contentShape(Rectangle())
+        .animation(Tokens.Motion.animation(Tokens.Motion.hover, reduceMotion: reduceMotion), value: hovered)
     }
 
     private var barSpacing: CGFloat { labelStep == 1 ? Tokens.Space.s : Tokens.Space.xs }

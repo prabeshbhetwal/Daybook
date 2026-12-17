@@ -27,19 +27,28 @@ extension MainWindowModel {
         if sheet == nil { openSheet(.ask) }
     }
 
+    /// Whether Ask is currently visible, either as a side panel or as a sheet.
+    var isAskVisible: Bool { askPanelOpen || sheet == .ask }
+
     /// ⌘K, the bar's Ask button and Settings' Open Ask. Builds Ask's model on
-    /// first use and keeps it, so reopening shows the last answer. The sheet
-    /// opens over the window; the side panel toggles. A sheet already over the
-    /// window (Settings, Awards) closes first, and the panel then opens rather
-    /// than toggles, since it cannot be seen under that sheet.
-    func openAsk() {
+    /// first use and keeps it, so reopening shows the last answer. When
+    /// `toggle` is true (⌘K / toolbar button), pressing while Ask is open
+    /// closes it in both panel and sheet placements. A sheet already over the
+    /// window (Settings, Awards) closes first, and Ask then opens rather than
+    /// toggling, since it cannot be seen under that sheet.
+    func openAsk(toggle: Bool = true) {
+        if reportSession != nil { closeReport() }
         if askModel == nil, let store { askModel = AskModel(store: store, settings: settings) }
         switch askOpensAs {
         case .sheet:
             askPanelOpen = false
-            openSheet(.ask)
+            if toggle, sheet == .ask {
+                closeSheet()
+            } else {
+                openSheet(.ask)
+            }
         case .panel:
-            askPanelOpen = sheet != nil || !askPanelOpen
+            askPanelOpen = !toggle || sheet != nil || !askPanelOpen
             dismissSheet()
         }
     }

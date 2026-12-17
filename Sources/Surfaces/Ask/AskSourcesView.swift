@@ -63,6 +63,10 @@ struct AskSourcesView: View {
                 Button("Show \(hidden) More") { expanded = true }
                     .buttonStyle(StoryLinkStyle())
                     .accessibilityHint("Lists the other sources")
+            } else if expanded && sources.count > AskSourcePicker.shownAtOnce {
+                Button("Show Fewer") { expanded = false }
+                    .buttonStyle(StoryLinkStyle())
+                    .accessibilityHint("Shows only the first \(AskSourcePicker.shownAtOnce) sources")
             }
         }
         .storyRenderEvidence(.askSources)
@@ -101,6 +105,14 @@ private struct AskSourceRow: View {
     let source: AskSource
     let stacked: Bool
     let onFollow: (AskLink) -> Void
+
+    private var destinationText: String {
+        switch source.link.target {
+        case .awards: return "Opens Awards"
+        case .settings: return "Opens Settings"
+        default: return "Opens in History"
+        }
+    }
 
     private var glyph: String {
         switch source.link.target {
@@ -159,7 +171,7 @@ private struct AskSourceRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
-        .help(source.link.label)
+        .help("\(source.link.label) · \(source.link.role.rawValue) · \(destinationText)")
         // The Button keeps its own press action; `.ignore` here took it away,
         // and VoiceOver could read a source but not open it.
         .accessibilityLabel(AskSourcesView.accessibilityLabel(for: source))

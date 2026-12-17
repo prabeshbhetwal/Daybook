@@ -6,6 +6,7 @@ import SwiftUI
 /// which categories it shows up in.
 struct HistorySearchRail: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject var navigation: MainWindowModel
     let entries: [JournalEntry]
     let lens: HistoryAppLens?
 
@@ -17,7 +18,9 @@ struct HistorySearchRail: View {
             if !lens.alongside.isEmpty {
                 StoryTile(title: "Alongside it", trailing: "same sessions") {
                     ForEach(Array(lens.alongside.prefix(4).enumerated()), id: \.element.id) { _, app in
-                        StoryAppRow(app: app)
+                        StoryAppRow(app: app, onOpen: {
+                            store.setHistoryApp(app.bundleID)
+                        })
                     }
                 }
             }
@@ -27,7 +30,9 @@ struct HistorySearchRail: View {
             if !apps.isEmpty {
                 StoryTile(title: "Apps in these sessions", trailing: apps.count == 1 ? "1 app" : "\(apps.count) apps") {
                     ForEach(Array(apps.prefix(4).enumerated()), id: \.element.id) { _, app in
-                        StoryAppRow(app: app)
+                        StoryAppRow(app: app, onOpen: {
+                            store.setHistoryApp(app.bundleID)
+                        })
                     }
                 }
             }
@@ -54,7 +59,9 @@ struct HistorySearchRail: View {
                     HStack(spacing: 0) {
                         Rectangle().fill(colour)
                             .frame(width: geometry.size.width * Double(inside) / Double(inside + outside))
+                            .help("In a session · \(parts.inside)")
                         Rectangle().fill(colour.opacity(0.42))
+                            .help("Outside sessions · \(parts.outside)")
                     }
                 }
                 .frame(height: 7.zoomed)
@@ -96,10 +103,13 @@ struct HistorySearchRail: View {
                 // Read here, not in the reader's closure, so a zoom change draws the bar again.
                 let gap = 2.zoomed
                 GeometryReader { geometry in
+                    let usable = max(0, geometry.size.width - gap * CGFloat(max(0, rows.count - 1)))
                     HStack(spacing: gap) {
                         ForEach(rows, id: \.key) { entry in
+                            let share = entry.value / lens.inSession
                             Rectangle().fill(Tokens.Palette.workType(entry.key))
-                                .frame(width: max(gap, geometry.size.width * entry.value / lens.inSession - gap))
+                                .frame(width: max(gap, usable * share))
+                                .help("\(entry.key.displayName) · \(HistorySearchText.lensFigure(entry.value, in: lens)) (\(DurationText.percent(share)))")
                         }
                     }
                 }
@@ -138,12 +148,31 @@ struct HistorySearchRail: View {
             if case .day(let day) = entry, day.focused > 0 { return day } else { return nil }
         }
         if days.count > 1, let best = days.max(by: { $0.focused < $1.focused }) {
+            let dateTitle = DateFormats.longDate(best.date, in: store.periodCalendar.timeZone)
             StoryTile(title: "Best day", trailing: nil) {
-                Text(Tokens.longDate(best.date))
-                    .font(Tokens.Typography.heading)
-                Text(durations: "\(Tokens.duration(best.focused)) focused")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
+                Button {
+                    navigation.revealHistory(target: JournalEntry.dayID(best.date), focus: nil)
+                } label: {
+                    HStack(alignment: .center, spacing: Tokens.Space.s) {
+                        VStack(alignment: .leading, spacing: 2.zoomed) {
+                            Text(dateTitle)
+                                .font(Tokens.Typography.heading)
+                            Text(durations: "\(Tokens.duration(best.focused)) focused")
+                                .font(Tokens.Typography.body)
+                                .foregroundStyle(StoryStyle.supportingInk)
+                        }
+                        Spacer(minLength: Tokens.Space.xs)
+                        Image(systemName: "chevron.right")
+                            .font(Tokens.Typography.caption)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTargetSize, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+                .help("Jump to \(dateTitle) in results")
+                .accessibilityHint("Scrolls to this day in the search results")
             }
         }
     }

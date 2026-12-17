@@ -163,6 +163,7 @@ struct StoryLinkStyle: ButtonStyle {
             .padding(.horizontal, Tokens.Space.s)
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
             .contentShape(Rectangle())
+            .contentShape(.focusEffect, RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
             .hoverHighlight(cornerRadius: Tokens.Radius.control)
             // The padding widens the target and the hover tint, not the
             // layout: the text sits on the edge it is placed at, so a link
@@ -183,19 +184,22 @@ struct StoryLinkStyle: ButtonStyle {
 struct StoryPressStyle: ButtonStyle {
     /// Rows and text actions that should also tint under the pointer.
     var hovers = false
-    var cornerRadius: CGFloat = 6.zoomed
+    var cornerRadius: CGFloat? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
+        let radius = cornerRadius ?? Tokens.Radius.control
         Group {
             if hovers {
-                configuration.label.hoverHighlight(cornerRadius: cornerRadius)
+                configuration.label.hoverHighlight(cornerRadius: radius)
             } else {
                 configuration.label
             }
         }
-        .opacity(configuration.isPressed ? 0.6 : 1)
-        .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
+        .contentShape(.focusEffect, RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.45)
+        .scaleEffect(enabled && configuration.isPressed && !reduceMotion ? 0.985 : 1)
         .animation(Tokens.Motion.animation(configuration.isPressed ? Tokens.Motion.press
                                                                    : Tokens.Motion.release,
                                            reduceMotion: reduceMotion),

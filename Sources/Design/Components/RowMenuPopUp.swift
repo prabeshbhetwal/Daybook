@@ -27,7 +27,11 @@ import SwiftUI
                 entry.target = handler
                 entry.representedObject = { choose(value) }
                 if let systemImage {
-                    entry.image = NSImage(systemSymbolName: systemImage, accessibilityDescription: nil)
+                    let config = NSImage.SymbolConfiguration(
+                        pointSize: Tokens.Typography.pointSize(of: .control),
+                        weight: .regular)
+                    entry.image = NSImage(systemSymbolName: systemImage, accessibilityDescription: nil)?
+                        .withSymbolConfiguration(config)
                 }
                 if value == selected {
                     entry.state = .on

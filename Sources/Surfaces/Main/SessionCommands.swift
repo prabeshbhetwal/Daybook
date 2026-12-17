@@ -34,6 +34,12 @@ enum SessionShortcut {
     var glyphs: String {
         AppShortcutCatalog.shared.shortcut(for: action)?.glyphs ?? ""
     }
+
+    /// Formatted suffix for tooltips (`" (⌥⌘N)"`), or `""` when cleared.
+    var tooltipSuffix: String {
+        let g = glyphs
+        return g.isEmpty ? "" : " (\(g))"
+    }
 }
 
 /// What the Session menu needs, republished only when it changes. The store

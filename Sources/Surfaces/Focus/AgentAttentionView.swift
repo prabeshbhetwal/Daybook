@@ -57,7 +57,11 @@ enum AgentAttentionPresentation {
             parts.append("Confirmed agent waits today: \(Tokens.duration(confirmed))")
         }
         if uncertain >= 60 {
-            parts.append("unconfirmed after disconnect: \(Tokens.duration(uncertain))")
+            if parts.isEmpty {
+                parts.append("Unconfirmed agent waits after disconnect: \(Tokens.duration(uncertain))")
+            } else {
+                parts.append("unconfirmed after disconnect: \(Tokens.duration(uncertain))")
+            }
         }
         return parts.joined(separator: " · ")
     }
@@ -89,7 +93,8 @@ struct AgentAttentionCard: View {
                             .foregroundStyle(StoryStyle.supportingInk)
                     }
                 }
-                ForEach(store.agentAttentionItems) { item in
+                ForEach(Array(store.agentAttentionItems.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 { Divider() }
                     waitingRow(item, now: now)
                 }
             }
@@ -101,6 +106,7 @@ struct AgentAttentionCard: View {
                     .font(Tokens.Typography.caption)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .lineLimit(2)
+                    .help(working)
             }
             if let footnote = AgentAttentionPresentation.todayWaitFootnote(store.agentTodayAccounting) {
                 Text(durations: footnote)
@@ -117,12 +123,14 @@ struct AgentAttentionCard: View {
     }
 
     private func waitingRow(_ item: AgentAttentionItem, now: Date) -> some View {
-        HStack(alignment: .top, spacing: Tokens.Space.s) {
+        let title = AgentAttentionPresentation.title(for: item)
+        return HStack(alignment: .top, spacing: Tokens.Space.s) {
             VStack(alignment: .leading, spacing: 2.zoomed) {
-                Text(AgentAttentionPresentation.title(for: item))
+                Text(title)
                     .font(Tokens.Typography.rowTitle)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .help(title)
                 Text(durations: AgentAttentionPresentation.detail(for: item, now: now))
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
@@ -138,6 +146,7 @@ struct AgentAttentionCard: View {
                     NSWorkspace.shared.open(url)
                 }
                 .buttonStyle(StoryLinkStyle())
+                .help("Open \(link.url)")
                 .accessibilityHint("Opens the documented session link for \(item.providerDisplayName)")
             }
         }
@@ -167,22 +176,33 @@ struct AgentAttentionStrip: View {
                     .foregroundStyle(StoryStyle.supportingInk)
             }
             ForEach(store.agentAttentionItems) { item in
+                let title = AgentAttentionPresentation.title(for: item)
                 HStack(spacing: Tokens.Space.m) {
-                    Text(AgentAttentionPresentation.title(for: item))
+                    Text(title)
                         .font(Tokens.Typography.rowTitle)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(title)
                     Text(durations: AgentAttentionPresentation.detail(for: item, now: now))
                         .font(Tokens.Typography.body.monospacedDigit())
                         .foregroundStyle(StoryStyle.supportingInk)
+                        .lineLimit(1)
+                        .fixedSize()
                     Spacer(minLength: Tokens.Space.s)
+                    if let caption = AgentAttentionPresentation.sourceCaption(for: item) {
+                        Text(caption)
+                            .font(Tokens.Typography.caption)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
                     if let link = item.sessionLink, let url = URL(string: link.url) {
                         Button(link.label ?? "Open") {
                             NSWorkspace.shared.open(url)
                         }
                         .buttonStyle(StoryLinkStyle())
-                    } else if let caption = AgentAttentionPresentation.sourceCaption(for: item) {
-                        Text(caption)
-                            .font(Tokens.Typography.caption)
-                            .foregroundStyle(StoryStyle.supportingInk)
+                        .help("Open \(link.url)")
+                        .accessibilityHint("Opens the documented session link for \(item.providerDisplayName)")
                     }
                 }
             }

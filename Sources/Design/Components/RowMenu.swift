@@ -1,20 +1,16 @@
 import SwiftUI
 
-/// A Settings pop-up at one width for every row, so the menus down a page
-/// form a single column against the trailing edge instead of each hugging its
-/// own longest item.
+/// A Settings pop-up that sizes naturally to the chosen value up to
+/// `Tokens.Control.rowMenuLabelWidth`, with a trailing chevron pinned to the
+/// right edge like a native macOS System Settings pop-up.
 ///
-/// A menu `Picker` cannot be given that width: on macOS 27 it draws at its
-/// widest item whatever frame it is given and centres itself in that frame.
-/// A bordered menu button sizes to its label there, so the label carries the
-/// width, and the up-and-down chevron stands in for the hidden pull-down
-/// indicator, so the control reads as the pop-up it replaces. The inline
-/// picker inside still marks the current choice with a check.
+/// A menu `Picker` cannot be given a capped width on macOS 27 (it draws at its
+/// widest item and centres itself), so a bordered menu button sizes to its
+/// label while an inline picker inside still marks the current choice.
 ///
-/// Before macOS 27 a menu button is an AppKit pull-down that sizes to its
-/// title and ignores both the label's frame and its own, so there the same
-/// label sits on a bordered button, which keeps it, and the choices open as a
-/// native menu over the control (`RowMenuAnchor`).
+/// Before macOS 27 a menu button ignores the label's frame, so there the same
+/// label sits on a bordered button and the choices open as a native menu over
+/// the control (`RowMenuAnchor`).
 struct RowMenu<Value: Hashable>: View {
     private let title: String
     @Binding private var selection: Value
@@ -53,9 +49,12 @@ struct RowMenu<Value: Hashable>: View {
             }
         }
         .fixedSize()
-        .help(chosen.text)
+        .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+        .contentShape(Rectangle())
+        .help(chosen.text.isEmpty ? title : "\(title): \(chosen.text)")
         .accessibilityLabel(title)
         .accessibilityValue(chosen.text)
+        .accessibilityHint("Opens a menu of choices")
     }
 
     private var menu: some View {
@@ -83,14 +82,20 @@ struct RowMenu<Value: Hashable>: View {
     }
 
     private var label: some View {
-        HStack(spacing: Tokens.Space.s) {
-            if let systemImage = chosen.systemImage { Image(systemName: systemImage) }
+        HStack(spacing: 0) {
+            if let systemImage = chosen.systemImage {
+                Image(systemName: systemImage)
+                    .padding(.trailing, Tokens.Space.xs)
+                    .accessibilityHidden(true)
+            }
             Text(chosen.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
+            Spacer(minLength: Tokens.Space.s)
             Image(systemName: "chevron.up.chevron.down")
                 .font(Tokens.Typography.micro)
                 .foregroundStyle(StoryStyle.supportingInk)
+                .accessibilityHidden(true)
         }
         // Size naturally to the chosen item like native macOS System Settings
         // pop-ups, capped at `rowMenuLabelWidth` so long items never push rows out.

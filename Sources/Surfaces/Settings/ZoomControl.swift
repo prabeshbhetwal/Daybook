@@ -88,6 +88,7 @@ struct ZoomControl: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .frame(width: AccessibilityMetrics.minimumTargetSize,
                        height: AccessibilityMetrics.minimumTargetSize)
+                .contentShape(Circle())
         }
         .buttonStyle(StoryPressStyle(hovers: true,
                                      cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))

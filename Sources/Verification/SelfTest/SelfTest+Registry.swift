@@ -297,6 +297,7 @@ extension SelfTest {
             + AskSearchAuditFixChecks.tests
             + UIChromeSettingsAuditFixChecks.tests
             + MASComplianceChecks.tests
+            + UxPolishChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

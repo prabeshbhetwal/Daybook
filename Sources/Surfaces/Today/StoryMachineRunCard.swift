@@ -10,17 +10,25 @@ struct StoryMachineRunCard: View {
     @Environment(\.focusInterfaceDensity) private var density
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.m) {
-            Button(action: onToggle) { header }
-                .buttonStyle(StoryPressStyle())
-                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
-                .accessibilityHint(isOpen ? "Fold these events" : "Show each event")
+        let insets = StoryStyle.entryInsets(for: density)
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onToggle) {
+                header
+                    .padding(insets)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: StoryStyle.entryRadius))
+            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            .accessibilityHint(isOpen ? "Fold these events" : "Show each event")
             if isOpen {
-                Rectangle().fill(StoryStyle.line).frame(height: 1)
-                eventList
+                VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                    Rectangle().fill(StoryStyle.line).frame(height: 1)
+                    eventList
+                }
+                .padding(.horizontal, insets.leading)
+                .padding(.bottom, insets.bottom)
             }
         }
-        .padding(StoryStyle.entryInsets(for: density))
         .background(StoryStyle.well.opacity(0.6),
                     in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
     }

@@ -51,16 +51,18 @@ struct AppPurposePill: View {
             .foregroundStyle(.primary)
             .padding(.horizontal, 9.zoomed)
             .padding(.vertical, 4.zoomed)
+            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
             .background(Tokens.Palette.hue(definition.hue).opacity(0.14), in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.capsule))
         .help("Change the app category for \(appName)")
         .accessibilityLabel("\(appName) app category: \(definition.name)")
         .accessibilityHint("Changes this app's category here and in past days")
         .popover(isPresented: $open.value, arrowEdge: .bottom) {
             AppPurposePicker(appName: appName, current: purpose, isYours: source == .yours,
-                             isBrowser: source == .behaviour) { choice in
+                             isBrowser: source == .behaviour,
+                             onDismiss: { open.value = false }) { choice in
                 open.value = false
                 onChoose(choice)
             }
@@ -74,32 +76,41 @@ struct AppPurposePicker: View {
     let current: AppPurpose
     let isYours: Bool
     let isBrowser: Bool
+    var onDismiss: (() -> Void)? = nil
     let onChoose: (AppPurpose?) -> Void
     @ObservedObject private var catalog = AppPurposeCatalog.shared
 
     var body: some View {
         let purposes = catalog.activePurposes
-        let content = VStack(alignment: .leading, spacing: 2.zoomed) {
+        let list = VStack(alignment: .leading, spacing: 2.zoomed) {
+            ForEach(purposes, id: \.self) { purpose in
+                choiceRow(purpose)
+            }
+        }
+        VStack(alignment: .leading, spacing: 2.zoomed) {
             Text("App category for \(appName)")
                 .font(Tokens.Typography.label)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .padding(.horizontal, Tokens.Space.s)
                 .padding(.bottom, Tokens.Space.xs)
                 .accessibilityAddTraits(.isHeader)
-            ForEach(purposes, id: \.self) { purpose in
-                choiceRow(purpose)
+            if purposes.count > 8 {
+                ScrollView { list }
+                    .frame(maxHeight: 320.zoomed)
+            } else {
+                list
             }
             if isYours {
                 Divider().padding(.vertical, Tokens.Space.xs)
                 Button { onChoose(nil) } label: {
                     Text("Use Daybook's choice")
                         .font(Tokens.Typography.body)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTargetSize,
+                               alignment: .leading)
                         .padding(.horizontal, Tokens.Space.s)
-                        .padding(.vertical, 5.zoomed)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.mark))
             }
             Text(isBrowser && !isYours
                  ? "A browser follows what you do in it. Choosing one makes it always count this way."
@@ -111,21 +122,19 @@ struct AppPurposePicker: View {
                 .padding(.top, Tokens.Space.xs)
         }
         .padding(Tokens.Space.s)
-        Group {
-            if purposes.count > 8 {
-                ScrollView { content }
-                    .frame(height: 380.zoomed)
-            } else {
-                content
-            }
-        }
         .frame(width: 270.zoomed)
     }
 
     private func choiceRow(_ purpose: AppPurpose) -> some View {
         let selected = purpose == current
         // A browser's shown category follows behaviour, so choosing it pins it.
-        return Button { if !(selected && isYours) { onChoose(purpose) } } label: {
+        return Button {
+            if selected && isYours {
+                onDismiss?()
+            } else {
+                onChoose(purpose)
+            }
+        } label: {
             HStack(spacing: Tokens.Space.s) {
                 Image(systemName: purpose.symbolName)
                     .font(Tokens.Typography.caption)
@@ -149,11 +158,12 @@ struct AppPurposePicker: View {
             }
             .padding(.horizontal, Tokens.Space.s)
             .padding(.vertical, 4.zoomed)
+            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
             .background(selected ? Tokens.Colour.hover : .clear,
                         in: RoundedRectangle(cornerRadius: Tokens.Radius.mark))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.mark))
         .accessibilityLabel("\(purpose.displayName), for example \(purpose.examples)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

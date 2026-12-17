@@ -574,12 +574,19 @@ struct DayStory: View {
     /// nothing was recorded, and with recording off the banner above says so.
     @ViewBuilder private var empty: some View {
         if !isHistory && (projection?.isCurrentDay ?? store.isToday) {
-            Text(store.isTrackingEnabled
-                 ? "Start a focus session. App use is recorded either way."
-                 : "No sessions yet today.")
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .padding(.vertical, Tokens.Space.m)
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                Text(store.isTrackingEnabled
+                     ? "Start a focus session. App use is recorded either way."
+                     : "No sessions yet today.")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                if store.state == .idle, !store.hasUnresolvedAwayDecision {
+                    Button("Start Focus") { store.start() }
+                        .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                        .help("Start a focus session")
+                }
+            }
+            .padding(.vertical, Tokens.Space.m)
         }
     }
 
@@ -645,6 +652,7 @@ struct SessionEntryCard: View {
     /// Renaming happens in the card, in place, rather than in a sheet.
     @StateObject private var editing = BoolBox()
     @StateObject private var draft = TextBox()
+    @StateObject private var renameError = TextBox()
     @StateObject private var picking = BoolBox()
     @StateObject private var confirmingRemoval = BoolBox()
     @StateObject private var dontAskRemoval = DontAskAgain(.removeSession)
@@ -659,8 +667,8 @@ struct SessionEntryCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                Button(action: onToggle) {
+            Button(action: onToggle) {
+                HStack(alignment: .top, spacing: Tokens.Space.s) {
                     VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                         Text(session.workType.sessionTitle(named: session.name))
                             .font(Tokens.Typography.rowTitle)
@@ -697,54 +705,13 @@ struct SessionEntryCard: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .padding(StoryStyle.entryInsets(for: density))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(StoryPressStyle())
-                // The card's one toggle for VoiceOver. The duration button
-                // beside it opens the same detail and is hidden, so the card
-                // is heard once and the running clock is not read every second.
-                .accessibilityLabel(accessibilityLabel)
-                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
-                .accessibilityHint(isOpen ? "Hide this session's detail" : "Show this session's detail")
-                .onPreferenceChange(TitleWidthKey.self) { titleWidth.value = $0 }
-                // The pencil sits by the name it edits: rename and category
-                // in one place, rather than two buttons in the action row.
-                .overlay(alignment: .topLeading) {
-                    if isOpen, onRename != nil || onWorkType != nil {
-                        let insets = StoryStyle.entryInsets(for: density)
-                        // Quiet: a small secondary glyph that only gains a
-                        // disc under the pointer, so the name stays the
-                        // loudest thing on its line.
-                        Button {
-                            if editing.value { finishRenaming() } else { beginEditing() }
-                        } label: {
-                            Image(systemName: editing.value ? "checkmark.circle.fill" : "pencil")
-                                .font(Tokens.Typography.label)
-                                .foregroundStyle(editing.value ? AnyShapeStyle(StoryStyle.action)
-                                                               : AnyShapeStyle(StoryStyle.supportingInk))
-                                // A full-size target around the same glyph;
-                                // the offset below takes back the extra 3pt
-                                // so the glyph stays where it was.
-                                .frame(width: AccessibilityMetrics.minimumTargetSize,
-                                       height: AccessibilityMetrics.minimumTargetSize)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(StoryPressStyle(hovers: true,
-                                                     cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
-                        .offset(x: insets.leading + titleWidth.value + Tokens.Space.xs - 3.zoomed, y: insets.top - 4.zoomed)
-                        .help(editing.value ? "Done editing" : "Rename or change the category")
-                        .accessibilityLabel(editing.value ? "Done editing" : "Edit name and category")
-                        .focused($renameActionFocused)
-                    }
-                }
-                Button(action: onToggle) {
+                    Spacer(minLength: Tokens.Space.s)
+                    // Live, the clock is ClockText: its seconds change every
+                    // second and, under the numeric transition, each change
+                    // kept its glyphs (see ClockText). A finished total changes
+                    // rarely and rolls. Hidden from VoiceOver here so the
+                    // header is spoken once without per-second announcements.
                     HStack(alignment: .center, spacing: Tokens.Space.s) {
-                        Spacer(minLength: Tokens.Space.s)
-                        // Live, the clock is ClockText: its seconds change every
-                        // second and, under the numeric transition, each change
-                        // kept its glyphs (see ClockText). A finished total changes
-                        // rarely and rolls.
                         Group {
                             if clock != nil {
                                 if let liveStore = metadataStore,
@@ -772,13 +739,47 @@ struct SessionEntryCard: View {
                             .foregroundStyle(StoryStyle.supportingInk)
                             .rotationEffect(.degrees(isOpen ? 90 : 0))
                     }
-                    .padding(StoryStyle.entryInsets(for: density))
-                    .contentShape(Rectangle())
+                    .accessibilityHidden(true)
                 }
-                .buttonStyle(StoryPressStyle())
-                .accessibilityHidden(true)
+                .padding(StoryStyle.entryInsets(for: density))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: StoryStyle.entryRadius))
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            .accessibilityHint(isOpen ? "Hide this session's detail" : "Show this session's detail")
+            .onPreferenceChange(TitleWidthKey.self) { titleWidth.value = $0 }
+            // The pencil sits by the name it edits: rename and category
+            // in one place, rather than two buttons in the action row.
+            .overlay(alignment: .topLeading) {
+                if isOpen, onRename != nil || onWorkType != nil {
+                    let insets = StoryStyle.entryInsets(for: density)
+                    // Quiet: a small secondary glyph that only gains a
+                    // disc under the pointer, so the name stays the
+                    // loudest thing on its line.
+                    Button {
+                        if editing.value { commitRename() } else { beginEditing() }
+                    } label: {
+                        Image(systemName: editing.value ? "checkmark.circle.fill" : "pencil")
+                            .font(Tokens.Typography.label)
+                            .foregroundStyle(editing.value ? AnyShapeStyle(StoryStyle.action)
+                                                           : AnyShapeStyle(StoryStyle.supportingInk))
+                            // A full-size target around the same glyph;
+                            // the offset below takes back the extra 3pt
+                            // so the glyph stays where it was.
+                            .frame(width: AccessibilityMetrics.minimumTargetSize,
+                                   height: AccessibilityMetrics.minimumTargetSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(StoryPressStyle(hovers: true,
+                                                 cornerRadius: Tokens.Radius.capsule))
+                    .offset(x: insets.leading + titleWidth.value + Tokens.Space.xs - 3.zoomed, y: insets.top - 4.zoomed)
+                    .help(editing.value ? "Save and finish editing" : "Rename or change the category")
+                    .accessibilityLabel(editing.value ? "Save and finish editing" : "Edit name and category")
+                    .focused($renameActionFocused)
+                }
+            }
 
             if isOpen { detail.transition(unfold) }
         }
@@ -971,6 +972,12 @@ struct SessionEntryCard: View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if onRename != nil { renameField }
             if let onWorkType { workTypeChoices(onWorkType) }
+            if !renameError.text.isEmpty {
+                Text(renameError.text)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(Tokens.Colour.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(session.recordIDs.count > 1
                  ? "Name and category changes apply to the \(session.recordIDs.count) stretches in this row."
                  : "Changes apply to this stretch only.")
@@ -978,6 +985,7 @@ struct SessionEntryCard: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.bottom, Tokens.Space.xs)
+        .onExitCommand(perform: finishRenaming)
     }
 
     /// Calm, understated footer strip replacing heavy stacked action buttons:
@@ -1036,6 +1044,7 @@ struct SessionEntryCard: View {
 
     private func beginEditing() {
         draft.text = session.name
+        renameError.text = ""
         renameActionFocused = false
         renameFocused = false
         editing.value = true
@@ -1043,6 +1052,14 @@ struct SessionEntryCard: View {
     }
 
     private var noteTargetID: UUID? { noteRecordIDs.last }
+
+    private func stretchNoteHeading(at index: Int) -> String {
+        if session.spans.indices.contains(index) {
+            let span = session.spans[index]
+            return "Stretch \(index + 1) · \(Tokens.timeRange(span.start, span.end))"
+        }
+        return "Stretch \(index + 1)"
+    }
 
     @ViewBuilder private var metadataDetail: some View {
         if let metadataStore,
@@ -1054,17 +1071,26 @@ struct SessionEntryCard: View {
                 .accessibilityLabel("Power readings error. \(error)")
         }
         if let metadataStore {
-            ForEach(noteRecordIDs, id: \.self) { recordID in
+            ForEach(Array(noteRecordIDs.enumerated()), id: \.element) { index, recordID in
                 if let note = metadataStore.sessionMetadata(for: recordID)?.note,
                    !metadataStore.expandedNoteEditorIDs.contains(recordID) {
-                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
-                        Text(note).font(Tokens.Typography.body)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: Tokens.Space.xs)
-                        Button("Edit") { metadataStore.beginNoteEditing(for: recordID) }
-                            .buttonStyle(StoryLinkStyle())
-                            .accessibilityLabel("Edit note for stretch \(noteRecordIDs.firstIndex(of: recordID).map { $0 + 1 } ?? 1)")
+                    VStack(alignment: .leading, spacing: 2.zoomed) {
+                        if noteRecordIDs.count > 1 {
+                            Text(stretchNoteHeading(at: index))
+                                .font(Tokens.Typography.caption)
+                                .foregroundStyle(StoryStyle.supportingInk)
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                            Text(note)
+                                .font(Tokens.Typography.body)
+                                .foregroundStyle(StoryStyle.supportingInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                            Spacer(minLength: Tokens.Space.xs)
+                            Button("Edit") { metadataStore.beginNoteEditing(for: recordID) }
+                                .buttonStyle(StoryLinkStyle())
+                                .accessibilityLabel("Edit note for stretch \(index + 1)")
+                        }
                     }
                 }
                 if metadataStore.expandedNoteEditorIDs.contains(recordID) {
@@ -1081,7 +1107,11 @@ struct SessionEntryCard: View {
             ForEach(WorkType.allCases) { type in
                 let isCurrent = type == session.workType
                 Button {
-                    _ = pick(type)
+                    if pick(type) {
+                        renameError.text = ""
+                    } else {
+                        renameError.text = metadataStore?.correctionError ?? "Could not change category."
+                    }
                 } label: {
                     // The current kind is marked by a tick as well as its
                     // tint, and drawn in the darker ink that reads on it.
@@ -1097,8 +1127,9 @@ struct SessionEntryCard: View {
                         .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(StoryPressStyle())
+                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.capsule))
                 .disabled(isCurrent)
+                .help(isCurrent ? "Current category: \(type.displayName)" : "Record this as \(type.displayName)")
                 .accessibilityLabel("Record this as \(type.displayName)")
                 .accessibilityAddTraits(isCurrent ? .isSelected : [])
             }
@@ -1112,6 +1143,7 @@ struct SessionEntryCard: View {
                 .textFieldStyle(.roundedBorder)
                 .font(Tokens.Typography.body)
                 .onSubmit(commitRename)
+                .onChange(of: draft.text) { renameError.text = "" }
                 .focused($renameFocused)
                 .onAppear {
                     // The field must be installed before requesting focus.
@@ -1126,8 +1158,11 @@ struct SessionEntryCard: View {
             // unchanged Save simply closes the editor.
             Button("Save", action: commitRename)
                 .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                .help("Save changes (Return)")
+            Button("Cancel", action: finishRenaming)
+                .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                .help("Discard changes (Esc)")
         }
-        .onExitCommand(perform: finishRenaming)
     }
 
     private func commitRename() {
@@ -1135,11 +1170,18 @@ struct SessionEntryCard: View {
             finishRenaming(); return
         }
         // A rejected name keeps the editor open so it can be corrected.
-        if onRename?(name) == true { draft.text = name; finishRenaming() }
+        if onRename?(name) == true {
+            draft.text = name
+            renameError.text = ""
+            finishRenaming()
+        } else {
+            renameError.text = metadataStore?.correctionError ?? "Could not save that name."
+        }
     }
 
     private func finishRenaming() {
         renameFocused = false
+        renameError.text = ""
         editing.value = false
         picking.value = false
         DispatchQueue.main.async { renameActionFocused = true }

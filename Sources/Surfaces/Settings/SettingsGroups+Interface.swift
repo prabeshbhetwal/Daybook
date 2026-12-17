@@ -80,7 +80,10 @@ extension SettingsGroups {
 
             rowDivider
 
-            preferenceRow("Zoom", detail: "Scale text and controls from 80% to 160%, or press ⌘0 for 100%.") {
+            let resetGlyphs = model.appShortcut(for: .actualSize)?.glyphs
+            preferenceRow("Zoom",
+                          detail: resetGlyphs.map { "Scale text and controls from 80% to 160%, or press \($0) for 100%." }
+                              ?? "Scale text and controls from 80% to 160%.") {
                 ZoomControl(model: model)
             }
 
@@ -172,14 +175,20 @@ extension SettingsGroups {
             }
             rowDivider
             preferenceRow("Try haptic feedback", detail: hapticTryDetail) {
-                Button("Try") {
-                    Task { @MainActor in
-                        hapticTryResult = await model.tryHaptics()
-                        permissions.refresh()
+                Group {
+                    Button(isTryingHaptics ? "Testing…" : "Try") {
+                        guard !isTryingHaptics else { return }
+                        isTryingHaptics = true
+                        Task { @MainActor in
+                            hapticTryResult = await model.tryHaptics()
+                            permissions.refresh()
+                            isTryingHaptics = false
+                        }
                     }
+                    .buttonStyle(.bordered)
+                    .disabled(!model.hapticsEnabled || isTryingHaptics)
                 }
-                .buttonStyle(.bordered)
-                .disabled(!model.hapticsEnabled)
+                .help(model.hapticsEnabled ? "Plays a sample haptic pulse now." : "Turn on Haptic feedback above first.")
             }
             #if !MAS_BUILD
             if model.hapticsEnabled && (permissions.inputMonitoringNeedsAttention || hapticTryResult == .notPermitted) {
@@ -188,11 +197,15 @@ extension SettingsGroups {
                     InputMonitoringFixBox(
                         onOpenSettings: { permissions.openSettings(for: .inputMonitoring) },
                         onTestMouse: {
+                            guard !isTryingHaptics else { return }
+                            isTryingHaptics = true
                             Task { @MainActor in
                                 hapticTryResult = await model.tryHaptics()
                                 permissions.refresh()
+                                isTryingHaptics = false
                             }
-                        })
+                        },
+                        isTesting: isTryingHaptics)
                 } else {
                     systemSettingsRow(
                         "MX Master 4 haptics need Input Monitoring permission in System Settings.",

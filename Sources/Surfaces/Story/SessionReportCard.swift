@@ -5,17 +5,19 @@ import SwiftUI
 /// nothing in it changes while the card is open, though the store publishes
 /// every second. A running session's is rebuilt as it grows.
 final class SessionReportCache: ObservableObject {
-    private var built: (report: SessionReport, list: ReportActivityList, categories: String, zoomPercent: Int)?
+    private var built: (report: SessionReport, list: ReportActivityList, categories: String, metadata: Int, zoomPercent: Int)?
 
-    /// Kept until the session, an app's category, or interface zoom changes:
-    /// a category edit redraws phases at once, and a zoom change re-measures
-    /// visit-timeline column widths so timestamps and durations never clip.
+    /// Kept until the session, an app's category, stretch notes, or interface zoom changes:
+    /// edits made from the report itself redraw its lines at once, and a zoom change
+    /// re-measures visit-timeline column widths so timestamps and durations never clip.
     func build(for session: DaySession, store: SessionStore,
                zoomPercent: Int = ZoomModel.shared.percent) -> (report: SessionReport, list: ReportActivityList) {
         let categories = SessionActivityShape.digest(store.purposeOverrides)
+        let metadata = store.evidenceRevision.metadata
         if !session.isRunning, let built,
            built.report.session == session,
            built.categories == categories,
+           built.metadata == metadata,
            built.zoomPercent == zoomPercent {
             return (built.report, built.list)
         }
@@ -23,7 +25,7 @@ final class SessionReportCache: ObservableObject {
         let list = ReportActivityList.make(
             listed: report.listedIntervals, power: report.power(for:),
             gapTitle: { report.gapReasons[$0.id]?.title ?? "Not recorded" })
-        built = (report, list, categories, zoomPercent)
+        built = (report, list, categories, metadata, zoomPercent)
         return (report, list)
     }
 
@@ -75,6 +77,7 @@ struct SessionReportCard: View {
         StorySheet(title: "Session report", onClose: onClose) {
             ScrollView {
                 VStack(alignment: .leading, spacing: Tokens.Space.xl) {
+                    StoryCorrectionNotice(store: store)
                     if filing != nil || report.suggestion != nil {
                         CorrectionSuggestionRow(store: store, session: current, offer: report.suggestion,
                                                 filed: Binding(get: { filing }, set: { filed = $0 }))

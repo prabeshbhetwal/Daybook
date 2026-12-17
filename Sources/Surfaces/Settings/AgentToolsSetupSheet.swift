@@ -28,11 +28,44 @@ struct AgentToolsSetupSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+        VStack(alignment: .leading, spacing: 0) {
             Text(purpose.title)
                 .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, Tokens.Space.xl)
+                .padding(.top, Tokens.Space.xl)
+                .padding(.bottom, Tokens.Space.m)
 
+            ViewThatFits(in: .vertical) {
+                sheetContent
+                ScrollView {
+                    sheetContent
+                }
+                .frame(height: 420.zoomed)
+            }
+
+            Divider()
+
+            HStack(spacing: Tokens.Space.s) {
+                Spacer(minLength: 0)
+                Button("Cancel", action: model.cancelSetup)
+                    .keyboardShortcut(.cancelAction)
+                Group {
+                    Button(purpose.confirmTitle, action: model.confirmSetup)
+                        .disabled(!model.canConfirmSetup)
+                        .accessibilityHint(model.canConfirmSetup ? "" : "Tick at least one tool first")
+                }
+                .help(model.canConfirmSetup ? "" : "Tick at least one tool first")
+            }
+            .padding(.horizontal, Tokens.Space.xl)
+            .padding(.vertical, Tokens.Space.m)
+        }
+        .frame(width: 440.zoomed, alignment: .leading)
+        .zoomRoot()
+    }
+
+    private var sheetContent: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
             Text("See which AI coding tools are working and which are waiting for your approval or reply. Waiting time stays separate from your own coding time.")
                 .font(Tokens.Typography.body)
                 .fixedSize(horizontal: false, vertical: true)
@@ -59,35 +92,28 @@ struct AgentToolsSetupSheet: View {
             }
 
             if !otherCandidates.isEmpty {
-                DisclosureGroup("Other supported tools (\(otherCandidates.count))", isExpanded: $showUninstalled) {
+                DisclosureGroup(isExpanded: $showUninstalled) {
                     VStack(alignment: .leading, spacing: Tokens.Space.s) {
                         ForEach(otherCandidates) { candidate in
                             candidateRow(candidate)
                         }
                     }
                     .padding(.top, Tokens.Space.xs)
+                } label: {
+                    Text("Other supported tools (\(otherCandidates.count))")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
                 }
-                .font(Tokens.Typography.caption)
-                .foregroundStyle(StoryStyle.supportingInk)
             }
 
             Text("Tools launched by another app (Codex App Server, Pi and custom tools) can be added manually in Settings › AI & Agents.")
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: Tokens.Space.s) {
-                Spacer(minLength: 0)
-                Button("Cancel", action: model.cancelSetup)
-                    .keyboardShortcut(.cancelAction)
-                Button(purpose.confirmTitle, action: model.confirmSetup)
-                    .disabled(!model.canConfirmSetup)
-                    .accessibilityHint(model.canConfirmSetup ? "" : "Tick at least one tool first")
-            }
         }
-        .padding(Tokens.Space.xl)
-        .frame(width: 440.zoomed, alignment: .leading)
-        .zoomRoot()
+        .padding(.horizontal, Tokens.Space.xl)
+        .padding(.bottom, Tokens.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func candidateRow(_ candidate: AgentActivityModel.SetupCandidate) -> some View {

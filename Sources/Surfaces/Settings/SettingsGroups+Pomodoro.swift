@@ -48,7 +48,7 @@ extension SettingsGroups {
         preferenceRow("Short break") { pomodoroStepper("Short break", \.shortBreakMinutes, 1...30, step: 1) }
         rowDivider
         preferenceRow("Long break every",
-                      detail: SettingsGroups.longBreakDetail(every: custom.longBreakEvery)) {
+                      detail: Self.pomodoroLongBreakDetail(every: custom.longBreakEvery)) {
             RowMenu("Long break every", selection: pomodoroCustomBinding(\.longBreakEvery),
                     options: [nil] + (2...8).map { Optional($0) }) { $0.map { "\($0) rounds" } ?? "Off" }
         }
@@ -82,6 +82,11 @@ extension SettingsGroups {
         .accessibilityValue("\(minutes.wrappedValue) minutes")
     }
 
+    private static func pomodoroLongBreakDetail(every: Int?) -> String {
+        guard let every else { return "Off, every break is the same length." }
+        return "After every \(Ordinal.text(every)) round, the break is the long one."
+    }
+
     // MARK: - Menu bar
 
     /// Enabled state for each control in the Pomodoro menu bar panel.
@@ -106,49 +111,68 @@ extension SettingsGroups {
         let iconOn = model.showsMenuBarIcon
         let controls = PomodoroMenuBarControlsState(showsMenuBarIcon: iconOn,
                                                     mode: model.pomodoroMenuBarMode)
+        let menuBarOffHelp = "Turn on Show the icon in the menu bar in General."
+        let menuBarIconHelp = !iconOn
+            ? menuBarOffHelp
+            : (!controls.menuBarIconEnabled ? "Choose a Pomodoro menu bar layout above to customise this." : "")
         return SurfacePanel(title: "Pomodoro in the menu bar", layout: layout) {
             if !iconOn {
-                explanation("Show the icon in the menu bar is off in General, so the menu bar timer is hidden.")
+                crossPageNotice(
+                    "Show the icon in the menu bar is off in General, so the menu bar timer is hidden.",
+                    linkTitle: "Open General",
+                    destination: .general)
             }
-            preferenceRow("Show in menu bar",
-                          detail: "Choose whether Pomodoro replaces the session timer, sits beside it, or stays quiet.") {
-                RowMenu("Show in menu bar", selection: $model.pomodoroMenuBarMode,
-                        options: PomodoroMenuBarMode.allCases) { $0.title }
-            }
-            .disabled(!controls.showInMenuBarEnabled)
-            rowDivider
-            preferenceRow("Countdown format") {
-                Picker("Countdown format", selection: $model.pomodoroMenuBarFormat) {
-                    ForEach(PomodoroMenuBarFormat.allCases, id: \.self) { format in
-                        Text(format.title).tag(format)
-                    }
+            Group {
+                preferenceRow("Show in menu bar",
+                              detail: "Choose whether Pomodoro replaces the session timer, sits beside it, or stays quiet.") {
+                    RowMenu("Show in menu bar", selection: $model.pomodoroMenuBarMode,
+                            options: PomodoroMenuBarMode.allCases) { $0.title }
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .accessibilityLabel("Countdown format")
+                .disabled(!controls.showInMenuBarEnabled)
             }
-            .disabled(!controls.countdownFormatEnabled)
+            .help(controls.showInMenuBarEnabled ? "" : menuBarOffHelp)
             rowDivider
-            preferenceRow("Menu bar icon") {
-                Picker("Menu bar icon", selection: $model.pomodoroMenuBarIcon) {
-                    ForEach(PomodoroMenuBarIcon.allCases, id: \.self) { style in
-                        Text(style.title).tag(style)
+            Group {
+                preferenceRow("Countdown format") {
+                    Picker("Countdown format", selection: $model.pomodoroMenuBarFormat) {
+                        ForEach(PomodoroMenuBarFormat.allCases, id: \.self) { format in
+                            Text(format.title).tag(format)
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .accessibilityLabel("Countdown format")
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .accessibilityLabel("Menu bar icon")
+                .disabled(!controls.countdownFormatEnabled)
             }
-            .disabled(!controls.menuBarIconEnabled)
+            .help(controls.countdownFormatEnabled ? "" : menuBarOffHelp)
             rowDivider
-            preferenceRow("When work finishes",
-                          detail: "How the countdown reads while waiting for you to start a break.") {
-                RowMenu("When work finishes", selection: $model.pomodoroOvertimeDisplay,
-                        options: PomodoroOvertimeDisplay.allCases) { $0.title }
+            Group {
+                preferenceRow("Menu bar icon") {
+                    Picker("Menu bar icon", selection: $model.pomodoroMenuBarIcon) {
+                        ForEach(PomodoroMenuBarIcon.allCases, id: \.self) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .accessibilityLabel("Menu bar icon")
+                }
+                .disabled(!controls.menuBarIconEnabled)
             }
-            .disabled(!controls.whenWorkFinishesEnabled)
+            .help(menuBarIconHelp)
+            rowDivider
+            Group {
+                preferenceRow("When work finishes",
+                              detail: "How the countdown reads while waiting for you to start a break.") {
+                    RowMenu("When work finishes", selection: $model.pomodoroOvertimeDisplay,
+                            options: PomodoroOvertimeDisplay.allCases) { $0.title }
+                }
+                .disabled(!controls.whenWorkFinishesEnabled)
+            }
+            .help(controls.whenWorkFinishesEnabled ? "" : menuBarOffHelp)
         }
     }
 
@@ -174,20 +198,26 @@ extension SettingsGroups {
                         options: PomodoroPauseBehavior.allCases) { $0.title }
             }
             rowDivider
-            preferenceRow("After returning from away") {
-                RowMenu("After returning from away", selection: $model.pomodoroAwayBehavior,
-                        options: PomodoroAwayBehavior.allCases) { $0.title }
-            }
-            .padding(.leading, Tokens.Space.l)
-            .disabled(!followsSession)
-            if model.offersHandOff {
-                rowDivider
-                preferenceRow("During Agent Hand-Off") {
-                    RowMenu("During Agent Hand-Off", selection: $model.pomodoroHandOffBehavior,
-                            options: PomodoroHandOffBehavior.allCases) { $0.title }
+            Group {
+                preferenceRow("After returning from away") {
+                    RowMenu("After returning from away", selection: $model.pomodoroAwayBehavior,
+                            options: PomodoroAwayBehavior.allCases) { $0.title }
                 }
                 .padding(.leading, Tokens.Space.l)
                 .disabled(!followsSession)
+            }
+            .help(followsSession ? "" : "Only applies when Pomodoro pauses with your session.")
+            if model.offersHandOff {
+                rowDivider
+                Group {
+                    preferenceRow("During Agent Hand-Off") {
+                        RowMenu("During Agent Hand-Off", selection: $model.pomodoroHandOffBehavior,
+                                options: PomodoroHandOffBehavior.allCases) { $0.title }
+                    }
+                    .padding(.leading, Tokens.Space.l)
+                    .disabled(!followsSession)
+                }
+                .help(followsSession ? "" : "Only applies when Pomodoro pauses with your session.")
             }
         }
     }

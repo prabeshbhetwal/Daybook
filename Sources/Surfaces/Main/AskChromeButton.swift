@@ -59,6 +59,7 @@ struct AskChromeButton: View {
         .overlay {
             if isActive { Capsule().strokeBorder(StoryStyle.action, lineWidth: 1.zoomed) }
         }
+        .contentShape(Capsule())
         .foregroundStyle(.primary)
         .storyRenderEvidence(withWord ? .askButtonWithWord : .askButton)
     }

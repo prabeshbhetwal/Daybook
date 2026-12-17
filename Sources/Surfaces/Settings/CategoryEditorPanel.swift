@@ -130,7 +130,11 @@ struct CategoryEditorPanelView: View {
                 VStack(alignment: .leading, spacing: Tokens.Space.m) {
                     chips
                     Divider()
-                    CategoryEditorForm(model: model, editor: editor, onFinished: onClose, onSaved: onSaved)
+                    CategoryEditorForm(model: model,
+                                       editor: editor,
+                                       onFinished: onClose,
+                                       onSaved: onSaved,
+                                       usesDefaultAction: true)
                 }
                 .padding(Tokens.Space.xl)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -176,12 +180,14 @@ struct CategoryEditorPanelView: View {
                     .accessibilityHidden(true)
             } action: {
                 editor.beginNew()
+                editor.requestFocus()
             }
             ForEach(catalog.activeTypes) { type in
                 chip(title: type.displayName, selected: editor.selectedID == type.rawValue) {
                     WorkTypeMark(workType: type, size: 20.zoomed)
                 } action: {
                     editor.edit(catalog.definition(for: type))
+                    editor.requestFocus()
                 }
             }
         }

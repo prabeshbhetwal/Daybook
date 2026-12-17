@@ -82,7 +82,7 @@ struct SettingsSidebarList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
+                ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: Tokens.Space.m) {
                         ForEach(Array(visibleGroups.enumerated()), id: \.element.id) { index, bucket in
                             if index > 0 {

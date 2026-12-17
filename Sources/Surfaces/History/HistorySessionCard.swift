@@ -16,19 +16,31 @@ struct HistorySessionRow: View {
     var appName: String?
     var bundleID: String?
     let isSelected: Bool
+    var isKeyboardFocused: Bool = false
     let onSelect: () -> Void
+    var onOpenDay: (() -> Void)? = nil
     @Environment(\.focusInterfaceDensity) private var density
+    @Environment(\.openSessionReport) private var openSessionReport
 
     var body: some View {
         HistorySpineItem(time: Tokens.timeOfDayOnly(session.start),
                          dot: .filled(Tokens.Palette.workType(session.workType))) {
             Button(action: onSelect) { card }
-                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: StoryStyle.entryRadius))
+                .buttonStyle(StoryPressStyle(hovers: false, cornerRadius: StoryStyle.entryRadius))
                 .padding(.bottom, Tokens.Space.s)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Self.spokenLabel(session))
                 .accessibilityValue(DurationText.spoken(in: spokenDetail))
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                .contextMenu {
+                    Button(isSelected ? "Hide Session Details" : "Inspect Session") { onSelect() }
+                    if let onOpenDay {
+                        Button("Open Day in History") { onOpenDay() }
+                    }
+                    if let openSessionReport {
+                        Button("See Full Report") { openSessionReport(session) }
+                    }
+                }
         }
         .id(HistorySessionPick(thread: session.threadID, day: day).scrollID)
     }
@@ -54,6 +66,7 @@ struct HistorySessionRow: View {
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .lineLimit(2)
+                .help(subline)
             if let lanes = Tokens.laneSplit(worked: session.worked, agent: session.agent, together: session.together) {
                 Text(durations: lanes)
                     .font(Tokens.Typography.body.monospacedDigit())
@@ -63,6 +76,7 @@ struct HistorySessionRow: View {
                 Text("“\(note)”")
                     .font(Tokens.Typography.body)
                     .lineLimit(2)
+                    .help(note)
             }
             if let use {
                 lensDetail(use)
@@ -72,10 +86,12 @@ struct HistorySessionRow: View {
         }
         .padding(StoryStyle.entryInsets(for: density))
         .frame(maxWidth: .infinity, alignment: .leading)
+        .hoverHighlight(cornerRadius: StoryStyle.entryRadius)
         .background(StoryStyle.card, in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous)
             .strokeBorder(isSelected ? Tokens.Colour.focus.opacity(0.55) : Tokens.Colour.line,
                           lineWidth: isSelected ? 1.5.zoomed : 1))
+        .keyboardFocusRing(isKeyboardFocused, cornerRadius: StoryStyle.entryRadius)
         .contentShape(Rectangle())
     }
 
@@ -101,13 +117,18 @@ struct HistorySessionRow: View {
                 .padding(.top, Tokens.Space.s)
             HStack(spacing: Tokens.Space.s) {
                 Text(Tokens.timeOfDayOnly(use.span.start))
+                    .fixedSize()
                 Spacer(minLength: Tokens.Space.xs)
                 if let first = use.moments.first, let last = use.moments.last {
-                    Text((appName.map { "\($0) in front " } ?? "In front ") + Tokens.timeRange(first.start, last.end))
+                    let frontLine = (appName.map { "\($0) in front " } ?? "In front ")
+                        + Tokens.timeRange(first.start, last.end)
+                    Text(frontLine)
                         .lineLimit(1)
+                        .help(frontLine)
                 }
                 Spacer(minLength: Tokens.Space.xs)
                 Text(Tokens.timeOfDayOnly(use.span.end))
+                    .fixedSize()
             }
             .font(Tokens.Typography.caption.monospacedDigit())
             .foregroundStyle(StoryStyle.supportingInk)
@@ -127,17 +148,23 @@ struct HistorySessionRow: View {
     private var appMix: some View {
         let top = Array(apps.prefix(3))
         let restShare = max(0, 1 - top.reduce(0) { $0 + $1.share })
+        let hasRest = restShare > 0.005
+        let segmentCount = top.count + (hasRest ? 1 : 0)
         // Read here, not in the reader's closure, so a zoom change draws the bar again.
         let gap = 2.zoomed
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             GeometryReader { geometry in
+                let usable = max(0, geometry.size.width - gap * CGFloat(max(0, segmentCount - 1)))
                 HStack(spacing: gap) {
                     ForEach(top) { app in
                         Rectangle().fill(Tokens.Palette.appUse)
-                            .frame(width: max(gap, geometry.size.width * app.share))
+                            .frame(width: max(gap, usable * app.share))
+                            .help("\(app.appName) · \(Self.percent(app.share))")
                     }
-                    if restShare > 0.005 {
+                    if hasRest {
                         Rectangle().fill(Tokens.Palette.untracked.opacity(0.5))
+                            .frame(maxWidth: .infinity)
+                            .help("Others · \(Self.percent(restShare))")
                     }
                 }
             }
@@ -150,7 +177,7 @@ struct HistorySessionRow: View {
                 ForEach(top) { app in
                     legend(Tokens.Palette.appUse, "\(app.appName) \(Self.percent(app.share))")
                 }
-                if restShare > 0.005 {
+                if hasRest {
                     legend(Tokens.Palette.untracked.opacity(0.5), "Others \(Self.percent(restShare))")
                 }
             }
@@ -160,7 +187,11 @@ struct HistorySessionRow: View {
     private func legend(_ colour: Color, _ label: String) -> some View {
         HStack(spacing: Tokens.Space.xs) {
             RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous).fill(colour).frame(width: 9.zoomed, height: 9.zoomed)
-            Text(label).font(Tokens.Typography.caption).foregroundStyle(StoryStyle.supportingInk).lineLimit(1)
+            Text(label)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .lineLimit(1)
+                .help(label)
         }
     }
 

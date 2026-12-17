@@ -35,7 +35,7 @@ struct AppCategoriesView: View {
     @Environment(\.appCategorySearchRequest) private var searchRequest
     @Environment(\.syncAppCategorySearch) private var syncSearch
     @Environment(\.recentAppCategoryApps) private var recentApps
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scrollSettingsToID) private var scrollSettingsToID
     @State private var query = ""
     @State private var filter: Filter = .recentlyUsed
     @State private var showsEverythingElse = false
@@ -85,36 +85,36 @@ struct AppCategoriesView: View {
         let byPurpose = Dictionary(grouping: shown) {
             PurposeMap.shownPurpose(for: $0.bundleID, overrides: overrides)
         }
-        ScrollViewReader { proxy in
-            VStack(alignment: .leading, spacing: Tokens.Space.s) {
-                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
-                    Text("Daybook sorts every Mac app by the kind of work it is. Create your own app categories or move any app here; sessions and past days follow.")
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: Tokens.Space.s)
-                    Button("New App Category") {
-                        editor.beginNew()
-                        editor.requestFocus()
-                    }
-                    .buttonStyle(.bordered)
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
+                Text("Daybook sorts every Mac app by the kind of work it is. Create your own app categories or move any app here; sessions and past days follow.")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: Tokens.Space.s)
+                Button("New App Category") {
+                    editor.beginNew()
+                    editor.requestFocus()
                 }
+                .buttonStyle(.bordered)
+            }
 
-                categoryPaletteRow
+            categoryPaletteRow
 
-                if editor.selectedID != nil {
-                    AppCategoryEditorForm(model: model,
-                                          editor: editor,
-                                          availableApps: mergedApps,
-                                          onFinished: { editor.close() })
-                        .padding(Tokens.Space.m)
-                        .background(StoryStyle.well, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested))
-                        .id(Self.editorID)
-                }
+            if editor.selectedID != nil {
+                AppCategoryEditorForm(model: model,
+                                      editor: editor,
+                                      availableApps: mergedApps,
+                                      onFinished: { editor.close() })
+                    .padding(Tokens.Space.m)
+                    .background(StoryStyle.well, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested))
+                    .id(Self.editorID)
+            }
 
-                if !suggestions.isEmpty {
-                    suggestionsBlock(suggestions)
-                }
+            if !suggestions.isEmpty {
+                suggestionsBlock(suggestions)
+            }
+            HStack(spacing: Tokens.Space.s) {
                 Picker("Filter apps", selection: Binding(
                     get: { filter },
                     set: { next in
@@ -129,28 +129,29 @@ struct AppCategoriesView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel("Filter apps")
-                searchField
-                if shown.isEmpty {
-                    emptyState
+                if isSearching {
+                    Text("Searching all apps")
+                        .font(Tokens.Typography.meta)
+                        .foregroundStyle(StoryStyle.supportingInk)
                 }
-                ForEach(catalog.allDefinitions) { definition in
-                    let purpose = definition.appPurpose
-                    let apps = byPurpose[purpose] ?? []
-                    let showEmptyCustom = !purpose.isBuiltIn && !isSearching && filter != .changedByYou
-                    if !apps.isEmpty || showEmptyCustom {
-                        section(purpose, apps)
-                    }
+                Spacer(minLength: 0)
+            }
+            searchField
+            if shown.isEmpty {
+                emptyState
+            }
+            ForEach(catalog.allDefinitions) { definition in
+                let purpose = definition.appPurpose
+                let apps = byPurpose[purpose] ?? []
+                let showEmptyCustom = !purpose.isBuiltIn && !isSearching && filter != .changedByYou
+                if !apps.isEmpty || showEmptyCustom {
+                    section(purpose, apps)
                 }
             }
-            .onChange(of: editor.focusRequest) {
-                DispatchQueue.main.async {
-                    withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
-                        proxy.scrollTo(Self.editorID, anchor: .top)
-                    }
-                }
-            }
+        }
+        .onChange(of: editor.focusRequest) {
+            scrollSettingsToID?(Self.editorID)
         }
         .onAppear {
             model.installedAppCatalog.refresh()
@@ -203,7 +204,8 @@ struct AppCategoriesView: View {
                         .strokeBorder(isSelected ? Tokens.Colour.focus : Tokens.Colour.line, lineWidth: 1))
                     .contentShape(Capsule())
                 }
-                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
+                .buttonStyle(StoryPressStyle(hovers: true,
+                                             cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
                 .help("Edit \(definition.name)")
                 .accessibilityLabel("\(definition.name)\(purpose.isBuiltIn ? "" : ", your app category")")
                 .accessibilityHint("Edit this app category")
@@ -216,6 +218,9 @@ struct AppCategoriesView: View {
         HStack(spacing: Tokens.Space.xs) {
             TextField("Search apps", text: $query)
                 .textFieldStyle(.roundedBorder)
+                .onExitCommand {
+                    if !query.isEmpty { query = "" }
+                }
             if !query.isEmpty {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -225,7 +230,8 @@ struct AppCategoriesView: View {
                                height: AccessibilityMetrics.minimumTargetSize)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StoryPressStyle(hovers: true,
+                                             cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
                 .help("Clear app search")
                 .accessibilityLabel("Clear app search")
             }
@@ -312,9 +318,14 @@ struct AppCategoriesView: View {
 
     @ViewBuilder private var emptyState: some View {
         if isSearching {
-            EmptyState("No matching apps",
-                       detail: "Try part of the app's name.",
-                       icon: "magnifyingglass")
+            VStack(spacing: Tokens.Space.s) {
+                EmptyState("No matching apps",
+                           detail: "Try part of the app's name.",
+                           icon: "magnifyingglass")
+                Button("Clear Search") { query = "" }
+                    .buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity)
         } else {
             switch filter {
             case .recentlyUsed:

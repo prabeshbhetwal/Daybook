@@ -35,6 +35,8 @@ struct TimeOfDayChart: View {
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: AppMarkLayout.iconPoints.zoomed)
+                        .contentShape(Rectangle())
+                        .help(block.seconds > 0 && block.topBundleID != nil ? Self.detail(block) : "")
                     }
                 }
                 .accessibilityHidden(true)
@@ -66,7 +68,8 @@ struct TimeOfDayChart: View {
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.mark, style: .continuous)
         if block.isAhead {
             shape.strokeBorder(Tokens.Colour.line, style: StrokeStyle(lineWidth: 1, dash: [3.zoomed, 2.zoomed])) // zoom: fixed
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
         } else {
             VStack(spacing: 0) {
                 HatchFill(ink: Tokens.Palette.appUse.opacity(0.45))
@@ -77,7 +80,8 @@ struct TimeOfDayChart: View {
             .frame(minHeight: 3.zoomed, alignment: .bottom)
             .background(alignment: .bottom) { shape.fill(Tokens.Colour.elevated).frame(height: 3.zoomed) }
             .clipShape(shape)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .contentShape(Rectangle())
         }
     }
 

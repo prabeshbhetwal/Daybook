@@ -1,5 +1,27 @@
 import SwiftUI
 
+private struct ScrollSettingsToIDKey: EnvironmentKey {
+    static let defaultValue: ((AnyHashable) -> Void)? = nil
+}
+
+private struct OpenSettingsSectionKey: EnvironmentKey {
+    static let defaultValue: ((SettingsSection) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Scrolls the enclosing Settings detail `ScrollView` to a child anchor ID.
+    var scrollSettingsToID: ((AnyHashable) -> Void)? {
+        get { self[ScrollSettingsToIDKey.self] }
+        set { self[ScrollSettingsToIDKey.self] = newValue }
+    }
+
+    /// Jumps from a cross-page notice directly to another Settings section.
+    var openSettingsSection: ((SettingsSection) -> Void)? {
+        get { self[OpenSettingsSectionKey.self] }
+        set { self[OpenSettingsSectionKey.self] = newValue }
+    }
+}
+
 /// Bounded dimensions for the Tessera-style Settings window.
 enum SettingsLayout {
     static var sheetWidth: CGFloat { 1_020.zoomed }
@@ -44,7 +66,9 @@ struct SettingsView: View {
     @StateObject var openHelp = TipCenter()
     @State var sidebarVisible = true
     @State var selectedHitIndex = 0
+    @State var showAllSearchHits = false
     @State var confirmingRestore = false
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     init(model: SettingsModel, navigation: MainWindowModel, scrolls: Bool = true) {
         self.model = model
@@ -97,6 +121,7 @@ struct SettingsView: View {
         }
         .onChange(of: navigation.settingsQuery) { _, _ in
             selectedHitIndex = 0
+            showAllSearchHits = false
         }
         .onChange(of: navigation.settingsSearchFocusRequest) { _, _ in
             searchFocused = true
@@ -119,6 +144,9 @@ struct SettingsView: View {
         .environment(\.panelHelp, SettingsHelpText.groups)
         .environment(\.tipCenter, openHelp)
         .environment(\.highlightedSettingsPanel, navigation.highlightedSettingsPanel)
+        .environment(\.openSettingsSection) { section in
+            navigation.openSettings(section: section)
+        }
     }
 
     func jump(to hit: SettingsSearchHit) {
@@ -136,6 +164,9 @@ struct SettingsView: View {
             get: { visiblePage(in: pages) ?? SettingsPage(section: navigation.settingsSection) },
             set: { page in
                 navigation.clearHighlightedSettingsPanel()
+                if !navigation.settingsQuery.isEmpty {
+                    navigation.settingsQuery = ""
+                }
                 navigation.settingsSection = page.sections[0]
             })
     }

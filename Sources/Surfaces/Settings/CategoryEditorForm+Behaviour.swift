@@ -9,33 +9,6 @@ extension CategoryEditorForm {
     /// reminders run during it.
     var behaviourRows: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            HStack(spacing: Tokens.Space.s) {
-                Text("Daily goal")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                Picker("Daily goal", selection: $editor.dailyGoal) {
-                    Text("None").tag(0.0)
-                    ForEach(WorkTypeDefinition.goalOptions, id: \.self) { seconds in
-                        Text(Tokens.duration(seconds)).tag(seconds)
-                    }
-                }
-                .labelsHidden()
-                .fixedSize()
-                // A category that adds nothing to focus has no goal (`WorkType.dailyGoal`); the value is kept for later.
-                .disabled(!editor.countsTowardFocus)
-                .accessibilityLabel("Daily goal for this category")
-                Text("Its own line under Focus time, beside the day's goal.")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-            }
-            Toggle("Remind me to take breaks during this category", isOn: $editor.remindsBreaks)
-                .toggleStyle(.switch)
-                .controlSize(Tokens.Zoom.controlSize(.mini))
-            Text("Off, break reminders wait while a session of this category runs. "
-                 + "Meetings starts off: nobody wants to be told to stand up mid-call.")
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
             if Self.offersFocusSetting(for: editor.selectedID) {
                 Toggle("Counts towards focus goals", isOn: $editor.countsTowardFocus)
                     .toggleStyle(.switch)
@@ -45,6 +18,41 @@ extension CategoryEditorForm {
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            HStack(spacing: Tokens.Space.s) {
+                Text("Daily goal")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                Group {
+                    Picker("Daily goal", selection: $editor.dailyGoal) {
+                        Text("None").tag(0.0)
+                        ForEach(WorkTypeDefinition.goalOptions, id: \.self) { seconds in
+                            Text(Tokens.duration(seconds)).tag(seconds)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    // A category that adds nothing to focus has no goal (`WorkType.dailyGoal`); the value is kept for later.
+                    .disabled(!editor.countsTowardFocus)
+                    .accessibilityLabel("Daily goal for this category")
+                }
+                .help(editor.countsTowardFocus
+                      ? "Set a daily focus goal for this category"
+                      : "Turn on Counts towards focus goals above to set a goal for this category.")
+                Text(editor.countsTowardFocus
+                     ? "Its own line under Focus time, beside the day's goal."
+                     : "Turn on Counts towards focus goals above to set a goal.")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Toggle("Remind me to take breaks during this category", isOn: $editor.remindsBreaks)
+                .toggleStyle(.switch)
+                .controlSize(Tokens.Zoom.controlSize(.mini))
+            Text("Off, break reminders wait while a session of this category runs. "
+                 + "Meetings starts off: nobody wants to be told to stand up mid-call.")
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

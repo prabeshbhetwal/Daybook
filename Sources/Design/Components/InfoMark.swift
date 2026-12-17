@@ -59,17 +59,19 @@ private struct InfoMarkButton: View {
 
     var body: some View {
         IconButton(systemImage: isOpen ? "info.circle.fill" : "info.circle",
-                   help: "About \(title)", prominent: isOpen, label: "About \(title)", action: toggle)
+                   help: "About \(title)", prominent: isOpen, label: "About \(title)",
+                   isOn: isOpen, action: toggle)
             // Space presses a focused button already; Return does here too.
             .onKeyPress(.return) {
                 toggle()
                 return .handled
             }
             .onExitCommand(perform: isOpen ? { center.active = nil } : nil)
+            .onDisappear { if isOpen { center.active = nil } }
             .popover(isPresented: Binding(get: { isOpen },
                                           set: { if !$0, isOpen { center.active = nil } }),
                      arrowEdge: .bottom) {
-                HelpPopover(title: title, entries: entries)
+                HelpPopover(title: title, entries: entries, onClose: { center.active = nil })
             }
     }
 
@@ -81,6 +83,7 @@ private struct InfoMarkButton: View {
 struct HelpCard: View {
     let title: String
     let entries: [HelpEntry]
+    var cardWidth: CGFloat? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
@@ -101,30 +104,41 @@ struct HelpCard: View {
         }
         .multilineTextAlignment(.leading)
         .padding(Tokens.Space.l)
-        .frame(width: Self.width, alignment: .leading)
+        .frame(width: cardWidth ?? Self.width, alignment: .leading)
     }
 
     /// Wide enough that most entries take two or three lines.
     static var width: CGFloat { 380.zoomed }
 }
 
-/// The card, scrolling once it is taller than most of the screen: a long
+/// The card, scrolling only once it is taller than most of the screen: a long
 /// panel's explanation at a large zoom outgrows a laptop's height.
 private struct HelpPopover: View {
     let title: String
     let entries: [HelpEntry]
+    let onClose: () -> Void
     @StateObject private var height = HeightBox()
 
     private var cap: CGFloat { (NSScreen.main?.visibleFrame.height ?? 600.zoomed) * 0.8 }
+    private var fittedWidth: CGFloat {
+        min(HelpCard.width, max(240.zoomed, (NSScreen.main?.visibleFrame.width ?? 1_200.zoomed) - 48.zoomed))
+    }
 
     var body: some View {
-        ScrollView {
-            HelpCard(title: title, entries: entries)
-                .background(GeometryReader { proxy in
-                    Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
-                })
+        let card = HelpCard(title: title, entries: entries, cardWidth: fittedWidth)
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
+            })
+        Group {
+            if height.value > cap {
+                ScrollView { card }
+                    .frame(width: fittedWidth, height: cap)
+            } else {
+                card
+            }
         }
-        .frame(width: HelpCard.width, height: min(max(height.value, 1), cap))
+        .zoomRoot()
+        .onExitCommand(perform: onClose)
         .onPreferenceChange(ContentHeightKey.self) { height.value = $0 }
     }
 }

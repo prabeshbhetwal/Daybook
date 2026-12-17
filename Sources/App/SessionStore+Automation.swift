@@ -26,6 +26,14 @@ extension SessionStore {
         pendingActivityChoice = choice
     }
 
+    func dismissPendingActivityChoice() {
+        pendingActivityChoice = nil
+    }
+
+    func dismissActivityAutomationError() {
+        activityAutomationError = nil
+    }
+
     func chooseActivity(ruleID: UUID) { onActivityChoiceSelected?(ruleID) }
 
     @discardableResult
@@ -161,7 +169,17 @@ extension SessionStore {
     /// whether the typed name matched, so a new name read "Start new" over
     /// a button that only renamed.
     var automaticCorrectionAdopts: Bool {
-        engine.wouldAdopt(workType: SessionNaming.resolve(name: intent, workType: workType).workType)
+        automaticCorrectionAdopts(intent: intent, workType: workType)
+    }
+
+    func automaticCorrectionAdopts(intent draftIntent: String, workType draftWorkType: WorkType) -> Bool {
+        engine.wouldAdopt(workType: SessionNaming.resolve(name: draftIntent, workType: draftWorkType).workType)
+    }
+
+    func applyAutomaticSessionCorrection(intent draftIntent: String, workType draftWorkType: WorkType) {
+        intent = draftIntent
+        workType = draftWorkType
+        applyAutomaticSessionCorrection()
     }
 
     /// The Focus correction controls sit at the App boundary because declared

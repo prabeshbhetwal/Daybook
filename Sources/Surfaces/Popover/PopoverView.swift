@@ -65,7 +65,7 @@ struct PopoverView: View {
         .tipLayer(tips)
         .onAppear {
             store.refresh()
-            intentFocused = store.isIdle
+            DispatchQueue.main.async { intentFocused = store.isIdle }
         }
     }
 
@@ -79,9 +79,11 @@ struct PopoverView: View {
         let content = VStack(alignment: .leading, spacing: metrics.stackSpacing) {
             HeroCard(store: store, intentFocused: $intentFocused,
                      dense: metrics.dense)
-            PopoverPomodoroSection(store: store,
-                                   dense: metrics.dense,
-                                   onOpenSettings: onOpenPomodoroSettings ?? onOpenSettings)
+            if store.focusSurfaceComposition.mode != .awaitingDecision || store.isPomodoroActive {
+                PopoverPomodoroSection(store: store,
+                                       dense: metrics.dense,
+                                       onOpenSettings: onOpenPomodoroSettings ?? onOpenSettings)
+            }
             if store.hasAgentActivitySurfaceContent {
                 AgentAttentionCard(store: store, dense: metrics.dense)
             }
@@ -89,8 +91,26 @@ struct PopoverView: View {
                 ActivityQuietChoiceView(store: store, choice: choice)
             }
             if let error = store.activityAutomationError {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(Tokens.Typography.body).foregroundStyle(Tokens.Colour.danger)
+                HStack(alignment: .top, spacing: Tokens.Space.s) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(Tokens.Typography.label)
+                        .foregroundStyle(Tokens.Colour.danger)
+                        .accessibilityHidden(true)
+                    Text(error)
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(Tokens.Colour.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Tokens.Space.xs)
+                    IconButton(systemImage: "xmark", help: "Dismiss", label: "Dismiss error") {
+                        store.dismissActivityAutomationError()
+                    }
+                }
+                .padding(Tokens.Space.s)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Tokens.Colour.danger.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
+                    .strokeBorder(Tokens.Colour.danger.opacity(0.24), lineWidth: 1))
             }
             PopoverGoalsCard(store: store, dense: metrics.dense)
             if store.focusSurfaceComposition.showsContinuationSection {

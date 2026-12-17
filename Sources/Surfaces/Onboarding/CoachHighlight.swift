@@ -71,6 +71,7 @@ struct CoachRing: View {
     @StateObject private var breathing = BoolBox()
 
     private var increasedContrast: Bool { contrast == .increased }
+    private var shouldBreathe: Bool { animated && !reduceMotion && !rendersStill }
 
     /// Increase Contrast asks for the difference to be plainer still.
     private var washOpacity: Double {
@@ -102,15 +103,20 @@ struct CoachRing: View {
                     // first quarter second the ring and its cut-out disagreed
                     // — which is when a still captures, and when a reader who
                     // looked up at the wrong moment saw a hole with no ring.
-                    .opacity(breathing.value ? 0.72 : 1)
-                    .animation(reduceMotion || !animated ? nil
-                               : .easeInOut(duration: 1.2).repeatForever(autoreverses: true),
+                    .opacity(breathing.value && !reduceMotion ? 0.72 : 1)
+                    .animation(shouldBreathe
+                               ? .easeInOut(duration: 1.2).repeatForever(autoreverses: true) : nil,
                                value: breathing.value)
             }
-            .onAppear {
-                // A still holds the first breath: it begins on a timer.
-                guard animated, !reduceMotion, !rendersStill else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { breathing.value = true }
+            .task(id: shouldBreathe) {
+                guard shouldBreathe else {
+                    breathing.value = false
+                    return
+                }
+                // A still holds the first breath: it begins after a short beat.
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard !Task.isCancelled else { return }
+                breathing.value = true
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)

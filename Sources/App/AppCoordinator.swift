@@ -585,7 +585,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// bring the main window forward (or reopen it if closed).
     private func openAskFromSettings() {
         Task { @MainActor in
-            self.mainWindow.openAsk()
+            self.mainWindow.openAsk(toggle: false)
             self.windowOpener?.reopen()
         }
     }

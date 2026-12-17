@@ -60,6 +60,7 @@ struct SessionPhaseStrip: View {
                 Text(note)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -106,7 +107,7 @@ struct SessionPhaseStrip: View {
 
     private func iconInk(_ fill: Fill) -> Color {
         switch fill {
-        case .solid: return StoryStyle.card
+        case .solid: return Tokens.Colour.onFocus
         case .quiet: return .primary
         case .outlined: return StoryStyle.supportingInk
         }

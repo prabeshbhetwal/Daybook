@@ -24,6 +24,7 @@ struct SessionReportOverlay: View {
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var escape = EscapeKeyMonitor()
+    @StateObject private var hasOpenForm = BoolBox()
 
     var body: some View {
         ZStack {
@@ -41,8 +42,11 @@ struct SessionReportOverlay: View {
                     reduceMotion: reduceMotion))
         }
         .background(SessionReportWindowProbe { escape.hostWindow = $0 })
+        .onPreferenceChange(OpenInlineFormKey.self) { hasOpenForm.value = ($0 != nil) }
         .onAppear {
-            escape.install(onClose)
+            let formBox = hasOpenForm
+            escape.install(hasOpenForm: { [weak formBox] in formBox?.value == true },
+                           action: onClose)
             // The card draws over the story without moving VoiceOver's
             // cursor, so say that it arrived.
             Announcement.post("\(session.workType.sessionTitle(named: session.name)) report")
@@ -80,15 +84,17 @@ private struct SessionReportWindowProbe: NSViewRepresentable {
 /// Escape closes the report whichever non-editing control has focus in its own
 /// window. `onExitCommand` only fires for the focused view, and a report often
 /// has nothing focused — but Escape must never steal keystrokes from another
-/// window, an active text field / field editor, or a child sheet/popover.
+/// window, an active text field / field editor, an inline form, or a child sheet/popover.
 final class EscapeKeyMonitor: ObservableObject {
     private var monitor: Any?
     weak var hostWindow: NSWindow?
 
-    func install(_ action: @escaping () -> Void) {
+    func install(hasOpenForm: @escaping () -> Bool = { false },
+                 action: @escaping () -> Void) {
         remove()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self,
+                  !hasOpenForm(),
                   Self.shouldHandleEscape(
                       keyCode: event.keyCode,
                       modifierFlags: event.modifierFlags,
@@ -114,7 +120,7 @@ final class EscapeKeyMonitor: ObservableObject {
         hasModalWindow: Bool = false
     ) -> Bool {
         guard keyCode == 53 else { return false }
-        guard modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else { return false }
+        guard modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
         guard !hasModalWindow else { return false }
         guard let hostWindow, let eventWindow, eventWindow === hostWindow else { return false }
         guard hostIsKeyWindow ?? hostWindow.isKeyWindow else { return false }
@@ -206,12 +212,13 @@ struct SessionReportView: View {
                 }
                 Spacer(minLength: Tokens.Space.m)
             }
-            HStack(spacing: Tokens.Space.xl) {
-                figure(Tokens.preciseDuration(session.worked), "focused")
-                figure(Tokens.preciseDuration(report.detail.activity.coverage), "recorded app use")
-                figure("\(session.stretches)", session.stretches == 1 ? "stretch" : "stretches")
-                figure("\(report.apps.count)", report.apps.count == 1 ? "app" : "apps")
-                figure("\(report.visitCount)", report.visitCount == 1 ? "app visit" : "app visits")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Tokens.Space.xl) {
+                    metricsRow
+                }
+                ChipFlow(spacing: Tokens.Space.l) {
+                    metricsRow
+                }
             }
             if let origin = report.origin { OriginMark(text: origin, stacked: true) }
             if let pomodoroSummary = report.detail.pomodoroSummary {
@@ -254,6 +261,14 @@ struct SessionReportView: View {
         }
     }
 
+    @ViewBuilder private var metricsRow: some View {
+        figure(Tokens.preciseDuration(session.worked), "focused")
+        figure(Tokens.preciseDuration(report.detail.activity.coverage), "recorded app use")
+        figure("\(session.stretches)", session.stretches == 1 ? "stretch" : "stretches")
+        figure("\(report.apps.count)", report.apps.count == 1 ? "app" : "apps")
+        figure("\(report.visitCount)", report.visitCount == 1 ? "app visit" : "app visits")
+    }
+
     private func figure(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(durations: value)
@@ -266,8 +281,13 @@ struct SessionReportView: View {
     }
 
     private var stretches: some View {
-        section("Stretches") {
+        let openNoteID = purposeStore.flatMap { store in
+            report.stretches.first { store.expandedNoteEditorIDs.contains($0.id) }?.id
+        }
+        return section("Stretches") {
             ForEach(Array(report.stretches.enumerated()), id: \.element.id) { index, stretch in
+                let liveNote = purposeStore?.sessionMetadata(for: stretch.id)?.note ?? stretch.note
+                let editingNote = purposeStore?.expandedNoteEditorIDs.contains(stretch.id) == true
                 VStack(alignment: .leading, spacing: 3.zoomed) {
                     HStack(spacing: Tokens.Space.s) {
                         Text("\(index + 1)")
@@ -278,25 +298,46 @@ struct SessionReportView: View {
                         Text(report.stretchWhen(stretch))
                             .font(Tokens.Typography.body)
                         Spacer(minLength: Tokens.Space.s)
+                        if let store = purposeStore, !editingNote {
+                            Button(liveNote == nil ? "Add Note" : "Edit") {
+                                store.beginNoteEditing(for: stretch.id)
+                            }
+                            .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                            .help(liveNote == nil ? "Add a note to stretch \(index + 1)" : "Edit note for stretch \(index + 1)")
+                            .accessibilityLabel(liveNote == nil ? "Add note for stretch \(index + 1)" : "Edit note for stretch \(index + 1)")
+                        }
                         Text(durations: Tokens.preciseDuration(stretch.worked))
                             .font(Tokens.Typography.body.monospacedDigit())
                             .foregroundStyle(StoryStyle.supportingInk)
                     }
-                    if let note = stretch.note {
+                    if let note = liveNote, !editingNote {
                         Text(note)
                             .font(Tokens.Typography.body)
                             .foregroundStyle(StoryStyle.supportingInk)
                             .padding(.leading, 28.zoomed)
                             .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    if let store = purposeStore, editingNote {
+                        SessionNoteEditor(store: store, recordID: stretch.id)
+                            .padding(.leading, 28.zoomed)
+                            .padding(.top, Tokens.Space.xs)
                     }
                 }
                 .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-                .accessibilityElement(children: .ignore)
+                .accessibilityElement(children: purposeStore == nil ? .ignore : .contain)
                 .accessibilityLabel("Stretch \(index + 1), \(report.stretchWhen(stretch, joiner: "to")), "
                                     + Tokens.spent(stretch.worked)
-                                    + (stretch.note.map { ". Note: \($0)" } ?? ""))
+                                    + (liveNote.map { ". Note: \($0)" } ?? ""))
             }
         }
+        .preference(key: OpenInlineFormKey.self, value: openNoteID.flatMap { id in
+            purposeStore.map { store in
+                OpenInlineForm(name: "Session note") {
+                    _ = store.cancelNoteEditing(for: id)
+                }
+            }
+        })
     }
 
     private var apps: some View {
@@ -310,6 +351,13 @@ struct SessionReportView: View {
                             }
                         }
                     }
+                    .accessibilityActions {
+                        if let openAppCategories {
+                            Button("Change Category in Settings…") {
+                                openAppCategories(app.appName)
+                            }
+                        }
+                    }
             }
             if let openAppCategories {
                 Button("Manage app categories in Settings") {
@@ -317,6 +365,7 @@ struct SessionReportView: View {
                 }
                 .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
                 .padding(.top, Tokens.Space.xs)
+                .help("Open Settings to assign categories for your apps")
                 .accessibilityHint("Opens Settings to assign categories for your apps")
             }
         }
@@ -328,6 +377,11 @@ struct SessionReportView: View {
         let spoken = purpose.map {
             "\(app.appName), \($0.displayName), \(Tokens.spent(app.total)), \(DurationText.percent(app.share, spoken: true))"
         } ?? "\(app.appName), \(Tokens.spent(app.total)), \(DurationText.percent(app.share, spoken: true))"
+        let rowHelp: String = {
+            let suffix = openAppCategories != nil ? " — right-click to change category in Settings" : ""
+            if let purpose { return "\(app.appName) · \(purpose.displayName)\(suffix)" }
+            return "\(app.appName)\(suffix)"
+        }()
         return VStack(spacing: Tokens.Space.xs) {
             HStack(spacing: 6.zoomed) {
                 AppIcon(bundleID: app.bundleID, size: 14.zoomed, appName: app.appName)
@@ -356,7 +410,9 @@ struct SessionReportView: View {
         }
         .padding(.vertical, 3.zoomed)
         .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+        .hoverHighlight(cornerRadius: Tokens.Radius.mark)
         .contentShape(Rectangle())
+        .help(rowHelp)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
     }
@@ -377,6 +433,9 @@ struct SessionReportView: View {
         .padding(.horizontal, 7.zoomed)
         .padding(.vertical, 2.zoomed)
         .background(Tokens.Palette.purpose(purpose).opacity(0.08), in: Capsule())
+        .help(openAppCategories != nil
+              ? "App category: \(purpose.displayName) — right-click to change in Settings"
+              : "App category: \(purpose.displayName)")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Category: \(purpose.displayName)")
     }

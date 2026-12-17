@@ -23,18 +23,21 @@ struct HistorySearchChips: View {
                     chip(phrase, search, fromModel: fits && rescued.contains(String(text[phrase.range])))
                 }
                 if search.noOverlap {
-                    Text("No overlap")
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .padding(.horizontal, Tokens.Space.xs)
+                    Label("No overlap", systemImage: "exclamationmark.triangle.fill")
+                        .font(Tokens.Typography.label)
+                        .foregroundStyle(StoryStyle.attentionInk)
+                        .padding(.horizontal, Tokens.Space.s)
                         .frame(height: Self.height)
+                        .background(Tokens.Colour.attention.opacity(0.10), in: shape)
+                        .overlay(shape.strokeBorder(Tokens.Colour.attention.opacity(0.30)))
+                        .help("Selected date filters do not overlap — remove one to see sessions")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private static var height: CGFloat { 28.zoomed }
+    private static var height: CGFloat { AccessibilityMetrics.minimumTargetSize }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous) }
 
     private func chip(_ phrase: SearchPhrase, _ search: ParsedSearch, fromModel: Bool) -> some View {
@@ -47,6 +50,7 @@ struct HistorySearchChips: View {
                     .accessibilityHidden(true)
             }
             .padding(.leading, Tokens.Space.s)
+            .help(fromModel ? "\(phrase.label) — suggested by on-device AI" : phrase.label)
             Button { store.removeHistoryPhrase(phrase) } label: {
                 Image(systemName: "xmark")
                     .font(Tokens.Typography.caption)

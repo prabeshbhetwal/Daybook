@@ -29,7 +29,15 @@ struct StoryAppGroups: View {
                     heading(group)
                     ForEach(group.apps.prefix(Self.appsPerGroup)) { app in
                         StoryAppRow(app: app)
+                            .hoverHighlight(cornerRadius: Tokens.Radius.mark)
                             .contextMenu {
+                                if let onManageAppCategory {
+                                    Button("Change Category in Settings…") {
+                                        onManageAppCategory(app.appName)
+                                    }
+                                }
+                            }
+                            .accessibilityActions {
                                 if let onManageAppCategory {
                                     Button("Change Category in Settings…") {
                                         onManageAppCategory(app.appName)
@@ -79,6 +87,7 @@ struct AppPurposeBar: View {
                     Rectangle()
                         .fill(Tokens.Palette.purpose(group.purpose))
                         .frame(width: max(2.zoomed, (geometry.size.width - gaps) * group.total / total))
+                        .help("\(group.purpose.displayName) · \(Tokens.preciseDuration(group.total))")
                 }
             }
         }

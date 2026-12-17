@@ -34,7 +34,8 @@ final class UpdateCountdownPanel {
         let view = UpdateCountdownView(
             version: version, state: state,
             onInstall: { [weak self] in self?.close(); install() },
-            onLater: { [weak self] in self?.close(); later() })
+            onLater: { [weak self] in self?.close(); later() },
+            onResize: { [weak self] in self?.resizeToFit() })
         let host = NSHostingView(rootView: view)
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                             styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
@@ -50,6 +51,21 @@ final class UpdateCountdownPanel {
         self.panel = panel
         Announcement.post("Daybook \(version) is ready. It installs in \(Int(Self.seconds)) seconds.")
         schedule(at: state.deadline, isBusy: isBusy, install: install)
+    }
+
+    private func resizeToFit() {
+        DispatchQueue.main.async { [weak self] in
+            guard let panel = self?.panel, let content = panel.contentView else { return }
+            content.layoutSubtreeIfNeeded()
+            let needed = content.fittingSize
+            guard needed.width > 0, needed.height > 0 else { return }
+            let target = panel.frameRect(forContentRect: NSRect(origin: .zero, size: needed)).size
+            var frame = panel.frame
+            guard abs(frame.size.height - target.height) > 1 || abs(frame.size.width - target.width) > 1 else { return }
+            frame.origin.y += frame.size.height - target.height
+            frame.size = target
+            panel.setFrame(frame, display: true)
+        }
     }
 
     /// At the deadline, install unless something would be lost; then look
@@ -90,6 +106,7 @@ struct UpdateCountdownView: View {
     @ObservedObject var state: UpdateCountdownState
     let onInstall: () -> Void
     let onLater: () -> Void
+    var onResize: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
@@ -118,6 +135,7 @@ struct UpdateCountdownView: View {
         .background(OLEDWindowBackdrop(isOLED: OLEDAppearanceModel.shared.isOLED))
         .tint(OLEDAppearanceModel.shared.isOLED ? StoryStyle.action : nil)
         .zoomRoot()
+        .onChange(of: state.waiting) { _, _ in onResize() }
     }
 
     private func message(at date: Date) -> String {

@@ -228,6 +228,10 @@ struct FocusHero: View {
     var chromePart: FocusHeroChromePart?
     /// Start and Pause are one pill that changes its word.
     @Namespace private var primaryPill
+    /// Local draft for automatic-session naming so choosing a category never
+    /// mutates the live session header or gets wiped by `store.refresh()`.
+    @State private var autoDraftIntent = ""
+    @State private var autoDraftWorkType: WorkType = .deepWork
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var composition: FocusSurfaceComposition { store.focusSurfaceComposition }
@@ -237,6 +241,7 @@ struct FocusHero: View {
     private var isQuiet: Bool { mode == .paused || mode == .watching }
 
     var body: some View {
+        let _ = shortcuts
         switch chromePart {
         case .row: chromeRow
         case .underline: chromeUnderline
@@ -417,7 +422,7 @@ struct FocusHero: View {
         var parts: [String] = []
         if mode == .paused || mode == .watching { parts.append(store.isAway ? "Away" : mode.primaryPrompt) }
         if mode == .awaitingDecision { parts.append("Away question below") }
-        parts.append(store.workType.displayName)
+        parts.append(store.activeWorkType.displayName)
         return parts.joined(separator: " · ")
     }
 
@@ -531,7 +536,11 @@ struct FocusHero: View {
                 }
             }
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
-                ActivityChooser(store: store, intentFocused: intentFocused, compact: compact) {
+                ActivityChooser(store: store,
+                                intentFocused: intentFocused,
+                                compact: compact,
+                                inlinePicker: compact && !wide,
+                                allowsInnerScroll: !(compact && !wide)) {
                     performPrimaryAction()
                 }
                 if compact {
@@ -660,7 +669,7 @@ struct FocusHero: View {
                     .lineLimit(2)
                     .multilineTextAlignment(compact ? .leading : .center)
                     .help(store.activeIntent)
-                Label(store.workType.displayName, systemImage: store.workType.symbolName)
+                Label(store.activeWorkType.displayName, systemImage: store.activeWorkType.symbolName)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                 LiveHeroThreadSummary(store: store, clock: store.clock, compact: compact)
@@ -705,35 +714,48 @@ struct FocusHero: View {
     /// unfolds the naming row under the bar, and folds it again.
     @ViewBuilder private var automaticNameButton: some View {
         if isStrip && composition.showsAutomaticSessionControls {
+            let expanded = store.isNamingAutomaticSession
             FocusActionButton(title: "Name", symbol: "pencil") {
                 store.isNamingAutomaticSession.toggle()
             }
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+                .strokeBorder(expanded ? StoryStyle.action : Color.clear, lineWidth: 1.5.zoomed))
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             .help("Started automatically. " + automaticSentence)
         }
     }
 
     @ViewBuilder private var automaticControls: some View {
-        if isStrip {
-            // The window's strip: one row. The field, the category, Adopt
-            // and Undo say "name, reclassify or discard" between them; that
-            // sentence used to stand on its own line under a divider, with
-            // Undo on a third, five lines under the bar for one question.
-            HStack(spacing: Tokens.Space.m) {
-                Text("Started automatically")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize()
-                automaticIntentField
-                WorkTypePicker(selection: $store.workType,
-                               height: AccessibilityMetrics.minimumTargetSize)
-                automaticAdoptButton
-                automaticUndoButton
-                Spacer(minLength: 0)
+        Group {
+            if isStrip {
+                // The window's strip: one row. The field, the category, Adopt
+                // and Undo say "name, reclassify or discard" between them; that
+                // sentence used to stand on its own line under a divider, with
+                // Undo on a third, five lines under the bar for one question.
+                HStack(spacing: Tokens.Space.m) {
+                    Text("Started automatically")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize()
+                    automaticIntentField
+                    WorkTypePicker(selection: $autoDraftWorkType,
+                                   height: AccessibilityMetrics.minimumTargetSize)
+                    automaticAdoptButton
+                    automaticUndoButton
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(automaticSentence)
+            } else {
+                automaticControlsStacked
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(automaticSentence)
-        } else {
-            automaticControlsStacked
+        }
+        .onAppear { resetAutoDraft() }
+        .onChange(of: store.isNamingAutomaticSession) { _, naming in
+            if naming { resetAutoDraft() }
+        }
+        .onChange(of: store.activeWorkType) { _, newType in
+            if autoDraftIntent.isEmpty { autoDraftWorkType = newType }
         }
     }
 
@@ -748,7 +770,7 @@ struct FocusHero: View {
             if compact {
                 automaticIntentField
                 HStack(spacing: Tokens.Space.s) {
-                    WorkTypePicker(selection: $store.workType,
+                    WorkTypePicker(selection: $autoDraftWorkType,
                                    height: AccessibilityMetrics.minimumTargetSize)
                     Spacer(minLength: Tokens.Space.xs)
                     automaticAdoptButton
@@ -757,7 +779,7 @@ struct FocusHero: View {
             } else {
                 HStack(spacing: Tokens.Space.s) {
                     automaticIntentField
-                    WorkTypePicker(selection: $store.workType,
+                    WorkTypePicker(selection: $autoDraftWorkType,
                                    height: AccessibilityMetrics.minimumTargetSize)
                     automaticAdoptButton
                     automaticUndoButton
@@ -768,23 +790,53 @@ struct FocusHero: View {
     }
 
     private var automaticIntentField: some View {
-        IntentField(text: $store.intent) { store.applyAutomaticSessionCorrection() }
-            .focused(intentFocused)
-            // Unfolded by Name, the row is there to be typed into.
-            .onAppear { if isStrip { intentFocused.wrappedValue = true } }
-            .padding(.horizontal, Tokens.Space.s)
-            .frame(maxWidth: Tokens.formMeasure, minHeight: 30.zoomed)
-            .background(Tokens.Colour.elevated,
-                        in: RoundedRectangle(cornerRadius: Tokens.Radius.nested,
-                                             style: .continuous))
+        HStack(spacing: Tokens.Space.xs) {
+            IntentField(text: $autoDraftIntent) { applyAutoDraft() }
+                .focused(intentFocused)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { intentFocused.wrappedValue = true }
+            if !autoDraftIntent.isEmpty {
+                Button {
+                    autoDraftIntent = ""
+                    intentFocused.wrappedValue = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .frame(width: AccessibilityMetrics.minimumTargetSize,
+                               height: AccessibilityMetrics.minimumTargetSize)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.capsule))
+                .help("Clear session name")
+                .accessibilityLabel("Clear session name")
+            }
+        }
+        .padding(.leading, Tokens.Space.m)
+        .padding(.trailing, Tokens.Space.xs)
+        .frame(maxWidth: Tokens.formMeasure, minHeight: Tokens.Control.compactHeight)
+        .fieldFocusChrome(intentFocused.wrappedValue)
+        // Unfolded by Name, the row is there to be typed into.
+        .onAppear {
+            if isStrip {
+                DispatchQueue.main.async { intentFocused.wrappedValue = true }
+            }
+        }
+        .onExitCommand {
+            if isStrip { store.isNamingAutomaticSession = false }
+        }
     }
 
     private var automaticAdoptButton: some View {
-        FocusActionButton(title: store.automaticCorrectionAdopts ? "Save" : "Start New",
-                          symbol: store.automaticCorrectionAdopts
-                              ? "checkmark" : "arrow.triangle.branch") {
-            store.applyAutomaticSessionCorrection()
+        let adopts = store.automaticCorrectionAdopts(intent: autoDraftIntent, workType: autoDraftWorkType)
+        return FocusActionButton(title: adopts ? "Save" : "Start New",
+                                 symbol: adopts ? "checkmark" : "arrow.triangle.branch") {
+            applyAutoDraft()
         }
+        .help(adopts
+              ? "Saves this name on the running automatic session"
+              : "Ends the automatic stretch and starts a new \(autoDraftWorkType.displayName) session")
     }
 
     private var automaticUndoButton: some View {
@@ -792,7 +844,18 @@ struct FocusHero: View {
             store.undoAutomaticSessionCorrection()
         }
         .accessibilityLabel("Undo Automatic Session")
+        .help("Discards this automatic session and pauses auto-start briefly")
         .buttonStyle(StoryLinkStyle())
+    }
+
+    private func resetAutoDraft() {
+        autoDraftIntent = ""
+        autoDraftWorkType = store.activeWorkType
+    }
+
+    private func applyAutoDraft() {
+        store.applyAutomaticSessionCorrection(intent: autoDraftIntent, workType: autoDraftWorkType)
+        autoDraftIntent = ""
     }
 
     // MARK: - Awaiting decision
@@ -898,16 +961,16 @@ private struct FocusOperationFailure: View {
             Text(failure.message)
                 .font(Tokens.Typography.body)
                 .fixedSize(horizontal: false, vertical: true)
-            if failure.hasOriginBoundRetry {
-                Button("Retry Saving") { store.retryLastCorrection() }
-                    .buttonStyle(StoryLinkStyle())
-                    .font(Tokens.Typography.label)
-                    .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-            } else {
+            HStack(spacing: Tokens.Space.m) {
+                if failure.hasOriginBoundRetry {
+                    Button("Retry Saving") { store.retryLastCorrection() }
+                        .buttonStyle(StoryLinkStyle())
+                        .help("Try saving the last change again")
+                }
                 Button("Dismiss") { store.dismissCorrectionError() }
-                    .buttonStyle(StoryLinkStyle())
-                    .font(Tokens.Typography.label)
-                    .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                    .buttonStyle(StoryLinkStyle(tint: failure.hasOriginBoundRetry
+                                                ? StoryStyle.supportingInk : StoryStyle.action))
+                    .help("Hide this notice")
             }
         }
         .padding(Tokens.Space.m)
@@ -1050,6 +1113,7 @@ struct FocusActionLabel: View {
                                              style: .continuous))
             .foregroundStyle(prominent ? AnyShapeStyle(Tokens.Colour.onFocus)
                                        : AnyShapeStyle(.primary))
+            .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
     }
 
     private var horizontalPadding: CGFloat {
@@ -1176,7 +1240,7 @@ private struct LiveHeroGoalSupport: View {
 
     private func goalText(_ text: String) -> some View {
         Text(text)
-            .font(Tokens.Typography.body)
+            .font(Tokens.Typography.body.monospacedDigit())
             // The ink, not the swatch: system green text was about 2:1 in
             // the light appearance.
             .foregroundStyle(clock.goal.isMet

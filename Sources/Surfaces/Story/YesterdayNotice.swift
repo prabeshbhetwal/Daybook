@@ -13,6 +13,7 @@ struct YesterdayNotice: View {
     let place: HistoryPlace
     /// "1h 30m focus · goal missed · 1 session".
     let figures: String
+    let onViewYesterday: (() -> Void)?
     let onDone: () -> Void
     /// Read when the rail builds the notice; see `PeriodNote.usable`.
     private let usable: Bool
@@ -20,12 +21,13 @@ struct YesterdayNotice: View {
     /// Every goal met or kept: said once, in words and a mark.
     let perfectDay: Bool
     init(writer: NoteWriter, place: HistoryPlace, figures: String, recap: DayRecap?, perfectDay: Bool = false,
-         onDone: @escaping () -> Void) {
+         onViewYesterday: (() -> Void)? = nil, onDone: @escaping () -> Void) {
         self.writer = writer
         self.place = place
         self.figures = figures
         self.recap = recap
         self.perfectDay = perfectDay
+        self.onViewYesterday = onViewYesterday
         self.onDone = onDone
         usable = writer.isUsable
     }
@@ -39,6 +41,7 @@ struct YesterdayNotice: View {
                 Text(durations: figures)
                     .font(Tokens.Typography.body.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, Tokens.Space.xs)
                 if perfectDay {
                     Label("Perfect day: every goal met", systemImage: "checkmark.seal.fill")
@@ -49,9 +52,16 @@ struct YesterdayNotice: View {
                 if let recap {
                     DayRecapView(recap: recap).padding(.top, Tokens.Space.s)
                 }
-                HStack {
+                HStack(spacing: Tokens.Space.m) {
+                    if let onViewYesterday {
+                        Button("View Yesterday", action: onViewYesterday)
+                            .buttonStyle(StoryLinkStyle())
+                            .help("Open yesterday's story")
+                    }
                     Spacer(minLength: 0)
-                    Button("Done", action: onDone).buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                    Button("Done", action: onDone)
+                        .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                        .help("Dismiss yesterday's recap")
                 }
                 .padding(.top, Tokens.Space.s)
             }

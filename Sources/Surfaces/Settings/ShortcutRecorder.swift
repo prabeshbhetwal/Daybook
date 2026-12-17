@@ -179,11 +179,13 @@ private struct RecorderHostAnchor: NSViewRepresentable {
 }
 
 /// A keycap button that shows the global chord and, pressed, takes the next one
-/// typed. Escape cancels. The keys are read by a local monitor and swallowed, so
-/// the sheet's own shortcuts do not answer them while recording.
+/// typed. Escape cancels; bare Delete clears when `onClear` is provided. The keys
+/// are read by a local monitor and swallowed, so the window's own shortcuts do not
+/// answer them while recording.
 struct ShortcutRecorder: View {
     let shortcut: GlobalShortcut?
     let onRecord: (GlobalShortcut) -> Void
+    var onClear: (() -> Void)? = nil
     @State private var isRecording = false
     @StateObject private var session = ShortcutRecorderSession()
 
@@ -197,8 +199,15 @@ struct ShortcutRecorder: View {
         }
         .buttonStyle(.plain)
         .background(RecorderHostAnchor { session.hostView = $0 })
+        .help(isRecording
+              ? (onClear != nil
+                 ? "Press a key combination, Delete to turn off, or Escape to cancel"
+                 : "Press a key combination, or Escape to cancel")
+              : "Click to record a global shortcut")
         .accessibilityLabel(isRecording
-            ? "Recording. Type the keys; Escape cancels."
+            ? (onClear != nil
+               ? "Recording. Type the keys, Delete to turn off, or Escape to cancel."
+               : "Recording. Type the keys; Escape cancels.")
             : "Shortcut, \(shortcut?.spoken ?? "off"). Press to record a new one.")
         .onDisappear(perform: stop)
     }
@@ -215,6 +224,11 @@ struct ShortcutRecorder: View {
             if flags.contains(.shift) { modifiers |= GlobalShortcut.shift }
             if flags.contains(.option) { modifiers |= GlobalShortcut.option }
             if flags.contains(.control) { modifiers |= GlobalShortcut.control }
+            if modifiers == 0, (event.keyCode == 51 || event.keyCode == 117), let onClear {
+                stop()
+                onClear()
+                return nil
+            }
             let code = UInt32(event.keyCode)
             let chord = GlobalShortcut(
                 keyCode: code, modifiers: modifiers,
@@ -240,6 +254,7 @@ struct AppShortcutRecorder: View {
     let isRecording: Bool
     let onToggleRecording: (Bool) -> Void
     let onRecord: (AppShortcut?) -> Void
+    var onUnsupportedKey: ((String) -> Void)? = nil
     @StateObject private var session = ShortcutRecorderSession()
 
     var body: some View {
@@ -297,6 +312,7 @@ struct AppShortcutRecorder: View {
             guard let recorded = AppShortcut.recorded(keyCode: code,
                                                       charactersIgnoringModifiers: typed,
                                                       modifiers: modifiers) else {
+                onUnsupportedKey?("That key can't be used as a shortcut. Try a letter, number, arrow or Space with a modifier.")
                 return nil
             }
             removeMonitor()

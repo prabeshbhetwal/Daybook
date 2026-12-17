@@ -5,6 +5,7 @@ import SwiftUI
 struct LeisureBlockRow: View {
     let block: LeisureBlock
     let appName: String?
+    @Environment(\.openAppCategories) private var openAppCategories
 
     private var length: TimeInterval { block.end.timeIntervalSince(block.start) }
 
@@ -19,7 +20,24 @@ struct LeisureBlockRow: View {
             Text(durations: Tokens.preciseDuration(length))
                 .font(Tokens.Typography.body.monospacedDigit())
         }
+        .padding(.vertical, Tokens.Space.xs)
+        .contentShape(Rectangle())
+        .help("Never counted as focus or as a break")
+        .contextMenu {
+            if let appName, let openAppCategories {
+                Button("Change Category in Settings…") {
+                    openAppCategories(appName)
+                }
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityHint("Never counted as focus or as a break")
+        .accessibilityActions {
+            if let appName, let openAppCategories {
+                Button("Change Category in Settings…") {
+                    openAppCategories(appName)
+                }
+            }
+        }
     }
 }

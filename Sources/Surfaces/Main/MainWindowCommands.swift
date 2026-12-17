@@ -32,11 +32,13 @@ struct MainWindowCommands: Commands {
                 revealMainWindow()
             }
             .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .goToDate))
-            Button("Ask Daybook…") {
-                navigation.openAsk()
-                revealMainWindow()
+            if AskModel.isOffered {
+                Button(navigation.isAskVisible ? "Close Ask Daybook" : "Ask Daybook…") {
+                    navigation.openAsk()
+                    if navigation.isAskVisible { revealMainWindow() }
+                }
+                .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .askDaybook))
             }
-            .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .askDaybook))
             Divider()
             // Option-Command-arrows: ⌘[ and ⌘] are the tour card's Back and
             // Next, and ⌥⌘N, P, A, B and S belong to the Session menu.

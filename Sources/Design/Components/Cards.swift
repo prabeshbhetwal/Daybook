@@ -78,11 +78,13 @@ struct IconButton: View {
                 .background(prominent ? AnyShapeStyle(Tokens.Colour.focus.opacity(0.15))
                                       : AnyShapeStyle(Color.clear),
                             in: Circle())
-                .hoverHighlight(cornerRadius: Tokens.Radius.well)
+                .hoverHighlight(cornerRadius: Tokens.Radius.capsule)
                 .foregroundStyle(prominent ? AnyShapeStyle(Tokens.Colour.focus)
                                            : AnyShapeStyle(StoryStyle.supportingInk))
+                .contentShape(Circle())
+                .contentShape(.focusEffect, Circle())
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(PressableStyle(hovers: false))
         .help(help)
         .accessibilityLabel(label ?? help)
         // A toggle says its state either way; a selected trait alone left

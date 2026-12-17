@@ -1037,8 +1037,20 @@ final class SettingsModel: ObservableObject {
     }
 
     /// Registered with the system, not stored here: launchd is the truth.
+    /// Cached across SwiftUI layout passes and refreshed on explicit status
+    /// checks and writes so rendering General never blocks the main thread on
+    /// repeated `SMAppService.mainApp.status` XPC roundtrips.
+    private var cachedLoginItemStatus: SMAppService.Status?
+
+    private var currentLoginItemStatus: SMAppService.Status {
+        if let cached = cachedLoginItemStatus { return cached }
+        let fresh = readLoginItemStatus()
+        cachedLoginItemStatus = fresh
+        return fresh
+    }
+
     var opensAtLogin: Bool {
-        get { readLoginItemStatus() == .enabled }
+        get { currentLoginItemStatus == .enabled }
         set {
             objectWillChange.send()
             do {
@@ -1047,6 +1059,7 @@ final class SettingsModel: ObservableObject {
             } catch {
                 loginItemError = error.localizedDescription
             }
+            cachedLoginItemStatus = readLoginItemStatus()
             onLoginItemChanged()
         }
     }
@@ -1083,13 +1096,14 @@ final class SettingsModel: ObservableObject {
     /// Registered, but macOS will not open the app at login until the user
     /// approves it. The switch reads off then, since that is the truth, and
     /// the page says where to approve it rather than flipping back silently.
-    var loginItemNeedsApproval: Bool { readLoginItemStatus() == .requiresApproval }
+    var loginItemNeedsApproval: Bool { currentLoginItemStatus == .requiresApproval }
 
     func openLoginItemsSettings() { SMAppService.openSystemSettingsLoginItems() }
 
     /// Reads again what only System Settings changes: login-item approval.
     /// Called when the page opens and whenever the app comes back to the front.
     func refreshSystemStatus() {
+        cachedLoginItemStatus = readLoginItemStatus()
         objectWillChange.send()
     }
 

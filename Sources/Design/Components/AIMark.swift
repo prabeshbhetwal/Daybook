@@ -11,6 +11,9 @@ struct AIMark: View {
         Image(systemName: "sparkle")
             .font(Tokens.Typography.caption)
             .foregroundStyle(StoryStyle.supportingInk)
+            .padding(2.zoomed)
+            .contentShape(Rectangle())
+            .padding(-2.zoomed)
             .help(Self.helpText)
             .accessibilityLabel(Self.spoken)
     }

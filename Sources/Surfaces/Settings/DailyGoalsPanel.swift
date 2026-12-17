@@ -44,7 +44,8 @@ extension SettingsGroups {
                     selection: Binding(get: { GoalChoice.amount(item.seconds) },
                                        set: { applyGoalChoice($0, to: item) }),
                     items: goalAmounts(including: item.seconds).map { .option(.amount($0), Tokens.duration($0)) }
-                        + [.option(item.isPaused ? .resume : .pause, item.isPaused ? "Resume" : "Pause"),
+                        + [.divider,
+                           .option(item.isPaused ? .resume : .pause, item.isPaused ? "Resume" : "Pause"),
                            .option(.remove, "Remove goal")])
         }
     }
@@ -68,10 +69,21 @@ extension SettingsGroups {
         // Built in typed pieces: one long `+` chain of mixed `.option` literals times out the compiler.
         var menu: [RowMenuItem<AddChoice>] = [.option(.none, full ? "Full" : "Choose")]
         if !full {
-            menu += free.map { RowMenuItem<AddChoice>.option(.category($0.rawValue), "\($0.displayName) goal") }
-            menu += freeTargets.map { RowMenuItem<AddChoice>.option(.activityTarget($0.rawValue), "\($0.displayName) goal") }
-            menu += freeActivities.map { RowMenuItem<AddChoice>.option(.activityLimit($0.rawValue), "\($0.displayName) limit") }
-            menu.append(.option(.appLimit, "App limit"))
+            var groups: [[RowMenuItem<AddChoice>]] = []
+            if !free.isEmpty {
+                groups.append(free.map { .option(.category($0.rawValue), "\($0.displayName) goal") })
+            }
+            if !freeTargets.isEmpty {
+                groups.append(freeTargets.map { .option(.activityTarget($0.rawValue), "\($0.displayName) goal") })
+            }
+            if !freeActivities.isEmpty {
+                groups.append(freeActivities.map { .option(.activityLimit($0.rawValue), "\($0.displayName) limit") })
+            }
+            groups.append([.option(.appLimit, "App limit")])
+            for (index, group) in groups.enumerated() {
+                if index > 0 { menu.append(.divider) }
+                menu += group
+            }
         }
         return preferenceRow("Add Goal", detail: full ? "You can keep up to \(DailyGoalList.maximum) goals." : nil) {
             RowMenu("Add Goal",
@@ -88,43 +100,25 @@ extension SettingsGroups {
                         }
                     }),
                     items: menu)
+                .disabled(full)
         }
-        .popover(isPresented: $choosingGoalApp, arrowEdge: .bottom) { goalAppChooser(items) }
-    }
-
-    /// The apps open now, less those already limited: the apps a person is most
-    /// likely to want to limit are the ones they are using.
-    private func goalAppChooser(_ items: [DailyGoalItem]) -> some View {
-        let limited = Set(items.compactMap { item -> String? in
-            if case .app(let id) = item.target { return id }
-            return nil
-        })
-        let apps = Self.openApps().filter { !limited.contains($0.id) }
-        return ScrollView {
-            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                if apps.isEmpty {
-                    Text("Open the app you want to limit, then choose it here.")
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
+        .help(full ? "You can keep up to \(DailyGoalList.maximum) goals. Remove one to add another." : "")
+        .popover(isPresented: $choosingGoalApp, arrowEdge: .bottom) {
+            let limited = Set(items.compactMap { item -> String? in
+                if case .app(let id) = item.target {
+                    return ActivityRule.normalisedBundleID(id) ?? id.lowercased()
                 }
-                ForEach(apps, id: \.id) { app in
-                    Button {
-                        model.addGoal(DailyGoalItem(target: .app(app.id), kind: .limit, seconds: 3_600))
-                        choosingGoalApp = false
-                    } label: {
-                        HStack(spacing: Tokens.Space.s) {
-                            AppIcon(bundleID: app.id, size: 20.zoomed, appName: app.name)
-                            Text(app.name).font(Tokens.Typography.body)
-                            Spacer(minLength: 0)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(Tokens.Space.m)
+                return nil
+            })
+            GoalAppChooserPopover(
+                catalog: model.installedAppCatalog,
+                recentApps: recentAppCategoryApps,
+                limitedBundleIDs: limited,
+                onChoose: { bundleID in
+                    model.addGoal(DailyGoalItem(target: .app(bundleID), kind: .limit, seconds: 3_600))
+                    choosingGoalApp = false
+                })
         }
-        .frame(width: 260.zoomed, height: 280.zoomed)
     }
 
     private func goalName(_ item: DailyGoalItem) -> String {
@@ -143,22 +137,146 @@ extension SettingsGroups {
         return presets.contains(current) ? presets : (presets + [current]).sorted()
     }
 
-    private static func goalAppName(_ bundleID: String) -> String {
+    fileprivate static func goalAppName(_ bundleID: String) -> String {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
         }
         return DailyGoalList.fallbackAppName(bundleID)
     }
 
-    private static func openApps() -> [(id: String, name: String)] {
-        let own = Bundle.main.bundleIdentifier
+    fileprivate static func openApps() -> [InstalledApplication] {
+        let own = Bundle.main.bundleIdentifier?.lowercased()
         var seen = Set<String>()
         return NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular }
-            .compactMap { app -> (id: String, name: String)? in
-                guard let id = app.bundleIdentifier, id != own, seen.insert(id).inserted else { return nil }
-                return (id, app.localizedName ?? goalAppName(id))
+            .compactMap { app -> InstalledApplication? in
+                guard let rawID = app.bundleIdentifier else { return nil }
+                let id = ActivityRule.normalisedBundleID(rawID) ?? rawID.lowercased()
+                guard id != own, seen.insert(id).inserted else { return nil }
+                return InstalledApplication(bundleID: id,
+                                            name: app.localizedName ?? goalAppName(id),
+                                            url: app.bundleURL)
             }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+}
+
+/// Searchable popover for picking any running, recently used, or installed Mac
+/// app to add a daily limit for — no need to launch the app first.
+private struct GoalAppChooserPopover: View {
+    @ObservedObject var catalog: InstalledAppCatalog
+    let recentApps: [InstalledApplication]
+    let limitedBundleIDs: Set<String>
+    let onChoose: (String) -> Void
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+
+    private var allCandidates: [InstalledApplication] {
+        let own = Bundle.main.bundleIdentifier?.lowercased()
+        let running = SettingsGroups.openApps()
+        let runningIDs = Set(running.map(\.bundleID))
+        var recentRank: [String: Int] = [:]
+        for (index, app) in recentApps.enumerated() where recentRank[app.bundleID] == nil {
+            recentRank[app.bundleID] = index
+        }
+        let merged = InstalledAppCatalog.deduplicated(running + recentApps + catalog.applications)
+            .filter { $0.bundleID != own && !limitedBundleIDs.contains($0.bundleID) }
+        return merged.sorted { lhs, rhs in
+            let lRun = runningIDs.contains(lhs.bundleID)
+            let rRun = runningIDs.contains(rhs.bundleID)
+            if lRun != rRun { return lRun }
+            let lRecent = recentRank[lhs.bundleID] ?? Int.max
+            let rRecent = recentRank[rhs.bundleID] ?? Int.max
+            if lRecent != rRecent { return lRecent < rRecent }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    private var filtered: [InstalledApplication] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return allCandidates }
+        return allCandidates.filter {
+            $0.name.localizedCaseInsensitiveContains(needle)
+                || $0.bundleID.localizedCaseInsensitiveContains(needle)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            Text("Limit an app")
+                .font(Tokens.Typography.label)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .accessibilityAddTraits(.isHeader)
+
+            HStack(spacing: Tokens.Space.xs) {
+                TextField("Search apps", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($searchFocused)
+                    .onExitCommand {
+                        if !query.isEmpty { query = "" }
+                    }
+                    .accessibilityLabel("Search apps to limit")
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .frame(width: AccessibilityMetrics.minimumTargetSize,
+                                   height: AccessibilityMetrics.minimumTargetSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(StoryPressStyle(hovers: true,
+                                                 cornerRadius: AccessibilityMetrics.minimumTargetSize / 2))
+                    .help("Clear app search")
+                    .accessibilityLabel("Clear app search")
+                }
+            }
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2.zoomed) {
+                    if filtered.isEmpty {
+                        VStack(spacing: Tokens.Space.s) {
+                            Text(query.isEmpty
+                                 ? (catalog.isLoading ? "Looking for installed apps…" : "No other apps available to limit.")
+                                 : "No matching apps.")
+                                .font(Tokens.Typography.body)
+                                .foregroundStyle(StoryStyle.supportingInk)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if !query.isEmpty {
+                                Button("Clear Search") { query = "" }
+                                    .buttonStyle(StoryLinkStyle())
+                            }
+                        }
+                        .padding(.vertical, Tokens.Space.s)
+                    } else {
+                        ForEach(filtered) { app in
+                            Button {
+                                onChoose(app.bundleID)
+                            } label: {
+                                HStack(spacing: Tokens.Space.s) {
+                                    AppIcon(bundleID: app.bundleID, size: 20.zoomed, appName: app.name)
+                                    Text(app.name)
+                                        .font(Tokens.Typography.body)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, Tokens.Space.s)
+                                .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+                            .accessibilityLabel("Limit \(app.name)")
+                        }
+                    }
+                }
+            }
+        }
+        .padding(Tokens.Space.m)
+        .frame(width: 280.zoomed, height: 320.zoomed)
+        .zoomRoot()
+        .onAppear {
+            catalog.refresh()
+            DispatchQueue.main.async { searchFocused = true }
+        }
     }
 }

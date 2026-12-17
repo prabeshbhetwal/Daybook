@@ -17,7 +17,11 @@ struct HistoryResultChart: View {
     let isLens: Bool
     /// The picked app, so its bars wear its colour.
     var appBundleID: String?
+    var calendar: Calendar = .current
     let onPick: (Date) -> Void
+
+    @State private var hoveredDay: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static var height: CGFloat { 64.zoomed }
 
@@ -29,7 +33,6 @@ struct HistoryResultChart: View {
     /// real end: where a clock skips midnight, start of day plus one day
     /// lands past the next day's start, and its bar would find no figure.
     private var days: [Date] {
-        let calendar = Calendar.current
         let end = calendar.startOfDay(for: today)
         let earliest = calendar.date(byAdding: .day, value: -(Self.maximumDays - 1), to: end) ?? end
         var cursor = calendar.startOfDay(for: max(firstDay, earliest))
@@ -59,9 +62,17 @@ struct HistoryResultChart: View {
             }
             .frame(height: Self.height, alignment: .bottom)
             HStack {
-                Text(DateFormats.dayMonth(days.first ?? firstDay))
-                Spacer(minLength: Tokens.Space.s)
-                Text("Today")
+                if days.count <= 1 {
+                    Spacer(minLength: 0)
+                    Text(days.first.map {
+                        calendar.isDate($0, inSameDayAs: today) ? "Today" : DateFormats.dayMonth($0, in: calendar.timeZone)
+                    } ?? "Today")
+                    Spacer(minLength: 0)
+                } else {
+                    Text(DateFormats.dayMonth(days.first ?? firstDay, in: calendar.timeZone))
+                    Spacer(minLength: Tokens.Space.s)
+                    Text("Today")
+                }
             }
             .font(Tokens.Typography.caption)
             .foregroundStyle(StoryStyle.supportingInk)
@@ -93,23 +104,54 @@ struct HistoryResultChart: View {
         if let value = values[day], value.total > 0 {
             let height = max(4.zoomed, Self.height * value.total / peak)
             let colour = primaryColour
-            VStack(spacing: 0) {
-                outsideFill(colour)
-                    .frame(height: height * value.secondary / value.total)
-                Rectangle().fill(colour)
-                    .frame(height: height * value.primary / value.total)
+            let hovered = hoveredDay == day
+            Button { onPick(day) } label: {
+                ZStack(alignment: .bottom) {
+                    RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous)
+                        .fill(hovered ? Tokens.Colour.hover : Color.clear)
+                    VStack(spacing: 0) {
+                        outsideFill(colour)
+                            .frame(height: height * value.secondary / value.total)
+                        Rectangle().fill(colour)
+                            .frame(height: height * value.primary / value.total)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous))
+                    .brightness(hovered ? 0.06 : 0)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous))
-            .contentShape(Rectangle())
-            .onTapGesture { onPick(day) }
-            .help("\(DateFormats.shortDay(day)) · \(Tokens.preciseDuration(value.total))")
+            .buttonStyle(StoryPressStyle(hovers: false, cornerRadius: 2.zoomed))
+            .onHover { inside in
+                if inside {
+                    hoveredDay = day
+                } else if hoveredDay == day {
+                    hoveredDay = nil
+                }
+            }
+            .animation(Tokens.Motion.animation(Tokens.Motion.hover, reduceMotion: reduceMotion), value: hovered)
+            .help(barHelp(day, value: value))
         } else {
             RoundedRectangle(cornerRadius: 1, style: .continuous)
                 .fill(StoryStyle.line)
                 .frame(maxWidth: .infinity)
                 .frame(height: 2.zoomed)
         }
+    }
+
+    private func barHelp(_ day: Date, value: Value) -> String {
+        let dayLabel = DateFormats.shortDay(day, in: calendar.timeZone)
+        let total = Tokens.preciseDuration(value.total)
+        guard isLens else { return "\(dayLabel) · \(total) · click to jump to day" }
+        let breakdown: String
+        if value.primary > 0 && value.secondary > 0 {
+            breakdown = " (\(Tokens.preciseDuration(value.primary)) in session, \(Tokens.preciseDuration(value.secondary)) outside)"
+        } else if value.primary > 0 {
+            breakdown = " (in session)"
+        } else {
+            breakdown = " (outside sessions)"
+        }
+        return "\(dayLabel) · \(total)\(breakdown) · click to jump to day"
     }
 
     /// Time outside a session: the app-use ink at 42% over the stripes the day

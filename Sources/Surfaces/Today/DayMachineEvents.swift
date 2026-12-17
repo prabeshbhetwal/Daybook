@@ -14,19 +14,27 @@ struct DayMachineEvents: View {
     @Environment(\.focusInterfaceDensity) private var density
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.m) {
-            Button(action: onToggle) { header }
-                .buttonStyle(StoryPressStyle())
-                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
-                .accessibilityHint(isOpen ? "Fold what the Mac did"
-                                          : "Show when the Mac was locked, asleep or off, and when Daybook quit")
+        let insets = StoryStyle.entryInsets(for: density)
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onToggle) {
+                header
+                    .padding(insets)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: StoryStyle.entryRadius))
+            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            .accessibilityHint(isOpen ? "Fold what the Mac did"
+                                      : "Show when the Mac was locked, asleep or off, and when Daybook quit")
             if isOpen {
-                GapTrack(span: account.span, anatomy: account.anatomy, plainUnexplained: true)
-                Rectangle().fill(StoryStyle.line).frame(height: 1)
-                GapStretchList(anatomy: account.anatomy, stretches: account.rows)
+                VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                    GapTrack(span: account.span, anatomy: account.anatomy, plainUnexplained: true)
+                    Rectangle().fill(StoryStyle.line).frame(height: 1)
+                    GapStretchList(anatomy: account.anatomy, stretches: account.rows)
+                }
+                .padding(.horizontal, insets.leading)
+                .padding(.bottom, insets.bottom)
             }
         }
-        .padding(StoryStyle.entryInsets(for: density))
         .background(StoryStyle.well.opacity(0.6),
                     in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
     }

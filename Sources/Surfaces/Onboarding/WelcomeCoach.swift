@@ -95,7 +95,8 @@ struct WelcomeCoachOverlay: View {
                                  onForward: { coach.advance() },
                                  onBack: { coach.back() },
                                  onJump: { coach.jump(to: $0) },
-                                 onSkip: { coach.skip() })
+                                 onSkip: { coach.skip() },
+                                 availableSize: proxy.size)
                     .padding(Tokens.Space.xl)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -112,6 +113,8 @@ struct WelcomeCoachCard: View {
     let onBack: () -> Void
     let onJump: (FirstRunChapter) -> Void
     let onSkip: () -> Void
+    /// Available overlay size from `WelcomeCoachOverlay`, or nil in isolated renders.
+    var availableSize: CGSize? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.permissions) private var permissions
     @Environment(\.agentActivity) private var agentActivity
@@ -133,46 +136,88 @@ struct WelcomeCoachCard: View {
 
     private var card: FirstRunScript.Card { progress.current }
     private var showsResult: Bool { progress.phase == .done && card.result != nil }
+    private var isFinalCard: Bool {
+        progress.chapter.next == nil
+            && progress.card + 1 >= FirstRunScript.chapter(progress.chapter).cards.count
+    }
+
+    private var cardWidth: CGFloat {
+        guard let available = availableSize, available.width > 0 else { return Self.width }
+        return min(Self.width, max(280.zoomed, available.width - Tokens.Space.xl * 2))
+    }
+
+    private var permissionsMaxHeight: CGFloat {
+        let base = 280.zoomed
+        guard let available = availableSize, available.height > 0 else { return base }
+        return min(base, max(120.zoomed, available.height - 260.zoomed))
+    }
+
+    private var tightBodyMaxHeight: CGFloat? {
+        guard let available = availableSize, available.height > 0, available.height < 540.zoomed else {
+            return nil
+        }
+        return max(120.zoomed, available.height - 190.zoomed)
+    }
+
+    @ViewBuilder private var middleSection: some View {
+        if listShown.value {
+            chapterList
+        } else {
+            content
+                // A new card, or a step being completed, is a new
+                // reading and therefore a new view — otherwise the
+                // words change under the reader with no sign that
+                // anything happened.
+                .id("\(progress.chapter.rawValue)-\(progress.card)-\(progress.phase.rawValue)")
+                .transition(Tokens.Motion.transition(
+                    .opacity.combined(with: .offset(y: 6.zoomed)), reduceMotion: reduceMotion))
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
             header
             chapterBar
-            Group {
-                if listShown.value {
-                    chapterList
-                } else {
-                    content
-                        // A new card, or a step being completed, is a new
-                        // reading and therefore a new view — otherwise the
-                        // words change under the reader with no sign that
-                        // anything happened.
-                        .id("\(progress.chapter.rawValue)-\(progress.card)-\(progress.phase.rawValue)")
-                        .transition(Tokens.Motion.transition(
-                            .opacity.combined(with: .offset(y: 6.zoomed)), reduceMotion: reduceMotion))
+            if let maxBody = tightBodyMaxHeight {
+                ScrollView {
+                    middleSection
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .frame(maxHeight: maxBody)
+            } else {
+                middleSection
             }
             controls
         }
         .padding(Tokens.Space.l)
-        .frame(width: Self.width, alignment: .leading)
+        .frame(width: cardWidth, alignment: .leading)
         .background(StoryStyle.card,
                     in: RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous)
                 .strokeBorder(StoryStyle.line, lineWidth: 1)
         }
+        .background {
+            if listShown.value {
+                Button("Back to Card") { listShown.value = false }
+                    .keyboardShortcut(.cancelAction)
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+            }
+        }
         .shadow(color: .black.opacity(0.20), radius: 24.zoomed, x: 0, y: 12.zoomed)
         .storyRenderEvidence(.firstRun(progress.chapter))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Welcome, \(FirstRunScript.eyebrow(chapter: progress.chapter, card: progress.card))")
         .accessibilityFocused($readerOnCard)
+        .onExitCommand(perform: listShown.value ? { listShown.value = false } : nil)
         .onAppear {
             announce()
             // Once, when the welcome appears. On later cards the listener is
             // on Next already, and pulling them back to the card would throw
             // them off the button they are pressing.
-            readerOnCard = true
+            DispatchQueue.main.async { readerOnCard = true }
             takeFocus()
         }
         .onChange(of: progress) {
@@ -196,8 +241,9 @@ struct WelcomeCoachCard: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .lineLimit(1)
             Spacer(minLength: Tokens.Space.s)
-            Button(listShown.value ? "Close" : "Chapters") { listShown.value.toggle() }
+            Button(listShown.value ? "Back to Card" : "Chapters") { listShown.value.toggle() }
                 .buttonStyle(StoryLinkStyle())
+                .help(listShown.value ? "Return to the current card (Esc)" : "Choose a chapter to jump to")
                 .accessibilityHint(listShown.value ? "Back to the card"
                                                    : "Choose a chapter to jump to")
         }
@@ -205,14 +251,32 @@ struct WelcomeCoachCard: View {
 
     /// One thin segment per chapter, filled to where the reader is. A tour
     /// this long owes the reader a sense of how far through it they are,
-    /// and this says it without a number to read.
+    /// and filling the active chapter proportionally shows every card advance.
     private var chapterBar: some View {
-        HStack(spacing: 3.zoomed) {
+        let currentCards = max(1, FirstRunScript.chapter(progress.chapter).cards.count)
+        let currentFraction = CGFloat(progress.card + 1) / CGFloat(currentCards)
+        return HStack(spacing: 3.zoomed) {
             ForEach(FirstRunChapter.allCases) { chapter in
-                Capsule()
-                    .fill(chapter.number <= progress.chapter.number
-                          ? StoryStyle.focus : Color.secondary.opacity(0.18)) // ink: quiet, a drawn mark
+                if chapter.number < progress.chapter.number {
+                    Capsule()
+                        .fill(StoryStyle.focus)
+                        .frame(height: 3.zoomed)
+                } else if chapter == progress.chapter {
+                    GeometryReader { segment in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.secondary.opacity(0.18)) // ink: quiet, a drawn mark
+                            Capsule()
+                                .fill(StoryStyle.focus)
+                                .frame(width: max(3.zoomed, segment.size.width * currentFraction))
+                        }
+                    }
                     .frame(height: 3.zoomed)
+                } else {
+                    Capsule()
+                        .fill(Color.secondary.opacity(0.18)) // ink: quiet, a drawn mark
+                        .frame(height: 3.zoomed)
+                }
             }
         }
         .accessibilityHidden(true)
@@ -245,15 +309,33 @@ struct WelcomeCoachCard: View {
                                 .foregroundStyle(StoryStyle.supportingInk)
                         }
                     }
-                    .padding(.vertical, 5.zoomed)
+                    .padding(.vertical, Tokens.Space.xs)
                     .padding(.horizontal, Tokens.Space.s)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTargetSize, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
                 .focused($focus, equals: .chapter(chapter))
                 .accessibilityLabel("Chapter \(chapter.number), \(chapter.title)"
                                     + (isCurrent ? ", current" : seen ? ", read" : ""))
+            }
+        }
+        .onMoveCommand { direction in
+            let all = FirstRunChapter.allCases
+            let current: FirstRunChapter
+            if case .chapter(let focused) = focus {
+                current = focused
+            } else {
+                current = progress.chapter
+            }
+            guard let index = all.firstIndex(of: current) else { return }
+            switch direction {
+            case .up:
+                if index > 0 { focus = .chapter(all[index - 1]) }
+            case .down:
+                if index + 1 < all.count { focus = .chapter(all[index + 1]) }
+            default:
+                break
             }
         }
     }
@@ -288,7 +370,7 @@ struct WelcomeCoachCard: View {
                         PermissionsChecklistView(permissions: permissions, compact: true)
                             .padding(.trailing, Tokens.Space.xs)
                     }
-                    .frame(maxHeight: 280.zoomed)
+                    .frame(maxHeight: permissionsMaxHeight)
                 }
                 #if !MAS_BUILD
                 if card.showsAgentSetup {
@@ -334,9 +416,12 @@ struct WelcomeCoachCard: View {
     /// reader without a mouse can still turn the pages.
     private var controls: some View {
         HStack(spacing: Tokens.Space.s) {
-            Button("Skip Tour", action: onSkip)
-                .buttonStyle(StoryLinkStyle())
-                .accessibilityHint("Ends the tour for good; Settings › General can start it again")
+            if !isFinalCard {
+                Button("Skip Tour", action: onSkip)
+                    .buttonStyle(StoryLinkStyle())
+                    .help("Ends the tour; replay any time in Settings › General")
+                    .accessibilityHint("Ends the tour for good; Settings › General can start it again")
+            }
             Spacer(minLength: Tokens.Space.s)
             if !progress.isFirstCard {
                 Button("Back", action: onBack)
@@ -348,7 +433,9 @@ struct WelcomeCoachCard: View {
                 .buttonStyle(StoryActionStyle(tint: StoryStyle.focus))
                 .keyboardShortcut("]", modifiers: .command)
                 .focused($focus, equals: .forward)
-                .help("\(forwardTitle) (⌘])")
+                .help(progress.isWaiting
+                      ? "Step past this for now (⌘])"
+                      : "\(forwardTitle) (⌘])")
         }
         .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
     }

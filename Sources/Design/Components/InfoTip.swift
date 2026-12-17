@@ -113,6 +113,7 @@ private struct TipSource: ViewModifier {
                 [TipAnchor(tip: tip, bounds: $0)]
             }
             .onHover { $0 ? center.enter(tip.id) : center.leave(tip.id) }
+            .onDisappear { center.leave(tip.id) }
             // The same words reach VoiceOver, which never sees a hover.
             .accessibilityHint(tip.detail)
     }
@@ -122,6 +123,7 @@ private struct TipBubble: View {
     let tip: Tip
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
         VStack(alignment: .leading, spacing: 3.zoomed) {
             Text(tip.title)
                 .font(Tokens.Typography.caption)
@@ -134,7 +136,6 @@ private struct TipBubble: View {
         .padding(.horizontal, Tokens.Space.m)
         .padding(.vertical, Tokens.Space.s)
         .background {
-            let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control)
             if OLEDAppearanceModel.shared.isOLED {
                 shape.fill(Color.black)
             } else {
@@ -142,8 +143,9 @@ private struct TipBubble: View {
             }
         }
         .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radius.control)
-                .strokeBorder(OLEDAppearanceModel.shared.isOLED ? AnyShapeStyle(Tokens.Colour.line) : AnyShapeStyle(.quaternary)) // ink: quiet, a drawn mark
+            shape.strokeBorder(OLEDAppearanceModel.shared.isOLED
+                ? AnyShapeStyle(Tokens.Colour.line)
+                : AnyShapeStyle(.quaternary)) // ink: quiet, a drawn mark
         )
         .shadow(color: .black.opacity(0.28), radius: 10.zoomed, y: 3.zoomed)
     }
@@ -181,18 +183,23 @@ private struct TipLayer: ViewModifier {
                 if let id = center.active,
                    let match = anchors.first(where: { $0.tip.id == id }) {
                     let rect = proxy[match.bounds]
-                    // Below the figure normally; above it once the figure is far
-                    // enough down that a bubble underneath would fall out of the
-                    // window. Anchoring the ZStack to the matching edge is what
-                    // lets this work without knowing the bubble's height.
-                    let below = rect.maxY < proxy.size.height * 0.55
-                    ZStack(alignment: below ? .topLeading : .bottomLeading) {
-                        Color.clear
-                        TipBubble(tip: match.tip)
-                            .frame(width: min(width, proxy.size.width))
-                            .offset(x: clamp(rect.minX, limit: proxy.size.width),
-                                    y: below ? rect.maxY + 6.zoomed
-                                             : rect.minY - 6.zoomed - proxy.size.height)
+                    if rect.maxY > 0, rect.minY < proxy.size.height {
+                        let margin = Tokens.Space.s
+                        let bubbleWidth = min(width, max(1, proxy.size.width - margin * 2))
+                        // Below the figure normally; above it once the figure is far
+                        // enough down that a bubble underneath would fall out of the
+                        // window. Anchoring the ZStack to the matching edge is what
+                        // lets this work without knowing the bubble's height.
+                        let below = rect.maxY < proxy.size.height * 0.55
+                        ZStack(alignment: below ? .topLeading : .bottomLeading) {
+                            Color.clear
+                            TipBubble(tip: match.tip)
+                                .frame(width: bubbleWidth)
+                                .offset(x: clamp(rect.minX, bubbleWidth: bubbleWidth,
+                                                 limit: proxy.size.width, margin: margin),
+                                        y: below ? rect.maxY + 6.zoomed
+                                                 : rect.minY - 6.zoomed - proxy.size.height)
+                        }
                     }
                 }
             }
@@ -202,8 +209,8 @@ private struct TipLayer: ViewModifier {
         }
     }
 
-    private func clamp(_ x: CGFloat, limit: CGFloat) -> CGFloat {
-        max(0, min(x, limit - min(width, limit)))
+    private func clamp(_ x: CGFloat, bubbleWidth: CGFloat, limit: CGFloat, margin: CGFloat) -> CGFloat {
+        max(margin, min(x, limit - bubbleWidth - margin))
     }
 }
 

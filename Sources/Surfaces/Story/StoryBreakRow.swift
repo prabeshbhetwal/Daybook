@@ -12,12 +12,14 @@ private final class BreakChangeDraft: ObservableObject {
 final class BreakNameDraft: ObservableObject, FormDraft {
     @Published var isEditing = false
     @Published var text = ""
+    @Published var error: String?
 
     var isOpen: Bool { isEditing }
 
     func begin(with name: String, in store: SessionStore) {
         store.openForms.track(self)
         text = name
+        error = nil
         isEditing = true
     }
 }
@@ -116,6 +118,7 @@ struct StoryBreakRow: View, Equatable {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Tokens.Colour.elevated,
                     in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+        .contextMenu { breakContextMenu }
         .onExitCommand { if nameDraft.isEditing { closeNameField() } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(Self.label(rest.name)), \(Tokens.spent(rest.length)), "
@@ -152,41 +155,53 @@ struct StoryBreakRow: View, Equatable {
 
     /// The away prompt's own field, for a break that was answered without it.
     private var nameField: some View {
-        HStack(spacing: Tokens.Space.s) {
-            Image(systemName: "pencil.line")
-                .font(Tokens.Typography.label)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .accessibilityHidden(true)
-            TextField("Name it: dinner, a call, a walk", text: $nameDraft.text)
-                .textFieldStyle(.plain)
-                .font(Tokens.Typography.body)
-                .onSubmit(saveName)
-                .focused($nameFocused)
-                .onAppear {
-                    // The field must be installed before it can take focus;
-                    // the "Name it" button that had it has just gone.
-                    DispatchQueue.main.async {
-                        if nameDraft.isEditing { nameFocused = true }
+        let isBlank = nameDraft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            HStack(spacing: Tokens.Space.s) {
+                Image(systemName: "pencil.line")
+                    .font(Tokens.Typography.label)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityHidden(true)
+                TextField("Name it: dinner, a call, a walk", text: $nameDraft.text)
+                    .textFieldStyle(.plain)
+                    .font(Tokens.Typography.body)
+                    .onChange(of: nameDraft.text) { nameDraft.error = nil }
+                    .onSubmit(saveName)
+                    .focused($nameFocused)
+                    .onAppear {
+                        // The field must be installed before it can take focus;
+                        // the "Name it" button that had it has just gone.
+                        DispatchQueue.main.async {
+                            if nameDraft.isEditing { nameFocused = true }
+                        }
                     }
+                    .accessibilityLabel("Break name")
+                ZStack {
+                    Button("Save", action: saveName)
+                        .buttonStyle(StoryLinkStyle())
+                        .disabled(isBlank)
                 }
-                .accessibilityLabel("Break name")
-            Button("Save", action: saveName)
-                .buttonStyle(StoryLinkStyle())
                 .padding(.leading, Tokens.Space.s)
-                .font(Tokens.Typography.label)
-                .disabled(nameDraft.text.trimmingCharacters(in: .whitespaces).isEmpty)
-            Button("Cancel", action: closeNameField)
-                .buttonStyle(StoryLinkStyle())
-                .padding(.leading, Tokens.Space.s)
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
+                .help(isBlank ? "Enter a break name first" : "Save break name")
+                Button("Cancel", action: closeNameField)
+                    .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                    .padding(.leading, Tokens.Space.s)
+                    .help("Discard changes (Esc)")
+            }
+            .padding(.horizontal, Tokens.Space.m)
+            .frame(minHeight: 30.zoomed)
+            .background(StoryStyle.canvas,
+                        in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
+                .strokeBorder(nameFocused ? StoryStyle.action : Tokens.Colour.line,
+                              lineWidth: nameFocused ? 1.5.zoomed : 1))
+            if let error = nameDraft.error {
+                Text(error)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(Tokens.Colour.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding(.horizontal, Tokens.Space.m)
-        .frame(minHeight: 30.zoomed)
-        .background(StoryStyle.canvas,
-                    in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
-            .strokeBorder(Tokens.Colour.line))
     }
 
     private func saveName() {
@@ -194,42 +209,70 @@ struct StoryBreakRow: View, Equatable {
         guard !text.isEmpty else { return }
         let saved = receipt.map { store.nameBreak(for: $0, to: text) }
             ?? store.renameBreak(recordID: rest.id, to: text)
-        if saved || text == name { closeNameField() }
+        if saved || text == name {
+            closeNameField()
+        } else {
+            nameDraft.error = store.correctionError ?? "Could not save break name."
+        }
     }
 
     /// Focus goes back to the button that opened the field, so a keyboard
     /// reader is not dropped at the top of the window.
     private func closeNameField() {
         nameFocused = false
+        nameDraft.error = nil
         nameDraft.isEditing = false
         DispatchQueue.main.async { nameButtonFocused = true }
     }
 
     // MARK: - Change how it counts
 
-    private var changeMenu: some View {
-        Menu {
-            Button("Leave Uncounted") { choose(.continueSession) }
-            if let receipt {
-                Button("Count as Focus in \(receipt.name.isEmpty ? "Unnamed session" : receipt.name) · "
-                       + receipt.workType.displayName) {
-                    choose(.mergeTime)
-                }
+    @ViewBuilder private var changeMenuItems: some View {
+        Button("Leave Uncounted") { choose(.continueSession) }
+        if let receipt {
+            Button("Count as Focus in \(receipt.name.isEmpty ? "Unnamed session" : receipt.name) · "
+                   + receipt.workType.displayName) {
+                choose(.mergeTime)
+            }
+        } else {
+            let targets = store.legacyFocusTargets(for: rest)
+            if targets.isEmpty {
+                Text("No focus session was recorded on this day.")
+                Text("You can still leave this stretch uncounted.")
             } else {
-                let targets = store.legacyFocusTargets(for: rest)
-                if targets.isEmpty {
-                    Text("No focus session was recorded on this day.")
-                    Text("You can still leave this stretch uncounted.")
-                } else {
-                    Menu("Count as Focus in…") {
-                        ForEach(targets) { record in
-                            Button(SessionStore.legacyFocusTargetLabel(record)) {
-                                choose(.mergeTime, target: record)
-                            }
+                Menu("Count as Focus in…") {
+                    ForEach(targets) { record in
+                        Button(SessionStore.legacyFocusTargetLabel(record)) {
+                            choose(.mergeTime, target: record)
                         }
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var breakContextMenu: some View {
+        if canName, !nameDraft.isEditing {
+            Button(name == nil ? "Name It…" : "Rename…") {
+                withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
+                    nameDraft.begin(with: name ?? "", in: store)
+                }
+            }
+            .disabled(isBlocked)
+            Divider()
+        }
+        changeMenuItems
+            .disabled(isBlocked)
+        if let receipt {
+            Divider()
+            Button("Undo") { store.undoAwayDecision(expectedID: receipt.id) }
+                .disabled(!canUndo)
+        }
+    }
+
+    private var changeMenu: some View {
+        Menu {
+            changeMenuItems
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(Tokens.Typography.control)

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// A review note for one place: the model's story and pattern, and a caption
@@ -40,6 +41,8 @@ struct PeriodNote: View {
     /// Whether the person pressed the link in this view, so only a note they
     /// asked for in front of them is announced to VoiceOver.
     @State private var asked = false
+    @State private var copied = false
+    @State private var copiedTask: Task<Void, Never>?
 
     init(writer: NoteWriter, place: HistoryPlace, evidence: SessionStore.NoteEvidence, trigger: Trigger,
          insets: EdgeInsets = EdgeInsets()) {
@@ -81,9 +84,21 @@ struct PeriodNote: View {
                     writer.request(place, requested: true)
                 }
                 .buttonStyle(StoryLinkStyle())
+                .help("Writes a short note with on-device AI.")
                 .accessibilityHint("Writes a short note with on-device AI.")
             case .writing?:
-                Text("Writing…").font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                HStack(spacing: Tokens.Space.s) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityHidden(true)
+                    Text("Writing…")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                    Spacer(minLength: Tokens.Space.s)
+                    Button("Cancel") { writer.cancel(place) }
+                        .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                        .help("Cancel writing this note")
+                }
             case .written(let note)?:
                 written(note)
             case .failure?:
@@ -93,6 +108,7 @@ struct PeriodNote: View {
                     writer.retry(place)
                 }
                 .buttonStyle(StoryLinkStyle())
+                .help("Writes a short note with on-device AI.")
                 .accessibilityHint("Writes a short note with on-device AI.")
             case nil:
                 EmptyView()
@@ -103,7 +119,10 @@ struct PeriodNote: View {
         .onAppear(perform: write)
         .onChange(of: usable) { _, usable in if usable { write() } else { writer.cancelAll() } }
         .onChange(of: evidence) { write() }
-        .onDisappear { writer.cancel(place) }
+        .onDisappear {
+            copiedTask?.cancel()
+            writer.cancel(place)
+        }
         .announcesChanges(to: asked ? announcement : nil)
     }
 
@@ -112,11 +131,33 @@ struct PeriodNote: View {
             Text(durations: note.paragraph)
                 .font(Tokens.Typography.body)
                 .fixedSize(horizontal: false, vertical: true)
-            Label(Self.caption, systemImage: "sparkles")
-                .font(Tokens.Typography.caption)
-                .foregroundStyle(StoryStyle.supportingInk)
+                .textSelection(.enabled)
+            HStack(spacing: Tokens.Space.s) {
+                Label(Self.caption, systemImage: "sparkles")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                Spacer(minLength: Tokens.Space.s)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(note.paragraph, forType: .string)
+                    Announcement.post("Copied")
+                    copied = true
+                    copiedTask?.cancel()
+                    copiedTask = Task {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        guard !Task.isCancelled else { return }
+                        copied = false
+                    }
+                } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .symbolSwap()
+                }
+                .buttonStyle(StoryLinkStyle(tint: copied ? StoryStyle.successInk : StoryStyle.supportingInk))
+                .help(copied ? "Copied to clipboard" : "Copy this note")
+                .accessibilityLabel(copied ? "Copied note" : "Copy note")
+            }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     /// An automatic note is written as it appears, and again when `evidence`

@@ -13,14 +13,15 @@ struct StoryAppRow: View {
             if let onOpen {
                 Button(action: onOpen) { row }
                     .buttonStyle(StoryPressStyle())
+                    .help("\(app.appName) · Inspect recorded visits")
                     .accessibilityLabel(spokenLabel)
                     .accessibilityHint("Inspect recorded app visits")
+                    .onHover { hovered.value = $0 }
             } else {
                 row.accessibilityElement(children: .ignore)
                     .accessibilityLabel(spokenLabel)
             }
         }
-        .onHover { hovered.value = $0 }
     }
 
     private var spokenLabel: String {
@@ -68,11 +69,13 @@ struct StoryAppDetail: View {
     var day: Date?
     let onDismiss: () -> Void
     @StateObject private var showAll = BoolBox()
+    @Environment(\.openAppCategories) private var openAppCategories
 
     var body: some View {
         let evidence = store.storyAppEvidence(for: bundleID, period: nil, day: day)
         let entries = evidence.visits
         let appName = entries.first?.appName ?? bundleID
+        let purpose = store.appPurpose(bundleID)
         let shown = showAll.value ? entries.count : min(store.menuSessionCount, entries.count)
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
             HStack(spacing: 10.zoomed) {
@@ -80,7 +83,7 @@ struct StoryAppDetail: View {
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text(appName).font(Tokens.Typography.heading)
                         .accessibilityAddTraits(.isHeader)
-                    Text(Tokens.longDate(day ?? store.selectedDay))
+                    Text("\(Tokens.longDate(day ?? store.selectedDay)) · \(purpose.displayName)")
                         .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                 }
                 Spacer()
@@ -90,29 +93,40 @@ struct StoryAppDetail: View {
                             action: onDismiss)
                     .padding(.leading, Tokens.Space.s)
             }
-            Text("Recorded app visits · newest first")
-                .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
-            ScrollView {
-                LazyVStack(spacing: Tokens.Space.s) {
-                    ForEach(entries.prefix(shown)) { entry in
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(Tokens.timeRange(entry.start, entry.end))
-                            Spacer(minLength: Tokens.Space.m)
-                            Text(durations: Tokens.preciseDuration(entry.seconds)).monospacedDigit()
+            if !entries.isEmpty {
+                Text("Recorded app visits · newest first")
+                    .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                ScrollView {
+                    LazyVStack(spacing: Tokens.Space.s) {
+                        ForEach(entries.prefix(shown)) { entry in
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(Tokens.timeRange(entry.start, entry.end))
+                                Spacer(minLength: Tokens.Space.m)
+                                Text(durations: Tokens.preciseDuration(entry.seconds)).monospacedDigit()
+                            }
+                            .font(Tokens.Typography.body)
+                            .accessibilityElement(children: .combine)
                         }
-                        .font(Tokens.Typography.body)
-                        .accessibilityElement(children: .combine)
                     }
                 }
-            }
-            .frame(height: min(260.zoomed, CGFloat(max(1, shown)) * 26.zoomed))
-            if shown < entries.count {
-                Button("Show All \(entries.count) Visits") { showAll.value = true }
-                    .buttonStyle(StoryLinkStyle())
-            }
-            if entries.isEmpty {
+                .frame(height: min(260.zoomed, CGFloat(max(1, shown)) * 26.zoomed))
+            } else {
                 Text("No app use was recorded on this day.")
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+            }
+            HStack(spacing: Tokens.Space.m) {
+                if shown < entries.count {
+                    Button("Show All \(entries.count) Visits") { showAll.value = true }
+                        .buttonStyle(StoryLinkStyle())
+                }
+                if let openAppCategories {
+                    Button("Change Category in Settings…") {
+                        onDismiss()
+                        openAppCategories(appName)
+                    }
+                    .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                    .help("Open Settings › App categories for \(appName)")
+                }
             }
             Text(shown < entries.count
                  ? "The list shows the newest \(shown) visits, set by Recent app visits in Settings › Story & History. "
@@ -158,6 +172,7 @@ struct StoryLooseAppUse: View {
     }
 
     var body: some View {
+        let insets = StoryStyle.entryInsets(for: density)
         let apps = store.appRanks(within: [span])
         let subtitleParts = [
             Tokens.timeRange(span.start, span.end),
@@ -165,7 +180,7 @@ struct StoryLooseAppUse: View {
             pausedSeconds >= 60 ? "\(Tokens.duration(pausedSeconds)) paused" : nil
         ].compactMap { $0 }
         let subtitle = subtitleParts.joined(separator: " · ")
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+        VStack(alignment: .leading, spacing: 0) {
             Button {
                 if let onToggle {
                     onToggle()
@@ -198,41 +213,46 @@ struct StoryLooseAppUse: View {
                         .rotationEffect(.degrees(open ? 90 : 0))
                         .accessibilityHidden(true)
                 }
+                .padding(insets)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(StoryPressStyle())
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: StoryStyle.entryRadius))
             .accessibilityLabel("App use outside a session, \(subtitle), \(Tokens.spent(seconds))"
                                 + (power.map { ". Power: \($0.headline)" } ?? ""))
             .accessibilityValue(open ? "Expanded" : "Collapsed")
+            .accessibilityHint(open ? "Hide apps used in this stretch" : "Show apps used in this stretch")
             if open {
-                ForEach(Array(apps.enumerated()), id: \.element.id) { _, app in
-                    StoryLooseAppRow(store: store, app: app)
-                        .hoverHighlight(cornerRadius: Tokens.Radius.mark)
-                        .contextMenu {
-                            if let openAppCategories {
-                                Button("Change Category in Settings…") {
-                                    openAppCategories(app.appName)
+                VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                    ForEach(Array(apps.enumerated()), id: \.element.id) { _, app in
+                        StoryLooseAppRow(store: store, app: app)
+                            .hoverHighlight(cornerRadius: Tokens.Radius.mark)
+                            .contextMenu {
+                                if let openAppCategories {
+                                    Button("Change Category in Settings…") {
+                                        openAppCategories(app.appName)
+                                    }
                                 }
                             }
-                        }
-                        .accessibilityActions {
-                            if let openAppCategories {
-                                Button("Change Category in Settings…") {
-                                    openAppCategories(app.appName)
+                            .accessibilityActions {
+                                if let openAppCategories {
+                                    Button("Change Category in Settings…") {
+                                        openAppCategories(app.appName)
+                                    }
                                 }
                             }
-                        }
+                    }
+                    if let detail = power?.detail {
+                        Text(detail).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !isHistory && store.canLogLooseAppUse(seconds: seconds) {
+                        logAsSessionRow
+                    }
                 }
-                if let detail = power?.detail {
-                    Text(detail).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if !isHistory && store.canLogLooseAppUse(seconds: seconds) {
-                    logAsSessionRow
-                }
+                .padding(.horizontal, insets.leading)
+                .padding(.bottom, insets.bottom)
             }
         }
-        .padding(StoryStyle.entryInsets(for: density))
         .background(StoryStyle.well.opacity(0.6),
                     in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
     }

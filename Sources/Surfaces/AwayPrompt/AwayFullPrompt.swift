@@ -33,6 +33,7 @@ private struct FullPromptView: View {
                     Button("Later", action: onLater)
                         .buttonStyle(StoryLinkStyle())
                         .keyboardShortcut(.cancelAction)
+                        .help("Keep this question available in the menu bar and main window for later (Esc)")
                         .accessibilityHint("Keeps the question available for later")
                 }
             }
@@ -165,6 +166,7 @@ final class AwayFullPrompt {
         }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        focusRecommendedAnswer(in: window)
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             window.alphaValue = 1
         } else {
@@ -212,6 +214,30 @@ final class AwayFullPrompt {
                 previous?.activate(options: [])
             }
         })
+    }
+
+    /// Places keyboard focus on the recommended answer once SwiftUI has laid out
+    /// the native answer buttons, so Return or Space answers immediately without
+    /// tabbing first (while respecting an active text editor if the user already
+    /// clicked into the reason field).
+    private func focusRecommendedAnswer(in window: KeyableWindow) {
+        let current = generation
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, self.generation == current,
+                  let window, window.isVisible, window.isKeyWindow,
+                  !(window.firstResponder is NSTextView),
+                  let root = window.contentView,
+                  let recommended = Self.firstAnswerButton(in: root) else { return }
+            window.makeFirstResponder(recommended)
+        }
+    }
+
+    private static func firstAnswerButton(in view: NSView) -> AwayAnswerNSButton? {
+        if let button = view as? AwayAnswerNSButton { return button }
+        for subview in view.subviews {
+            if let hit = firstAnswerButton(in: subview) { return hit }
+        }
+        return nil
     }
 
     /// A screen-sized window with a live blur and its SwiftUI tree is too much

@@ -28,6 +28,11 @@ extension ActivityRuleChecks {
         }
         if context.store.activityAutomationError == nil {
             failures.append("Failed switch was not visible at the real consumer")
+        } else {
+            context.store.dismissActivityAutomationError()
+            if context.store.activityAutomationError != nil {
+                failures.append("dismissActivityAutomationError did not clear automation error")
+            }
         }
         return failures
     }

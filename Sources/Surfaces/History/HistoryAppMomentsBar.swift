@@ -17,6 +17,7 @@ struct HistoryAppMomentsBar: View {
                         .fill(Tokens.Palette.appUse)
                         .frame(width: max(thinnest, geometry.size.width * moment.duration / length))
                         .offset(x: geometry.size.width * moment.start.timeIntervalSince(use.span.start) / length)
+                        .help(Tokens.timeRange(moment.start, moment.end))
                 }
             }
         }

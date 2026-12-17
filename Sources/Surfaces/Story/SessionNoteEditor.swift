@@ -12,12 +12,17 @@ private final class SessionNoteEditorState: ObservableObject {
 /// A record-scoped plain-text editor. Draft ownership remains in SessionStore,
 /// so collapsing the row or navigating away cannot silently erase the text.
 struct SessionNoteEditor: View {
+    private enum Field: Hashable { case editor, save, cancel, delete, dictate }
+
     @ObservedObject var store: SessionStore
     let recordID: UUID
-    @FocusState private var isFocused: Bool
+    @FocusState private var focus: Field?
     @StateObject private var state = SessionNoteEditorState()
     @StateObject private var dictation = SpeechDictation()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var hasFocus: Bool { focus != nil }
+    private var hasSavedNote: Bool { store.sessionMetadata(for: recordID)?.note != nil }
 
     private var draft: Binding<String> {
         Binding(get: { store.noteDraft(for: recordID) },
@@ -26,11 +31,29 @@ struct SessionNoteEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            TextEditor(text: draft)
-                .font(Tokens.Typography.body)
-                .frame(minHeight: 64.zoomed, maxHeight: 112.zoomed)
-                .focused($isFocused)
-                .accessibilityLabel("Session note")
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: draft)
+                    .font(Tokens.Typography.body)
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 64.zoomed, maxHeight: 112.zoomed)
+                    .focused($focus, equals: .editor)
+                    .accessibilityLabel("Session note")
+                if draft.wrappedValue.isEmpty {
+                    Text("Add a note…")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .padding(.top, 2.zoomed)
+                        .padding(.leading, 5.zoomed)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(Tokens.Space.xs)
+            .background(StoryStyle.canvas,
+                        in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
+                .strokeBorder(focus == .editor ? StoryStyle.action : Tokens.Colour.line,
+                              lineWidth: focus == .editor ? 1.5.zoomed : 1))
             if let error = store.noteError(for: recordID) {
                 Text(error).font(Tokens.Typography.body).foregroundStyle(Tokens.Colour.danger)
                     .fixedSize(horizontal: false, vertical: true)
@@ -49,17 +72,21 @@ struct SessionNoteEditor: View {
             HStack(spacing: Tokens.Space.s) {
                 saveButton
                 cancelButton
+                if hasSavedNote { deleteButton }
                 Spacer(minLength: Tokens.Space.s)
                 dictateButton
             }
         }
         .announcesChanges(to: store.noteError(for: recordID))
         .announcesChanges(to: dictation.status.message.map { "Dictation error: \($0)" })
-        .onAppear { isFocused = true }
-        .onChange(of: isFocused) { _, focused in
+        .onAppear {
+            DispatchQueue.main.async { focus = .editor }
+        }
+        .onChange(of: hasFocus) { _, focused in
             if focused { store.focusedNoteEditorID = recordID }
             else if store.focusedNoteEditorID == recordID { store.focusedNoteEditorID = nil }
         }
+        .onExitCommand { if hasFocus { cancel() } }
         .confirmationDialog("Discard unsaved note?", isPresented: $state.confirmsDiscard) {
             Button("Discard", role: .destructive) {
                 _ = store.cancelNoteEditing(for: recordID, discardingChanges: true)
@@ -70,10 +97,21 @@ struct SessionNoteEditor: View {
         }
     }
 
+    private var dictateHelp: String {
+        if !dictation.isSupported {
+            return "Speech recognition is not available for your language on this Mac. Type the note instead."
+        }
+        if dictation.status == .requesting {
+            return "Waiting for speech recognition permission…"
+        }
+        return dictation.isListening ? "Stop dictating" : "Dictate this note. Press again to stop."
+    }
+
     /// One button that listens or stops. Words land in the note as they are
     /// recognised, after whatever was already written.
     private var dictateButton: some View {
         Button {
+            focus = .editor
             if dictation.isBusy {
                 dictation.stop()
             } else {
@@ -93,12 +131,10 @@ struct SessionNoteEditor: View {
                     .labelStyle(.titleAndIcon)
             }
         }
-        .font(Tokens.Typography.body)
-        .tint(dictation.isListening ? Tokens.Colour.danger : nil)
+        .buttonStyle(StoryActionStyle(tint: dictation.isListening ? Tokens.Colour.danger : nil))
+        .focused($focus, equals: .dictate)
         .disabled(!dictation.isSupported || dictation.status == .requesting)
-        .help(dictation.isSupported
-              ? "Dictate this note. Press again to stop."
-              : "Speech recognition is not available for your language on this Mac. Type the note instead.")
+        .help(dictateHelp)
         .accessibilityLabel(dictation.isListening ? "Stop dictating" : "Dictate note")
         .animation(Tokens.Motion.animation(Tokens.Motion.swap, reduceMotion: reduceMotion),
                    value: dictation.isListening)
@@ -118,26 +154,52 @@ struct SessionNoteEditor: View {
     }
 
     @ViewBuilder private var saveButton: some View {
-        if isFocused {
+        if hasFocus {
             Button("Save") { _ = store.saveFocusedNote() }
                 .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                .focused($focus, equals: .save)
+                .help("Save note (⌘↩)")
         } else {
             Button("Save") { _ = store.saveNote(for: recordID) }
                 .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                .focused($focus, equals: .save)
+                .help("Save note (⌘↩)")
         }
     }
 
     /// Escape cancels, as Command-Return saves, only in the editor that has
     /// focus: two open notes must not both answer the one key.
     @ViewBuilder private var cancelButton: some View {
-        if isFocused {
+        if hasFocus {
             Button("Cancel", action: cancel)
                 .keyboardShortcut(.cancelAction)
-                .buttonStyle(StoryLinkStyle())
+                .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                .focused($focus, equals: .cancel)
+                .help("Cancel editing (Esc)")
         } else {
             Button("Cancel", action: cancel)
-                .buttonStyle(StoryLinkStyle())
+                .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                .focused($focus, equals: .cancel)
+                .help("Cancel editing (Esc)")
+        }
+    }
+
+    private var deleteButton: some View {
+        Button("Delete", role: .destructive, action: deleteNote)
+            .buttonStyle(StoryLinkStyle(tint: Tokens.Colour.danger))
+            .focused($focus, equals: .delete)
+            .help("Remove this note")
+            .accessibilityLabel("Delete note")
+    }
+
+    private func deleteNote() {
+        let previous = store.noteDraft(for: recordID)
+        store.setNoteDraft("", for: recordID)
+        if store.saveNote(for: recordID) {
+            Announcement.post("Note deleted")
+        } else {
+            store.setNoteDraft(previous, for: recordID)
         }
     }
 

@@ -109,7 +109,7 @@ struct ActivityEditorPanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(title: "Pinned Activities",
-                        subtitle: "They lead the activity menu, in this order. Anything you type is kept "
+                        subtitle: "They lead the activity list, in this order. Anything you type is kept "
                             + "as a recent name on its own; pin the ones you come back to.",
                         onClose: onClose)
                 .fixedSize(horizontal: false, vertical: true)
@@ -132,6 +132,8 @@ struct ActivityEditorPanelView: View {
         .zoomRoot()
         .onAppear(perform: consume)
         .onChange(of: model.ticket) { consume() }
+        .onChange(of: editor.name) { editor.message = nil }
+        .onChange(of: editor.workType) { editor.message = nil }
         // Escape closes the panel from the name field too.
         .onExitCommand(perform: onClose)
     }
@@ -154,12 +156,21 @@ struct ActivityEditorPanelView: View {
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
         } else {
-            VStack(spacing: 0) {
-                ForEach(Array(store.savedActivities.enumerated()), id: \.element.id) { index, item in
-                    row(item)
-                    if index < store.savedActivities.count - 1 {
+            let items = store.savedActivities
+            let rows = VStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    row(item, index: index, total: items.count)
+                    if index < items.count - 1 {
                         Divider().padding(.leading, 52.zoomed)
                     }
+                }
+            }
+            Group {
+                if items.count > 4 {
+                    ScrollView { rows }
+                        .frame(height: 210.zoomed)
+                } else {
+                    rows
                 }
             }
             .background(Tokens.Colour.surface, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
@@ -168,33 +179,90 @@ struct ActivityEditorPanelView: View {
         }
     }
 
-    private func row(_ item: SavedActivity) -> some View {
+    private func row(_ item: SavedActivity, index: Int, total: Int) -> some View {
         let selected = editor.editingID == item.id
         let retired = !WorkType.startable.contains(item.workType)
-        return Button { editor.edit(item) } label: {
-            HStack(spacing: Tokens.Space.m) {
-                WorkTypeMark(workType: item.workType, size: 28.zoomed)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.name)
-                        .font(Tokens.Typography.rowTitle)
-                    Text(item.workType.displayName + (retired ? " · retired, starts as Deep work" : ""))
+        let isFirst = index == 0
+        let isLast = index == total - 1
+        return HStack(spacing: Tokens.Space.xs) {
+            Button {
+                editor.edit(item)
+                DispatchQueue.main.async { nameFocused = true }
+            } label: {
+                HStack(spacing: Tokens.Space.m) {
+                    WorkTypeMark(workType: item.workType, size: 28.zoomed)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.name)
+                            .font(Tokens.Typography.rowTitle)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .help(item.name)
+                        Text(item.workType.displayName + (retired ? " · retired, starts as Deep work" : ""))
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer(minLength: Tokens.Space.xs)
+                    Image(systemName: "pencil")
                         .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
+                        .foregroundStyle(selected ? AnyShapeStyle(Tokens.Colour.focus) : AnyShapeStyle(StoryStyle.supportingInk))
+                        .accessibilityHidden(true)
                 }
-                Spacer(minLength: Tokens.Space.s)
-                Image(systemName: "pencil")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(selected ? AnyShapeStyle(Tokens.Colour.focus) : AnyShapeStyle(StoryStyle.supportingInk))
+                .padding(.leading, Tokens.Space.m)
+                .padding(.trailing, Tokens.Space.xs)
+                .frame(minHeight: 44.zoomed)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, Tokens.Space.m)
-            .frame(minHeight: 44.zoomed)
-            .background(selected ? StoryStyle.well : Color.clear)
-            .contentShape(Rectangle())
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: 0))
+            .accessibilityLabel("\(item.name), \(item.workType.displayName)")
+            .accessibilityHint("Edit this pinned activity")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+
+            HStack(spacing: 2.zoomed) {
+                inlineRowButton(symbol: "chevron.up",
+                                label: "Move \(item.name) up",
+                                help: isFirst ? "Already first in the list" : "Move \(item.name) up",
+                                disabled: isFirst) {
+                    store.moveSavedActivity(id: item.id, up: true)
+                }
+                inlineRowButton(symbol: "chevron.down",
+                                label: "Move \(item.name) down",
+                                help: isLast ? "Already last in the list" : "Move \(item.name) down",
+                                disabled: isLast) {
+                    store.moveSavedActivity(id: item.id, up: false)
+                }
+                inlineRowButton(symbol: "pin.slash",
+                                label: "Unpin \(item.name)",
+                                help: "Unpin \(item.name)",
+                                disabled: false) {
+                    let wasEditing = editor.editingID == item.id
+                    store.removeSavedActivity(id: item.id)
+                    if wasEditing { editor.beginNew() }
+                }
+            }
+            .padding(.trailing, Tokens.Space.s)
         }
-        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: 0))
-        .accessibilityLabel("\(item.name), \(item.workType.displayName)")
-        .accessibilityHint("Edit this pinned activity")
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .background(selected ? StoryStyle.well : Color.clear)
+    }
+
+    private func inlineRowButton(symbol: String, label: String, help: String,
+                                 disabled: Bool, action: @escaping () -> Void) -> some View {
+        ZStack {
+            Button(action: action) {
+                Image(systemName: symbol)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .opacity(disabled ? 0.35 : 1)
+                    .frame(width: AccessibilityMetrics.minimumTargetSize,
+                           height: AccessibilityMetrics.minimumTargetSize)
+                    .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))
+            }
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+            .disabled(disabled)
+            .accessibilityLabel(label)
+        }
+        .help(help)
     }
 
     // MARK: Recent
@@ -219,8 +287,8 @@ struct ActivityEditorPanelView: View {
                         .background(Tokens.Colour.elevated, in: Capsule())
                         .contentShape(Capsule())
                     }
-                    .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: 14.zoomed))
-                    .help("Pin \(quick.name)")
+                    .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.capsule))
+                    .help("Pin \(quick.name) · \(quick.workType.displayName)")
                     .accessibilityLabel("Pin \(quick.name)")
                 }
             }
@@ -241,9 +309,13 @@ struct ActivityEditorPanelView: View {
                             .font(Tokens.Typography.body)
                             .foregroundStyle(StoryStyle.supportingInk)
                         if !isNew {
-                            Button("New") { editor.beginNew() }
+                            Button("New") {
+                                editor.beginNew()
+                                DispatchQueue.main.async { nameFocused = true }
+                            }
                                 .buttonStyle(StoryLinkStyle())
                                 .padding(.leading, Tokens.Space.s)
+                                .help("Clear the form to pin a new activity")
                                 .accessibilityLabel("Clear the form to pin a new activity")
                         }
                     }
@@ -267,21 +339,32 @@ struct ActivityEditorPanelView: View {
                     .foregroundStyle(Tokens.Colour.danger)
             }
             HStack(spacing: Tokens.Space.s) {
-                Button(isNew ? "Pin" : "Save", action: save)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(isNew && !store.canPinActivity)
-                    .help(isNew && !store.canPinActivity ? "Eight is the limit. Unpin one to pin another." : "")
+                ZStack {
+                    Button(isNew ? "Pin" : "Save", action: save)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(isNew && !store.canPinActivity)
+                }
+                .help(isNew && !store.canPinActivity ? "Eight is the limit. Unpin one to pin another." : "")
                 Spacer(minLength: Tokens.Space.s)
                 if let index = existing, let id = editor.editingID {
-                    Button("Move Up") { store.moveSavedActivity(id: id, up: true) }
-                        .disabled(index == 0)
-                    Button("Move Down") { store.moveSavedActivity(id: id, up: false) }
-                        .disabled(index == store.savedActivities.count - 1)
+                    let isFirst = index == 0
+                    let isLast = index == store.savedActivities.count - 1
+                    ZStack {
+                        Button("Move Up") { store.moveSavedActivity(id: id, up: true) }
+                            .disabled(isFirst)
+                    }
+                    .help(isFirst ? "Already first in the list" : "Move up in the pinned list")
+                    ZStack {
+                        Button("Move Down") { store.moveSavedActivity(id: id, up: false) }
+                            .disabled(isLast)
+                    }
+                    .help(isLast ? "Already last in the list" : "Move down in the pinned list")
                     Button("Unpin", role: .destructive) {
                         store.removeSavedActivity(id: id)
                         editor.beginNew()
                     }
+                    .help("Remove from Pinned Activities")
                 }
             }
         }
