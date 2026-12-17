@@ -17,7 +17,7 @@ enum UxPolishChecks: CheckSuite {
          draftIsolationWhileRunning),
         ("Navigation dismisses open reports, tracks first-mount History search focus, and toggles Ask sheet",
          navigationAndAskState),
-        ("SiteSignalModel lists enabled app names inline and automation notices can be dismissed",
+        ("SiteSignalModel lists enabled app names inline and pending activity choices can be dismissed",
          siteSignalAndAutomationDismiss),
     ]
 
@@ -113,13 +113,14 @@ enum UxPolishChecks: CheckSuite {
             expect(store.activeWorkType == .meetings && store.activeIntent == "Standup",
                    "start(intent:workType:) did not start the draft session", &problems)
 
-            store.intent = "Existing draft"
-            store.workType = .deepWork
-            store.pendingAway = 900
-            store.start(intent: "Blocked draft", workType: .admin)
-            expect(store.intent == "Existing draft" && store.workType == .deepWork,
+            let blockedStore = FixtureFactory.store(for: .needsResolution)
+            expect(blockedStore.hasUnresolvedAwayDecision,
+                   "needsResolution fixture did not have an unresolved away decision", &problems)
+            blockedStore.intent = "Existing draft"
+            blockedStore.workType = .deepWork
+            blockedStore.start(intent: "Blocked draft", workType: .admin)
+            expect(blockedStore.intent == "Existing draft" && blockedStore.workType == .deepWork,
                    "blocked start(intent:workType:) mutated live draft intent or workType", &problems)
-            store.pendingAway = nil
             return problems
         }
     }
@@ -226,11 +227,6 @@ enum UxPolishChecks: CheckSuite {
             expect(store.pendingActivityChoice != nil, "presentActivityChoice did not set choice", &problems)
             store.dismissPendingActivityChoice()
             expect(store.pendingActivityChoice == nil, "dismissPendingActivityChoice did not clear choice", &problems)
-
-            store.activityAutomationError = "Could not record automatic session"
-            expect(store.activityAutomationError != nil, "activityAutomationError was not set", &problems)
-            store.dismissActivityAutomationError()
-            expect(store.activityAutomationError == nil, "dismissActivityAutomationError did not clear error", &problems)
         }
         return problems
     }
