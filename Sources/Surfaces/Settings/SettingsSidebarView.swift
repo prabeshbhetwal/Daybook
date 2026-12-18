@@ -178,6 +178,11 @@ struct SettingsSidebarList: View {
         return Button { selected = page } label: {
             HStack(spacing: collapsed ? 0 : Tokens.Space.s) {
                 SettingsPageIconTile(page: page, size: .sidebar, isActive: isSelected)
+                    .overlay(alignment: .topTrailing) {
+                        if collapsed && count > 0 {
+                            collapsedMatchBadge(count: count)
+                        }
+                    }
                 if !collapsed {
                     Text(page.title)
                         .font(Tokens.Typography.control.weight(isSelected ? .semibold : .regular))
@@ -206,11 +211,6 @@ struct SettingsSidebarList: View {
                 }
             }
             .keyboardFocusRing(focused == page, cornerRadius: Tokens.Radius.well)
-            .overlay(alignment: .topTrailing) {
-                if collapsed && count > 0 {
-                    collapsedMatchBadge(count: count)
-                }
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
@@ -230,7 +230,7 @@ struct SettingsSidebarList: View {
             .padding(.horizontal, Tokens.Space.xs)
             .frame(minWidth: 14.zoomed, minHeight: 14.zoomed)
             .background(StoryStyle.focus, in: Capsule())
-            .offset(x: 2.zoomed, y: -2.zoomed)
+            .offset(x: 6.zoomed, y: -4.zoomed)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

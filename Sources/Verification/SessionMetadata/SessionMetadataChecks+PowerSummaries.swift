@@ -94,6 +94,13 @@ extension SessionMetadataChecks {
         let unavailable = PowerObservation(timestamp: start, source: .unknown, percentage: nil, charging: .unknown)
         expect(PowerContextSummary.make(observations: [unavailable], interval: interval)?.lastReading == nil,
                "A missing reading would show a power indicator", &problems)
+        let missingEnd = PowerObservation(timestamp: interval.end, source: .unknown, percentage: nil,
+                                          charging: .unknown)
+        let partial = PowerContextSummary.make(observations: [battery[0], missingEnd], interval: interval)
+        expect(partial?.lastReading == nil && partial?.spokenSummary.contains("Power changed") == true
+               && partial?.spokenSummary.contains("unrecorded source") == true
+               && partial?.spokenSummary.contains("Last reading") == false,
+               "A missing last reading hid earlier power information from VoiceOver", &problems)
         expect(mixed?.headline == "Power changed"
                && mixed?.detail == "Power source changed during this session: mains power, battery. "
                + "Plugged into a 96 W charger for part of this session.",

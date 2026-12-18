@@ -888,13 +888,7 @@ struct SessionEntryCard: View {
         parts.append(Tokens.spent(session.worked))
         if session.stretches > 1 { parts.append("\(session.stretches) stretches") }
         if let pomodoroSummary { parts.append(pomodoroSummary) }
-        if let powerSummary, let reading = powerSummary.lastReading {
-            parts.append(powerSummary.headline)
-            if let detail = powerSummary.detail {
-                parts.append(detail)
-                parts.append("Last reading, " + reading.spoken)
-            }
-        }
+        if let powerSummary { parts.append(powerSummary.spokenSummary) }
         if let origin { parts.append(origin.sentence) }
         return parts.joined(separator: ", ")
     }

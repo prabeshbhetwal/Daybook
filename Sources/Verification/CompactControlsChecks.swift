@@ -366,7 +366,6 @@ enum CompactControlsChecks {
     private static func sessionStripIsOneRow() -> [String] {
         MainActor.assumeIsolated {
             struct Measured {
-                var width: CGFloat = 0
                 var height: CGFloat = 0
                 var controls: [(name: String, rect: NSRect)] = []
                 var anchors: [CoachAnchor: CGRect] = [:]
@@ -417,8 +416,7 @@ enum CompactControlsChecks {
                 window.layoutIfNeeded()
                 _ = InstalledAppCatalog.turnRunLoop(until: { anchorBox.frames[.settings] != nil }, timeout: 0.5)
                 host.layoutSubtreeIfNeeded()
-                let fitting = host.fittingSize
-                var found = Measured(width: fitting.width, height: fitting.height, anchors: anchorBox.frames)
+                var found = Measured(height: host.fittingSize.height, anchors: anchorBox.frames)
                 func walk(_ view: NSView) {
                     let name = String(describing: type(of: view))
                     let rect = view.convert(view.bounds, to: host)
@@ -479,8 +477,9 @@ enum CompactControlsChecks {
             for (label, state, workspace) in anchoredCases {
                 let bar = measure(state, width: 980, workspace: workspace,
                                   showsAsk: true, activePomodoro: true)
-                if bar.width > 981 {
-                    failures.append("Chrome bar (\(label)) overflowed 980pt to \(Int(ceil(bar.width)))pt")
+                // Measure the children. The host frame itself is always 980pt wide.
+                for (anchor, frame) in bar.anchors where frame.minX < -0.5 || frame.maxX > 980.5 {
+                    failures.append("Chrome bar (\(label)) placed \(anchor) outside [0, 980]: \(frame)")
                 }
                 if bar.height > sessionStripRowHeightLimit {
                     failures.append("Chrome bar (\(label)) grew to \(Int(ceil(bar.height)))pt tall at 980pt")

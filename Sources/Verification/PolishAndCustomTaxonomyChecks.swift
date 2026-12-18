@@ -171,19 +171,23 @@ enum PolishAndCustomTaxonomyChecks: CheckSuite {
             let store = FixtureFactory.store(for: .running)
             defer { FixtureFactory.cleanUp() }
 
+            // Propose the available width without forcing the result to that width.
+            func contentWidth<V: View>(_ view: V, available: CGFloat) -> CGFloat {
+                NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: available, height: 2_000)).width
+            }
+            expect(contentWidth(Color.clear.frame(minWidth: 350), available: 310) >= 350,
+                   "The width probe failed to catch an oversized control", &problems)
+
             func checkPopoverWidth(store targetStore: SessionStore, label: String) {
                 for percent in InterfaceZoom.percents {
                     let (menuNeeded, menuRoom, chromeNeeded, chromeRoom) = InterfaceZoomChecks.withZoom(percent) { () -> (CGFloat, CGFloat, CGFloat, CGFloat) in
                         let metrics = PopoverMetrics.fitting(CGSize(width: 1_440, height: 900))
                         let available = metrics.width - metrics.outerPadding * 2
                         let menuView = PopoverPomodoroSection(store: targetStore, dense: metrics.dense)
-                            .frame(width: available)
-                        let menuHost = NSHostingView(rootView: menuView)
                         let chromeWidth = 310.zoomed
                         let chromeView = PopoverPomodoroSection(store: targetStore, dense: true, showsCardChrome: false)
-                            .frame(width: chromeWidth)
-                        let chromeHost = NSHostingView(rootView: chromeView)
-                        return (menuHost.fittingSize.width, available, chromeHost.fittingSize.width, chromeWidth)
+                        return (contentWidth(menuView, available: available), available,
+                                contentWidth(chromeView, available: chromeWidth), chromeWidth)
                     }
                     expect(menuNeeded <= menuRoom + 1,
                            "at \(percent)% Pomodoro \(label) needs \(Int(menuNeeded.rounded())) pt, popover has \(Int(menuRoom.rounded())) pt",

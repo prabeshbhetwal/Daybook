@@ -135,6 +135,13 @@ struct PowerContextSummary: Equatable {
     let symbolName: String
     /// The last sample can still show battery or mains when the summary spans a change.
     let lastReading: PowerReading?
+
+    var spokenSummary: String {
+        guard let detail else { return headline }
+        let latest = lastReading.map { ", Last reading, " + $0.spoken } ?? ""
+        return headline + ", " + detail + latest
+    }
+
     /// Includes a boundary sample taken immediately after a durable commit
     /// without changing that sample's factual timestamp.
     private static let boundaryTolerance: TimeInterval = 2
