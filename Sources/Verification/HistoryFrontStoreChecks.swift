@@ -8,6 +8,7 @@ enum HistoryFrontStoreChecks: CheckSuite {
         ("The front view is worked out once, not on every redraw", workedOutOnce),
         ("A running session lifts today's cell, its month's split and its facts without a rebuild", sessionLiftsToday),
         ("At midnight the ring moves to the new day", midnightMovesRing),
+        ("History reads the rows and their facts from one cache across midnight", factsAtMidnight),
         ("A month's split agrees with its figure", splitAgrees),
         ("A month's categories read from the cache equal a fresh walk of its days, today included", categoriesEqualFreshWalk),
         ("Day strips reuse one week, follow live work and refresh after an archive edit", weekStrips),
@@ -159,6 +160,27 @@ enum HistoryFrontStoreChecks: CheckSuite {
                    &problems)
             expect(after.longestDay[current.id] == today && after.longestDay[octoberRow.id] == nil,
                    "three hours later, the longest day is \(after.longestDay), not today alone", &problems)
+        }
+    }
+
+    private static func factsAtMidnight() -> [String] {
+        AskLookupChecks.withFixture { f, problems in
+            let tomorrow = HistoryTreeBuilder.dayAfter(f.calendar.startOfDay(for: f.clock.value), calendar: f.calendar)
+            var reads = 0
+            let store = SessionStore(engine: f.engine, schedulesTicker: false, now: {
+                reads += 1
+                return reads <= 2 ? f.clock.value : tomorrow
+            })
+            // The first tree read asks for the evidence day and the local day.
+            // A second tree lookup in the same operation would cross midnight.
+            reads = 0
+            let facts = store.historyRowFacts()
+            expect(store.historyTreeCache?.facts?.value == facts && store.historyTreeCache?.rows["root"] != nil,
+                   "History wrote the facts and rows to different caches", &problems)
+            reads = 2
+            let next = store.historyRowFacts()
+            expect(store.historyTreeCache?.top.today == tomorrow && store.historyTreeCache?.facts?.value == next,
+                   "The next read kept the previous day's facts", &problems)
         }
     }
 

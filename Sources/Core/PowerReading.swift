@@ -1,7 +1,7 @@
 import Foundation
 
-/// One day's power evidence, independent of what the sessions eventually
-/// covered. The same trace supplies pins and the quiet cards between them.
+/// Recorded power for a day or an overnight interval, independent of session
+/// boundaries. The same evidence supplies pins and quiet cards.
 struct StoryPowerTrace {
     struct Change: Identifiable, Equatable {
         let id: UUID
@@ -15,11 +15,13 @@ struct StoryPowerTrace {
         }
     }
 
+    let interval: DateInterval
     private let samples: [PowerObservation]
     private let interruptions: [MachineEvent]
     let changes: [Change]
 
-    init(day: DateInterval, observations: [PowerObservation], events: [MachineEvent]) {
+    init(interval: DateInterval, observations: [PowerObservation], events: [MachineEvent]) {
+        self.interval = interval
         // Launch and wake are logged *after* the store samples its baseline.
         // Only the start of a lapse breaks the evidence that preceded it.
         let interruptions = events.filter {
@@ -29,7 +31,7 @@ struct StoryPowerTrace {
         var seen = Set<UUID>()
         samples = observations.filter { seen.insert($0.id).inserted }.sorted(by: PowerObservation.earlier)
         var changes: [Change] = []
-        for (before, sample) in zip(samples, samples.dropFirst()) where day.holds(sample.timestamp) {
+        for (before, sample) in zip(samples, samples.dropFirst()) where interval.holds(sample.timestamp) {
             // A notification is also posted for a level tick or charging
             // change. Older logs even labelled those ticks as source changes.
             guard (before.source == .battery && sample.source == .external)

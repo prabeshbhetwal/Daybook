@@ -279,7 +279,7 @@ struct DayStory: View {
                     }
                 }
             }
-            if rows.isEmpty { empty }
+            if entries.isEmpty { empty }
             if let account = store.macAccount(on: projection?.date ?? store.selectedDay) {
                 DayMachineEvents(account: account, isOpen: opened.ids.contains(Self.macAccountKey),
                                  onToggle: { toggle(Self.macAccountKey) })
@@ -310,7 +310,7 @@ struct DayStory: View {
                                        isFirst: Bool, isLast: Bool) -> some View {
         let key = "quiet-" + run.id
         let isOpen = opened.ids.contains(key)
-        let power = run.span.flatMap { trace.summary(within: $0) }
+        let power = run.span.flatMap { store.ambientPowerSummary(within: $0, trace: trace) }
         storyRow(time: run.moments.first?.start ?? store.selectedDay,
                  tint: .secondary, dotSize: 5.zoomed, isFirst: isFirst, isLast: isLast) { // ink: quiet, a dot on the story's rule
             Button { toggle(key) } label: {
@@ -359,7 +359,7 @@ struct DayStory: View {
                     storyRow(time: span.start, tint: .secondary, dotSize: 5.zoomed, pin: reason.pin, // ink: quiet, a dot on the story's rule
                              isFirst: isFirst, isLast: isLast) {
                         StoryGapCard(span: span, reason: reason, anatomy: store.gapAnatomy(of: span),
-                                     power: trace.summary(within: span),
+                                     power: store.ambientPowerSummary(within: span, trace: trace),
                                      isOpen: opened.ids.contains(item.id),
                                      onToggle: { toggle(item.id) })
                     }
@@ -372,7 +372,8 @@ struct DayStory: View {
                 case .appUse(let span, let seconds):
                     storyRow(time: span.start, tint: Tokens.Palette.appUse, dotSize: 7.zoomed,
                              isFirst: isFirst, isLast: isLast) {
-                        StoryLooseAppUse(store: store, span: span, seconds: seconds, power: trace.summary(within: span),
+                        StoryLooseAppUse(store: store, span: span, seconds: seconds,
+                                         power: store.ambientPowerSummary(within: span, trace: trace),
                                          isHistory: isHistory,
                                          isOpen: opened.ids.contains(item.id),
                                          onToggle: { toggle(item.id) })
@@ -633,6 +634,7 @@ struct DayStory: View {
                     Button("Start Focus") { store.start() }
                         .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
                         .help("Start a focus session")
+                        .storyRenderEvidence(.dayStartFocus)
                 }
             }
             .padding(.vertical, Tokens.Space.m)

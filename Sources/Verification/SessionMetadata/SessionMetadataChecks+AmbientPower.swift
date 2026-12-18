@@ -23,7 +23,7 @@ extension SessionMetadataChecks {
         ]
         let events = [MachineEvent(kind: .quit, at: at(35)), MachineEvent(kind: .daybookStarted, at: at(41)),
                       MachineEvent(kind: .systemSleep, at: at(60)), MachineEvent(kind: .wake, at: at(91))]
-        let trace = StoryPowerTrace(day: day, observations: samples.reversed(), events: events)
+        let trace = StoryPowerTrace(interval: day, observations: samples.reversed(), events: events)
         var problems: [String] = []
         expect(trace.changes.map(\.at) == [at(0), at(30), at(90)]
                && trace.changes.map(\.title) == ["Plugged in", "On battery", "On battery · observed after sleep"],
@@ -39,6 +39,29 @@ extension SessionMetadataChecks {
         expect(trace.summary(within: DateInterval(start: start, end: at(30)))?.detail?.contains("stretch") == true,
                "outside-session power detail described a session", &problems)
         return problems
+    }
+
+    static func powerOnlyDay() -> [String] {
+        MainActor.assumeIsolated {
+            let folder = directory(), suite = "com.prabesh.daybook.power-only.\(UUID())"
+            defer { try? FileManager.default.removeItem(at: folder); MemoryDefaults.remove(named: suite) }
+            let clock = TestClock(SelfTest.base)
+            let (store, _, _, monitor) = makePowerFixture(clock, folder: folder, suite: suite,
+                sample: PowerObservation(timestamp: clock.value, source: .external, percentage: 90, charging: .charging))
+            clock.advance(60)
+            monitor.handler?(PowerObservation(timestamp: clock.value, source: .battery, percentage: 90,
+                                              charging: .notCharging, boundary: .sourceChanged))
+            var problems: [String] = []
+            expect(store.storyTimelineItems.isEmpty && store.storyPower(on: clock.value).changes.count == 1,
+                   "Expected an otherwise empty day with one power change", &problems)
+            let view = DayStory(store: store, opened: StoryDisclosureState())
+            let drawn = ActivityRuleChecks.renderEvidence(AnyView(view), width: 640, height: 480)
+            expect(drawn.contains(.dayStartFocus), "A power change hid Start Focus on an empty day", &problems)
+            let history = DayStory(store: store, isHistory: true, opened: StoryDisclosureState())
+            let past = ActivityRuleChecks.renderEvidence(AnyView(history), width: 640, height: 480)
+            expect(!past.contains(.dayStartFocus), "History offered to start a session", &problems)
+            return problems
+        }
     }
 
     static func backdatedPower() -> [String] {
@@ -72,6 +95,19 @@ extension SessionMetadataChecks {
             clock.advance(120)
             _ = engine.stop(endingAt: stop)
             store.refresh()
+            let overnight = DateInterval(start: plug.timestamp, end: unplug.timestamp)
+            let summary = store.ambientPowerSummary(within: overnight)
+            expect(summary?.headline == "Power changed" && summary?.lastReading?.spoken == "On battery, 70%",
+                   "An overnight summary missed the reading at its end after midnight", &problems)
+            let late = DateInterval(start: midnight.addingTimeInterval(-60), end: midnight.addingTimeInterval(30))
+            let log = MachineEventLog(directory: folder)
+            store.machineEventLog = log
+            expect(store.ambientPowerSummary(within: late, trace: today)?.headline.contains("Plugged in") == true,
+                   "The last known reading was missing before a sleep", &problems)
+            log.append([MachineEvent(kind: .systemSleep, at: midnight.addingTimeInterval(10))])
+            expect(store.ambientPowerSummary(within: late, trace: today) == nil,
+                   "An overnight quiet block carried a reading through sleep", &problems)
+            store.machineEventLog = nil
             let quiet = DateInterval(start: midnight, end: clock.value)
             expect(store.ambientPowerSummary(within: quiet)?.headline.contains("Using battery") == true
                    && metadata.metadata(for: id)?.power.contains(unplug) == true,

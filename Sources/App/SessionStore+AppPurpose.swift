@@ -108,9 +108,8 @@ extension SessionStore {
         return computed
     }
 
-    /// Invalidates goal/rail/insight/activity caches and notifies SwiftUI observers
-    /// whenever app categories, activity rules, or daily goals changed via Settings
-    /// (`SettingsModel` writes through `PersistenceStore` + `store.refresh()`).
+    /// Changes to app categories and activity rules can reclassify existing time.
+    /// Editing a goal's target changes no classification.
     func notifyIfTaxonomyChanged() {
         let stamp = taxonomyChangeStamp
         guard stamp != lastTaxonomyStamp else { return }
@@ -142,9 +141,6 @@ extension SessionStore {
         let overrides = SessionActivityShape.digest(engine.store.purposeOverrides)
         let purposes = AppPurposeCatalog.shared.generation
         let rules = engine.store.activityRuleVersion
-        let goals = engine.store.dailyGoalItems.map { item in
-            "\(item.id.uuidString):\(item.seconds):\(item.isPaused ? 1 : 0)"
-        }.joined(separator: ",")
-        return "\(overrides)|\(purposes)|\(rules)|\(goals)"
+        return "\(overrides)|\(purposes)|\(rules)"
     }
 }

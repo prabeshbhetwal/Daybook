@@ -78,7 +78,10 @@ extension SessionStore {
     /// The rows under a place, or the root rows for nil. Patch once per live
     /// change, even when navigation, the headline and the tree read together.
     func historyRows(under parent: HistoryPlace?) -> [HistoryRow] {
-        let state = tree()
+        historyRows(under: parent, in: tree())
+    }
+
+    private func historyRows(under parent: HistoryPlace?, in state: HistoryTreeCache) -> [HistoryRow] {
         let key = parent?.id ?? "root"
         let live = (parent?.span ?? state.top.span).holds(state.top.today) ? liveToday(state) : nil
         let rows: [HistoryRow]
@@ -194,7 +197,8 @@ extension SessionStore {
         let live = liveToday(state)
         let focus = live?.focused ?? 0
         if let cached = state.facts, cached.focus == focus { return cached.value }
-        let rows = historyRows(under: nil)
+        // A second tree lookup could roll over to a different day mid-read.
+        let rows = historyRows(under: nil, in: state)
         let record: HistoryRecord
         if let cached = state.record {
             record = cached

@@ -103,37 +103,52 @@ extension SessionStore {
                                 machineEvents: machineEventLog?.events.count ?? 0,
                                 activeID: engine.state == .idle ? nil : engine.activeRecordID)
         if let cached = storyPowerCache, cached.key == key { return cached.trace }
-        var observations: [PowerObservation] = []
-        var prior: PowerObservation?
-        func include(_ samples: [PowerObservation]) {
-            guard let first = samples.first, first.timestamp < day.end else { return }
-            if first.timestamp < day.start,
-               let last = samples.last(where: { $0.timestamp < day.start }),
-               last.timestamp > (prior?.timestamp ?? .distantPast) { prior = last }
-            if let last = samples.last, last.timestamp >= day.start {
-                observations.append(contentsOf: samples.filter { day.holds($0.timestamp) })
-            }
-        }
-        include(ambientPower.observations)
-        for record in engine.archive.records where record.start < day.end {
-            if let power = metadataArchive.metadata(for: record.id)?.power { include(power) }
-        }
-        if let activeID = key.activeID, let power = metadataArchive.metadata(for: activeID)?.power {
-            include(power)
-        }
-        var start = day.start
-        if let prior, day.start.timeIntervalSince(prior.timestamp) <= 24 * 3_600 {
-            observations.append(prior)
-            start = prior.timestamp
-        }
-        let reach = DateInterval(start: start, end: day.end)
-        let trace = StoryPowerTrace(day: day, observations: observations, events: machineEventLog?.events(in: reach) ?? [])
+        let trace = powerTrace(in: day)
         storyPowerCache = (key, trace)
         return trace
     }
 
-    func ambientPowerSummary(within span: DateInterval) -> PowerContextSummary? {
-        storyPower(on: span.start).summary(within: span)
+    func ambientPowerSummary(within span: DateInterval, trace: StoryPowerTrace? = nil) -> PowerContextSummary? {
+        if let trace, trace.interval.holds(span.start), trace.interval.holds(span.end) {
+            return trace.summary(within: span)
+        }
+        let calendar = Calendar.current
+        if calendar.isDate(span.start, inSameDayAs: span.end) {
+            return storyPower(on: span.start).summary(within: span)
+        }
+        // Sample endpoints are inclusive. Include the day of the last reading,
+        // even at midnight, without evicting the current day's cached trace.
+        let end = calendar.dateInterval(of: .day, for: span.end)?.end ?? span.end
+        let range = DateInterval(start: calendar.startOfDay(for: span.start), end: end)
+        return powerTrace(in: range).summary(within: span)
+    }
+
+    private func powerTrace(in interval: DateInterval) -> StoryPowerTrace {
+        var observations: [PowerObservation] = []
+        var prior: PowerObservation?
+        func include(_ samples: [PowerObservation]) {
+            guard let first = samples.first, first.timestamp < interval.end else { return }
+            if first.timestamp < interval.start,
+               let last = samples.last(where: { $0.timestamp < interval.start }),
+               last.timestamp > (prior?.timestamp ?? .distantPast) { prior = last }
+            if let last = samples.last, last.timestamp >= interval.start {
+                observations.append(contentsOf: samples.filter { interval.holds($0.timestamp) })
+            }
+        }
+        include(ambientPower.observations)
+        for record in engine.archive.records where record.start < interval.end {
+            if let power = metadataArchive.metadata(for: record.id)?.power { include(power) }
+        }
+        if engine.state != .idle, let power = metadataArchive.metadata(for: engine.activeRecordID)?.power {
+            include(power)
+        }
+        var start = interval.start
+        if let prior, interval.start.timeIntervalSince(prior.timestamp) <= 24 * 3_600 {
+            observations.append(prior)
+            start = prior.timestamp
+        }
+        let reach = DateInterval(start: start, end: interval.end)
+        return StoryPowerTrace(interval: interval, observations: observations, events: machineEventLog?.events(in: reach) ?? [])
     }
 
     func reconcilePowerBoundaries() {

@@ -261,7 +261,7 @@ struct PowerContextSummary: Equatable {
             lines.append("Charging started or stopped during this \(context).")
         }
         var chargers: [Int] = []
-        for watts in evidence.compactMap(\.adapterWatts) where !chargers.contains(watts) {
+        for watts in evidence.compactMap(\.adapterWatts) where chargers.last != watts {
             chargers.append(watts)
         }
         if chargers.count > 1 {

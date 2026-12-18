@@ -33,7 +33,6 @@ final class SessionTreeState: ObservableObject {
         for block in blocks {
             let inGlances = block.briefSwitchApps.contains { moved.contains($0.bundleID.lowercased()) }
             guard inGlances || block.apps.contains(where: { moved.contains($0.bundleID.lowercased()) }) else { continue }
-            if case .purpose = filter { filter = .all }
             expandedBlockIDs.insert(block.id)
             if inGlances { expandedSwitchBlockIDs.insert(block.id) }
             if let chapter = tree.chapters.first(where: { $0.nodes.contains { $0.id == block.id } }) {

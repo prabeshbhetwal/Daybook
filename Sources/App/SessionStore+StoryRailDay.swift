@@ -32,8 +32,7 @@ extension SessionStore {
         let revision = evidenceRevision
         let dailyGoal = engine.store.dailyGoal
         let agentGoalRule = engine.store.agentGoalRule
-        let railTaxonomy = SessionActivityShape.digest(engine.store.purposeOverrides)
-            + "|\(AppPurposeCatalog.shared.generation)|\(engine.store.activityRuleVersion)"
+        let railTaxonomy = taxonomyChangeStamp
         let live = isCurrentDay || runningTouchesDay ? liveSessionKey : .idle
         if let cached = storyRailDayCache, cached.day == day, cached.revision == revision,
            cached.minute == minute, cached.dailyGoal == dailyGoal, cached.agentGoalRule == agentGoalRule,

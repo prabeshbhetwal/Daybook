@@ -2,6 +2,7 @@ import SwiftUI
 
 enum StoryRenderEvidence: String, Hashable {
     case dayStory
+    case dayStartFocus
     case historyJournal
     case historyTree
     case historyGrid

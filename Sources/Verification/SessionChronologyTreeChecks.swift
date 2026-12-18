@@ -159,7 +159,14 @@ enum SessionChronologyTreeChecks: CheckSuite {
         state.expandedBlockIDs = []
         state.reconcile(updated, choices: ["other.app": "coding"])
         expect(state.expandedBlockIDs.isEmpty, "An unrelated assignment reopened a collapsed branch", &problems)
-        state.filter = .purpose(.writingAI)
+        state.filter = .purpose(.coding)
+        let reassigned = SessionChronologyTree.build(activity: growing, purpose: {
+            $0 == "com.museapp.muse" ? .design : .coding
+        })
+        state.reconcile(reassigned, choices: ["com.museapp.muse": "design"])
+        expect(state.filter == .purpose(.coding),
+               "Moving Muse between other categories cleared the Coding filter", &problems)
+        state.filter = .purpose(.design)
         state.expandedBlockIDs = ["obsolete"]
         state.expandedSwitchBlockIDs = ["obsolete"]
         let moved = ["com.museapp.muse": "coding"]

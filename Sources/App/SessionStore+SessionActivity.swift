@@ -179,7 +179,7 @@ extension SessionStore {
                                          counted: records.isEmpty ? nil : CountedTime.spans(records: records, beats: []),
                                          agent: agentLane(of: session, in: span, at: moment, recordsByID: recordsByID))
         }
-        guard !partlyRecorded, !kept.isEmpty, kept.count == session.recordIDs.count else { return appsOnly(in: bounds) }
+        guard !partlyRecorded, kept.count == session.recordIDs.count else { return appsOnly(in: bounds) }
         // Replace only the affected stretch. A change to Terminal must not cost
         // another stretch its Safari research, nor replace a summary with gaps.
         let digest = SessionActivityShape.digest(overrides), none = SessionActivityShape.digest([:])
@@ -214,7 +214,7 @@ extension SessionStore {
             guard isStale(shape), let span = bounds.intersection(with: shape.bounds) else { return shape }
             return appsOnly(in: span)
         }
-        return SessionActivityShape.joined(parts)?.clipped(to: bounds)
+        return SessionActivityShape.joined(parts)?.clipped(to: bounds) ?? appsOnly(in: bounds)
     }
 
     /// Nil when the beats leave part of the counted time unrecorded (app use switched on partway): the row

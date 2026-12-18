@@ -82,6 +82,14 @@ extension SessionMetadataChecks {
                "the headline did not name the charger in use now", &problems)
         expect(swap?.detail == "Charger changed during this session: 30 W, then 96 W.",
                "a charger change was not qualified: \(swap?.detail ?? "nil")", &problems)
+        let returned = [96, 96, 60, 60, 96].enumerated().map { index, watts in
+            PowerObservation(timestamp: start.addingTimeInterval(Double(index) * 60), source: .external,
+                             percentage: nil, charging: .notCharging, adapterWatts: watts)
+        }
+        let sequence = PowerContextSummary.make(observations: returned, interval: interval)
+        expect(sequence?.headline == "Plugged in · 96 W"
+               && sequence?.detail == "Charger changed during this session: 96 W, then 60 W, then 96 W.",
+               "The charger sequence lost a return or repeated a steady reading", &problems)
         let unpluggedLater = [
             PowerObservation(timestamp: start, source: .external, percentage: 64,
                              charging: .charging, boundary: .stretchStarted, adapterWatts: 96),

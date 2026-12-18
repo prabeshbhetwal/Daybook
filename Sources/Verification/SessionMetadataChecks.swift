@@ -26,6 +26,7 @@ enum SessionMetadataChecks: CheckSuite {
         ("Session metadata: Away answer atomically reassigns post-return observations", awayObservationReassignment),
         ("Session metadata: power between sessions is kept by date and read by span", ambientPowerBetweenSessions),
         ("Story power pins follow source changes without breaking quiet runs or claiming wake times", storyPowerChanges),
+        ("A power change keeps Start Focus available on an empty Today", powerOnlyDay),
         ("Story power follows paused samples past a backdated stop and reload", backdatedPower),
         ("A discarded session keeps its power readings across a failed idle write and a restart", failedIdlePowerWrite),
         ("Resuming a pause the monitor sampled through claims no coverage gap", pauseResumeCoverage),

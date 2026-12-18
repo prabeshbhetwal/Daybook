@@ -561,6 +561,19 @@ enum UnifiedCategoryAndGoalChecks: CheckSuite {
                    "SessionStore.appCategorySuggestions() missed ChatGPT -> coding: \(storeSuggestions)", &problems)
             expect(store.appCategorySuggestions() == storeSuggestions,
                    "cached SessionStore.appCategorySuggestions() differed on repeated call", &problems)
+            var limit = DailyGoalItem(target: .app("com.openai.chat"), kind: .limit, seconds: 600)
+            persistence.dailyGoalItems = [limit]
+            store.recordGoalResultsIfNewDay()
+            let stamp = store.taxonomyChangeStamp
+            let reading = store.storyRailDay(on: now)
+            limit.seconds = 1_200
+            persistence.dailyGoalItems = [limit]
+            store.recordGoalResultsIfNewDay()
+            expect(store.taxonomyChangeStamp == stamp && store.storyRailDayCache?.reading == reading,
+                   "A goal edit discarded the app classification and daily credit caches", &problems)
+            expect(store.appLimits(ranked: reading.apps).first?.limit == 1_200
+                   && store.goalSnapshotToday?.items == [limit],
+                   "An edited goal did not reach both the live limit and today's snapshot", &problems)
             store.setAppPurpose(.coding, for: "com.openai.chat")
             expect(!store.appCategorySuggestions().contains { $0.id == "com.openai.chat" },
                    "cached SessionStore.appCategorySuggestions() did not invalidate after setting override", &problems)
