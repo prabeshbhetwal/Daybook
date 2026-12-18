@@ -11,9 +11,16 @@ struct NoteFacts: Equatable {
     /// Up to four candidate observations of a day, five of a week or month, in
     /// the order their rules are listed. Either may have none.
     let observations: [String]
-    /// How many sessions a week's or month's "Most time went to" line names, up
-    /// to three; 0 on a day. The model is asked for a different form by it.
+    /// Distinct names in the most-time line, up to three. Select the matching form.
     var namedSessions = 0
+
+    /// Foreground app time can overlap the focus sessions. Mixing both in
+    /// the writing prompt made the model list an app as another session.
+    var writingPrompt: String {
+        guard kind == .day else { return text }
+        return NoteFacts(kind: kind, lines: lines.filter { !$0.hasPrefix("Top apps: ") },
+                         observations: observations).text
+    }
 
     /// The lines, then "Observations:" and a bullet for each (the heading is
     /// left out when there are none), joined by newlines.

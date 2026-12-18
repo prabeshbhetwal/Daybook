@@ -41,6 +41,9 @@ enum NonCountingStoreChecks: CheckSuite {
                    &problems)
             expect(found.first?.focused == 0 && found.first?.sessions == 0,
                    "a session that does not count added \(found.first?.focused ?? -1) seconds of focus", &problems)
+            expect(HistoryTree.matchCount(found.map(JournalEntry.day)) == "1 session"
+                   && HistoryTree.tally(found.map(JournalEntry.day)).worked == 0,
+                   "Search dropped a non-counting match or credited it as focus", &problems)
             let rows = found.first.map { f.store.journalThreads(on: $0.date, only: $0.threads) } ?? []
             expect(rows == [f.novel.threadID], "the day showed \(rows.count) rows, not Novel's", &problems)
 

@@ -260,7 +260,8 @@ struct HistorySearchList: View {
     static func searchFacts(_ day: JournalDay) -> String {
         var parts: [String] = []
         if day.focused > 0 { parts.append(Tokens.duration(day.focused)) }
-        if day.sessions > 0 { parts.append(day.sessions == 1 ? "1 session" : "\(day.sessions) sessions") }
+        let sessions = day.matchingSessions
+        if sessions > 0 { parts.append(sessions == 1 ? "1 session" : "\(sessions) sessions") }
         if day.breaks > 0 { parts.append(day.breaks == 1 ? "1 break" : "\(day.breaks) breaks") }
         return parts.joined(separator: " · ")
     }

@@ -45,6 +45,36 @@ struct SettledRecord {
     let countsWhileWatching: Bool
 }
 
+private extension SessionActivityShape {
+    /// Holders need not be in front or even receive credit under their old role.
+    mutating func recordChoices(in beats: [Beat], overrides: [String: String], agent: [AgentSpan]?) {
+        var choices: [String: AppPurpose] = [:], roles: [String: Bool] = [:]
+        if !overrides.isEmpty {
+            let holders = Set(beats.flatMap { $0.watchedApps ?? [] })
+            let apps = Set(beats.flatMap { $0.slices.map(\.app) }).union(holders).union(agent?.compactMap(\.app) ?? [])
+            for app in apps {
+                guard let purpose = PurposeMap.override(for: app, in: overrides) else { continue }
+                choices[app.lowercased()] = purpose
+                if holders.contains(app), !purpose.isBuiltIn { roles[purpose.rawValue] = purpose.canBeWatched }
+            }
+        }
+        appliedOverrides = choices
+        customHolderRoles = roles
+    }
+
+    var holderRoleChanged: Bool {
+        customHolderRoles?.contains { id, watched in AppPurpose(rawValue: id)?.canBeWatched != watched } == true
+    }
+
+    var hasDeletedPurpose: Bool {
+        if case .activity(let purpose) = label, AppPurpose(rawValue: purpose.rawValue) == nil { return true }
+        return credited.keys.contains { $0.hasPrefix("custom.") && AppPurpose(rawValue: $0) == nil } || phases.contains { phase in
+            if case .purpose(let purpose) = phase.activity { return AppPurpose(rawValue: purpose.rawValue) == nil }
+            return false
+        }
+    }
+}
+
 /// Phases for a session row, and the summary a record keeps once its beats expire. Both record and
 /// show: nothing here reads back into the engine, so no session counts, is named or is sorted
 /// differently because of them.
@@ -142,43 +172,49 @@ extension SessionStore {
         let recorded = apps ?? RecordedActivity(
             segments: timelineSegments(of: session, on: session.start, dayTimeline: dayTimeline, dayUsage: dayUsage),
             spans: session.spans)
-        if !partlyRecorded, !kept.isEmpty, kept.count == session.recordIDs.count,
-           !keptSummaryIsStale(kept, apps: recorded), let joined = SessionActivityShape.joined(kept) {
-            return joined.clipped(to: bounds)
-        }
-        // Its trusted pauses and replacing agent spans are not counted as human
-        // apps-only credit: app use goes on through a manual pause, and agent
-        // lane time is credited separately by `agentFocusByPurpose`.
-        return ActivityDerivation.appsOnly(recorded, bounds: bounds, purposeOverrides: engine.store.purposeOverrides,
-                                           counted: records.isEmpty ? nil : CountedTime.spans(records: records, beats: []),
-                                           agent: agentLane(of: session, in: bounds, at: moment, recordsByID: recordsByID))
-    }
-
-    /// A summary kept under other app categories, once its beats are gone, is stale only when the
-    /// session used an app the person has chosen a category for: app use then stands in. Other sessions
-    /// keep their summary, so a change to Terminal does not cost a Safari-only day its research credit.
-    /// One saved before the digest was kept counts as made with none.
-    /// An app whose choice was cleared keeps an empty entry, so it still counts as chosen here.
-    private func keptSummaryIsStale(_ kept: [SessionActivityShape], apps: RecordedActivity) -> Bool {
         let overrides = engine.store.purposeOverrides
+        // Trusted pauses and replacing agent spans are not human app credit.
+        func appsOnly(in span: DateInterval) -> SessionActivityShape {
+            ActivityDerivation.appsOnly(recorded, bounds: span, purposeOverrides: overrides,
+                                         counted: records.isEmpty ? nil : CountedTime.spans(records: records, beats: []),
+                                         agent: agentLane(of: session, in: span, at: moment, recordsByID: recordsByID))
+        }
+        guard !partlyRecorded, kept.count == session.recordIDs.count else { return appsOnly(in: bounds) }
+        // Replace only the affected stretch. A change to Terminal must not cost
+        // another stretch its Safari research, nor replace a summary with gaps.
         let digest = SessionActivityShape.digest(overrides), none = SessionActivityShape.digest([:])
-        let stale = kept.filter { ($0.overridesDigest ?? none) != digest }
-        guard !stale.isEmpty else { return false }
-        // Only an app whose category changed after the summary was made: one already chosen then is in it.
-        let changes = engine.store.purposeOverrideChanges
-        let appIDs = Set(apps.intervals.compactMap { $0.bundleID?.lowercased() })
-        return stale.contains { shape in
-            let savedBy = shape.bounds.end
-            let hadOverrides = (shape.overridesDigest ?? none) != none
-            return overrides.contains { key, value in
-                let lowered = key.lowercased()
-                guard appIDs.contains(lowered) else { return false }
-                // A cleared choice ("") matches the no-override state of a summary saved with none.
-                if value.isEmpty && !hadOverrides { return false }
-                let changedAt = changes[lowered].map { Date(timeIntervalSinceReferenceDate: $0) } ?? .distantFuture
-                return changedAt > savedBy
+        func isStale(_ shape: SessionActivityShape) -> Bool {
+            let changed = (shape.overridesDigest ?? none) != digest
+            let invalid = shape.holderRoleChanged || shape.hasDeletedPurpose
+            guard changed || invalid else { return false }
+            let appIDs = Set(recorded.intervals.compactMap { item in
+                item.start < shape.bounds.end && item.end > shape.bounds.start ? item.bundleID : nil
+            })
+            guard !appIDs.isEmpty else { return false }
+            if invalid { return true }
+            if let saved = shape.appliedOverrides {
+                return appIDs.union(saved.keys).contains { app in
+                    saved[app.lowercased()] != PurposeMap.override(for: app, in: overrides)
+                }
+            }
+            // A snapshot made without overrides cannot include a current choice,
+            // even when the change predates or coincides with the recorded end.
+            if (shape.overridesDigest ?? none) == none {
+                return appIDs.contains { PurposeMap.override(for: $0, in: overrides) != nil }
+            }
+            // Older snapshots with choices have only the global digest and change dates.
+            let changes = engine.store.purposeOverrideChanges
+            return appIDs.contains { app in
+                let key = app.lowercased()
+                guard overrides[key] != nil || overrides[app] != nil || changes[key] != nil else { return false }
+                return changes[key].map { $0 >= shape.bounds.end.timeIntervalSinceReferenceDate } ?? true
             }
         }
+        let parts = kept.map { shape -> SessionActivityShape in
+            guard isStale(shape), let span = bounds.intersection(with: shape.bounds) else { return shape }
+            return appsOnly(in: span)
+        }
+        return SessionActivityShape.joined(parts)?.clipped(to: bounds) ?? appsOnly(in: bounds)
     }
 
     /// Nil when the beats leave part of the counted time unrecorded (app use switched on partway): the row
@@ -356,6 +392,8 @@ extension SessionStore {
             return kept.bounds == bounds && kept.algorithmVersion == ActivityConstants.algorithmVersion
                 && abs(kept.countedSeconds - counted.reduce(0) { $0 + $1.duration }) < 0.5
                 && kept.countsWhileWatching == watching && kept.overridesDigest == overrides.digest
+                && !kept.holderRoleChanged && !kept.hasDeletedPurpose
+                && (kept.appliedOverrides != nil || overrides.all.isEmpty)
                 && signals.map { Set(kept.signals) == $0 } ?? true
         }
         // With pauses that add up to its work the counted time needs no beat; without, it is read from the beats.
@@ -369,11 +407,12 @@ extension SessionStore {
         guard ActivityDerivation.recordsWhole(counted, beats: beats) else { return settle() }
         let signals = SignalKind.carried(by: beats)
         if known == nil, isCurrent(counted, signals: signals) { return settle() }
-        let shape = ActivityDerivation.derive(DerivationInput(
+        var shape = ActivityDerivation.derive(DerivationInput(
             credit: CreditInput(beats: beats, counted: counted, signals: signals, purposeOverrides: overrides.all,
                                 agent: record.agentLane),
             bounds: bounds, countsWhileWatching: watching,
             isRunning: false, now: moment))
+        shape.recordChoices(in: beats, overrides: overrides.all, agent: record.agentLane)
         // Evidence never raises an alert: a refused write is quietly left until the sidecar next saves something.
         let saved = metadataArchive.saveActivityShape(shape, for: record.id) == .saved
         _ = saved ? settle() : settle(sidecar: metadataArchive.revision)

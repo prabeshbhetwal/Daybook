@@ -658,7 +658,8 @@ struct SessionChronologyTree: Equatable {
         let apps = summarizeApps(from: run.primaryVisits, bridge: windowBridge)
         let hops = run.quickHops.sorted { $0.start < $1.start }
         let briefSwitchApps = summarizeApps(from: hops, bridge: windowBridge)
-        let id = "\(run.purpose.rawValue)-\(Int(run.start.timeIntervalSinceReferenceDate))-\(Int(run.end.timeIntervalSinceReferenceDate))"
+        // The end moves during recording. Keep disclosure and hover attached to the same row.
+        let id = "\(run.purpose.rawValue)-\(run.start.timeIntervalSinceReferenceDate)"
         return CategoryBlock(id: id, purpose: run.purpose, start: run.start, end: run.end,
                              activeSeconds: run.totalActiveSeconds, apps: apps, quickHops: hops,
                              briefSwitchApps: briefSwitchApps, isBriefCheck: false,
@@ -868,7 +869,7 @@ struct SessionChronologyTree: Equatable {
         }
 
         let title = chapterTitle(for: earliestStart, calendar: calendar)
-        let id = "chapter-\(Int(earliestStart.timeIntervalSinceReferenceDate))-\(Int(chapterEnd.timeIntervalSinceReferenceDate))"
+        let id = "chapter-\(earliestStart.timeIntervalSinceReferenceDate)"
         return Chapter(id: id, title: title, summary: summary,
                        start: earliestStart, end: chapterEnd,
                        activeSeconds: activeSeconds,

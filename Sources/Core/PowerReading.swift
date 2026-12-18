@@ -1,5 +1,70 @@
 import Foundation
 
+/// Recorded power for a day or an overnight interval, independent of session
+/// boundaries. The same evidence supplies pins and quiet cards.
+struct StoryPowerTrace {
+    struct Change: Identifiable, Equatable {
+        let id: UUID
+        let at: Date
+        let pluggedIn: Bool
+        let afterSleep: Bool
+        let reading: PowerReading
+
+        var title: String {
+            (pluggedIn ? "Plugged in" : "On battery") + (afterSleep ? " · observed after sleep" : "")
+        }
+    }
+
+    let interval: DateInterval
+    private let samples: [PowerObservation]
+    private let interruptions: [MachineEvent]
+    let changes: [Change]
+
+    init(interval: DateInterval, observations: [PowerObservation], events: [MachineEvent]) {
+        self.interval = interval
+        // Launch and wake are logged *after* the store samples its baseline.
+        // Only the start of a lapse breaks the evidence that preceded it.
+        let interruptions = events.filter {
+            $0.kind == .systemSleep || $0.kind == .macStarted || MachineEvent.Kind.runEndings.contains($0.kind)
+        }
+        self.interruptions = interruptions
+        var seen = Set<UUID>()
+        samples = observations.filter { seen.insert($0.id).inserted }.sorted(by: PowerObservation.earlier)
+        var changes: [Change] = []
+        for (before, sample) in zip(samples, samples.dropFirst()) where interval.holds(sample.timestamp) {
+            // A notification is also posted for a level tick or charging
+            // change. Older logs even labelled those ticks as source changes.
+            guard (before.source == .battery && sample.source == .external)
+                    || (before.source == .external && sample.source == .battery) else { continue }
+            let between = interruptions.filter { $0.at > before.timestamp && $0.at <= sample.timestamp }
+            guard between.allSatisfy({ $0.kind == .systemSleep }) else { continue }
+            // A wake sample precedes the wake log entry. Sleep, if recorded,
+            // tells us only when observation stopped, never when the plug moved.
+            let afterSleep = !between.isEmpty
+            guard sample.boundary == .sourceChanged || afterSleep else { continue }
+            changes.append(Change(id: sample.id, at: sample.timestamp, pluggedIn: sample.source == .external,
+                                  afterSleep: afterSleep, reading: PowerReading(sample)))
+        }
+        self.changes = changes
+    }
+
+    func summary(within span: DateInterval) -> PowerContextSummary? {
+        let inside = samples.filter { $0.falls(in: span) }
+        if !inside.isEmpty {
+            return PowerContextSummary.make(observations: inside, interval: span, outsideSession: true)
+        }
+        // Mains can stay steady for hours. Identify the earlier reading as
+        // such, and never carry it through sleep, a quit or a reboot.
+        guard let prior = samples.last(where: { $0.timestamp < span.start }), prior.source != .unknown,
+              !interruptions.contains(where: { $0.at > prior.timestamp && $0.at <= span.end }),
+              let summary = PowerContextSummary.make(observations: [prior],
+                  interval: DateInterval(start: prior.timestamp, duration: 0), outsideSession: true)
+        else { return nil }
+        return PowerContextSummary(headline: "Last reading · " + summary.headline, detail: nil,
+                                   symbolName: summary.symbolName, lastReading: summary.lastReading)
+    }
+}
+
 /// The power state in effect for one stretch of time, as one small mark: a
 /// symbol and a level. Read from the latest recorded observation at or before
 /// the end of that time, so a change part-way through shows its outcome.
@@ -17,7 +82,7 @@ struct PowerReading: Equatable {
     static func at(_ date: Date, in observations: [PowerObservation]) -> PowerReading? {
         guard let observation = observations
             .filter({ $0.timestamp <= date })
-            .max(by: { $0.timestamp < $1.timestamp }) else { return nil }
+            .max(by: PowerObservation.earlier) else { return nil }
         return PowerReading(observation)
     }
 
@@ -32,6 +97,21 @@ struct PowerReading: Equatable {
             guard let reading = at(interval.end, in: observations), reading != last else { continue }
             marks[interval.id] = reading
             last = reading
+        }
+        return marks
+    }
+
+    /// A grouped session can have an unobserved gap between two stretches.
+    /// Each visit needs evidence from its own stretch, including the first
+    /// visit after the gap. An earlier stretch is never a fallback.
+    static func changes(across visits: [RecordedActivity.Interval], groups: [[PowerObservation]],
+                        spans: [DateInterval]) -> [String: PowerReading] {
+        guard groups.count > 1 else { return changes(across: visits, in: groups.first ?? []) }
+        guard spans.count == groups.count else { return [:] }
+        var marks: [String: PowerReading] = [:]
+        for (span, readings) in zip(spans, groups) where !readings.isEmpty {
+            let inside = visits.filter { $0.end > span.start && $0.end <= span.end }
+            marks.merge(changes(across: inside, in: readings)) { _, latest in latest }
         }
         return marks
     }

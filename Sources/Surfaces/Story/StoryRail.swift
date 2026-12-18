@@ -138,9 +138,11 @@ struct StoryRail: View {
         // nothing until there is an offer, and a view with nothing in it runs
         // no task. The key moves with the session archive, notes, corrections,
         // Keep as is and the day; not with the clock or with app use.
-        .task(id: store.nameSuggestionKey) { if day == nil { navigation.nameSuggester?.refresh() } }
+        .task(id: isShowingToday ? store.nameSuggestionKey : nil) {
+            if isShowingToday { navigation.nameSuggester?.refresh() }
+        }
         .onChange(of: store.appleIntelligenceEnabled) { _, enabled in
-            if !enabled { navigation.nameSuggester?.cancelAll() } else if day == nil { navigation.nameSuggester?.refresh() }
+            if !enabled { navigation.nameSuggester?.cancelAll() } else if isShowingToday { navigation.nameSuggester?.refresh() }
         }
         .onAppear { arrangement.synchronise(settings.storyTileOrder) }
         .onChange(of: shownTiles.count) { _, count in
@@ -306,7 +308,7 @@ struct StoryRail: View {
                 return !store.pomodoroStats(on: shownDay).isEmpty || (isShowingToday && store.isPomodoroActive)
             case .mac: return evidence.tracked > 0
             case .apps: return !apps.isEmpty
-            case .rhythm: return !rhythmHours.isEmpty
+            case .rhythm: return !reading.rhythm.isEmpty
             case .streak: return day == nil && store.streak > 0
             }
         }
@@ -614,9 +616,9 @@ struct StoryRail: View {
     // MARK: - The day shown
 
     private var shownDay: Date { day ?? store.selectedDay }
-    private var reading: StoryRailDay? { day.map { store.storyRailDay(on: $0) } }
-    private var railGoal: GoalProgress { reading?.goal ?? store.selectedDayGoal }
-    private var rhythmHours: [RhythmHour] { reading?.rhythm ?? store.rhythm }
+    // Live usage may change before the dashboard next rebuilds its ranked apps.
+    private var reading: StoryRailDay { store.storyRailDay(on: shownDay) }
+    private var railGoal: GoalProgress { day == nil ? store.selectedDayGoal : reading.goal }
 
     // MARK: - On this Mac
 
@@ -640,24 +642,11 @@ struct StoryRail: View {
             if trackedValue > 0 {
                 // Three parts that add up to the figure above: the goal's
                 // own focus, app use during a session's pauses, and the rest.
-                GeometryReader { geometry in
-                    HStack(spacing: 0) {
-                        Rectangle()
-                            .fill(Tokens.Palette.appUse)
-                            .frame(width: geometry.size.width * width(of: minutes(rows.duringFocus), total: trackedValue))
-                            .help("During focus · \(Tokens.duration(minutes(rows.duringFocus)))")
-                        Rectangle()
-                            .fill(Tokens.Palette.appUse.opacity(0.7))
-                            .frame(width: geometry.size.width * width(of: minutes(rows.duringPauses), total: trackedValue))
-                            .help("During pauses · \(Tokens.duration(minutes(rows.duringPauses)))")
-                        Rectangle()
-                            .fill(Tokens.Palette.appUse.opacity(0.42))
-                            .frame(width: geometry.size.width * width(of: minutes(rows.outside), total: trackedValue))
-                            .help("Outside sessions · \(Tokens.duration(minutes(rows.outside)))")
-                    }
-                }
-                .frame(height: 7.zoomed)
-                .clipShape(Capsule())
+                TimingBar(segments: [
+                    .init("During focus", minutes(rows.duringFocus), Tokens.Palette.appUse),
+                    .init("During pauses", minutes(rows.duringPauses), Tokens.Palette.appUse.opacity(0.7)),
+                    .init("Outside sessions", minutes(rows.outside), Tokens.Palette.appUse.opacity(0.42))
+                ], height: 7.zoomed, gap: 0)
                 .accessibilityHidden(true)
                 legendRow(colour: Tokens.Palette.appUse,
                           label: "During focus",
@@ -679,11 +668,6 @@ struct StoryRail: View {
     private var breakdown: StoryUsageBreakdown {
         store.storyUsageBreakdown(on: shownDay)
     }
-    private func width(of value: TimeInterval, total: TimeInterval) -> Double {
-        guard total > 0 else { return 0 }
-        return min(1, max(0, value / total))
-    }
-
     private func legendRow(colour: Color, label: String, value: String) -> some View {
         HStack(spacing: Tokens.Space.s) {
             RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous)
@@ -703,13 +687,14 @@ struct StoryRail: View {
 
     // MARK: - Apps
 
-    var apps: [AppRank] { reading?.apps ?? store.rankedApps }
+    var apps: [AppRank] { reading.apps }
 
     private var appsTile: some View {
         // The trailing label is the period, as on the goal tile; the info mark
         // says what counts and how many apps the list was cut from. "10
         // recorded" beside the title left readers asking: a day, week or month?
         let limit = store.engine.store.menuAppCount
+        let apps = self.apps
         let dayLabel = day.map { Tokens.dayLabel($0) } ?? store.dayLabel
         return StoryTile(title: "Top apps", trailing: dayLabel,
                          info: StoryRailFigures.appsHelp(shown: min(limit, apps.count),
@@ -743,7 +728,7 @@ struct StoryRail: View {
     /// a headline naming when focus peaked. Hourly bars of any app use could
     /// not say when someone was most productive.
     private var rhythmTile: some View {
-        let blocks = store.storyRailDay(on: shownDay).blocks
+        let blocks = reading.blocks
         return StoryTile(title: "Time of day", trailing: day.map { Tokens.dayLabel($0) },
                          info: TimeOfDayChart.help) {
             if let headline = TimeOfDayChart.headline(blocks) {

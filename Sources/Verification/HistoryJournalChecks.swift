@@ -303,9 +303,11 @@ enum HistoryJournalChecks {
     }
 
     private static func monthRailAppUse() -> [String] {
-        let line = HistoryPeriodRail.appUseLine(tracked: 59_100)
-        return line == "\(Tokens.duration(59_100)) recorded app use"
-            ? [] : ["the month rail's app use read \"\(line)\""]
+        let mixed = HistorySummary(focused: 9_000, tracked: 59_100, focusedDays: 2, sessions: 2, best: nil)
+        let apps = HistorySummary(focused: 0, tracked: 59_100, focusedDays: 0, sessions: 0, best: nil)
+        let line = "\(Tokens.duration(59_100)) recorded app use"
+        return HistoryPeriodRail.outcome(mixed) == "2h 30m focus · 2 sessions\n" + line
+            && HistoryPeriodRail.outcome(apps) == line ? [] : ["The period lost its focus or app-use summary"]
     }
 
     // MARK: - Render

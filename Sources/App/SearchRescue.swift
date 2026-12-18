@@ -110,7 +110,7 @@ import FoundationModels
         // swallows a kept one would show a chip the model made without its mark.
         let text = (read + phrases + kept).joined(separator: " ")
         let parsed = store.parsedHistoryQuery(text)
-        guard parsed.phrases.map({ String(text[$0.range]) }) == read + phrases,
+        guard !parsed.noOverlap, parsed.phrases.map({ String(text[$0.range]) }) == read + phrases,
               parsed.leftover == kept.joined(separator: " ") else { return }
         undoManager?.registerUndo(withTarget: store) { $0.setHistoryQuery(original) }
         applying = true

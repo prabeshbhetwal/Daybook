@@ -61,10 +61,12 @@ struct StoryChromeBar: View {
     /// A scope pill is the target floor plus the container's 3pt inset each side.
     static var controlRowHeight: CGFloat { AccessibilityMetrics.minimumTargetSize + 6.zoomed }
     var body: some View {
-        HStack(spacing: Tokens.Space.l) {
+        ChromeRowLayout(spacing: 6.zoomed) {
             // The real window controls live here; the bar must not draw its own.
-            TrafficLightGap()
-            backSlot
+            HStack(spacing: 0) {
+                TrafficLightGap()
+                backSlot
+            }
             workspaceControls
             if ChromeSessionControl.isShown(workspace: navigation.workspace) {
                 StorySessionControl(store: store,
@@ -90,9 +92,10 @@ struct StoryChromeBar: View {
                            height: AccessibilityMetrics.minimumTargetSize)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .contentShape(Circle())
+                    .contentShape(.focusEffect, Circle())
                     .hoverHighlight(cornerRadius: Tokens.Radius.capsule)
             }
-            .buttonStyle(PressableStyle())
+            .buttonStyle(PressableStyle(hovers: false))
             .focused($focusedControl, equals: .settings)
             .help(shortcuts.tooltip("Open Settings", for: .openSettings))
             .accessibilityLabel("Settings")
@@ -102,7 +105,8 @@ struct StoryChromeBar: View {
         // control is in it. History has none, and the bar shrank by six
         // points on entry, taking the divider and the page with it.
         .frame(minHeight: Self.controlRowHeight)
-        .padding(.horizontal, Tokens.Space.l)
+        .padding(.leading, Tokens.Space.l)
+        .padding(.trailing, Tokens.Space.xl)
         .padding(.vertical, Tokens.Space.s)
         .background(StoryStyle.canvas)
         // The window buttons sit level with the row's middle, at any zoom.
@@ -180,17 +184,25 @@ struct StoryChromeBar: View {
             }
             .coachAnchor(.sessionControl)
             .storyRenderEvidence(.storyChromeControls)
+            .layoutPriority(1)
             crossLinks
         case .history:
             // History is one list, newest first: the bar names it and offers
             // the calendar. Scrolling replaces paging, so there are no arrows.
-            Text("History")
-                .font(Tokens.Typography.heading)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: Tokens.Space.s)
-            jumpToDate
-                .coachAnchor(.periodNav)
-            Spacer(minLength: Tokens.Space.s)
+            HStack(spacing: Tokens.Space.s) {
+                Text("History")
+                    .font(Tokens.Typography.heading)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: Tokens.Space.s)
+                jumpToDate
+                    .coachAnchor(.periodNav)
+                    .layoutPriority(1)
+                Spacer(minLength: Tokens.Space.s)
+            }
+            .frame(maxWidth: .infinity)
+            .layoutPriority(1)
         }
     }
 
@@ -203,16 +215,13 @@ struct StoryChromeBar: View {
             // The word goes before it would wrap or truncate; the symbol and
             // the help tag stay.
             ViewThatFits(in: .horizontal) {
-                Label("History", systemImage: "clock.arrow.circlepath").fixedSize()
-                Label("History", systemImage: "clock.arrow.circlepath").labelStyle(.iconOnly)
+                toolbarActionLabel(title: "History", systemImage: "clock.arrow.circlepath", withWord: true)
+                toolbarActionLabel(title: "History", systemImage: "clock.arrow.circlepath", withWord: false)
             }
-                .font(Tokens.Typography.label)
-                .padding(.horizontal, Tokens.Space.s)
-                .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-                .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
         .help(shortcuts.tooltip("History", for: .showHistory))
+        .accessibilityLabel("History")
     }
 
     @StateObject private var historyCalendarShown = BoolBox()
@@ -221,14 +230,14 @@ struct StoryChromeBar: View {
     /// there. Each date shows its focus, so the calendar is also a map.
     private var jumpToDate: some View {
         Button { historyCalendarShown.value.toggle() } label: {
-            Label("Go to Date…", systemImage: "calendar")
-                .font(Tokens.Typography.label)
-                .padding(.horizontal, Tokens.Space.s)
-                .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-                .contentShape(Rectangle())
+            ViewThatFits(in: .horizontal) {
+                toolbarActionLabel(title: "Go to Date…", systemImage: "calendar", withWord: true)
+                toolbarActionLabel(title: "Go to Date…", systemImage: "calendar", withWord: false)
+            }
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
         .help(shortcuts.tooltip("Go to Date", for: .goToDate))
+        .accessibilityLabel("Go to Date…")
         .accessibilityHint("Opens the calendar; the day you pick is selected in the list")
         .popover(isPresented: Binding(get: { historyCalendarShown.value },
                                       set: { historyCalendarShown.value = $0 }),
@@ -242,6 +251,79 @@ struct StoryChromeBar: View {
                     navigation.openHistory(day: day)
                     historyCalendarShown.value = false
                 }
+        }
+    }
+
+    /// Toolbar link label shared by History and Go to Date so their symbol voice
+    /// matches Pomodoro, Ask and Settings, and collapses cleanly to a square target.
+    @ViewBuilder private func toolbarActionLabel(title: String, systemImage: String, withWord: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
+        if withWord {
+            HStack(spacing: Tokens.Space.xs) {
+                Image(systemName: systemImage)
+                    .font(Tokens.Typography.control)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(Tokens.Typography.label)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, Tokens.Space.s)
+            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+            .contentShape(shape)
+        } else {
+            Image(systemName: systemImage)
+                .font(Tokens.Typography.control)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .frame(width: AccessibilityMetrics.minimumTargetSize,
+                       height: AccessibilityMetrics.minimumTargetSize)
+                .contentShape(shape)
+        }
+    }
+}
+
+/// Reserve room for the session controls before choosing which utility labels
+/// fit. A plain HStack lets the activity field claim all the spare width, or
+/// lets the labels push Settings beyond the right edge at minimum width.
+private struct ChromeRowLayout: Layout {
+    let spacing: CGFloat
+
+    private func widths(_ available: CGFloat?, _ views: Subviews) -> [CGFloat] {
+        var widths = views.map { ceil($0.sizeThatFits(.unspecified).width) }
+        guard let available, available.isFinite,
+              let primary = views.indices.first(where: { views[$0].priority > 0 }) else { return widths }
+        let room = max(0, available - spacing * CGFloat(views.count - 1))
+        let narrow = ProposedViewSize(width: 0, height: nil)
+        // Leave some readable activity text after fitting the fixed buttons.
+        let minimum = views[primary].sizeThatFits(narrow).width
+        let preferred = min(widths[primary], minimum + 110.zoomed)
+        var remaining = room - widths.reduce(0, +) + widths[primary]
+        for index in views.indices where index > primary && remaining < preferred {
+            let compact = ceil(views[index].sizeThatFits(narrow).width)
+            remaining += widths[index] - compact
+            widths[index] = compact
+        }
+        widths[primary] = max(0, remaining)
+        return widths
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = widths(proposal.width, subviews)
+        let height = subviews.indices.map {
+            subviews[$0].sizeThatFits(ProposedViewSize(width: sizes[$0], height: nil)).height
+        }.max() ?? 0
+        return CGSize(width: sizes.reduce(0, +) + spacing * CGFloat(max(0, sizes.count - 1)), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = widths(bounds.width, subviews)
+        var x = bounds.minX
+        for index in subviews.indices {
+            subviews[index].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
+                                  proposal: ProposedViewSize(width: sizes[index], height: nil))
+            x += sizes[index] + spacing
         }
     }
 }
@@ -288,6 +370,7 @@ struct StorySessionControl: View {
                 .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                 .background(Tokens.Colour.focus, in: Capsule())
                 .contentShape(Capsule())
+                .contentShape(.focusEffect, Capsule())
                 .foregroundStyle(Tokens.Colour.onFocus)
             }
             .buttonStyle(PressableStyle())
@@ -328,6 +411,7 @@ struct StorySessionControl: View {
                 .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                 .background(StoryStyle.focus.opacity(0.12), in: Capsule())
                 .contentShape(Capsule())
+                .contentShape(.focusEffect, Capsule())
             }
             .buttonStyle(PressableStyle())
             .focused(focus, equals: .session)

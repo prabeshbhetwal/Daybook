@@ -15,7 +15,9 @@ enum NameChoice: Equatable {
 enum NameAudit {
     static let maxWords = 4, maxCharacters = 30
 
-    private static let quotes = CharacterSet(charactersIn: "\"'`“”„«»‘’‚‹›")
+    private static let placeholders: Set<String> = [
+        "none", "new", "null", "n/a", "untitled", "untitled session", "no title", "no name", "unknown"
+    ]
 
     /// The words joined by single spaces: the form a name is checked, matched
     /// and returned in, so a stray newline or double space changes nothing.
@@ -29,10 +31,14 @@ enum NameAudit {
         let text = tidy(name)
         let words = text.split(separator: " ").count
         guard (1...maxWords).contains(words), text.count <= maxCharacters,
-              !text.contains(where: \.isNumber),
-              text.rangeOfCharacter(from: quotes) == nil else { return false }
-        let key = SearchWords.fold(text)
-        return SessionNaming.category(named: text) == nil && !appNames.contains { SearchWords.fold($0) == key }
+              text.first?.isLetter == true,
+              text.allSatisfy({ $0.isLetter || " -–&+#/".contains($0) }),
+              LabelAudit.formatCharactersAreJoins(text) else { return false }
+        let visible = LabelAudit.visible(text)
+        let key = SearchWords.fold(visible)
+        return !placeholders.contains(key) && SessionNaming.category(named: text) == nil
+            && (visible == text || SessionNaming.category(named: visible) == nil)
+            && !appNames.contains { SearchWords.fold(LabelAudit.visible(tidy($0))) == key }
     }
 
     /// The name to offer, or nil. A fresh name that equals an earlier one,
@@ -40,16 +46,19 @@ enum NameAudit {
     /// other starts with a capital, as a break's name does, so the name shown
     /// is the name saved. A first word that already has a capital inside it
     /// (iOS, macOS, eBay) is a brand's spelling and is left alone.
-    static func resolve(_ choice: NameChoice, candidates: [NameCandidate], earlierNames: [String],
+    static func resolve(_ choice: NameChoice, candidates: [NameCandidate], earlierNames: @autoclosure () -> [String],
                         appNames: [String]) -> String? {
         switch choice {
         case .earlier(let number):
-            return candidates.indices.contains(number - 1) ? candidates[number - 1].name : nil
+            guard number > 0, number <= candidates.count else { return nil }
+            return candidates[number - 1].name
         case .fresh(let name):
             guard accepts(name, appNames: appNames) else { return nil }
             let text = tidy(name)
-            let key = SearchWords.fold(text)
-            if let earlier = earlierNames.first(where: { SearchWords.fold(tidy($0)) == key }) { return earlier }
+            let key = SearchWords.fold(LabelAudit.visible(text))
+            if let earlier = earlierNames().first(where: { SearchWords.fold(LabelAudit.visible(tidy($0))) == key }) {
+                return tidy(earlier)
+            }
             let brand = text.prefix { $0 != " " }.dropFirst().contains(where: \.isUppercase)
             return brand ? text : text.prefix(1).uppercased() + text.dropFirst()
         case .none:

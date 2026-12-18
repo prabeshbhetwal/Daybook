@@ -97,9 +97,9 @@ enum HistoryRowMenu {
         var title: String { self == .open ? "Open" : "Close" }
     }
 
-    /// An empty period has no body to open, and its header is disabled.
+    /// A date opened through the grid can still be closed when it has no entries.
     static func items(isEmpty: Bool, isOpen: Bool) -> [Item] {
-        isEmpty ? [] : [isOpen ? .close : .open]
+        isOpen ? [.close] : (isEmpty ? [] : [.open])
     }
 }
 

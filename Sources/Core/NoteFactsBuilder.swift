@@ -90,7 +90,8 @@ extension NoteFacts {
             observations.append("Longest stretch: \(compact(longest.worked)) in \(longest.name), "
                                 + "from \(timeOfDay(longest.start, calendar))")
         }
-        return NoteFacts(kind: .day, lines: lines, observations: observations)
+        return NoteFacts(kind: .day, lines: lines, observations: observations,
+                         namedSessions: min(worked.count, namedTotalLimit))
     }
 
     /// The facts for one week or month, or nil when History counts no

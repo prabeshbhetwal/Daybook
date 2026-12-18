@@ -381,8 +381,7 @@ extension SessionStore {
             let seconds = storyRunningFocusSeconds(in: interval)
             if seconds > 0 {
                 candidates.append((seconds: seconds,
-                                   name: engine.sessionName.isEmpty
-                                       ? engine.activeWorkType.displayName : engine.sessionName,
+                                   name: engine.activeWorkType.sessionTitle(named: engine.sessionName),
                                    start: max(running.start, interval.start)))
             }
         }

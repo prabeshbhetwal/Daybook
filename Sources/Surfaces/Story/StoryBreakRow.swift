@@ -78,7 +78,7 @@ struct StoryBreakRow: View, Equatable {
     /// An unnamed break is already called one; only a name the user gave is
     /// worth putting before the explanation.
     static func label(_ name: String) -> String {
-        name.isEmpty || name == "Break"
+        name.allSatisfy(\.isWhitespace) || name == "Break"
             ? "Recorded break, not counted as focus"
             : "\(name) · recorded break, not counted as focus"
     }
@@ -230,7 +230,7 @@ struct StoryBreakRow: View, Equatable {
     @ViewBuilder private var changeMenuItems: some View {
         Button("Leave Uncounted") { choose(.continueSession) }
         if let receipt {
-            Button("Count as Focus in \(receipt.name.isEmpty ? "Unnamed session" : receipt.name) · "
+            Button("Count as Focus in \(receipt.name.allSatisfy(\.isWhitespace) ? "Unnamed session" : receipt.name) · "
                    + receipt.workType.displayName) {
                 choose(.mergeTime)
             }

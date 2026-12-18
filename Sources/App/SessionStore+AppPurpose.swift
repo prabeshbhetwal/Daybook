@@ -1,43 +1,5 @@
 import Foundation
 
-/// Tracks the last observed taxonomy stamp (`purposeOverrides`, `activityRules`,
-/// `dailyGoalItems`) per `SessionStore` instance without adding stored state to
-/// `SessionStore.swift`. Uses native Swift weak references so test stores
-/// deallocate immediately at scope exit.
-private final class TaxonomyStampTracker {
-    private struct Entry {
-        weak var store: SessionStore?
-        var stamp: String
-    }
-
-    private static let lock = NSLock()
-    private static var entries: [ObjectIdentifier: Entry] = [:]
-
-    static func update(_ store: SessionStore, to stamp: String) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        pruneDead()
-        let key = ObjectIdentifier(store)
-        let previous = entries[key]?.store === store ? entries[key]?.stamp : nil
-        entries[key] = Entry(store: store, stamp: stamp)
-        guard let previous else { return false }
-        return previous != stamp
-    }
-
-    static func record(_ store: SessionStore, stamp: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        pruneDead()
-        entries[ObjectIdentifier(store)] = Entry(store: store, stamp: stamp)
-    }
-
-    private static func pruneDead() {
-        if entries.count > 16 {
-            entries = entries.filter { $0.value.store != nil }
-        }
-    }
-}
-
 /// Weak-key cache for `SessionStore.appCategorySuggestions(lookbackDays:)` so
 /// SwiftUI redraws (such as typing in Settings › App categories) never rescan
 /// the full usage archive while keeping `SessionStore` immediately deallocatable.
@@ -110,7 +72,7 @@ extension SessionStore {
         objectWillChange.send()
         engine.store.savePurposeOverrides(PurposeMap.settingOverride(purpose, for: bundleID, in: overrides), at: now())
         invalidateTaxonomyCaches()
-        TaxonomyStampTracker.record(self, stamp: taxonomyChangeStamp)
+        lastTaxonomyStamp = taxonomyChangeStamp
         refresh()
         NotificationCenter.default.post(name: Self.appPurposesDidChange, object: self)
         return previous
@@ -146,11 +108,12 @@ extension SessionStore {
         return computed
     }
 
-    /// Invalidates goal/rail/insight/activity caches and notifies SwiftUI observers
-    /// whenever app categories, activity rules, or daily goals changed via Settings
-    /// (`SettingsModel` writes through `PersistenceStore` + `store.refresh()`).
+    /// Changes to app categories and activity rules can reclassify existing time.
+    /// Editing a goal's target changes no classification.
     func notifyIfTaxonomyChanged() {
-        guard TaxonomyStampTracker.update(self, to: taxonomyChangeStamp) else { return }
+        let stamp = taxonomyChangeStamp
+        guard stamp != lastTaxonomyStamp else { return }
+        lastTaxonomyStamp = stamp
         invalidateTaxonomyCaches()
         objectWillChange.send()
     }
@@ -178,9 +141,6 @@ extension SessionStore {
         let overrides = SessionActivityShape.digest(engine.store.purposeOverrides)
         let purposes = AppPurposeCatalog.shared.generation
         let rules = engine.store.activityRuleVersion
-        let goals = engine.store.dailyGoalItems.map { item in
-            "\(item.id.uuidString):\(item.seconds):\(item.isPaused ? 1 : 0)"
-        }.joined(separator: ",")
-        return "\(overrides)|\(purposes)|\(rules)|\(goals)"
+        return "\(overrides)|\(purposes)|\(rules)"
     }
 }

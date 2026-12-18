@@ -9,6 +9,7 @@ import Foundation
 /// 4. Mid-session breaks nest strictly inside their enclosing session row without absorbing outer breaks.
 enum SessionChronologyTreeChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
+        ("Timeline timing follows the pointer immediately, independently of delayed explanations", timingTips),
         ("SessionChronologyTree folds trivial glances while preserving breaks, gaps, and exact totals",
          coalescesHopsAndPreservesBarriers),
         ("SessionChronologyTree declutters short gaps, brief checks, app spans, and long-day chapters",
@@ -18,6 +19,29 @@ enum SessionChronologyTreeChecks: CheckSuite {
         ("DayStory nests contained mid-session breaks and keeps outer breaks on the main spine",
          midSessionBreakNesting),
     ]
+
+    private static func timingTips() -> [String] {
+        var problems: [String] = []
+        let sizes = MainActor.assumeIsolated { TimingBar.widths([900, 1, 1], space: 100, minimum: 2) }
+        expect(abs(sizes.reduce(0, +) - 100) < 0.001 && sizes.allSatisfy { $0 > 0 },
+               "Tiny categories pushed a pointer target out of bounds", &problems)
+        let tips = TipCenter()
+        tips.enter("explanation")
+        tips.enter("coding", immediately: true)
+        expect(tips.active == "coding", "A category waited for a help delay", &problems)
+        tips.enter("app", immediately: true)
+        tips.leave("coding")
+        expect(tips.active == "app", "Leaving the last segment hid the new timing", &problems)
+        tips.leave("app")
+        expect(tips.active == nil, "A timing stayed visible after exit", &problems)
+        tips.active = "about:Goals"
+        tips.enter("coding", immediately: true)
+        expect(tips.active == "about:Goals", "Hovering closed an info panel", &problems)
+        expect(ProjectedDayStoryColumn.measurementTitle(isToday: true) == "How Daybook measures today"
+               && ProjectedDayStoryColumn.measurementTitle(isToday: false) == "How this day was measured",
+               "The measurement disclosure used the wrong tense", &problems)
+        return problems
+    }
 
     private static func purpose(for bundleID: String) -> AppPurpose {
         switch bundleID {
@@ -114,6 +138,45 @@ enum SessionChronologyTreeChecks: CheckSuite {
         if case .block(let b)? = shortTree.nodes.first {
             expect(!b.isBriefCheck, "tiny live session should not demote its only blocks to brief checks", &problems)
         }
+
+        let later = shortEnd.addingTimeInterval(9)
+        let growing = RecordedActivity(segments: [
+            TimelineSegment(id: UUID(), bundleID: "com.google.antigravity", appName: "Antigravity",
+                            start: t0, end: t0.addingTimeInterval(70)),
+            TimelineSegment(id: UUID(), bundleID: "com.museapp.muse", appName: "Muse",
+                            start: t0.addingTimeInterval(70), end: later)
+        ], spans: [DateInterval(start: t0, end: later)])
+        let updated = SessionChronologyTree.build(activity: growing, purpose: purpose(for:))
+        expect(updated.nodes.last?.id == shortTree.nodes.last?.id && updated.totalActiveSeconds == 129,
+               "A live duration update replaced the hovered app branch", &problems)
+        let recategorised = SessionChronologyTree.build(activity: growing, purpose: { _ in .coding })
+        expect(recategorised.categories.count == 1 && recategorised.categories.first?.seconds == 129,
+               "Reassigning an app left time in the original segment", &problems)
+
+        let state = SessionTreeState()
+        state.seedIfNeeded(tree: shortTree, isHistory: false)
+        state.reconcile(shortTree, choices: [:])
+        state.expandedBlockIDs = []
+        state.reconcile(updated, choices: ["other.app": "coding"])
+        expect(state.expandedBlockIDs.isEmpty, "An unrelated assignment reopened a collapsed branch", &problems)
+        state.filter = .purpose(.coding)
+        let reassigned = SessionChronologyTree.build(activity: growing, purpose: {
+            $0 == "com.museapp.muse" ? .design : .coding
+        })
+        state.reconcile(reassigned, choices: ["com.museapp.muse": "design"])
+        expect(state.filter == .purpose(.coding),
+               "Moving Muse between other categories cleared the Coding filter", &problems)
+        state.filter = .purpose(.design)
+        state.expandedBlockIDs = ["obsolete"]
+        state.expandedSwitchBlockIDs = ["obsolete"]
+        let moved = ["com.museapp.muse": "coding"]
+        state.reconcile(recategorised, choices: moved)
+        expect(state.filter == .all && state.expandedBlockIDs == Set(recategorised.nodes.map(\.id))
+               && state.expandedSwitchBlockIDs.isEmpty,
+               "Reassigning Muse hid its destination or kept stale disclosures", &problems)
+        state.expandedBlockIDs = []
+        state.reconcile(recategorised, choices: moved)
+        expect(state.expandedBlockIDs.isEmpty, "A redraw overrode a manual collapse", &problems)
 
         // Human-readable span & window formatting.
         let sameMin = SessionSpineTreeView.formatSpan(t0, t0.addingTimeInterval(25))
@@ -379,8 +442,14 @@ enum SessionChronologyTreeChecks: CheckSuite {
                 expect(t3.visitCount == 7,
                        "T3 Code should group 7 switches into 1 row, got \(t3.appName) (\(t3.visitCount))", &problems)
                 SelfTest.expectClose(t3.seconds, 330, "grouped T3 Code seconds should stay exact", &problems)
-                let timing = SessionSpineTreeView.formatBriefSwitchTiming(t3)
+                let timing = SessionSpineTreeView.formatAppTiming(t3)
                 expect(timing.hasPrefix("7 switches · "), "multi-switch app should show switch count, got \(timing)", &problems)
+            }
+            for glance in writing.briefSwitchApps {
+                let timing = SessionSpineTreeView.formatAppTiming(glance)
+                let end = glance.firstStart.addingTimeInterval(glance.seconds)
+                expect(timing == SessionSpineTreeView.formatSpan(glance.firstStart, end),
+                       "a quick glance lost its recorded visit times", &problems)
             }
             let preview = SessionSpineTreeView.formatBriefSwitchPreview(writing.briefSwitchApps)
             expect(preview.contains("RestInPID") && preview.contains("Vorssaint"),
@@ -424,6 +493,19 @@ enum SessionChronologyTreeChecks: CheckSuite {
         let part = SessionSpineTreeView.partitionBriefSwitches(manyApps)
         expect(part.primary.count == 4 && part.foldedGlances.count == 2,
                "expected 4 substantial + 2 folded <30s glances, got \(part.primary.count) / \(part.foldedGlances.count)", &problems)
+
+        // The core supplies apps by descending duration. Every app must
+        // remain reachable, including ties and a single overflow item.
+        for seconds in [[50, 45, 40, 35, 30], [50, 45, 40, 35, 30, 30],
+                        [50, 45, 40, 35, 30, 30, 24, 6], [20, 19, 18, 17, 16, 15]] {
+            let apps = seconds.enumerated().map { index, duration in
+                SessionChronologyTree.AppSummary(bundleID: "test.\(index)", appName: "App \(index)",
+                    purpose: .utility, seconds: Double(duration), windows: [], visitCount: 1, firstStart: start)
+            }
+            let split = SessionSpineTreeView.partitionBriefSwitches(apps)
+            expect(split.primary.count == 5 && split.primary + split.foldedGlances == apps,
+                   "Quick glances changed the order, lost an app or exceeded five rows for \(seconds)", &problems)
+        }
 
         // Sidebar goals heading: "Today's goals" only for today, "Daily goals" for past dates.
         expect(StoryRail.goalsTileTitle(isToday: true) == "Today's goals",

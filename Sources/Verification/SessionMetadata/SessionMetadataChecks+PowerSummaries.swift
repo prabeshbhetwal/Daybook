@@ -43,6 +43,11 @@ extension SessionMetadataChecks {
                == "Plugged in · 64% → 64%",
                "external power without charging was labelled as actively charging", &problems)
         let transition = PowerContextSummary.make(observations: chargingTransition, interval: interval)
+        expect(transition?.lastReading?.spoken == "Charging, 81%"
+               && transition?.lastReading?.symbolName == "bolt.fill",
+               "The session card lost the latest state during a charging change", &problems)
+        expect(PowerContextSummary.make(observations: pluggedIn, interval: interval)?.lastReading?.spoken
+               == "Plugged in, 64%", "Plugged in was confused with charging", &problems)
         expect(transition?.headline == "Power changed",
                "a charging-state transition was flattened into one state", &problems)
         expect(transition?.detail?.contains("Charging started or stopped") == true,
@@ -64,6 +69,15 @@ extension SessionMetadataChecks {
                "the charger rating was not shown beside the charging state: \(watted?.headline ?? "nil")",
                &problems)
         expect(watted?.detail == nil, "one charger throughout was qualified: \(watted?.detail ?? "")", &problems)
+        let chargingPaused = [chargingWatts[0], PowerObservation(timestamp: interval.end, source: .external,
+            percentage: 81, charging: .notCharging, adapterWatts: 96)]
+        for outside in [false, true] {
+            let detail = PowerContextSummary.make(observations: chargingPaused, interval: interval,
+                                                  outsideSession: outside)?.detail ?? ""
+            expect(detail.contains("Charging started or stopped") && detail.contains("96 W")
+                   && !detail.contains("for part of"),
+                   "A charging pause implied the charger was disconnected: \(detail)", &problems)
+        }
         let swapped = [
             PowerObservation(timestamp: start, source: .external, percentage: 64,
                              charging: .charging, boundary: .stretchStarted, adapterWatts: 30),
@@ -77,6 +91,14 @@ extension SessionMetadataChecks {
                "the headline did not name the charger in use now", &problems)
         expect(swap?.detail == "Charger changed during this session: 30 W, then 96 W.",
                "a charger change was not qualified: \(swap?.detail ?? "nil")", &problems)
+        let returned = [96, 96, 60, 60, 96].enumerated().map { index, watts in
+            PowerObservation(timestamp: start.addingTimeInterval(Double(index) * 60), source: .external,
+                             percentage: nil, charging: .notCharging, adapterWatts: watts)
+        }
+        let sequence = PowerContextSummary.make(observations: returned, interval: interval)
+        expect(sequence?.headline == "Plugged in · 96 W"
+               && sequence?.detail == "Charger changed during this session: 96 W, then 60 W, then 96 W.",
+               "The charger sequence lost a return or repeated a steady reading", &problems)
         let unpluggedLater = [
             PowerObservation(timestamp: start, source: .external, percentage: 64,
                              charging: .charging, boundary: .stretchStarted, adapterWatts: 96),
@@ -84,6 +106,32 @@ extension SessionMetadataChecks {
                              percentage: 81, charging: .notCharging, boundary: .stretchEnded)
         ]
         let mixed = PowerContextSummary.make(observations: unpluggedLater, interval: interval)
+        expect(mixed?.lastReading?.spoken == "On battery, 81%",
+               "The unplugged card no longer shows battery power", &problems)
+        let partialMains = PowerContextSummary.make(observations: [
+            PowerObservation(timestamp: start, source: .external, percentage: 80, charging: .unknown),
+            PowerObservation(timestamp: interval.end, source: .external, percentage: 81,
+                             charging: .charging, adapterWatts: 96)
+        ], interval: interval)
+        expect(partialMains?.headline == "Plugged in, charging · 96 W · 80% → 81%",
+               "unknown charging status claimed a change or hid the adapter", &problems)
+        let tied = [PowerObservation(timestamp: start, source: .battery, percentage: 63, charging: .notCharging,
+                                     boundary: .stretchEnded),
+                    PowerObservation(timestamp: start, source: .external, percentage: 63, charging: .notCharging,
+                                     boundary: .stretchStarted)]
+        expect(PowerReading.at(start, in: tied.reversed())?.spoken == "On battery, 63%"
+               && PowerContextSummary.make(observations: tied, interval: interval)?.lastReading?.spoken == "On battery, 63%",
+               "the card and report used different readings at the same instant", &problems)
+        let unavailable = PowerObservation(timestamp: start, source: .unknown, percentage: nil, charging: .unknown)
+        expect(PowerContextSummary.make(observations: [unavailable], interval: interval)?.lastReading == nil,
+               "A missing reading would show a power indicator", &problems)
+        let missingEnd = PowerObservation(timestamp: interval.end, source: .unknown, percentage: nil,
+                                          charging: .unknown)
+        let partial = PowerContextSummary.make(observations: [battery[0], missingEnd], interval: interval)
+        expect(partial?.lastReading == nil && partial?.spokenSummary.contains("Power changed") == true
+               && partial?.spokenSummary.contains("unrecorded source") == true
+               && partial?.spokenSummary.contains("Last reading") == false,
+               "A missing last reading hid earlier power information from VoiceOver", &problems)
         expect(mixed?.headline == "Power changed"
                && mixed?.detail == "Power source changed during this session: mains power, battery. "
                + "Plugged into a 96 W charger for part of this session.",

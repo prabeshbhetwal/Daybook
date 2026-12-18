@@ -61,6 +61,10 @@ enum LeisureBlockChecks: CheckSuite {
             r.store.leisureStore.add([LeisureBlock(id: UUID(), start: noon, end: noon.addingTimeInterval(1_200),
                                                    bundleID: player, activity: .media)])
             expect(drawn(), "yesterday, drawn before, did not gain its block", &problems)
+            let previous = r.store.setAppPurpose(.coding, for: player)
+            expect(!drawn(), "An app moved to Coding was still shown as leisure", &problems)
+            r.store.setAppPurpose(previous, for: player)
+            expect(drawn(), "Clearing a category correction lost the earlier observation", &problems)
             return problems
         }
     }

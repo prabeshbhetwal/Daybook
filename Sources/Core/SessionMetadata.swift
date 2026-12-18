@@ -44,6 +44,40 @@ struct PowerObservation: Codable, Equatable, Identifiable {
         self.adapterWatts = adapterWatts
     }
 
+    func sameReading(as other: PowerObservation) -> Bool {
+        timestamp == other.timestamp && source == other.source && percentage == other.percentage
+            && charging == other.charging && boundary == other.boundary && adapterWatts == other.adapterWatts
+    }
+
+    private static func boundaryOrder(_ boundary: PowerCoverageBoundary?) -> Int {
+        switch boundary {
+        case .stretchStarted: return 0
+        case .sourceChanged, nil: return 1
+        case .coverageResumed: return 2
+        case .stretchEnded: return 3
+        }
+    }
+
+    static func earlier(_ left: PowerObservation, _ right: PowerObservation) -> Bool {
+        if left.timestamp != right.timestamp { return left.timestamp < right.timestamp }
+        let leftBoundary = boundaryOrder(left.boundary), rightBoundary = boundaryOrder(right.boundary)
+        return leftBoundary == rightBoundary
+            ? left.id.uuidString < right.id.uuidString : leftBoundary < rightBoundary
+    }
+
+    /// Includes a boundary sample taken immediately after a durable commit
+    /// without changing that sample's factual timestamp.
+    private static let boundaryTolerance: TimeInterval = 2
+
+    func falls(in interval: DateInterval) -> Bool {
+        if timestamp >= interval.start && timestamp <= interval.end { return true }
+        switch boundary {
+        case .stretchStarted: return abs(timestamp.timeIntervalSince(interval.start)) <= Self.boundaryTolerance
+        case .stretchEnded: return abs(timestamp.timeIntervalSince(interval.end)) <= Self.boundaryTolerance
+        case .sourceChanged, .coverageResumed, nil: return false
+        }
+    }
+
     static func normalised(timestamp: Date, source: PowerSourceKind,
                            currentCapacity: Double?, maximumCapacity: Double?,
                            charging: PowerChargingState,
@@ -133,38 +167,31 @@ struct PowerContextSummary: Equatable {
     let headline: String
     let detail: String?
     let symbolName: String
-    /// Includes a boundary sample taken immediately after a durable commit
-    /// without changing that sample's factual timestamp.
-    private static let boundaryTolerance: TimeInterval = 2
+    /// The last sample can still show battery or mains when the summary spans a change.
+    let lastReading: PowerReading?
 
-    static func make(observations: [PowerObservation], interval: DateInterval) -> PowerContextSummary? {
-        let evidence = observations.filter {
-            if $0.timestamp >= interval.start && $0.timestamp <= interval.end { return true }
-            switch $0.boundary {
-            case .stretchStarted:
-                return abs($0.timestamp.timeIntervalSince(interval.start)) <= boundaryTolerance
-            case .stretchEnded:
-                return abs($0.timestamp.timeIntervalSince(interval.end)) <= boundaryTolerance
-            case .sourceChanged, .coverageResumed, nil:
-                return false
-            }
-        }.sorted {
-            $0.timestamp == $1.timestamp ? $0.id.uuidString < $1.id.uuidString
-                : $0.timestamp < $1.timestamp
-        }
-        guard !evidence.isEmpty else { return nil }
+    var spokenSummary: String {
+        guard let detail else { return headline }
+        let latest = lastReading.map { ", Last reading, " + $0.spoken } ?? ""
+        return headline + ", " + detail + latest
+    }
+
+    static func make(observations: [PowerObservation], interval: DateInterval,
+                     outsideSession: Bool = false) -> PowerContextSummary? {
+        let evidence = observations.filter { $0.falls(in: interval) }.sorted(by: PowerObservation.earlier)
+        guard let last = evidence.last else { return nil }
 
         let sources = Set(evidence.map(\.source))
-        let chargingStates = Set(evidence.map(\.charging))
+        let chargingChanged = Set(evidence.map(\.charging)).subtracting([.unknown]).count > 1
         let headline: String
-        if sources.count > 1 || chargingStates.count > 1 {
+        if sources.count > 1 || chargingChanged {
             headline = "Power changed"
         } else {
             var label: String
             switch evidence[0].source {
             case .battery: label = "Using battery"
             case .external:
-                label = evidence[0].charging == .charging ? "Plugged in, charging" : "Plugged in"
+                label = last.charging == .charging ? "Plugged in, charging" : "Plugged in"
                 // The charger in use, if macOS named one. The latest reading
                 // is the one plugged in now; a change is qualified below.
                 if let watts = evidence.compactMap(\.adapterWatts).last {
@@ -184,7 +211,8 @@ struct PowerContextSummary: Equatable {
             }
         }
 
-        let lines = qualifications(evidence, sources: sources, chargingStates: chargingStates)
+        let lines = qualifications(evidence, sources: sources, chargingChanged: chargingChanged,
+                                   context: outsideSession ? "stretch" : "session")
         let detail = lines.isEmpty ? nil : lines.joined(separator: " ")
         let symbolName: String
         if sources.count > 1 { symbolName = "arrow.triangle.2.circlepath" }
@@ -196,7 +224,9 @@ struct PowerContextSummary: Equatable {
             case .unknown: symbolName = "questionmark.circle"
             }
         }
-        return PowerContextSummary(headline: headline, detail: detail, symbolName: symbolName)
+        let hasReading = last.source != .unknown || last.percentage != nil || last.charging == .charging
+        return PowerContextSummary(headline: headline, detail: detail, symbolName: symbolName,
+                                   lastReading: hasReading ? PowerReading(last) : nil)
     }
 
     private static func formatted(_ percentage: Double) -> String {
@@ -217,29 +247,34 @@ struct PowerContextSummary: Equatable {
     /// stretch begun after an Away answer is tagged "coverage resumed" at 0m.
     private static func qualifications(_ evidence: [PowerObservation],
                                        sources: Set<PowerSourceKind>,
-                                       chargingStates: Set<PowerChargingState>) -> [String] {
+                                       chargingChanged: Bool, context: String) -> [String] {
         var lines: [String] = []
         if sources.count > 1 {
             var ordered: [PowerSourceKind] = []
             for observation in evidence where !ordered.contains(observation.source) {
                 ordered.append(observation.source)
             }
-            lines.append("Power source changed during this session: "
+            lines.append("Power source changed during this \(context): "
                          + ordered.map(name).joined(separator: ", ") + ".")
         }
-        if sources.count == 1, chargingStates.subtracting([.unknown]).count > 1 {
-            lines.append("Charging started or stopped during this session.")
+        if sources.count == 1, chargingChanged {
+            lines.append("Charging started or stopped during this \(context).")
         }
         var chargers: [Int] = []
-        for watts in evidence.compactMap(\.adapterWatts) where !chargers.contains(watts) {
+        for watts in evidence.compactMap(\.adapterWatts) where chargers.last != watts {
             chargers.append(watts)
         }
         if chargers.count > 1 {
-            lines.append("Charger changed during this session: "
+            lines.append("Charger changed during this \(context): "
                          + chargers.map { "\($0) W" }.joined(separator: ", then ") + ".")
-        } else if let watts = chargers.first, sources.count > 1 {
-            // The headline says "Power changed"; the charger is not in it.
-            lines.append("Plugged into a \(watts) W charger for part of this session.")
+        } else if let watts = chargers.first, sources.count > 1 || chargingChanged {
+            // Charging can pause on mains. Only a different recorded source
+            // establishes that the charger was used for part of the interval.
+            if sources.contains(.battery) || sources.contains(.ups) {
+                lines.append("Plugged into a \(watts) W charger for part of this \(context).")
+            } else {
+                lines.append("The recorded charger rating was \(watts) W.")
+            }
         }
         return lines
     }

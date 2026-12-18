@@ -36,7 +36,12 @@ extension SessionStore {
     /// The blocks to draw on `day`: each cleared of sessions and held to the ten-minute minimum whole, then cut
     /// to the day, so a run across midnight shows its part on each side however short.
     func leisureBlocks(on day: DateInterval) -> [LeisureBlock] {
-        let blocks = leisureStore.blocks.filter { $0.end > day.start && $0.start < day.end }
+        // Keep the original observation for Undo, but respect a later correction on screen.
+        let overrides = purposeOverrides
+        let blocks = leisureStore.blocks.filter { block in
+            guard block.end > day.start, block.start < day.end else { return false }
+            return (PurposeMap.override(for: block.bundleID, in: overrides) ?? .media) == .media
+        }
         guard let from = blocks.map(\.start).min(), let to = blocks.map(\.end).max() else { return [] }
         var sessions = engine.archive.records.filter { $0.end > from && $0.start < to }
             .map { DateInterval(start: $0.start, end: $0.end) }

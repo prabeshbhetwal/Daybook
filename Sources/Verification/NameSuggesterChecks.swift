@@ -20,6 +20,7 @@ enum NameSuggesterChecks: CheckSuite {
         ("The note line the model reads is one line of at most 200 characters", noteLine),
         ("The model's answer maps to a choice, and anything unreadable to none", answerMapping),
         ("Name it or Keep as is on a session named since is not applied", staleOffer),
+        ("A changed note, replaced offer or disabled model cannot apply a stale name", changedEvidence),
     ]
 
     private typealias Checks = NameSuggestionStoreChecks
@@ -40,12 +41,14 @@ enum NameSuggesterChecks: CheckSuite {
 
     private static func auditFallthrough() -> [String] {
         pair { f, _, b, problems in
-            let calls = Calls()
-            let s = make(f, calls) { n in n == 1 ? .fresh("Sprint 12") : .earlier(1) }
-            run(s)
-            expect(s.current?.session.threadID == b && s.current?.name == "Daybook",
-                   "after a name with a digit, offered \(String(describing: s.current)), not Daybook for yesterday's", &problems)
-            expect(calls.facts.count == 2, "asked \(calls.facts.count) times, not once per session", &problems)
+            for invalid in ["Sprint 12", "...", "None"] {
+                let calls = Calls()
+                let s = make(f, calls) { n in n == 1 ? .fresh(invalid) : .earlier(1) }
+                run(s)
+                expect(s.current?.session.threadID == b && s.current?.name == "Daybook",
+                       "after “\(invalid)”, offered \(String(describing: s.current))", &problems)
+                expect(calls.facts.count == 2, "asked \(calls.facts.count) times, not once per session", &problems)
+            }
         }
     }
 
@@ -241,6 +244,26 @@ enum NameSuggesterChecks: CheckSuite {
             settle(s)
             expect(f.persistence.nameSuggestionKept.isEmpty, "kept \(f.persistence.nameSuggestionKept)", &problems)
             expect(s.current == nil, "after Keep as is, offered \(String(describing: s.current))", &problems)
+        }
+    }
+
+    private static func changedEvidence() -> [String] {
+        pair { f, a, _, problems in
+            let calls = Calls()
+            let s = make(f, calls) { $0 == 1 ? .fresh("Parser work") : .fresh("Release notes") }
+            run(s)
+            guard let first = s.current, let id = first.session.recordIDs.first else {
+                return problems.append("No initial name suggestion")
+            }
+            _ = f.metadata.saveNote("Prepare the release notes", for: id)
+            expect(s.accept(first) == nil, "A changed note accepted the previous title", &problems)
+            settle(s)
+            expect(s.current?.name == "Release notes", "New evidence did not refresh the name", &problems)
+            s.keep(first)
+            expect(f.persistence.nameSuggestionKept.isEmpty, "An old click dismissed a replacement offer", &problems)
+            f.persistence.useAppleIntelligence = false
+            expect(s.accept() == nil && s.current == nil && Checks.target(f, a) != nil,
+                   "A disabled model renamed a session", &problems)
         }
     }
 

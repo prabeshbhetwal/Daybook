@@ -28,6 +28,7 @@ struct HistoryTree: View {
         let insets = StoryStyle.columnInsets(for: density)
         let searched = store.historyFilter.isActive ? store.historyJournal() : nil
         let lens = searched == nil ? nil : store.historyAppLens()
+        let path = searched == nil && !isEmptyArchive ? crumbs : []
         let summary = searched.map { $0.isEmpty ? nil : Self.matchSummary($0) } ?? nil
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
@@ -41,8 +42,8 @@ struct HistoryTree: View {
                     .coachAnchor(.search)
                 // A search replaces the tree, so there is no path to show; and
                 // with nothing open the path is only the headline's own name.
-                if searched == nil, !isEmptyArchive, crumbs.count > 1 {
-                    HistoryPathBar(crumbs: crumbs) { crumb in
+                if path.count > 1 {
+                    HistoryPathBar(crumbs: path) { crumb in
                         switch crumb.focus {
                         case .row(let place): navigation.navigateHistory(to: place)
                         case nil: navigation.navigateHistory(to: nil)
@@ -139,8 +140,11 @@ struct HistoryTree: View {
                         HistorySearchColumn(store: store, navigation: navigation, entries: searched, lens: lens,
                                             onTakeFocus: { treeFocused = true })
                     } else {
-                        headline
-                        HistoryOverviewGrid(store: store, navigation: navigation, link: link)
+                        // The open day has its own headline and a path back to All History.
+                        if navigation.historyOpen.last?.level != .day {
+                            headline
+                            HistoryOverviewGrid(store: store, navigation: navigation, link: link)
+                        }
                         tree
                     }
                 }
@@ -161,10 +165,11 @@ struct HistoryTree: View {
     }
 
     private var headline: some View {
-        let line = HistoryRowText.headline(top: store.historyTop(), summary: store.historySummary(),
+        let summary = store.historySummary()
+        let line = HistoryRowText.headline(top: store.historyTop(), summary: summary,
                                            calendar: SessionStore.historyCalendar)
         return StoryHeadline(eyebrow: line.eyebrow, sentence: line.sentence, facts: line.facts,
-                             highlight: Tokens.duration(store.historySummary().focused))
+                             highlight: Tokens.duration(summary.focused))
             .padding(.horizontal, HistoryRowLayout.inset)
             .id(HistoryPath.topID)
     }
@@ -304,7 +309,7 @@ struct HistoryTree: View {
         var breaks = 0
         var worked: TimeInterval = 0
         for case .day(let day) in entries {
-            sessions += day.sessions
+            sessions += day.matchingSessions
             breaks += day.breaks
             worked += day.focused
         }

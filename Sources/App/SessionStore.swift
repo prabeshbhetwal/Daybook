@@ -11,6 +11,7 @@ final class SessionStore: ObservableObject {
     let metadataArchive: SessionMetadataArchive
     /// Readings taken while idle. A quiet block of the story reads its span.
     let ambientPower: AmbientPowerLog
+    var storyPowerCache: (key: StoryPowerKey, trace: StoryPowerTrace)?
     /// Every break reminder shown and what became of it, and each day's rhythm.
     let breakLog: BreakLog
     /// Completed and early-stopped Pomodoro rounds (`pomodoro-log.json`).
@@ -35,10 +36,10 @@ final class SessionStore: ObservableObject {
     let openForms = OpenForms()
     var lastPowerState: SessionState = .idle
     var lastPowerRecordID: UUID?
-    /// Set on machine wake, consumed by the next power reconcile. Sleep is the
+    /// Set at launch and on wake, consumed by the next power reconcile. Sleep is the
     /// one thing that stops the power monitor while the app is alive; a pause,
     /// an Away answer or a lock does not, and the sidecar must not say it did.
-    var powerCoverageLapsed = false
+    var powerCoverageLapsed = true
     var pendingPowerObservations: [PendingPowerObservation] = []
     var pendingPowerTransfers: [PendingPowerTransfer] = []
     var pendingPowerTransferError: String?
@@ -431,10 +432,11 @@ final class SessionStore: ObservableObject {
             threadID: engine.state == .idle ? nil : engine.activeThreadID)
     }
 
-    /// The dashboard rail's figures for a day History has open.
+    var lastTaxonomyStamp: String?
+    /// One day of figures shared by the Today and History rails.
     var storyRailDayCache: (day: Date, revision: EvidenceRevision, minute: Int,
                             dailyGoal: TimeInterval, agentGoalRule: AgentGoalRule,
-                            live: LiveSessionKey, reading: StoryRailDay)?
+                            live: LiveSessionKey, taxonomy: String, reading: StoryRailDay)?
     /// A day's focus by purpose for activity goals, held like the rail's figures.
     var focusByPurposeCache: (day: Date, revision: EvidenceRevision, minute: Int, overrides: String,
                               live: LiveSessionKey, value: [String: TimeInterval])?

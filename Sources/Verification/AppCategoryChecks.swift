@@ -15,8 +15,66 @@ enum AppCategoryChecks: CheckSuite {
          bundleCaseMatches),
         ("An old session whose detail has expired follows a category changed since its summary was kept",
          staleSummaryFollowsCorrection),
+        ("Restored mixed-case assignments survive lookup, clearing, Undo and reload", restoredOverrides),
+        ("Top apps and activity limits use current evidence with the dashboard hidden", liveRail),
         ("An open Settings list redraws when a card changes an app's category", settingsFollowsCards),
     ]
+
+    private static func restoredOverrides() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let suite = "fc-selftest-restored-purpose-\(UUID())"
+            guard let defaults = MemoryDefaults.suite(named: suite) else { return ["no scratch preferences"] }
+            defer { MemoryDefaults.remove(named: suite) }
+            let id = "com.apple.Terminal", key = id.lowercased()
+            let restored = [id: "design"]
+            expect(PurposeMap.override(for: key, in: restored) == .design
+                   && PurposeMap.override(for: id, in: [id: "design", key: ""]) == nil,
+                   "A restored choice or explicit clear differed before saving", &problems)
+            defaults.set(restored, forKey: "fc.purposeOverrides")
+            defaults.set([id: 123.0], forKey: "fc.purposeOverrideChanges")
+            let persistence = PersistenceStore(defaults: defaults)
+            let clock = TestClock(SelfTest.base)
+            let engine = SessionEngine(store: persistence, archive: SelfTest.makeArchive(clock, records: []),
+                                       schedulesDwell: false, now: { clock.value })
+            let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
+            expect(store.appPurpose(key) == .design && store.appPurpose(id) == .design,
+                   "Settings and recorded use disagreed after restoring a choice", &problems)
+            expect(SessionActivityShape.digest(restored) == SessionActivityShape.digest([key: "design"])
+                   && persistence.purposeOverrideChanges[key] == 123,
+                   "The digest or edit date depended on spelling", &problems)
+            let previous = store.setAppPurpose(nil, for: key)
+            expect(previous == .design && store.appPurpose(id) == .coding && persistence.purposeOverrides == [key: ""]
+                   && persistence.purposeOverrideChanges[key] == clock.value.timeIntervalSinceReferenceDate,
+                   "A lowercased clear was lost or not dated", &problems)
+            store.setAppPurpose(previous, for: id)
+            expect(PersistenceStore(defaults: defaults).purposeOverrides == [key: "design"],
+                   "Undo did not persist one canonical assignment", &problems)
+            expect(PurposeMap.canonicalOverrides([id: "design", key: ""]) == [key: ""],
+                   "An old spelling resurrected a cleared choice", &problems)
+            return problems
+        }
+    }
+
+    private static func liveRail() -> [String] {
+        NameSuggestionStoreChecks.withFixture(records: { _ in [] }) { f, days, problems in
+            let id = "com.apple.Music"
+            f.store.setDashboardVisible(false)
+            f.persistence.dailyGoalItems = [DailyGoalItem(target: .activity("communication"), kind: .limit, seconds: 3_600)]
+            let settings = SettingsModel(store: f.persistence, isTrackingEnabled: true,
+                                         onChange: { f.store.refresh() }, onTrackingChanged: { _ in })
+            let rail = StoryRail(store: f.store, navigation: MainWindowModel(store: f.store), settings: settings)
+            _ = rail.apps
+            let generation = f.store.dashboardReadModelGeneration
+            _ = f.store.usage?.record(AppUsageSession(bundleID: id, appName: "Music",
+                                                       start: days.at(0, 8), end: days.at(0, 8, 15)))
+            expect(rail.apps.first?.bundleID == id && rail.apps.first?.total == 900,
+                   "The hidden dashboard left Top apps stale", &problems)
+            settings.purposeOverrides = PurposeMap.settingOverride(.communication, for: id, in: settings.purposeOverrides)
+            expect(rail.activityLimits.first?.used == 900 && f.store.dashboardReadModelGeneration == generation,
+                   "The new assignment waited for a full dashboard rebuild", &problems)
+        }
+    }
 
     private static func settingsFollowsCards() -> [String] {
         var problems: [String] = []

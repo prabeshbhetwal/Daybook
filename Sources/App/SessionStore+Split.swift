@@ -188,7 +188,7 @@ extension SessionStore {
 
     /// The power readings from the cut on belong to the tail, and come back to the head when it is joined.
     private func powerStep(head: UUID, tail: SessionRecord, toTail: Bool) -> OwedStep {
-        .movePower(from: toTail ? head : tail.id, to: toTail ? tail.id : head, atOrAfter: tail.start)
+        .movePower(from: toTail ? head : tail.id, to: toTail ? tail.id : head, atOrAfter: toTail ? tail.start : .distantPast)
     }
 }
 

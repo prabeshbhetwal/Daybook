@@ -39,15 +39,22 @@ final class TipCenter: ObservableObject {
     /// Which figure the pending show belongs to. Needed by `leave`.
     private var pendingID: String?
 
-    /// Every figure waits out the full delay, including one entered while
+    /// Explanations wait out the full delay, including one entered while
     /// another explanation is already open.
     ///
     /// This deliberately does *not* carry the native-tooltip behaviour where the
     /// first tip is delayed and the rest of a cluster appear at once. Sliding
     /// the pointer down the panel then popped an explanation over every figure
     /// on the way past, which reads as the app shouting rather than answering.
-    func enter(_ id: String) {
+    func enter(_ id: String, immediately: Bool = false) {
         pending?.cancel()
+        if immediately {
+            pending = nil
+            pendingID = nil
+            // Passing over the timeline should never dismiss a clicked info panel.
+            if active?.hasPrefix("about:") != true { active = id }
+            return
+        }
         pendingID = id
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.pendingID == id else { return }
@@ -105,17 +112,36 @@ extension EnvironmentValues {
 
 private struct TipSource: ViewModifier {
     let tip: Tip
+    var immediately = false
+    @State private var hovered = false
     @Environment(\.tipCenter) private var center
 
     func body(content: Content) -> some View {
         content
             .anchorPreference(key: TipKey.self, value: .bounds) {
-                [TipAnchor(tip: tip, bounds: $0)]
+                hovered ? [TipAnchor(tip: tip, bounds: $0)] : []
             }
-            .onHover { $0 ? center.enter(tip.id) : center.leave(tip.id) }
-            .onDisappear { center.leave(tip.id) }
-            // The same words reach VoiceOver, which never sees a hover.
-            .accessibilityHint(tip.detail)
+            .onHover {
+                hovered = $0
+                $0 ? center.enter(tip.id, immediately: immediately) : center.leave(tip.id)
+            }
+            .onDisappear {
+                hovered = false
+                center.leave(tip.id)
+            }
+    }
+}
+
+/// The same app or category may occur in several open sessions. Anchor to
+/// this view's lifetime, independently of the timing text changing under it.
+private struct TimingTip: ViewModifier {
+    let title: String
+    let detail: String
+    @Namespace private var source
+
+    func body(content: Content) -> some View {
+        content.modifier(TipSource(tip: Tip(id: "timing-\(source)", title: title, detail: detail),
+                                   immediately: true))
     }
 }
 
@@ -126,7 +152,7 @@ private struct TipBubble: View {
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
         VStack(alignment: .leading, spacing: 3.zoomed) {
             Text(tip.title)
-                .font(Tokens.Typography.caption)
+                .font(Tokens.Typography.label)
             Text(tip.detail)
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
@@ -153,9 +179,14 @@ private struct TipBubble: View {
 
 extension View {
 
+    func timingTip(_ title: String, _ detail: String) -> some View {
+        modifier(TimingTip(title: title, detail: detail))
+    }
+
     /// Attaches a plain-English explanation to a figure.
     func explains(_ id: String, _ title: String, _ detail: String) -> some View {
         modifier(TipSource(tip: Tip(id: id, title: title, detail: detail)))
+            .accessibilityHint(detail)
     }
 
     /// Draws whichever explanation is active, and publishes the centre to the
@@ -206,6 +237,7 @@ private struct TipLayer: ViewModifier {
             // Never take the pointer. A bubble that can be hovered steals the
             // hover from the figure underneath it and the pair flickers.
             .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 
@@ -214,6 +246,61 @@ private struct TipLayer: ViewModifier {
     }
 }
 
+
+/// The painted line stays thin, but moving a few points above or below it
+/// still reaches the same segment. The bubble itself is drawn at window level.
+struct TimingBar: View {
+    struct Segment {
+        let title: String
+        let seconds: TimeInterval
+        let colour: Color
+
+        init(_ title: String, _ seconds: TimeInterval, _ colour: Color) {
+            self.title = title
+            self.seconds = seconds
+            self.colour = colour
+        }
+
+        init(purpose: AppPurpose, seconds: TimeInterval) {
+            self.init(purpose.displayName, seconds, Tokens.Palette.purpose(purpose))
+        }
+    }
+
+    let segments: [Segment]
+    let height: CGFloat
+    var gap: CGFloat = 2.zoomed
+
+    var body: some View {
+        let visible = segments.filter { $0.seconds > 0 }
+        GeometryReader { proxy in
+            let space = max(0, proxy.size.width - gap * CGFloat(max(0, visible.count - 1)))
+            let widths = Self.widths(visible.map(\.seconds), space: space, minimum: 2.zoomed)
+            HStack(spacing: gap) {
+                ForEach(visible.indices, id: \.self) { index in
+                    let part = visible[index]
+                    part.colour
+                        .frame(width: widths[index])
+                        .contentShape(Rectangle())
+                        .timingTip(part.title, Tokens.preciseDuration(part.seconds))
+                }
+            }
+            .mask(Capsule().frame(height: height))
+        }
+        .frame(height: 16.zoomed)
+        .padding(.vertical, (height - 16.zoomed) / 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(visible.map { "\($0.title) \(Tokens.spent($0.seconds))" }.joined(separator: ", "))
+    }
+
+    /// A tiny segment may need a minimum width. Keep the last one in bounds.
+    static func widths(_ seconds: [TimeInterval], space: CGFloat, minimum: CGFloat) -> [CGFloat] {
+        let total = seconds.reduce(0, +)
+        guard total > 0 else { return Array(repeating: 0, count: seconds.count) }
+        let widths = seconds.map { max(minimum, space * CGFloat($0 / total)) }
+        let sum = widths.reduce(0, +)
+        return sum > space ? widths.map { $0 * space / sum } : widths
+    }
+}
 
 /// One measured height that a view can bind to. `@State` is unavailable on this
 /// toolchain — Command Line Tools ships no SwiftUIMacros plugin — so even a

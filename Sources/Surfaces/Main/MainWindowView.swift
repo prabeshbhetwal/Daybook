@@ -82,6 +82,7 @@ struct MainWindowView: View {
             }
         }
         .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+        .tipLayer(tipCenter)
         // The failure card in the underline mounts with the failure, so the
         // announcement sits here, on the window, which is already there.
         .announcesChanges(to: store.focusOperationFailureAnnouncement)

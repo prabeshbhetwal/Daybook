@@ -150,15 +150,16 @@ enum SessionDigest {
             open = nil
         }
         for item in items {
+            let name = item.name.allSatisfy(\.isWhitespace) ? "" : item.name
             if item.type == .breakTime {
                 entries.append(.rest(RestEntry(id: item.id,
-                                               name: item.name.isEmpty ? "Break" : item.name,
+                                               name: name.isEmpty ? "Break" : name,
                                                start: item.start, end: item.end)))
                 continue
             }
             if let current = open, current.threadID == item.thread {
                 open = DaySession(id: current.id, threadID: current.threadID,
-                                  name: item.name.isEmpty ? current.name : item.name,
+                                  name: name.isEmpty ? current.name : name,
                                   workType: current.workType,
                                   start: current.start, end: max(current.end, item.end),
                                   worked: current.worked + item.worked,
@@ -171,7 +172,7 @@ enum SessionDigest {
             } else {
                 close()
                 open = DaySession(id: item.id, threadID: item.thread,
-                                  name: item.name, workType: item.type,
+                                  name: name, workType: item.type,
                                   start: item.start, end: item.end,
                                   worked: item.worked, stretches: 1,
                                   spans: [DateInterval(start: item.start, end: max(item.start, item.end))],

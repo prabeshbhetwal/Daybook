@@ -147,6 +147,7 @@ extension SelfTest {
             + NameSuggestionNoticeChecks.tests
             + NameMarginChecks.tests
             + NameFinalFixChecks.tests
+            + NameFinalFixChecks.validationTests
             + MidnightDayChecks.tests
             + RecoveryAuditChecks.tests
             + RenameAndReportChecks.tests

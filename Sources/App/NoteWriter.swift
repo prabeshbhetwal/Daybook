@@ -263,18 +263,12 @@ enum NoteState: Equatable {
     // MARK: - The model
 
     /// A fresh session per note: nothing from one period leaks into the next.
-    /// A day and a week or month have a form each, a period's by how many sessions it names (`GeneratedNote.swift`).
+    /// Choose the same count-specific form for a day as for a week or month.
     @available(macOS 26, *)
     private static func generate(_ facts: NoteFacts) async throws -> WrittenNote {
         guard ModelGate.modelAvailable else { throw CocoaError(.featureUnsupported) }
         let session = LanguageModelSession(instructions: instructions)
-        switch facts.kind {
-        case .day:
-            let note = try await session.respond(to: facts.text, generating: GeneratedNote.self, options: options).content
-            return WrittenNote(story: note.story, pattern: note.pattern)
-        case .period:
-            return try await PeriodForm.form(for: facts).write(facts, in: session, options: options)
-        }
+        return try await PeriodForm.form(for: facts).write(facts, in: session, options: options)
     }
 
     /// Greedy: the same facts give the same note, so a failed audit is not

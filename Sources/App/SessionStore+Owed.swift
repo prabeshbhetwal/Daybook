@@ -47,6 +47,8 @@ extension SessionStore {
         case .headSummary(let tail, let shape): result = metadataArchive.setAsideHeadSummary(shape, on: tail)
         case .movePower(let from, let to, let boundary):
             result = metadataArchive.reassignPower(from: from, to: to, atOrAfter: boundary)
+        case .recordPower(let record, let samples):
+            result = metadataArchive.recordAmbientPower(samples, for: record)
         case .forget(let sequence, let filings):
             return forgetRemembered(sequence: sequence, filings: filings)
         }

@@ -227,7 +227,8 @@ extension SessionStore {
     // MARK: - Presentation helpers
 
     var activeIntent: String {
-        engine.sessionName.isEmpty ? "Focus session" : engine.sessionName
+        let name = engine.sessionName
+        return name.allSatisfy(\.isWhitespace) ? "Focus session" : name
     }
 
     var isIdle: Bool { state == .idle }

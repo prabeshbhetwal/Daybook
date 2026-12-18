@@ -129,6 +129,8 @@ enum ReviewNoteFactsChecks: CheckSuite {
         expect(listed.lines.contains("Focus: 2h over 3 sessions"), "three sessions say \(listed.lines)", &problems)
         // A single stretch has nothing to say about stretches.
         let single = NoteFacts.day(dayInput([rows[0]]), calendar: calendar)
+        expect(single?.namedSessions == 1 && counted.namedSessions == 2,
+               "A day must request exactly one slot per distinct activity", &problems)
         expect(single?.observations.contains { $0.hasPrefix("Focus ran as") } == false,
                "one stretch says \(single?.observations ?? [])", &problems)
         return problems

@@ -383,16 +383,15 @@ struct HistorySessionPick: Hashable {
     func toggleHistory(_ place: HistoryPlace) {
         guard let store, let depth = historyDepth(of: place) else { return }
         let parent = depth == 0 ? nil : historyOpen[depth - 1]
-        guard let row = store.historyRows(under: parent).first(where: { $0.place == place }), !row.isEmpty else { return }
+        let closing = historyOpen.indices.contains(depth) && historyOpen[depth] == place
+        guard closing || store.historyRows(under: parent).contains(where: { $0.place == place && !$0.isEmpty }) else { return }
         animated(Tokens.Motion.reveal) {
             historySession = nil
-            if historyOpen.indices.contains(depth), historyOpen[depth] == place {
-                historyOpen = Array(historyOpen.prefix(depth))
-            } else {
-                historyOpen = Array(historyOpen.prefix(depth)) + [place]
-                historyScrollTarget = place.id
-                historyScrollRequest &+= 1
-            }
+            historyOpen = Array(historyOpen.prefix(depth)) + (closing ? [] : [place])
+            // Closing a day restores the overview above the tree. Keep the
+            // row in view, including an empty day reached through the grid.
+            historyScrollTarget = place.id
+            historyScrollRequest &+= 1
             historyFocus = .row(place)
         }
     }

@@ -48,6 +48,7 @@ final class SessionMetadataArchive {
     /// checks cross-session ownership in O(1) without scanning all stored sessions.
     private var observationOwners: [UUID: UUID] = [:]
     private var loadFailure: String?
+    var isReadOnly: Bool { loadFailure != nil }
     private(set) var revision = 0
 
     init(directory: URL = SessionArchive.defaultDirectory,
@@ -81,6 +82,29 @@ final class SessionMetadataArchive {
         return commit(candidate)
     }
 
+    /// Import in one journal write. A removed record kept for Undo still
+    /// owns its sample. Re-logging must preserve that record and give the
+    /// new session its own copy, including when this step is replayed.
+    func recordAmbientPower(_ samples: [PowerObservation], for record: UUID) -> SessionMetadataWriteResult {
+        var seen = Set<UUID>()
+        let existing = cache[record]?.power ?? []
+        var added: [PowerObservation] = []
+        for sample in samples where seen.insert(sample.id).inserted {
+            guard !existing.contains(where: { $0.sameReading(as: sample) }) else { continue }
+            if observationOwners[sample.id] == nil {
+                added.append(sample)
+                continue
+            }
+            added.append(PowerObservation(timestamp: sample.timestamp, source: sample.source,
+                                          percentage: sample.percentage, charging: sample.charging,
+                                          boundary: sample.boundary, adapterWatts: sample.adapterWatts))
+        }
+        return update(record) { metadata in
+            metadata.power.append(contentsOf: added)
+            metadata.power.sort(by: PowerObservation.earlier)
+        }
+    }
+
     @discardableResult
     func appendPower(_ observation: PowerObservation,
                      for recordID: UUID) -> SessionMetadataWriteResult {
@@ -96,7 +120,7 @@ final class SessionMetadataArchive {
             return .saved
         }
         metadata.power.append(observation)
-        metadata.power.sort(by: observationsBefore)
+        metadata.power.sort(by: PowerObservation.earlier)
         let line = JournalLine(reading: .init(recordID: recordID, observation: observation))
         do {
             if snapshotVersion == Self.version, FileManager.default.fileExists(atPath: fileURL.path) {
@@ -116,15 +140,6 @@ final class SessionMetadataArchive {
         revision &+= 1
         compactJournalIfNeeded()
         return .saved
-    }
-
-    private func boundaryOrder(_ boundary: PowerCoverageBoundary?) -> Int {
-        switch boundary {
-        case .stretchStarted: return 0
-        case .sourceChanged, nil: return 1
-        case .coverageResumed: return 2
-        case .stretchEnded: return 3
-        }
     }
 
     @discardableResult
@@ -154,7 +169,7 @@ final class SessionMetadataArchive {
                 destination.power.append(observation)
             }
         }
-        destination.power.sort(by: observationsBefore)
+        destination.power.sort(by: PowerObservation.earlier)
         if source.isEmpty { candidate.removeValue(forKey: sourceID) }
         else { candidate[sourceID] = source }
         candidate[destinationID] = destination
@@ -257,18 +272,10 @@ final class SessionMetadataArchive {
                 observations[observation.id] = observation
             }
             var value = entry
-            value.power = observations.values.sorted(by: observationsBefore)
+            value.power = observations.values.sorted(by: PowerObservation.earlier)
             result[entry.recordID] = value
         }
         return result
-    }
-
-    private func observationsBefore(_ left: PowerObservation,
-                                    _ right: PowerObservation) -> Bool {
-        if left.timestamp != right.timestamp { return left.timestamp < right.timestamp }
-        let leftBoundary = boundaryOrder(left.boundary), rightBoundary = boundaryOrder(right.boundary)
-        return leftBoundary == rightBoundary
-            ? left.id.uuidString < right.id.uuidString : leftBoundary < rightBoundary
     }
 
     /// Publishes a change only once it is durable. With a snapshot on disk, a

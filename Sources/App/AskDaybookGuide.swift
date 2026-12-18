@@ -137,7 +137,7 @@ enum AskDaybookGuide {
             let minRec = DurationText.precise(prefs.minimumRecordedSession)
             let cont = DurationText.compact(prefs.continueWindow)
             let defCat = prefs.defaultWorkType.displayName
-            let overrides = store.purposeOverrides.count
+            let overrides = store.purposeOverrides.values.compactMap(AppPurpose.init(rawValue:)).count
             let text = "Session settings right now: Default category is \(defCat); automatic sessions are \(autoSummary) "
                 + "(stop paused auto session after \(autoStop)); "
                 + "keep sessions longer than \(minRec); offer to continue for \(cont); \(overrides) custom app category override\(overrides == 1 ? "" : "s"). "

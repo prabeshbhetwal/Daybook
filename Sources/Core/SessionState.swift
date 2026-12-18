@@ -212,7 +212,9 @@ struct WorkType: Hashable, Codable, Identifiable, CaseIterable {
 
     var displayName: String { definition.name }
     /// What to call a session: its own name, or its category when it has none.
-    func sessionTitle(named name: String) -> String { name.isEmpty ? displayName : name }
+    func sessionTitle(named name: String) -> String {
+        name.allSatisfy(\.isWhitespace) ? displayName : name
+    }
 
     var symbolName: String { definition.symbolName }
 

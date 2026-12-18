@@ -72,6 +72,8 @@ enum RowMenuAndLongListChecks: CheckSuite {
         var problems: [String] = []
         expect(HistoryRowMenu.items(isEmpty: false, isOpen: false) == [.open], "Closed row", &problems)
         expect(HistoryRowMenu.items(isEmpty: false, isOpen: true) == [.close], "Open row", &problems)
+        expect(HistoryRowMenu.items(isEmpty: true, isOpen: true) == [.close],
+               "Cannot close an empty day reached from the grid", &problems)
         expect(HistoryRowMenu.items(isEmpty: true, isOpen: false).isEmpty,
                "An empty period, whose header is disabled, offered a menu", &problems)
 
@@ -154,6 +156,10 @@ enum RowMenuAndLongListChecks: CheckSuite {
                 canControl: session.isRunning, minimumRecorded: 30)
             return StableSessionCard(signature: signature, card: { fatalError("a check does not draw") })
         }
+        let closed = card(session(running: false, worked: 600))
+        var changed = closed.signature
+        changed.appPurposeGeneration += 1
+        expect(changed != closed.signature, "Renaming an app category left a finished card stale", &problems)
         // One second on: the clock has moved for the running session only.
         expect(card(session(running: false, worked: 600)) == card(session(running: false, worked: 600)),
                "A finished card changed with nothing about it changed", &problems)

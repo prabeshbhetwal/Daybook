@@ -14,7 +14,11 @@ extension SessionStore {
     func nameSuggestionTargets() -> [DaySession] {
         let days = suggestionDays()
         let kept = engine.store.nameSuggestionKept
-        let began = Dictionary(engine.archive.records.map { ($0.id, $0.start) }, uniquingKeysWith: min)
+        // Name It changes every stretch in a joined row. Its first category and
+        // last title alone cannot establish that all of them are eligible.
+        let eligible = Set(engine.archive.records.lazy.filter {
+            $0.start >= days.yesterday && $0.workType.countsAsFocus && $0.name.allSatisfy(\.isWhitespace)
+        }.map(\.id))
         var threads: [UUID: DaySession] = [:]
         for day in [days.yesterday, days.today] {
             for case .session(let piece) in storyDayProjection(on: day, calendar: periodCalendar).sessions {
@@ -22,10 +26,9 @@ extension SessionStore {
             }
         }
         return threads.values.filter {
-            !$0.isRunning && !$0.workType.isBreak && $0.worked >= Self.nameSuggestionMinimumWorked
-                && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            !$0.isRunning && $0.worked >= Self.nameSuggestionMinimumWorked
                 && !kept.contains($0.threadID.uuidString)
-                && !$0.recordIDs.contains { began[$0, default: days.yesterday] < days.yesterday }
+                && !$0.recordIDs.isEmpty && $0.recordIDs.allSatisfy(eligible.contains)
         }.sorted { $0.start > $1.start }
     }
 
@@ -39,6 +42,7 @@ extension SessionStore {
         let evidence = evidenceRevision
         var hasher = Hasher()
         hasher.combine(evidence.sessions)
+        hasher.combine(evidence.catalogue)
         hasher.combine(evidence.metadata)
         hasher.combine(evidence.day)
         hasher.combine(corrections.count)
@@ -53,7 +57,9 @@ extension SessionStore {
         let apps = appUse(historySortedUsage(), within: session.spans)
             .sorted { ($0.value.total, $1.value.name) > ($1.value.total, $0.value.name) }
         let note = journalNote(for: session).map(Self.nameNote)
-        guard !apps.isEmpty || note != nil else { return nil }
+        // Finder or System Settings alone cannot identify the work.
+        guard note != nil || apps.contains(where: { PurposeMap.rule(for: $0.key) != .fixed(.utility) })
+        else { return nil }
         let history = nameHistory()
         let candidates = NameCandidates.rank(
             appSeconds: apps.reduce(into: [:]) { $0[$1.key] = $1.value.total },
@@ -83,9 +89,9 @@ extension SessionStore {
         // The ranking is in the key: a rename elsewhere can tie or overturn it.
         let ranking = candidates.map { "\($0.name)=\($0.score)" }.joined(separator: ",")
         let sessionKey = "\(session.threadID)|\(session.end)|\(session.workType.id)|\(note ?? "")"
-        return NameFacts(text: lines.joined(separator: "\n"), candidates: candidates,
-                         appNames: apps.map(\.value.name),
-                         sessionKey: sessionKey, cacheKey: "\(sessionKey)|\(ranking)")
+        let text = lines.joined(separator: "\n")
+        return NameFacts(text: text, candidates: candidates, appNames: apps.map(\.value.name),
+                         sessionKey: sessionKey, cacheKey: "\(sessionKey)|\(ranking)|\(evidenceRevision.catalogue)|\(text)")
     }
 
     /// "this morning's 1h 20m session", "yesterday evening's 45m session", "last night's 2h session",
@@ -179,9 +185,12 @@ extension SessionStore {
         let usage = historySortedUsage()
         var appNames: [String: String] = [:]
         let entries = engine.archive.records.compactMap { record -> NameHistoryEntry? in
+            guard record.end > from else { return nil }
             let name = record.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard record.end > from, !name.isEmpty, !record.workType.isBreak,
-                  !record.isAuto || rules.contains(SearchWords.fold(name)),
+            // A manual rename of an automatic session clears nameByApp.
+            // Only older records need the rule-name heuristic.
+            guard !name.isEmpty, record.workType.countsAsFocus,
+                  !(record.nameByApp ?? (record.isAuto && !rules.contains(SearchWords.fold(name)))),
                   SessionNaming.category(named: name) == nil else { return nil }
             let apps = appUse(usage, within: [DateInterval(start: record.start, end: max(record.start, record.end))])
             for (bundleID, app) in apps { appNames[bundleID] = app.name }

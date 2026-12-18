@@ -94,16 +94,33 @@ enum SettingsSizingChecks: CheckSuite {
     /// A 14-inch MacBook Pro's default visible area, less the menu bar and the
     /// margin every window keeps to the screen edge.
     private static func settingsFitsLaptopAtLargestZoom() -> [String] {
-        var problems: [String] = []
-        let visible = CGSize(width: 1_512 - InterfaceZoom.screenMargin, height: 945 - 37 - InterfaceZoom.screenMargin)
-        let largest = InterfaceZoom.percents[InterfaceZoom.percents.count - 1]
-        let (width, height, sidebar) = InterfaceZoomChecks.withZoom(largest) {
-            (SettingsLayout.minimumWindowWidth, SettingsLayout.minimumWindowHeight, SettingsLayout.sidebarWidth)
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let visible = CGSize(width: 1_512 - InterfaceZoom.screenMargin, height: 945 - 37 - InterfaceZoom.screenMargin)
+            let largest = InterfaceZoom.percents[InterfaceZoom.percents.count - 1]
+            let (width, height, sidebar) = InterfaceZoomChecks.withZoom(largest) {
+                (SettingsLayout.minimumWindowWidth, SettingsLayout.minimumWindowHeight, SettingsLayout.sidebarWidth)
+            }
+            expect(width <= visible.width, "the minimum width at \(largest)% should fit \(visible.width), got \(width)", &problems)
+            expect(height <= visible.height, "the minimum height at \(largest)% should fit \(visible.height), got \(height)", &problems)
+            expect(width - sidebar >= 400,
+                   "the page beside the sidebar should keep 400 points to read, got \(width - sidebar)", &problems)
+            for percent in InterfaceZoom.percents {
+                let (expanded, rail, minTarget, tile, inset) = InterfaceZoomChecks.withZoom(percent) {
+                    (SettingsLayout.sidebarWidth,
+                     SettingsLayout.sidebarRailWidth,
+                     AccessibilityMetrics.minimumTargetSize,
+                     SettingsPageIconTile.Size.sidebar.dimension,
+                     Tokens.Space.s * 2)
+                }
+                expect(rail < expanded,
+                       "at \(percent)% the collapsed icon rail (\(rail)) should stay narrower than the expanded sidebar (\(expanded))",
+                       &problems)
+                expect(rail - inset >= max(minTarget, tile),
+                       "at \(percent)% the collapsed icon rail target (\(rail - inset)) should fit both the icon (\(tile)) and minimum target (\(minTarget))",
+                       &problems)
+            }
+            return problems
         }
-        expect(width <= visible.width, "the minimum width at \(largest)% should fit \(visible.width), got \(width)", &problems)
-        expect(height <= visible.height, "the minimum height at \(largest)% should fit \(visible.height), got \(height)", &problems)
-        expect(width - sidebar >= 400,
-               "the page beside the sidebar should keep 400 points to read, got \(width - sidebar)", &problems)
-        return problems
     }
 }

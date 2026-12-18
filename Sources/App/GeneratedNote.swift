@@ -1,17 +1,6 @@
 import FoundationModels
 
-/// What the model fills in for a day. The audit reads the figures in both.
-/// Asked for the sessions "in what order", the story retold the list History
-/// already shows; it now names where the time went instead.
-@available(macOS 26, *)
-@Generable struct GeneratedNote {
-    @Guide(description: "One or two sentences on what the day held: the sessions listed under Most time went to, each with its duration exactly as listed, and when the most focus came if an observation says. Quote session names exactly as written. Do not say when each session began.")
-    var story: String
-    @Guide(description: "One sentence on the first listed observation, quoting its figures exactly as listed.")
-    var pattern: String
-}
-
-/// What the model fills in for a week or month. The probe
+/// What the model fills in for a day, week or month. The probe
 /// found these notes dropping their figures ("Thesis for hours"), spelling
 /// them out, and listing sessions "then" as if in order though the facts list
 /// them by time spent. This form is for a period whose facts name three
@@ -46,8 +35,7 @@ import FoundationModels
     var pattern: String
 }
 
-/// Which form a week's or month's note is asked for: one by the number of
-/// sessions its facts name.
+/// Choose the form matching the number of distinct names in the facts.
 @available(macOS 26, *)
 enum PeriodForm: Equatable {
     case solo, pair, trio
@@ -59,13 +47,13 @@ enum PeriodForm: Equatable {
     func write(_ facts: NoteFacts, in session: LanguageModelSession, options: GenerationOptions) async throws -> WrittenNote {
         switch self {
         case .solo:
-            let note = try await session.respond(to: facts.text, generating: GeneratedSoloPeriodNote.self, options: options).content
+            let note = try await session.respond(to: facts.writingPrompt, generating: GeneratedSoloPeriodNote.self, options: options).content
             return WrittenNote(story: note.story, pattern: note.pattern)
         case .pair:
-            let note = try await session.respond(to: facts.text, generating: GeneratedPairPeriodNote.self, options: options).content
+            let note = try await session.respond(to: facts.writingPrompt, generating: GeneratedPairPeriodNote.self, options: options).content
             return WrittenNote(story: note.story, pattern: note.pattern)
         case .trio:
-            let note = try await session.respond(to: facts.text, generating: GeneratedPeriodNote.self, options: options).content
+            let note = try await session.respond(to: facts.writingPrompt, generating: GeneratedPeriodNote.self, options: options).content
             return WrittenNote(story: note.story, pattern: note.pattern)
         }
     }

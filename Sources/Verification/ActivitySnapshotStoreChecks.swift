@@ -122,6 +122,11 @@ extension ActivitySnapshotChecks {
             expect(phases?.credited["coding"] == 600 && phases?.label == .activity(.coding),
                    "as coding, got \(String(describing: phases?.credited)) \(String(describing: phases?.label))", &problems)
             expect(r.store.sessionActivity(for: session)?.fidelity == .appsOnly, "the same without the row", &problems)
+            var withoutIDs = session
+            withoutIDs.recordIDs = []
+            let fallback = r.store.sessionActivity(for: withoutIDs)
+            expect(fallback?.fidelity == .appsOnly && fallback?.credited["coding"] == 600,
+                   "An empty set of saved parts hid recorded app time", &problems)
             return problems
         }
     }

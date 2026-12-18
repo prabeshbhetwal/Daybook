@@ -98,12 +98,14 @@ struct ReportActivityRow: View, Equatable {
                 .font(Tokens.Typography.body)
                 .foregroundStyle(interval.isGap ? AnyShapeStyle(StoryStyle.supportingInk) : AnyShapeStyle(.primary))
                 .lineLimit(1)
-                .help(model.name)
             Spacer(minLength: Tokens.Space.s)
             powerMark
             column(Text(durations: model.duration), width: widths.duration, alignment: .trailing)
         }
         .frame(minHeight: 26.zoomed)
+        .contentShape(Rectangle())
+        .timingTip(model.name, [model.time, model.duration, model.power?.spoken]
+            .compactMap { $0 }.joined(separator: " · "))
         .accessibilityElement(children: .combine)
     }
 
@@ -134,7 +136,6 @@ struct ReportActivityRow: View, Equatable {
             column(Text(model.power?.level ?? ""), width: widths.level, alignment: .trailing)
         }
         .font(Tokens.Typography.body)
-        .help(model.power?.spoken ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.power?.spoken ?? "")
         .accessibilityHidden(model.power == nil)

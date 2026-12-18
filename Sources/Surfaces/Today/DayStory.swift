@@ -212,6 +212,35 @@ struct DayStory: View {
         return (kept, nested)
     }
 
+    /// Interleave pins only after folding and nesting. A plug change can't
+    /// split a quiet run, displace the live session or add time to the day.
+    enum Line: Identifiable {
+        case row(StoryTimelineRow)
+        case power(StoryPowerTrace.Change)
+
+        var id: String {
+            switch self {
+            case .row(let row): return row.id
+            case .power(let change): return "power-" + change.id.uuidString
+            }
+        }
+
+        var order: Date {
+            switch self {
+            case .row(.item(let item)): return item.isLive ? .distantFuture : item.start
+            case .row(.quiet(let run)): return run.moments.first?.start ?? .distantPast
+            case .row(.machineRun(let run)): return run.pins.first?.event.at ?? .distantPast
+            case .power(let change): return change.at
+            }
+        }
+
+        static func merging(_ rows: [StoryTimelineRow], changes: [StoryPowerTrace.Change]) -> [Line] {
+            let lines = rows.map(Line.row)
+            guard !changes.isEmpty else { return lines }
+            return (lines + changes.map(Line.power)).sorted { $0.order > $1.order }
+        }
+    }
+
     var body: some View {
         // Lazy: a long day builds the rows in view, not every row at once.
         // The stack is inside the column's ScrollView, so nothing pins.
@@ -220,17 +249,29 @@ struct DayStory: View {
             let fold = store.engine.store.quietFold
             let rawRows = entries.groupingQuietRuns(minimumRun: fold == 0 ? Int.max : max(2, fold))
             let nested = Self.nestingMidSessionBreaks(rawRows, store: store)
-            let rows = nested.rows
+            let trace = store.storyPower(on: projection?.date ?? store.selectedDay)
+            let rows = Line.merging(nested.rows, changes: trace.changes)
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                 let isFirst = index == 0
                 let isLast = index == rows.count - 1
                 switch row {
-                case .item(let item):
-                    timelineRow(item, nestedBreaks: nested.breaksBySessionKey,
+                case .power(let change):
+                    let pin = StoryPin(symbol: change.reading.symbolName, tint: StoryStyle.supportingInk)
+                    let time = Tokens.timeOfDayOnly(change.at)
+                    storyRow(time: change.at, tint: pin.tint, dotSize: 5.zoomed, pin: pin,
+                             isFirst: isFirst, isLast: isLast, bottomPadding: Tokens.Space.xs) {
+                        Text(showsTimes ? change.title : time + " · " + change.title)
+                            .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                            .padding(.vertical, 10.zoomed)
+                            .timingTip(time + " · " + change.title, change.reading.spoken)
+                            .accessibilityLabel(time + ", " + change.title + ", " + change.reading.spoken)
+                    }
+                case .row(.item(let item)):
+                    timelineRow(item, trace: trace, nestedBreaks: nested.breaksBySessionKey,
                                 isFirst: isFirst, isLast: isLast)
-                case .quiet(let run):
-                    quietRow(run, isFirst: isFirst, isLast: isLast)
-                case .machineRun(let run):
+                case .row(.quiet(let run)):
+                    quietRow(run, trace: trace, isFirst: isFirst, isLast: isLast)
+                case .row(.machineRun(let run)):
                     storyRow(time: run.pins.first?.event.at ?? store.selectedDay, tint: .secondary, // ink: quiet, a dot on the story's rule
                              dotSize: 5.zoomed, pin: run.ruleKind?.pin, isFirst: isFirst, isLast: isLast) {
                         StoryMachineRunCard(run: run, isOpen: opened.ids.contains(run.id),
@@ -265,17 +306,23 @@ struct DayStory: View {
 
     /// A run of quiet intervals as one row. Open, it shows every original row
     /// unchanged — the time is never hidden, only folded.
-    @ViewBuilder private func quietRow(_ run: StoryQuietRun,
+    @ViewBuilder private func quietRow(_ run: StoryQuietRun, trace: StoryPowerTrace,
                                        isFirst: Bool, isLast: Bool) -> some View {
         let key = "quiet-" + run.id
         let isOpen = opened.ids.contains(key)
+        let power = run.span.flatMap { store.ambientPowerSummary(within: $0, trace: trace) }
         storyRow(time: run.moments.first?.start ?? store.selectedDay,
                  tint: .secondary, dotSize: 5.zoomed, isFirst: isFirst, isLast: isLast) { // ink: quiet, a dot on the story's rule
             Button { toggle(key) } label: {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
-                    Text(run.summary)
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
+                    VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                        Text(run.summary)
+                        if let power {
+                            Label(power.headline, systemImage: power.symbolName)
+                            if isOpen, let detail = power.detail { Text(detail) }
+                        }
+                    }
+                    .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                     Spacer(minLength: Tokens.Space.xs)
                     Image(systemName: "chevron.right")
                         .font(Tokens.Typography.caption)
@@ -286,14 +333,14 @@ struct DayStory: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(StoryPressStyle(hovers: true))
-            .accessibilityLabel(run.span.map { "\(run.summary), \(Tokens.timeRange($0.start, $0.end))" }
-                                ?? run.summary)
+            .accessibilityLabel((run.span.map { "\(run.summary), \(Tokens.timeRange($0.start, $0.end))" }
+                                ?? run.summary) + (power.map { ". Power, " + $0.spokenSummary } ?? ""))
             .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
             .accessibilityHint(isOpen ? "Fold these stretches" : "Show these stretches")
         }
         if isOpen {
             ForEach(Array(run.moments.enumerated()), id: \.element.id) { index, moment in
-                timelineRow(.moment(moment), isFirst: false,
+                timelineRow(.moment(moment), trace: trace, isFirst: false,
                             isLast: isLast && index == run.moments.count - 1)
                     .transition(Tokens.Motion.transition(Tokens.Motion.unfold,
                                                          reduceMotion: reduceMotion))
@@ -301,7 +348,7 @@ struct DayStory: View {
         }
     }
 
-    @ViewBuilder private func timelineRow(_ item: StoryTimelineItem,
+    @ViewBuilder private func timelineRow(_ item: StoryTimelineItem, trace: StoryPowerTrace,
                                           nestedBreaks: [String: [SessionChronologyTree.BreakNode]] = [:],
                                           isFirst: Bool, isLast: Bool) -> some View {
         switch item {
@@ -312,7 +359,7 @@ struct DayStory: View {
                     storyRow(time: span.start, tint: .secondary, dotSize: 5.zoomed, pin: reason.pin, // ink: quiet, a dot on the story's rule
                              isFirst: isFirst, isLast: isLast) {
                         StoryGapCard(span: span, reason: reason, anatomy: store.gapAnatomy(of: span),
-                                     power: store.ambientPowerSummary(within: span),
+                                     power: store.ambientPowerSummary(within: span, trace: trace),
                                      isOpen: opened.ids.contains(item.id),
                                      onToggle: { toggle(item.id) })
                     }
@@ -326,6 +373,7 @@ struct DayStory: View {
                     storyRow(time: span.start, tint: Tokens.Palette.appUse, dotSize: 7.zoomed,
                              isFirst: isFirst, isLast: isLast) {
                         StoryLooseAppUse(store: store, span: span, seconds: seconds,
+                                         power: store.ambientPowerSummary(within: span, trace: trace),
                                          isHistory: isHistory,
                                          isOpen: opened.ids.contains(item.id),
                                          onToggle: { toggle(item.id) })
@@ -400,13 +448,14 @@ struct DayStory: View {
                 session: session, isCurrentStoryDay: isCurrentStoryDay, store: store)
             let detail = isOpen ? store.openSessionDetail(session, in: projection) : nil
             let sessionBreaks = nestedBreaks[key] ?? []
+            let overrides = store.purposeOverrides
             let chronologyTree = isOpen ? SessionChronologyTree.build(
                 activity: detail?.activity,
                 nestedBreaks: sessionBreaks,
-                purpose: { store.appPurpose($0) }) : nil
+                purpose: { PurposeMap.shownPurpose(for: $0, overrides: overrides) }) : nil
             let recordIDs = session.recordIDs.isEmpty ? [session.id] : session.recordIDs
             let sessionSpan = DateInterval(start: session.start, end: max(session.start, session.end))
-            let power = store.powerSummary(for: recordIDs, interval: sessionSpan)
+            let power = store.powerSummary(for: recordIDs, interval: sessionSpan, spans: session.spans)
             let canRemove = !isHistory && store.canRemoveSession(session)
             let removeBlockReason = isHistory ? nil : store.removalBlockReason(for: session)
             let noteFacts = SessionCardSignature.noteFacts(of: recordIDs, in: store)
@@ -428,8 +477,9 @@ struct DayStory: View {
                 isHistory: isHistory, canRemove: canRemove, removeBlockReason: removeBlockReason,
                 pauseTitle: live.pauseTitle, canControl: live.canControl,
                 minimumRecorded: store.engine.store.minimumRecordedSession, origin: origin, aiMark: aiMark,
-                purposeOverrides: store.purposeOverrides,
+                purposeOverrides: overrides,
                 catalogueGeneration: store.evidenceRevision.catalogue,
+                appPurposeGeneration: AppPurposeCatalog.shared.generation,
                 nestedBreaks: sessionBreaks)
             let manageAppCategory: ((String) -> Void)? = onManageAppCategory
                 ?? openAppCategories.map { open in { open($0) } }
@@ -584,6 +634,7 @@ struct DayStory: View {
                     Button("Start Focus") { store.start() }
                         .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
                         .help("Start a focus session")
+                        .storyRenderEvidence(.dayStartFocus)
                 }
             }
             .padding(.vertical, Tokens.Space.m)
@@ -711,33 +762,19 @@ struct SessionEntryCard: View {
                     // kept its glyphs (see ClockText). A finished total changes
                     // rarely and rolls. Hidden from VoiceOver here so the
                     // header is spoken once without per-second announcements.
-                    HStack(alignment: .center, spacing: Tokens.Space.s) {
-                        Group {
-                            if clock != nil {
-                                if let liveStore = metadataStore,
-                                   liveStore.state != .idle,
-                                   session.recordIDs.contains(liveStore.engine.activeRecordID) {
-                                    LiveSessionCardClockText(clock: liveStore.clock,
-                                                             isMergedThread: session.stretches > 1,
-                                                             fallback: session.worked)
-                                } else {
-                                    ClockText(seconds: session.worked)
-                                }
-                            } else {
-                                Text(Tokens.preciseDuration(session.worked))
-                                    .contentTransition(.numericText())
+                    VStack(alignment: .trailing, spacing: Tokens.Space.xs) {
+                        duration
+                        if let powerSummary, let reading = powerSummary.lastReading {
+                            ViewThatFits(in: .horizontal) {
+                                Label(reading.spoken, systemImage: reading.symbolName)
+                                if !reading.level.isEmpty { Label(reading.level, systemImage: reading.symbolName) }
+                                Image(systemName: reading.symbolName)
                             }
-                        }
-                        .font(Tokens.Typography.body.weight(clock == nil ? .regular : .semibold)
-                            .monospacedDigit())
-                        .foregroundStyle(clock == nil ? AnyShapeStyle(StoryStyle.supportingInk)
-                                                      : AnyShapeStyle(StoryStyle.workTypeInk(session.workType)))
-                        // One glyph turned, as History's rows do: the two
-                        // glyphs differ in width and moved the time beside them.
-                        Image(systemName: "chevron.right")
-                            .font(Tokens.Typography.caption)
+                            .font(Tokens.Typography.caption.monospacedDigit())
                             .foregroundStyle(StoryStyle.supportingInk)
-                            .rotationEffect(.degrees(isOpen ? 90 : 0))
+                            .timingTip("Last reading · " + reading.spoken,
+                                       [powerSummary.headline, powerSummary.detail].compactMap { $0 }.joined(separator: ". "))
+                        }
                     }
                     .accessibilityHidden(true)
                 }
@@ -857,6 +894,37 @@ struct SessionEntryCard: View {
         }
     }
 
+    private var duration: some View {
+        HStack(alignment: .center, spacing: Tokens.Space.s) {
+            Group {
+                if clock != nil {
+                    if let liveStore = metadataStore,
+                       liveStore.state != .idle,
+                       session.recordIDs.contains(liveStore.engine.activeRecordID) {
+                        LiveSessionCardClockText(clock: liveStore.clock,
+                                                 isMergedThread: session.stretches > 1,
+                                                 fallback: session.worked)
+                    } else {
+                        ClockText(seconds: session.worked)
+                    }
+                } else {
+                    Text(Tokens.preciseDuration(session.worked))
+                        .contentTransition(.numericText())
+                }
+            }
+            .font(Tokens.Typography.body.weight(clock == nil ? .regular : .semibold)
+                .monospacedDigit())
+            .foregroundStyle(clock == nil ? AnyShapeStyle(StoryStyle.supportingInk)
+                                          : AnyShapeStyle(StoryStyle.workTypeInk(session.workType)))
+            // One glyph turned, as History's rows do: the two
+            // glyphs differ in width and moved the time beside them.
+            Image(systemName: "chevron.right")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .rotationEffect(.degrees(isOpen ? 90 : 0))
+        }
+    }
+
     /// Everything the closed card shows, in one sentence: the hidden duration
     /// button's figures are said here instead.
     private var accessibilityLabel: String {
@@ -869,7 +937,7 @@ struct SessionEntryCard: View {
         parts.append(Tokens.spent(session.worked))
         if session.stretches > 1 { parts.append("\(session.stretches) stretches") }
         if let pomodoroSummary { parts.append(pomodoroSummary) }
-        if let powerSummary { parts.append(powerSummary.headline) }
+        if let powerSummary { parts.append(powerSummary.spokenSummary) }
         if let origin { parts.append(origin.sentence) }
         return parts.joined(separator: ", ")
     }

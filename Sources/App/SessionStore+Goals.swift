@@ -207,6 +207,9 @@ extension SessionStore {
                     .map { DailyGoalList.dayKey($0, calendar: calendar) }
             })
             engine.store.goalSnapshotsByDay = snapshots.filter { keep.contains($0.key) }
+            // The goal rows read the new targets directly. Keep category
+            // suggestions, app rankings and recorded credit warm on an edit.
+            if let previous = goalSnapshotToday, previous.items != items { objectWillChange.send() }
             goalSnapshotToday = (key, items)
         }
         // Not until the new day is five minutes old: quiet time before midnight is

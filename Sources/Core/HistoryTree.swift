@@ -177,9 +177,10 @@ enum HistoryTreeBuilder {
 
     /// One row's figures from the days in its span. `live` stands in for its
     /// own day, so today's running figures reach a row without the index
-    /// being rebuilt.
+    /// being rebuilt. Summaries and best-period comparisons don't draw bars,
+    /// so they can skip the second walk of the days.
     static func row(_ place: HistoryPlace, byDate: [Date: HistoryDay], live: HistoryDay? = nil,
-                    calendar: Calendar) -> HistoryRow {
+                    calendar: Calendar, includeBars: Bool = true) -> HistoryRow {
         let liveDay = live.map { calendar.startOfDay(for: $0.date) }
         var focused: TimeInterval = 0, tracked: TimeInterval = 0
         var focusedDays = 0, unattributedSessions = 0
@@ -202,7 +203,8 @@ enum HistoryTreeBuilder {
         return HistoryRow(place: place, focused: focused, tracked: tracked, focusedDays: focusedDays,
                           sessions: seenThreads.count + unattributedSessions,
                           mainWorkType: WorkTypeShare.shares(from: byType).first?.workType,
-                          hasEvidence: evidence, bars: bars(for: place, byDate: byDate, live: live, calendar: calendar))
+                          hasEvidence: evidence,
+                          bars: includeBars ? bars(for: place, byDate: byDate, live: live, calendar: calendar) : [])
     }
 
     /// A year's bars are its months; a month's or week's are its days; a
@@ -240,7 +242,7 @@ enum HistoryTreeBuilder {
     static func summary(top: HistoryTop, byDate: [Date: HistoryDay], live: HistoryDay? = nil,
                         calendar: Calendar) -> HistorySummary {
         let whole = row(HistoryPlace(level: top.place?.level ?? .year, span: top.span), byDate: byDate, live: live,
-                        calendar: calendar)
+                        calendar: calendar, includeBars: false)
         return HistorySummary(focused: whole.focused, tracked: whole.tracked, focusedDays: whole.focusedDays,
                               sessions: whole.sessions,
                               best: best(bestLevel(for: top), in: top.span, byDate: byDate, live: live,
@@ -256,7 +258,8 @@ enum HistoryTreeBuilder {
         while cursor < span.end {
             let whole = period(level, containing: cursor, calendar: calendar)
             if let part = whole.intersection(with: span), part.duration > 0 {
-                let candidate = row(HistoryPlace(level: level, span: part), byDate: byDate, live: live, calendar: calendar)
+                let candidate = row(HistoryPlace(level: level, span: part), byDate: byDate, live: live,
+                                    calendar: calendar, includeBars: false)
                 if candidate.focused > (best?.focused ?? 0) { best = (candidate.place, candidate.focused) }
             }
             cursor = whole.end
@@ -285,13 +288,14 @@ enum HistoryTreeBuilder {
             sessions = summary.sessions
         } else {
             sessions = row(HistoryPlace(level: top.place?.level ?? .year, span: top.span),
-                           byDate: byDate, live: live, calendar: calendar).sessions
+                           byDate: byDate, live: live, calendar: calendar, includeBars: false).sessions
         }
         let focusedDays = summary.focusedDays - ((was?.focused ?? 0) > 0 ? 1 : 0) + (live.focused > 0 ? 1 : 0)
         let level = bestLevel(for: top)
         let unit = period(level, containing: today, calendar: calendar).intersection(with: top.span)
             ?? DateInterval(start: today, end: dayAfter(today, calendar: calendar))
-        let candidate = row(HistoryPlace(level: level, span: unit), byDate: byDate, live: live, calendar: calendar)
+        let candidate = row(HistoryPlace(level: level, span: unit), byDate: byDate, live: live,
+                            calendar: calendar, includeBars: false)
         var best = summary.best
         if best?.place == candidate.place {
             if candidate.focused >= (best?.focused ?? 0) {

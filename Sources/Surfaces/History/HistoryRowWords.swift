@@ -71,7 +71,7 @@ enum HistoryRowText {
             figure = row.focused > 0 ? "\(Tokens.spent(row.focused)) across \(days)" : "no focus recorded"
         }
         var parts = [name, figure] + (detailLine.map { [$0] } ?? []) + [row.place.level.spokenName, "level \(depth + 1)"]
-        if !row.isEmpty { parts.append(isOpen ? "expanded" : "collapsed") }
+        if isOpen || !row.isEmpty { parts.append(isOpen ? "expanded" : "collapsed") }
         return parts.joined(separator: ", ")
     }
 

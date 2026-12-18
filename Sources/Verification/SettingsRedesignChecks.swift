@@ -175,16 +175,65 @@ enum SettingsRedesignChecks: CheckSuite {
                    && !settings.offersHandOff,
                    "Restore Defaults resets every configurable page cleanly", &problems)
 
-            // Render Tessera SettingsView in both normal and Hybrid Search modes,
-            // and verify unified full-size titlebar chrome + centred search pill in a real NSWindow.
+            // Render SettingsView in both expanded and collapsed icon-rail modes
+            // across normal and Hybrid Search states, and verify unified full-size
+            // titlebar chrome + centred search pill + scrollable rail in a real NSWindow.
             let nav = MainWindowModel(opening: .story)
-            for query in ["", "dark mode"] {
-                nav.settingsQuery = query
-                let host = NSHostingView(rootView: SettingsView(model: settings, navigation: nav, scrolls: false)
-                    .frame(width: SettingsLayout.sheetWidth, height: SettingsLayout.sheetHeight))
-                host.frame = NSRect(x: 0, y: 0, width: SettingsLayout.sheetWidth, height: SettingsLayout.sheetHeight)
-                host.layoutSubtreeIfNeeded()
-                expect(host.fittingSize.height > 0, "SettingsView failed layout for query '\(query)'", &problems)
+            for collapsed in [false, true] {
+                for query in ["", "dark mode"] {
+                    nav.settingsQuery = query
+                    let width = collapsed ? SettingsLayout.minimumWindowWidth : SettingsLayout.sheetWidth
+                    let host = NSHostingView(rootView: SettingsView(model: settings,
+                                                                    navigation: nav,
+                                                                    scrolls: false,
+                                                                    sidebarCollapsed: collapsed)
+                        .frame(width: width, height: SettingsLayout.sheetHeight))
+                    host.frame = NSRect(x: 0, y: 0, width: width, height: SettingsLayout.sheetHeight)
+                    host.layoutSubtreeIfNeeded()
+                    expect(host.fittingSize.height > 0,
+                           "SettingsView failed layout for query '\(query)' (collapsed=\(collapsed))",
+                           &problems)
+                }
+            }
+
+            // Selecting a page through pageBinding clears active search and navigates cleanly.
+            nav.settingsQuery = "dark mode"
+            let bindingView = SettingsView(model: settings, navigation: nav, scrolls: false, sidebarCollapsed: true)
+            let binding = bindingView.pageBinding(in: SettingsPage.allCases)
+            binding.wrappedValue = .pomodoro
+            expect(nav.settingsQuery.isEmpty && nav.settingsSection == .pomodoro,
+                   "Selecting a page from the Settings sidebar clears search and activates that page", &problems)
+
+            // Real NSWindow check (collapsed rail at minimum height): icon rail stays
+            // mounted at sidebarRailWidth and scrolls vertically instead of hiding.
+            let railWindow = NSWindow(
+                contentRect: NSRect(x: -10_000, y: -10_000,
+                                    width: SettingsLayout.minimumWindowWidth,
+                                    height: SettingsLayout.minimumWindowHeight),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered, defer: false)
+            railWindow.isReleasedWhenClosed = false
+            defer { railWindow.close() }
+            let railHost = NSHostingView(rootView: SettingsView(model: settings,
+                                                                navigation: nav,
+                                                                scrolls: true,
+                                                                sidebarCollapsed: true))
+            railHost.frame = NSRect(x: 0, y: 0,
+                                    width: SettingsLayout.minimumWindowWidth,
+                                    height: SettingsLayout.minimumWindowHeight)
+            railWindow.contentView = railHost
+            railHost.layoutSubtreeIfNeeded()
+            _ = InstalledAppCatalog.turnRunLoop(until: { false }, timeout: 0.15)
+            railHost.layoutSubtreeIfNeeded()
+            let railScrolls = findScrollViews(in: railHost)
+                .filter { $0.frame.width > 0 && $0.frame.width <= SettingsLayout.sidebarRailWidth + 2 }
+            expect(!railScrolls.isEmpty,
+                   "Collapsed Settings sidebar should keep a mounted icon-rail NSScrollView", &problems)
+            if let railScroll = railScrolls.first {
+                let docHeight = railScroll.documentView?.frame.height ?? 0
+                expect(docHeight > railScroll.contentView.bounds.height,
+                       "Collapsed icon rail should scroll at minimum window height (doc=\(docHeight), clip=\(railScroll.contentView.bounds.height))",
+                       &problems)
             }
 
             // Real NSWindow check: Settings chrome must enable fullSizeContentView,
@@ -290,5 +339,14 @@ enum SettingsRedesignChecks: CheckSuite {
             if let found = findTextField(in: child) { return found }
         }
         return nil
+    }
+
+    private static func findScrollViews(in view: NSView) -> [NSScrollView] {
+        var result: [NSScrollView] = []
+        if let scroll = view as? NSScrollView { result.append(scroll) }
+        for child in view.subviews {
+            result.append(contentsOf: findScrollViews(in: child))
+        }
+        return result
     }
 }

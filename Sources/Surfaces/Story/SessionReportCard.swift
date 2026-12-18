@@ -5,33 +5,38 @@ import SwiftUI
 /// nothing in it changes while the card is open, though the store publishes
 /// every second. A running session's is rebuilt as it grows.
 final class SessionReportCache: ObservableObject {
-    private var built: (report: SessionReport, list: ReportActivityList, categories: String, metadata: Int, zoomPercent: Int)?
+    private struct ReportKey: Equatable {
+        let evidence: SessionStore.EvidenceRevision
+        let overrides: String
+        let appCatalogue: UInt64
+        let tracking: Bool
+        let zoomPercent: Int
+    }
+    private var built: (key: ReportKey, report: SessionReport, list: ReportActivityList)?
 
-    /// Kept until the session, an app's category, stretch notes, or interface zoom changes:
-    /// edits made from the report itself redraw its lines at once, and a zoom change
-    /// re-measures visit-timeline column widths so timestamps and durations never clip.
+    /// Evidence includes stretch notes, usage, beats and the work type catalogue.
+    /// Zoom changes re-measure visit-timeline column widths.
     func build(for session: DaySession, store: SessionStore,
                zoomPercent: Int = ZoomModel.shared.percent) -> (report: SessionReport, list: ReportActivityList) {
-        let categories = SessionActivityShape.digest(store.purposeOverrides)
-        let metadata = store.evidenceRevision.metadata
-        if !session.isRunning, let built,
-           built.report.session == session,
-           built.categories == categories,
-           built.metadata == metadata,
-           built.zoomPercent == zoomPercent {
+        let key = ReportKey(evidence: store.evidenceRevision,
+                            overrides: SessionActivityShape.digest(store.purposeOverrides),
+                            appCatalogue: AppPurposeCatalog.shared.generation,
+                            tracking: store.isTrackingEnabled, zoomPercent: zoomPercent)
+        if !session.isRunning, let built, built.report.session == session, built.key == key {
             return (built.report, built.list)
         }
         let report = SessionReport.make(for: session, store: store)
         let list = ReportActivityList.make(
             listed: report.listedIntervals, power: report.power(for:),
             gapTitle: { report.gapReasons[$0.id]?.title ?? "Not recorded" })
-        built = (report, list, categories, metadata, zoomPercent)
+        built = (key, report, list)
         return (report, list)
     }
 
     /// What `aiReport` reads of the session and the settings: not its length, which grows while it runs.
     private struct AIKey: Equatable {
         let recordIDs: [UUID], isRunning: Bool, workType: WorkType, aiOn: Bool
+        let appCatalogue: UInt64
     }
     private var ai: (key: AIKey, revision: SessionStore.EvidenceRevision, report: AISessionReport)?
     private var aiWatch: AnyCancellable?
@@ -47,7 +52,7 @@ final class SessionReportCache: ObservableObject {
             }
         }
         let key = AIKey(recordIDs: session.recordIDs, isRunning: session.isRunning, workType: session.workType,
-                        aiOn: store.appleIntelligenceEnabled)
+                        aiOn: store.appleIntelligenceEnabled, appCatalogue: AppPurposeCatalog.shared.generation)
         let revision = store.evidenceRevision
         if let ai, ai.key == key, ai.revision.sameArchive(as: revision) { return ai.report }
         let report = store.aiReport(for: session)
@@ -58,6 +63,8 @@ final class SessionReportCache: ObservableObject {
 
 struct SessionReportCard: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var workTypes = WorkTypeCatalog.shared
+    @ObservedObject private var appPurposes = AppPurposeCatalog.shared
     let session: DaySession
     let onClose: () -> Void
     @StateObject private var cache = SessionReportCache()
