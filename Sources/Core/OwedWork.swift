@@ -11,13 +11,17 @@ enum OwedStep: Codable, Equatable {
     case headSummary(tail: UUID, shape: SessionActivityShape?)
     /// The power readings from `atOrAfter` on go from one record to the other.
     case movePower(from: UUID, to: UUID, atOrAfter: Date)
+    /// A previously unassigned interval was logged as a session. Keep the
+    /// readings observed in that interval, even after the idle log ages out.
+    case recordPower(record: UUID, samples: [PowerObservation])
     /// The remembered category choices that the category change made at `sequence` taught, taken back by its Undo.
     case forget(sequence: Int, filings: [RememberedFiling])
 
     /// The records whose sidecar entries the step reads or writes: they must outlive it.
     var recordIDs: [UUID] {
         switch self {
-        case .link(let record, _), .summary(let record, _), .headSummary(let record, _): return [record]
+        case .link(let record, _), .summary(let record, _), .headSummary(let record, _),
+             .recordPower(let record, _): return [record]
         case .movePower(let from, let to, _): return [from, to]
         case .forget: return []
         }

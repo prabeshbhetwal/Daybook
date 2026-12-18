@@ -72,6 +72,8 @@ enum RowMenuAndLongListChecks: CheckSuite {
         var problems: [String] = []
         expect(HistoryRowMenu.items(isEmpty: false, isOpen: false) == [.open], "Closed row", &problems)
         expect(HistoryRowMenu.items(isEmpty: false, isOpen: true) == [.close], "Open row", &problems)
+        expect(HistoryRowMenu.items(isEmpty: true, isOpen: true) == [.close],
+               "Cannot close an empty day reached from the grid", &problems)
         expect(HistoryRowMenu.items(isEmpty: true, isOpen: false).isEmpty,
                "An empty period, whose header is disabled, offered a menu", &problems)
 

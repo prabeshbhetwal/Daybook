@@ -63,6 +63,7 @@ final class PersistenceStore {
         static let showsAskButton = "fc.showsAskButton"
         static let askPlacement = "fc.askPlacement"
         static let pendingPowerObservations = "fc.pendingPowerObservations"
+        static let pendingAmbientPowerOwners = "fc.pendingAmbientPowerOwners"
         static let pendingPowerTransfers = "fc.pendingPowerTransfers"
         static let pendingPowerMetadataError = "fc.pendingPowerMetadataError"
         static let activityRules = "fc.activityRules"
@@ -339,6 +340,15 @@ final class PersistenceStore {
         }
     }
 
+    /// A discarded stretch still owns its readings until the idle log is durable.
+    var pendingAmbientPowerOwners: Set<UUID> {
+        get { Set((defaults.stringArray(forKey: Key.pendingAmbientPowerOwners) ?? []).compactMap(UUID.init(uuidString:))) }
+        set {
+            if newValue.isEmpty { defaults.removeObject(forKey: Key.pendingAmbientPowerOwners) }
+            else { defaults.set(newValue.map(\.uuidString).sorted(), forKey: Key.pendingAmbientPowerOwners) }
+        }
+    }
+
     var pendingPowerTransfers: [PendingPowerTransfer] {
         get {
             decode([PendingPowerTransfer].self, forKey: Key.pendingPowerTransfers) ?? []
@@ -583,8 +593,8 @@ final class PersistenceStore {
     }
 
     var purposeOverrides: [String: String] {
-        get { storedDictionary(Key.purposeOverrides) }
-        set { defaults.set(newValue, forKey: Key.purposeOverrides) }
+        get { PurposeMap.canonicalOverrides(storedDictionary(Key.purposeOverrides)) }
+        set { defaults.set(PurposeMap.canonicalOverrides(newValue), forKey: Key.purposeOverrides) }
     }
 
     /// Lowercased bundle identifiers whose learned App Category suggestions
@@ -622,16 +632,20 @@ final class PersistenceStore {
     /// When each app's category choice last changed (lowercased bundle id to seconds since 2001), so a
     /// summary kept from before the change is known to be stale and one kept after it is not.
     var purposeOverrideChanges: [String: Double] {
-        get { storedDictionary(Key.purposeOverrideChanges) }
+        get {
+            let changes: [String: Double] = storedDictionary(Key.purposeOverrideChanges)
+            return Dictionary(changes.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: max)
+        }
         set { defaults.set(newValue, forKey: Key.purposeOverrideChanges) }
     }
 
     /// Saves the category choices, noting when each app whose category changed did so.
-    func savePurposeOverrides(_ next: [String: String], at moment: Date) {
+    func savePurposeOverrides(_ choices: [String: String], at moment: Date) {
         let previous = purposeOverrides
+        let next = PurposeMap.canonicalOverrides(choices)
         var changes = purposeOverrideChanges
-        for app in Set((Array(previous.keys) + Array(next.keys)).map { $0.lowercased() })
-        where PurposeMap.override(for: app, in: previous) != PurposeMap.override(for: app, in: next) {
+        for app in Set(previous.keys).union(next.keys)
+        where (previous[app] ?? "") != (next[app] ?? "") {
             changes[app] = moment.timeIntervalSinceReferenceDate
         }
         purposeOverrides = next
@@ -1351,6 +1365,7 @@ final class PersistenceStore {
                     Key.interfaceDensityRawValue, Key.interfaceZoom, Key.appearanceRawValue,
                     Key.showsTimelineLabels, Key.showsAskButton, Key.askPlacement, Key.pendingPowerObservations,
                     Key.pendingPowerTransfers,
+                    Key.pendingAmbientPowerOwners,
                     Key.pendingPowerMetadataError, Key.activityRules,
                     Key.dailyGoalItems, Key.goalResultsByDay, Key.goalSnapshotsByDay, Key.goalsMigratedVersion,
                     Key.activityRuleAutomationEnabled, Key.activityRuleVersion,

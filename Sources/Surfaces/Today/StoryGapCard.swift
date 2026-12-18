@@ -62,10 +62,12 @@ struct StoryGapCard: View {
         HStack(spacing: Tokens.Space.m) {
             VStack(alignment: .leading, spacing: 2.zoomed) {
                 Text(reason.title).font(Tokens.Typography.label)
-                // Nothing was recorded but the Mac's power, which is the one
-                // thing the card can honestly add to the time.
                 Text(Tokens.timeRange(span.start, span.end) + (power.map { " · \($0.headline)" } ?? ""))
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                if !canUnfold || isOpen, let detail = power?.detail {
+                    Text(detail).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: Tokens.Space.s)
             if canUnfold && !isOpen {
@@ -93,7 +95,7 @@ struct StoryGapCard: View {
                 "\($0.title) \(Tokens.timeRange($0.span.start, $0.span.end))"
             }.joined(separator: "; ") + ".")
         }
-        if let power { parts.append("Power: \(power.headline).") }
+        if let power { parts.append("Power, \(power.spokenSummary).") }
         parts.append("This stretch is not assumed to be work or rest.")
         return parts.joined(separator: " ")
     }

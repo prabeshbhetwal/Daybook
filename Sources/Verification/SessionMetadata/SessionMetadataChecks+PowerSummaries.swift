@@ -91,6 +91,20 @@ extension SessionMetadataChecks {
         let mixed = PowerContextSummary.make(observations: unpluggedLater, interval: interval)
         expect(mixed?.lastReading?.spoken == "On battery, 81%",
                "The unplugged card no longer shows battery power", &problems)
+        let partialMains = PowerContextSummary.make(observations: [
+            PowerObservation(timestamp: start, source: .external, percentage: 80, charging: .unknown),
+            PowerObservation(timestamp: interval.end, source: .external, percentage: 81,
+                             charging: .charging, adapterWatts: 96)
+        ], interval: interval)
+        expect(partialMains?.headline == "Plugged in, charging · 96 W · 80% → 81%",
+               "unknown charging status claimed a change or hid the adapter", &problems)
+        let tied = [PowerObservation(timestamp: start, source: .battery, percentage: 63, charging: .notCharging,
+                                     boundary: .stretchEnded),
+                    PowerObservation(timestamp: start, source: .external, percentage: 63, charging: .notCharging,
+                                     boundary: .stretchStarted)]
+        expect(PowerReading.at(start, in: tied.reversed())?.spoken == "On battery, 63%"
+               && PowerContextSummary.make(observations: tied, interval: interval)?.lastReading?.spoken == "On battery, 63%",
+               "the card and report used different readings at the same instant", &problems)
         let unavailable = PowerObservation(timestamp: start, source: .unknown, percentage: nil, charging: .unknown)
         expect(PowerContextSummary.make(observations: [unavailable], interval: interval)?.lastReading == nil,
                "A missing reading would show a power indicator", &problems)

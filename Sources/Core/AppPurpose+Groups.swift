@@ -129,8 +129,26 @@ extension PurposeMap {
         rules[bundleID] ?? rulesByLowercase[bundleID.lowercased()]
     }
 
+    /// Normalise older or restored preferences once, before computing totals.
+    /// A current, lowercased choice wins even when it is an explicit clear.
+    static func canonicalOverrides(_ values: [String: String]) -> [String: String] {
+        guard values.keys.contains(where: { $0 != $0.lowercased() }) else { return values }
+        var result: [String: String] = [:]
+        for key in values.keys.sorted() {
+            let id = key.lowercased()
+            if result[id] == nil || key == id { result[id] = values[key] }
+        }
+        return result
+    }
+
     static func override(for bundleID: String, in overrides: [String: String]) -> AppPurpose? {
-        (overrides[bundleID] ?? overrides[bundleID.lowercased()]).flatMap(AppPurpose.init(rawValue:))
+        guard !overrides.isEmpty else { return nil }
+        let key = bundleID.lowercased()
+        if let raw = overrides[key] { return AppPurpose(rawValue: raw) }
+        // Imports can reach the picker before being saved. Match the same
+        // spelling that canonicalOverrides keeps for older, mixed-case keys.
+        let legacy = overrides.keys.lazy.filter { $0.utf8.count == key.utf8.count && $0.lowercased() == key }.min()
+        return legacy.flatMap { overrides[$0] }.flatMap(AppPurpose.init(rawValue:))
     }
 
     /// The overrides with one app's choice set, or cleared with nil. Stored

@@ -55,8 +55,10 @@ enum NameAudit {
         case .fresh(let name):
             guard accepts(name, appNames: appNames) else { return nil }
             let text = tidy(name)
-            let key = SearchWords.fold(text)
-            if let earlier = earlierNames().first(where: { SearchWords.fold(tidy($0)) == key }) { return earlier }
+            let key = SearchWords.fold(LabelAudit.visible(text))
+            if let earlier = earlierNames().first(where: { SearchWords.fold(LabelAudit.visible(tidy($0))) == key }) {
+                return tidy(earlier)
+            }
             let brand = text.prefix { $0 != " " }.dropFirst().contains(where: \.isUppercase)
             return brand ? text : text.prefix(1).uppercased() + text.dropFirst()
         case .none:

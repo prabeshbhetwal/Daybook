@@ -394,9 +394,10 @@ final class SessionArchive {
         -> (threadID: UUID, name: String, workType: WorkType, seconds: TimeInterval)? {
         var totals: [UUID: (name: String, workType: WorkType, seconds: TimeInterval, first: Date)] = [:]
         for record in records(on: date) where record.workType.countsAsFocus {
-            var entry = totals[record.threadID] ?? (record.name, record.workType, 0, record.start)
+            let name = record.name.allSatisfy(\.isWhitespace) ? "" : record.name
+            var entry = totals[record.threadID] ?? (name, record.workType, 0, record.start)
             entry.seconds += record.workSeconds(on: date, calendar: calendar)
-            if !record.name.isEmpty, record.start >= entry.first { entry.name = record.name }
+            if !name.isEmpty, record.start >= entry.first { entry.name = name }
             entry.first = min(entry.first, record.start)
             totals[record.threadID] = entry
         }
@@ -569,7 +570,7 @@ final class SessionArchive {
 
         // Only names a person gave. An automatic session carries its rule's
         // name, usually a category's, which the category picker already offers.
-        for record in cache where record.end >= cutoff && !record.name.isEmpty && !record.isAuto {
+        for record in cache where record.end >= cutoff && !record.isAuto && !record.name.allSatisfy(\.isWhitespace) {
             let key = "\(record.workType.rawValue)|\(record.name)"
             let existing = tally[key]
             tally[key] = (item: QuickStart(id: key, name: record.name, workType: record.workType),

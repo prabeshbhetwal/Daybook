@@ -592,10 +592,14 @@ private struct LivePomodoroChromePillButton: View {
         .accessibilityAddTraits(.updatesFrequently)
     }
 
+    private var pillSymbol: String {
+        if case .onBreak = pomo.phase { return "cup.and.saucer.fill" }
+        return "timer"
+    }
+
     private func pillLabel(showsRound: Bool) -> some View {
         HStack(spacing: Tokens.Space.xs) {
-            Image(systemName: pomo.phase == .onBreak(isLong: false) || pomo.phase == .onBreak(isLong: true)
-                  ? "cup.and.saucer.fill" : "timer")
+            Image(systemName: pillSymbol)
                 .font(Tokens.Typography.pill)
                 .accessibilityHidden(true)
             Text(pillText)

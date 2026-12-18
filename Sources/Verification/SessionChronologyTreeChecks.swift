@@ -22,6 +22,9 @@ enum SessionChronologyTreeChecks: CheckSuite {
 
     private static func timingTips() -> [String] {
         var problems: [String] = []
+        let sizes = MainActor.assumeIsolated { TimingBar.widths([900, 1, 1], space: 100, minimum: 2) }
+        expect(abs(sizes.reduce(0, +) - 100) < 0.001 && sizes.allSatisfy { $0 > 0 },
+               "Tiny categories pushed a pointer target out of bounds", &problems)
         let tips = TipCenter()
         tips.enter("explanation")
         tips.enter("coding", immediately: true)
@@ -149,6 +152,24 @@ enum SessionChronologyTreeChecks: CheckSuite {
         let recategorised = SessionChronologyTree.build(activity: growing, purpose: { _ in .coding })
         expect(recategorised.categories.count == 1 && recategorised.categories.first?.seconds == 129,
                "Reassigning an app left time in the original segment", &problems)
+
+        let state = SessionTreeState()
+        state.seedIfNeeded(tree: shortTree, isHistory: false)
+        state.reconcile(shortTree, choices: [:])
+        state.expandedBlockIDs = []
+        state.reconcile(updated, choices: ["other.app": "coding"])
+        expect(state.expandedBlockIDs.isEmpty, "An unrelated assignment reopened a collapsed branch", &problems)
+        state.filter = .purpose(.writingAI)
+        state.expandedBlockIDs = ["obsolete"]
+        state.expandedSwitchBlockIDs = ["obsolete"]
+        let moved = ["com.museapp.muse": "coding"]
+        state.reconcile(recategorised, choices: moved)
+        expect(state.filter == .all && state.expandedBlockIDs == Set(recategorised.nodes.map(\.id))
+               && state.expandedSwitchBlockIDs.isEmpty,
+               "Reassigning Muse hid its destination or kept stale disclosures", &problems)
+        state.expandedBlockIDs = []
+        state.reconcile(recategorised, choices: moved)
+        expect(state.expandedBlockIDs.isEmpty, "A redraw overrode a manual collapse", &problems)
 
         // Human-readable span & window formatting.
         let sameMin = SessionSpineTreeView.formatSpan(t0, t0.addingTimeInterval(25))

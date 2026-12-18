@@ -133,6 +133,8 @@ enum NameSuggestionCoreChecks: CheckSuite {
                && resolve(.earlier(.min)) == nil,
                "a number with no candidate gives nothing", &problems)
         expect(resolve(.fresh("daybook")) == "Daybook", "a fresh name equal to an earlier one takes its spelling", &problems)
+        expect(resolve(.fresh("می\u{200C}نویسم"), earlier: ["مینویسم"]) == "مینویسم",
+               "a valid joiner stopped the earlier spelling from matching", &problems)
         expect(resolve(.fresh("Dáybook")) == "Daybook", "accents do not separate them either", &problems)
         expect(resolve(.fresh("  Fortnight parser ")) == "Fortnight parser", "a new name is trimmed", &problems)
         expect(resolve(.fresh("podcast mix")) == "Podcast mix" && resolve(.fresh("éclair plan")) == "Éclair plan",

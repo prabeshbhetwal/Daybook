@@ -19,6 +19,7 @@ struct HistoryTreeRow: View {
     static var dotSize: CGFloat { 8.zoomed }
 
     private var isOpen: Bool { navigation.historyOpen.indices.contains(depth) && navigation.historyOpen[depth] == row.place }
+    private var canToggle: Bool { isOpen || !row.isEmpty }
     private var isFocused: Bool { navigation.historyFocus == .row(row.place) }
     private var today: Date { store.now() }
 
@@ -93,16 +94,16 @@ struct HistoryTreeRow: View {
                     plainHeader(titleText: titleText, factsText: showsFacts ? factsText : nil, projection: projection)
                 }
             }
-            .buttonStyle(StoryPressStyle(hovers: Self.buttonTints(isEmpty: row.isEmpty, isPeriod: isPeriod),
+            .buttonStyle(StoryPressStyle(hovers: Self.buttonTints(isEmpty: !canToggle, isPeriod: isPeriod),
                                          cornerRadius: isPeriod ? StoryStyle.entryRadius : Tokens.Radius.nested))
-            .disabled(row.isEmpty)
+            .disabled(!canToggle)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(HistoryRowText.spoken(row, today: today, isOpen: isOpen, depth: depth,
                                                       calendar: SessionStore.historyCalendar, facts: facts))
-            .accessibilityAddTraits(row.isEmpty
+            .accessibilityAddTraits(!canToggle
                 ? (isFocused ? .isSelected : [])
                 : (isFocused ? [.isButton, .isSelected] : .isButton))
-            .accessibilityHint(row.isEmpty ? "" : HistoryTree.keyboardHint)
+            .accessibilityHint(canToggle ? HistoryTree.keyboardHint : "")
             // The header's own click, for a reader who looks for it in a menu.
             .contextMenu {
                 RowContextMenu(items: HistoryRowMenu.items(isEmpty: row.isEmpty, isOpen: isOpen)) { _ in
@@ -132,7 +133,7 @@ struct HistoryTreeRow: View {
             bars(projection)
             // The same chevron the period and session cards end on, so a row
             // that opens says so. An empty row has nothing to open.
-            if !row.isEmpty {
+            if canToggle {
                 Image(systemName: "chevron.right")
                     .font(Tokens.Typography.caption)
                     .foregroundStyle(StoryStyle.supportingInk)
@@ -196,8 +197,8 @@ struct HistoryTreeRow: View {
     /// Building a period note reads every day's Story. Only do that on request,
     /// while keeping written notes visible and past day notes automatic.
     @ViewBuilder private var note: some View {
-        if navigation.historyOpen.last == row.place, row.place.level != .year,
-           row.sessions > 0, let writer = navigation.notes {
+        if row.place.level != .year, row.sessions > 0, let writer = navigation.notes,
+           navigation.historyOpen.last == row.place || writer.state(for: row.place) != nil {
             PeriodNote(writer: writer, place: row.place, evidence: store.noteEvidence,
                        trigger: row.place.level == .day && !store.noteIsCurrent(row.place)
                            ? .automatic : .onRequest(label: "Write a Note"),

@@ -8,6 +8,7 @@ struct PopoverGoalsCard: View {
     @ObservedObject var store: SessionStore
     /// A renamed or re-iconed category redraws these rows on its own.
     @ObservedObject private var catalog = WorkTypeCatalog.shared
+    @ObservedObject private var appPurposes = AppPurposeCatalog.shared
     var dense = false
 
     var body: some View {

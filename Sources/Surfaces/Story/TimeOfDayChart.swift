@@ -15,7 +15,7 @@ struct TimeOfDayChart: View {
             HStack(alignment: .bottom, spacing: Tokens.Space.s) {
                 ForEach(blocks) { block in
                     column(block)
-                        .help(Self.detail(block))
+                        .timingTip(Self.range(block), Self.readout(block))
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(Self.detail(block))
                 }
@@ -36,7 +36,7 @@ struct TimeOfDayChart: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: AppMarkLayout.iconPoints.zoomed)
                         .contentShape(Rectangle())
-                        .help(block.seconds > 0 && block.topBundleID != nil ? Self.detail(block) : "")
+                        .timingTip(Self.range(block), Self.readout(block))
                     }
                 }
                 .accessibilityHidden(true)
@@ -102,10 +102,13 @@ struct TimeOfDayChart: View {
     /// "12 am–3 am · 1h 10m focus · 15m other · top app: Claude", for the
     /// pointer and VoiceOver alike.
     static func detail(_ block: RhythmBlock) -> String {
-        let range = Self.range(block)
-        if block.isAhead { return "\(range) · still to come" }
-        guard block.seconds > 0 else { return "\(range) · nothing recorded" }
-        return "\(range) · \(Tokens.preciseDuration(block.focusSeconds)) focus · "
+        "\(range(block)) · \(readout(block))"
+    }
+
+    static func readout(_ block: RhythmBlock) -> String {
+        if block.isAhead { return "still to come" }
+        guard block.seconds > 0 else { return "nothing recorded" }
+        return "\(Tokens.preciseDuration(block.focusSeconds)) focus · "
             + "\(Tokens.preciseDuration(block.otherSeconds)) other"
             + (block.topAppName.map { " · top app: \($0)" } ?? "")
     }

@@ -328,6 +328,11 @@ enum StoryAccountingChecks: CheckSuite {
             let extended = DateInterval(start: clock.value.addingTimeInterval(-75), end: clock.value)
             expectClose(fixture.store.appRanks(within: [extended]).first?.total ?? -1, 75,
                         "post-checkpoint live tail is absent from session app ranks", &problems)
+            fixture.store.tracker?.flush()
+            clock.advance(86_400)
+            fixture.store.refresh()
+            expectClose(fixture.store.appRanks(within: [extended]).first?.total ?? -1, 75,
+                        "History used the dashboard date instead of the recorded day", &problems)
             return problems
         }
     }

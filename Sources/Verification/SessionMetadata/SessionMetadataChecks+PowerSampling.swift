@@ -113,7 +113,11 @@ extension SessionMetadataChecks {
                 let predecessor = fixture.1.activeRecordID
                 clock.advance(600)
                 fixture.1.transition(on: .awayBegan(trigger: .screenLock))
-                clock.advance(1_200)
+                clock.advance(600)
+                let duringAway = PowerObservation(timestamp: clock.value, source: .external,
+                    percentage: 65, charging: .notCharging, boundary: .sourceChanged)
+                fixture.3.handler?(duringAway)
+                clock.advance(600)
                 fixture.1.transition(on: .awayEnded)
                 let returnedAt = clock.value
                 fixture.3.handler?(PowerObservation(timestamp: returnedAt, source: .external,
@@ -127,6 +131,11 @@ extension SessionMetadataChecks {
                 let successor = fixture.1.activeRecordID
                 let predecessorPower = fixture.2.metadata(for: predecessor)?.power ?? []
                 let successorPower = fixture.2.metadata(for: successor)?.power ?? []
+                let gap = DateInterval(start: duringAway.timestamp.addingTimeInterval(-60), duration: 120)
+                expect(predecessorPower.contains(duringAway) && !successorPower.contains(duringAway)
+                       && fixture.0.ambientPowerSummary(within: gap)?.headline == "Plugged in · 65%"
+                       && fixture.0.storyPower(on: duringAway.timestamp).changes.map(\.id) == [duringAway.id],
+                       "Away \(label) stranded or duplicated the change between stretches", &problems)
                 expect(!predecessorPower.contains(where: { $0.timestamp >= returnedAt }),
                        "Away \(label) left post-return observations on the closed predecessor", &problems)
                 expect(successorPower.contains(where: {

@@ -94,6 +94,12 @@ enum GlanceableRailChecks {
         if blocks.filter(\.isAhead).count != 4 || blocks[3].isAhead {
             problems.append("blocks ahead of 10 am were \(blocks.filter(\.isAhead).map(\.start))")
         }
+        let detail = TimeOfDayChart.readout(blocks[0])
+        if !detail.contains("1h focus") || !detail.contains("1h 15m other") || !detail.contains("Claude")
+            || TimeOfDayChart.readout(blocks[1]) != "nothing recorded"
+            || TimeOfDayChart.readout(blocks[7]) != "still to come" {
+            problems.append("The instant chart readout lost time, the leading app or coverage")
+        }
         let expected = "Most focus \(DateFormats.hourLabel(at(0)))–\(DateFormats.hourLabel(at(3))) · Claude"
         if TimeOfDayChart.headline(blocks) != expected {
             problems.append("the headline read \(TimeOfDayChart.headline(blocks) ?? "nothing"), not \(expected)")

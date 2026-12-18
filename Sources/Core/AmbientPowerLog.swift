@@ -20,6 +20,7 @@ final class AmbientPowerLog {
     private let fileURL: URL
     private let writeOverride: ((Data) -> String?)?
     private(set) var observations: [PowerObservation] = []
+    private(set) var revision = 0
     /// The last write that did not reach disk. The reading is still held in
     /// memory and the next append tries again.
     private(set) var lastError: String?
@@ -45,9 +46,25 @@ final class AmbientPowerLog {
         if let loadFailure { return .failed(loadFailure) }
         guard !observations.contains(where: { $0.id == observation.id }) else { return .saved }
         observations.append(observation)
-        observations.sort { $0.timestamp < $1.timestamp }
+        return save(now: now)
+    }
+
+    /// A stretch too short to archive has no durable owner. Keep only its
+    /// power readings in the same limited window as other idle samples.
+    func recover(_ samples: [PowerObservation], now: Date) -> SessionMetadataWriteResult {
+        if let loadFailure { return .failed(loadFailure) }
+        var seen = Set(observations.map(\.id))
+        let missing = samples.filter { seen.insert($0.id).inserted }
+        if missing.isEmpty { return lastError == nil ? .saved : commit() }
+        observations.append(contentsOf: missing)
+        return save(now: now)
+    }
+
+    private func save(now: Date) -> SessionMetadataWriteResult {
+        observations.sort(by: PowerObservation.earlier)
         let horizon = now.addingTimeInterval(-Self.retention)
         observations.removeAll { $0.timestamp < horizon }
+        revision &+= 1
         return commit()
     }
 
@@ -59,7 +76,7 @@ final class AmbientPowerLog {
                 loadFailure = "Power readings were written by a newer version of Daybook and are read-only. Update Daybook to change them."
                 return
             }
-            observations = document.observations.sorted { $0.timestamp < $1.timestamp }
+            observations = document.observations.sorted(by: PowerObservation.earlier)
         } catch {
             loadFailure = "Power readings couldn't be read. The original file was kept. Reopen Daybook to try again."
         }

@@ -39,7 +39,7 @@ struct HistoryPeriodRow: View {
                         line
                     }
                     Spacer(minLength: Tokens.Space.s)
-                    if !row.isEmpty {
+                    if isOpen || !row.isEmpty {
                         Image(systemName: "chevron.right")
                             .font(Tokens.Typography.caption)
                             .foregroundStyle(StoryStyle.supportingInk)

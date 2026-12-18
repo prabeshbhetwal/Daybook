@@ -105,6 +105,13 @@ enum HistoryFrontViewChecks: CheckSuite {
                       let week = f.store.historyRows(under: month.place).first(where: { $0.sessions > 0 })
                 else { problems.append("No recorded week in the oldest month"); return }
                 navigation.openHistory(place: week.place)
+                if let empty = f.store.historyRows(under: week.place).first(where: { $0.isEmpty }) {
+                    navigation.openHistory(day: empty.place.start)
+                    expect(navigation.historyOpen.last == empty.place, "the grid did not open an empty day", &problems)
+                    navigation.toggleHistory(empty.place)
+                    expect(navigation.historyOpen.last == week.place && navigation.historyScrollTarget == empty.place.id,
+                           "an empty day could not be closed from its header", &problems)
+                } else { problems.append("no empty day in the test week") }
                 let before = f.store.storyProjectionCache.count
                 _ = ActivityRuleChecks.renderEvidence(AnyView(HistoryTreeRow(
                     store: f.store, navigation: navigation, row: month, depth: 0, link: HistoryGridLink())),

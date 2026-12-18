@@ -77,21 +77,76 @@ extension SessionStore {
     /// One reading into the day's log at a session boundary, so the quiet
     /// block on the idle side of it has a sample at its edge even on mains,
     /// where the level does not tick.
-    private func seedAmbientPower(at time: Date) {
+    private func seedAmbientPower(at time: Date, closing: Bool = false) {
         guard let powerMonitor else { return }
-        ambientPower.append(powerMonitor.observation(at: time, boundary: nil), now: time)
+        let boundary: PowerCoverageBoundary? = closing ? .stretchEnded : nil
+        ambientPower.append(powerMonitor.observation(at: time, boundary: boundary), now: time)
     }
 
-    /// What the Mac was on across a quiet block of the story.
+    struct StoryPowerKey: Equatable {
+        let day: DateInterval
+        let sessions: Int
+        let metadata: Int
+        let ambient: Int
+        let machineLog: ObjectIdentifier?
+        let machineEvents: Int
+        let activeID: UUID?
+    }
+
+    /// A delayed stop or Away answer can leave samples beyond the record's
+    /// final end, even on the following day. Read them by observation time
+    /// without moving or copying evidence that Undo may need again.
+    func storyPower(on date: Date) -> StoryPowerTrace {
+        let day = Calendar.current.dateInterval(of: .day, for: date) ?? DateInterval(start: date, duration: 0)
+        let key = StoryPowerKey(day: day, sessions: engine.archive.revision, metadata: metadataArchive.revision,
+                                ambient: ambientPower.revision, machineLog: machineEventLog.map(ObjectIdentifier.init),
+                                machineEvents: machineEventLog?.events.count ?? 0,
+                                activeID: engine.state == .idle ? nil : engine.activeRecordID)
+        if let cached = storyPowerCache, cached.key == key { return cached.trace }
+        var observations: [PowerObservation] = []
+        var prior: PowerObservation?
+        func include(_ samples: [PowerObservation]) {
+            guard let first = samples.first, first.timestamp < day.end else { return }
+            if first.timestamp < day.start,
+               let last = samples.last(where: { $0.timestamp < day.start }),
+               last.timestamp > (prior?.timestamp ?? .distantPast) { prior = last }
+            if let last = samples.last, last.timestamp >= day.start {
+                observations.append(contentsOf: samples.filter { day.holds($0.timestamp) })
+            }
+        }
+        include(ambientPower.observations)
+        for record in engine.archive.records where record.start < day.end {
+            if let power = metadataArchive.metadata(for: record.id)?.power { include(power) }
+        }
+        if let activeID = key.activeID, let power = metadataArchive.metadata(for: activeID)?.power {
+            include(power)
+        }
+        var start = day.start
+        if let prior, day.start.timeIntervalSince(prior.timestamp) <= 24 * 3_600 {
+            observations.append(prior)
+            start = prior.timestamp
+        }
+        let reach = DateInterval(start: start, end: day.end)
+        let trace = StoryPowerTrace(day: day, observations: observations, events: machineEventLog?.events(in: reach) ?? [])
+        storyPowerCache = (key, trace)
+        return trace
+    }
+
     func ambientPowerSummary(within span: DateInterval) -> PowerContextSummary? {
-        PowerContextSummary.make(observations: ambientPower.observations(in: span), interval: span)
+        storyPower(on: span.start).summary(within: span)
     }
 
     func reconcilePowerBoundaries() {
         // Recovery must precede ownership transfers and retention. Otherwise a
         // queued predecessor sample could be appended after its transfer ran.
-        guard replayPendingPowerObservations() else { return }
         let currentID = engine.state == .idle ? nil : engine.activeRecordID
+        // A blocked queue can outlive the process, but lastPowerRecordID
+        // cannot. Remember a dropped owner before replay can return early.
+        if !pendingPowerObservations.isEmpty, let previous = lastPowerRecordID, previous != currentID,
+           !engine.archive.isReadOnly, !engine.archive.records.contains(where: { $0.id == previous }) {
+            engine.store.pendingAmbientPowerOwners.insert(previous)
+        }
+        guard replayPendingPowerObservations() else { return }
         let sampleTime = now()
         // Whether the monitor was sampling right up to this call. It was if
         // this process tracked a stretch before now and the machine has not
@@ -135,9 +190,15 @@ extension SessionStore {
 
         let previousID = currentID == nil ? lastPowerRecordID : firstSource
         if let previousID, previousID != currentID {
-            if let record = engine.archive.records.first(where: { $0.id == previousID }),
-               abs(sampleTime.timeIntervalSince(record.end)) <= Self.powerBoundaryTolerance {
-                capturePowerObservation(for: previousID, boundary: .stretchEnded)
+            if let record = engine.archive.records.first(where: { $0.id == previousID }) {
+                if abs(sampleTime.timeIntervalSince(record.end)) <= Self.powerBoundaryTolerance {
+                    capturePowerObservation(for: previousID, boundary: .stretchEnded)
+                }
+            } else if !engine.archive.isReadOnly, let power = metadataArchive.metadata(for: previousID)?.power,
+                      power.contains(where: { $0.boundary != .stretchStarted }) {
+                // The minimum-duration rule may discard a short predecessor
+                // after a long absence. Retention is about to drop its sidecar.
+                engine.store.pendingAmbientPowerOwners.insert(previousID)
             }
             // Idle now: the quiet block that begins here gets its first reading.
             if currentID == nil { seedAmbientPower(at: sampleTime) }
@@ -160,7 +221,7 @@ extension SessionStore {
             }
             capturePowerObservation(for: currentID, boundary: boundary)
             // A stretch beginning now ends a quiet block; give it a last reading.
-            if boundary == .stretchStarted { seedAmbientPower(at: sampleTime) }
+            if boundary == .stretchStarted, previousID == nil { seedAmbientPower(at: sampleTime, closing: true) }
         } else if powerCoverageLapsed {
             // Mains power may not produce another notification for hours after a wake.
             if let currentID {
@@ -249,7 +310,7 @@ extension SessionStore {
         // Never prune sidecar metadata when history or the correction journal
         // could not be read — a transient I/O error leaves `archive.records`
         // empty and pruning would permanently delete notes/power/splits.
-        guard !engine.archive.isReadOnly, engine.decisionHistory.error == nil else { return }
+        guard !engine.archive.isReadOnly, !metadataArchive.isReadOnly, engine.decisionHistory.error == nil else { return }
         var retained = Set(engine.archive.records.map(\.id))
         retained.formUnion(engine.retainedCorrectionRecordIDs)
         retained.formUnion(engine.decisionHistory.owedRecordIDs)
@@ -261,6 +322,20 @@ extension SessionStore {
         }
         retained.formUnion(pendingPowerObservations.map(\.recordID))
         if engine.state != .idle { retained.insert(engine.activeRecordID) }
+
+        // Retry after relaunch too. Keep the original sidecars until the idle
+        // log has actually committed, including when the file is read-only.
+        let pending = engine.store.pendingAmbientPowerOwners
+        let discarded = pending.subtracting(retained)
+        if !discarded.isEmpty {
+            let samples = discarded.flatMap { metadataArchive.metadata(for: $0)?.power ?? [] }
+            switch ambientPower.recover(samples, now: now()) {
+            case .saved:
+                engine.store.pendingAmbientPowerOwners = pending.intersection(retained)
+            case .failed:
+                retained.formUnion(pending)
+            }
+        }
         _ = metadataArchive.retain(recordIDs: retained)
     }
 
@@ -284,23 +359,31 @@ extension SessionStore {
         recordIDs.lazy.compactMap { self.powerMetadataError(for: $0) }.first
     }
 
-    /// Every power reading kept for these stretches, for marks drawn per row.
-    func powerObservations(for recordIDs: [UUID]) -> [PowerObservation] {
-        Set(recordIDs).flatMap { metadataArchive.metadata(for: $0)?.power ?? [] }
+    /// SessionDigest pairs each record with its own span. A late stop can
+    /// leave readings in the gap before the next stretch of the same thread.
+    func powerGroups(for recordIDs: [UUID], interval: DateInterval, spans: [DateInterval] = []) -> [[PowerObservation]] {
+        var seen = Set<UUID>()
+        return recordIDs.enumerated().compactMap { index, id in
+            guard seen.insert(id).inserted else { return nil }
+            let own = spans.count == recordIDs.count ? spans[index] : interval
+            guard let span = interval.intersection(with: own) else { return [] }
+            return metadataArchive.metadata(for: id)?.power.filter { $0.falls(in: span) } ?? []
+        }
     }
 
-    func powerSummary(for recordIDs: [UUID], interval: DateInterval) -> PowerContextSummary? {
-        var seen = Set<UUID>()
-        let uniqueRecordIDs = recordIDs.filter { seen.insert($0).inserted }
-        let groups = uniqueRecordIDs.compactMap { metadataArchive.metadata(for: $0)?.power }
-            .filter { !$0.isEmpty }
+    func powerSummary(for recordIDs: [UUID], interval: DateInterval, spans: [DateInterval] = []) -> PowerContextSummary? {
+        powerSummary(groups: powerGroups(for: recordIDs, interval: interval, spans: spans), interval: interval)
+    }
+
+    func powerSummary(groups: [[PowerObservation]], interval: DateInterval) -> PowerContextSummary? {
         let observations = groups.flatMap { $0 }
         guard let summary = PowerContextSummary.make(observations: observations,
                                                      interval: interval) else { return nil }
-        guard uniqueRecordIDs.count > 1 else { return summary }
-        let qualification = groups.count == uniqueRecordIDs.count
+        guard groups.count > 1 else { return summary }
+        let covered = groups.filter { !$0.isEmpty }.count
+        let qualification = covered == groups.count
             ? "Recorded across \(groups.count) stretches; gaps between stretches are not power coverage."
-            : "Recorded for \(groups.count) of \(uniqueRecordIDs.count) stretches; coverage is partial."
+            : "Recorded for \(covered) of \(groups.count) stretches; coverage is partial."
         return PowerContextSummary(headline: summary.headline,
             detail: [qualification, summary.detail].compactMap { $0 }.joined(separator: " "),
             symbolName: summary.symbolName, lastReading: summary.lastReading)

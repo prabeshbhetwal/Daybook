@@ -23,6 +23,9 @@ struct JournalDay: Identifiable, Equatable {
     let tracked: TimeInterval
     let sessions: Int
     var threads: Set<UUID>? = nil
+    /// A match still has a row when its category contributes no focus.
+    var matchingSessions: Int { listedSessions ?? sessions }
+    var listedSessions: Int? = nil
     /// Breaks that matched a search. Always 0 outside one.
     var breaks = 0
 
@@ -66,6 +69,7 @@ enum HistoryJournalBuilder {
             var worked: [Date: TimeInterval] = [:]
             var sessions: [Date: Set<UUID>] = [:]
             var listed: [Date: Set<UUID>] = [:]
+            var matched: [Date: Int] = [:]
             var breaks: [Date: Int] = [:]
             var order: [Date] = []
             for hit in monthHits {
@@ -78,7 +82,7 @@ enum HistoryJournalBuilder {
                 }
                 // A session that does not count toward focus is still a session: its row is found by thread. Its
                 // focus is its counting stretches, whichever category its newest one carries.
-                listed[day, default: []].insert(hit.threadID)
+                if listed[day, default: []].insert(hit.threadID).inserted { matched[day, default: 0] += 1 }
                 if let focus = hit.focusWorked {
                     worked[day, default: 0] += focus
                     sessions[day, default: []].insert(hit.threadID)
@@ -95,6 +99,7 @@ enum HistoryJournalBuilder {
                 result.append(.day(JournalDay(date: day, focused: worked[day] ?? 0, tracked: 0,
                                               sessions: sessions[day]?.count ?? 0,
                                               threads: listed[day] ?? [],
+                                              listedSessions: matched[day],
                                               breaks: breaks[day] ?? 0)))
             }
         }

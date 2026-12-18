@@ -11,6 +11,7 @@ final class SessionStore: ObservableObject {
     let metadataArchive: SessionMetadataArchive
     /// Readings taken while idle. A quiet block of the story reads its span.
     let ambientPower: AmbientPowerLog
+    var storyPowerCache: (key: StoryPowerKey, trace: StoryPowerTrace)?
     /// Every break reminder shown and what became of it, and each day's rhythm.
     let breakLog: BreakLog
     /// Completed and early-stopped Pomodoro rounds (`pomodoro-log.json`).
@@ -431,10 +432,11 @@ final class SessionStore: ObservableObject {
             threadID: engine.state == .idle ? nil : engine.activeThreadID)
     }
 
-    /// The dashboard rail's figures for a day History has open.
+    var lastTaxonomyStamp: String?
+    /// One day of figures shared by the Today and History rails.
     var storyRailDayCache: (day: Date, revision: EvidenceRevision, minute: Int,
                             dailyGoal: TimeInterval, agentGoalRule: AgentGoalRule,
-                            live: LiveSessionKey, reading: StoryRailDay)?
+                            live: LiveSessionKey, taxonomy: String, reading: StoryRailDay)?
     /// A day's focus by purpose for activity goals, held like the rail's figures.
     var focusByPurposeCache: (day: Date, revision: EvidenceRevision, minute: Int, overrides: String,
                               live: LiveSessionKey, value: [String: TimeInterval])?

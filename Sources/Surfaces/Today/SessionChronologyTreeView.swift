@@ -9,6 +9,38 @@ final class SessionTreeState: ObservableObject {
     @Published var expandedBlockIDs: Set<String> = []
     @Published var expandedSwitchBlockIDs: Set<String> = []
     private var seeded = false
+    private var previousChoices: [String: String]?
+
+    /// Only a changed assignment should open a branch. Elapsed time, a new
+    /// visit or an edit to another app must preserve the reader's choices.
+    func reconcile(_ tree: SessionChronologyTree, choices: [String: String]) {
+        defer { previousChoices = choices }
+        guard let previousChoices, previousChoices != choices else { return }
+        let moved = Set(previousChoices.keys).union(choices.keys).filter {
+            (previousChoices[$0] ?? "") != (choices[$0] ?? "")
+        }
+        let blocks = tree.nodes.compactMap { node -> SessionChronologyTree.CategoryBlock? in
+            if case .block(let block) = node { return block }
+            return nil
+        }
+        let ids = Set(blocks.map(\.id))
+        expandedBlockIDs.formIntersection(ids)
+        expandedSwitchBlockIDs.formIntersection(ids)
+        expandedChapterIDs.formIntersection(tree.chapters.map(\.id))
+        if case .purpose(let purpose) = filter, !tree.categories.contains(where: { $0.purpose == purpose }) {
+            filter = .all
+        }
+        for block in blocks {
+            let inGlances = block.briefSwitchApps.contains { moved.contains($0.bundleID.lowercased()) }
+            guard inGlances || block.apps.contains(where: { moved.contains($0.bundleID.lowercased()) }) else { continue }
+            if case .purpose = filter { filter = .all }
+            expandedBlockIDs.insert(block.id)
+            if inGlances { expandedSwitchBlockIDs.insert(block.id) }
+            if let chapter = tree.chapters.first(where: { $0.nodes.contains { $0.id == block.id } }) {
+                expandedChapterIDs.insert(chapter.id)
+            }
+        }
+    }
 
     func seedIfNeeded(tree: SessionChronologyTree, isHistory: Bool) {
         guard !seeded else { return }
@@ -75,23 +107,8 @@ struct SessionProportionBar: View {
     let tree: SessionChronologyTree
 
     var body: some View {
-        let total = max(1, tree.totalActiveSeconds)
-        GeometryReader { geometry in
-            let gaps = 2.zoomed * CGFloat(max(0, tree.categories.count - 1))
-            HStack(spacing: 2.zoomed) {
-                ForEach(tree.categories) { cat in
-                    Rectangle()
-                        .fill(Tokens.Palette.purpose(cat.purpose))
-                        .frame(width: max(2.zoomed, (geometry.size.width - gaps) * cat.seconds / total))
-                        .timingTip(cat.purpose.displayName, Tokens.preciseDuration(cat.seconds))
-                }
-            }
-        }
-        .frame(height: 6.zoomed)
-        .clipShape(Capsule())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tree.categories.map { "\($0.purpose.displayName) \(Tokens.spent($0.seconds))" }
-            .joined(separator: ", "))
+        TimingBar(segments: tree.categories.map { .init(purpose: $0.purpose, seconds: $0.seconds) },
+                  height: 6.zoomed)
     }
 }
 
@@ -143,6 +160,9 @@ struct SessionSpineTreeView: View {
         .padding(.top, 2.zoomed)
         .padding(.bottom, Tokens.Space.m)
         .onAppear { state.seedIfNeeded(tree: tree, isHistory: isHistory) }
+        .onChange(of: store.purposeOverrides, initial: true) { _, choices in
+            state.reconcile(tree, choices: choices)
+        }
         .onChange(of: tree.usesChapters) { _, usesChapters in
             if usesChapters { state.seedChaptersIfNeeded(tree: tree, isHistory: isHistory) }
         }
@@ -453,8 +473,8 @@ struct SessionSpineTreeView: View {
             .padding(.horizontal, 4.zoomed)
             .padding(.vertical, 3.zoomed)
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-            .hoverHighlight(cornerRadius: Tokens.Radius.nested)
             .contentShape(Rectangle())
+            .hoverHighlight(cornerRadius: Tokens.Radius.nested)
             .timingTip(app.appName, timing.isEmpty ? Tokens.preciseDuration(app.seconds) : timing)
             .contextMenu { appContextMenu(for: app.appName) }
             .accessibilityElement(children: .combine)
@@ -568,8 +588,8 @@ struct SessionSpineTreeView: View {
             .padding(.horizontal, 4.zoomed)
             .padding(.vertical, 2.zoomed)
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-            .hoverHighlight(cornerRadius: Tokens.Radius.nested)
             .contentShape(Rectangle())
+            .hoverHighlight(cornerRadius: Tokens.Radius.nested)
             .timingTip(app.appName, timing.isEmpty ? Tokens.preciseDuration(app.seconds) : timing)
             .contextMenu { appContextMenu(for: app.appName) }
             .accessibilityElement(children: .combine)

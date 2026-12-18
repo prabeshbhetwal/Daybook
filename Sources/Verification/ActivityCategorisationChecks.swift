@@ -261,10 +261,15 @@ enum ActivityCategorisationChecks: CheckSuite {
             expect(suggested.workType == .deepWork && suggested.name == "Coding",
                    "Xcode stretch suggests Deep work / Coding, got \(suggested)", &problems)
 
+            let reading = PowerObservation(timestamp: at(3), source: .external, percentage: 79,
+                                           charging: .charging, boundary: .sourceChanged)
+            store.ambientPower.append(reading, now: clock.value)
             let logged = store.logLooseAppUse(span: span, workType: suggested.workType, name: suggested.name)
             expect(logged, "logging loose app use should succeed", &problems)
             expect(engine.archive.records.count == 1, "archive holds one logged record", &problems)
             if let record = engine.archive.records.first {
+                expect(store.sessionMetadata(for: record.id)?.power == [reading],
+                       "logging outside use lost the recorded charger reading", &problems)
                 SelfTest.expectClose(record.workSeconds, 8 * 60,
                                      "logged record counts exact 8m active time, not 11m wall span", &problems)
                 expect(record.pausedSpans == [DateInterval(start: at(5), end: at(8))],
@@ -280,12 +285,26 @@ enum ActivityCategorisationChecks: CheckSuite {
             // Undo removes the logged record and restores the loose outside-session card.
             expect(store.undoLastCorrection(), "Undo of logged session should succeed", &problems)
             expect(engine.archive.records.isEmpty, "Undo removes the logged record from archive", &problems)
+            expect(store.ambientPower.observations(in: span) == [reading],
+                   "Undo lost or duplicated an idle reading", &problems)
             let momentsAfterUndo = store.storyMoments(on: SelfTest.base)
             let hasLooseAgain = momentsAfterUndo.contains {
                 if case .appUse(_, let s) = $0 { return abs(s - 8 * 60) < 1 }
                 return false
             }
             expect(hasLooseAgain, "Undo restores the original outside-session card", &problems)
+            guard store.logLooseAppUse(span: span, workType: .deepWork), let old = engine.archive.records.first,
+                  store.removeSession(ActivitySnapshotChecks.daySession([old])),
+                  store.logLooseAppUse(span: span, workType: .deepWork), let replacement = engine.archive.records.first
+            else { problems.append("Could not remove and log the interval a second time"); return problems }
+            let metadata = SessionMetadataArchive(directory: engine.archive.dataDirectoryURL)
+            let copied = metadata.metadata(for: replacement.id)?.power ?? []
+            expect(old.id != replacement.id && copied.count == 1 && copied.first?.sameReading(as: reading) == true
+                   && metadata.metadata(for: old.id)?.power.first?.sameReading(as: reading) == true,
+                   "removal and re-logging lost a power reading or damaged Undo", &problems)
+            expect(metadata.recordAmbientPower([reading], for: replacement.id) == .saved
+                   && metadata.metadata(for: replacement.id)?.power == copied,
+                   "a repeated import duplicated an ambient sample", &problems)
             return problems
         }
     }

@@ -149,6 +149,7 @@ struct StoryLooseAppUse: View {
     @ObservedObject var store: SessionStore
     let span: DateInterval
     let seconds: TimeInterval
+    let power: PowerContextSummary?
     /// History is read-only for creating sessions; app categories stay editable everywhere.
     var isHistory = false
     /// The day's shared open set drives this row, so Expand all reaches it;
@@ -161,8 +162,6 @@ struct StoryLooseAppUse: View {
     @Environment(\.openAppCategories) private var openAppCategories
 
     private var open: Bool { isOpen ?? expanded.value }
-
-    private var power: PowerContextSummary? { store.ambientPowerSummary(within: span) }
 
     private var pausedSeconds: TimeInterval { max(0, span.duration - seconds) }
 
@@ -203,7 +202,6 @@ struct StoryLooseAppUse: View {
                         if let power {
                             Label(power.headline, systemImage: power.symbolName)
                                 .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
-                                .accessibilityLabel("Power: \(power.headline)")
                         }
                     }
                     Spacer(minLength: Tokens.Space.s)
@@ -219,7 +217,7 @@ struct StoryLooseAppUse: View {
             }
             .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: StoryStyle.entryRadius))
             .accessibilityLabel("App use outside a session, \(subtitle), \(Tokens.spent(seconds))"
-                                + (power.map { ". Power: \($0.headline)" } ?? ""))
+                                + (power.map { ". Power, \($0.spokenSummary)" } ?? ""))
             .accessibilityValue(open ? "Expanded" : "Collapsed")
             .accessibilityHint(open ? "Hide apps used in this stretch" : "Show apps used in this stretch")
             if open {
@@ -245,6 +243,7 @@ struct StoryLooseAppUse: View {
                     if let detail = power?.detail {
                         Text(detail).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                             .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityHidden(true)
                     }
                     if !isHistory && store.canLogLooseAppUse(seconds: seconds) {
                         logAsSessionRow
@@ -307,7 +306,7 @@ private struct StoryLooseAppRow: View {
         VStack(spacing: Tokens.Space.xs) {
             HStack(spacing: 6.zoomed) {
                 AppIcon(bundleID: app.bundleID, size: 14.zoomed, appName: app.appName)
-                Text(app.appName).lineLimit(1).help(app.appName)
+                Text(app.appName).lineLimit(1)
                 AppPurposePill(bundleID: app.bundleID, appName: app.appName,
                                purpose: purpose, source: source) { choice in
                     store.setAppPurpose(choice, for: app.bundleID)
@@ -329,5 +328,7 @@ private struct StoryLooseAppRow: View {
         }
         .padding(.vertical, 3.zoomed)
         .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+        .contentShape(Rectangle())
+        .timingTip(app.appName, "\(purpose.displayName) · \(Tokens.preciseDuration(app.total))")
     }
 }

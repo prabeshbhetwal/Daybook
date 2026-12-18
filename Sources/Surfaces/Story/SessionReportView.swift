@@ -24,6 +24,7 @@ struct SessionReportOverlay: View {
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var escape = EscapeKeyMonitor()
+    @StateObject private var tips = TipCenter()
     @StateObject private var hasOpenForm = BoolBox()
 
     var body: some View {
@@ -41,6 +42,7 @@ struct SessionReportOverlay: View {
                     .opacity.combined(with: .scale(scale: 0.96, anchor: .center)),
                     reduceMotion: reduceMotion))
         }
+        .tipLayer(tips)
         .background(SessionReportWindowProbe { escape.hostWindow = $0 })
         .onPreferenceChange(OpenInlineFormKey.self) { hasOpenForm.value = ($0 != nil) }
         .onAppear {
@@ -256,7 +258,7 @@ struct SessionReportView: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Power during this session. \(power.headline). \(power.detail ?? "")")
+                .accessibilityLabel("Power during this session. \(power.spokenSummary)")
             }
         }
     }
@@ -377,18 +379,15 @@ struct SessionReportView: View {
         let spoken = purpose.map {
             "\(app.appName), \($0.displayName), \(Tokens.spent(app.total)), \(DurationText.percent(app.share, spoken: true))"
         } ?? "\(app.appName), \(Tokens.spent(app.total)), \(DurationText.percent(app.share, spoken: true))"
-        let rowHelp: String = {
-            let suffix = openAppCategories != nil ? " — right-click to change category in Settings" : ""
-            if let purpose { return "\(app.appName) · \(purpose.displayName)\(suffix)" }
-            return "\(app.appName)\(suffix)"
-        }()
+        let timing = [purpose?.displayName, Tokens.preciseDuration(app.total),
+                      DurationText.percent(app.share)].compactMap { $0 }.joined(separator: " · ")
+        let hint = openAppCategories == nil ? "" : "\nRight-click to change category in Settings"
         return VStack(spacing: Tokens.Space.xs) {
             HStack(spacing: 6.zoomed) {
                 AppIcon(bundleID: app.bundleID, size: 14.zoomed, appName: app.appName)
                 Text(app.appName)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .help(app.appName)
                 if let purpose {
                     quietCategoryBadge(purpose)
                 }
@@ -410,9 +409,9 @@ struct SessionReportView: View {
         }
         .padding(.vertical, 3.zoomed)
         .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-        .hoverHighlight(cornerRadius: Tokens.Radius.mark)
         .contentShape(Rectangle())
-        .help(rowHelp)
+        .hoverHighlight(cornerRadius: Tokens.Radius.mark)
+        .timingTip(app.appName, timing + hint)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
     }
@@ -433,9 +432,6 @@ struct SessionReportView: View {
         .padding(.horizontal, 7.zoomed)
         .padding(.vertical, 2.zoomed)
         .background(Tokens.Palette.purpose(purpose).opacity(0.08), in: Capsule())
-        .help(openAppCategories != nil
-              ? "App category: \(purpose.displayName) — right-click to change in Settings"
-              : "App category: \(purpose.displayName)")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Category: \(purpose.displayName)")
     }

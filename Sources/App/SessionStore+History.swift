@@ -38,13 +38,13 @@ extension SessionStore {
         selectedSession = nil
     }
 
-    /// Apps used inside the given spans on the selected day. The story opens
+    /// Apps used inside the spans on their own day, including a day in History. The story opens
     /// entries independently, so it cannot use the single-selection cache.
     func appRanks(within spans: [DateInterval]) -> [AppRank] {
-        guard let usage, !spans.isEmpty else { return [] }
+        guard let usage, let day = spans.first?.start else { return [] }
         return DashboardStats(sessions: engine.archive, usage: usage,
                               usageSnapshot: effectiveUsageSnapshot)
-            .rankedApps(for: selectedDay, within: spans)
+            .rankedApps(for: day, within: spans)
     }
 
     func clearTimelineSelection() {
@@ -398,7 +398,7 @@ extension SessionStore {
     /// `Browsing · Deep work · 2:24 pm – 3:11 pm`: the time tells apart
     /// sessions that share a name.
     static func legacyFocusTargetLabel(_ record: SessionRecord) -> String {
-        "\(record.name.isEmpty ? "Unnamed session" : record.name) · \(record.workType.displayName) · "
+        "\(record.name.allSatisfy(\.isWhitespace) ? "Unnamed session" : record.name) · \(record.workType.displayName) · "
             + DateFormats.clockRange(record.start, record.end)
     }
 
@@ -1033,8 +1033,12 @@ extension SessionStore {
             addedRecords: [record],
             madeAt: now(),
             targetRecordIDs: [record.id])
+        // Keep the original idle readings for Undo. The timeline identifies a
+        // reading by its UUID, so it appears once while the session owns it.
+        let samples = ambientPower.observations(in: DateInterval(start: record.start, end: record.end))
+        let steps: [OwedStep] = samples.isEmpty ? [] : [.recordPower(record: record.id, samples: samples)]
         let done = engine.commitCorrection(before: before, removing: [], adding: [record],
-                                           fields: corrections + [receipt])
+                                           fields: corrections + [receipt], owing: owedWork(steps))
         guard done else {
             publishCorrectionError(engine.awayDecisionError)
             return false

@@ -18,7 +18,10 @@ struct StoryAppGroups: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6.zoomed) {
-            if groups.count > 1 { AppPurposeBar(groups: groups) }
+            if groups.count > 1 {
+                TimingBar(segments: groups.map { .init(purpose: $0.purpose, seconds: $0.total) },
+                          height: 8.zoomed)
+            }
             if let summary = AppPurposeGroups.summary(groups) {
                 Text(summary)
                     .font(Tokens.Typography.body)
@@ -70,31 +73,5 @@ struct StoryAppGroups: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(group.purpose.displayName), \(Tokens.spent(group.total))")
         .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// The stretch split by category, each segment in its category's colour.
-/// VoiceOver hears the figures; the bar itself is one element.
-struct AppPurposeBar: View {
-    let groups: [AppPurposeGroup]
-
-    var body: some View {
-        let total = max(1, groups.reduce(0) { $0 + $1.total })
-        GeometryReader { geometry in
-            let gaps = 2.zoomed * CGFloat(groups.count - 1)
-            HStack(spacing: 2.zoomed) {
-                ForEach(groups) { group in
-                    Rectangle()
-                        .fill(Tokens.Palette.purpose(group.purpose))
-                        .frame(width: max(2.zoomed, (geometry.size.width - gaps) * group.total / total))
-                        .timingTip(group.purpose.displayName, Tokens.preciseDuration(group.total))
-                }
-            }
-        }
-        .frame(height: 8.zoomed)
-        .clipShape(Capsule())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(groups.map { "\($0.purpose.displayName) \(Tokens.spent($0.total))" }
-            .joined(separator: ", "))
     }
 }

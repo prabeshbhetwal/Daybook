@@ -99,13 +99,13 @@ struct SessionReport {
             }
         }
         let interval = DateInterval(start: session.start, end: max(session.start, session.end))
-        let power = session.recordIDs.isEmpty ? nil
-            : store.powerSummary(for: session.recordIDs, interval: interval)
+        let readings = store.powerGroups(for: session.recordIDs, interval: interval, spans: session.spans)
+        let power = store.powerSummary(groups: readings, interval: interval)
         return SessionReport(session: session, detail: detail, stretches: stretches,
                              power: power,
                              powerChanges: PowerReading.changes(
                                  across: detail.activity.intervals,
-                                 in: store.powerObservations(for: session.recordIDs)),
+                                 groups: readings, spans: session.spans),
                              gapReasons: gapReasons(listing(detail.activity.intervals), store: store,
                                                     day: session.start),
                              suggestion: store.correctionSuggestion(for: session),

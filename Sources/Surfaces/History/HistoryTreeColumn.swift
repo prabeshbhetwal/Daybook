@@ -309,7 +309,7 @@ struct HistoryTree: View {
         var breaks = 0
         var worked: TimeInterval = 0
         for case .day(let day) in entries {
-            sessions += day.sessions
+            sessions += day.matchingSessions
             breaks += day.breaks
             worked += day.focused
         }

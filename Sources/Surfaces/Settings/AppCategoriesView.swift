@@ -144,7 +144,7 @@ struct AppCategoriesView: View {
             ForEach(catalog.allDefinitions) { definition in
                 let purpose = definition.appPurpose
                 let apps = byPurpose[purpose] ?? []
-                let showEmptyCustom = !purpose.isBuiltIn && !isSearching && filter != .changedByYou
+                let showEmptyCustom = !shown.isEmpty && !purpose.isBuiltIn && !isSearching && filter != .changedByYou
                 if !apps.isEmpty || showEmptyCustom {
                     section(purpose, apps)
                 }
@@ -333,7 +333,7 @@ struct AppCategoriesView: View {
                            detail: "Apps you use in Daybook appear here. Switch to All apps to see every app on this Mac.",
                            icon: "clock")
             case .changedByYou:
-                EmptyState("No custom categories yet",
+                EmptyState("No app categories changed yet",
                            detail: "Change any app's category and it will appear here so you can review or reset your choices.",
                            icon: "slider.horizontal.3")
             case .allApps:
@@ -350,6 +350,7 @@ struct AppCategoriesView: View {
         return VStack(alignment: .leading, spacing: 2.zoomed) {
             HStack(spacing: Tokens.Space.s) {
                 AppPurposeLabel(purpose: purpose).font(Tokens.Typography.settingsHeading)
+                    .accessibilityAddTraits(.isHeader)
                 Text("\(apps.count)").monospacedDigit()
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                 Spacer(minLength: 0)
@@ -368,10 +369,9 @@ struct AppCategoriesView: View {
             }
             .padding(.top, Tokens.Space.s)
             .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isHeader)
             if !folded {
                 if apps.isEmpty {
-                    Text("No apps assigned yet. Choose Edit or pick this category on any app below.")
+                    Text("No apps assigned yet. Choose Edit to assign apps.")
                         .font(Tokens.Typography.meta)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .padding(.vertical, Tokens.Space.xs)

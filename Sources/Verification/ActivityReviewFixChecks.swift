@@ -11,6 +11,8 @@ enum ActivityReviewFixChecks: CheckSuite {
         ("The day's projection reads no beat file, and an open card still gets its phases", projectionLeavesPhasesOut),
         ("A session split by a departure has no depth word", splitLeavesDepthOut),
         ("A changed purpose override refreshes a session's row and its stored summary", overrideRefreshes),
+        ("A background holder's role refreshes the report and saved credit across beat expiry", holderRoleRefreshes),
+        ("A late snapshot keeps browser evidence across unrelated edits and notices a removed choice", lateSnapshot),
         ("A changed category watching setting refreshes a session's row and its stored summary", watchingRefreshes),
         ("Expired beats are removed at launch and when Record app use is switched off, with no tick", pruneWithoutATick),
         ("A sweep reads at most 20 beat day files, so a relaunch does not read them all at once", sweepReadsBounded),
@@ -78,6 +80,114 @@ enum ActivityReviewFixChecks: CheckSuite {
         }
     }
 
+    static func holderRoleRefreshes() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            guard let r = S.rig() else { return ["could not create isolated preferences"] }
+            defer { r.close(); AppPurposeCatalog.shared.apply(customisations: []) }
+            let holder = "test.video"
+            var video = AppPurposeDefinition(id: AppPurposeCatalog.newCustomID(), name: "Video", symbolName: "tv",
+                                             hue: .green, isFocused: false, canBeWatched: true)
+            r.persistence.appPurposeDefinitions = [video]
+            r.persistence.purposeOverrides = [holder: video.id]
+            let record = S.record(from: S.t0, seconds: 600)
+            r.engine.archive.append(record)
+            let session = S.daySession([record])
+            for step in 0..<20 {
+                let slice = BeatSlice(app: S.coding, seconds: 30, keys: 0, clicks: 0, scrolls: 0)
+                try? r.evidence.archive.append(Beat(start: S.t0.addingTimeInterval(TimeInterval(step * 30)),
+                                                    slices: [slice], presence: .watched, watchedApps: [holder]))
+            }
+            let cache = SessionReportCache()
+            func report() -> SessionReport { cache.build(for: session, store: r.store).report }
+            r.store.writeActivitySnapshots()
+            expect(report().detail.phases?.credited[video.id] == 600, "the holder initially earns all the quiet time", &problems)
+            video.canBeWatched = false
+            r.persistence.appPurposeDefinitions = [video]
+            expect(report().detail.phases?.credited["coding"] == 600, "the open report follows the role before a sweep", &problems)
+            r.store.writeActivitySnapshots()
+            expect(S.kept(r, record)?.credited["coding"] == 600, "the sweep follows the role", &problems)
+            video.canBeWatched = true
+            r.persistence.appPurposeDefinitions = [video]
+            r.store.writeActivitySnapshots()
+            guard let held = S.kept(r, record), held.credited[video.id] == 600 else {
+                return problems + ["a previously ineligible holder was missed"]
+            }
+            r.evidence.archive.prune(olderThan: 0, now: S.t0.addingTimeInterval(3 * 86_400))
+            video.canBeWatched = false
+            r.persistence.appPurposeDefinitions = [video]
+            expect(report().detail.phases == held, "without app use the only historical evidence is kept", &problems)
+            r.store.usage = SelfTest.makeUsageArchive(r.clock, sessions: [
+                AppUsageSession(bundleID: S.coding, appName: "Xcode", start: record.start, end: record.end)])
+            expect(report().detail.phases?.credited["coding"] == 600, "app use replaces obsolete held credit", &problems)
+            video.canBeWatched = true
+            r.persistence.appPurposeDefinitions = [video]
+            expect(report().contradiction == "Mostly video: 10 of 10 minutes", "the original role restores the report", &problems)
+            video.name = "Films"
+            r.persistence.appPurposeDefinitions = [video]
+            expect(report().detail.phases == held && report().contradiction == "Mostly films: 10 of 10 minutes",
+                   "a rename updates report wording and preserves the evidence", &problems)
+            video.isFocused = true
+            var coding = AppPurpose.coding.definition
+            coding.isFocused = false
+            r.persistence.appPurposeDefinitions = [video, coding]
+            expect(report().detail.phases == held && report().contradiction == nil
+                   && held.phases.first.map(SessionPhaseStrip.fill) == .solid
+                   && DailyGoalList.targetablePurposes.contains(video.appPurpose) && AppPurpose.coding.isFocused,
+                   "focus changes update the report, phase and target eligibility while built-in roles stay fixed", &problems)
+            var legacy = held
+            legacy.appliedOverrides = nil
+            legacy.customHolderRoles = nil
+            legacy.overridesDigest = nil
+            r.store.metadataArchive.saveActivityShape(legacy, for: record.id)
+            r.persistence.purposeOverrides = [:]
+            r.persistence.appPurposeDefinitions = []
+            expect(report().detail.phases?.credited["coding"] == 600 && S.kept(r, record) == legacy,
+                   "a deleted legacy purpose is recognised without a choice, date or digest and stays on disk", &problems)
+            return problems
+        }
+    }
+
+    static func lateSnapshot() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            guard let r = S.rig() else { return ["could not create isolated preferences"] }
+            defer { r.close() }
+            let record = S.record(from: S.t0, seconds: 300)
+            let reading = S.record(from: record.end, seconds: 300, thread: record.threadID)
+            let safari = "com.apple.Safari"
+            r.engine.archive.append(record)
+            r.engine.archive.append(reading)
+            S.beats(r.evidence.archive, from: S.t0, seconds: 300)
+            S.beats(r.evidence.archive, from: reading.start, seconds: 300, app: safari)
+            r.store.usage = SelfTest.makeUsageArchive(r.clock, sessions: [
+                AppUsageSession(bundleID: S.coding, appName: "Xcode", start: record.start, end: record.end),
+                AppUsageSession(bundleID: safari, appName: "Safari", start: reading.start, end: reading.end)])
+            r.clock.advance(900)
+            let choice = [S.coding.lowercased(): "design"]
+            r.persistence.savePurposeOverrides(choice, at: r.clock.value)
+            r.clock.advance(60)
+            r.store.writeActivitySnapshots()
+            r.evidence.archive.prune(olderThan: 0, now: S.t0.addingTimeInterval(3 * 86_400))
+            let session = S.daySession([record, reading])
+            r.persistence.savePurposeOverrides(PurposeMap.settingOverride(.media, for: "other", in: choice), at: r.clock.value)
+            let kept = r.store.sessionActivity(for: session)
+            expect(kept?.fidelity == .beats && kept?.credited["research"] == 300 && kept?.credited["design"] == 300,
+                   "the sweep already included the post-session edit and keeps Safari research", &problems)
+            r.persistence.purposeOverrides = [:]
+            r.persistence.purposeOverrideChanges = [:]
+            let cleared = r.store.sessionActivity(for: session)
+            expect(cleared?.credited["coding"] == 300 && cleared?.credited["research"] == 300,
+                   "a choice removed without a timestamp affects only the Xcode stretch", &problems)
+            let old = S.shape(.activity(.coding), credited: ["coding": 300], over: session.spans[0])
+            r.store.metadataArchive.saveActivityShape(old, for: record.id)
+            r.persistence.savePurposeOverrides(choice, at: record.end)
+            expect(r.store.sessionActivity(for: session)?.credited["design"] == 300,
+                   "a legacy summary without choices follows a change dated exactly at its end", &problems)
+            return problems
+        }
+    }
+
     static func watchingRefreshes() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
@@ -97,9 +207,13 @@ enum ActivityReviewFixChecks: CheckSuite {
             r.engine.archive.append(ended)
             let session = S.daySession([ended])
             r.store.writeActivitySnapshots()
+            let cache = SessionReportCache()
+            func watching() -> Bool? { cache.build(for: session, store: r.store).report.detail.phases?.countsWhileWatching }
+            expect(watching() == false, "the report starts with watching off", &problems)
             expect(S.kept(r, ended)?.countsWhileWatching == false && r.store.sessionActivity(for: session)?.countsWhileWatching == false,
                    "derived with watching off at first", &problems)
             define(watching: true)
+            expect(watching() == true, "the open report follows the work type catalogue before a sweep", &problems)
             let row = r.store.sessionActivity(for: session)?.countsWhileWatching
             expect(row == true, "the row follows the category's new setting, got \(String(describing: row))", &problems)
             r.store.writeActivitySnapshots()

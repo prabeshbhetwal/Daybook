@@ -129,8 +129,6 @@ private struct TipSource: ViewModifier {
                 hovered = false
                 center.leave(tip.id)
             }
-            // The same words reach VoiceOver, which never sees a hover.
-            .accessibilityHint(immediately ? "" : tip.detail)
     }
 }
 
@@ -188,6 +186,7 @@ extension View {
     /// Attaches a plain-English explanation to a figure.
     func explains(_ id: String, _ title: String, _ detail: String) -> some View {
         modifier(TipSource(tip: Tip(id: id, title: title, detail: detail)))
+            .accessibilityHint(detail)
     }
 
     /// Draws whichever explanation is active, and publishes the centre to the
@@ -247,6 +246,61 @@ private struct TipLayer: ViewModifier {
     }
 }
 
+
+/// The painted line stays thin, but moving a few points above or below it
+/// still reaches the same segment. The bubble itself is drawn at window level.
+struct TimingBar: View {
+    struct Segment {
+        let title: String
+        let seconds: TimeInterval
+        let colour: Color
+
+        init(_ title: String, _ seconds: TimeInterval, _ colour: Color) {
+            self.title = title
+            self.seconds = seconds
+            self.colour = colour
+        }
+
+        init(purpose: AppPurpose, seconds: TimeInterval) {
+            self.init(purpose.displayName, seconds, Tokens.Palette.purpose(purpose))
+        }
+    }
+
+    let segments: [Segment]
+    let height: CGFloat
+    var gap: CGFloat = 2.zoomed
+
+    var body: some View {
+        let visible = segments.filter { $0.seconds > 0 }
+        GeometryReader { proxy in
+            let space = max(0, proxy.size.width - gap * CGFloat(max(0, visible.count - 1)))
+            let widths = Self.widths(visible.map(\.seconds), space: space, minimum: 2.zoomed)
+            HStack(spacing: gap) {
+                ForEach(visible.indices, id: \.self) { index in
+                    let part = visible[index]
+                    part.colour
+                        .frame(width: widths[index])
+                        .contentShape(Rectangle())
+                        .timingTip(part.title, Tokens.preciseDuration(part.seconds))
+                }
+            }
+            .mask(Capsule().frame(height: height))
+        }
+        .frame(height: 16.zoomed)
+        .padding(.vertical, (height - 16.zoomed) / 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(visible.map { "\($0.title) \(Tokens.spent($0.seconds))" }.joined(separator: ", "))
+    }
+
+    /// A tiny segment may need a minimum width. Keep the last one in bounds.
+    static func widths(_ seconds: [TimeInterval], space: CGFloat, minimum: CGFloat) -> [CGFloat] {
+        let total = seconds.reduce(0, +)
+        guard total > 0 else { return Array(repeating: 0, count: seconds.count) }
+        let widths = seconds.map { max(minimum, space * CGFloat($0 / total)) }
+        let sum = widths.reduce(0, +)
+        return sum > space ? widths.map { $0 * space / sum } : widths
+    }
+}
 
 /// One measured height that a view can bind to. `@State` is unavailable on this
 /// toolchain — Command Line Tools ships no SwiftUIMacros plugin — so even a

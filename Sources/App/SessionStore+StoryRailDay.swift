@@ -16,35 +16,6 @@ struct StoryRailDay: Equatable {
     var creditByCategory: [String: TimeInterval] = [:]
 }
 
-/// Weak-key taxonomy stamp for `storyRailDayCache` so changes to app categories
-/// or activity rules invalidate cached `creditByCategory` immediately without
-/// altering `SessionStore.swift`'s stored properties.
-private final class RailTaxonomyStampCache {
-    private struct Entry {
-        weak var store: SessionStore?
-        var stamp: String
-    }
-
-    private static let lock = NSLock()
-    private static var entries: [ObjectIdentifier: Entry] = [:]
-
-    static func matches(_ store: SessionStore, stamp: String) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        let key = ObjectIdentifier(store)
-        return entries[key]?.store === store && entries[key]?.stamp == stamp
-    }
-
-    static func record(_ store: SessionStore, stamp: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        if entries.count > 16 {
-            entries = entries.filter { $0.value.store != nil }
-        }
-        entries[ObjectIdentifier(store)] = Entry(store: store, stamp: stamp)
-    }
-}
-
 extension SessionStore {
     /// One day's rail figures, cached until the evidence changes (and, for
     /// today or any day the running session reaches into, until the minute
@@ -66,7 +37,7 @@ extension SessionStore {
         let live = isCurrentDay || runningTouchesDay ? liveSessionKey : .idle
         if let cached = storyRailDayCache, cached.day == day, cached.revision == revision,
            cached.minute == minute, cached.dailyGoal == dailyGoal, cached.agentGoalRule == agentGoalRule,
-           cached.live == live, RailTaxonomyStampCache.matches(self, stamp: railTaxonomy) {
+           cached.live == live, cached.taxonomy == railTaxonomy {
             return cached.reading
         }
         let reading: StoryRailDay
@@ -93,8 +64,7 @@ extension SessionStore {
             reading = StoryRailDay(goal: GoalProgress(goal: engine.store.dailyGoal, achieved: 0, typical: nil),
                                    apps: [], rhythm: [], rhythmPeak: nil)
         }
-        storyRailDayCache = (day, revision, minute, dailyGoal, agentGoalRule, live, reading)
-        RailTaxonomyStampCache.record(self, stamp: railTaxonomy)
+        storyRailDayCache = (day, revision, minute, dailyGoal, agentGoalRule, live, railTaxonomy, reading)
         return reading
     }
 

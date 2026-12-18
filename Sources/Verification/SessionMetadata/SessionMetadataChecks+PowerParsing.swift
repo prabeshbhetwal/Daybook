@@ -38,6 +38,25 @@ extension SessionMetadataChecks {
                    "complete multi-stretch evidence replaced the factual source with a generic headline", &problems)
             expect(partial?.detail?.contains("gaps between stretches are not power coverage") == true,
                    "multi-stretch evidence omitted its coverage-gap qualification", &problems)
+            _ = metadata.appendPower(PowerObservation(timestamp: start.addingTimeInterval(600),
+                source: .external, percentage: 69, charging: .charging, boundary: .sourceChanged), for: first)
+            let spans = [DateInterval(start: start, duration: 300),
+                         DateInterval(start: start.addingTimeInterval(800), duration: 400)]
+            let together = store.powerSummary(for: [first, second],
+                interval: DateInterval(start: start, duration: 1_200), spans: spans)
+            expect(together == partial, "a gap reading leaked into a grouped session", &problems)
+            let visits = [825.0, 920].map {
+                RecordedActivity.Interval(start: start.addingTimeInterval($0), end: start.addingTimeInterval($0 + 15),
+                                          bundleID: "com.example.editor", appName: "Editor")
+            }
+            let groups = store.powerGroups(for: [first, second], interval: DateInterval(start: start, duration: 1_200),
+                                           spans: spans)
+            let marks = PowerReading.changes(across: visits, groups: groups, spans: spans)
+            expect(marks[visits[0].id] == nil && marks[visits[1].id]?.level == "64%",
+                   "an early visit borrowed the preceding stretch's reading", &problems)
+            let oneSide = store.powerSummary(for: [first, second], interval: spans[0], spans: spans)
+            expect(oneSide?.detail?.contains("1 of 2 stretches") == true,
+                   "a reading on the other side of the interval counted as coverage", &problems)
             return problems
         }
     }
