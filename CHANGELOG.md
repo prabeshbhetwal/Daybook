@@ -5,6 +5,22 @@ This file drives both GitHub Release notes and in-app update descriptions.
 
 ## [Unreleased]
 
+## [1.14.1] - 2026-12-18
+
+### Today
+- See when your Mac switched between battery and mains power. Changes first detected after sleep are labelled so you can tell when Daybook observed them.
+- Hover over an app or a coloured activity bar to see the timing immediately. Longer lists of quick glances expand to show every app.
+- Change an app’s category and see the updated timing in Today, History, goals and reports.
+
+### History
+- Open months and weeks faster, then select a day to see its full timeline and focus totals. Choose **Write a Note** when you want a weekly or monthly summary.
+- Search includes sessions that don’t count towards focus, and app details use the day you’re viewing.
+
+### Settings and session controls
+- Keep Settings sections one click away with a compact icon sidebar.
+- Use Pomodoro, History and Settings more comfortably in a narrow window.
+- Suggested session titles respect your edits and stay consistent across reports and Ask Daybook.
+
 ## [1.14.0] - 2026-12-18
 
 ### Added
