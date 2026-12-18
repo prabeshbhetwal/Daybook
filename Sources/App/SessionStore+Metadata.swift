@@ -161,10 +161,15 @@ extension SessionStore {
             capturePowerObservation(for: currentID, boundary: boundary)
             // A stretch beginning now ends a quiet block; give it a last reading.
             if boundary == .stretchStarted { seedAmbientPower(at: sampleTime) }
-        } else if currentID != nil, case .running = engine.state, lastPowerState.isPaused {
-            // The monitor samples through a pause; only sleep stops it.
-            capturePowerObservation(for: currentID!,
-                                    boundary: powerCoverageLapsed ? .coverageResumed : nil)
+        } else if powerCoverageLapsed {
+            // Mains power may not produce another notification for hours after a wake.
+            if let currentID {
+                capturePowerObservation(for: currentID, boundary: .coverageResumed)
+            } else if previousID == nil {
+                seedAmbientPower(at: sampleTime)
+            }
+        } else if let currentID, case .running = engine.state, lastPowerState.isPaused {
+            capturePowerObservation(for: currentID, boundary: nil)
         }
         powerCoverageLapsed = false
         lastPowerRecordID = currentID
@@ -298,6 +303,6 @@ extension SessionStore {
             : "Recorded for \(groups.count) of \(uniqueRecordIDs.count) stretches; coverage is partial."
         return PowerContextSummary(headline: summary.headline,
             detail: [qualification, summary.detail].compactMap { $0 }.joined(separator: " "),
-            symbolName: summary.symbolName)
+            symbolName: summary.symbolName, lastReading: summary.lastReading)
     }
 }

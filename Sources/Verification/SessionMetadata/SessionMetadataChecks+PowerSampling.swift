@@ -199,6 +199,16 @@ extension SessionMetadataChecks {
                    "resuming after the machine slept did not mark the resume", &problems)
             expect(power.filter { $0.boundary == .coverageResumed }.count == 1,
                    "the wake was consumed more than once", &problems)
+            clock.advance(300)
+            fixture.3.sample = PowerObservation(timestamp: clock.value, source: .external,
+                                                percentage: 72, charging: .charging)
+            fixture.0.noteMachineWake()
+            fixture.0.refresh()
+            fixture.0.refresh()
+            let afterWake = fixture.2.metadata(for: id)?.power ?? []
+            expect(afterWake.count == power.count + 1 && afterWake.last?.source == .external
+                   && afterWake.last?.boundary == .coverageResumed,
+                   "Wake without a pause did not refresh a running session exactly once", &problems)
             return problems
         }
     }

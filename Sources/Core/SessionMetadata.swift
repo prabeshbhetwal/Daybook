@@ -133,6 +133,8 @@ struct PowerContextSummary: Equatable {
     let headline: String
     let detail: String?
     let symbolName: String
+    /// The last sample can still show battery or mains when the summary spans a change.
+    let lastReading: PowerReading?
     /// Includes a boundary sample taken immediately after a durable commit
     /// without changing that sample's factual timestamp.
     private static let boundaryTolerance: TimeInterval = 2
@@ -152,7 +154,7 @@ struct PowerContextSummary: Equatable {
             $0.timestamp == $1.timestamp ? $0.id.uuidString < $1.id.uuidString
                 : $0.timestamp < $1.timestamp
         }
-        guard !evidence.isEmpty else { return nil }
+        guard let last = evidence.last else { return nil }
 
         let sources = Set(evidence.map(\.source))
         let chargingStates = Set(evidence.map(\.charging))
@@ -196,7 +198,9 @@ struct PowerContextSummary: Equatable {
             case .unknown: symbolName = "questionmark.circle"
             }
         }
-        return PowerContextSummary(headline: headline, detail: detail, symbolName: symbolName)
+        let hasReading = last.source != .unknown || last.percentage != nil || last.charging == .charging
+        return PowerContextSummary(headline: headline, detail: detail, symbolName: symbolName,
+                                   lastReading: hasReading ? PowerReading(last) : nil)
     }
 
     private static func formatted(_ percentage: Double) -> String {

@@ -13,7 +13,6 @@ struct StoryAppRow: View {
             if let onOpen {
                 Button(action: onOpen) { row }
                     .buttonStyle(StoryPressStyle())
-                    .help("\(app.appName) · Inspect recorded visits")
                     .accessibilityLabel(spokenLabel)
                     .accessibilityHint("Inspect recorded app visits")
                     .onHover { hovered.value = $0 }
@@ -22,6 +21,8 @@ struct StoryAppRow: View {
                     .accessibilityLabel(spokenLabel)
             }
         }
+        .timingTip(app.appName, "\(Tokens.preciseDuration(app.total)) · \(DurationText.percent(app.share, spoken: false))"
+            + (onOpen == nil ? "" : "\nInspect recorded visits"))
     }
 
     private var spokenLabel: String {
@@ -32,7 +33,7 @@ struct StoryAppRow: View {
         VStack(spacing: Tokens.Space.xs) {
             HStack(spacing: 6.zoomed) {
                 AppIcon(bundleID: app.bundleID, size: 14.zoomed, appName: app.appName)
-                Text(app.appName).lineLimit(1).help(app.appName)
+                Text(app.appName).lineLimit(1)
                 Spacer(minLength: Tokens.Space.xs)
                 Text(durations: Tokens.preciseDuration(app.total))
                     .monospacedDigit().foregroundStyle(StoryStyle.supportingInk)

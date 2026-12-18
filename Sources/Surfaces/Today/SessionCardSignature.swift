@@ -47,6 +47,7 @@ struct SessionCardSignature: Equatable {
     var purposeOverrides: [String: String] = [:]
     /// The work-type catalogue revision: category renames, icons, and hues redraw finished cards.
     var catalogueGeneration: UInt64 = 0
+    var appPurposeGeneration: UInt64 = 0
     /// Mid-session breaks nested inside this session's chronological tree.
     var nestedBreaks: [SessionChronologyTree.BreakNode] = []
 

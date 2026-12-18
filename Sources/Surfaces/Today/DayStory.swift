@@ -400,10 +400,11 @@ struct DayStory: View {
                 session: session, isCurrentStoryDay: isCurrentStoryDay, store: store)
             let detail = isOpen ? store.openSessionDetail(session, in: projection) : nil
             let sessionBreaks = nestedBreaks[key] ?? []
+            let overrides = store.purposeOverrides
             let chronologyTree = isOpen ? SessionChronologyTree.build(
                 activity: detail?.activity,
                 nestedBreaks: sessionBreaks,
-                purpose: { store.appPurpose($0) }) : nil
+                purpose: { PurposeMap.shownPurpose(for: $0, overrides: overrides) }) : nil
             let recordIDs = session.recordIDs.isEmpty ? [session.id] : session.recordIDs
             let sessionSpan = DateInterval(start: session.start, end: max(session.start, session.end))
             let power = store.powerSummary(for: recordIDs, interval: sessionSpan)
@@ -428,8 +429,9 @@ struct DayStory: View {
                 isHistory: isHistory, canRemove: canRemove, removeBlockReason: removeBlockReason,
                 pauseTitle: live.pauseTitle, canControl: live.canControl,
                 minimumRecorded: store.engine.store.minimumRecordedSession, origin: origin, aiMark: aiMark,
-                purposeOverrides: store.purposeOverrides,
+                purposeOverrides: overrides,
                 catalogueGeneration: store.evidenceRevision.catalogue,
+                appPurposeGeneration: AppPurposeCatalog.shared.generation,
                 nestedBreaks: sessionBreaks)
             let manageAppCategory: ((String) -> Void)? = onManageAppCategory
                 ?? openAppCategories.map { open in { open($0) } }
@@ -711,33 +713,19 @@ struct SessionEntryCard: View {
                     // kept its glyphs (see ClockText). A finished total changes
                     // rarely and rolls. Hidden from VoiceOver here so the
                     // header is spoken once without per-second announcements.
-                    HStack(alignment: .center, spacing: Tokens.Space.s) {
-                        Group {
-                            if clock != nil {
-                                if let liveStore = metadataStore,
-                                   liveStore.state != .idle,
-                                   session.recordIDs.contains(liveStore.engine.activeRecordID) {
-                                    LiveSessionCardClockText(clock: liveStore.clock,
-                                                             isMergedThread: session.stretches > 1,
-                                                             fallback: session.worked)
-                                } else {
-                                    ClockText(seconds: session.worked)
-                                }
-                            } else {
-                                Text(Tokens.preciseDuration(session.worked))
-                                    .contentTransition(.numericText())
+                    VStack(alignment: .trailing, spacing: Tokens.Space.xs) {
+                        duration
+                        if let powerSummary, let reading = powerSummary.lastReading {
+                            ViewThatFits(in: .horizontal) {
+                                Label(reading.spoken, systemImage: reading.symbolName)
+                                Label(reading.level, systemImage: reading.symbolName)
+                                Image(systemName: reading.symbolName)
                             }
-                        }
-                        .font(Tokens.Typography.body.weight(clock == nil ? .regular : .semibold)
-                            .monospacedDigit())
-                        .foregroundStyle(clock == nil ? AnyShapeStyle(StoryStyle.supportingInk)
-                                                      : AnyShapeStyle(StoryStyle.workTypeInk(session.workType)))
-                        // One glyph turned, as History's rows do: the two
-                        // glyphs differ in width and moved the time beside them.
-                        Image(systemName: "chevron.right")
-                            .font(Tokens.Typography.caption)
+                            .font(Tokens.Typography.caption.monospacedDigit())
                             .foregroundStyle(StoryStyle.supportingInk)
-                            .rotationEffect(.degrees(isOpen ? 90 : 0))
+                            .timingTip("Last reading · " + reading.spoken,
+                                       [powerSummary.headline, powerSummary.detail].compactMap { $0 }.joined(separator: ". "))
+                        }
                     }
                     .accessibilityHidden(true)
                 }
@@ -857,6 +845,37 @@ struct SessionEntryCard: View {
         }
     }
 
+    private var duration: some View {
+        HStack(alignment: .center, spacing: Tokens.Space.s) {
+            Group {
+                if clock != nil {
+                    if let liveStore = metadataStore,
+                       liveStore.state != .idle,
+                       session.recordIDs.contains(liveStore.engine.activeRecordID) {
+                        LiveSessionCardClockText(clock: liveStore.clock,
+                                                 isMergedThread: session.stretches > 1,
+                                                 fallback: session.worked)
+                    } else {
+                        ClockText(seconds: session.worked)
+                    }
+                } else {
+                    Text(Tokens.preciseDuration(session.worked))
+                        .contentTransition(.numericText())
+                }
+            }
+            .font(Tokens.Typography.body.weight(clock == nil ? .regular : .semibold)
+                .monospacedDigit())
+            .foregroundStyle(clock == nil ? AnyShapeStyle(StoryStyle.supportingInk)
+                                          : AnyShapeStyle(StoryStyle.workTypeInk(session.workType)))
+            // One glyph turned, as History's rows do: the two
+            // glyphs differ in width and moved the time beside them.
+            Image(systemName: "chevron.right")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .rotationEffect(.degrees(isOpen ? 90 : 0))
+        }
+    }
+
     /// Everything the closed card shows, in one sentence: the hidden duration
     /// button's figures are said here instead.
     private var accessibilityLabel: String {
@@ -869,7 +888,13 @@ struct SessionEntryCard: View {
         parts.append(Tokens.spent(session.worked))
         if session.stretches > 1 { parts.append("\(session.stretches) stretches") }
         if let pomodoroSummary { parts.append(pomodoroSummary) }
-        if let powerSummary { parts.append(powerSummary.headline) }
+        if let powerSummary, let reading = powerSummary.lastReading {
+            parts.append(powerSummary.headline)
+            if let detail = powerSummary.detail {
+                parts.append(detail)
+                parts.append("Last reading, " + reading.spoken)
+            }
+        }
         if let origin { parts.append(origin.sentence) }
         return parts.joined(separator: ", ")
     }

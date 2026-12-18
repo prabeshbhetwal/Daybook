@@ -15,7 +15,9 @@ enum NameChoice: Equatable {
 enum NameAudit {
     static let maxWords = 4, maxCharacters = 30
 
-    private static let quotes = CharacterSet(charactersIn: "\"'`“”„«»‘’‚‹›")
+    private static let placeholders: Set<String> = [
+        "none", "new", "null", "n/a", "untitled", "untitled session", "no title", "no name", "unknown"
+    ]
 
     /// The words joined by single spaces: the form a name is checked, matched
     /// and returned in, so a stray newline or double space changes nothing.
@@ -29,10 +31,12 @@ enum NameAudit {
         let text = tidy(name)
         let words = text.split(separator: " ").count
         guard (1...maxWords).contains(words), text.count <= maxCharacters,
-              !text.contains(where: \.isNumber),
-              text.rangeOfCharacter(from: quotes) == nil else { return false }
-        let key = SearchWords.fold(text)
-        return SessionNaming.category(named: text) == nil && !appNames.contains { SearchWords.fold($0) == key }
+              text.first?.isLetter == true,
+              text.allSatisfy({ $0.isLetter || " -–&+#/".contains($0) }),
+              LabelAudit.formatCharactersAreJoins(text) else { return false }
+        let key = SearchWords.fold(LabelAudit.visible(text))
+        return !placeholders.contains(key) && SessionNaming.category(named: key) == nil
+            && !appNames.contains { SearchWords.fold(LabelAudit.visible(tidy($0))) == key }
     }
 
     /// The name to offer, or nil. A fresh name that equals an earlier one,
@@ -44,7 +48,8 @@ enum NameAudit {
                         appNames: [String]) -> String? {
         switch choice {
         case .earlier(let number):
-            return candidates.indices.contains(number - 1) ? candidates[number - 1].name : nil
+            guard number > 0, number <= candidates.count else { return nil }
+            return candidates[number - 1].name
         case .fresh(let name):
             guard accepts(name, appNames: appNames) else { return nil }
             let text = tidy(name)

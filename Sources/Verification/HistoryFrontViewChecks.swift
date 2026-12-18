@@ -9,7 +9,8 @@ enum HistoryFrontViewChecks: CheckSuite {
         ("A search or filter shows results, not the grid", searchShowsNoGrid),
         ("Clicking a month's name opens that month", monthNameOpensMonth),
         ("A first week shows no grid", firstWeekShowsNoGrid),
-        ("The spine meets the dots at every root level", spineMeetsDots)
+        ("The spine meets the dots at every root level", spineMeetsDots),
+        ("Unfolding a month and week builds no daily Stories or automatic notes", lightweightWeek)
     ]
 
     @MainActor private static func drawn(_ store: SessionStore) -> Set<StoryRenderEvidence> {
@@ -30,6 +31,14 @@ enum HistoryFrontViewChecks: CheckSuite {
                 let unfiltered = drawn(f.store)
                 expect(unfiltered.isSuperset(of: [.historyTree, .historyGrid]),
                        "History with no search drew \(names(unfiltered)), wanted its tree and grid", &problems)
+                let navigation = MainWindowModel(store: f.store)
+                guard let date = f.store.historyDays.last?.date else { return problems.append("No day to open") }
+                navigation.openHistory(day: date)
+                let day = ActivityRuleChecks.renderEvidence(
+                    AnyView(HistoryTree(store: f.store, navigation: navigation, scrolls: false)),
+                    width: 1_000, height: 1_400)
+                expect(day.contains(.historyTree) && !day.contains(.historyGrid),
+                       "A selected day kept the all-time grid above the timeline", &problems)
                 f.store.setHistoryQuery("Thesis")
                 guard f.store.historyFilter.isActive else {
                     problems.append("searching for Thesis set no filter, so the case tests nothing")
@@ -80,6 +89,31 @@ enum HistoryFrontViewChecks: CheckSuite {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private static func lightweightWeek() -> [String] {
+        AskLookupChecks.withFixture { f, problems in
+            MainActor.assumeIsolated {
+                f.store.setReviewVisible(true)
+                let navigation = MainWindowModel(store: f.store)
+                let model = ReviewNoteWriterChecks.Model()
+                f.engine.store.useAppleIntelligence = true
+                navigation.notes?.responder = model.answer(ReviewNoteWriterChecks.plain)
+                guard let month = f.store.historyRows(under: nil).last,
+                      let week = f.store.historyRows(under: month.place).first(where: { $0.sessions > 0 })
+                else { problems.append("No recorded week in the oldest month"); return }
+                navigation.openHistory(place: week.place)
+                let before = f.store.storyProjectionCache.count
+                _ = ActivityRuleChecks.renderEvidence(AnyView(HistoryTreeRow(
+                    store: f.store, navigation: navigation, row: month, depth: 0, link: HistoryGridLink())),
+                    width: 700, height: 900)
+                expect(f.store.historyTreeCache?.stripWeek?.holds(week.place.start) == true,
+                       "The opened week drew no strips", &problems)
+                expect(f.store.storyProjectionCache.count == before && model.calls == 0,
+                       "A week built \(f.store.storyProjectionCache.count - before) Stories and requested \(model.calls) notes",
+                       &problems)
             }
         }
     }

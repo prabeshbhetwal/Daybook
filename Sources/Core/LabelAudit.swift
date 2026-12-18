@@ -25,7 +25,7 @@ enum LabelAudit {
     /// A letter can carry an invisible format character. Only a joiner or non-joiner straight after a letter or
     /// its mark may stay (Persian, Sinhala and some Indic words need them; Sinhala's comes after a virama).
     /// `matches` ignores them, so a lookalike is the same name.
-    private static func formatCharactersAreJoins(_ label: String) -> Bool {
+    static func formatCharactersAreJoins(_ label: String) -> Bool {
         var previous: Unicode.Scalar?
         for scalar in label.unicodeScalars {
             if scalar.properties.generalCategory == .format {

@@ -267,6 +267,7 @@ enum HistorySearchRescueChecks: CheckSuite {
             let rows: [(text: String, phrases: [String], keep: [String])] = [
                 ("september zzzz", ["2022"], []),        // would join "september" into a September 2022 chip
                 ("12 zzzz", ["october"], ["12"]),        // would swallow the kept "12" into a date
+                ("Parser the day just before today", ["yesterday"], []),
                 ("last week zzzz", ["last week"], []),   // would repeat a phrase the person typed
             ]
             for row in rows {

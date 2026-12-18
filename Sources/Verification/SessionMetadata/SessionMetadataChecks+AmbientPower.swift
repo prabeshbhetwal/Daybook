@@ -43,10 +43,8 @@ extension SessionMetadataChecks {
             var problems: [String] = []
 
             store.refresh()
-            monitor.handler?(PowerObservation(timestamp: clock.value, source: .battery,
-                percentage: 70, charging: .notCharging))
             expect(store.ambientPower.observations.count == 1 && metadata.allMetadata.isEmpty,
-                   "an idle reading was dropped or attached to a record", &problems)
+                   "Idle launch needs one baseline reading without waiting for a change", &problems)
 
             clock.advance(600)
             monitor.sample = PowerObservation(timestamp: clock.value, source: .battery,
@@ -90,6 +88,16 @@ extension SessionMetadataChecks {
                     .headline != "Using battery · 66% → 66%"
                    || metadata.metadata(for: recordID)?.power.isEmpty == false,
                    "a session span was read from the day's log", &problems)
+
+            clock.advance(300)
+            monitor.sample = PowerObservation(timestamp: clock.value, source: .battery,
+                                              percentage: 68, charging: .notCharging)
+            store.noteMachineWake()
+            store.refresh()
+            store.refresh()
+            expect(store.ambientPower.observations.count == 5
+                   && store.ambientPower.observations.last?.source == .battery,
+                   "An idle wake should record the new source once", &problems)
 
             // Kept by date, reloaded whole, and never lost to a failed write.
             let reloaded = AmbientPowerLog(directory: folder)

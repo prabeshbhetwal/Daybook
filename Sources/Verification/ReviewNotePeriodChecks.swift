@@ -90,7 +90,7 @@ enum ReviewNotePeriodChecks: CheckSuite {
             expect(PeriodForm.form(for: facts) == form, "\(count) sessions: asked for \(PeriodForm.form(for: facts)), not \(form)", &problems)
         }
         let day = NoteFacts(kind: .day, lines: ["Day: Wednesday 15 November 2023"], observations: [])
-        expect(day.namedSessions == 0, "a day names no sessions for a period's form", &problems)
+        expect(day.namedSessions == 0, "a day with no activities should have no names", &problems)
         return problems
     }
 

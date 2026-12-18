@@ -99,9 +99,11 @@ struct StoryHeadline: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             // The date as written, not spaced-out capitals over the headline.
-            Text(eyebrow)
-                .font(Tokens.Typography.label)
-                .foregroundStyle(StoryStyle.supportingInk)
+            if !eyebrow.isEmpty {
+                Text(eyebrow)
+                    .font(Tokens.Typography.label)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
             emphasised
                 .font(Tokens.Typography.headline)
                 .fixedSize(horizontal: false, vertical: true)
@@ -114,7 +116,8 @@ struct StoryHeadline: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(DurationText.spoken(in: "\(eyebrow). \(sentence) \(facts.joined(separator: ", "))"))
+        .accessibilityLabel(DurationText.spoken(in: (eyebrow.isEmpty ? "" : eyebrow + ". ")
+            + "\(sentence) \(facts.joined(separator: ", "))"))
         .accessibilityAddTraits(.isHeader)
     }
 
@@ -162,9 +165,12 @@ struct ProjectedDayStoryColumn: View {
     /// The measurement disclosure's key in the day's shared open set.
     static let summaryKey = "summary"
 
+    static func measurementTitle(isToday: Bool) -> String {
+        isToday ? "How Daybook measures today" : "How this day was measured"
+    }
+
     var body: some View {
-        // "How this day was measured" opens with everything else; it is the
-        // first thing Expand all should not skip.
+        // Expand all includes the measurement disclosure.
         let expandable = (projection.summaryFacts.isEmpty ? [] : [Self.summaryKey])
             + DayStory.expandableIDs(in: projection.chronology, fold: store.engine.store.quietFold,
                                      hasMacAccount: store.macAccount(on: projection.date) != nil)
@@ -183,7 +189,7 @@ struct ProjectedDayStoryColumn: View {
                 }
             }
             if context == .main {
-                StoryHeadline(eyebrow: Tokens.longDate(projection.date),
+                StoryHeadline(eyebrow: isHistory ? "" : Tokens.longDate(projection.date),
                               sentence: sentence,
                               facts: facts,
                               highlight: Tokens.preciseDuration(projection.focused))
@@ -210,7 +216,7 @@ struct ProjectedDayStoryColumn: View {
                                 Image(systemName: "chevron.right")
                                     .font(Tokens.Typography.caption)
                                     .rotationEffect(.degrees(summaryOpen ? 90 : 0))
-                                Text("How this day was measured")
+                                Text(Self.measurementTitle(isToday: projection.isCurrentDay))
                                 Spacer(minLength: 0)
                             }
                             .font(Tokens.Typography.label)
@@ -220,7 +226,6 @@ struct ProjectedDayStoryColumn: View {
                         }
                         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
                         .padding(.horizontal, -Tokens.Space.s)
-                        .accessibilityLabel("How this day was measured")
                         .accessibilityValue(summaryOpen ? "Expanded" : "Collapsed")
                         if !expandable.isEmpty {
                             StoryExpandAllControl(disclosure: disclosure, ids: expandable)

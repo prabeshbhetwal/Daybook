@@ -9,6 +9,7 @@ import Foundation
 /// 4. Mid-session breaks nest strictly inside their enclosing session row without absorbing outer breaks.
 enum SessionChronologyTreeChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
+        ("Timeline timing follows the pointer immediately, independently of delayed explanations", timingTips),
         ("SessionChronologyTree folds trivial glances while preserving breaks, gaps, and exact totals",
          coalescesHopsAndPreservesBarriers),
         ("SessionChronologyTree declutters short gaps, brief checks, app spans, and long-day chapters",
@@ -18,6 +19,26 @@ enum SessionChronologyTreeChecks: CheckSuite {
         ("DayStory nests contained mid-session breaks and keeps outer breaks on the main spine",
          midSessionBreakNesting),
     ]
+
+    private static func timingTips() -> [String] {
+        var problems: [String] = []
+        let tips = TipCenter()
+        tips.enter("explanation")
+        tips.enter("coding", immediately: true)
+        expect(tips.active == "coding", "A category waited for a help delay", &problems)
+        tips.enter("app", immediately: true)
+        tips.leave("coding")
+        expect(tips.active == "app", "Leaving the last segment hid the new timing", &problems)
+        tips.leave("app")
+        expect(tips.active == nil, "A timing stayed visible after exit", &problems)
+        tips.active = "about:Goals"
+        tips.enter("coding", immediately: true)
+        expect(tips.active == "about:Goals", "Hovering closed an info panel", &problems)
+        expect(ProjectedDayStoryColumn.measurementTitle(isToday: true) == "How Daybook measures today"
+               && ProjectedDayStoryColumn.measurementTitle(isToday: false) == "How this day was measured",
+               "The measurement disclosure used the wrong tense", &problems)
+        return problems
+    }
 
     private static func purpose(for bundleID: String) -> AppPurpose {
         switch bundleID {
@@ -114,6 +135,20 @@ enum SessionChronologyTreeChecks: CheckSuite {
         if case .block(let b)? = shortTree.nodes.first {
             expect(!b.isBriefCheck, "tiny live session should not demote its only blocks to brief checks", &problems)
         }
+
+        let later = shortEnd.addingTimeInterval(9)
+        let growing = RecordedActivity(segments: [
+            TimelineSegment(id: UUID(), bundleID: "com.google.antigravity", appName: "Antigravity",
+                            start: t0, end: t0.addingTimeInterval(70)),
+            TimelineSegment(id: UUID(), bundleID: "com.museapp.muse", appName: "Muse",
+                            start: t0.addingTimeInterval(70), end: later)
+        ], spans: [DateInterval(start: t0, end: later)])
+        let updated = SessionChronologyTree.build(activity: growing, purpose: purpose(for:))
+        expect(updated.nodes.last?.id == shortTree.nodes.last?.id && updated.totalActiveSeconds == 129,
+               "A live duration update replaced the hovered app branch", &problems)
+        let recategorised = SessionChronologyTree.build(activity: growing, purpose: { _ in .coding })
+        expect(recategorised.categories.count == 1 && recategorised.categories.first?.seconds == 129,
+               "Reassigning an app left time in the original segment", &problems)
 
         // Human-readable span & window formatting.
         let sameMin = SessionSpineTreeView.formatSpan(t0, t0.addingTimeInterval(25))

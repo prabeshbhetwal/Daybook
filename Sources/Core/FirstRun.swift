@@ -349,7 +349,7 @@ enum FirstRunScript {
                      + "and the original app record underneath is never touched.",
                  anchor: .storyColumn),
             Card(sentence: "Every figure shows how it was measured.",
-                 body: "How this day was measured says how each figure is counted. What "
+                 body: "Open the measurement section to see how each figure is counted. What "
                      + "was not recorded shows in the day itself. Nothing here is "
                      + "presented as more certain than it is.",
                  anchor: .measured),

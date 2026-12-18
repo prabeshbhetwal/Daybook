@@ -83,7 +83,7 @@ struct SessionProportionBar: View {
                     Rectangle()
                         .fill(Tokens.Palette.purpose(cat.purpose))
                         .frame(width: max(2.zoomed, (geometry.size.width - gaps) * cat.seconds / total))
-                        .help("\(cat.purpose.displayName) · \(Tokens.preciseDuration(cat.seconds))")
+                        .timingTip(cat.purpose.displayName, Tokens.preciseDuration(cat.seconds))
                 }
             }
         }
@@ -244,7 +244,7 @@ struct SessionSpineTreeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
-        .help("\(chapter.title) · \(Self.formatSpan(chapter.start, chapter.end)) · \(chapter.summary)")
+        .timingTip(chapter.title, "\(Self.formatSpan(chapter.start, chapter.end)) · \(chapter.summary)")
         .accessibilityLabel("\(chapter.title), \(Self.formatSpan(chapter.start, chapter.end)), \(chapter.summary), \(Tokens.spent(chapter.activeSeconds))")
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
         .accessibilityHint(isOpen ? "Collapse chapter" : "Expand chapter")
@@ -352,8 +352,8 @@ struct SessionSpineTreeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
-        .help(leadApps.isEmpty ? "\(block.purpose.displayName) · \(spanLabel)"
-                               : "\(block.purpose.displayName) · \(leadApps) · \(spanLabel)")
+        .timingTip(block.purpose.displayName, [spanLabel, Self.formatBriefSwitchPreview(block.apps)]
+            .filter { !$0.isEmpty }.joined(separator: "\n"))
         .accessibilityLabel("\(block.purpose.displayName), \(leadApps.isEmpty ? "" : "\(leadApps), ")\(spanLabel), \(Tokens.spent(block.activeSeconds))")
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
         .accessibilityHint(isOpen ? "Hide apps in this block" : "Show apps in this block")
@@ -413,7 +413,7 @@ struct SessionSpineTreeView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
-        .help("\(detailText) · \(Self.formatSpan(block.start, block.end))")
+        .timingTip(detailText, Self.formatSpan(block.start, block.end))
         .accessibilityLabel("\(detailText), \(Self.formatSpan(block.start, block.end)), \(Tokens.spent(block.activeSeconds))")
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
         .accessibilityHint(isOpen ? "Hide apps in this brief check" : "Show apps in this brief check")
@@ -455,7 +455,7 @@ struct SessionSpineTreeView: View {
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
             .hoverHighlight(cornerRadius: Tokens.Radius.nested)
             .contentShape(Rectangle())
-            .help(timing.isEmpty ? app.appName : "\(app.appName) · \(timing)")
+            .timingTip(app.appName, timing.isEmpty ? Tokens.preciseDuration(app.seconds) : timing)
             .contextMenu { appContextMenu(for: app.appName) }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(timing.isEmpty
@@ -522,8 +522,7 @@ struct SessionSpineTreeView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
-                .help(preview.isEmpty ? "Brief glances into other apps during this block"
-                                      : "\(headerTitle): \(preview)")
+                .timingTip(headerTitle, preview.isEmpty ? Tokens.preciseDuration(block.briefSwitchSeconds) : preview)
                 .accessibilityLabel("\(headerTitle), \(Tokens.spent(block.briefSwitchSeconds)), \(preview)")
                 .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
                 .accessibilityHint(isOpen ? "Hide quick glances" : "Show quick glances")
@@ -571,7 +570,7 @@ struct SessionSpineTreeView: View {
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
             .hoverHighlight(cornerRadius: Tokens.Radius.nested)
             .contentShape(Rectangle())
-            .help(timing.isEmpty ? app.appName : "\(app.appName) · \(timing)")
+            .timingTip(app.appName, timing.isEmpty ? Tokens.preciseDuration(app.seconds) : timing)
             .contextMenu { appContextMenu(for: app.appName) }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(timing.isEmpty
@@ -615,7 +614,7 @@ struct SessionSpineTreeView: View {
             }
             .padding(.trailing, 6.zoomed)
             .padding(.vertical, 2.zoomed)
-            .help("\(glances.count) glances under 30s: \(names)")
+            .timingTip("\(glances.count) glances under 30s", names)
             .accessibilityElement(children: .combine)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -639,7 +638,7 @@ struct SessionSpineTreeView: View {
         }
         .padding(.horizontal, 6.zoomed)
         .padding(.vertical, 6.zoomed)
-        .help("\(Tokens.preciseDuration(length)) not recorded · \(Self.formatSpan(start, end))")
+        .timingTip("\(Tokens.preciseDuration(length)) not recorded", Self.formatSpan(start, end))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(Tokens.spent(length)) not recorded, \(Self.formatSpan(start, end))")
     }
@@ -680,7 +679,7 @@ struct SessionSpineTreeView: View {
         formatBriefSwitchTiming(app, locale: locale)
     }
 
-    /// Inline preview beside a collapsed `Quick glances` row, e.g.
+    /// App timings for the category hover and collapsed `Quick glances` row, e.g.
     /// `Finder 6s, RestInPID 13s`.
     static func formatBriefSwitchPreview(_ apps: [SessionChronologyTree.AppSummary]) -> String {
         guard !apps.isEmpty else { return "" }

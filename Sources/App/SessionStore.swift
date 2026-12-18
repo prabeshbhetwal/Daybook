@@ -35,10 +35,10 @@ final class SessionStore: ObservableObject {
     let openForms = OpenForms()
     var lastPowerState: SessionState = .idle
     var lastPowerRecordID: UUID?
-    /// Set on machine wake, consumed by the next power reconcile. Sleep is the
+    /// Set at launch and on wake, consumed by the next power reconcile. Sleep is the
     /// one thing that stops the power monitor while the app is alive; a pause,
     /// an Away answer or a lock does not, and the sidecar must not say it did.
-    var powerCoverageLapsed = false
+    var powerCoverageLapsed = true
     var pendingPowerObservations: [PendingPowerObservation] = []
     var pendingPowerTransfers: [PendingPowerTransfer] = []
     var pendingPowerTransferError: String?

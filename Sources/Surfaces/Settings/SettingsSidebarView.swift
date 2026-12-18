@@ -44,22 +44,39 @@ struct SettingsPageIconTile: View {
 }
 
 /// Tessera-inspired floating grouped sidebar with category headings, optional
-/// subcategories, monochrome S06 icons, search match pills, and pinned Daybook footer.
+/// subcategories, monochrome S06 icons, search match pills, collapsible icon
+/// rail mode, and pinned Daybook footer.
 struct SettingsSidebarList: View {
     let pages: [SettingsPage]
     let matchCounts: [SettingsPage: Int]
     let appVersion: String
+    let collapsed: Bool
     @Binding var selected: SettingsPage
     @FocusState private var focused: SettingsPage?
 
     init(pages: [SettingsPage],
          matchCounts: [SettingsPage: Int] = [:],
          appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
+         collapsed: Bool = false,
          selected: Binding<SettingsPage>) {
         self.pages = pages
         self.matchCounts = matchCounts
         self.appVersion = appVersion
+        self.collapsed = collapsed
         self._selected = selected
+    }
+
+    static func rowAccessibilityLabel(for page: SettingsPage, matchCount: Int) -> String {
+        matchCount > 0 ? "\(page.title), \(matchCount) \(matchCount == 1 ? "match" : "matches")" : page.title
+    }
+
+    static func collapsedTooltip(for page: SettingsPage, matchCount: Int) -> String {
+        guard matchCount > 0 else { return page.title }
+        return "\(page.title) (\(matchCount) \(matchCount == 1 ? "match" : "matches"))"
+    }
+
+    static func footerAccessibilityLabel(appVersion: String) -> String {
+        appVersion.isEmpty ? "Daybook" : "Daybook version \(appVersion)"
     }
 
     private struct SidebarBucket: Identifiable {
@@ -80,29 +97,35 @@ struct SettingsSidebarList: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: collapsed ? .center : .leading, spacing: 0) {
             ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                ScrollView(.vertical, showsIndicators: !collapsed) {
+                    VStack(alignment: collapsed ? .center : .leading,
+                           spacing: collapsed ? Tokens.Space.s : Tokens.Space.m) {
                         ForEach(Array(visibleGroups.enumerated()), id: \.element.id) { index, bucket in
                             if index > 0 {
                                 sidebarDivider
                             }
-                            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                                Text(bucket.group.title)
-                                    .font(Tokens.Typography.groupLabel)
-                                    .textCase(.uppercase)
-                                    .tracking(0.5)
-                                    .foregroundStyle(StoryStyle.supportingInk)
-                                    .padding(.horizontal, Tokens.Space.s)
-                                    .accessibilityAddTraits(.isHeader)
+                            VStack(alignment: collapsed ? .center : .leading,
+                                   spacing: collapsed ? 2.zoomed : Tokens.Space.xs) {
+                                if !collapsed {
+                                    Text(bucket.group.title)
+                                        .font(Tokens.Typography.groupLabel)
+                                        .textCase(.uppercase)
+                                        .tracking(0.5)
+                                        .foregroundStyle(StoryStyle.supportingInk)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, Tokens.Space.s)
+                                        .accessibilityAddTraits(.isHeader)
+                                }
 
                                 ForEach(Array(bucket.subgroups.enumerated()), id: \.element.id) { subIndex, sub in
-                                    VStack(alignment: .leading, spacing: 2.zoomed) {
-                                        if let subtitle = sub.title {
+                                    VStack(alignment: collapsed ? .center : .leading, spacing: 2.zoomed) {
+                                        if !collapsed, let subtitle = sub.title {
                                             Text(subtitle)
                                                 .font(Tokens.Typography.meta)
                                                 .foregroundStyle(subcategoryInk)
+                                                .lineLimit(1)
                                                 .padding(.horizontal, Tokens.Space.s)
                                                 .padding(.top, subIndex == 0 ? 2.zoomed : Tokens.Space.s)
                                                 .accessibilityAddTraits(.isHeader)
@@ -122,6 +145,12 @@ struct SettingsSidebarList: View {
                 .onAppear { proxy.scrollTo(selected) }
                 .onChange(of: selected) { _, next in
                     proxy.scrollTo(next)
+                }
+                .onChange(of: collapsed) { _, _ in
+                    proxy.scrollTo(selected)
+                }
+                .onChange(of: pages) { _, _ in
+                    proxy.scrollTo(selected)
                 }
             }
             sidebarDivider
@@ -147,23 +176,27 @@ struct SettingsSidebarList: View {
         let isSelected = selected == page
         let count = matchCounts[page] ?? 0
         return Button { selected = page } label: {
-            HStack(spacing: Tokens.Space.s) {
+            HStack(spacing: collapsed ? 0 : Tokens.Space.s) {
                 SettingsPageIconTile(page: page, size: .sidebar, isActive: isSelected)
-                Text(page.title)
-                    .font(Tokens.Typography.control.weight(isSelected ? .semibold : .regular))
-                    .lineLimit(1)
-                Spacer(minLength: Tokens.Space.xs)
-                if count > 0 {
-                    Text("\(count)")
-                        .font(Tokens.Typography.microFigure)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .padding(.horizontal, 6.zoomed)
-                        .padding(.vertical, 2.zoomed)
-                        .background(StoryStyle.well, in: Capsule())
+                if !collapsed {
+                    Text(page.title)
+                        .font(Tokens.Typography.control.weight(isSelected ? .semibold : .regular))
+                        .lineLimit(1)
+                    Spacer(minLength: Tokens.Space.xs)
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(Tokens.Typography.microFigure)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .padding(.horizontal, 6.zoomed)
+                            .padding(.vertical, 2.zoomed)
+                            .background(StoryStyle.well, in: Capsule())
+                    }
                 }
             }
-            .padding(.horizontal, Tokens.Space.s)
-            .frame(maxWidth: .infinity, minHeight: 30.zoomed, alignment: .leading)
+            .padding(.horizontal, collapsed ? 0 : Tokens.Space.s)
+            .frame(maxWidth: .infinity,
+                   minHeight: collapsed ? 32.zoomed : 30.zoomed,
+                   alignment: collapsed ? .center : .leading)
             .background(isSelected ? selectedRowFill : Color.clear,
                         in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
             .overlay {
@@ -173,13 +206,33 @@ struct SettingsSidebarList: View {
                 }
             }
             .keyboardFocusRing(focused == page, cornerRadius: Tokens.Radius.well)
+            .overlay(alignment: .topTrailing) {
+                if collapsed && count > 0 {
+                    collapsedMatchBadge(count: count)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
         .focusEffectDisabled()
         .focused($focused, equals: page)
-        .accessibilityLabel(count > 0 ? "\(page.title), \(count) matches" : page.title)
+        .help(collapsed ? Self.collapsedTooltip(for: page, matchCount: count) : "")
+        .accessibilityLabel(Self.rowAccessibilityLabel(for: page, matchCount: count))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func collapsedMatchBadge(count: Int) -> some View {
+        Text("\(count)")
+            .font(Tokens.Typography.microFigure)
+            .foregroundStyle(Tokens.Colour.onFocus)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, Tokens.Space.xs)
+            .frame(minWidth: 14.zoomed, minHeight: 14.zoomed)
+            .background(StoryStyle.focus, in: Capsule())
+            .offset(x: 2.zoomed, y: -2.zoomed)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder private var sidebarDivider: some View {
@@ -216,22 +269,30 @@ struct SettingsSidebarList: View {
     }
 
     private var sidebarFooter: some View {
-        HStack(spacing: Tokens.Space.s) {
+        let label = Self.footerAccessibilityLabel(appVersion: appVersion)
+        return HStack(spacing: collapsed ? 0 : Tokens.Space.s) {
             DaybookAppIconView(dimension: 24.zoomed, cornerRadius: 6.zoomed)
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Daybook")
-                    .font(Tokens.Typography.settingsRow)
-                if !appVersion.isEmpty {
-                    Text(appVersion)
-                        .font(Tokens.Typography.meta)
-                        .foregroundStyle(StoryStyle.supportingInk)
+            if !collapsed {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Daybook")
+                        .font(Tokens.Typography.settingsRow)
+                        .lineLimit(1)
+                    if !appVersion.isEmpty {
+                        Text(appVersion)
+                            .font(Tokens.Typography.meta)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .lineLimit(1)
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, Tokens.Space.m)
+        .padding(.horizontal, collapsed ? Tokens.Space.s : Tokens.Space.m)
         .padding(.vertical, Tokens.Space.s)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(appVersion.isEmpty ? "Daybook" : "Daybook version \(appVersion)")
+        .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
+        .contentShape(Rectangle())
+        .help(collapsed ? label : "")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 }

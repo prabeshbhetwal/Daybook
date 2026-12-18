@@ -27,6 +27,9 @@ enum ReviewNoteFigureChecks: CheckSuite {
 
     private static func digitsAreNotFigures() -> [String] {
         var problems: [String] = []
+        let withApps = NoteFacts(kind: .day, lines: day.lines + ["Top apps: Safari 1h"], observations: day.observations)
+        expect(withApps.writingPrompt == day.text && withApps.text.contains("Safari"),
+               "Overlapping app time entered the focus narrative or disappeared from the facts", &problems)
         // Each states a figure the facts do not hold; every digit in it is somewhere in them.
         let invented = [
             "You got 9h of focus.", "You worked 13 minutes.", "You had 9 sessions.", "You wrote 15 sessions.",

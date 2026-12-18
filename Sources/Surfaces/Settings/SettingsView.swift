@@ -26,6 +26,8 @@ extension EnvironmentValues {
 enum SettingsLayout {
     static var sheetWidth: CGFloat { 1_020.zoomed }
     static var sidebarWidth: CGFloat { 212.zoomed }
+    /// Centre the 22pt icon on the same axis in both sidebar widths.
+    static var sidebarRailWidth: CGFloat { 54.zoomed }
     static var detailMeasure: CGFloat { 720.zoomed }
     static var sheetHeight: CGFloat { 720.zoomed }
     static var sheetMaximumHeight: CGFloat { 740.zoomed }
@@ -64,16 +66,20 @@ struct SettingsView: View {
     var scrolls: Bool
     @FocusState var searchFocused: Bool
     @StateObject var openHelp = TipCenter()
-    @State var sidebarVisible = true
+    @State var sidebarCollapsed: Bool
     @State var selectedHitIndex = 0
     @State var showAllSearchHits = false
     @State var confirmingRestore = false
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    init(model: SettingsModel, navigation: MainWindowModel, scrolls: Bool = true) {
+    init(model: SettingsModel,
+         navigation: MainWindowModel,
+         scrolls: Bool = true,
+         sidebarCollapsed: Bool = false) {
         self.model = model
         self.navigation = navigation
         self.scrolls = scrolls
+        _sidebarCollapsed = State(initialValue: sidebarCollapsed)
     }
 
     var trimmedQuery: String {
@@ -97,11 +103,8 @@ struct SettingsView: View {
                 Divider()
             }
             HStack(spacing: Tokens.Space.m) {
-                if sidebarVisible {
-                    floatingSidebar(pages: pages, matchCounts: matchCounts)
-                        .frame(width: SettingsLayout.sidebarWidth)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                }
+                floatingSidebar(pages: pages, matchCounts: matchCounts)
+                    .frame(width: sidebarCollapsed ? SettingsLayout.sidebarRailWidth : SettingsLayout.sidebarWidth)
                 detailCanvas(page: activePage, hits: hits)
             }
             .padding(Tokens.Space.m)

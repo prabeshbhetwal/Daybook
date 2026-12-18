@@ -23,11 +23,11 @@ struct PopoverPomodoroSection: View {
 
         if showsCardChrome {
             content
-                .card(padding: dense ? Tokens.Space.s : Tokens.Space.m,
+                .card(padding: dense ? Tokens.Space.m : Tokens.Space.l,
                       radius: Tokens.Radius.popoverCard)
         } else {
             content
-                .padding(dense ? Tokens.Space.s : Tokens.Space.m)
+                .padding(dense ? Tokens.Space.m : Tokens.Space.l)
         }
     }
 
@@ -37,17 +37,18 @@ struct PopoverPomodoroSection: View {
         let config = store.currentPomodoroConfig
         let workMinutes = PomodoroConfig.wholeMinutes(config.workLength)
         return HStack(spacing: Tokens.Space.s) {
-            HStack(spacing: Tokens.Space.xs) {
+            HStack(spacing: Tokens.Space.s) {
                 Image(systemName: "timer")
-                    .font(Tokens.Typography.label)
+                    .font(Tokens.Typography.rowTitle)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text("Pomodoro")
                         .font(Tokens.Typography.label)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                     Text("\(workMinutes)m · \(config.cycleMode.shortTitle)")
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.meta.monospacedDigit())
                         .foregroundStyle(StoryStyle.supportingInk)
                         .lineLimit(1)
                 }
@@ -73,7 +74,7 @@ struct PopoverPomodoroSection: View {
         if case .onBreak(let isLong) = pomo.phase {
             onBreakFooter(pomo, isLong: isLong)
         } else {
-            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            VStack(alignment: .leading, spacing: dense ? 10.zoomed : Tokens.Space.m) {
                 headerRow(pomo)
                 if pomo.phase == .working || pomo.phase == .workOvertime {
                     LivePomodoroCountdownBlock(store: store, pomo: pomo) {
@@ -87,43 +88,46 @@ struct PopoverPomodoroSection: View {
 
     private func headerRow(_ pomo: ActivePomodoro) -> some View {
         let status = store.pomodoroStatusText
+        let roundSummary = [pomo.roundBadge, pomo.isStandalone ? "Standalone" : nil]
+            .compactMap { $0 }
+            .joined(separator: " · ")
         let headerHelp = ["Pomodoro", pomo.roundBadge, pomo.isStandalone ? "Standalone" : nil, status]
             .compactMap { $0 }
             .joined(separator: " · ")
-        return HStack(spacing: Tokens.Space.xs) {
+        return VStack(alignment: .leading, spacing: 2.zoomed) {
             HStack(spacing: Tokens.Space.xs) {
-                Image(systemName: "timer")
-                    .font(Tokens.Typography.label)
-                    .foregroundStyle(pomo.phase == .workOvertime ? StoryStyle.attentionInk : StoryStyle.supportingInk)
-                    .accessibilityHidden(true)
-                Text("Pomodoro")
-                    .font(Tokens.Typography.label)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .lineLimit(1)
-                Text("·")
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .accessibilityHidden(true)
-                Text(pomo.roundBadge)
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .lineLimit(1)
-                if pomo.isStandalone {
-                    Text("· Standalone")
-                        .font(Tokens.Typography.caption)
+                HStack(spacing: Tokens.Space.xs) {
+                    Image(systemName: "timer")
+                        .font(Tokens.Typography.label)
+                        .foregroundStyle(pomo.phase == .workOvertime ? StoryStyle.attentionInk : StoryStyle.supportingInk)
+                        .accessibilityHidden(true)
+                    Text("Pomodoro")
+                        .font(Tokens.Typography.label)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .fixedSize()
+                    Text("·")
+                        .font(Tokens.Typography.meta)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .accessibilityHidden(true)
+                    Text(roundSummary)
+                        .font(Tokens.Typography.meta)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
+                .help(headerHelp)
                 Spacer(minLength: Tokens.Space.xs)
-                if let status {
-                    Text(status)
-                        .font(Tokens.Typography.caption)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .lineLimit(1)
-                }
+                PomodoroLayoutMenu(store: store, onOpenSettings: onOpenSettings)
             }
-            .help(headerHelp)
-            PomodoroLayoutMenu(store: store, onOpenSettings: onOpenSettings)
+            if let status {
+                Text(status)
+                    .font(pomo.phase == .awaitingNextRound ? Tokens.Typography.body : Tokens.Typography.pill)
+                    .foregroundStyle(pomo.phase == .workOvertime && !pomo.isPaused
+                                     ? StoryStyle.attentionInk
+                                     : StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -137,6 +141,7 @@ struct PopoverPomodoroSection: View {
                 } label: {
                     Image(systemName: paused ? "play.fill" : "pause.fill")
                         .font(Tokens.Typography.label)
+                        .symbolSwap()
                         .offset(x: paused ? 1 : 0)
                         .frame(width: 32.zoomed, height: 32.zoomed)
                         .background(paused ? AnyShapeStyle(Tokens.Colour.focus)
@@ -145,6 +150,7 @@ struct PopoverPomodoroSection: View {
                         .foregroundStyle(paused ? AnyShapeStyle(Tokens.Colour.onFocus)
                                                 : AnyShapeStyle(.primary))
                         .contentShape(Circle())
+                        .contentShape(.focusEffect, Circle())
                 }
                 .buttonStyle(PressableStyle())
                 .disabled(!store.canTogglePausePomodoro)
@@ -173,7 +179,7 @@ struct PopoverPomodoroSection: View {
     @ViewBuilder private func actionRow(_ pomo: ActivePomodoro) -> some View {
         switch pomo.phase {
         case .working:
-            EqualWidthRow(spacing: Tokens.Space.xs) {
+            EqualWidthRow(spacing: 6.zoomed) {
                 FocusActionButton(title: "5m", symbol: "plus",
                                   spoken: "Add 5 minutes to Pomodoro",
                                   fillsWidth: true) {
@@ -198,7 +204,7 @@ struct PopoverPomodoroSection: View {
                 .help(shortcuts.tooltip("Ends Pomodoro; your focus session keeps running", for: .togglePomodoro))
             }
         case .workOvertime:
-            EqualWidthRow(spacing: Tokens.Space.xs) {
+            EqualWidthRow(spacing: 6.zoomed) {
                 FocusActionButton(title: "5m", symbol: "plus",
                                   spoken: "Add 5 minutes to Pomodoro",
                                   fillsWidth: true) {
@@ -223,7 +229,7 @@ struct PopoverPomodoroSection: View {
                 .help(shortcuts.tooltip("Ends Pomodoro; your focus session keeps running", for: .togglePomodoro))
             }
         case .awaitingNextRound:
-            HStack(spacing: Tokens.Space.xs) {
+            HStack(spacing: 6.zoomed) {
                 FocusActionButton(title: "Start Round \(pomo.round)", symbol: "play.fill",
                                   prominent: true, fillsWidth: true) {
                     store.startNextPomodoroRound()
@@ -250,15 +256,21 @@ struct PopoverPomodoroSection: View {
             return "Round \(nextRound) next"
         }()
         return HStack(spacing: Tokens.Space.s) {
-            Label("Pomodoro · \(nextText)", systemImage: "timer")
-                .font(Tokens.Typography.caption)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .lineLimit(1)
-                .help("Pomodoro · \(nextText)")
+            HStack(spacing: Tokens.Space.xs) {
+                Image(systemName: "timer")
+                    .font(Tokens.Typography.meta)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityHidden(true)
+                Text("Pomodoro · \(nextText)")
+                    .font(Tokens.Typography.meta)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .help("Pomodoro · \(nextText)")
             Spacer(minLength: Tokens.Space.xs)
             Button("End Pomodoro") { store.stopPomodoro() }
                 .buttonStyle(StoryLinkStyle())
-                .font(Tokens.Typography.caption)
                 .help("Ends the Pomodoro cycle while letting your current break finish")
         }
     }
@@ -406,6 +418,7 @@ private struct PomodoroQuickMenu: View {
                             in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
                 .foregroundStyle(.primary)
                 .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+                .contentShape(.focusEffect, RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
         }
         .menuStyle(.button)
         .buttonStyle(PressableStyle())
@@ -440,14 +453,15 @@ private struct PomodoroLayoutMenu: View {
             Button("Pomodoro Settings…", action: onOpenSettings)
         } label: {
             Image(systemName: "ellipsis.circle")
-                .font(Tokens.Typography.label)
+                .font(Tokens.Typography.control)
                 .foregroundStyle(StoryStyle.supportingInk)
-                .frame(minWidth: AccessibilityMetrics.minimumTargetSize,
-                       minHeight: AccessibilityMetrics.minimumTargetSize)
-                .contentShape(Rectangle())
+                .frame(width: AccessibilityMetrics.minimumTargetSize,
+                       height: AccessibilityMetrics.minimumTargetSize)
+                .contentShape(Circle())
+                .contentShape(.focusEffect, Circle())
         }
         .menuStyle(.button)
-        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.capsule))
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Menu bar layout and Pomodoro settings")
@@ -484,13 +498,14 @@ struct PomodoroChromeControl: View {
                                          ? AnyShapeStyle(StoryStyle.action)
                                          : AnyShapeStyle(StoryStyle.supportingInk))
                         .background(popoverOpen ? StoryStyle.well : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
+                                    in: Circle())
+                        .overlay(Circle()
                             .strokeBorder(popoverOpen ? StoryStyle.action : Color.clear, lineWidth: 1))
-                        .hoverHighlight(cornerRadius: Tokens.Radius.well)
-                        .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
+                        .hoverHighlight(cornerRadius: Tokens.Radius.capsule)
+                        .contentShape(Circle())
+                        .contentShape(.focusEffect, Circle())
                 }
-                .buttonStyle(PressableStyle())
+                .buttonStyle(PressableStyle(hovers: false))
                 .accessibilityLabel("Start Pomodoro")
                 .accessibilityValue(popoverOpen ? "Expanded" : "Collapsed")
             }
@@ -566,28 +581,39 @@ private struct LivePomodoroChromePillButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: Tokens.Space.xs) {
-                Image(systemName: pomo.phase == .onBreak(isLong: false) || pomo.phase == .onBreak(isLong: true)
-                      ? "cup.and.saucer.fill" : "timer")
-                    .font(Tokens.Typography.caption)
-                Text(pillText)
-                    .font(Tokens.Typography.label.monospacedDigit())
-                Text(pomo.compactRoundBadge)
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
+            ViewThatFits(in: .horizontal) {
+                pillLabel(showsRound: true)
+                pillLabel(showsRound: false)
             }
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, Tokens.Space.s)
-            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-            .background(Tokens.Colour.elevated, in: Capsule())
-            .overlay(Capsule().strokeBorder(isOpen ? StoryStyle.action : Color.clear, lineWidth: 1.5.zoomed))
-            .foregroundStyle(foregroundStyle)
-            .contentShape(Capsule())
         }
         .buttonStyle(PressableStyle())
         .accessibilityLabel("Pomodoro controls")
         .accessibilityValue(spokenValue)
         .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private func pillLabel(showsRound: Bool) -> some View {
+        HStack(spacing: Tokens.Space.xs) {
+            Image(systemName: pomo.phase == .onBreak(isLong: false) || pomo.phase == .onBreak(isLong: true)
+                  ? "cup.and.saucer.fill" : "timer")
+                .font(Tokens.Typography.pill)
+                .accessibilityHidden(true)
+            Text(pillText)
+                .font(Tokens.Typography.label.monospacedDigit())
+            if showsRound {
+                Text(pomo.compactRoundBadge)
+                    .font(Tokens.Typography.pill.monospacedDigit())
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, showsRound ? 10.zoomed : Tokens.Space.s)
+        .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+        .background(Tokens.Colour.elevated, in: Capsule())
+        .overlay(Capsule().strokeBorder(isOpen ? StoryStyle.action : Color.clear, lineWidth: 1.5.zoomed))
+        .foregroundStyle(foregroundStyle)
+        .contentShape(Capsule())
+        .contentShape(.focusEffect, Capsule())
     }
 }

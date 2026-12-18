@@ -200,6 +200,27 @@ enum AppAndSettingsIconChecks: CheckSuite {
                     let size = host.fittingSize
                     expect(size.width > 0 && size.height > 0,
                            "Categorised SettingsSidebarList failed layout in \(label) mode: \(size)", &problems)
+
+                    let railCases: [(String, [SettingsPage], [SettingsPage: Int])] = [
+                        ("all pages", SettingsPage.allCases, [:]),
+                        ("search matches", [.appearance, .pomodoro], [.appearance: 2, .pomodoro: 1]),
+                    ]
+                    for (modeLabel, railPages, counts) in railCases {
+                        let rail = SettingsSidebarList(
+                            pages: railPages,
+                            matchCounts: counts,
+                            appVersion: "1.12.0",
+                            collapsed: true,
+                            selected: Binding(get: { selected }, set: { selected = $0 })
+                        )
+                        .frame(width: SettingsLayout.sidebarRailWidth, height: 640)
+                        .background(StoryStyle.rail)
+                        .environment(\.colorScheme, dark ? .dark : .light)
+                        let railSize = NSHostingView(rootView: rail).fittingSize
+                        expect(railSize.width > 0 && railSize.height > 0,
+                               "Collapsed SettingsSidebarList (\(modeLabel)) failed layout in \(label) mode: \(railSize)",
+                               &problems)
+                    }
                 }
             }
             return problems

@@ -366,30 +366,59 @@ enum CompactControlsChecks {
     private static func sessionStripIsOneRow() -> [String] {
         MainActor.assumeIsolated {
             struct Measured {
+                var width: CGFloat = 0
                 var height: CGFloat = 0
                 var controls: [(name: String, rect: NSRect)] = []
+                var anchors: [CoachAnchor: CGRect] = [:]
             }
 
-            @MainActor func measure(_ state: FixtureState, width: CGFloat) -> Measured {
+            final class AnchorBox {
+                var frames: [CoachAnchor: CGRect] = [:]
+            }
+
+            @MainActor func measure(_ state: FixtureState,
+                                    width: CGFloat,
+                                    workspace: MainReadingWorkspace = .story,
+                                    showsAsk: Bool = false,
+                                    activePomodoro: Bool = false) -> Measured {
                 let store = FixtureFactory.store(for: state)
-                let suite = "com.prabesh.daybook.strip-row.\(UUID().uuidString)"
-                guard let defaults = MemoryDefaults.suite(named: suite) else { return Measured() }
-                defer { defaults.removePersistentDomain(forName: suite) }
-                let settings = SettingsModel(store: PersistenceStore(defaults: defaults),
-                                             isTrackingEnabled: true,
-                                             onChange: {}, onTrackingChanged: { _ in })
+                if activePomodoro {
+                    store.offersHandOff = true
+                    store.startPomodoro(standaloneOverride: state == .idleWithHistory ? true : nil)
+                }
                 let navigation = MainWindowModel(store: store)
-                _ = settings
+                if workspace == .history {
+                    navigation.open(tab: .review)
+                }
+                let anchorBox = AnchorBox()
                 let host = NSHostingView(rootView:
-                    StoryChromeBar(store: store, navigation: navigation)
-                        .frame(width: width))
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 600),
+                    StoryChromeBar(store: store, navigation: navigation, showsAsk: showsAsk)
+                        .frame(width: width)
+                        .overlayPreferenceValue(CoachAnchorKey.self) { values in
+                            GeometryReader { proxy in
+                                let frames = values.mapValues { proxy[$0] }
+                                Color.clear.onChange(of: frames, initial: true) { _, rects in
+                                    anchorBox.frames = rects
+                                }
+                            }
+                        })
+                let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: width, height: 600),
                                       styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
                 window.contentView = host
+                host.frame = NSRect(x: 0, y: 0, width: width, height: 600)
+                window.orderFront(nil)
+                defer {
+                    window.orderOut(nil)
+                    window.contentView = nil
+                    window.close()
+                }
                 host.layoutSubtreeIfNeeded()
                 window.layoutIfNeeded()
+                _ = InstalledAppCatalog.turnRunLoop(until: { anchorBox.frames[.settings] != nil }, timeout: 0.5)
                 host.layoutSubtreeIfNeeded()
-                var found = Measured(height: host.fittingSize.height)
+                let fitting = host.fittingSize
+                var found = Measured(width: fitting.width, height: fitting.height, anchors: anchorBox.frames)
                 func walk(_ view: NSView) {
                     let name = String(describing: type(of: view))
                     let rect = view.convert(view.bounds, to: host)
@@ -436,6 +465,56 @@ enum CompactControlsChecks {
                     failures.append("The \(state.rawValue) strip spread its controls over "
                                     + "\(Int(highest - lowest))pt of vertical band, so its chrome "
                                     + "is not on the row it governs")
+                }
+            }
+
+            // Minimum-width anchoring with Ask shown and Pomodoro active in both
+            // workspaces: nothing clips or overflows, and Settings keeps its
+            // trailing inset from the window edge.
+            let anchoredCases: [(String, FixtureState, MainReadingWorkspace)] = [
+                ("story idle + active Pomodoro + Ask", .idleWithHistory, .story),
+                ("story running + active Pomodoro + Ask", .running, .story),
+                ("history + active Pomodoro + Ask", .running, .history),
+            ]
+            for (label, state, workspace) in anchoredCases {
+                let bar = measure(state, width: 980, workspace: workspace,
+                                  showsAsk: true, activePomodoro: true)
+                if bar.width > 981 {
+                    failures.append("Chrome bar (\(label)) overflowed 980pt to \(Int(ceil(bar.width)))pt")
+                }
+                if bar.height > sessionStripRowHeightLimit {
+                    failures.append("Chrome bar (\(label)) grew to \(Int(ceil(bar.height)))pt tall at 980pt")
+                }
+                for control in bar.controls where control.rect.minX < -0.5 || control.rect.maxX > 980.5 {
+                    failures.append("Chrome bar (\(label)) pushed a control outside [0, 980]: \(control.rect)")
+                }
+                guard let settingsRect = bar.anchors[.settings] else {
+                    failures.append("Chrome bar (\(label)) did not publish a Settings coach anchor")
+                    continue
+                }
+                let trailingInset = 980 - settingsRect.maxX
+                if abs(trailingInset - Tokens.Space.xl) > 1.5 {
+                    failures.append("Chrome bar (\(label)) placed Settings \(Int(trailingInset.rounded()))pt "
+                                    + "from the trailing edge instead of \(Int(Tokens.Space.xl))pt")
+                }
+                for control in bar.controls where control.rect.maxX > settingsRect.maxX + 1 {
+                    failures.append("Chrome bar (\(label)) pushed a control past Settings: \(control.rect)")
+                }
+                if workspace == .story, let sessionRect = bar.anchors[.sessionControl] {
+                    if sessionRect.minX < MainWindowChrome.trafficLightClearance {
+                        failures.append("Chrome bar (\(label)) pushed session controls into the traffic-light clearance")
+                    }
+                    if sessionRect.maxX > settingsRect.minX {
+                        failures.append("Chrome bar (\(label)) overlapped session controls with Settings")
+                    }
+                }
+                if workspace == .history, let periodRect = bar.anchors[.periodNav] {
+                    if periodRect.minX < MainWindowChrome.trafficLightClearance || periodRect.maxX > settingsRect.minX {
+                        failures.append("Chrome bar (\(label)) placed Go to Date outside its workspace span: \(periodRect)")
+                    }
+                    if periodRect.height > StoryChromeBar.controlRowHeight + 1 {
+                        failures.append("Chrome bar (\(label)) wrapped Go to Date to \(Int(periodRect.height))pt tall")
+                    }
                 }
             }
             return failures

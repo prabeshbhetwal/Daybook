@@ -108,7 +108,10 @@ enum NameSuggestionCoreChecks: CheckSuite {
         expect(accepts("  Thesis \n"), "surrounding space is ignored", &problems)
         expect(accepts("One two three four"), "four words pass", &problems)
         expect(accepts(String(repeating: "a", count: 30)), "30 characters pass", &problems)
-        let rejected = ["Fix 2 bugs", "\"Daybook\"", "'Daybook'", "“Daybook”", "Deep work", "deep WORK", "Xcode", "xcode ",
+        expect(accepts("Résumé review") && accepts("लेखन") && accepts("UI/UX design"),
+               "Natural names in different scripts should pass", &problems)
+        let rejected = ["...", "NONE", "New", "N/A", "Untitled session", "**Parser**", "Title: Parser",
+                        "Parser\u{202e}", "Xco\u{200d}de", "Fix 2 bugs", "\"Daybook\"", "'Daybook'", "“Daybook”", "Deep work", "deep WORK", "Xcode", "xcode ",
                         "one two three four five", String(repeating: "a", count: 31), "", "   "]
         for name in rejected {
             expect(!accepts(name), "\"\(name)\" is rejected", &problems)
@@ -125,7 +128,8 @@ enum NameSuggestionCoreChecks: CheckSuite {
         }
         expect(resolve(.earlier(1)) == "Daybook", "1 is the first candidate's exact text", &problems)
         expect(resolve(.earlier(2)) == "Thesis", "2 is the second candidate's exact text", &problems)
-        expect(resolve(.earlier(3)) == nil && resolve(.earlier(4)) == nil && resolve(.earlier(0)) == nil,
+        expect(resolve(.earlier(3)) == nil && resolve(.earlier(4)) == nil && resolve(.earlier(0)) == nil
+               && resolve(.earlier(.min)) == nil,
                "a number with no candidate gives nothing", &problems)
         expect(resolve(.fresh("daybook")) == "Daybook", "a fresh name equal to an earlier one takes its spelling", &problems)
         expect(resolve(.fresh("Dáybook")) == "Daybook", "accents do not separate them either", &problems)

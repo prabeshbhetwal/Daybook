@@ -169,7 +169,11 @@ struct HistoryPeriodRail: View {
         let facts = store.insightRangeFacts(scope: read.scope, anchoredAt: read.anchor, limit: read.limit,
                                             calendar: calendar)
         let summary = store.historySummary(for: place)
-        let tracked = summary.tracked
+        let title = place.map {
+            $0.level == .month ? DateFormats.monthYear($0.start, in: calendar.timeZone)
+                : HistoryRowText.title($0, today: top.today, calendar: calendar)
+        } ?? HistoryRowText.headline(top: top, summary: summary, calendar: calendar).eyebrow
+        let outcome = Self.outcome(summary)
         let pomoStats = store.pomodoroStats(in: place?.span ?? top.span, calendar: calendar)
         let isCurrentMonth = Self.showsThisMonth(place: place, top: top)
         let surface = store.insightSurface(for: .month)
@@ -181,8 +185,8 @@ struct HistoryPeriodRail: View {
             || !facts.apps.isEmpty
             || isCurrentMonth
         return VStack(alignment: .leading, spacing: Tokens.Space.m) {
-            HistoryRailHeading(title: place.map { HistoryRowText.title($0, today: top.today, calendar: calendar) }
-                                    ?? HistoryRowText.headline(top: top, summary: store.historySummary(), calendar: calendar).eyebrow)
+            HistoryRailHeading(title: title, detail: outcome)
+            if outcome != nil { Divider() }
             if !facts.categories.isEmpty {
                 StoryTile(title: "Focus by category", trailing: nil) {
                     CategoryShareBar(shares: facts.categories)
@@ -207,9 +211,9 @@ struct HistoryPeriodRail: View {
             bestTile(summary, calendar: calendar)
             pomodoroPeriodTile(stats: pomoStats)
             if !facts.goalRates.isEmpty { goalsTile(facts.goalRates) }
-            if !facts.apps.isEmpty { appsTile(facts.apps, tracked: tracked) }
+            if !facts.apps.isEmpty { appsTile(facts.apps) }
             if isCurrentMonth { soFar(surface) }
-            if !hasTiles {
+            if !hasTiles && outcome == nil {
                 Text(store.historyDays.isEmpty
                      ? "Your summary, top apps, and rhythms will appear here once you record a session."
                      : "No focus sessions recorded in this period.")
@@ -285,7 +289,16 @@ struct HistoryPeriodRail: View {
         }
     }
 
-    /// `16h 25m recorded app use`: the period's app use, said once, here.
+    /// Put the outcome above the breakdown, even when the only evidence is app use.
+    static func outcome(_ summary: HistorySummary) -> String? {
+        var lines: [String] = []
+        if summary.focused > 0 {
+            lines.append(NoteFacts.figuresLine(focused: summary.focused, sessions: summary.sessions, goal: 0, goalCredit: 0))
+        }
+        if summary.tracked > 0 { lines.append(appUseLine(tracked: summary.tracked)) }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
     static func appUseLine(tracked: TimeInterval) -> String {
         "\(Tokens.duration(tracked)) recorded app use"
     }
@@ -325,15 +338,10 @@ struct HistoryPeriodRail: View {
         }
     }
 
-    private func appsTile(_ apps: [AppRank], tracked: TimeInterval) -> some View {
+    private func appsTile(_ apps: [AppRank]) -> some View {
         let limit = store.engine.store.menuAppCount
         return StoryTile(title: apps.count > limit ? "Top \(limit) apps" : "Apps",
                          trailing: apps.count == 1 ? "1 recorded" : "\(apps.count) recorded") {
-            if tracked > 0 {
-                Text(durations: Self.appUseLine(tracked: tracked))
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-            }
             ForEach(Array(apps.prefix(limit).enumerated()), id: \.element.id) { _, app in
                 StoryAppRow(app: app, onOpen: {
                     store.setHistoryApp(app.bundleID)

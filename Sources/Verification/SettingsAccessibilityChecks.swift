@@ -114,27 +114,48 @@ enum SettingsAccessibilityChecks {
     }
 
     private static func sidebarNeighbours() -> [String] {
-        var failures: [String] = []
-        let all = SettingsPage.allCases
-        if SettingsPage.general.neighbour(in: all, by: -1) != nil {
-            failures.append("up from the first page wrapped or moved")
+        MainActor.assumeIsolated {
+            var failures: [String] = []
+            let all = SettingsPage.allCases
+            if SettingsPage.general.neighbour(in: all, by: -1) != nil {
+                failures.append("up from the first page wrapped or moved")
+            }
+            if all.last?.neighbour(in: all, by: 1) != nil {
+                failures.append("down from the last page wrapped or moved")
+            }
+            if SettingsPage.general.neighbour(in: all, by: 1) != .appearance {
+                failures.append("down from General did not open Appearance")
+            }
+            // A search that hides pages moves between the pages still listed.
+            let filtered: [SettingsPage] = [.general, .breaks, .privacy]
+            if SettingsPage.breaks.neighbour(in: filtered, by: -1) != .general
+                || SettingsPage.breaks.neighbour(in: filtered, by: 1) != .privacy {
+                failures.append("arrows moved to a page the search had hidden")
+            }
+            if SettingsPage.sessions.neighbour(in: filtered, by: 1) != nil {
+                failures.append("a page missing from the list still had a neighbour")
+            }
+            if SettingsSidebarList.rowAccessibilityLabel(for: .general, matchCount: 0) != "General"
+                || SettingsSidebarList.rowAccessibilityLabel(for: .appearance, matchCount: 2) != "Appearance, 2 matches" {
+                failures.append("Settings sidebar row accessibility labels changed unexpectedly")
+            }
+            if SettingsSidebarList.collapsedTooltip(for: .appearance, matchCount: 0) != "Appearance"
+                || SettingsSidebarList.collapsedTooltip(for: .appearance, matchCount: 1) != "Appearance (1 match)"
+                || SettingsSidebarList.collapsedTooltip(for: .appearance, matchCount: 3) != "Appearance (3 matches)" {
+                failures.append("Collapsed icon rail tooltips did not identify pages and match counts cleanly")
+            }
+            if SettingsSidebarList.footerAccessibilityLabel(appVersion: "1.14.0") != "Daybook version 1.14.0"
+                || SettingsSidebarList.footerAccessibilityLabel(appVersion: "") != "Daybook" {
+                failures.append("Settings sidebar footer accessibility label changed unexpectedly")
+            }
+            if SettingsView.sidebarToggleHelp(collapsed: false) != "Collapse Sidebar"
+                || SettingsView.sidebarToggleHelp(collapsed: true) != "Expand Sidebar"
+                || SettingsView.sidebarToggleAccessibilityLabel(collapsed: false) != "Collapse sidebar"
+                || SettingsView.sidebarToggleAccessibilityLabel(collapsed: true) != "Expand sidebar" {
+                failures.append("Settings sidebar collapse/expand button labels or tooltips did not match rail semantics")
+            }
+            return failures
         }
-        if all.last?.neighbour(in: all, by: 1) != nil {
-            failures.append("down from the last page wrapped or moved")
-        }
-        if SettingsPage.general.neighbour(in: all, by: 1) != .appearance {
-            failures.append("down from General did not open Appearance")
-        }
-        // A search that hides pages moves between the pages still listed.
-        let filtered: [SettingsPage] = [.general, .breaks, .privacy]
-        if SettingsPage.breaks.neighbour(in: filtered, by: -1) != .general
-            || SettingsPage.breaks.neighbour(in: filtered, by: 1) != .privacy {
-            failures.append("arrows moved to a page the search had hidden")
-        }
-        if SettingsPage.sessions.neighbour(in: filtered, by: 1) != nil {
-            failures.append("a page missing from the list still had a neighbour")
-        }
-        return failures
     }
 
     private static func tileGlyphContrast() -> [String] {

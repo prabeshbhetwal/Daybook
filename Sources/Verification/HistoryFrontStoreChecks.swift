@@ -10,6 +10,8 @@ enum HistoryFrontStoreChecks: CheckSuite {
         ("At midnight the ring moves to the new day", midnightMovesRing),
         ("A month's split agrees with its figure", splitAgrees),
         ("A month's categories read from the cache equal a fresh walk of its days, today included", categoriesEqualFreshWalk),
+        ("Day strips reuse one week, follow live work and refresh after an archive edit", weekStrips),
+        ("Today's app checkpoint patches the open tree while a past edit replaces it", checkpointScope),
     ]
 
     /// The fixture's History holds Mon 13 and Tue 14 Nov (9 000 s of deep
@@ -51,6 +53,53 @@ enum HistoryFrontStoreChecks: CheckSuite {
             for _ in 0..<10 { readAll(f) }
             let raised = f.store.historyTreeComputeCount - built
             expect(raised == 0, "ten more rounds of the same reads raised the compute count by \(raised)", &problems)
+        }
+    }
+
+    private static func weekStrips() -> [String] {
+        AskLookupChecks.withFixture { f, problems in
+            let today = f.calendar.startOfDay(for: f.clock.value)
+            let yesterday = f.calendar.date(byAdding: .day, value: -1, to: today)!
+            let before = f.store.historyStripEntries(on: yesterday)
+            let built = f.store.historyTreeComputeCount
+            for _ in 0..<10 {
+                _ = f.store.historyStripEntries(on: today)
+                _ = f.store.historyStripEntries(on: yesterday)
+            }
+            expect(f.store.historyTreeComputeCount == built, "Redrawing the week scanned the archive again", &problems)
+            let stop = today.addingTimeInterval(600)
+            f.engine.archive.append(SessionRecord(name: "Overnight", workType: .deepWork,
+                                                  start: today.addingTimeInterval(-600), end: stop, workSeconds: 1_200))
+            expect(f.store.historyStripEntries(on: yesterday).count == before.count + 1,
+                   "An added overnight session did not reach yesterday's strip", &problems)
+            f.engine.start(workType: .learning, intent: "Live")
+            for day in [yesterday, today, today] {
+                f.clock.advance(60)
+                expect(f.store.historyStripEntries(on: day) == f.store.storyDayProjection(on: day).sessions,
+                       "The strip disagreed with the Story on \(day)", &problems)
+            }
+            _ = f.store.historyStripEntries(on: f.calendar.date(byAdding: .day, value: -14, to: today)!)
+            expect(f.store.historyTreeCache?.strips[yesterday] == nil, "The old week was retained", &problems)
+        }
+    }
+
+    private static func checkpointScope() -> [String] {
+        AskLookupChecks.withFixture { f, problems in
+            f.store.setReviewVisible(true)
+            let start = f.clock.value.addingTimeInterval(-600)
+            func record(_ date: Date) {
+                f.store.usage?.checkpoint(AppUsageSession(bundleID: "example.editor", appName: "Editor",
+                                                         start: date, end: date.addingTimeInterval(300)))
+            }
+            record(start)
+            let before = f.store.historySummary()
+            let built = f.store.historyTreeComputeCount
+            record(start.addingTimeInterval(300))
+            expect(f.store.historySummary().tracked == before.tracked + 300 && f.store.historyTreeComputeCount == built,
+                   "A second checkpoint today rebuilt History or missed its app use", &problems)
+            record(f.calendar.date(byAdding: .day, value: -1, to: start)!)
+            expect(f.store.historySummary().tracked == before.tracked + 600,
+                   "Yesterday's checkpoint left a stale History summary", &problems)
         }
     }
 

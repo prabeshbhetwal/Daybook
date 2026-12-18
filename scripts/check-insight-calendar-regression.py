@@ -11,6 +11,11 @@ probe = Path(tempfile.mkdtemp(prefix="insight-calendar-regression-", dir=root / 
 for name in ("Sources", "Assets", "scripts"):
     shutil.copytree(root / name, probe / name)
 shutil.copy2(root / "build.sh", probe / "build.sh")
+# Seed just the download. The isolated build verifies the pinned hash before unpacking.
+for archive in (root / ".build/vendor").glob("Sparkle-*.tar.xz"):
+    vendor = probe / ".build/vendor"
+    vendor.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(archive, vendor / archive.name)
 source = probe / "Sources/App/SessionStore+Insights.swift"
 text = source.read_text()
 fixed = """        guard let firstOrdinal = calendar.ordinality(of: .day, in: .era, for: currentBounds.start),

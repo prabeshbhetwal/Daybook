@@ -3,13 +3,22 @@ import SwiftUI
 /// Top bar, floating sidebar container, rounded detail canvas, hero header,
 /// and Tessera-style Restore Defaults footer for `SettingsView`.
 extension SettingsView {
+    static func sidebarToggleHelp(collapsed: Bool) -> String {
+        collapsed ? "Expand Sidebar" : "Collapse Sidebar"
+    }
+
+    static func sidebarToggleAccessibilityLabel(collapsed: Bool) -> String {
+        collapsed ? "Expand sidebar" : "Collapse sidebar"
+    }
+
     func topChromeBar(hits: [SettingsSearchHit]) -> some View {
         ZStack {
             HStack(spacing: Tokens.Space.xs) {
                 TrafficLightGap()
                 Button {
-                    withAnimation(Tokens.Motion.animation(Tokens.Motion.reveal, reduceMotion: reduceMotion)) {
-                        sidebarVisible.toggle()
+                    let motion = sidebarCollapsed ? Tokens.Motion.swap : Tokens.Motion.dismiss
+                    withAnimation(Tokens.Motion.animation(motion, reduceMotion: reduceMotion)) {
+                        sidebarCollapsed.toggle()
                     }
                 } label: {
                     Image(systemName: "sidebar.left")
@@ -29,8 +38,8 @@ extension SettingsView {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
-                .help(sidebarVisible ? "Hide Sidebar" : "Show Sidebar")
-                .accessibilityLabel(sidebarVisible ? "Hide sidebar" : "Show sidebar")
+                .help(Self.sidebarToggleHelp(collapsed: sidebarCollapsed))
+                .accessibilityLabel(Self.sidebarToggleAccessibilityLabel(collapsed: sidebarCollapsed))
                 Spacer(minLength: 0)
             }
 
@@ -109,18 +118,17 @@ extension SettingsView {
 
     func floatingSidebar(pages: [SettingsPage], matchCounts: [SettingsPage: Int]) -> some View {
         let displayPages = pages.isEmpty ? SettingsPage.allCases : pages
+        let shape = RoundedRectangle(cornerRadius: 12.zoomed, style: .continuous)
         return SettingsSidebarList(
             pages: displayPages,
             matchCounts: trimmedQuery.isEmpty ? [:] : matchCounts,
             appVersion: model.diagnostics.version,
+            collapsed: sidebarCollapsed,
             selected: pageBinding(in: displayPages))
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(StoryStyle.rail,
-                    in: RoundedRectangle(cornerRadius: 12.zoomed, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12.zoomed, style: .continuous)
-                .strokeBorder(Tokens.Colour.line, lineWidth: 1)
-        )
+        .background(StoryStyle.rail, in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Tokens.Colour.line, lineWidth: 1))
     }
 
     @ViewBuilder func detailCanvas(page: SettingsPage, hits: [SettingsSearchHit]) -> some View {

@@ -43,6 +43,11 @@ extension SessionMetadataChecks {
                == "Plugged in · 64% → 64%",
                "external power without charging was labelled as actively charging", &problems)
         let transition = PowerContextSummary.make(observations: chargingTransition, interval: interval)
+        expect(transition?.lastReading?.spoken == "Charging, 81%"
+               && transition?.lastReading?.symbolName == "bolt.fill",
+               "The session card lost the latest state during a charging change", &problems)
+        expect(PowerContextSummary.make(observations: pluggedIn, interval: interval)?.lastReading?.spoken
+               == "Plugged in, 64%", "Plugged in was confused with charging", &problems)
         expect(transition?.headline == "Power changed",
                "a charging-state transition was flattened into one state", &problems)
         expect(transition?.detail?.contains("Charging started or stopped") == true,
@@ -84,6 +89,11 @@ extension SessionMetadataChecks {
                              percentage: 81, charging: .notCharging, boundary: .stretchEnded)
         ]
         let mixed = PowerContextSummary.make(observations: unpluggedLater, interval: interval)
+        expect(mixed?.lastReading?.spoken == "On battery, 81%",
+               "The unplugged card no longer shows battery power", &problems)
+        let unavailable = PowerObservation(timestamp: start, source: .unknown, percentage: nil, charging: .unknown)
+        expect(PowerContextSummary.make(observations: [unavailable], interval: interval)?.lastReading == nil,
+               "A missing reading would show a power indicator", &problems)
         expect(mixed?.headline == "Power changed"
                && mixed?.detail == "Power source changed during this session: mains power, battery. "
                + "Plugged into a 96 W charger for part of this session.",

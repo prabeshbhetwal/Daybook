@@ -171,26 +171,75 @@ enum PolishAndCustomTaxonomyChecks: CheckSuite {
             let store = FixtureFactory.store(for: .running)
             defer { FixtureFactory.cleanUp() }
 
-            func checkPopoverWidth(label: String) {
+            func checkPopoverWidth(store targetStore: SessionStore, label: String) {
                 for percent in InterfaceZoom.percents {
-                    let (needed, room) = InterfaceZoomChecks.withZoom(percent) { () -> (CGFloat, CGFloat) in
+                    let (menuNeeded, menuRoom, chromeNeeded, chromeRoom) = InterfaceZoomChecks.withZoom(percent) { () -> (CGFloat, CGFloat, CGFloat, CGFloat) in
                         let metrics = PopoverMetrics.fitting(CGSize(width: 1_440, height: 900))
                         let available = metrics.width - metrics.outerPadding * 2
-                        let view = PopoverPomodoroSection(store: store, dense: metrics.dense)
+                        let menuView = PopoverPomodoroSection(store: targetStore, dense: metrics.dense)
                             .frame(width: available)
-                        let host = NSHostingView(rootView: view)
-                        return (host.fittingSize.width, available)
+                        let menuHost = NSHostingView(rootView: menuView)
+                        let chromeWidth = 310.zoomed
+                        let chromeView = PopoverPomodoroSection(store: targetStore, dense: true, showsCardChrome: false)
+                            .frame(width: chromeWidth)
+                        let chromeHost = NSHostingView(rootView: chromeView)
+                        return (menuHost.fittingSize.width, available, chromeHost.fittingSize.width, chromeWidth)
                     }
-                    expect(needed <= room + 1,
-                           "at \(percent)% Pomodoro \(label) needs \(Int(needed.rounded())) pt, popover has \(Int(room.rounded())) pt",
+                    expect(menuNeeded <= menuRoom + 1,
+                           "at \(percent)% Pomodoro \(label) needs \(Int(menuNeeded.rounded())) pt, popover has \(Int(menuRoom.rounded())) pt",
+                           &problems)
+                    expect(chromeNeeded <= chromeRoom + 1,
+                           "at \(percent)% chrome Pomodoro popover \(label) needs \(Int(chromeNeeded.rounded())) pt, container has \(Int(chromeRoom.rounded())) pt",
                            &problems)
                 }
             }
 
-            checkPopoverWidth(label: "inactive")
+            checkPopoverWidth(store: store, label: "inactive")
             store.startPomodoro()
-            checkPopoverWidth(label: "active working")
+            checkPopoverWidth(store: store, label: "active working")
+            store.togglePausePomodoro()
+            checkPopoverWidth(store: store, label: "paused")
+            store.togglePausePomodoro()
+            store.startPomodoroBreak()
+            checkPopoverWidth(store: store, label: "on break")
+            store.endBreak()
             store.stopPomodoro()
+
+            // Verify overtime and awaiting-next-round states with an isolated TestClock store.
+            let pomoDir = SelfTest.scratchDirectory()
+            let pomoSuite = "fc-selftest-pomo-fit-\(UUID().uuidString)"
+            if let pomoDefaults = MemoryDefaults.suite(named: pomoSuite) {
+                defer {
+                    MemoryDefaults.remove(named: pomoSuite)
+                    try? FileManager.default.removeItem(at: pomoDir)
+                }
+                let persistence = PersistenceStore(defaults: pomoDefaults)
+                persistence.removeAll()
+                persistence.pomodoroAutoStartNextRound = false
+                let clock = TestClock(SelfTest.base)
+                let now: () -> Date = { clock.value }
+                let archive = SessionArchive(directory: pomoDir, calendar: SelfTest.gregorian, now: now)
+                let engine = SessionEngine(store: persistence, archive: archive, now: now)
+                let pomoStore = SessionStore(engine: engine,
+                                             schedulesTicker: false,
+                                             pomodoroLog: PomodoroLog(directory: pomoDir),
+                                             now: now)
+                pomoStore.start()
+                pomoStore.startPomodoro(presetOverride: .classic, cycleModeOverride: .repeating)
+                clock.advance(25 * 60 + 120)
+                pomoStore.runTick()
+                expect(pomoStore.activePomodoro?.phase == .workOvertime,
+                       "isolated Pomodoro reaches workOvertime for popover width check", &problems)
+                checkPopoverWidth(store: pomoStore, label: "overtime")
+                pomoStore.startPomodoroBreak()
+                pomoStore.endBreak()
+                expect(pomoStore.activePomodoro?.phase == .awaitingNextRound,
+                       "isolated Pomodoro reaches awaitingNextRound for popover width check", &problems)
+                checkPopoverWidth(store: pomoStore, label: "awaiting next round")
+                pomoStore.stopPomodoro()
+            } else {
+                problems.append("could not create isolated Pomodoro popover fit defaults")
+            }
             return problems
         }
     }

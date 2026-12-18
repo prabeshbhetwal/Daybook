@@ -87,7 +87,7 @@ struct AppPurposeBar: View {
                     Rectangle()
                         .fill(Tokens.Palette.purpose(group.purpose))
                         .frame(width: max(2.zoomed, (geometry.size.width - gaps) * group.total / total))
-                        .help("\(group.purpose.displayName) · \(Tokens.preciseDuration(group.total))")
+                        .timingTip(group.purpose.displayName, Tokens.preciseDuration(group.total))
                 }
             }
         }
