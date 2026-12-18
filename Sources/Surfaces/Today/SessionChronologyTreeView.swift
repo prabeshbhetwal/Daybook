@@ -453,39 +453,39 @@ struct SessionSpineTreeView: View {
         .padding(.bottom, 4.zoomed)
     }
 
-    private func appRow(app: SessionChronologyTree.AppSummary, isLast: Bool) -> some View {
-        let timing = Self.formatAppHover(app)
+    private func appRow(app: SessionChronologyTree.AppSummary, isLast: Bool, isGlance: Bool = false) -> some View {
+        let timing = Self.formatAppTiming(app)
+        let duration = Tokens.preciseDuration(app.seconds)
         return HStack(alignment: .center, spacing: 0) {
-            TreeBranchConnector(isLast: isLast, elbowY: 13.zoomed, stroke: Tokens.Colour.line.opacity(0.5))
+            TreeBranchConnector(isLast: isLast, elbowY: 13.zoomed,
+                                stroke: Tokens.Colour.line.opacity(isGlance ? 0.4 : 0.5))
                 .frame(width: subBranchColumn)
                 .frame(maxHeight: .infinity)
                 .accessibilityHidden(true)
             HStack(spacing: Tokens.Space.xs) {
-                AppIcon(bundleID: app.bundleID, size: 15.zoomed, appName: app.appName)
+                AppIcon(bundleID: app.bundleID, size: isGlance ? 14.zoomed : 15.zoomed, appName: app.appName)
+                    .opacity(isGlance ? 0.85 : 1)
                 Text(app.appName)
-                    .font(Tokens.Typography.label)
+                    .font(isGlance ? Tokens.Typography.caption : Tokens.Typography.label)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: Tokens.Space.xs)
-                Text(durations: Tokens.preciseDuration(app.seconds))
+                Text(durations: duration)
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
             }
             .padding(.horizontal, 4.zoomed)
-            .padding(.vertical, 3.zoomed)
+            .padding(.vertical, isGlance ? 2.zoomed : 3.zoomed)
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
             .contentShape(Rectangle())
             .hoverHighlight(cornerRadius: Tokens.Radius.nested)
-            .timingTip(app.appName, timing.isEmpty ? Tokens.preciseDuration(app.seconds) : timing)
+            .timingTip(app.appName, timing.isEmpty ? duration : timing)
             .contextMenu { appContextMenu(for: app.appName) }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(timing.isEmpty
                 ? "\(app.appName), \(Tokens.spent(app.seconds))"
                 : "\(app.appName), \(Tokens.spent(app.seconds)), \(timing)")
-            .accessibilityActions {
-                if let onManageAppCategory {
-                    Button("Change Category in Settings…") { onManageAppCategory(app.appName) }
-                }
-            }
+            .accessibilityActions { appContextMenu(for: app.appName) }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -552,7 +552,7 @@ struct SessionSpineTreeView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(split.primary.enumerated()), id: \.element.id) { idx, app in
                             let isLastRow = !hasGlanceSummary && (idx == split.primary.count - 1)
-                            briefSwitchAppRow(app: app, isLast: isLastRow)
+                            appRow(app: app, isLast: isLastRow, isGlance: true)
                         }
                         if hasGlanceSummary {
                             glancesSummaryRow(split.foldedGlances)
@@ -562,45 +562,6 @@ struct SessionSpineTreeView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func briefSwitchAppRow(app: SessionChronologyTree.AppSummary, isLast: Bool) -> some View {
-        let timing = Self.formatBriefSwitchTiming(app)
-        return HStack(alignment: .center, spacing: 0) {
-            TreeBranchConnector(isLast: isLast, elbowY: 13.zoomed, stroke: Tokens.Colour.line.opacity(0.4))
-                .frame(width: subBranchColumn)
-                .frame(maxHeight: .infinity)
-                .accessibilityHidden(true)
-            HStack(spacing: Tokens.Space.xs) {
-                AppIcon(bundleID: app.bundleID, size: 14.zoomed, appName: app.appName)
-                    .opacity(0.85)
-                Text(app.appName)
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: Tokens.Space.xs)
-                Text(durations: Tokens.preciseDuration(app.seconds))
-                    .font(Tokens.Typography.caption.monospacedDigit())
-                    .foregroundStyle(StoryStyle.supportingInk)
-            }
-            .padding(.horizontal, 4.zoomed)
-            .padding(.vertical, 2.zoomed)
-            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-            .contentShape(Rectangle())
-            .hoverHighlight(cornerRadius: Tokens.Radius.nested)
-            .timingTip(app.appName, timing.isEmpty ? Tokens.preciseDuration(app.seconds) : timing)
-            .contextMenu { appContextMenu(for: app.appName) }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(timing.isEmpty
-                ? "\(app.appName), \(Tokens.spent(app.seconds))"
-                : "\(app.appName), \(Tokens.spent(app.seconds)), \(timing)")
-            .accessibilityActions {
-                if let onManageAppCategory {
-                    Button("Change Category in Settings…") { onManageAppCategory(app.appName) }
-                }
-            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -694,11 +655,6 @@ struct SessionSpineTreeView: View {
         }
     }
 
-    /// Hover tooltip timing for an app row: switch count (when > 1) plus bridged windows.
-    static func formatAppHover(_ app: SessionChronologyTree.AppSummary, locale: Locale = .current) -> String {
-        formatBriefSwitchTiming(app, locale: locale)
-    }
-
     /// App timings for the category hover and collapsed `Quick glances` row, e.g.
     /// `Finder 6s, RestInPID 13s`.
     static func formatBriefSwitchPreview(_ apps: [SessionChronologyTree.AppSummary]) -> String {
@@ -711,8 +667,8 @@ struct SessionSpineTreeView: View {
 
     /// Timing label for an app visited inside a block: shows switch count when
     /// visited more than once, e.g. `7 switches · 12:58 am – 1:34 am`.
-    static func formatBriefSwitchTiming(_ app: SessionChronologyTree.AppSummary,
-                                        locale: Locale = .current) -> String {
+    static func formatAppTiming(_ app: SessionChronologyTree.AppSummary,
+                                locale: Locale = .current) -> String {
         let span = formatWindows(app.windows, locale: locale)
         guard app.visitCount > 1 else { return span }
         return span.isEmpty ? "\(app.visitCount) switches" : "\(app.visitCount) switches · \(span)"

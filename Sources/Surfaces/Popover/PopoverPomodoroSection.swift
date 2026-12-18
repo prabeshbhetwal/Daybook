@@ -91,7 +91,7 @@ struct PopoverPomodoroSection: View {
         let roundSummary = [pomo.roundBadge, pomo.isStandalone ? "Standalone" : nil]
             .compactMap { $0 }
             .joined(separator: " · ")
-        let headerHelp = ["Pomodoro", pomo.roundBadge, pomo.isStandalone ? "Standalone" : nil, status]
+        let headerHelp = ["Pomodoro", roundSummary, status]
             .compactMap { $0 }
             .joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 2.zoomed) {

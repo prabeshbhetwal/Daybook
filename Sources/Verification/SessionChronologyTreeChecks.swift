@@ -435,8 +435,14 @@ enum SessionChronologyTreeChecks: CheckSuite {
                 expect(t3.visitCount == 7,
                        "T3 Code should group 7 switches into 1 row, got \(t3.appName) (\(t3.visitCount))", &problems)
                 SelfTest.expectClose(t3.seconds, 330, "grouped T3 Code seconds should stay exact", &problems)
-                let timing = SessionSpineTreeView.formatBriefSwitchTiming(t3)
+                let timing = SessionSpineTreeView.formatAppTiming(t3)
                 expect(timing.hasPrefix("7 switches · "), "multi-switch app should show switch count, got \(timing)", &problems)
+            }
+            for glance in writing.briefSwitchApps {
+                let timing = SessionSpineTreeView.formatAppTiming(glance)
+                let end = glance.firstStart.addingTimeInterval(glance.seconds)
+                expect(timing == SessionSpineTreeView.formatSpan(glance.firstStart, end),
+                       "a quick glance lost its recorded visit times", &problems)
             }
             let preview = SessionSpineTreeView.formatBriefSwitchPreview(writing.briefSwitchApps)
             expect(preview.contains("RestInPID") && preview.contains("Vorssaint"),
