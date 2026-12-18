@@ -144,6 +144,7 @@ extension SessionStore {
         }
         var start = interval.start
         if let prior, interval.start.timeIntervalSince(prior.timestamp) <= 24 * 3_600 {
+            // StoryPowerTrace sorts all sources together, including this baseline.
             observations.append(prior)
             start = prior.timestamp
         }

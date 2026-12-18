@@ -69,6 +69,15 @@ extension SessionMetadataChecks {
                "the charger rating was not shown beside the charging state: \(watted?.headline ?? "nil")",
                &problems)
         expect(watted?.detail == nil, "one charger throughout was qualified: \(watted?.detail ?? "")", &problems)
+        let chargingPaused = [chargingWatts[0], PowerObservation(timestamp: interval.end, source: .external,
+            percentage: 81, charging: .notCharging, adapterWatts: 96)]
+        for outside in [false, true] {
+            let detail = PowerContextSummary.make(observations: chargingPaused, interval: interval,
+                                                  outsideSession: outside)?.detail ?? ""
+            expect(detail.contains("Charging started or stopped") && detail.contains("96 W")
+                   && !detail.contains("for part of"),
+                   "A charging pause implied the charger was disconnected: \(detail)", &problems)
+        }
         let swapped = [
             PowerObservation(timestamp: start, source: .external, percentage: 64,
                              charging: .charging, boundary: .stretchStarted, adapterWatts: 30),

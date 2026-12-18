@@ -30,6 +30,14 @@ extension SessionMetadataChecks {
                "changes included a baseline, level, charging tick or an exact unplug time during sleep", &problems)
         expect(trace.summary(within: DateInterval(start: at(62), end: at(88))) == nil,
                "a quiet block borrowed power across sleep", &problems)
+        // The collector appends the previous day's reading after the
+        // in-range samples. Both the pins and the quiet summary need time order.
+        let carried = StoryPowerTrace(interval: day, observations: [
+            sample(10, .external, nil), sample(0, .external), sample(-10, .battery, nil)
+        ], events: [])
+        let steady = carried.summary(within: DateInterval(start: at(12), end: at(18)))
+        expect(carried.changes.map(\.at) == [at(0)] && steady?.lastReading?.spoken == "Plugged in, 69%",
+               "The prior reading displaced a later measurement or hid the first switch", &problems)
         let quiet = [0.0, 15, 30].reversed().map {
             StoryTimelineItem.moment(.appUse(DateInterval(start: at($0), duration: 15), seconds: 15))
         }.groupingQuietRuns()

@@ -497,8 +497,6 @@ struct SessionSpineTreeView: View {
         let count = allApps.count
         let headerTitle = count == 1 ? "Quick glance" : "Quick glances · \(count) apps"
         let preview = Self.formatBriefSwitchPreview(allApps)
-        let split = Self.partitionBriefSwitches(allApps)
-
         return HStack(alignment: .top, spacing: 0) {
             TreeBranchConnector(isLast: true, elbowY: 14.zoomed, stroke: Tokens.Colour.line.opacity(0.45))
                 .frame(width: subBranchColumn)
@@ -547,6 +545,7 @@ struct SessionSpineTreeView: View {
                 .accessibilityHint(isOpen ? "Hide quick glances" : "Show quick glances")
 
                 if isOpen {
+                    let split = Self.partitionBriefSwitches(allApps)
                     let hasGlanceSummary = !split.foldedGlances.isEmpty
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(split.primary.enumerated()), id: \.element.id) { idx, app in
@@ -575,27 +574,29 @@ struct SessionSpineTreeView: View {
 
     private func glancesSummaryRow(_ glances: [SessionChronologyTree.AppSummary]) -> some View {
         let total = glances.reduce(0) { $0 + $1.seconds }
-        let names = glances.map { "\($0.appName) \(Tokens.preciseDuration($0.seconds))" }.joined(separator: ", ")
-        return HStack(alignment: .center, spacing: 0) {
+        let title = glances.count == 1 ? "1 more app" : "\(glances.count) more apps"
+        return HStack(alignment: .top, spacing: 0) {
             TreeBranchConnector(isLast: true, elbowY: 12.zoomed, stroke: Tokens.Colour.line.opacity(0.35))
                 .frame(width: subBranchColumn)
                 .frame(maxHeight: .infinity)
                 .accessibilityHidden(true)
-            HStack(spacing: Tokens.Space.xs) {
-                Text("\(glances.count) glances under 30s: \(names)")
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: Tokens.Space.xs)
-                Text(durations: Tokens.preciseDuration(total))
-                    .font(Tokens.Typography.caption.monospacedDigit())
-                    .foregroundStyle(StoryStyle.supportingInk)
+            DisclosureGroup {
+                ForEach(glances) { app in
+                    appRow(app: app, isLast: app.id == glances.last?.id, isGlance: true)
+                }
+            } label: {
+                HStack(spacing: Tokens.Space.xs) {
+                    Text(title)
+                    Spacer(minLength: Tokens.Space.xs)
+                    Text(durations: Tokens.preciseDuration(total)).monospacedDigit()
+                }
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .padding(.trailing, 6.zoomed)
+                .padding(.vertical, 2.zoomed)
+                .contentShape(Rectangle())
+                .timingTip(title, Self.formatBriefSwitchPreview(glances))
             }
-            .padding(.trailing, 6.zoomed)
-            .padding(.vertical, 2.zoomed)
-            .timingTip("\(glances.count) glances under 30s", names)
-            .accessibilityElement(children: .combine)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -673,15 +674,15 @@ struct SessionSpineTreeView: View {
         return span.isEmpty ? "\(app.visitCount) switches" : "\(app.visitCount) switches · \(span)"
     }
 
-    /// Keeps up to 5 grouped glance apps directly visible; when more than 5
-    /// other apps were touched, folds trailing `< 30s` glances into one quiet row.
+    /// The tree supplies apps longest first. Show at most five initially,
+    /// folding shorter glances together when there are longer visits.
     static func partitionBriefSwitches(_ apps: [SessionChronologyTree.AppSummary])
         -> (primary: [SessionChronologyTree.AppSummary], foldedGlances: [SessionChronologyTree.AppSummary]) {
-        guard apps.count > 5 else { return (apps, []) }
-        let substantial = apps.filter { $0.seconds >= 30 }
-        let glances = apps.filter { $0.seconds < 30 }
-        guard glances.count >= 2, !substantial.isEmpty else { return (apps, []) }
-        return (substantial, glances)
+        let limit = 5
+        guard apps.count > limit else { return (apps, []) }
+        let substantial = apps.prefix(limit).prefix { $0.seconds >= 30 }
+        let visible = substantial.isEmpty ? limit : substantial.count
+        return (Array(apps.prefix(visible)), Array(apps.dropFirst(visible)))
     }
 }
 

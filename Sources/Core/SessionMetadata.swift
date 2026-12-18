@@ -182,9 +182,9 @@ struct PowerContextSummary: Equatable {
         guard let last = evidence.last else { return nil }
 
         let sources = Set(evidence.map(\.source))
-        let chargingStates = Set(evidence.map(\.charging))
+        let chargingChanged = Set(evidence.map(\.charging)).subtracting([.unknown]).count > 1
         let headline: String
-        if sources.count > 1 || chargingStates.subtracting([.unknown]).count > 1 {
+        if sources.count > 1 || chargingChanged {
             headline = "Power changed"
         } else {
             var label: String
@@ -211,7 +211,7 @@ struct PowerContextSummary: Equatable {
             }
         }
 
-        let lines = qualifications(evidence, sources: sources, chargingStates: chargingStates,
+        let lines = qualifications(evidence, sources: sources, chargingChanged: chargingChanged,
                                    context: outsideSession ? "stretch" : "session")
         let detail = lines.isEmpty ? nil : lines.joined(separator: " ")
         let symbolName: String
@@ -247,7 +247,7 @@ struct PowerContextSummary: Equatable {
     /// stretch begun after an Away answer is tagged "coverage resumed" at 0m.
     private static func qualifications(_ evidence: [PowerObservation],
                                        sources: Set<PowerSourceKind>,
-                                       chargingStates: Set<PowerChargingState>, context: String) -> [String] {
+                                       chargingChanged: Bool, context: String) -> [String] {
         var lines: [String] = []
         if sources.count > 1 {
             var ordered: [PowerSourceKind] = []
@@ -257,7 +257,7 @@ struct PowerContextSummary: Equatable {
             lines.append("Power source changed during this \(context): "
                          + ordered.map(name).joined(separator: ", ") + ".")
         }
-        if sources.count == 1, chargingStates.subtracting([.unknown]).count > 1 {
+        if sources.count == 1, chargingChanged {
             lines.append("Charging started or stopped during this \(context).")
         }
         var chargers: [Int] = []
@@ -267,9 +267,14 @@ struct PowerContextSummary: Equatable {
         if chargers.count > 1 {
             lines.append("Charger changed during this \(context): "
                          + chargers.map { "\($0) W" }.joined(separator: ", then ") + ".")
-        } else if let watts = chargers.first, sources.count > 1 || chargingStates.subtracting([.unknown]).count > 1 {
-            // The headline says "Power changed"; the charger is not in it.
-            lines.append("Plugged into a \(watts) W charger for part of this \(context).")
+        } else if let watts = chargers.first, sources.count > 1 || chargingChanged {
+            // Charging can pause on mains. Only a different recorded source
+            // establishes that the charger was used for part of the interval.
+            if sources.contains(.battery) || sources.contains(.ups) {
+                lines.append("Plugged into a \(watts) W charger for part of this \(context).")
+            } else {
+                lines.append("The recorded charger rating was \(watts) W.")
+            }
         }
         return lines
     }

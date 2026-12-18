@@ -494,6 +494,19 @@ enum SessionChronologyTreeChecks: CheckSuite {
         expect(part.primary.count == 4 && part.foldedGlances.count == 2,
                "expected 4 substantial + 2 folded <30s glances, got \(part.primary.count) / \(part.foldedGlances.count)", &problems)
 
+        // The core supplies apps by descending duration. Every app must
+        // remain reachable, including ties and a single overflow item.
+        for seconds in [[50, 45, 40, 35, 30], [50, 45, 40, 35, 30, 30],
+                        [50, 45, 40, 35, 30, 30, 24, 6], [20, 19, 18, 17, 16, 15]] {
+            let apps = seconds.enumerated().map { index, duration in
+                SessionChronologyTree.AppSummary(bundleID: "test.\(index)", appName: "App \(index)",
+                    purpose: .utility, seconds: Double(duration), windows: [], visitCount: 1, firstStart: start)
+            }
+            let split = SessionSpineTreeView.partitionBriefSwitches(apps)
+            expect(split.primary.count == 5 && split.primary + split.foldedGlances == apps,
+                   "Quick glances changed the order, lost an app or exceeded five rows for \(seconds)", &problems)
+        }
+
         // Sidebar goals heading: "Today's goals" only for today, "Daily goals" for past dates.
         expect(StoryRail.goalsTileTitle(isToday: true) == "Today's goals",
                "today should keep 'Today's goals' heading", &problems)
