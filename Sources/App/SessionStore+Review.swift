@@ -168,8 +168,7 @@ extension SessionStore {
                     id: "live-\(engine.activeThreadID.uuidString)",
                     sourceRecordID: nil,
                     threadID: engine.activeThreadID,
-                    name: engine.sessionName.isEmpty
-                        ? engine.activeWorkType.displayName : engine.sessionName,
+                    name: engine.activeWorkType.sessionTitle(named: engine.sessionName),
                     workType: engine.activeWorkType,
                     start: max(running.start, interval.start),
                     end: min(running.end, interval.end),

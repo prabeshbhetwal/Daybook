@@ -41,12 +41,14 @@ enum NameSuggesterChecks: CheckSuite {
 
     private static func auditFallthrough() -> [String] {
         pair { f, _, b, problems in
-            let calls = Calls()
-            let s = make(f, calls) { n in n == 1 ? .fresh("Sprint 12") : .earlier(1) }
-            run(s)
-            expect(s.current?.session.threadID == b && s.current?.name == "Daybook",
-                   "after a name with a digit, offered \(String(describing: s.current)), not Daybook for yesterday's", &problems)
-            expect(calls.facts.count == 2, "asked \(calls.facts.count) times, not once per session", &problems)
+            for invalid in ["Sprint 12", "...", "None"] {
+                let calls = Calls()
+                let s = make(f, calls) { n in n == 1 ? .fresh(invalid) : .earlier(1) }
+                run(s)
+                expect(s.current?.session.threadID == b && s.current?.name == "Daybook",
+                       "after “\(invalid)”, offered \(String(describing: s.current))", &problems)
+                expect(calls.facts.count == 2, "asked \(calls.facts.count) times, not once per session", &problems)
+            }
         }
     }
 

@@ -203,3 +203,120 @@ enum NameFinalFixChecks: CheckSuite {
         }
     }
 }
+
+/// Actions use the same evidence that produced the offer. Ask and recap only
+/// see names committed by the person, including edits to automatic sessions.
+extension NameFinalFixChecks {
+    static let validationTests: [(String, () -> [String])] = [
+        ("A changed note, category or AI switch invalidates a pending name action", staleActions),
+        ("New app evidence and new categories invalidate cached name suggestions", changedEvidence),
+        ("A personal rename of an automatic session joins earlier names until Undo", editedAutomatic),
+        ("Live titles fall back when blank and retain manual edits without an AI offer", liveTitle),
+        ("Ask and recap follow a blank title, Name It, Undo and a manual edit", savedTitles),
+    ]
+
+    private static func staleActions() -> [String] {
+        Support.pair { f, a, _, problems in
+            let s = Support.make(f, Support.Calls()) { n in n == 1 ? .fresh("Parser") : .fresh("Outline") }
+            Support.run(s)
+            guard let row = s.current?.session, row.threadID == a else { return problems.append("no first offer") }
+            _ = f.metadata.saveNote("Changed to outlining", for: row.recordIDs[0])
+            expect(s.accept() == nil && f.store.lastCorrection == nil, "a stale name was saved", &problems)
+            Support.settle(s)
+            expect(s.current?.name == "Outline", "after the note, offered \(String(describing: s.current))", &problems)
+
+            expect(f.store.setWorkType(.learning, for: row), "the category change failed", &problems)
+            s.keep()
+            Support.settle(s)
+            expect(f.persistence.nameSuggestionKept.isEmpty && s.current?.session.workType == .learning,
+                   "a stale Keep suppressed the new offer: \(String(describing: s.current))", &problems)
+            f.persistence.useAppleIntelligence = false
+            expect(s.accept() == nil && s.current == nil && Checks.target(f, a) != nil,
+                   "an offer survived disabling on-device AI", &problems)
+        }
+    }
+
+    private static func changedEvidence() -> [String] {
+        Checks.withFixture(records: { days in [Checks.record(days.at(0, 7), days.at(0, 8))] },
+                           usage: { days in [Checks.app("Xcode", days.at(0, 7), 900)] }) { f, days, problems in
+            let calls = Support.Calls()
+            let s = Support.make(f, calls) { n in n == 1 ? .fresh("Pages") : .fresh("Outline") }
+            Support.run(s)
+            expect(s.current?.name == "Pages", "the first name was missing", &problems)
+            expect(f.store.usage?.record(Checks.app("Pages", days.at(0, 7, 30), 900)) == true,
+                   "could not record new app use", &problems)
+            Support.run(s)
+            expect(s.current?.name == "Outline", "reused a bare app name after new evidence", &problems)
+
+            let before = f.store.nameSuggestionKey
+            f.persistence.workTypeDefinitions = [FocusPropertyFixture.readingDefinition { $0.name = "Outline" }]
+            defer { f.persistence.workTypeDefinitions = [] }
+            expect(f.store.nameSuggestionKey != before, "the new category did not refresh the rail", &problems)
+            Support.run(s)
+            expect(s.current == nil && calls.facts.count == 3,
+                   "offered a category after \(calls.facts.count) questions: \(String(describing: s.current))", &problems)
+        }
+    }
+
+    private static func editedAutomatic() -> [String] {
+        Checks.withFixture(records: { days in [
+            Checks.record(days.at(0, 7), days.at(0, 8), name: "Browsing", auto: true).stamped(.automatic(nameByApp: true)),
+        ] }) { f, days, problems in
+            let day = f.store.storyDayProjection(on: days.now, calendar: days.calendar)
+            guard case .session(let row)? = day.sessions.first else { return problems.append("no automatic session") }
+            expect(f.store.renameSession(row, to: "Parser") && f.store.earlierSessionNames() == ["Parser"],
+                   "earlier names after editing: \(f.store.earlierSessionNames())", &problems)
+            expect(Support.undoLastCorrection(f) && f.store.earlierSessionNames().isEmpty,
+                   "earlier names after Undo: \(f.store.earlierSessionNames())", &problems)
+        }
+    }
+
+    private static func liveTitle() -> [String] {
+        Checks.withFixture(records: { _ in [] }) { f, days, problems in
+            guard f.engine.start(workType: .deepWork, intent: "") else { return problems.append("start failed") }
+            f.persistence.sessionName = " \t "  // A restored value predating input trimming.
+            f.clock.advance(900)
+            let day = f.store.storyDayProjection(on: days.now, calendar: days.calendar)
+            guard case .session(let live)? = day.sessions.first, live.isRunning else {
+                return problems.append("the running stretch is missing")
+            }
+            let place = f.store.notePlace(forDayContaining: days.now)
+            expect(live.name.isEmpty && f.store.activeIntent == "Focus session" && f.store.nameSuggestionTargets().isEmpty,
+                   "the blank running title was offered or shown as “\(f.store.activeIntent)”", &problems)
+            expect(f.store.storyLongestFocusStretch(in: place.span)?.name == live.workType.displayName,
+                   "the running stretch lost its category title", &problems)
+            expect(f.store.renameSession(live, to: "Build v2"), "live rename failed", &problems)
+            let detail = f.store.askLookupResult(.sessionDetail(.today, words: "Build"))
+            expect(f.store.activeIntent == "Build v2" && detail.links.contains { $0.sessionName == "Build v2" }
+                       && f.store.noteRecap(for: place)?.sessions.first?.name == "Build v2",
+                   "the live edit did not reach Ask and recap: \(detail.text)", &problems)
+        }
+    }
+
+    private static func savedTitles() -> [String] {
+        Checks.withFixture(records: { days in [Checks.record(days.at(0, 7), days.at(0, 8), name: " \t ")] },
+                           usage: { days in [Checks.app("Xcode", days.at(0, 7), 900)] }) { f, days, problems in
+            let place = f.store.notePlace(forDayContaining: days.now)
+            func check(_ title: String) {
+                for request in [AskRequest.findSessions(words: "", .today), .sessionDetail(.today, words: nil)] {
+                    let answer = f.store.askLookupResult(request)
+                    expect(answer.text.contains(title) && answer.links.contains { $0.sessionName == title },
+                           "expected \(title) in Ask and its source, got \(answer.text)", &problems)
+                }
+                let rows = f.store.noteRecap(for: place)?.sessions.map(\.name)
+                expect(rows == [title] && f.store.noteFacts(for: place)?.text.contains("\(title): ") == true,
+                       "expected \(title) in recap and note facts, got \(String(describing: rows))", &problems)
+            }
+            let s = Support.make(f, Support.Calls()) { _ in .fresh("parser work") }
+            Support.run(s)
+            guard let row = s.current?.session else { return problems.append("no offer for a blank title") }
+            check(row.workType.displayName)
+            expect(s.accept()?.name == "Parser work", "Name It failed", &problems)
+            check("Parser work")
+            expect(Support.undoLastCorrection(f), "Undo failed", &problems)
+            check(row.workType.displayName)
+            expect(f.store.renameSession(row, to: "Q4 / v2"), "manual edit failed", &problems)
+            check("Q4 / v2")
+        }
+    }
+}

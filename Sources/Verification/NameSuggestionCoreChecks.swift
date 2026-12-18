@@ -108,9 +108,10 @@ enum NameSuggestionCoreChecks: CheckSuite {
         expect(accepts("  Thesis \n"), "surrounding space is ignored", &problems)
         expect(accepts("One two three four"), "four words pass", &problems)
         expect(accepts(String(repeating: "a", count: 30)), "30 characters pass", &problems)
+        expect(accepts("می\u{200C}نویسم"), "A valid joiner belongs in the name", &problems)
         expect(accepts("Résumé review") && accepts("लेखन") && accepts("UI/UX design"),
                "Natural names in different scripts should pass", &problems)
-        let rejected = ["...", "NONE", "New", "N/A", "Untitled session", "**Parser**", "Title: Parser",
+        let rejected = ["A\u{0000}B", "A\u{200B}B", "Name: Parser", "...", "NONE", "New", "N/A", "Untitled session", "**Parser**", "Title: Parser",
                         "Parser\u{202e}", "Xco\u{200d}de", "Fix 2 bugs", "\"Daybook\"", "'Daybook'", "“Daybook”", "Deep work", "deep WORK", "Xcode", "xcode ",
                         "one two three four five", String(repeating: "a", count: 31), "", "   "]
         for name in rejected {

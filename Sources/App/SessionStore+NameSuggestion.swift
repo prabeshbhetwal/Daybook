@@ -14,7 +14,11 @@ extension SessionStore {
     func nameSuggestionTargets() -> [DaySession] {
         let days = suggestionDays()
         let kept = engine.store.nameSuggestionKept
-        let began = Dictionary(engine.archive.records.map { ($0.id, $0.start) }, uniquingKeysWith: min)
+        // Name It changes every stretch in a joined row. Its first category and
+        // last title alone cannot establish that all of them are eligible.
+        let eligible = Set(engine.archive.records.lazy.filter {
+            $0.start >= days.yesterday && $0.workType.countsAsFocus && $0.name.allSatisfy(\.isWhitespace)
+        }.map(\.id))
         var threads: [UUID: DaySession] = [:]
         for day in [days.yesterday, days.today] {
             for case .session(let piece) in storyDayProjection(on: day, calendar: periodCalendar).sessions {
@@ -22,10 +26,9 @@ extension SessionStore {
             }
         }
         return threads.values.filter {
-            !$0.isRunning && $0.workType.countsAsFocus && $0.worked >= Self.nameSuggestionMinimumWorked
-                && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            !$0.isRunning && $0.worked >= Self.nameSuggestionMinimumWorked
                 && !kept.contains($0.threadID.uuidString)
-                && !$0.recordIDs.contains { began[$0, default: days.yesterday] < days.yesterday }
+                && !$0.recordIDs.isEmpty && $0.recordIDs.allSatisfy(eligible.contains)
         }.sorted { $0.start > $1.start }
     }
 
@@ -182,10 +185,11 @@ extension SessionStore {
         let usage = historySortedUsage()
         var appNames: [String: String] = [:]
         let entries = engine.archive.records.compactMap { record -> NameHistoryEntry? in
+            guard record.end > from else { return nil }
             let name = record.name.trimmingCharacters(in: .whitespacesAndNewlines)
             // A manual rename of an automatic session clears nameByApp.
             // Only older records need the rule-name heuristic.
-            guard record.end > from, !name.isEmpty, record.workType.countsAsFocus,
+            guard !name.isEmpty, record.workType.countsAsFocus,
                   !(record.nameByApp ?? (record.isAuto && !rules.contains(SearchWords.fold(name)))),
                   SessionNaming.category(named: name) == nil else { return nil }
             let apps = appUse(usage, within: [DateInterval(start: record.start, end: max(record.start, record.end))])

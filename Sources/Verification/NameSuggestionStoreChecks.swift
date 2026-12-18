@@ -92,12 +92,17 @@ enum NameSuggestionStoreChecks: CheckSuite {
 
     private static func targets() -> [String] {
         let (a, d, i, n) = (UUID(), UUID(), UUID(), UUID())
-        let kept = UUID()
+        let kept = UUID(), mixed = UUID(), named = UUID()
         return withFixture(records: { days in [
             record(days.at(0, 7), days.at(0, 8), thread: a),                          // offered
             record(days.at(0, 5), days.at(0, 5).addingTimeInterval(599)),             // 9m59s
             record(days.at(0, 6), days.at(0, 6, 30), name: "Thesis"),                 // named
             record(days.at(1, 16), days.at(1, 17), .unsorted),
+            record(days.at(0, 1), days.at(0, 2), NonCountingFixture.reading),
+            record(days.at(0, 2), days.at(0, 2, 8), thread: mixed),
+            record(days.at(0, 2, 8), days.at(0, 2, 18), .unsorted, thread: mixed),
+            record(days.at(0, 3), days.at(0, 3, 8), name: "Manual", thread: named),
+            record(days.at(0, 3, 8), days.at(0, 3, 18), name: "   ", thread: named),
             record(days.at(0, 8, 10), days.at(0, 8, 40), .breakTime),                 // a break
             record(days.at(1, 14), days.at(1, 15), thread: d),                        // offered
             record(days.at(1, 20), days.at(1, 20, 10), thread: i),                    // exactly 10m
@@ -106,6 +111,8 @@ enum NameSuggestionStoreChecks: CheckSuite {
             // 6m before midnight and 6m after: one session of 12m, offered once.
             record(days.at(1, 23, 54), days.at(0, 0, 6), thread: n),
         ] }) { f, _, problems in
+            f.persistence.workTypeDefinitions = [NonCountingFixture.notCounted()]
+            defer { f.persistence.workTypeDefinitions = [] }
             f.persistence.nameSuggestionKept = [kept.uuidString]
             f.engine.start(workType: .deepWork, intent: "")
             f.clock.advance(15 * 60)
@@ -228,6 +235,7 @@ enum NameSuggestionStoreChecks: CheckSuite {
             record(days.at(3, 9), days.at(3, 10), name: "Daybook"),
             record(days.at(3, 11), days.at(3, 12), name: "Detected coding", auto: true),
             record(days.at(3, 19), days.at(3, 20), .unsorted, name: "Unfiled"),
+            record(days.at(3, 20), days.at(3, 21), NonCountingFixture.reading, name: "Novel"),
             record(days.at(3, 21), days.at(3, 22), name: "Parser", auto: true)
                 .stamped(.automatic(nameByApp: false)),
             record(days.at(3, 22), days.at(3, 23), name: "Browsing", auto: true)
@@ -237,6 +245,8 @@ enum NameSuggestionStoreChecks: CheckSuite {
             record(days.at(3, 12), days.at(3, 12, 30), .breakTime, name: "Lunch"),
             record(days.at(3, 17), days.at(3, 18)),
         ] }) { f, _, problems in
+            f.persistence.workTypeDefinitions = [NonCountingFixture.notCounted()]
+            defer { f.persistence.workTypeDefinitions = [] }
             f.persistence.activityRules = [ActivityRule(name: "Writing rule", workType: .deepWork, bundleIDs: [])]
             let names = f.store.earlierSessionNames()
             expect(names.sorted() == ["Daybook", "Parser", "Writing rule"], "earlier names \(names)", &problems)

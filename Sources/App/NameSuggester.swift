@@ -134,7 +134,7 @@ struct NameSuggestion: Equatable {
     func accept(_ displayed: NameSuggestion? = nil) -> (name: String, correctionID: UUID)? {
         guard let store, let offered = current, let facts = currentFacts else { return nil }
         guard displayed == nil || displayed == offered,
-              isCurrent(offered, facts: facts, store: store) else { refresh(); return nil }
+              isCurrent(offered.session, facts: facts, store: store) else { refresh(); return nil }
         let done = store.acceptNameSuggestion(offered.name, for: offered.session)
             ? store.lastCorrection.map { (offered.name, $0.id) } : nil
         if done != nil { accepted.insert(facts.sessionKey) }
@@ -146,24 +146,15 @@ struct NameSuggestion: Equatable {
     func keep(_ displayed: NameSuggestion? = nil) {
         guard let store, let offered = current, let facts = currentFacts else { return }
         guard displayed == nil || displayed == offered,
-              isCurrent(offered, facts: facts, store: store) else { return refresh() }
+              isCurrent(offered.session, facts: facts, store: store) else { return refresh() }
         store.keepSessionUnnamed(offered.session)
         refresh()
     }
 
-    /// A note, category or app mix can change while an offer is on screen.
-    private func isCurrent(_ offer: NameSuggestion, facts: NameFacts, store: SessionStore) -> Bool {
-        guard isUsable, let target = store.nameSuggestionTargets().first(where: {
-            $0.threadID == offer.session.threadID
-        }), target.recordIDs == offer.session.recordIDs else { return false }
-        return store.nameFacts(for: target) == facts
-    }
-
-    /// Whether the session is still one to offer. Nothing watches the store,
-    /// so `current` can be stale: a session named on its card since would be
-    /// renamed over by Name it (`renameSession` goes by thread).
-    private func isTarget(_ session: DaySession, _ store: SessionStore) -> Bool {
-        store.nameSuggestionTargets().contains { $0.threadID == session.threadID }
+    /// A thread can keep its ID after its stretches, notes or categories change.
+    /// Revalidate both the model reply and the subsequent action.
+    private func isCurrent(_ session: DaySession, facts: NameFacts, store: SessionStore) -> Bool {
+        isUsable && store.nameSuggestionTargets().contains(session) && store.nameFacts(for: session) == facts
     }
 
     /// For when the switch is turned off: nothing is offered and the question
@@ -220,7 +211,7 @@ struct NameSuggestion: Equatable {
         do { reply = .success(try await asked(facts)) } catch { reply = .failure(error) }
         guard let store, id == generation else { return }
         end(id)
-        if isUsable, isTarget(session, store) {
+        if isCurrent(session, facts: facts, store: store) {
             if case .failure(let error) = reply, !NoteWriter.repeats(error) {
                 unanswered.insert(facts.cacheKey)
             } else {
