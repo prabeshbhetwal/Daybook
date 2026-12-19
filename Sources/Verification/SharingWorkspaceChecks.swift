@@ -22,6 +22,10 @@ enum SharingWorkspaceChecks: CheckSuite {
         ("Identical sessions can receive one opted-in note without duplicating history, and undo preserves the session",
          notesForExistingSessions),
         ("Interrupted sync can be set aside without deleting receipts, and disconnect rotates the team key", recoveryAndDisconnect),
+        ("Import and undo report one attempt and recover on the next action without a stale preview",
+         sheetRecoveryAfterWriteFailure),
+        ("A blocked recovery hides Undo and export confirmation, then restores Undo in the same sheet",
+         sheetRecoveryDuringExport),
         ("Team rest is only breaks, continued work counts once, and a non-focus category is not rest",
          teamTotalsMatchHistory),
     ]
@@ -318,6 +322,98 @@ enum SharingWorkspaceChecks: CheckSuite {
         }
     }
 
+    private static func sheetRecoveryAfterWriteFailure() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            var failures = 1
+            var attempts = 0
+            // The note belongs to a retained session so normal cleanup of a
+            // deleted session cannot consume a simulated sync write failure.
+            let entry = session(name: "Existing")
+            let incoming = session(name: "Incoming", startOffset: 3_600)
+            guard let mac = makeMac(records: [entry], notes: [:], writeMetadata: { _ in
+                attempts += 1
+                guard failures > 0 else { return nil }
+                failures -= 1
+                return "Test note write failed."
+            }) else { return ["could not make Mac"] }
+            defer { mac.cleanup() }
+            let store = mac.store
+            guard store.chooseSharingFolder(folder("recovery"), personal: true) == nil else {
+                return ["could not choose a personal folder"]
+            }
+            let model = SharingWorkspaceModel(store: store)
+            model.reloadSettings()
+            let copy = payload(sessions: [SharingWorkspace.portable(entry), SharingWorkspace.portable(incoming)],
+                               notes: [.init(recordID: entry.id, text: "Imported note")])
+            model.includeNotes = true
+            model.importPreview = store.previewPersonalImport(payloads: [("other.json", copy)], includeNotes: true)
+            model.confirmImport()
+            expect(attempts == 1 && model.recoveryIssue != nil && !model.canUndo && model.importPreview == nil,
+                   "a failed note write must leave one pending import, without a second confirmation", &problems)
+            expect(store.engine.archive.records.count == 2 && store.metadataArchive.metadata(for: entry.id)?.note == nil,
+                   "rendering recovery must not replay an interrupted import", &problems)
+
+            model.previewPersonalExport()
+            expect(attempts == 2 && model.recoveryIssue == nil && model.canUndo && !model.statusIsError,
+                   "a later export preview should recover the import and offer Undo immediately", &problems)
+            expect(store.metadataArchive.metadata(for: entry.id)?.note == "Imported note" && model.exportPreview != nil,
+                   "the recovered note should be available for the new preview", &problems)
+
+            failures = 2
+            model.undoImport()
+            expect(attempts == 3 && model.recoveryIssue != nil && !model.canUndo && model.exportPreview == nil,
+                   "an interrupted undo must hide the previous export and not silently retry", &problems)
+            model.previewPersonalExport()
+            expect(attempts == 4 && model.recoveryIssue != nil && !model.canUndo && model.exportPreview == nil,
+                   "a continuing write failure must stay visible without a second recovery attempt", &problems)
+            model.reloadSettings()
+            expect(attempts == 5 && model.recoveryIssue == nil && !model.statusIsError && !model.canUndo,
+                   "recovering undo must clear the obsolete failure in the same sheet", &problems)
+            expect(store.engine.archive.records == [entry] && store.metadataArchive.metadata(for: entry.id)?.note == nil,
+                   "undo must remove only the imported session and note", &problems)
+            return problems
+        }
+    }
+
+    private static func sheetRecoveryDuringExport() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            guard let mac = makeMac(records: [], notes: [:]) else { return ["could not make Mac"] }
+            defer { mac.cleanup() }
+            let store = mac.store
+            let personal = folder("receipt-change")
+            guard store.chooseSharingFolder(personal, personal: true) == nil else { return ["missing folder"] }
+            let model = SharingWorkspaceModel(store: store)
+            model.reloadSettings()
+            let incoming = payload(sessions: [SharingWorkspace.portable(session(name: "Imported"))])
+            model.importPreview = store.previewPersonalImport(payloads: [("other.json", incoming)], includeNotes: false)
+            model.confirmImport()
+            model.previewPersonalExport()
+            guard model.canUndo, model.exportPreview != nil else { return ["missing undo receipt or preview"] }
+
+            let receipt = SharingWorkspaceFiles.pendingURL(in: store.sharingDataDirectory)
+            do {
+                try Data("unreadable".utf8).write(to: receipt)
+                model.confirmExport()
+                expect(model.recoveryIssue != nil && !model.canUndo && model.exportPreview == nil,
+                       "a blocked send must hide both Undo and the old confirmation", &problems)
+                let contents = try FileManager.default.contentsOfDirectory(atPath: personal.path)
+                expect(contents.isEmpty,
+                       "a blocked send must leave the selected folder untouched", &problems)
+                try FileManager.default.removeItem(at: receipt)
+                model.previewPersonalExport()
+                expect(model.canUndo && model.recoveryIssue == nil && !model.statusIsError,
+                       "a new preview must restore the available Undo action", &problems)
+                try Data("unreadable".utf8).write(to: receipt)
+                model.lookForPersonalUpdates()
+                expect(!model.canUndo && model.recoveryIssue != nil && !model.isBusy,
+                       "update lookup must hide Undo when recovery is blocked", &problems)
+            } catch { problems.append("could not prepare synthetic recovery receipts: \(error)") }
+            return problems
+        }
+    }
+
     private static func recoveryAndDisconnect() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
@@ -471,7 +567,8 @@ enum SharingWorkspaceChecks: CheckSuite {
         func cleanup() { MemoryDefaults.remove(named: suite) }
     }
 
-    private static func makeMac(records: [SessionRecord], notes: [UUID: String]) -> Mac? {
+    private static func makeMac(records: [SessionRecord], notes: [UUID: String],
+                                writeMetadata: ((Data) -> String?)? = nil) -> Mac? {
         let suite = "fc-selftest-sharing-\(UUID().uuidString)"
         guard let defaults = MemoryDefaults.suite(named: suite) else { return nil }
         let clock = TestClock(SelfTest.base)
@@ -481,7 +578,7 @@ enum SharingWorkspaceChecks: CheckSuite {
                                    ownBundleID: FocusConstants.bundleIdentifier,
                                    schedulesDwell: false,
                                    now: { clock.value })
-        let metadata = SessionMetadataArchive(directory: archive.dataDirectoryURL)
+        let metadata = SessionMetadataArchive(directory: archive.dataDirectoryURL, writeOverride: writeMetadata)
         for (id, text) in notes {
             _ = metadata.saveNote(text, for: id)
         }

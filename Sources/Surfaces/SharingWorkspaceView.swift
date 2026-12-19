@@ -31,6 +31,7 @@ struct SharingWorkspaceView: View {
         .background(Tokens.Colour.ground)
         .zoomRoot()
         .onAppear { model.reloadSettings() }
+        .announcesChanges(to: model.status ?? model.recoveryIssue)
         .accessibilityElement(children: .contain)
     }
 
@@ -43,6 +44,12 @@ struct SharingWorkspaceView: View {
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
+            if let status = model.status, status != model.recoveryIssue {
+                Text(status)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(model.statusIsError ? Tokens.Colour.danger : StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(Tokens.Space.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -293,14 +300,6 @@ struct SharingWorkspaceView: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(SharingWorkspace.revocationLimits)
-
-            if let status = model.status {
-                Text(status)
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(model.statusIsError ? Tokens.Colour.danger : StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(status)
-            }
         }
     }
 
@@ -399,9 +398,13 @@ final class SharingWorkspaceModel: ObservableObject {
     @Published var contributions: [(file: String, payload: SharingWorkspace.TeamPayload)] = []
     @Published var status: String?
     @Published var statusIsError = false
-    @Published var canUndo = false
     @Published var isBusy = false
-    @Published var recoveryIssue: String?
+    @Published private var importState: SessionStore.PersonalImportState = .idle
+    var canUndo: Bool { importState == .undoAvailable }
+    var recoveryIssue: String? {
+        guard case .interrupted(let message) = importState else { return nil }
+        return message
+    }
     private var teamReadGeneration = UUID()
 
     var activeConfirmation: Confirmation? {
@@ -425,15 +428,26 @@ final class SharingWorkspaceModel: ObservableObject {
         } else if let error = loaded.1 {
             report(error, success: "")
         }
-        recoveryIssue = store.recoverSharingIfNeeded()
-        canUndo = recoveryIssue == nil && store.canUndoPersonalImport()
+        refreshImportState(after: store.recoverSharingIfNeeded())
         contributions = []
+    }
+
+    /// Recovery belongs to the action. Updating controls must never retry a
+    /// failed write, or leave a confirmation for a partially applied change.
+    private func refreshImportState(after failure: String?) {
+        let previousIssue = recoveryIssue
+        importState = store.personalImportState(after: failure)
+        if recoveryIssue != nil { invalidatePersonalPreviews() }
+        if let previousIssue, status == previousIssue, previousIssue != recoveryIssue {
+            status = recoveryIssue
+            statusIsError = recoveryIssue != nil
+        }
     }
 
     func setAsideImport() {
         let failure = store.setAsideInterruptedImport()
         invalidatePersonalPreviews()
-        reloadSettings()
+        refreshImportState(after: failure)
         report(failure, success: "Recovery receipts set aside. Review your history before importing again.")
     }
 
@@ -464,22 +478,18 @@ final class SharingWorkspaceModel: ObservableObject {
     func useICloudDriveForTeam() { useICloudDrive(personal: false) }
 
     func previewPersonalExport() {
-        defer { recoveryIssue = store.recoverSharingIfNeeded() }
         invalidateImportAndTeam()
         let result = store.previewPersonalExport(includeNotes: includeNotes)
         exportPreview = result.0
-        if let error = result.1 {
-            report(error, success: "")
-        } else {
-            report(nil, success: "Export preview ready. Nothing has been sent.")
-        }
+        refreshImportState(after: result.1)
+        report(result.1, success: "Export preview ready. Nothing has been sent.")
     }
 
     func confirmExport() {
-        defer { recoveryIssue = store.recoverSharingIfNeeded() }
         guard let preview = exportPreview else { return }
         let error = store.sendPersonalSync(preview)
         if error == nil { exportPreview = nil }
+        refreshImportState(after: error)
         report(error, success: "Completed sessions were written to the personal folder.")
     }
 
@@ -491,6 +501,11 @@ final class SharingWorkspaceModel: ObservableObject {
     func lookForPersonalUpdates() {
         invalidateExportAndTeam()
         invalidatePersonalPreviews()
+        refreshImportState(after: store.recoverSharingIfNeeded())
+        if let recoveryIssue {
+            report(recoveryIssue, success: "")
+            return
+        }
         let request = importGeneration
         isBusy = true
         let includeNotes = self.includeNotes
@@ -502,8 +517,7 @@ final class SharingWorkspaceModel: ObservableObject {
             report(loaded.1 ?? "Choose a personal sync folder first.", success: "")
             return
         }
-        recoveryIssue = store.recoverSharingIfNeeded()
-        if let failure = store.revalidateSharingFolders(settings) ?? recoveryIssue {
+        if let failure = store.revalidateSharingFolders(settings) {
             isBusy = false
             report(failure, success: "")
             return
@@ -537,9 +551,8 @@ final class SharingWorkspaceModel: ObservableObject {
         guard let preview = importPreview else { return }
         let error = store.applyPersonalImport(preview)
         if error == nil { importPreview = nil }
-        recoveryIssue = store.recoverSharingIfNeeded()
-        canUndo = recoveryIssue == nil && store.canUndoPersonalImport()
-        report(error, success: "Import applied. You can undo it from this sheet.")
+        refreshImportState(after: error)
+        report(error, success: canUndo ? "Import applied. You can undo it from this sheet." : "Import applied.")
     }
 
     func cancelPreview() {
@@ -548,9 +561,10 @@ final class SharingWorkspaceModel: ObservableObject {
     }
 
     func undoImport() {
-        report(store.undoPersonalImport(), success: "The last import was undone.")
-        recoveryIssue = store.recoverSharingIfNeeded()
-        canUndo = recoveryIssue == nil && store.canUndoPersonalImport()
+        let error = store.undoPersonalImport()
+        if error == nil { invalidatePersonalPreviews() }
+        refreshImportState(after: error)
+        report(error, success: "The last import was undone.")
     }
 
     func saveDisplayName() {

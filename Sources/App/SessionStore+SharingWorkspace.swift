@@ -405,7 +405,7 @@ extension SessionStore {
     }
 
     func setAsideInterruptedImport() -> String? {
-        guard recoverSharingIfNeeded() != nil else { return nil }
+        guard hasPendingImport else { return "There is no interrupted import to set aside." }
         do {
             try SharingWorkspaceFiles.setAsideRecovery(in: sharingDataDirectory)
             return nil
@@ -414,9 +414,24 @@ extension SessionStore {
         }
     }
 
-    func canUndoPersonalImport() -> Bool {
-        if recoverSharingIfNeeded() != nil { return false }
-        return (try? SharingWorkspaceFiles.loadUndo(from: sharingDataDirectory)) != nil
+    enum PersonalImportState: Equatable {
+        case idle
+        case undoAvailable
+        case interrupted(String)
+    }
+
+    private var hasPendingImport: Bool {
+        FileManager.default.fileExists(atPath: SharingWorkspaceFiles.pendingURL(in: sharingDataDirectory).path)
+    }
+
+    /// Inspect receipts without replaying the transaction. A pending change
+    /// takes precedence over any previous undo receipt, even if unreadable.
+    func personalImportState(after failure: String?) -> PersonalImportState {
+        if hasPendingImport {
+            return .interrupted(failure ?? "An interrupted import needs recovery before syncing again.")
+        }
+        guard (try? SharingWorkspaceFiles.loadUndo(from: sharingDataDirectory)) != nil else { return .idle }
+        return .undoAvailable
     }
 
     func revalidateSharingFolders(_ settings: SharingWorkspace.Settings) -> String? {
