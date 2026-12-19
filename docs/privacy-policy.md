@@ -1,9 +1,9 @@
 # Daybook Privacy Policy
 
-**Last updated:** 15 December 2026  
+**Last updated:** 20 December 2026
 **Applies to:** Daybook for macOS (Mac App Store edition)
 
-Daybook is built for one person on one Mac. Your focus history, notes, goals, and settings belong to you and stay on your Mac. Daybook has **no user accounts, no developer servers, no analytics, no telemetry, no advertising, and no third-party tracking SDKs**.
+Daybook stores your working history on your Mac. You choose whether to copy it elsewhere. Daybook has **no user accounts, developer servers, analytics, telemetry, advertising or third-party tracking SDKs**.
 
 ---
 
@@ -12,9 +12,9 @@ Daybook is built for one person on one Mac. Your focus history, notes, goals, an
 | Topic | How Daybook handles it |
 |---|---|
 | **Data collected by the developer** | **None.** Daybook does not collect, receive, sell, or share any personal data. |
-| **Where your data lives** | **100% locally on your Mac**, inside Daybook's sandboxed Application Support container and local preferences. |
+| **Where your data lives** | Daybook’s local sandboxed Application Support container and preferences, plus copies you send to folders you select. |
 | **What Daybook observes** | Public macOS foreground-app names/identifiers, session durations, and aggregate input activity counters — **never** what you type, never screenshots, never window titles, and never web addresses. |
-| **What can ever leave your Mac** | Only two optional, Apple-provided features you explicitly trigger or turn on: **(1)** backups you choose to store in your own **iCloud Drive**, and **(2)** **Apple Speech Recognition** if you dictate a session note in a language that requires Apple's servers. |
+| **What can leave your Mac** | Backups and exports, personal sync files, team summaries and dictation for languages that require Apple’s servers. Each is optional. |
 | **On-device AI** | Strictly **on-device** via Apple's `FoundationModels` framework (macOS 26 or later on eligible Apple Silicon Macs). Nothing leaves your Mac. |
 
 ---
@@ -52,9 +52,9 @@ You can turn off foreground app-usage recording at any time in **Settings › Pr
 
 ---
 
-## 3. Optional Features That May Use Apple Services
+## 3. Optional Services and Sharing
 
-Daybook works completely offline by default. Two optional features can interact with Apple's own system services only when you explicitly choose to use them:
+Daybook works offline by default. You can choose to use these features.
 
 ### a. Optional Backups (iCloud Drive or Custom Folder)
 
@@ -62,6 +62,24 @@ Backups are **off by default**. If you choose to turn them on or click **Back Up
 
 - **iCloud Drive:** Daybook writes dated backup folders into its sandboxed iCloud Drive ubiquity container (`iCloud.com.prabesh.daybook`). Those files sync directly through your own Apple Account and iCloud Drive under Apple's privacy policy. The developer has no access to your iCloud container.
 - **Custom folder or external disk:** You may instead choose any folder or external drive via macOS's standard folder picker. Daybook retains access solely to the folder you selected using macOS Security-Scoped Bookmarks.
+
+### Personal sync and team sharing
+
+Both are off by default. There is no automatic upload to Daybook. When you
+confirm a send, Daybook writes readable files to the folder you choose. A
+cloud provider may synchronise those files to other devices and people with
+access. Check the folder’s permissions before sending.
+
+- Personal sync includes completed sessions with names, categories, times,
+  pause intervals and identifiers for matching sessions and senders. Notes
+  are optional. Use a private folder on your own Macs. The files are readable
+  by anyone with access to that folder.
+- Team files include your chosen display name, daily totals and session counts.
+  Including category names is optional. Team files omit session names, notes
+  and app-use history.
+- Daybook sends each file only when you confirm. Use withdrawal before leaving
+  a shared folder. Existing copies, provider versions and recipients’ downloads
+  can remain. Remove personal files and manage access with your folder provider.
 
 ### b. Optional Voice Dictation for Session Notes
 
@@ -84,13 +102,13 @@ On eligible Apple Silicon Macs running **macOS 26 or later** with **Apple Intell
 - **Name and category suggestions:** Suggests session titles or categories based on local activity summaries.
 - **History search assistance:** Helps translate natural-language time phrases into local History search filters.
 
-All on-device AI processing runs **strictly locally on your Mac**. No prompts, session histories, notes, or responses leave your device. You can disable all on-device AI features at any time in **Settings › On-Device AI** (or in macOS System Settings).
+All on-device AI processing runs **strictly locally on your Mac**. AI processing sends no prompts, histories, notes or responses off your device. You can disable all on-device AI features at any time in **Settings › On-Device AI** (or in macOS System Settings).
 
 ---
 
 ## 5. Data Retention, Control, and Deletion
 
-Because all data lives on your Mac (and optionally in your own iCloud Drive or chosen backup folder), you have complete control over it:
+You can manage the local history and any separate backups, exports or shared copies.
 
 - **Inspect your files:** Open **Settings › Privacy & Data › Reveal Data Folder** to view every file Daybook stores.
 - **Automatic local pruning:** Detailed 30-second activity beats are rotated locally after 90 days (and are excluded from backups). Unused category filing suggestions expire after 90 days.

@@ -33,8 +33,8 @@ struct DayRecapView: View {
             .background(ink.opacity(0.13), in: Capsule())
             .help(delta.detail)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(delta.text)
-            .accessibilityHint(delta.detail)
+            .accessibilityLabel(DurationText.spoken(in: delta.text))
+            .accessibilityHint(DurationText.spoken(in: delta.detail))
     }
 
     @ViewBuilder private func group(_ title: String, rows: [DayRecap.Row], more: Int, noun: String) -> some View {
@@ -67,6 +67,7 @@ struct DayRecapView: View {
                     .frame(width: max(3.zoomed, bar.size.width * row.worked / longest))
             }
             .frame(height: 3.zoomed)
+            .accessibilityHidden(true)
         }
         .accessibilityElement(children: .combine)
     }

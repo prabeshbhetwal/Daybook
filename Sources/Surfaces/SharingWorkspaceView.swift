@@ -1,0 +1,742 @@
+import AppKit
+import SwiftUI
+
+/// Sheet content for opt-in personal sync and team summaries. The coordinator
+/// hosts this view; nothing is sent or imported until the person asks.
+struct SharingWorkspaceView: View {
+    @ObservedObject var store: SessionStore
+    @StateObject private var model: SharingWorkspaceModel
+    @State private var confirmDisconnect = false
+    @State private var confirmSetAside = false
+
+    init(store: SessionStore) {
+        self.store = store
+        _model = StateObject(wrappedValue: SharingWorkspaceModel(store: store))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: Tokens.Space.xl) {
+                    personalSection
+                    Divider()
+                    teamSection
+                }
+                .padding(Tokens.Space.xl)
+            }
+        }
+        .frame(minWidth: 520.zoomed, minHeight: 480.zoomed)
+        .background(Tokens.Colour.ground)
+        .zoomRoot()
+        .onAppear { model.reloadSettings() }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            Text("Sharing")
+                .font(Tokens.Typography.title)
+                .accessibilityAddTraits(.isHeader)
+            Text("Daybook never syncs on its own and never uses a Daybook server. You choose a folder, preview what would change, then confirm.")
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Tokens.Space.xl)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var personalSection: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            Text("Personal sync")
+                .font(Tokens.Typography.heading)
+                .accessibilityAddTraits(.isHeader)
+            Text("Copies completed sessions between your own Macs through iCloud Drive or another folder you pick. Notes stay off unless you include them. App use stays on this Mac.")
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let problem = model.recoveryIssue {
+                Text(problem).foregroundStyle(Tokens.Colour.danger)
+                Button("Set aside interrupted import…") { confirmSetAside = true }
+                    .disabled(model.isBusy)
+                    .confirmationDialog("Set aside this import and its undo receipt?", isPresented: $confirmSetAside) {
+                        Button("Set aside receipts", role: .destructive) { model.setAsideImport() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Your current sessions and notes stay in place. Daybook keeps the receipts separately and stops retrying. Review your history before importing again. You will lose Undo for this import.")
+                    }
+            }
+            folderRow(title: "Personal folder",
+                      path: model.personalFolderPath,
+                      choose: model.choosePersonalFolder,
+                      iCloud: model.useICloudDriveForPersonal)
+
+            Toggle("Include notes in personal sync", isOn: $model.includeNotes)
+                .toggleStyle(.checkbox)
+                .onChange(of: model.includeNotes) { _, _ in model.invalidatePersonalPreviews() }
+                .accessibilityHint("Notes are left out unless this is ticked")
+
+            HStack(spacing: Tokens.Space.s) {
+                Button("Preview export", action: model.previewPersonalExport)
+                    .disabled(model.personalFolderPath == nil || model.isBusy)
+                    .accessibilityHint("Shows what would be written. Nothing is sent yet")
+                Button("Look for updates", action: model.lookForPersonalUpdates)
+                    .disabled(model.personalFolderPath == nil || model.isBusy)
+                    .accessibilityHint("Reads other Macs’ files and shows a preview. Nothing is imported yet")
+            }
+
+            if let preview = model.exportPreview {
+                exportPreview(preview)
+            }
+            if let preview = model.importPreview {
+                personalPreview(preview)
+            }
+
+            if model.canUndo {
+                Button("Undo last import", action: model.undoImport)
+                    .disabled(model.isBusy)
+                    .accessibilityHint("Restores sessions and notes only if nothing later would be lost")
+            }
+        }
+    }
+
+    private func exportPreview(_ preview: SharingWorkspace.PersonalExportPreview) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            Text("Export preview")
+                .font(Tokens.Typography.rowTitle)
+                .accessibilityAddTraits(.isHeader)
+            Text("Destination: \(preview.destinationPath)")
+                .font(Tokens.Typography.body)
+            Text("\(preview.payload.sessions.count) completed session\(preview.payload.sessions.count == 1 ? "" : "s"). Notes included: \(preview.includeNotes ? "yes, \(preview.noteCount)" : "no").")
+                .font(Tokens.Typography.body)
+            LazyVStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                ForEach(Array(preview.sessionLines.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(Tokens.Typography.body).privacySensitive()
+                }
+            }
+            ForEach(preview.excluded, id: \.self) { line in
+                Text(line).font(Tokens.Typography.body).foregroundStyle(Tokens.Colour.danger)
+            }
+            ForEach(preview.warnings, id: \.self) { line in
+                Text(line).font(Tokens.Typography.body).foregroundStyle(Tokens.Colour.danger)
+            }
+            HStack(spacing: Tokens.Space.s) {
+                Button("Confirm send", action: model.confirmExport)
+                    .disabled(!preview.canSend)
+                    .accessibilityHint("Writes the previewed sessions to the personal folder")
+                Button("Cancel preview", action: model.cancelExport)
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(Tokens.Space.m)
+        .background(Tokens.Colour.surface)
+        .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+    }
+
+    private func personalPreview(_ preview: SharingWorkspace.ImportPreview) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            Text("Import preview")
+                .font(Tokens.Typography.rowTitle)
+                .accessibilityAddTraits(.isHeader)
+            Text("Nothing is written until you confirm. Duplicates are skipped. Conflicts keep this Mac’s session unless you choose otherwise.")
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ForEach(preview.problems, id: \.self) { problem in
+                Text(problem)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(Tokens.Colour.danger)
+            }
+
+            LazyVStack(alignment: .leading, spacing: Tokens.Space.s) {
+                ForEach(preview.items) { item in
+                    personalItem(item)
+                }
+            }
+
+            if preview.includeNotes {
+                Text("Selected notes to import: \(preview.selectedNotes().count). Existing local notes are kept.")
+                    .font(Tokens.Typography.body)
+            } else {
+                Text("Notes are not included in this import.")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+            ForEach(preview.rejectedNotes, id: \.self) { note in
+                Text(note)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+
+            HStack(spacing: Tokens.Space.s) {
+                Button("Confirm import", action: model.confirmImport)
+                    .disabled(!preview.canApply)
+                    .accessibilityHint(preview.canApply ? "Applies the previewed changes" : "Select at least one change first")
+                Button("Cancel preview", action: model.cancelPreview)
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(Tokens.Space.m)
+        .background(Tokens.Colour.surface)
+        .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+    }
+
+    private func personalItem(_ item: SharingWorkspace.ImportItem) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            Text(itemTitle(item))
+                .font(Tokens.Typography.rowTitle)
+            Text(item.reason)
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+            if let session = item.incoming {
+                Text("\(Tokens.dayLabel(session.start)) · \(Tokens.timeRange(session.start, session.end))")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+            if item.kind == .conflict, let local = item.local, let incoming = item.incoming {
+                Text("This Mac · \(local.name) · \(Tokens.dayLabel(local.start)) · \(Tokens.timeRange(local.start, local.end)) · \(Tokens.preciseDuration(local.workSeconds)) · \(local.workType)")
+                Text("Folder · \(incoming.name) · \(Tokens.preciseDuration(incoming.workSeconds)) · \(incoming.workType)")
+            }
+            if item.kind == .conflict {
+                Picker("Conflict", selection: model.choiceBinding(for: item.sessionID)) {
+                    Text("Keep this Mac").tag(SharingWorkspace.ConflictChoice.keepLocal)
+                    Text("Take the folder copy").tag(SharingWorkspace.ConflictChoice.takeIncoming)
+                    Text("Keep both").tag(SharingWorkspace.ConflictChoice.keepBoth)
+                }
+                .pickerStyle(.radioGroup)
+                .accessibilityLabel("How to resolve the conflict for \(item.incoming?.name ?? "this session")")
+            } else if item.kind == .overlap || item.kind == .add || item.kind == .addNote {
+                let action = item.kind == .addNote ? "Add this note" : (item.kind == .add ? "Import this session" : "Keep both sessions")
+                Toggle(action,
+                       isOn: model.includeBinding(for: item.sessionID))
+                    .toggleStyle(.checkbox)
+                    .accessibilityLabel([action, item.incoming?.name, item.incoming.map {
+                        Tokens.dayLabel($0.start) + " " + Tokens.timeRange($0.start, $0.end)
+                    }].compactMap { $0 }.joined(separator: ", "))
+            }
+        }
+        .padding(.vertical, Tokens.Space.xs)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var teamSection: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            Text("Team sharing")
+                .font(Tokens.Typography.heading)
+                .accessibilityAddTraits(.isHeader)
+            Text("Shares daily totals only. Notes, app use, session names and identifiers stay off the team file. Category names stay off unless you include them.")
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
+
+            folderRow(title: "Team folder",
+                      path: model.teamFolderPath,
+                      choose: model.chooseTeamFolder,
+                      iCloud: model.useICloudDriveForTeam)
+
+            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                Text("Name teammates see")
+                    .font(Tokens.Typography.label)
+                TextField("Display name", text: $model.teamDisplayName)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { model.saveDisplayName() }
+                    .onChange(of: model.teamDisplayName) { _, _ in model.invalidateTeamPreview() }
+                    .accessibilityLabel("Name teammates see")
+            }
+
+            Toggle("Include category names", isOn: $model.includeCategories)
+                .toggleStyle(.checkbox)
+                .onChange(of: model.includeCategories) { _, _ in model.invalidateTeamPreview() }
+                .accessibilityHint("Category names can identify clients or projects. They stay off unless you tick this")
+
+            HStack(spacing: Tokens.Space.s) {
+                Button("Preview summary", action: model.previewTeam)
+                    .disabled(model.teamFolderPath == nil || model.isBusy)
+                    .accessibilityHint("Shows the complete summary that would be shared. Nothing is written yet")
+                Button("Refresh contributions", action: model.refreshTeam)
+                    .disabled(model.teamFolderPath == nil || model.isBusy)
+            }
+
+            if let preview = model.teamPreview {
+                teamPreview(preview)
+            }
+
+            if !model.contributions.isEmpty {
+                Text("Contributions")
+                    .font(Tokens.Typography.rowTitle)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(model.contributions, id: \.file) { item in
+                    contributionRow(item.payload)
+                }
+            }
+
+            Button("Withdraw my shares", action: model.withdrawShares)
+                .disabled(model.teamFolderPath == nil || model.isBusy)
+                .accessibilityHint("Removes the summary files this Mac wrote")
+
+            if model.teamFolderPath != nil {
+                Button("Disconnect team folder…") { confirmDisconnect = true }
+                    .disabled(model.isBusy)
+                    .confirmationDialog("Disconnect without withdrawing your summary?", isPresented: $confirmDisconnect) {
+                        Button("Disconnect folder", role: .destructive) { model.disconnectTeam() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Use this when the folder is unavailable. Your old file may still be readable there. Daybook will forget this destination and will no longer be able to withdraw the old file.")
+                    }
+            }
+            Text(SharingWorkspace.revocationLimits)
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(SharingWorkspace.revocationLimits)
+
+            if let status = model.status {
+                Text(status)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(model.statusIsError ? Tokens.Colour.danger : StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(status)
+            }
+        }
+    }
+
+    private func teamPreview(_ preview: SharingWorkspace.TeamSharePreview) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            Text("Summary preview")
+                .font(Tokens.Typography.rowTitle)
+                .accessibilityAddTraits(.isHeader)
+            Text("Destination: \(preview.destinationPath)")
+                .font(Tokens.Typography.body)
+            Text("Shown as \(preview.displayName). \(preview.payload.days.count) day\(preview.payload.days.count == 1 ? "" : "s"). Category names: \(preview.includeCategories ? "included" : "left out").")
+                .font(Tokens.Typography.body)
+            ForEach(preview.payload.days, id: \.day) { day in
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    Text("\(day.day): \(Tokens.duration(day.focusedSeconds)) focus, \(Tokens.duration(day.restSeconds)) rest, \(Tokens.duration(day.otherSeconds)) other work, \(day.sessionCount) session\(day.sessionCount == 1 ? "" : "s")")
+                        .font(Tokens.Typography.body)
+                    if preview.includeCategories {
+                        ForEach(day.categories, id: \.name) { category in
+                            Text("\(category.name): \(Tokens.duration(category.seconds))")
+                                .font(Tokens.Typography.body)
+                                .foregroundStyle(StoryStyle.supportingInk)
+                        }
+                    }
+                }
+            }
+            HStack(spacing: Tokens.Space.s) {
+                Button("Share this summary", action: model.confirmTeamShare)
+                    .accessibilityHint("Writes the previewed daily totals into the team folder")
+                Button("Cancel preview", action: model.cancelTeamPreview)
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(Tokens.Space.m)
+        .background(Tokens.Colour.surface)
+        .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+    }
+
+    private func contributionRow(_ payload: SharingWorkspace.TeamPayload) -> some View {
+        let focused = payload.days.reduce(0) { $0 + $1.focusedSeconds }
+        return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            Text(payload.displayName)
+                .font(Tokens.Typography.rowTitle)
+            Text("\(payload.days.count) day\(payload.days.count == 1 ? "" : "s"), \(Tokens.duration(focused)) focus")
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func folderRow(title: String, path: String?, choose: @escaping () -> Void, iCloud: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            Text(title)
+                .font(Tokens.Typography.label)
+            Text(path ?? "No folder chosen")
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .textSelection(.enabled)
+            HStack(spacing: Tokens.Space.s) {
+                Button("Choose folder…", action: choose)
+                    .disabled(model.isBusy)
+                    .accessibilityHint("Opens a folder picker. macOS asks for access to the folder you choose")
+                Button("Use iCloud Drive", action: iCloud)
+                    .disabled(model.isBusy)
+                    .accessibilityHint("Uses this Mac’s iCloud Drive folder if iCloud Drive is on")
+            }
+        }
+    }
+
+    private func itemTitle(_ item: SharingWorkspace.ImportItem) -> String {
+        let name = item.incoming?.name ?? item.local?.name ?? "Session"
+        switch item.kind {
+        case .add: return "Add \(name)"
+        case .addNote: return "Add a note to \(name)"
+        case .duplicate: return "Skip \(name)"
+        case .conflict: return "Conflict: \(name)"
+        case .overlap: return "Overlap: \(name)"
+        case .incomingDisagreement: return "Folder copies disagree: \(name)"
+        case .rejected: return "Cannot import \(name)"
+        }
+    }
+}
+
+@MainActor
+final class SharingWorkspaceModel: ObservableObject {
+    enum Confirmation { case export, importPreview, team }
+
+    let store: SessionStore
+    @Published var personalFolderPath: String?
+    @Published var teamFolderPath: String?
+    @Published var teamDisplayName = ""
+    @Published var includeNotes = false
+    @Published var includeCategories = false
+    @Published var exportPreview: SharingWorkspace.PersonalExportPreview?
+    @Published var importPreview: SharingWorkspace.ImportPreview?
+    @Published var teamPreview: SharingWorkspace.TeamSharePreview?
+    @Published var contributions: [(file: String, payload: SharingWorkspace.TeamPayload)] = []
+    @Published var status: String?
+    @Published var statusIsError = false
+    @Published var canUndo = false
+    @Published var isBusy = false
+    @Published var recoveryIssue: String?
+    private var teamReadGeneration = UUID()
+
+    var activeConfirmation: Confirmation? {
+        if exportPreview != nil { return .export }
+        if importPreview != nil { return .importPreview }
+        if teamPreview != nil { return .team }
+        return nil
+    }
+
+    init(store: SessionStore) {
+        self.store = store
+    }
+
+    func reloadSettings() {
+        teamReadGeneration = UUID()
+        let loaded = store.sharingSettings()
+        if let settings = loaded.0 {
+            personalFolderPath = settings.personalFolderPath
+            teamFolderPath = settings.teamFolderPath
+            teamDisplayName = settings.teamDisplayName
+        } else if let error = loaded.1 {
+            report(error, success: "")
+        }
+        recoveryIssue = store.recoverSharingIfNeeded()
+        canUndo = recoveryIssue == nil && store.canUndoPersonalImport()
+        contributions = []
+    }
+
+    func setAsideImport() {
+        let failure = store.setAsideInterruptedImport()
+        invalidatePersonalPreviews()
+        reloadSettings()
+        report(failure, success: "Recovery receipts set aside. Review your history before importing again.")
+    }
+
+    func disconnectTeam() {
+        let failure = store.disconnectTeamFolder()
+        invalidateTeamPreview()
+        reloadSettings()
+        report(failure, success: "Team folder disconnected. Previously shared files may remain available.")
+    }
+
+    func choosePersonalFolder() {
+        pickFolder(prompt: "Use for Personal Sync") { url in
+            report(store.chooseSharingFolder(url, personal: true), success: "Personal folder chosen. Nothing has been sent yet.")
+            invalidatePersonalPreviews()
+            reloadSettings()
+        }
+    }
+
+    func chooseTeamFolder() {
+        pickFolder(prompt: "Use for Team Sharing") { url in
+            report(store.chooseSharingFolder(url, personal: false), success: "Team folder chosen. Nothing has been shared yet.")
+            invalidateTeamPreview()
+            reloadSettings()
+        }
+    }
+
+    func useICloudDriveForPersonal() { useICloudDrive(personal: true) }
+    func useICloudDriveForTeam() { useICloudDrive(personal: false) }
+
+    func previewPersonalExport() {
+        defer { recoveryIssue = store.recoverSharingIfNeeded() }
+        invalidateImportAndTeam()
+        let result = store.previewPersonalExport(includeNotes: includeNotes)
+        exportPreview = result.0
+        if let error = result.1 {
+            report(error, success: "")
+        } else {
+            report(nil, success: "Export preview ready. Nothing has been sent.")
+        }
+    }
+
+    func confirmExport() {
+        defer { recoveryIssue = store.recoverSharingIfNeeded() }
+        guard let preview = exportPreview else { return }
+        let error = store.sendPersonalSync(preview)
+        if error == nil { exportPreview = nil }
+        report(error, success: "Completed sessions were written to the personal folder.")
+    }
+
+    func cancelExport() {
+        exportPreview = nil
+        report(nil, success: "Preview cancelled. Nothing was sent.")
+    }
+
+    func lookForPersonalUpdates() {
+        invalidateExportAndTeam()
+        invalidatePersonalPreviews()
+        let request = importGeneration
+        isBusy = true
+        let includeNotes = self.includeNotes
+        let loaded = store.sharingSettings()
+        guard let settings = loaded.0,
+              let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.personalFolderBookmark,
+                                                                path: settings.personalFolderPath) else {
+            isBusy = false
+            report(loaded.1 ?? "Choose a personal sync folder first.", success: "")
+            return
+        }
+        recoveryIssue = store.recoverSharingIfNeeded()
+        if let failure = store.revalidateSharingFolders(settings) ?? recoveryIssue {
+            isBusy = false
+            report(failure, success: "")
+            return
+        }
+        let writerID = settings.personalWriterID
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result: ([(file: String, payload: SharingWorkspace.PersonalPayload)]?, String?)
+            do {
+                let files = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: folder, excludingWriter: writerID)
+                result = files.isEmpty
+                    ? (nil, "No other Mac’s personal sync file is in that folder yet.")
+                    : (files, nil)
+            } catch {
+                result = (nil, error.localizedDescription)
+            }
+            DispatchQueue.main.async {
+                self.isBusy = false
+                guard self.importGeneration == request, self.includeNotes == includeNotes else { return }
+                if let payloads = result.0 {
+                    self.importPreview = self.store.previewPersonalImport(payloads: payloads, includeNotes: includeNotes)
+                    self.report(nil, success: "Preview ready. Nothing has been imported.")
+                } else {
+                    self.importPreview = nil
+                    self.report(result.1, success: "")
+                }
+            }
+        }
+    }
+
+    func confirmImport() {
+        guard let preview = importPreview else { return }
+        let error = store.applyPersonalImport(preview)
+        if error == nil { importPreview = nil }
+        recoveryIssue = store.recoverSharingIfNeeded()
+        canUndo = recoveryIssue == nil && store.canUndoPersonalImport()
+        report(error, success: "Import applied. You can undo it from this sheet.")
+    }
+
+    func cancelPreview() {
+        importPreview = nil
+        report(nil, success: "Preview cancelled. Nothing was imported.")
+    }
+
+    func undoImport() {
+        report(store.undoPersonalImport(), success: "The last import was undone.")
+        recoveryIssue = store.recoverSharingIfNeeded()
+        canUndo = recoveryIssue == nil && store.canUndoPersonalImport()
+    }
+
+    func saveDisplayName() {
+        report(store.setTeamDisplayName(teamDisplayName), success: "Display name saved.")
+        if let settings = store.sharingSettings().0 {
+            teamDisplayName = settings.teamDisplayName
+        }
+        invalidateTeamPreview()
+    }
+
+    func previewTeam() {
+        saveDisplayName()
+        invalidateExportAndImport()
+        let result = store.previewTeamShare(includeCategories: includeCategories)
+        teamPreview = result.0
+        if let error = result.1 {
+            report(error, success: "")
+        } else {
+            report(nil, success: "Summary preview ready. Nothing has been shared.")
+        }
+    }
+
+    func confirmTeamShare() {
+        guard let preview = teamPreview else { return }
+        let error = store.sendTeamShare(preview)
+        if error == nil { teamPreview = nil }
+        report(error, success: "Team summary shared.")
+    }
+
+    func cancelTeamPreview() {
+        teamPreview = nil
+        report(nil, success: "Preview cancelled. Nothing was shared.")
+    }
+
+    func refreshTeam() {
+        guard !isBusy else { return }
+        let generation = UUID()
+        teamReadGeneration = generation
+        guard teamFolderPath != nil else {
+            contributions = []
+            return
+        }
+        isBusy = true
+        let loaded = store.sharingSettings()
+        guard let settings = loaded.0,
+              let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.teamFolderBookmark,
+                                                                path: settings.teamFolderPath) else {
+            isBusy = false
+            contributions = []
+            report(loaded.1 ?? "Choose a team folder first.", success: "")
+            return
+        }
+        if let failure = store.revalidateSharingFolders(settings) {
+            isBusy = false
+            contributions = []
+            report(failure, success: "")
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result: ([(file: String, payload: SharingWorkspace.TeamPayload)], String?)
+            do {
+                result = (try SharingWorkspaceFiles.readTeamFiles(chosenFolder: folder), nil)
+            } catch {
+                result = ([], error.localizedDescription)
+            }
+            DispatchQueue.main.async {
+                self.isBusy = false
+                guard self.teamReadGeneration == generation else { return }
+                self.contributions = result.0
+                if let error = result.1 {
+                    self.report(error, success: "")
+                }
+            }
+        }
+    }
+
+    func withdrawShares() {
+        let error = store.withdrawTeamShare()
+        if error == nil { contributions = [] }
+        report(error, success: "This Mac’s team summary files were removed from the folder.")
+    }
+
+    private var importGeneration: UInt64 = 0
+
+    func invalidatePersonalPreviews() {
+        importGeneration &+= 1
+        exportPreview = nil
+        importPreview = nil
+    }
+
+    func invalidateTeamPreview() {
+        teamPreview = nil
+    }
+
+    func choiceBinding(for id: UUID) -> Binding<SharingWorkspace.ConflictChoice> {
+        Binding(
+            get: { self.importPreview?.items.first(where: { $0.sessionID == id })?.choice ?? .keepLocal },
+            set: { choice in
+                guard var preview = self.importPreview,
+                      let index = preview.items.firstIndex(where: { $0.sessionID == id }) else { return }
+                preview.items[index].choice = choice
+                self.importPreview = preview
+            }
+        )
+    }
+
+    func includeBinding(for id: UUID) -> Binding<Bool> {
+        Binding(
+            get: {
+                guard let item = self.importPreview?.items.first(where: { $0.sessionID == id }) else { return false }
+                return item.choice != .skip
+            },
+            set: { include in
+                guard var preview = self.importPreview,
+                      let index = preview.items.firstIndex(where: { $0.sessionID == id }) else { return }
+                preview.items[index].choice = include ? .keepBoth : .skip
+                self.importPreview = preview
+            }
+        )
+    }
+
+    private func invalidateExportAndTeam() {
+        exportPreview = nil
+        teamPreview = nil
+    }
+
+    private func invalidateImportAndTeam() {
+        importPreview = nil
+        teamPreview = nil
+    }
+
+    private func invalidateExportAndImport() {
+        exportPreview = nil
+        importPreview = nil
+    }
+
+    private func useICloudDrive(personal: Bool) {
+        guard !isBusy else { return }
+        isBusy = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let root = DataBackup.resolveICloudDriveRoot()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isBusy = false
+                guard let root else {
+                    self.report("iCloud Drive is unavailable. Choose a folder or turn on iCloud Drive.", success: "")
+                    return
+                }
+                self.selectCloudFolder(root, personal: personal)
+            }
+        }
+    }
+
+    private func selectCloudFolder(_ root: URL, personal: Bool) {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            report("iCloud Drive is not turned on for this Mac. Choose another folder, or turn iCloud Drive on in System Settings.", success: "")
+            return
+        }
+        report(store.chooseSharingFolder(root, personal: personal),
+               success: personal
+                ? "Personal sync will use iCloud Drive. Nothing has been sent yet."
+                : "Team sharing will use iCloud Drive. Nothing has been shared yet.")
+        if personal { invalidatePersonalPreviews() } else { invalidateTeamPreview() }
+        reloadSettings()
+    }
+
+    private func pickFolder(prompt: String, chosen: (URL) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = prompt
+        panel.message = "Daybook reads and writes only inside the folder you choose."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        chosen(url)
+    }
+
+    private func report(_ error: String?, success: String) {
+        if let error {
+            status = error
+            statusIsError = true
+        } else if !success.isEmpty {
+            status = success
+            statusIsError = false
+        }
+    }
+}

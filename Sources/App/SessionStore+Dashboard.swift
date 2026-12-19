@@ -40,15 +40,15 @@ extension SessionStore {
 
     /// What the away card says instead of the bare "still running": which work
     /// carries on and from where — or, when the user came back into different
-    /// work, that the old thread waits in Continue today. Nil when idle.
+    /// work, when the previous session ends. Nil when idle.
     var continuationNote: String? {
         guard state != .idle else { return nil }
         if engine.isAwaitingHeldAtSecondAbsence {
             return "Not counted. \(activeIntent) ended at your later absence; answering saves it."
         }
         if !engine.returnKeepsThread {
-            return "Not counted. You're in \(engine.currentAppName) now, and "
-                + "\(activeIntent) stays in Continue today."
+            return "Not counted. You're in \(engine.currentAppName) now. "
+                + "Continue is available for up to \(ContinuationPolicy.windowLabel) after \(activeIntent) ends."
         }
         // Keep the quoted elapsed time and agent disclosure in the same scope:
         // today's thread total when the stretch has work today, or the full
@@ -81,8 +81,7 @@ extension SessionStore {
               let thread = ThreadStats(sessions: engine.archive, usage: usage,
                                        usageSnapshot: effectiveUsageSnapshot,
                                        purposeOverrides: engine.store.purposeOverrides,
-                                       now: now,
-                                       continueWindow: engine.store.continueWindow)
+                                       now: now)
                 .threads(on: now(), running: runningThread())
                 .first(where: \.isRunning) else { return true }
         let apps = threadApps(thread)

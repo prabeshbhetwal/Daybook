@@ -319,6 +319,10 @@ final class AppUsageArchive {
 
     /// One change since the snapshot. Replaying is idempotent, so a crash
     /// between writing the snapshot and clearing the journal loses nothing.
+    static func canDecodeJournalLine(_ data: Data) -> Bool {
+        (try? JSONDecoder().decode(JournalChange.self, from: data)) != nil
+    }
+
     private enum JournalChange: Codable {
         case upsert(AppUsageSession)
         case remove(UUID)

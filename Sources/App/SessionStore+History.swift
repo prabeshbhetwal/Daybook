@@ -293,33 +293,62 @@ extension SessionStore {
         return ThreadStats(sessions: engine.archive, usage: usage,
                            usageSnapshot: effectiveUsageSnapshot,
                            purposeOverrides: engine.store.purposeOverrides,
-                           now: now,
-                           continueWindow: engine.store.continueWindow)
+                           now: now)
             .apps(for: thread, on: now())
     }
 
-    /// One archive-wide continuation projection per refresh. The grouped
-    /// summaries and index remain stable until archive evidence changes.
+    /// Reading the archive revision here also protects delayed menu callbacks
+    /// when a correction or removal landed before the next UI refresh.
+    var currentContinuationIndex: ContinuationPolicy.Index {
+        if let continuationIndex, continuationRevision == engine.archive.revision {
+            return continuationIndex
+        }
+        let index = ContinuationPolicy.Index(records: engine.archive.records)
+        continuationIndex = index
+        continuationRevision = engine.archive.revision
+        return index
+    }
+
     func refreshContinuations() {
-        let records = engine.archive.records
-        let index = ContinuationPolicy.Index(records: records)
         let active = runningThread()
         continuationCandidates = ThreadStats(sessions: engine.archive, usage: usage,
                                              usageSnapshot: effectiveUsageSnapshot,
                                              purposeOverrides: engine.store.purposeOverrides,
-                                             now: now,
-                                             continueWindow: engine.store.continueWindow)
+                                             now: now)
             .continuationThreads(running: active)
-        continuationIndex = index
+        refreshNextSteps()
+        scheduleContinuationExpiry()
+    }
+
+    /// The ordinary ticker sleeps while idle and recording is off. Wake just
+    /// after each inclusive deadline so an open card changes its action too.
+    private func scheduleContinuationExpiry() {
+        guard schedulesTicker else { return }
+        continuationExpiry?.invalidate()
+        let moment = now()
+        guard let last = continuableThreads.last else { return }
+        let delay = last.lastEnd.addingTimeInterval(ContinuationPolicy.maximumAge)
+            .timeIntervalSince(moment)
+        let timer = Timer(timeInterval: max(0, delay) + 0.01, repeats: false) { [weak self] _ in
+            self?.objectWillChange.send()
+            self?.scheduleContinuationExpiry()
+        }
+        continuationExpiry = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     /// Focus reads grouped summaries, not archive records. Current time and
     /// active ownership are still evaluated here before anything is displayed.
     var continuableThreads: [ThreadSummary] {
-        guard let index = continuationIndex else { return [] }
+        guard !hasUnresolvedAwayDecision else { return [] }
+        let index = currentContinuationIndex
         let active = runningThread()
         let moment = now()
-        return continuationCandidates.filter { thread in
+        // Sorted newest first. No older thread can be eligible past this
+        // point, so an idle timer never normalises the whole archive.
+        return continuationCandidates.prefix {
+            !ContinuationPolicy.hasExpired(end: $0.lastEnd, now: moment)
+        }.filter { thread in
             guard let canonical = canonicalRecord(for: thread, index: index) else { return false }
             return index.isEligible(canonical, active: active, now: moment)
         }
@@ -331,8 +360,7 @@ extension SessionStore {
     /// launched — reopening an app the user deliberately closed would be worse
     /// than doing nothing.
     func continueThread(_ thread: ThreadSummary) {
-        let records = engine.archive.records
-        let index = ContinuationPolicy.Index(records: records)
+        let index = currentContinuationIndex
         guard !hasUnresolvedAwayDecision, !thread.isRunning,
               let canonical = canonicalRecord(for: thread, index: index),
               index.isEligible(canonical, active: runningThread(), now: now()),
@@ -1056,8 +1084,7 @@ extension SessionStore {
     func continueSession(_ session: DaySession) {
         guard !hasUnresolvedAwayDecision, !session.isRunning,
               let canonical = canonicalRecord(for: session),
-              ContinuationPolicy.isEligible(canonical, records: engine.archive.records,
-                                            active: runningThread(), now: now()),
+              currentContinuationIndex.isEligible(canonical, active: runningThread(), now: now()),
               endBreakIfNeeded() else { return }
         guard replaceSession(workType: canonical.workType, intent: canonical.name,
                              threadID: canonical.threadID) else { return }
@@ -1073,20 +1100,20 @@ extension SessionStore {
     func canContinue(_ session: DaySession) -> Bool {
         guard !hasUnresolvedAwayDecision, !session.isRunning,
               let canonical = canonicalRecord(for: session) else { return false }
-        return ContinuationPolicy.isEligible(canonical, records: engine.archive.records,
-                                             active: runningThread(), now: now())
+        return currentContinuationIndex.isEligible(canonical, active: runningThread(), now: now())
     }
 
     /// An expired row may still seed an intentionally new session, but it must
     /// never bypass the continuation guard by silently retaining its thread.
     func canStartNewSession(_ session: DaySession) -> Bool {
-        !hasUnresolvedAwayDecision && !session.isRunning
-            && newSessionSource(for: session)?.workType.isBreak == false
+        guard !hasUnresolvedAwayDecision, !session.isRunning,
+              let source = canonicalRecord(for: session) else { return false }
+        return !ContinuationPolicy.isActive(source, active: runningThread())
     }
 
     func startNewSession(from session: DaySession) {
         guard canStartNewSession(session),
-              let source = newSessionSource(for: session) else { return }
+              let source = canonicalRecord(for: session) else { return }
         guard replaceSession(workType: source.workType, intent: source.name) else { return }
         refresh()
     }
@@ -1096,24 +1123,25 @@ extension SessionStore {
     /// midnight. A legacy grouped row without that ID is accepted only if its
     /// displayed end/name/type still describe the latest stretch.
     private func canonicalRecord(for session: DaySession) -> SessionRecord? {
-        let records = engine.archive.records
-        if let direct = records.first(where: {
-            $0.id == session.id && $0.threadID == session.threadID && !$0.workType.isBreak
-        }) {
-            return direct
+        let index = currentContinuationIndex
+        let moment = now()
+        // A grouped row keeps the first ID for view identity, but its last
+        // recorded stretch owns the action. Never fall back from a deleted ID.
+        if let id = session.recordIDs.last {
+            guard let source = index.completedWork(id, now: moment),
+                  source.threadID == session.threadID else { return nil }
+            return source
         }
-        guard let canonical = ContinuationPolicy.latest(records.filter {
-            $0.threadID == session.threadID && !$0.workType.isBreak
-        }), session.end == canonical.end, session.workType == canonical.workType,
-           ContinuationPolicy.activityKey(name: session.name, workType: session.workType)
-               == ContinuationPolicy.activityKey(name: canonical.name, workType: canonical.workType)
+        if let source = index.completedWork(session.id, now: moment) {
+            return source.threadID == session.threadID ? source : nil
+        }
+        guard let canonical = index.latestByThread[session.threadID],
+              index.completedWork(canonical.id, now: moment) == canonical,
+              session.end == canonical.end, session.workType == canonical.workType,
+              ContinuationPolicy.activityKey(name: session.name, workType: session.workType)
+                == ContinuationPolicy.activityKey(name: canonical.name, workType: canonical.workType)
         else { return nil }
         return canonical
-    }
-
-    private func newSessionSource(for session: DaySession) -> SessionRecord? {
-        engine.archive.records.first(where: { $0.id == session.id && $0.threadID == session.threadID })
-            ?? canonicalRecord(for: session)
     }
 
     /// A Focus row is a snapshot. Its summary must still describe the archive's

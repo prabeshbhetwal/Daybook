@@ -37,18 +37,22 @@ struct PeriodNote: View {
     /// store's changes (a rename, a correction, a session stopping) reach a
     /// note that stays on screen. Passed in for the reason `usable` is: the
     /// writer does not publish them.
-    private let evidence: SessionStore.NoteEvidence
+    private let evidence: AnyHashable
+    /// Facts already built for this place, so Yesterday's prose does not
+    /// project the day again. Nil asks the store, as History does.
+    private let facts: NoteFacts?
     /// Whether the person pressed the link in this view, so only a note they
     /// asked for in front of them is announced to VoiceOver.
     @State private var asked = false
     @State private var copied = false
     @State private var copiedTask: Task<Void, Never>?
 
-    init(writer: NoteWriter, place: HistoryPlace, evidence: SessionStore.NoteEvidence, trigger: Trigger,
-         insets: EdgeInsets = EdgeInsets()) {
+    init(writer: NoteWriter, place: HistoryPlace, evidence: some Hashable, facts: NoteFacts? = nil,
+         trigger: Trigger, insets: EdgeInsets = EdgeInsets()) {
         self.writer = writer
         self.place = place
-        self.evidence = evidence
+        self.evidence = AnyHashable(evidence)
+        self.facts = facts
         self.trigger = trigger
         self.insets = insets
         usable = writer.isUsable
@@ -119,6 +123,7 @@ struct PeriodNote: View {
         .onAppear(perform: write)
         .onChange(of: usable) { _, usable in if usable { write() } else { writer.cancelAll() } }
         .onChange(of: evidence) { write() }
+        .onChange(of: facts) { write() }
         .onDisappear {
             copiedTask?.cancel()
             writer.cancel(place)
@@ -167,7 +172,7 @@ struct PeriodNote: View {
     /// forgotten, so its link is back.
     private func write() {
         switch trigger {
-        case .automatic: writer.request(place, requested: false)
+        case .automatic: writer.request(place, requested: false, facts: facts)
         case .onRequest: writer.forgetIfStale(place)
         }
     }

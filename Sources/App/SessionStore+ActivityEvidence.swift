@@ -8,7 +8,7 @@ extension SessionStore {
     /// session is not idle or automatic sessions are on. With app use not
     /// recorded or during Step Away, nothing is recorded — beats included.
     var recordsBeats: Bool {
-        activityEvidence.enabled && engine.store.isUsageTrackingEnabled && !isAway
+        activityEvidence.enabled && engine.store.isUsageTrackingEnabled && !isAway && !screenLocked
             && (engine.state != .idle || engine.store.automationMode != .off)
     }
 

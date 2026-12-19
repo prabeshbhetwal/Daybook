@@ -15,6 +15,10 @@ extension SettingsGroups {
         if FocusConstants.isNever(limit) { return start + "With no unattended limit set, it runs until you return." }
         return start + "It ends on its own after \(Tokens.duration(limit)), your unattended agent limit above."
     }
+
+    static let handOffLockDetail = "A declared cloud hand-off can keep running while the screen is locked, "
+        + "up to your unattended agent limit. Sleep still ends it. Locked time is never counted as yours, "
+        + "and Daybook does not collect app use or read the screen while locked. Needs a finite unattended limit."
 }
 
 private struct HandOffDisclosurePanel: View {
@@ -35,6 +39,16 @@ private struct HandOffDisclosurePanel: View {
                 VStack(alignment: .leading, spacing: groups.layout.sectionSpacing) {
                     groups.toggleRow("Hand off to agent", detail: SettingsGroups.handOffDetail,
                                      isOn: $model.offersHandOff)
+                    if model.offersHandOff {
+                        groups.rowDivider
+                        groups.toggleRow("Keep hand-off through a screen lock",
+                                         detail: SettingsGroups.handOffLockDetail,
+                                         isOn: $model.handOffSurvivesScreenLock)
+                            .disabled(FocusConstants.isNever(model.agentUnattendedLimit))
+                            .help(FocusConstants.isNever(model.agentUnattendedLimit)
+                                  ? "Set a finite unattended agent limit above to keep a hand-off through a screen lock."
+                                  : "")
+                    }
                     groups.rowDivider
                     groups.explanation(SettingsGroups.handOffEnds(limit: model.agentUnattendedLimit))
                 }

@@ -14,9 +14,9 @@ enum ContinuationChecks {
         ("Focus continuation projection retains every thread stretch", focusProjectionRetainsFullThread),
         ("Story chronology preserves an overnight continuation source", storyChronologyKeepsOvernightSource),
         ("Starting a different activity creates a new session", differentActivityStartsNewThread)
-    ]
+    ] + ContinuityNextStepChecks.tests
 
-    private final class Fixture {
+    final class Fixture {
         let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_000_000))
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("fc-continuation-\(UUID().uuidString)")
@@ -26,7 +26,7 @@ enum ContinuationChecks {
         let engine: SessionEngine
         let store: SessionStore
 
-        init() {
+        init(activate: @escaping (String, Bool) -> Void = { _, _ in }) {
             guard let defaults = MemoryDefaults.suite(named: suite) else {
                 preconditionFailure("Could not create isolated continuation defaults")
             }
@@ -36,7 +36,9 @@ enum ContinuationChecks {
             engine = SessionEngine(store: PersistenceStore(defaults: defaults), archive: archive,
                                    ownBundleID: "fc.continuation.test", schedulesDwell: false,
                                    now: { clock.value })
-            store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
+            store = SessionStore(engine: engine, schedulesTicker: false,
+                                 applicationIsRunning: { _ in true }, activateApplication: activate,
+                                 now: { clock.value }, frontmostApplication: { nil })
         }
 
         func close() {

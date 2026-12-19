@@ -114,10 +114,10 @@ extension SelfTest {
             .activityRuleAutomation, .activityRules,
             .automaticSessions, .automaticStartDwell, .automaticQuietReading, .automaticGap, .rewards, .haptics, .hapticStrength, .hapticStyle, .hapticDuration, .appleIntelligence, .sessionsPerApp,
             .usageRecording, .appearance, .density, .zoom, .timelineLabels, .entryDetails,
-            .idlePause, .streakMinimum, .minimumSession, .continueWindow, .defaultCategory,
+            .idlePause, .streakMinimum, .minimumSession, .defaultCategory,
             .openAtLogin, .menuBarTime, .menuBarIcon, .dockIcon, .railApps, .paceWindow, .suggestionWindow, .quietFold, .looseGapBridge,
             .confirmations, .backupSchedule, .backupRetention, .backupDestination,
-            .agentQuiet, .agentLimit, .askButton, .askPlacement, .appCategories, .handOff
+            .agentQuiet, .agentLimit, .askButton, .askPlacement, .appCategories, .handOff, .handOffLock
         ]
         #if !MAS_BUILD
         expectedControls.formUnion([.updateChecks, .updateFrequency, .updateInstall, .appsAtWork])

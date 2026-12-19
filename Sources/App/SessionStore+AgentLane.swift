@@ -34,6 +34,7 @@ extension SessionStore {
     /// Hands the running session to the agent (Labs): the Agent lane carries
     /// it, declared, until input or the unattended limit.
     func handOffToAgent() {
+        guard !screenLocked else { return }
         engine.handOff(app: agentApp())
         refresh()
     }

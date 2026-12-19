@@ -5,6 +5,21 @@ This file drives both GitHub Release notes and in-app update descriptions.
 
 ## [Unreleased]
 
+### Today and History
+- See logged focus beside the time that counted towards your goal. Open **How this was counted** to trace the difference back to individual sessions.
+- Read a daily briefing without Apple Intelligence. Save your next step, continue a recent session or start again, and use **Review Today** to correct the day and plan tomorrow.
+- Group related sessions into projects. Explore work patterns, try a five-working-day experiment and see how the evidence behind a suggested break or focus length was calculated.
+- Track two new milestones and see the last two weeks together in Awards.
+
+### Agent work
+- See recorded activity, overlap with your work and confirmed waits in Agent History. Open requests stay separate from completed waits.
+- Choose whether a declared hand-off can continue through a screen lock up to a finite limit. Sleep ends the hand-off.
+
+### Data and sharing
+- Check data health, preview a backup, recover an intact copy to an empty folder or create a portable export. Recovery leaves current history in place.
+- Manually exchange completed sessions between Macs through a private cloud folder. Preview changes before importing and include notes only if you choose.
+- Share daily totals through a separate team folder. Anyone with access to a chosen folder can read its files. Withdrawing a summary cannot recall copies others have already saved.
+
 ## [1.14.1] - 2026-12-18
 
 ### Today

@@ -82,6 +82,13 @@ struct AwardsView: View {
     @ObservedObject var store: SessionStore
     /// `ImageRenderer` gives a `ScrollView` no intrinsic content.
     var scrolls = true
+    private enum Filter: String, CaseIterable {
+        case all = "All", earned = "Earned", available = "Available"
+        func includes(_ award: Award) -> Bool {
+            self == .all || award.isEarned == (self == .earned)
+        }
+    }
+    @State private var selection = Filter.all
 
     var body: some View {
         Group {
@@ -98,13 +105,27 @@ struct AwardsView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.l) {
             header
-            // Two columns, so four awards sit two by two with no orphan.
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: Tokens.Space.l, alignment: .top),
-                                GridItem(.flexible(), spacing: Tokens.Space.l, alignment: .top)],
-                      alignment: .leading,
-                      spacing: Tokens.Space.l) {
-                ForEach(store.awards) { award in
-                    AwardCard(award: award)
+            AwardHistoryStrip(credit: store.awardFacts.goalCreditByDay, today: store.now())
+            Picker("Show awards", selection: $selection) {
+                ForEach(Filter.allCases, id: \.self) { filter in
+                    Text(filter.rawValue).tag(filter)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .accessibilityLabel("Show awards")
+            let visible = store.awards.filter(selection.includes)
+            if visible.isEmpty {
+                Text(selection == .earned ? "Your first award will appear here." : "You’ve earned all available awards.")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 230.zoomed),
+                                            spacing: Tokens.Space.l, alignment: .top)],
+                          alignment: .leading, spacing: Tokens.Space.l) {
+                    ForEach(visible) { award in
+                        AwardCard(award: award)
+                    }
                 }
             }
             streakPanel

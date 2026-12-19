@@ -6,6 +6,8 @@ enum DayRecapChecks: CheckSuite {
         ("The recap sorts rows longest first, keeps three and counts the rest", rows),
         ("The recap compares the day with a typical one, and says nothing for under a minute", delta),
         ("The recap names the peak part only when it holds a fair share", peak),
+        ("A recap row's compact duration is spoken in minutes, not metres", spokenRowDuration),
+        ("A recap comparison's compact durations are spoken in minutes and hours", spokenDelta),
     ]
     private static func session(_ name: String, _ worked: TimeInterval) -> DaySession {
         let span = DateInterval(start: SelfTest.base, duration: worked)
@@ -47,6 +49,20 @@ enum DayRecapChecks: CheckSuite {
         expect(DayRecap(input([], parts: [.morning: 3_000, .afternoon: 3_100, .evening: 3_000, .night: 3_000])).peak == nil,
                "a part under 40% of the day is no peak", &problems)
         expect(DayRecap(input([], parts: [.morning: 30])).peak == nil, "under a minute is no peak", &problems)
+        return problems
+    }
+    private static func spokenRowDuration() -> [String] {
+        var problems: [String] = []
+        let spoken = DurationText.spoken(in: "Parser, \(DurationText.compact(15 * 60))")
+        expect(spoken == "Parser, 15 minutes", "a 15-minute recap row is spoken as “\(spoken)”", &problems)
+        return problems
+    }
+    private static func spokenDelta() -> [String] {
+        var problems: [String] = []
+        let delta = DayRecap(input([], focused: 37_140, typical: 33_960)).delta
+        let spoken = DurationText.spoken(in: delta?.text ?? "")
+        expect(spoken == "53 minutes above your typical 9 hours 26 minutes",
+               "the comparison is spoken as “\(spoken)”", &problems)
         return problems
     }
 }

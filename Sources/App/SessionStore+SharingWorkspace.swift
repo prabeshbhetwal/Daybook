@@ -1,0 +1,495 @@
+import Foundation
+
+/// Store boundary for opt-in personal sync and team summaries. Views never
+/// read the archive; they ask these methods, and nothing is written until the
+/// person confirms a preview.
+extension SessionStore {
+    var sharingDataDirectory: URL { engine.archive.dataDirectoryURL }
+
+    func sharingSettings() -> (SharingWorkspace.Settings?, String?) {
+        switch SharingWorkspaceFiles.loadSettings(from: sharingDataDirectory) {
+        case .missing:
+            let fresh = SharingWorkspace.Settings.fresh()
+            if let failure = saveSharingSettings(fresh) { return (nil, failure) }
+            return (fresh, nil)
+        case .loaded(var settings):
+            var changed = false
+            if let data = settings.personalFolderBookmark,
+               let resolved = DataBackup.resolveBookmark(data), let refreshed = resolved.refreshedData {
+                settings.personalFolderBookmark = refreshed
+                settings.personalFolderPath = resolved.url.path
+                changed = true
+            }
+            if let data = settings.teamFolderBookmark,
+               let resolved = DataBackup.resolveBookmark(data), let refreshed = resolved.refreshedData {
+                settings.teamFolderBookmark = refreshed
+                settings.teamFolderPath = resolved.url.path
+                changed = true
+            }
+            if changed, let failure = saveSharingSettings(settings) { return (nil, failure) }
+            return (settings, nil)
+        case .failed(let message):
+            return (nil, message)
+        }
+    }
+
+    func saveSharingSettings(_ settings: SharingWorkspace.Settings) -> String? {
+        do {
+            try SharingWorkspaceFiles.saveSettings(settings, to: sharingDataDirectory)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func chooseSharingFolder(_ url: URL, personal: Bool) -> String? {
+        let loaded = sharingSettings()
+        guard var settings = loaded.0 else { return loaded.1 }
+        if !personal, settings.hasPublishedTeamShare == true, url.path != settings.teamFolderPath {
+            return "Withdraw the existing team summary before changing the shared folder."
+        }
+        let other = personal
+            ? SharingWorkspaceFiles.resolvedFolder(bookmark: settings.teamFolderBookmark, path: settings.teamFolderPath)
+            : SharingWorkspaceFiles.resolvedFolder(bookmark: settings.personalFolderBookmark, path: settings.personalFolderPath)
+        if let problem = SharingWorkspaceFiles.validateChosenFolder(url, dataDirectory: sharingDataDirectory, otherFolder: other) {
+            return problem.localizedDescription
+        }
+        let bookmark = try? DataBackup.createBookmark(for: url)
+        if personal {
+            settings.personalFolderBookmark = bookmark
+            settings.personalFolderPath = url.path
+        } else {
+            settings.teamFolderBookmark = bookmark
+            settings.teamFolderPath = url.path
+        }
+        return saveSharingSettings(settings)
+    }
+
+    func setTeamDisplayName(_ name: String) -> String? {
+        let loaded = sharingSettings()
+        guard var settings = loaded.0 else { return loaded.1 }
+        settings.teamDisplayName = SharingWorkspace.clipped(
+            name.trimmingCharacters(in: .whitespacesAndNewlines),
+            SharingWorkspace.maxDisplayNameLength)
+        return saveSharingSettings(settings)
+    }
+
+    func completedSharingRecords() -> [SessionRecord] {
+        engine.archive.records.filter { $0.end >= $0.start }
+    }
+
+    func sharingNotes() -> [UUID: String] {
+        var notes: [UUID: String] = [:]
+        for record in engine.archive.records {
+            if let text = metadataArchive.metadata(for: record.id)?.note, !text.isEmpty {
+                notes[record.id] = text
+            }
+        }
+        return notes
+    }
+
+    func previewPersonalExport(includeNotes: Bool) -> (SharingWorkspace.PersonalExportPreview?, String?) {
+        if let failure = recoverSharingIfNeeded() { return (nil, failure) }
+        let loaded = sharingSettings()
+        guard let settings = loaded.0 else { return (nil, loaded.1) }
+        guard let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.personalFolderBookmark,
+                                                                path: settings.personalFolderPath) else {
+            return (nil, "Choose a personal sync folder first.")
+        }
+        if let failure = revalidateSharingFolders(settings) { return (nil, failure) }
+        guard let identity = SharingWorkspaceFiles.folderIdentity(folder) else {
+            return (nil, "The private folder could not be verified. Choose it again.")
+        }
+        let preview = SharingWorkspace.personalExportPreview(
+            records: completedSharingRecords(),
+            notes: sharingNotes(),
+            writerID: settings.personalWriterID,
+            exportedAt: now(),
+            includeNotes: includeNotes,
+            destinationPath: folder.path,
+            destinationIdentity: identity)
+        return (preview, nil)
+    }
+
+    func sendPersonalSync(_ preview: SharingWorkspace.PersonalExportPreview) -> String? {
+        if let failure = recoverSharingIfNeeded() { return failure }
+        let loaded = sharingSettings()
+        guard let settings = loaded.0 else { return loaded.1 }
+        guard let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.personalFolderBookmark,
+                                                                path: settings.personalFolderPath) else {
+            return "Choose a personal sync folder first."
+        }
+        if let failure = revalidateSharingFolders(settings) { return failure }
+        guard preview.destinationIdentity == SharingWorkspaceFiles.folderIdentity(folder),
+              preview.destinationPath == folder.path else {
+            return "The personal folder changed. Preview the export again before sending."
+        }
+        guard preview.canSend else {
+            return preview.warnings.first ?? preview.excluded.first ?? "Nothing is ready to send."
+        }
+        let current = SharingWorkspace.personalExportPreview(
+            records: completedSharingRecords(),
+            notes: sharingNotes(),
+            writerID: settings.personalWriterID,
+            exportedAt: preview.payload.exportedAt,
+            includeNotes: preview.includeNotes,
+            destinationPath: folder.path,
+            destinationIdentity: preview.destinationIdentity)
+        guard current.payload.sessions == preview.payload.sessions,
+              current.payload.notes == preview.payload.notes else {
+            return "History or notes changed after this preview. Preview the export again."
+        }
+        do {
+            try SharingWorkspaceFiles.writePersonal(preview.payload, chosenFolder: folder, expectedIdentity: preview.destinationIdentity)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func readPersonalImportFiles() -> ([(file: String, payload: SharingWorkspace.PersonalPayload)]?, String?) {
+        let loaded = sharingSettings()
+        guard let settings = loaded.0 else { return (nil, loaded.1) }
+        guard let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.personalFolderBookmark,
+                                                                path: settings.personalFolderPath) else {
+            return (nil, "Choose a personal sync folder first.")
+        }
+        if let failure = revalidateSharingFolders(settings) { return (nil, failure) }
+        do {
+            let files = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: folder,
+                                                                    excludingWriter: settings.personalWriterID)
+            if files.isEmpty {
+                return (nil, "No other Mac’s personal sync file is in that folder yet.")
+            }
+            return (files, nil)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    func previewPersonalImport(includeNotes: Bool) -> (SharingWorkspace.ImportPreview?, String?) {
+        let files = readPersonalImportFiles()
+        guard let payloads = files.0 else { return (nil, files.1) }
+        return (previewPersonalImport(payloads: payloads, includeNotes: includeNotes), nil)
+    }
+
+    func previewPersonalImport(payloads: [(file: String, payload: SharingWorkspace.PersonalPayload)],
+                               includeNotes: Bool) -> SharingWorkspace.ImportPreview {
+        SharingWorkspace.previewPersonalImport(
+            localRecords: engine.archive.records,
+            localNotes: sharingNotes(),
+            payloads: payloads,
+            archiveRevision: engine.archive.revision,
+            metadataRevision: metadataArchive.revision,
+            includeNotes: includeNotes)
+    }
+
+    func applyPersonalImport(_ preview: SharingWorkspace.ImportPreview) -> String? {
+        if let failure = recoverSharingIfNeeded() { return failure }
+        if let stale = SharingWorkspace.previewStillCurrent(preview,
+                                                            records: engine.archive.records,
+                                                            notes: sharingNotes(),
+                                                            archiveRevision: engine.archive.revision,
+                                                            metadataRevision: metadataArchive.revision) {
+            return stale
+        }
+        switch SharingWorkspace.applyPlan(preview: preview, localRecords: engine.archive.records,
+                                          localNotes: sharingNotes(), now: now()) {
+        case .failure(let error):
+            return error.localizedDescription
+        case .success(let plan):
+            if engine.archive.isReadOnly {
+                return "Session history is read-only right now. Nothing was imported."
+            }
+            if metadataArchive.isReadOnly {
+                return "Session notes are read-only right now. Nothing was imported."
+            }
+            let removing = plan.removing
+            let adding = plan.replacements + plan.adding
+            if let failure = engine.archive.validateEdit(removing: removing, adding: adding) {
+                return failure
+            }
+            for record in plan.adding {
+                guard metadataArchive.metadata(for: record.id) == nil, noteDraft(for: record.id).isEmpty,
+                      engine.activeRecordID != record.id else {
+                    return "A local session or Undo still owns that identity. Nothing was imported."
+                }
+            }
+            for change in plan.undo.notes {
+                guard noteDraft(for: change.recordID).isEmpty,
+                      metadataArchive.metadata(for: change.recordID)?.note == change.previous else {
+                    return "A note has changed. Save it and preview again."
+                }
+            }
+            return performSharingChange(SharingWorkspace.PendingImport(
+                removing: removing, adding: adding, notes: plan.notes, notesBefore: plan.notesBefore,
+                undo: plan.undo, archiveApplied: false, notesApplied: false))
+        }
+    }
+
+    func undoPersonalImport() -> String? {
+        if let failure = recoverSharingIfNeeded() { return failure }
+        let undo: SharingWorkspace.UndoReceipt
+        do {
+            guard let receipt = try SharingWorkspaceFiles.loadUndo(from: sharingDataDirectory) else {
+                return "There is no import to undo."
+            }
+            undo = receipt
+        } catch {
+            return error.localizedDescription
+        }
+        let current = Dictionary(engine.archive.records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard current.count == engine.archive.records.count,
+              undo.replaced.count == undo.incomingReplacements.count else {
+            return "The session identities do not match the receipt. Undo was cancelled."
+        }
+        var removing: [SessionRecord] = []
+        var adding: [SessionRecord] = []
+
+        for session in undo.added {
+            guard let record = current[session.id] else {
+                return "An imported session is no longer on this Mac, so this import cannot be undone."
+            }
+            guard record == session else {
+                return "A session imported earlier has changed, so this import cannot be undone."
+            }
+            var metadata = metadataArchive.metadata(for: session.id)
+            let note = metadata?.note
+            metadata?.note = nil
+            guard metadata?.isEmpty != false, noteDraft(for: session.id).isEmpty else {
+                return "This imported session now has local details. Undo would remove them."
+            }
+            let expected = undo.notes.first(where: { $0.recordID == session.id })?.applied
+            if note != expected {
+                return "A note was added or changed after the import, so this import cannot be undone."
+            }
+            removing.append(record)
+        }
+        for (old, incoming) in zip(undo.replaced, undo.incomingReplacements) {
+            guard let record = current[incoming.id] else {
+                return "A replaced session is no longer on this Mac, so this import cannot be undone."
+            }
+            guard record == incoming else {
+                return "A replaced session has changed, so this import cannot be undone."
+            }
+            removing.append(record)
+            adding.append(old)
+        }
+        for note in undo.notes {
+            let currentNote = metadataArchive.metadata(for: note.recordID)?.note
+            if currentNote != note.applied || !noteDraft(for: note.recordID).isEmpty {
+                return "A note changed after the import, so this import cannot be undone."
+            }
+        }
+        if let failure = engine.archive.validateEdit(removing: removing, adding: adding) {
+            return failure
+        }
+        return performSharingChange(SharingWorkspace.PendingImport(
+            removing: removing, adding: adding, notes: [], notesBefore: [:], undo: undo,
+            archiveApplied: false, notesApplied: false, isUndo: true))
+    }
+
+    func previewTeamShare(includeCategories: Bool) -> (SharingWorkspace.TeamSharePreview?, String?) {
+        let loaded = sharingSettings()
+        guard let settings = loaded.0 else { return (nil, loaded.1) }
+        let name = settings.teamDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return (nil, "Enter the name teammates should see.") }
+        guard let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.teamFolderBookmark,
+                                                                path: settings.teamFolderPath) else {
+            return (nil, "Choose a team folder first.")
+        }
+        if let failure = revalidateSharingFolders(settings) { return (nil, failure) }
+        let payload = SharingWorkspace.teamPayload(records: completedSharingRecords(),
+                                                   displayName: name,
+                                                   calendar: periodCalendar,
+                                                   exportedAt: now(),
+                                                   includeCategories: includeCategories)
+        if let problem = SharingWorkspace.validateTeam(payload) { return (nil, problem) }
+        if SharingWorkspace.teamPayloadContainsPrivateFields(payload) {
+            return (nil, "The team summary still contained personal fields, so nothing was prepared.")
+        }
+        guard let identity = SharingWorkspaceFiles.folderIdentity(folder) else {
+            return (nil, "The team folder could not be verified. Choose it again.")
+        }
+        return (SharingWorkspace.TeamSharePreview(destinationPath: folder.path,
+                                                  destinationIdentity: identity,
+                                                  displayName: name,
+                                                  includeCategories: includeCategories,
+                                                  payload: payload), nil)
+    }
+
+    func sendTeamShare(_ preview: SharingWorkspace.TeamSharePreview) -> String? {
+        let loaded = sharingSettings()
+        guard let settings = loaded.0 else { return loaded.1 }
+        guard let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.teamFolderBookmark,
+                                                                path: settings.teamFolderPath) else {
+            return "Choose a team folder first."
+        }
+        if let failure = revalidateSharingFolders(settings) { return failure }
+        let name = settings.teamDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard preview.displayName == name else {
+            return "The display name changed. Preview the summary again before sharing."
+        }
+        guard preview.destinationIdentity == SharingWorkspaceFiles.folderIdentity(folder),
+              preview.destinationPath == folder.path else {
+            return "The team folder changed. Preview the summary again before sharing."
+        }
+        let current = SharingWorkspace.teamPayload(records: completedSharingRecords(),
+                                                   displayName: name,
+                                                   calendar: periodCalendar,
+                                                   exportedAt: preview.payload.exportedAt,
+                                                   includeCategories: preview.includeCategories)
+        guard current.days == preview.payload.days, current.includeCategories == preview.payload.includeCategories else {
+            return "History changed after this preview. Preview the summary again."
+        }
+        do {
+            var marked = settings
+            marked.hasPublishedTeamShare = true
+            if let failure = saveSharingSettings(marked) { return failure }
+            do {
+                try SharingWorkspaceFiles.writeTeam(preview.payload, shareKey: settings.teamShareKey, chosenFolder: folder, expectedIdentity: preview.destinationIdentity)
+            } catch {
+                if let failure = saveSharingSettings(settings) { return failure }
+                throw error
+            }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func teamContributions() -> ([(file: String, payload: SharingWorkspace.TeamPayload)], String?) {
+        let loaded = sharingSettings()
+        guard let settings = loaded.0 else { return ([], loaded.1) }
+        guard let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.teamFolderBookmark,
+                                                                path: settings.teamFolderPath) else {
+            return ([], "Choose a team folder first.")
+        }
+        if let failure = revalidateSharingFolders(settings) { return ([], failure) }
+        do {
+            return (try SharingWorkspaceFiles.readTeamFiles(chosenFolder: folder), nil)
+        } catch {
+            return ([], error.localizedDescription)
+        }
+    }
+
+    func withdrawTeamShare() -> String? {
+        let loaded = sharingSettings()
+        guard let settings = loaded.0 else { return loaded.1 }
+        guard let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.teamFolderBookmark,
+                                                                path: settings.teamFolderPath) else {
+            return "Choose a team folder first."
+        }
+        if let problem = SharingWorkspaceFiles.validateChosenFolder(folder, dataDirectory: sharingDataDirectory,
+                                                                      otherFolder: nil) {
+            return problem.localizedDescription
+        }
+        do {
+            try SharingWorkspaceFiles.withdrawTeamShare(shareKey: settings.teamShareKey, chosenFolder: folder)
+            var withdrawn = settings
+            withdrawn.hasPublishedTeamShare = false
+            return saveSharingSettings(withdrawn)
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func disconnectTeamFolder() -> String? {
+        let loaded = sharingSettings()
+        guard var settings = loaded.0 else { return loaded.1 }
+        settings.teamFolderBookmark = nil
+        settings.teamFolderPath = nil
+        settings.hasPublishedTeamShare = false
+        settings.teamShareKey = UUID()
+        return saveSharingSettings(settings)
+    }
+
+    func setAsideInterruptedImport() -> String? {
+        guard recoverSharingIfNeeded() != nil else { return nil }
+        do {
+            try SharingWorkspaceFiles.setAsideRecovery(in: sharingDataDirectory)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func canUndoPersonalImport() -> Bool {
+        if recoverSharingIfNeeded() != nil { return false }
+        return (try? SharingWorkspaceFiles.loadUndo(from: sharingDataDirectory)) != nil
+    }
+
+    func revalidateSharingFolders(_ settings: SharingWorkspace.Settings) -> String? {
+        let personal = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.personalFolderBookmark,
+                                                            path: settings.personalFolderPath)
+        let team = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.teamFolderBookmark,
+                                                        path: settings.teamFolderPath)
+        do {
+            try SharingWorkspaceFiles.revalidateDestinations(personal: personal, team: team,
+                                                             dataDirectory: sharingDataDirectory)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// The intent is persisted before either archive changes. A relaunch may
+    /// replay only the exact transaction whose before or after images match.
+    private func performSharingChange(_ pending: SharingWorkspace.PendingImport) -> String? {
+        guard !metadataArchive.isReadOnly, !engine.archive.isReadOnly else {
+            return "History or notes are read-only. The changes were not applied."
+        }
+        do {
+            let size = try JSONEncoder().encode(pending.undo).count
+            guard size <= SharingWorkspace.maxUndoBytes else { throw SharingWorkspaceError.tooLarge }
+            try SharingWorkspaceFiles.savePending(pending, to: sharingDataDirectory)
+            if let failure = engine.archive.edit(removing: pending.removing, adding: pending.adding) {
+                try SharingWorkspaceFiles.savePending(nil, to: sharingDataDirectory)
+                return failure
+            }
+            refresh()
+            return finishSharingChange(pending)
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    private func finishSharingChange(_ pending: SharingWorkspace.PendingImport) -> String? {
+        let undoing = pending.isUndo == true
+        for change in pending.undo.notes where !noteDraft(for: change.recordID).isEmpty {
+            return "Save or discard the open note before completing sync."
+        }
+        if case .failed(let message) = metadataArchive.applySyncNotes(pending.undo.notes, reversing: undoing) {
+            return message
+        }
+        do {
+            try SharingWorkspaceFiles.saveUndo(undoing ? nil : pending.undo, to: sharingDataDirectory)
+            try SharingWorkspaceFiles.savePending(nil, to: sharingDataDirectory)
+            refresh()
+            return nil
+        } catch {
+            return "The copy is on disk. Reopen Sync and Sharing to finish saving the receipt."
+        }
+    }
+
+    @discardableResult func recoverSharingIfNeeded() -> String? {
+        do {
+            guard let pending = try SharingWorkspaceFiles.loadPending(from: sharingDataDirectory) else { return nil }
+            let touched = Set((pending.adding + pending.removing).map(\.id))
+            let present = engine.archive.records.filter { touched.contains($0.id) }
+            func matches(_ records: [SessionRecord]) -> Bool {
+                guard present.count == records.count else { return false }
+                let indexed = Dictionary(grouping: present, by: \.id)
+                return indexed.count == records.count && records.allSatisfy { indexed[$0.id] == [$0] }
+            }
+            if matches(pending.adding) { return finishSharingChange(pending) }
+            if matches(pending.removing) {
+                try SharingWorkspaceFiles.savePending(nil, to: sharingDataDirectory)
+                return nil
+            }
+            return "Sessions changed during sync. The pending receipt was preserved. Review your local history before syncing again."
+        } catch {
+            return "The pending receipt cannot be read. Sync is paused to protect your changes."
+        }
+    }
+}

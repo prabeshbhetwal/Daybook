@@ -36,9 +36,10 @@ extension SettingsGroups {
                                          options: FocusConstants.agentUnattendedLimitOptions, allowsNever: true,
                                          neverTitle: "No limit")
                     }
-                    .disabled(model.agentQuietPolicy != .countAsWork)
+                    .disabled(model.agentQuietPolicy != .countAsWork && !model.offersHandOff)
                 }
-                .help(model.agentQuietPolicy == .countAsWork ? "" : "Available when Agent at work is set to Count with my time.")
+                .help(model.agentQuietPolicy == .countAsWork || model.offersHandOff
+                      ? "" : "Available for hand-offs or when agent time counts towards your goal.")
                 #if !MAS_BUILD
                 rowDivider
                 Group {

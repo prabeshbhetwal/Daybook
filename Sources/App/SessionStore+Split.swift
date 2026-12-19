@@ -82,7 +82,9 @@ extension SessionStore {
     func mergePair(tailID: UUID) -> (head: SessionRecord, tail: SessionRecord)? {
         let records = engine.archive.records
         guard !engine.archive.isReadOnly, !hasUnresolvedAwayDecision,
-              let entry = metadataArchive.metadata(for: tailID), let link = entry.splitFrom, entry.note == nil,
+              let entry = metadataArchive.metadata(for: tailID), let link = entry.splitFrom,
+              !metadataArchive.isReadOnly, entry.note == nil, !entry.hasStoredNextStep,
+              noteDraft(for: tailID).isEmpty,
               let tail = records.first(where: { $0.id == tailID }),
               let head = records.first(where: { $0.id == link.head }),
               link.holds(head: head, tail: tail), !hasLaterPart(of: tailID) else { return nil }
@@ -120,10 +122,11 @@ extension SessionStore {
                 return false
             }
         }
-        // The second part's note lives in the sidecar and goes with its record; Merge Back refuses such a part too.
-        if state.restructure == .split, let tail = state.restructuredParts?.tail,
-           metadataArchive.metadata(for: tail.id)?.note != nil {
-            publishCorrectionError("The second part of this session has a note, so undoing the split would lose it. Remove the note first.")
+        // Records in `out` leave the archive, and metadata retention then drops
+        // their sidecar. An unreadable archive cannot prove a note is absent.
+        let restored = Set(back.map(\.id))
+        if let why = disappearingRecordsNoteBlock(out.filter { !restored.contains($0.id) }) {
+            publishCorrectionError(why)
             return false
         }
         let steps = state.restructuredParts.map { parts in
@@ -189,6 +192,27 @@ extension SessionStore {
     /// The power readings from the cut on belong to the tail, and come back to the head when it is joined.
     private func powerStep(head: UUID, tail: SessionRecord, toTail: Bool) -> OwedStep {
         .movePower(from: toTail ? head : tail.id, to: toTail ? tail.id : head, atOrAfter: toTail ? tail.start : .distantPast)
+    }
+
+    /// Why Undo must not take these records out: notes cannot be verified, or
+    /// a saved note or open draft would be orphaned when the record goes.
+    private func disappearingRecordsNoteBlock(_ records: [SessionRecord]) -> String? {
+        guard !records.isEmpty else { return nil }
+        if metadataArchive.isReadOnly {
+            return "Session notes couldn't be verified, so this Undo was refused. Reopen Daybook and try again."
+        }
+        for record in records {
+            if metadataArchive.metadata(for: record.id)?.hasStoredNextStep == true {
+                return "Clear the next step on this session before undoing this change."
+            }
+            let saved = metadataArchive.metadata(for: record.id)?.note?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let draft = noteDraft(for: record.id).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !saved.isEmpty || !draft.isEmpty {
+                return "This session has a note, so undoing it would lose the note. Remove the note first."
+            }
+        }
+        return nil
     }
 }
 
