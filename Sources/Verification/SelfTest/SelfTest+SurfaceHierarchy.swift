@@ -71,8 +71,19 @@ extension SelfTest {
                "the run reports the literal days that bound it", &problems)
 
         let awards = Awards.all(from: facts, calendar: calendar)
-        expect(awards.count == 4, "four awards are offered", &problems)
-        expect(Set(awards.map(\.id)).count == 4, "each award has its own identity", &problems)
+        expect(awards.count == 6, "six awards are offered", &problems)
+        expect(Set(awards.map(\.id)).count == awards.count, "each award has its own identity", &problems)
+        expect(awards.first(where: { $0.id == "steady-focus" })?.isEarned == true,
+               "ten half-hour days earn the milestone", &problems)
+        expect(awards.first(where: { $0.id == "credited-day" })?.isEarned == true,
+               "24 hours across the record earn the credit award", &problems)
+        var below = facts
+        below.goalCreditByDay[offset(7)] = 1799
+        expect(Awards.all(from: below).first(where: { $0.id == "steady-focus" })?.isEarned == false,
+               "a partial half hour must not round up", &problems)
+        below.goalCreditByDay = [day: 12 * 3600, offset(1): 12 * 3600 - 1]
+        expect(Awards.all(from: below).first(where: { $0.id == "credited-day" })?.isEarned == false,
+               "long logged hours without credit do not earn a day of focus", &problems)
 
         guard let goalRun = awards.first(where: { $0.id == "goal-run" }),
               let stretch = awards.first(where: { $0.id == "longest-stretch" }),

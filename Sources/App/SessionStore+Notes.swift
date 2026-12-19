@@ -34,12 +34,83 @@ extension SessionStore {
         let metadata: Int
         let catalogue: UInt64
         let goal: TimeInterval
+        /// Goal credit follows the Agent at work rule, so a note that states
+        /// the goal is checked against it too.
+        let agentGoalRule: AgentGoalRule
     }
 
     var noteEvidence: NoteEvidence {
         let revision = evidenceRevision
         return NoteEvidence(sessions: revision.sessions, metadata: revision.metadata, catalogue: revision.catalogue,
-                            goal: engine.store.dailyGoal)
+                            goal: engine.store.dailyGoal, agentGoalRule: engine.store.agentGoalRule)
+    }
+
+    /// What Yesterday's recap and its optional prose are checked against.
+    /// App use is included only when it can still change yesterday: a write
+    /// that started before today, or a live tail that still overlaps
+    /// yesterday. Today's own tail is left out, so the rail does not rebuild
+    /// the recap on every tick.
+    struct YesterdayNoteEvidence: Hashable {
+        let notes: NoteEvidence
+        let usage: Int
+        let runningName: String
+        let runningWorkType: WorkType?
+    }
+
+    var yesterdayNoteEvidence: YesterdayNoteEvidence {
+        YesterdayNoteEvidence(notes: noteEvidence, usage: yesterdayUsageStamp,
+                              runningName: engine.state == .idle ? "" : engine.sessionName,
+                              runningWorkType: engine.state == .idle ? nil : engine.activeWorkType)
+    }
+
+    /// Yesterday's app-use identity: ids and the stretch clipped to that day,
+    /// including a live tail that still overlaps it. An app left in front
+    /// across midnight keeps yesterday's clipped end at midnight, so the
+    /// stamp does not move every second. Today's own tail is left out.
+    var yesterdayUsageStamp: Int {
+        let calendar = periodCalendar
+        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now())),
+              let bounds = SessionRecord.dayBounds(yesterday, calendar: calendar),
+              let usage else { return 0 }
+        let usageID = ObjectIdentifier(usage)
+        let overlay = tracker?.overlayRevision ?? 0
+        let stamp: Int
+        if let last = yesterdayStampCache, last.usageID == usageID, last.day == bounds.start,
+           last.end == bounds.end, last.revision == usage.revision, last.overlay == overlay {
+            stamp = last.stamp
+        } else {
+            guard let snapshot = effectiveUsageSnapshot else { return 0 }
+            var hasher = Hasher()
+            for session in snapshot.restricted(to: yesterday, calendar: calendar).sessions {
+                hasher.combine(session.id)
+                hasher.combine(session.bundleID)
+                hasher.combine(session.appName)
+                hasher.combine(max(session.start, bounds.start))
+                hasher.combine(min(session.end, bounds.end))
+            }
+            stamp = hasher.finalize()
+            yesterdayStampCache = (bounds.start, bounds.end, usageID, usage.revision, overlay, stamp)
+        }
+        guard let running = runningThread(), running.start < bounds.end else { return stamp }
+        var key = Hasher()
+        key.combine(stamp)
+        for pause in running.pausedSpans ?? [] where pause.start < bounds.end {
+            key.combine(pause.start)
+            key.combine(min(pause.end, bounds.end))
+        }
+        for agent in running.agentSpans ?? [] where agent.start < bounds.end {
+            key.combine(agent.start)
+            key.combine(min(agent.end, bounds.end))
+        }
+        return key.finalize()
+    }
+
+    /// Automatic Yesterday prose uses the day's note facts, which still
+    /// describe goal credit as hands-on app use. When Agent at work counts
+    /// unattended agent time, that wording would be wrong, so the recap
+    /// stays factual and the prose is left out.
+    var yesterdayProseAllowed: Bool {
+        engine.store.agentQuietPolicy != .countAsWork
     }
 
     /// The facts for a day, week or month; nil for a year, and for a place
@@ -66,8 +137,12 @@ extension SessionStore {
             return NoteFacts.figuresLine(focused: summary.focused, sessions: summary.sessions, goal: 0, goalCredit: 0)
         }
         let day = storyDayProjection(on: place.start, calendar: periodCalendar)
-        return NoteFacts.figuresLine(focused: day.focused, sessions: day.focusSessionCount,
-                                     goal: engine.store.dailyGoal, goalCredit: day.goalCredit)
+        return noteFiguresLine(for: place, projection: day)
+    }
+
+    private func noteFiguresLine(for place: HistoryPlace, projection day: StoryDayProjection) -> String {
+        NoteFacts.figuresLine(focused: day.focused, sessions: day.focusSessionCount,
+                              goal: engine.store.dailyGoal, goalCredit: day.goalCredit)
     }
 
     // MARK: - Where a note is offered
@@ -80,12 +155,36 @@ extension SessionStore {
     }
 
     /// Yesterday, when it had a session and the notice has not been closed
-    /// for it. Asks the day's projection, not its facts: a day has facts
-    /// exactly when it has a focus session, and the facts weigh 14 days more.
+    /// for it. The factual recap uses this whether or not on-device AI is on.
+    /// Asks the day's projection, not its facts: a day has facts exactly when
+    /// it has a focus session, and the facts weigh 14 days more.
     func yesterdayNotePlace() -> HistoryPlace? {
-        guard let place = yesterdayPlace(), engine.store.yesterdayNoteDismissedDay != place.start,
-              !storyDayProjection(on: place.start, calendar: periodCalendar).focusSessions.isEmpty else { return nil }
-        return place
+        yesterdayOffer(includeFacts: false)?.place
+    }
+
+    /// Yesterday's recap from one day projection: the figures line, the
+    /// glanceable rows, and, when asked, the facts the optional prose is
+    /// written from. Nil when yesterday had no focus session or the notice
+    /// was closed for that date.
+    struct YesterdayOffer {
+        let place: HistoryPlace
+        let figures: String
+        let recap: DayRecap
+        let facts: NoteFacts?
+        let evidence: YesterdayNoteEvidence
+        let perfect: Bool
+    }
+
+    func yesterdayOffer(includeFacts: Bool) -> YesterdayOffer? {
+        guard let place = yesterdayPlace(), engine.store.yesterdayNoteDismissedDay != place.start else { return nil }
+        let day = storyDayProjection(on: place.start, calendar: periodCalendar)
+        guard let input = dayNoteInput(place, projection: day) else { return nil }
+        let prose = includeFacts && yesterdayProseAllowed
+        return YesterdayOffer(place: place, figures: noteFiguresLine(for: place, projection: day),
+                              recap: DayRecap(input),
+                              facts: prose ? NoteFacts.day(input, calendar: periodCalendar) : nil,
+                              evidence: yesterdayNoteEvidence,
+                              perfect: wasPerfectDay(place))
     }
 
     /// Closes the Yesterday notice for the day it is showing. The caller names
@@ -104,12 +203,14 @@ extension SessionStore {
     private func dayNoteFacts(_ place: HistoryPlace) -> NoteFacts? {
         dayNoteInput(place).flatMap { NoteFacts.day($0, calendar: periodCalendar) }
     }
-    /// What Yesterday's card shows beside its figures line, from the facts' own input.
+    /// What Yesterday's card shows beside its figures line, from the facts' own
+    /// input. Built from the day's projection, so the recap is available when
+    /// on-device AI is off or the Mac cannot run the model.
     func noteRecap(for place: HistoryPlace) -> DayRecap? {
         place.level == .day ? dayNoteInput(place).map(DayRecap.init) : nil
     }
-    private func dayNoteInput(_ place: HistoryPlace) -> NoteDayInput? {
-        let day = storyDayProjection(on: place.start, calendar: periodCalendar)
+    private func dayNoteInput(_ place: HistoryPlace, projection: StoryDayProjection? = nil) -> NoteDayInput? {
+        let day = projection ?? storyDayProjection(on: place.start, calendar: periodCalendar)
         let sessions = day.focusSessions
         guard !sessions.isEmpty else { return nil }
         let typical = NoteBaseline.typical(noteEarlierDays(before: place.start))

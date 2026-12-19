@@ -103,7 +103,27 @@ enum Awards {
         [goalRunAward(facts, calendar: calendar),
          longestStretchAward(facts),
          activeDaysAward(facts),
-         focusedHoursAward(facts)]
+         focusedHoursAward(facts),
+         steadyFocusAward(facts),
+         creditedHoursAward(facts)]
+    }
+
+    /// These milestones have no streak requirement. A weekend, a holiday
+    /// or a gap in the archive should never reset either one.
+    private static func steadyFocusAward(_ facts: AwardFacts) -> Award {
+        let count = facts.goalCreditByDay.values.filter { $0 >= 30 * 60 }.count
+        return Award(id: "steady-focus", title: "Ten half-hours",
+                     detail: "\(count) \(count == 1 ? "day" : "days") with 30m or more",
+                     method: "Earn at least 30 minutes of focus credit on ten separate days. The days can be as far apart as you like.",
+                     symbolName: "calendar.badge.clock", paletteRank: 2, isEarned: count >= 10)
+    }
+
+    private static func creditedHoursAward(_ facts: AwardFacts) -> Award {
+        let total = facts.goalCreditByDay.values.reduce(0, +)
+        return Award(id: "credited-day", title: "A day of focus",
+                     detail: "\(DurationText.compact(total)) of credit",
+                     method: "Build up 24 hours of daily goal credit across your recorded days. Shared minutes count once.",
+                     symbolName: "sun.max", paletteRank: 3, isEarned: total >= 24 * 3600)
     }
 
     private static func goalRunAward(_ facts: AwardFacts, calendar: Calendar) -> Award {

@@ -54,66 +54,6 @@ extension SettingsGroups {
         }
     }
 
-    /// The schedule, where backups go, how long automatic ones stay, and
-    /// what the last one did, including whether it has reached iCloud.
-    private var backups: some View {
-        SurfacePanel(title: "Backups", layout: layout) {
-            preferenceRow("Back up automatically", detail: "Data and preferences, to a dated folder.") {
-                RowMenu("Back up automatically", selection: $model.backupSchedule,
-                        options: BackupSchedule.allCases) { $0.title }
-            }
-            rowDivider
-            preferenceRow("Back up to", detail: backupDestinationDetail) {
-                HStack(spacing: Tokens.Space.s) {
-                    if model.backupDestination != .iCloudDrive {
-                        Button("Use iCloud Drive") { model.backupDestination = .iCloudDrive }
-                            .buttonStyle(.bordered)
-                    }
-                    Button("Choose Folder…") { model.chooseBackupFolder() }
-                        .buttonStyle(.bordered)
-                        .accessibilityHint("Picks another disk or folder for backups")
-                }
-            }
-            if model.backupSchedule != .off {
-                rowDivider
-                preferenceRow("Keep automatic backups", detail: "Back Up Now copies are always kept.") {
-                    RowMenu("Keep automatic backups", selection: $model.backupRetention,
-                            options: BackupRetention.allCases) { $0.title }
-                }
-            }
-            rowDivider
-            readOnlyRow("Last backup", value: lastBackupValue, detail: lastBackupDetail)
-            if model.backupSchedule != .off {
-                rowDivider
-                readOnlyRow("Next backup", value: nextBackupValue)
-            }
-            HStack(spacing: Tokens.Space.s) {
-                Button("Back Up Now") { model.backUp() }
-                    .buttonStyle(.bordered)
-                    .accessibilityHint("Copies your Daybook data and preferences to \(model.backupDestination.name)")
-                Button("Show Backups") { model.revealBackups() }
-                    .buttonStyle(.bordered)
-                    .accessibilityHint("Opens the backups folder in Finder")
-            }
-            if let status = model.backupStatus {
-                explanation(status)
-            }
-        }
-        // Whether Back Up Now worked appears under its button; say it too.
-        .announcesChanges(to: model.backupStatus)
-    }
-
-    private var backupDestinationDetail: String {
-        switch model.backupDestination {
-        case .iCloudDrive:
-            return model.iCloudDriveIsOn
-                ? "iCloud Drive › \(DataBackup.folderName)"
-                : "iCloud Drive is off on this Mac, so nothing is backed up. Turn it on or choose a folder."
-        case .folder(let url):
-            return "\(url.lastPathComponent) › \(DataBackup.folderName)"
-        }
-    }
-
     private var dataFolderDisplayLabel: String {
         let name = model.dataDirectoryURL.lastPathComponent
         return name.isEmpty ? "Stored on this Mac" : "On this Mac · \(name)"
@@ -126,35 +66,6 @@ extension SettingsGroups {
         switch model.backupUploadState {
         case .uploaded?, .uploading?, .waiting?: return true
         case .failed?, .missing?, .notInICloud?, nil: return false
-        }
-    }
-
-    private var lastBackupValue: String {
-        model.backupLog.lastSuccess?.formatted(date: .abbreviated, time: .shortened) ?? "None yet"
-    }
-
-    private var lastBackupDetail: String? {
-        let log = model.backupLog
-        var parts: [String] = []
-        switch model.backupUploadState {
-        case .uploaded?: parts.append("Uploaded to iCloud.")
-        case .uploading?: parts.append("Uploading to iCloud.")
-        case .waiting?: parts.append("Waiting to upload to iCloud.")
-        case .failed(let reason)?: parts.append("Not uploaded to iCloud: \(reason)")
-        case .missing?: parts.append("That backup is no longer where it was made. Back Up Now makes a new one.")
-        case .notInICloud?, nil: break
-        }
-        if let failure = log.failure, let failedAt = log.failedAt, failedAt > (log.lastSuccess ?? .distantPast) {
-            parts.append("The latest attempt, \(failedAt.formatted(date: .omitted, time: .shortened)), failed: \(failure) Check the backup folder, then choose Back Up Now.")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private var nextBackupValue: String {
-        switch model.nextBackup() {
-        case .off: return "Off"
-        case .due: return "Within half an hour"
-        case .at(let next): return next.formatted(date: .abbreviated, time: .shortened)
         }
     }
 

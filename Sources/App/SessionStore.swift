@@ -19,6 +19,8 @@ final class SessionStore: ObservableObject {
     /// Pure Core state machine for the optional Pomodoro layer.
     let pomodoroEngine: PomodoroEngine
     lazy var categoryCorrections = CorrectionsStore(directory: engine.archive.dataDirectoryURL)
+    /// Optional project history beside the session archive. One archive per store.
+    lazy var projectHistoryArchive = ProjectHistoryArchive(directory: engine.archive.dataDirectoryURL, now: now)
     /// Which app had the hands and the screen, beat by beat, while a session ran.
     let activityEvidence: ActivityEvidence
     let powerMonitor: PowerSourceMonitoring?
@@ -280,7 +282,10 @@ final class SessionStore: ObservableObject {
     /// refreshed until its candidate was atomically persisted.
     @Published var correctionError: String?
     @Published var canUndoCorrection = false
-    var correctionRetry: SessionCorrectionRetry?
+    private(set) var correctionRetryRevision: UInt64 = 0
+    var correctionRetry: SessionCorrectionRetry? {
+        didSet { correctionRetryRevision &+= 1 }
+    }
 
     /// Undo for an auto-started session: it stops and its record is discarded,
     /// because the app inventing a session is not a thing worth keeping.
@@ -557,6 +562,9 @@ final class SessionStore: ObservableObject {
     /// Shared clock for live figures and calendar navigation. Production uses
     /// wall time; self-tests advance it without a run loop.
     let now: () -> Date
+    /// Owns the work-patterns snapshot and decoded sidecar so redraws do not
+    /// share a process-wide cache or re-read the file.
+    let workPatternsCache = WorkPatternsCache()
     /// The calendar `periodCalendar` is made from; nil reads the Mac's own each
     /// time. Self-tests hand the store a region or calendar here.
     var periodCalendarBase: Calendar? {
@@ -567,6 +575,14 @@ final class SessionStore: ObservableObject {
     /// Rebuilt with `continuationCandidates` after archive mutations, so Focus
     /// does not repeatedly scan history while composing its headings and rows.
     var continuationIndex: ContinuationPolicy.Index?
+    var continuationRevision = -1
+    var continuationExpiry: Timer?
+    /// Only an explicit, recorded Stop offers the optional prompt. Saved steps
+    /// are projected from session metadata, never preferences or the name field.
+    @Published var nextStepPromptID: UUID?
+    var featuredStepID: UUID?
+    var yesterdayStampCache: (day: Date, end: Date, usageID: ObjectIdentifier,
+                              revision: Int, overlay: Int, stamp: Int)?
     var tracker: AppUsageTracker?
     var usage: AppUsageArchive?
     /// Sleeps, locks, quits and crashes, which name the holes in a day.
@@ -685,6 +701,7 @@ final class SessionStore: ObservableObject {
         }
         restorePomodoroOnInit()
         apply(engine.state)
+        recoverSharingIfNeeded()
         if schedulesTicker {
             dayChangeObserver = NotificationCenter.default.addObserver(
                 forName: .NSCalendarDayChanged, object: nil, queue: .main
@@ -698,6 +715,7 @@ final class SessionStore: ObservableObject {
 
     deinit {
         ticker?.invalidate()
+        continuationExpiry?.invalidate()
         powerMonitor?.stop()
         if let dayChangeObserver { NotificationCenter.default.removeObserver(dayChangeObserver) }
     }

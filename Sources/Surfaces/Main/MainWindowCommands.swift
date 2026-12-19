@@ -49,6 +49,12 @@ struct MainWindowCommands: Commands {
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .nextDay))
                 .disabled(navigation.historyDayTarget(by: 1) == nil)
             Divider()
+            ForEach(StorySheetKind.destinations) { destination in
+                Button(destination.title) {
+                    navigation.openSheet(destination)
+                    revealMainWindow()
+                }
+            }
             Button("Awards") { route(to: .awards) }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showAwards))
             Divider()

@@ -4,11 +4,27 @@ import Foundation
 /// a new stretch; it never fills the gap since the recorded stretch ended.
 enum ContinuationPolicy {
     static let maximumAge: TimeInterval = 3_600
+    static let windowLabel = "\(Int(maximumAge / 60)) minutes"
+    static let explanation = "Continue keeps the same thread for up to \(windowLabel) after you stop. "
+        + "Then Start Again begins a new thread. Neither counts the gap."
+
+    static func hasExpired(end: Date, now: Date) -> Bool {
+        now.timeIntervalSince(end) > maximumAge
+    }
+
+    /// A pause still owns its thread and activity, even when an older stretch
+    /// with the same normalised name was recorded on a different thread.
+    static func isActive(_ record: SessionRecord, active: RunningThread?) -> Bool {
+        guard let active else { return false }
+        return active.threadID == record.threadID
+            || activityKey(name: active.name, workType: active.workType)
+                == activityKey(name: record.name, workType: record.workType)
+    }
 
     /// Archive facts which are stable until the next archive revision. Building
     /// this once lets a continuation list inspect each candidate without
-    /// repeatedly scanning the entire history; actions still create a fresh
-    /// index at their own boundary.
+    /// repeatedly scanning the entire history. Actions check the revision
+    /// and the current clock again at their own boundary.
     struct Index {
         private let recordsByID: [UUID: SessionRecord]
         private let duplicateIDs: Set<UUID>
@@ -42,21 +58,28 @@ enum ContinuationPolicy {
             latestByActivity = activities
         }
 
-        func isEligible(_ canonical: SessionRecord, active: RunningThread?, now: Date) -> Bool {
-            guard !canonical.workType.isBreak,
-                  canonical.end >= canonical.start,
-                  !duplicateIDs.contains(canonical.id),
-                  recordsByID[canonical.id] == canonical,
-                  latestByThread[canonical.threadID]?.id == canonical.id else { return false }
+        /// A deleted, ambiguous, future or malformed record cannot seed
+        /// either action, even if its old card is still on screen.
+        func completedWork(_ id: UUID, now: Date) -> SessionRecord? {
+            guard !duplicateIDs.contains(id), let record = recordsByID[id],
+                  !record.workType.isBreak, record.start <= record.end,
+                  record.end <= now else { return nil }
+            return record
+        }
 
-            let key = activityKey(name: canonical.name, workType: canonical.workType)
-            if let active,
-               activityKey(name: active.name, workType: active.workType) == key {
-                return false
-            }
-            guard latestByActivity[key]?.id == canonical.id else { return false }
-            let age = now.timeIntervalSince(canonical.end)
-            return age >= 0 && age <= maximumAge
+        /// Expiry changes an action. Supersession removes the action entirely,
+        /// while leaving any reminder attached to its original stretch.
+        func latestWork(_ id: UUID, now: Date) -> SessionRecord? {
+            guard let record = completedWork(id, now: now),
+                  latestByThread[record.threadID]?.id == id else { return nil }
+            let key = activityKey(name: record.name, workType: record.workType)
+            return latestByActivity[key]?.id == id ? record : nil
+        }
+
+        func isEligible(_ canonical: SessionRecord, active: RunningThread?, now: Date) -> Bool {
+            latestWork(canonical.id, now: now) == canonical
+                && !isActive(canonical, active: active)
+                && !hasExpired(end: canonical.end, now: now)
         }
     }
 
@@ -81,12 +104,6 @@ enum ContinuationPolicy {
     static func isEligible(_ canonical: SessionRecord, records: [SessionRecord],
                            active: RunningThread?, now: Date) -> Bool {
         Index(records: records).isEligible(canonical, active: active, now: now)
-    }
-
-    /// Deterministic selection makes tied imported records fail predictably,
-    /// rather than depending on the archive's incidental array order.
-    static func latest(_ records: [SessionRecord]) -> SessionRecord? {
-        records.max { left, right in !isLater(left, than: right) }
     }
 
     private static func isLater(_ candidate: SessionRecord, than current: SessionRecord) -> Bool {

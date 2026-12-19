@@ -303,6 +303,7 @@ struct FocusHero: View {
     private var chromeUnderline: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if !mode.showsOrdinaryControls { decisionBody }
+            if mode == .idle { FocusNextSteps(store: store, compact: false) }
             stripWrapLines
             if let failure = store.focusOperationFailure {
                 FocusOperationFailure(store: store, failure: failure)
@@ -316,6 +317,7 @@ struct FocusHero: View {
     static func underlineHasContent(_ store: SessionStore) -> Bool {
         let composition = store.focusSurfaceComposition
         return !composition.mode.showsOrdinaryControls
+            || (composition.mode == .idle && (store.nextStepPrompt != nil || store.focusNextStep != nil))
             || detail(for: composition.mode, store: store, isStrip: true) != nil
             || showsAutomaticRow(composition, isStrip: true, naming: store.isNamingAutomaticSession)
             || store.focusOperationFailure != nil

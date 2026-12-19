@@ -33,6 +33,7 @@ extension SessionStore {
     /// locks (`Cmd+Ctrl+Q`, Apple → Sleep) move input counters and stamp `now()`.
     func beginSystemAway(trigger: AwayTrigger) {
         let moment = now()
+        if trigger == .screenLock { endBeatRecording(at: moment) }
         let currentInputCount = idle.inputCount()
         let startedAt: Date?
         if engine.isHandedOff {
@@ -216,7 +217,13 @@ extension SessionStore {
         case .quiet(let seconds): lastInput = now.addingTimeInterval(-seconds)
         }
         let wasHandedOff = engine.isHandedOff
-        engine.observeHandOff(lastInput: lastInput)
+        // Lock-screen typing is not a return. The unattended limit still runs.
+        engine.observeHandOff(lastInput: screenLocked ? nil : lastInput)
+        if screenLocked, engine.isHandedOff {
+            // Declared agent time may continue; nothing is collected while locked.
+            noteBeatReading(.quiet, watched: nil)
+            return
+        }
         if wasHandedOff, engine.state == .paused(reason: .idle) {
             // Drop any stale agent anchor so the idle pause stays paused until
             // real input arrives, and return early so raw pre-hand-off quiet

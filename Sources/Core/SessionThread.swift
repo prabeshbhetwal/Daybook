@@ -74,16 +74,13 @@ struct ThreadStats {
     private let overrides: [String: String]
     private let calendar: Calendar
     private let now: () -> Date
-    private let continueWindow: TimeInterval
 
     init(sessions: SessionArchive,
          usage: AppUsageArchive? = nil,
          usageSnapshot: AppUsageSnapshot? = nil,
          purposeOverrides: [String: String] = [:],
          calendar: Calendar = .current,
-         now: @escaping () -> Date = Date.init,
-         continueWindow: TimeInterval = FocusConstants.continueWindow) {
-        self.continueWindow = continueWindow
+         now: @escaping () -> Date = Date.init) {
         self.sessions = sessions
         self.usage = usage
         self.usageSnapshot = usageSnapshot
@@ -106,24 +103,15 @@ struct ThreadStats {
     /// Newest last-end first. The running session, if any, is folded into its
     /// thread — or becomes a thread of its own if it is new work.
     func threads(on day: Date, running: RunningThread?) -> [ThreadSummary] {
-        // Recent work, not the calendar day. `records(on:)` returns anything
-        // that *overlaps* the day, so just after midnight it offered a session
-        // begun the previous evening — and by the following afternoon it was
-        // still offering it.
-        let cutoff = now().addingTimeInterval(-continueWindow)
-
-        // Rest is not resumable: a break record stays on the timeline and in
-        // the log, but offering to "continue" it would start the Break session
-        // the picker deliberately no longer offers.
-        return summaries(records: sessions.records(on: day).filter {
-            $0.end >= cutoff && !$0.workType.isBreak
-        }, running: running)
+        // Day summaries provide app context for the live thread. Include all
+        // its stretches. Only ContinuationPolicy decides what can resume.
+        summaries(records: sessions.records(on: day).filter { !$0.workType.isBreak }, running: running)
     }
 
     /// Archive-wide threads for the Focus continuation source. Eligibility is
     /// assessed separately; this deliberately retains every recorded stretch
     /// in an eligible thread rather than turning the one-hour action window
-    /// into a six-hour accounting cap.
+    /// into an accounting cap.
     func continuationThreads(running: RunningThread?) -> [ThreadSummary] {
         summaries(records: sessions.records.filter { !$0.workType.isBreak }, running: running)
     }

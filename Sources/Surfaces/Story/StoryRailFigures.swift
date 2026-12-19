@@ -18,7 +18,7 @@ enum StoryRailFigures {
         let gap = minutes(logged) - minutes(counted)
         guard gap > 0 else { return nil }
         return "\(Tokens.duration(TimeInterval(minutes(logged) * 60))) in sessions − "
-            + "\(Tokens.duration(TimeInterval(gap * 60))) with no app use recorded"
+            + "\(Tokens.duration(TimeInterval(gap * 60))) outside the goal"
     }
 
     /// The top apps tile's explanation: the period and what counts, then how

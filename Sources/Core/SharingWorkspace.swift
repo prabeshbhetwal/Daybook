@@ -1,0 +1,962 @@
+import Foundation
+
+/// Opt-in personal sync and team summaries. Transport is a folder the person
+/// chooses; Daybook never talks to a server and never syncs on its own.
+enum SharingWorkspace {
+    static let personalFormat = "daybook-personal-sync"
+    static let teamFormat = "daybook-team-share"
+    static let formatVersion = 1
+    static let personalFolderName = "Daybook Personal Sync"
+    static let teamFolderName = "Daybook Team"
+    static let sidecarFileName = "sharing-workspace.json"
+    static let undoFileName = "sharing-undo.json"
+    static let pendingFileName = "sharing-pending.json"
+    static let personalFilePrefix = "personal-"
+    static let teamFilePrefix = "share-"
+    static let fileSuffix = ".json"
+
+    static let maxFileBytes = 2_000_000
+    static let maxSettingsBytes = 256_000
+    static let maxUndoBytes = 4_000_000
+    static let maxAggregateReadBytes = 8_000_000
+    static let maxSessions = 20_000
+    static let maxNotes = 20_000
+    static let maxTeamDays = 800
+    static let maxFilesInFolder = 40
+    static let maxNameLength = 200
+    static let maxNoteLength = 8_000
+    static let maxDisplayNameLength = 80
+    static let maxPausedSpans = 500
+    static let maxCategoryRows = 40
+
+    static let revocationLimits =
+        "Withdrawing removes the summary files this Mac wrote in the shared folder. "
+        + "Anyone who already copied or opened those files may still have them. "
+        + "macOS and the folder’s owner control who can open the folder."
+
+    // MARK: - Portable personal data
+
+    struct PersonalSession: Codable, Equatable {
+        var id: UUID
+        var name: String
+        var workType: String
+        var start: Date
+        var end: Date
+        var workSeconds: Double
+        var threadID: UUID
+        var isAuto: Bool
+        var pausedSpans: [Span]?
+        var plannedLength: Double?
+        var breakOrigin: String?
+    }
+
+    struct Span: Codable, Equatable {
+        var start: Date
+        var duration: Double
+    }
+
+    struct PersonalNote: Codable, Equatable {
+        var recordID: UUID
+        var text: String
+    }
+
+    struct PersonalPayload: Codable, Equatable {
+        var format: String
+        var version: Int
+        var writerID: UUID
+        var exportedAt: Date
+        var sessions: [PersonalSession]
+        var notes: [PersonalNote]
+    }
+
+    struct PersonalExportPreview: Equatable {
+        var destinationPath: String
+        var destinationIdentity: String
+        var includeNotes: Bool
+        var payload: PersonalPayload
+        var sessionLines: [String]
+        var noteCount: Int
+        var excluded: [String]
+        var warnings: [String]
+        var canSend: Bool { warnings.isEmpty && excluded.isEmpty && !payload.sessions.isEmpty }
+    }
+
+    // MARK: - Team summaries
+
+    struct TeamCategoryTotal: Codable, Equatable {
+        var name: String
+        var seconds: Double
+    }
+
+    struct TeamDaySummary: Codable, Equatable {
+        var day: String
+        var focusedSeconds: Double
+        var restSeconds: Double
+        var otherSeconds: Double
+        var sessionCount: Int
+        var categories: [TeamCategoryTotal]
+    }
+
+    struct TeamPayload: Codable, Equatable {
+        var format: String
+        var version: Int
+        var displayName: String
+        var exportedAt: Date
+        var includeCategories: Bool
+        var days: [TeamDaySummary]
+    }
+
+    struct TeamSharePreview: Equatable {
+        var destinationPath: String
+        var destinationIdentity: String
+        var displayName: String
+        var includeCategories: Bool
+        var payload: TeamPayload
+    }
+
+    // MARK: - Local settings (never written into a shared folder)
+
+    struct UndoNote: Codable, Equatable {
+        var recordID: UUID
+        var previous: String?
+        var applied: String?
+    }
+
+    struct UndoReceipt: Codable, Equatable {
+        var appliedAt: Date
+        var added: [SessionRecord]
+        var replaced: [SessionRecord]
+        var incomingReplacements: [SessionRecord]
+        var notes: [UndoNote]
+        var notesBefore: [UUID: String]
+    }
+
+    struct Settings: Codable, Equatable {
+        var personalWriterID: UUID
+        var teamShareKey: UUID
+        var teamDisplayName: String
+        var personalFolderBookmark: Data?
+        var teamFolderBookmark: Data?
+        var personalFolderPath: String?
+        var teamFolderPath: String?
+        var hasPublishedTeamShare: Bool? = nil
+
+        static func fresh() -> Settings {
+            Settings(personalWriterID: UUID(),
+                     teamShareKey: UUID(),
+                     teamDisplayName: "",
+                     personalFolderBookmark: nil,
+                     teamFolderBookmark: nil,
+                     personalFolderPath: nil,
+                     teamFolderPath: nil)
+        }
+    }
+
+    enum SettingsLoad: Equatable {
+        case missing
+        case loaded(Settings)
+        case failed(String)
+    }
+
+    struct PendingImport: Codable, Equatable {
+        var removing: [SessionRecord]
+        var adding: [SessionRecord]
+        var notes: [PersonalNote]
+        var notesBefore: [UUID: String]
+        var undo: UndoReceipt
+        var archiveApplied: Bool
+        var notesApplied: Bool
+        var isUndo: Bool? = nil
+    }
+
+    // MARK: - Import preview
+
+    enum ImportKind: String, Equatable {
+        case add
+        case duplicate
+        case addNote
+        case conflict
+        case overlap
+        case incomingDisagreement
+        case rejected
+    }
+
+    enum ConflictChoice: String, Equatable, Hashable, CaseIterable {
+        case keepLocal
+        case takeIncoming
+        case keepBoth
+        case skip
+    }
+
+    struct ImportItem: Equatable, Identifiable {
+        var sessionID: UUID
+        var kind: ImportKind
+        var incoming: PersonalSession?
+        var alternates: [PersonalSession]
+        var local: PersonalSession?
+        var reason: String
+        var choice: ConflictChoice
+        var id: String { "\(kind.rawValue)|\(sessionID.uuidString)|\(reason)" }
+    }
+
+    struct BoundNote: Equatable {
+        var sourceRecordID: UUID
+        var text: String
+        var sourceFile: String
+    }
+
+    struct ImportPreview: Equatable {
+        var sourceFiles: [String]
+        var items: [ImportItem]
+        var notes: [BoundNote]
+        var rejectedNotes: [String]
+        var problems: [String]
+        var includeNotes: Bool
+        var archiveRevision: Int
+        var metadataRevision: Int
+        var localRecords: [SessionRecord]
+        var localNotes: [UUID: String]
+
+        var canApply: Bool {
+            guard problems.isEmpty else { return false }
+            let sessionChange = items.contains { item in
+                switch item.kind {
+                case .add, .addNote: return item.choice != .skip
+                case .incomingDisagreement: return false
+                case .conflict:
+                    return item.choice == .takeIncoming || item.choice == .keepBoth
+                case .overlap: return item.choice == .keepBoth
+                case .duplicate, .rejected: return false
+                }
+            }
+            return sessionChange || (includeNotes && !selectedNotes().isEmpty)
+        }
+
+        func selectedNotes() -> [PersonalNote] {
+            guard includeNotes else { return [] }
+            var remapped: [UUID: UUID] = [:]
+            for item in items {
+                guard let incoming = item.incoming else { continue }
+                switch item.kind {
+                case .add where item.choice != .skip, .addNote where item.choice != .skip:
+                    remapped[incoming.id] = incoming.id
+                case .conflict where item.choice == .takeIncoming:
+                    remapped[incoming.id] = incoming.id
+                case .overlap where item.choice == .keepBoth,
+                     .conflict where item.choice == .keepBoth:
+                    remapped[incoming.id] = incoming.id
+                default:
+                    break
+                }
+            }
+            return notes.compactMap { note in
+                guard remapped[note.sourceRecordID] != nil else { return nil }
+                return PersonalNote(recordID: note.sourceRecordID, text: note.text)
+            }
+        }
+    }
+
+    struct ApplyPlan: Equatable {
+        var adding: [SessionRecord]
+        var removing: [SessionRecord]
+        var replacements: [SessionRecord]
+        var notes: [PersonalNote]
+        var notesBefore: [UUID: String]
+        var undo: UndoReceipt
+        var idRemap: [UUID: UUID]
+    }
+
+    /// Incoming portable fields on top of the local record, so app attribution
+    /// and other local-only evidence are not wiped by a folder copy.
+    static func mergedReplacement(local: SessionRecord, incoming: PersonalSession) -> SessionRecord? {
+        guard var record = record(from: incoming) else { return nil }
+        record.detectedApp = local.detectedApp
+        record.agentSpans = local.agentSpans
+        record.origin = local.origin
+        record.originRuleID = local.originRuleID
+        record.originRuleName = local.originRuleName
+        record.categorySource = local.categorySource
+        record.nameByApp = local.nameByApp
+        return record
+    }
+
+    // MARK: - JSON
+
+    static func encoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(date.timeIntervalSince1970)
+        }
+        return encoder
+    }
+
+    static func decoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let value = try container.decode(Double.self)
+            guard value.isFinite, (-62_135_596_800...253_402_300_799).contains(value) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Date is outside the supported calendar")
+            }
+            return Date(timeIntervalSince1970: value)
+        }
+        return decoder
+    }
+
+    // MARK: - Build payloads
+
+    static func portable(_ record: SessionRecord) -> PersonalSession {
+        PersonalSession(
+            id: record.id,
+            name: record.name,
+            workType: record.workType.rawValue,
+            start: record.start,
+            end: record.end,
+            workSeconds: record.workSeconds,
+            threadID: record.threadID,
+            isAuto: record.isAuto,
+            pausedSpans: record.pausedSpans?.map { Span(start: $0.start, duration: $0.duration) },
+            plannedLength: record.plannedLength,
+            breakOrigin: record.breakOrigin?.rawValue
+        )
+    }
+
+    static func record(from session: PersonalSession) -> SessionRecord? {
+        guard isValid(session) == nil else { return nil }
+        let spans = session.pausedSpans?.compactMap { span -> DateInterval? in
+            guard span.duration.isFinite, span.duration >= 0 else { return nil }
+            return DateInterval(start: span.start, duration: span.duration)
+        }
+        return SessionRecord(
+            id: session.id,
+            name: session.name,
+            workType: WorkType(rawValue: session.workType),
+            start: session.start,
+            end: session.end,
+            workSeconds: session.workSeconds,
+            detectedApp: nil,
+            threadID: session.threadID,
+            isAuto: session.isAuto,
+            pausedSpans: spans,
+            agentSpans: nil,
+            breakOrigin: session.breakOrigin.flatMap(BreakOrigin.init(rawValue:)),
+            plannedLength: session.plannedLength
+        )
+    }
+
+    static func personalExportPreview(records: [SessionRecord],
+                                      notes: [UUID: String],
+                                      writerID: UUID,
+                                      exportedAt: Date,
+                                      includeNotes: Bool,
+                                      destinationPath: String,
+                                      destinationIdentity: String) -> PersonalExportPreview {
+        var excluded: [String] = []
+        var warnings: [String] = []
+        var sessions: [PersonalSession] = []
+        for record in records where record.end >= record.start {
+            if record.name.count > maxNameLength {
+                excluded.append("“\(clipped(record.name, 40))” has a name longer than \(maxNameLength) characters.")
+                continue
+            }
+            if let spans = record.pausedSpans, spans.count > maxPausedSpans {
+                excluded.append("“\(record.name)” has too many pauses to export.")
+                continue
+            }
+            let portable = portable(record)
+            if let problem = isValid(portable) {
+                excluded.append("“\(record.name)”: \(problem)")
+                continue
+            }
+            sessions.append(portable)
+        }
+        if sessions.count > maxSessions {
+            warnings.append("This Mac has \(sessions.count) completed sessions, more than the \(maxSessions) a personal file can hold. Nothing was truncated.")
+        }
+        var exportedNotes: [PersonalNote] = []
+        if includeNotes {
+            let ids = Set(sessions.map(\.id))
+            for (id, text) in notes {
+                guard ids.contains(id) else { continue }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                if trimmed.count > maxNoteLength {
+                    excluded.append("A note is longer than \(maxNoteLength) characters and was left out of the preview.")
+                    continue
+                }
+                exportedNotes.append(PersonalNote(recordID: id, text: trimmed))
+            }
+            exportedNotes.sort { $0.recordID.uuidString < $1.recordID.uuidString }
+            if exportedNotes.count > maxNotes {
+                warnings.append("There are more notes than a personal file can hold. Nothing was truncated.")
+            }
+        }
+        let payload = PersonalPayload(format: personalFormat,
+                                      version: formatVersion,
+                                      writerID: writerID,
+                                      exportedAt: exportedAt,
+                                      sessions: sessions,
+                                      notes: includeNotes ? exportedNotes : [])
+        let lines = sessions.map { session in
+            "\(session.name) · \(session.workType)"
+        }
+        return PersonalExportPreview(destinationPath: destinationPath,
+                                     destinationIdentity: destinationIdentity,
+                                     includeNotes: includeNotes,
+                                     payload: payload,
+                                     sessionLines: lines,
+                                     noteCount: payload.notes.count,
+                                     excluded: excluded,
+                                     warnings: warnings)
+    }
+
+    static func teamPayload(records: [SessionRecord],
+                            displayName: String,
+                            calendar: Calendar,
+                            exportedAt: Date,
+                            includeCategories: Bool) -> TeamPayload {
+        struct DayBucket {
+            var focused = 0.0
+            var rest = 0.0
+            var other = 0.0
+            var threads = Set<UUID>()
+            var categories: [String: Double] = [:]
+        }
+        var days: [String: DayBucket] = [:]
+        for record in records where record.end >= record.start && record.workSeconds.isFinite && record.workSeconds > 0 {
+            var cursor = calendar.startOfDay(for: record.start)
+            let last = calendar.startOfDay(for: record.end.addingTimeInterval(-0.001))
+            var hops = 0
+            while cursor <= last && hops < 400 {
+                hops += 1
+                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+                let worked = record.workSeconds(in: (start: cursor, end: next))
+                if worked > 0 {
+                    let key = dayKey(cursor, calendar: calendar)
+                    var day = days[key] ?? DayBucket()
+                    if record.workType.isBreak {
+                        day.rest += worked
+                    } else if record.workType.countsAsFocus {
+                        day.focused += worked
+                        day.threads.insert(record.threadID)
+                    } else {
+                        day.other += worked
+                    }
+                    if includeCategories {
+                        let label = record.workType.displayName
+                        day.categories[label, default: 0] += worked
+                    }
+                    days[key] = day
+                }
+                cursor = next
+            }
+        }
+        let ordered = days.keys.sorted().suffix(maxTeamDays).map { key -> TeamDaySummary in
+            let day = days[key] ?? DayBucket()
+            let categories = includeCategories
+                ? day.categories.keys.sorted().prefix(maxCategoryRows).map {
+                    TeamCategoryTotal(name: $0, seconds: day.categories[$0] ?? 0)
+                }
+                : []
+            return TeamDaySummary(day: key,
+                                  focusedSeconds: day.focused,
+                                  restSeconds: day.rest,
+                                  otherSeconds: day.other,
+                                  sessionCount: day.threads.count,
+                                  categories: Array(categories))
+        }
+        return TeamPayload(format: teamFormat,
+                           version: formatVersion,
+                           displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+                           exportedAt: exportedAt,
+                           includeCategories: includeCategories,
+                           days: Array(ordered))
+    }
+
+    static func teamPayloadContainsPrivateFields(_ payload: TeamPayload) -> Bool {
+        guard let data = try? encoder().encode(payload),
+              let object = try? JSONSerialization.jsonObject(with: data) else { return true }
+        return containsBannedTeamKey(object)
+    }
+
+    private static let bannedTeamKeys: Set<String> = [
+        "id", "note", "notes", "detectedapp", "detectedApp", "threadid", "threadID",
+        "recordid", "recordID", "bundle", "bundleid", "bundleID", "appusage",
+        "appUsage", "sessions", "writerid", "writerID", "usagesession", "usageSession"
+    ]
+
+    private static func containsBannedTeamKey(_ object: Any) -> Bool {
+        if let dictionary = object as? [String: Any] {
+            for (key, value) in dictionary {
+                if bannedTeamKeys.contains(key) || bannedTeamKeys.contains(key.lowercased()) {
+                    return true
+                }
+                if containsBannedTeamKey(value) { return true }
+            }
+            return false
+        }
+        if let array = object as? [Any] {
+            return array.contains { containsBannedTeamKey($0) }
+        }
+        return false
+    }
+
+    // MARK: - Validation
+
+    static func isValid(_ session: PersonalSession) -> String? {
+        if session.name.count > maxNameLength { return "A session name is too long." }
+        if session.workType.isEmpty || session.workType.count > maxNameLength { return "A session category is missing or too long." }
+        if !session.start.timeIntervalSince1970.isFinite || !session.end.timeIntervalSince1970.isFinite {
+            return "A session has an unreadable time."
+        }
+        if session.end < session.start { return "A session ends before it starts." }
+        if !session.workSeconds.isFinite || session.workSeconds < 0 { return "A session has an unreadable duration." }
+        let span = session.end.timeIntervalSince(session.start)
+        if span > 366 * 86_400 { return "A session spans more than a year." }
+        if session.workSeconds > span + 1 { return "A session’s worked time is longer than its span." }
+        if let spans = session.pausedSpans {
+            if spans.count > maxPausedSpans { return "A session has too many pauses." }
+            for span in spans {
+                if !span.start.timeIntervalSince1970.isFinite || !span.duration.isFinite || span.duration < 0
+                    || span.start < session.start || span.start.addingTimeInterval(span.duration) > session.end.addingTimeInterval(0.001) {
+                    return "A session has an unreadable pause."
+                }
+            }
+        }
+        if let planned = session.plannedLength, !planned.isFinite || planned < 0 || planned > 366 * 86_400 {
+            return "A session has an unreadable planned length."
+        }
+        return nil
+    }
+
+    static func validatePersonal(_ payload: PersonalPayload) -> String? {
+        guard payload.format == personalFormat else { return "This file is not a Daybook personal sync file." }
+        guard payload.version == formatVersion else { return "This personal sync file was written by a newer Daybook." }
+        if payload.sessions.count > maxSessions { return "This personal sync file has too many sessions." }
+        if payload.notes.count > maxNotes { return "This personal sync file has too many notes." }
+        var seen = Set<UUID>()
+        for session in payload.sessions {
+            if let problem = isValid(session) { return problem }
+            if !seen.insert(session.id).inserted { return "This personal sync file repeats a session." }
+        }
+        var noteIDs = Set<UUID>()
+        let sessionIDs = Set(payload.sessions.map(\.id))
+        for note in payload.notes {
+            if note.text.count > maxNoteLength { return "A note is too long." }
+            if !sessionIDs.contains(note.recordID) { return "A note does not belong to a session in this file." }
+            if !noteIDs.insert(note.recordID).inserted { return "This personal sync file repeats a note." }
+        }
+        return nil
+    }
+
+    static func validateTeam(_ payload: TeamPayload) -> String? {
+        guard payload.format == teamFormat else { return "This file is not a Daybook team summary." }
+        guard payload.version == formatVersion else { return "This team summary was written by a newer Daybook." }
+        let name = payload.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty || name.count > maxDisplayNameLength { return "A team summary has no usable display name." }
+        if payload.days.count > maxTeamDays { return "This team summary has too many days." }
+        if !payload.includeCategories && payload.days.contains(where: { !$0.categories.isEmpty }) {
+            return "This team summary includes category names that were not approved."
+        }
+        var days = Set<String>()
+        for day in payload.days {
+            guard days.insert(day.day).inserted, Set(day.categories.map(\.name)).count == day.categories.count else {
+                return "A team summary repeats a day or category."
+            }
+            if day.day.count != 10 { return "A team summary has an unreadable day." }
+            if !day.focusedSeconds.isFinite || day.focusedSeconds < 0 || day.focusedSeconds > 1_000_000_000 { return "A team summary has an unreadable focus total." }
+            if !day.restSeconds.isFinite || day.restSeconds < 0 || day.restSeconds > 1_000_000_000 { return "A team summary has an unreadable rest total." }
+            if !day.otherSeconds.isFinite || day.otherSeconds < 0 || day.otherSeconds > 1_000_000_000 { return "A team summary has an unreadable work total." }
+            if day.sessionCount < 0 || day.sessionCount > maxSessions { return "A team summary has an unreadable session count." }
+            if day.categories.count > maxCategoryRows { return "A team summary has too many categories." }
+            for category in day.categories {
+                if category.name.isEmpty || category.name.count > maxNameLength {
+                    return "A team summary has an unreadable category."
+                }
+                if !category.seconds.isFinite || category.seconds < 0 || category.seconds > 1_000_000_000 {
+                    return "A team summary has an unreadable category total."
+                }
+            }
+        }
+        return nil
+    }
+
+    static func decodePersonal(_ data: Data) -> Result<PersonalPayload, SharingWorkspaceError> {
+        if data.count > maxFileBytes { return .failure(.tooLarge) }
+        do {
+            let payload = try decoder().decode(PersonalPayload.self, from: data)
+            if let problem = validatePersonal(payload) { return .failure(.invalid(problem)) }
+            return .success(payload)
+        } catch {
+            return .failure(.invalid("This personal sync file could not be read."))
+        }
+    }
+
+    static func decodeTeam(_ data: Data) -> Result<TeamPayload, SharingWorkspaceError> {
+        if data.count > maxFileBytes { return .failure(.tooLarge) }
+        do {
+            let raw = try JSONSerialization.jsonObject(with: data)
+            guard !containsBannedTeamKey(raw) else {
+                return .failure(.invalid("This team summary contains personal fields Daybook will not open."))
+            }
+            let payload = try decoder().decode(TeamPayload.self, from: data)
+            if let problem = validateTeam(payload) { return .failure(.invalid(problem)) }
+            if teamPayloadContainsPrivateFields(payload) {
+                return .failure(.invalid("This team summary contains personal fields Daybook will not open."))
+            }
+            return .success(payload)
+        } catch {
+            return .failure(.invalid("This team summary could not be read."))
+        }
+    }
+
+    // MARK: - Preview and apply plan
+
+    static func previewPersonalImport(localRecords: [SessionRecord],
+                                      localNotes: [UUID: String],
+                                      payloads: [(file: String, payload: PersonalPayload)],
+                                      archiveRevision: Int,
+                                      metadataRevision: Int,
+                                      includeNotes: Bool) -> ImportPreview {
+        var items: [ImportItem] = []
+        var notes: [BoundNote] = []
+        var rejectedNotes: [String] = []
+        var problems: [String] = []
+        var incomingByID: [UUID: (file: String, session: PersonalSession)] = [:]
+        var disagreements: [UUID: [PersonalSession]] = [:]
+        let localByID = Dictionary(localRecords.map { ($0.id, portable($0)) }, uniquingKeysWith: { first, _ in first })
+        if localByID.count != localRecords.count { problems.append("Local session identifiers are ambiguous.") }
+
+        for entry in payloads {
+            if let problem = validatePersonal(entry.payload) {
+                problems.append("\(entry.file): \(problem)")
+                continue
+            }
+            for session in entry.payload.sessions {
+                if let existing = incomingByID[session.id] {
+                    if samePortable(existing.session, session) {
+                        continue
+                    }
+                    disagreements[session.id, default: [existing.session]].append(session)
+                    continue
+                }
+                incomingByID[session.id] = (entry.file, session)
+            }
+            if includeNotes {
+                var seenNotes = Set<UUID>()
+                let sessionIDs = Set(entry.payload.sessions.map(\.id))
+                for note in entry.payload.notes {
+                    let trimmed = note.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty { continue }
+                    if !sessionIDs.contains(note.recordID) {
+                        rejectedNotes.append("A note in \(entry.file) does not belong to a session in that file.")
+                        continue
+                    }
+                    if !seenNotes.insert(note.recordID).inserted {
+                        rejectedNotes.append("A note in \(entry.file) is repeated.")
+                        continue
+                    }
+                    notes.append(BoundNote(sourceRecordID: note.recordID, text: trimmed, sourceFile: entry.file))
+                }
+            }
+        }
+
+        var incomingSessions: [PersonalSession] = []
+        for (id, entry) in incomingByID where disagreements[id] == nil {
+            incomingSessions.append(entry.session)
+        }
+        incomingSessions.sort { left, right in
+            if left.start == right.start { return left.id.uuidString < right.id.uuidString }
+            return left.start < right.start
+        }
+        // Each note must agree across all copies of that same portable session.
+        let grouped = Dictionary(grouping: notes, by: \.sourceRecordID)
+        notes = grouped.compactMap { id, copies in
+            guard disagreements[id] == nil else { return nil }
+            guard Set(copies.map(\.text)).count == 1 else {
+                rejectedNotes.append("Different notes for the same session were skipped (\(id.uuidString.prefix(8))).")
+                return nil
+            }
+            return copies.first
+        }.sorted { $0.sourceRecordID.uuidString < $1.sourceRecordID.uuidString }
+        let availableNotes = Set(notes.map(\.sourceRecordID))
+        for (id, versions) in disagreements.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
+            let unique = versions.reduce(into: [PersonalSession]()) { list, session in
+                if !list.contains(where: { samePortable($0, session) }) { list.append(session) }
+            }
+            items.append(ImportItem(sessionID: id, kind: .incomingDisagreement,
+                                    incoming: unique.first, alternates: unique,
+                                    local: localByID[id],
+                                    reason: "These files disagree. This session and its notes are skipped until you keep a single version in the folder.",
+                                    choice: .skip))
+        }
+
+        // Sorted starts let us check both sets without scanning every local
+        // and incoming interval once per row. Keep the longest preceding end.
+        let orderedLocal = localRecords.sorted { $0.start < $1.start }
+        var localIndex = 0
+        var previous: PersonalSession?
+        for (index, session) in incomingSessions.enumerated() {
+            while localIndex < orderedLocal.count && orderedLocal[localIndex].end <= session.start {
+                localIndex += 1
+            }
+            let firstLocal = localIndex < orderedLocal.count ? orderedLocal[localIndex] : nil
+            let next = index + 1 < incomingSessions.count ? incomingSessions[index + 1] : nil
+            let neighbour = previous.flatMap { incomingOverlap($0, session) ? $0 : nil } ?? next
+            if session.end > (previous?.end ?? .distantPast) { previous = session }
+            if let problem = isValid(session) {
+                items.append(ImportItem(sessionID: session.id, kind: .rejected, incoming: session, alternates: [],
+                                        local: nil, reason: problem, choice: .skip))
+                continue
+            }
+            if let local = localByID[session.id] {
+                if samePortable(local, session) {
+                    let canAddNote = availableNotes.contains(session.id) && localNotes[session.id] == nil
+                    items.append(ImportItem(sessionID: session.id, kind: canAddNote ? .addNote : .duplicate,
+                                            incoming: session, alternates: [], local: local,
+                                            reason: canAddNote ? "The session is already here and has no local note."
+                                                : "Already on this Mac. Existing notes are kept.",
+                                            choice: canAddNote ? .takeIncoming : .skip))
+                } else {
+                    items.append(ImportItem(sessionID: session.id, kind: .conflict, incoming: session, alternates: [],
+                                            local: local,
+                                            reason: "This Mac and the folder disagree about the same session.",
+                                            choice: .keepLocal))
+                }
+                continue
+            }
+            if let overlap = firstLocal, overlaps(overlap, session) {
+                items.append(ImportItem(sessionID: session.id, kind: .overlap, incoming: session, alternates: [],
+                                        local: portable(overlap),
+                                        reason: "This session overlaps “\(overlap.name)” already on this Mac.",
+                                        choice: .skip))
+                continue
+            }
+            if let other = neighbour, incomingOverlap(other, session) {
+                items.append(ImportItem(sessionID: session.id, kind: .overlap, incoming: session, alternates: [],
+                                        local: other,
+                                        reason: "This session overlaps “\(other.name)” from the folder.",
+                                        choice: .skip))
+                continue
+            }
+            items.append(ImportItem(sessionID: session.id, kind: .add, incoming: session, alternates: [],
+                                    local: nil, reason: "New completed session.", choice: .keepBoth))
+        }
+
+        return ImportPreview(sourceFiles: payloads.map(\.file),
+                             items: items,
+                             notes: notes,
+                             rejectedNotes: rejectedNotes,
+                             problems: problems,
+                             includeNotes: includeNotes,
+                             archiveRevision: archiveRevision,
+                             metadataRevision: metadataRevision,
+                             localRecords: localRecords,
+                             localNotes: localNotes)
+    }
+
+    static func previewStillCurrent(_ preview: ImportPreview,
+                                    records: [SessionRecord],
+                                    notes: [UUID: String],
+                                    archiveRevision: Int,
+                                    metadataRevision: Int) -> String? {
+        if preview.archiveRevision != archiveRevision || preview.metadataRevision != metadataRevision {
+            return "History or notes changed after this preview. Look for updates again."
+        }
+        if preview.localRecords != records || preview.localNotes != notes {
+            return "History or notes changed after this preview. Look for updates again."
+        }
+        return nil
+    }
+
+    static func applyPlan(preview: ImportPreview, localRecords: [SessionRecord],
+                          localNotes: [UUID: String], now: Date) -> Result<ApplyPlan, SharingWorkspaceError> {
+        if !preview.problems.isEmpty { return .failure(.invalid(preview.problems.joined(separator: " "))) }
+        let localByID = Dictionary(localRecords.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard localByID.count == localRecords.count else {
+            return .failure(.invalid("Local session identifiers are ambiguous."))
+        }
+        var adding: [SessionRecord] = []
+        var removing: [SessionRecord] = []
+        var replacements: [SessionRecord] = []
+        var addedRecords: [SessionRecord] = []
+        var replacedRecords: [SessionRecord] = []
+        var incomingReplacements: [SessionRecord] = []
+        var idRemap: [UUID: UUID] = [:]
+        var notes: [PersonalNote] = []
+        var undoNotes: [UndoNote] = []
+        var notesBefore: [UUID: String] = [:]
+
+        for item in preview.items {
+            guard let incoming = item.incoming else { continue }
+            switch item.kind {
+            case .add:
+                guard item.choice != .skip, let record = record(from: incoming) else { continue }
+                adding.append(record)
+                addedRecords.append(record)
+                idRemap[incoming.id] = record.id
+            case .overlap:
+                guard item.choice == .keepBoth, let copy = record(from: incoming) else { continue }
+                adding.append(copy)
+                addedRecords.append(copy)
+                idRemap[incoming.id] = copy.id
+            case .incomingDisagreement:
+                continue
+            case .addNote:
+                guard preview.includeNotes, item.choice != .skip,
+                      localNotes[incoming.id] == nil, let local = localByID[incoming.id],
+                      samePortable(portable(local), incoming) else { continue }
+                idRemap[incoming.id] = incoming.id
+            case .conflict:
+                if item.choice == .takeIncoming {
+                    if let local = localByID[incoming.id] {
+                        if let existing = localNotes[local.id], !existing.isEmpty {
+                            return .failure(.invalid("“\(local.name)” has a note on this Mac, so the folder copy cannot replace it."))
+                        }
+                        guard let record = mergedReplacement(local: local, incoming: incoming) else { continue }
+                        removing.append(local)
+                        replacements.append(record)
+                        replacedRecords.append(local)
+                        incomingReplacements.append(record)
+                        idRemap[incoming.id] = record.id
+                    }
+                } else if item.choice == .keepBoth, let copy = copiedRecord(from: incoming) {
+                    adding.append(copy)
+                    addedRecords.append(copy)
+                    idRemap[incoming.id] = copy.id
+                }
+            case .duplicate, .rejected:
+                continue
+            }
+        }
+
+        if preview.includeNotes {
+            var used = Set<UUID>()
+            for note in preview.notes {
+                guard let destination = idRemap[note.sourceRecordID] else { continue }
+                if !used.insert(destination).inserted {
+                    return .failure(.invalid("Two notes would land on the same session."))
+                }
+                let previous = localNotes[destination]
+                if destination == note.sourceRecordID, let previous, !previous.isEmpty, previous != note.text {
+                    continue
+                }
+                notes.append(PersonalNote(recordID: destination, text: note.text))
+                undoNotes.append(UndoNote(recordID: destination, previous: previous, applied: note.text))
+                if let previous { notesBefore[destination] = previous }
+            }
+        }
+
+        if adding.isEmpty && replacements.isEmpty && notes.isEmpty {
+            return .failure(.invalid("Nothing in this preview is selected to import."))
+        }
+
+        let undo = UndoReceipt(appliedAt: now, added: addedRecords, replaced: replacedRecords,
+                               incomingReplacements: incomingReplacements, notes: undoNotes,
+                               notesBefore: notesBefore)
+        return .success(ApplyPlan(adding: adding, removing: removing, replacements: replacements,
+                                  notes: notes, notesBefore: notesBefore, undo: undo, idRemap: idRemap))
+    }
+
+    static func copiedRecord(from incoming: PersonalSession) -> SessionRecord? {
+        guard let copy = record(from: incoming) else { return nil }
+        return SessionRecord(id: UUID(), name: copy.name, workType: copy.workType, start: copy.start,
+                             end: copy.end, workSeconds: copy.workSeconds, detectedApp: nil,
+                             threadID: UUID(), isAuto: copy.isAuto, pausedSpans: copy.pausedSpans,
+                             breakOrigin: copy.breakOrigin, plannedLength: copy.plannedLength)
+    }
+
+    static func samePortable(_ left: PersonalSession, _ right: PersonalSession) -> Bool {
+        left.id == right.id
+            && left.name == right.name
+            && left.workType == right.workType
+            && abs(left.start.timeIntervalSince(right.start)) < 0.001
+            && abs(left.end.timeIntervalSince(right.end)) < 0.001
+            && abs(left.workSeconds - right.workSeconds) < 0.001
+            && left.threadID == right.threadID
+            && left.isAuto == right.isAuto
+            && matchingPauses(left.pausedSpans, right.pausedSpans)
+            && matchingDurations(left.plannedLength, right.plannedLength)
+            && left.breakOrigin == right.breakOrigin
+    }
+
+    private static func matchingDurations(_ lhs: Double?, _ rhs: Double?) -> Bool {
+        guard let left = lhs, let right = rhs else { return lhs == rhs }
+        return abs(left - right) < 0.001
+    }
+
+    private static func matchingPauses(_ lhs: [Span]?, _ rhs: [Span]?) -> Bool {
+        guard let left = lhs, let right = rhs else { return lhs == rhs }
+        return left.count == right.count && zip(left, right).allSatisfy { a, b in
+            abs(a.start.timeIntervalSince(b.start)) < 0.001 && abs(a.duration - b.duration) < 0.001
+        }
+    }
+
+    static func overlaps(_ local: SessionRecord, _ incoming: PersonalSession) -> Bool {
+        local.id != incoming.id && local.start < incoming.end && incoming.start < local.end
+    }
+
+    static func incomingOverlap(_ left: PersonalSession, _ right: PersonalSession) -> Bool {
+        left.start < right.end && right.start < left.end
+    }
+
+    static func dayKey(_ date: Date, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    static func clipped(_ text: String, _ limit: Int) -> String {
+        if text.count <= limit { return text }
+        return String(text.prefix(limit))
+    }
+
+    static func personalFileName(writerID: UUID) -> String {
+        personalFilePrefix + writerID.uuidString.lowercased() + fileSuffix
+    }
+
+    static func teamFileName(shareKey: UUID) -> String {
+        teamFilePrefix + shareKey.uuidString.lowercased() + fileSuffix
+    }
+
+    static func isPersonalFileName(_ name: String) -> Bool {
+        name.hasPrefix(personalFilePrefix) && name.hasSuffix(fileSuffix) && isSafeFileName(name)
+    }
+
+    static func isTeamFileName(_ name: String) -> Bool {
+        name.hasPrefix(teamFilePrefix) && name.hasSuffix(fileSuffix) && isSafeFileName(name)
+    }
+
+    static func isSafeFileName(_ name: String) -> Bool {
+        if name.isEmpty || name.count > 80 { return false }
+        if name.contains("/") || name.contains("\\") || name.contains(":") || name.contains("\0") { return false }
+        if name == "." || name == ".." || name.contains("..") { return false }
+        return name.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._")).contains($0) }
+    }
+}
+
+enum SharingWorkspaceError: Error, Equatable, LocalizedError {
+    case tooLarge
+    case invalid(String)
+    case unsafePath(String)
+    case folderMissing
+    case sameFolder
+    case overlappingFolders
+    case insideDataFolder
+    case symlink
+    case settingsUnreadable(String)
+    case io(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .tooLarge: return "That file is too large for Daybook to open."
+        case .invalid(let text), .unsafePath(let text), .io(let text), .settingsUnreadable(let text): return text
+        case .folderMissing: return "That folder is not available. If it is on another disk, connect it."
+        case .sameFolder: return "Personal sync and team sharing need different folders."
+        case .overlappingFolders: return "Personal sync and team sharing cannot use overlapping folders."
+        case .insideDataFolder: return "Choose a folder outside Daybook’s own data folder."
+        case .symlink: return "Daybook will not follow a shortcut or write through one."
+        }
+    }
+}

@@ -135,7 +135,7 @@ enum AppearancePreference: String, CaseIterable {
 /// The panels attached over the story. History is a reading workspace and
 /// session controls are an in-window strip, so neither is a sheet.
 enum StorySheetKind: String, CaseIterable, Identifiable {
-    case awards, settings, ask
+    case awards, settings, ask, dailyReview, projects, patterns, agents, sharing
 
     var id: String { rawValue }
 
@@ -144,6 +144,11 @@ enum StorySheetKind: String, CaseIterable, Identifiable {
         case .awards: return "Awards"
         case .settings: return "Settings"
         case .ask: return "Ask Daybook"
+        case .dailyReview: return "Review Today"
+        case .projects: return "Projects"
+        case .patterns: return "Insights"
+        case .agents: return "Agent History"
+        case .sharing: return "Sync and Sharing"
         }
     }
 }

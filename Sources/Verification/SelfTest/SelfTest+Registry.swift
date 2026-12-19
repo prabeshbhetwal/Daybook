@@ -60,7 +60,7 @@ extension SelfTest {
             + SettingsAlignmentChecks.tests
             + ComponentEdgeChecks.tests
             + ConfirmationChecks.tests
-            + BackupScheduleChecks.tests
+            + BackupScheduleChecks.tests + BackupIntegrityChecks.tests
             + InstanceLockChecks.tests
             + MemoryDefaultsChecks.tests
             + BackupScheduleChecks.later
@@ -215,6 +215,9 @@ extension SelfTest {
             + SessionPhaseStripChecks.tests
             + ActivityReviewFixChecks.tests
             + DayRecapChecks.tests
+            + DailyReviewChecks.tests + ProjectHistoryChecks.tests
+            + WorkPatternsChecks.tests + AgentHistoryChecks.tests + LockHandOffChecks.tests
+            + SharingWorkspaceChecks.tests
             + GlanceableRailChecks.tests
             + ActivityCoverageChecks.tests
             + DailyGoalListChecks.tests

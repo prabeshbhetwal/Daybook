@@ -17,7 +17,7 @@ their history.
 
 **[Download Daybook](https://github.com/prabeshbhetwal/Daybook/releases/latest/download/Daybook.dmg)**
 for macOS 14 or later. Free and open source under the MIT licence. Your record
-stays on your Mac.
+stays local by default. You decide whether to share any of it.
 
 ## The everyday problems it solves
 
@@ -66,7 +66,7 @@ trade, and Daybook makes a different one.
 |---|---|---|
 | A manual start and stop timer | It counts everything between start and stop. A lunch with the timer left running becomes an hour of work unless you remember to fix it. | You still start sessions yourself, but after a quiet spell with no keyboard, mouse or trackpad, the session pauses from your last touch. A short absence is left out; after a longer one, Daybook asks when you come back whether it was a break, work, or time to leave out. |
 | An automatic tracker that logs every app | It records everything and leaves the sorting to you, and an app being in front is taken as you working in it. | Daybook records app use too, but keeps it apart from the sessions you declare and never adds the two together. A session's figures come from what was recorded, and the day reads as a story, not a table. |
-| A cloud time tracker built for teams and billing | Your record lives in an account on someone else's servers, organised around projects, clients and invoices. | There is no account and no server. The record is kept on your Mac, and on-device AI answers questions about it without sending anything away. Daybook is for one person on one Mac: it has no team, invoicing or sync features. |
+| A cloud time tracker built for teams and billing | Other services may require a central account for time records. | Daybook stores your history locally. You can exchange completed sessions between your own Macs or share daily totals with a team through folders you control. |
 
 Behind those choices is one rule: evidence comes before interpretation.
 
@@ -285,6 +285,38 @@ Daybook keeps these measures apart and names each one on screen:
 
 ![The explanation card for the Stepping away panel, saying in plain words what each of its four controls does, with an example for each](docs/screenshots/settings-help.png)
 
+### Review a day and plan the next one
+
+- Choose **Review Today** to resolve uncertain activity or revisit a correction.
+  Save the next step on a completed session. Continue it within one hour of
+  stopping, or start a new session later. The gap stays outside your session.
+- Open the focus total for the calculation and the sessions behind it.
+  **Today’s briefing** works without Apple Intelligence.
+- **Projects** connects sessions across days. **Insights** shows the evidence
+  behind suggestions and lets you try a five-working-day experiment.
+- **Agent History** distinguishes observed activity from declared hand-offs.
+  A declared hand-off can continue through a screen lock only if you opt in
+  and set a finite unattended limit. Machine sleep ends it.
+
+### Sync and Sharing
+
+Open **Navigate › Sync and Sharing**. For personal sync, choose a private
+folder in iCloud Drive or another provider on both Macs. Preview the completed
+sessions, choose whether to include notes, then confirm. On the other Mac,
+review the incoming changes and conflicts before importing. Files are readable
+by anyone with access to that folder. Keep the personal folder private.
+
+A send replaces this Mac’s previous file. Matching sessions are skipped.
+You can add a missing note without duplicating a session. Daybook preserves
+existing notes. If two incoming files disagree, the affected session or
+note is skipped. Keep one authoritative copy in the folder and preview
+again. Undo applies to the last import and stops if it would erase newer edits.
+
+Use a separate shared folder for the team. Check the destination, display name,
+dates and totals before sending. Category names are optional and may identify
+a client. Withdrawing a share cannot recall copies that others have saved.
+Folder permissions and cloud retention are managed by the provider.
+
 ### Backups
 
 - Backups are off until you choose them. Today's story offers them once, and
@@ -294,6 +326,9 @@ Daybook keeps these measures apart and names each one on screen:
   a backup you make with Back Up Now is always kept.
 - Settings shows the last and next backup, whether it has finished uploading
   to iCloud, and why an attempt failed if one did.
+
+- Inspect a backup in Settings before recovery. Restore into a separate
+  empty folder. See [portable export](docs/portable-export.md) for file details.
 
 ### Comfortable to use
 
@@ -309,18 +344,18 @@ In short:
 
 | | |
 |---|---|
-| **Stays on your Mac** | Your sessions, notes, app use, goals, categories and everything else you write. There is no account and no analytics. |
+| **Local by default** | Your working history, notes, goals and settings live on your Mac. No account or analytics. |
 | **What Daybook looks at** | Which app is in front, for how long, and how many keys, clicks and scrolls happen, never which ones. To notice an app working for you, how much each app you used is sending or computing. Never what you type, what is on screen, window titles or page content. |
 | **What the on-device AI sees** | For Ask, review notes and name suggestions: your own history, on the Mac. For a category suggestion: only minutes per kind of activity, how deep the work was, up to two app names, the kind of site if the site signal is on, and your category names. Nothing is sent anywhere. |
-| **What can leave the Mac** | The update check (your version number, to GitHub), dictation where your language needs Apple's servers, and backups to your own iCloud Drive if you choose it. |
+| **What can leave the Mac** | Update checks, dictation that needs Apple’s servers, backups, exports and the sync or team files you explicitly send to a shared folder. |
 | **Special permissions** | None, unless you turn on the optional site signal, which is off by default. |
 
 The details:
 
-- **Your record stays on your Mac.** Daybook tracks which app is in front and
+- **Your record is local by default.** Daybook tracks which app is in front and
   for how long, never what is in it, with the one exception described under the
   site signal below. Session names, notes and everything else
-  you write are kept on the Mac. There is no account and no analytics.
+  you write are kept locally unless you choose to copy them. There is no analytics service.
 - **Each session records how it began.** Alongside its times, a session keeps
   whether you started it, one of your Activity Rules did (with the rule's
   name) or Daybook did, where its category came from (you, a rule, a choice
@@ -475,7 +510,7 @@ only what you changed.
 
 ### Is it for teams or client billing?
 
-No. Daybook is for one person on one Mac. It has no team, invoicing or sync
+Daybook supports optional team summaries. It has no client billing
 features.
 
 ### What does it cost?

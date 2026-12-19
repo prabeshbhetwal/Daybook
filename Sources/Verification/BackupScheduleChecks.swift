@@ -210,7 +210,9 @@ enum BackupScheduleChecks: CheckSuite {
         for stage in [abandoned, writing] {
             try? FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
         }
-        _ = try? DataBackup.make(from: data, preferences: nil, into: root, at: SelfTest.base)
+        let finished = try? DataBackup.make(from: data, preferences: nil, into: root, at: SelfTest.base)
+        expect(finished.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent(BackupIntegrity.manifestFile).path) } == true,
+               "a finished backup records file hashes in \(BackupIntegrity.manifestFile)", &problems)
         expect(!FileManager.default.fileExists(atPath: abandoned.path),
                "a part copy begun over a day ago is cleared by the next backup", &problems)
         expect(FileManager.default.fileExists(atPath: writing.path),
