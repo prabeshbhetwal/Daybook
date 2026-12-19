@@ -60,20 +60,22 @@ extension SettingsGroups {
 
     var automatic: some View {
         let rulesOn = model.activityRuleAutomationEnabled
-        let guessingOn = model.autoSessionsEnabled && !rulesOn
+        let guessingOn = rulesOn ? model.guessUnassignedApps : model.autoSessionsEnabled
         return VStack(alignment: .leading, spacing: layout.panelSpacing) {
             SurfacePanel(title: "Automatic sessions", layout: layout) {
-                // While rules are on the guess is not in effect, so the switch
-                // reads off. Only its reading changes: the stored choice is
-                // kept for when rules are turned off again.
-                toggleRow("Guess sessions from the app in front",
-                          detail: rulesOn ? "Off while activity rules are on below."
-                                          : (model.autoSessionsEnabled
-                                             ? "Focused apps start a session; break apps pause it."
-                                             : "Manual sessions only. Start sessions yourself or turn on activity rules below."),
-                          isOn: Binding(get: { guessingOn },
-                                        set: { model.autoSessionsEnabled = $0 }))
-                    .disabled(rulesOn)
+                if rulesOn {
+                    toggleRow("Guess sessions in apps without rules",
+                              detail: guessingOn
+                                ? "Rules take priority. Other focused apps can start sessions after the wait below. Apps in disabled rules stay excluded."
+                                : "Rules only. An app’s category alone won’t start a session. Add it to a rule below or turn on guessing here.",
+                              isOn: $model.guessUnassignedApps)
+                } else {
+                    toggleRow("Guess sessions from the app in front",
+                              detail: guessingOn
+                                ? "Work apps can start sessions. Your saved activity rules are off."
+                                : "Manual sessions only. Start sessions yourself or turn on activity rules below.",
+                              isOn: $model.autoSessionsEnabled)
+                }
                 rowDivider
                 Group {
                     preferenceRow("Start automatic session after",
@@ -84,7 +86,7 @@ extension SettingsGroups {
                     }
                     .disabled(!guessingOn)
                 }
-                .help(guessingOn ? "" : "Turn on Guess sessions from the app in front above to change this.")
+                .help(guessingOn ? "" : "Turn on guessing above to change this.")
                 rowDivider
                 Group {
                     toggleRow("Count reading & AI tools with light typing",
@@ -92,7 +94,7 @@ extension SettingsGroups {
                               isOn: $model.autoSessionsIncludeQuietReading)
                         .disabled(!guessingOn)
                 }
-                .help(guessingOn ? "" : "Turn on Guess sessions from the app in front above to change this.")
+                .help(guessingOn ? "" : "Turn on guessing above to change this.")
                 rowDivider
                 preferenceRow("Stop a paused automatic session after") {
                     ThresholdControl(label: "Stop a paused automatic session after",

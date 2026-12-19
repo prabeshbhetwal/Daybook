@@ -408,7 +408,7 @@ extension SessionStore {
         // countdown shown in minutes, and keeps the archive walk off 1 Hz.
         if tick % SessionStore.breakCheckSeconds == 0 { refreshBreak() }
         if tick % SessionStore.automationHeartbeatSeconds == 0,
-           engine.store.automationMode == .legacyHeuristic,
+           engine.store.usesFocusDetector,
            tracker?.currentBundleID != nil || (engine.state == .paused(reason: .manual) && engine.activeIsAuto) {
             onAutomationHeartbeat?()
         }

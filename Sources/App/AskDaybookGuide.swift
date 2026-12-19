@@ -127,7 +127,9 @@ enum AskDaybookGuide {
             let autoSummary: String
             switch prefs.automationMode {
             case .activityRules:
-                autoSummary = "driven by activity rules (guess sessions from the app in front is off while activity rules are on)"
+                autoSummary = prefs.guessUnassignedApps
+                    ? "using activity rules and guessing for focused apps without rules"
+                    : "driven by activity rules (guessing is off while activity rules are on)"
             case .legacyHeuristic:
                 autoSummary = "on (guessing from the app in front; custom activity rules are off)"
             case .off:
@@ -211,7 +213,8 @@ enum AskDaybookGuide {
         let askPlace = prefs.askPlacement == .panel ? "Side panel" : "Sheet"
         let auto: String
         switch prefs.automationMode {
-        case .activityRules: auto = "on (activity rules)"
+        case .activityRules:
+            auto = prefs.guessUnassignedApps ? "on (activity rules and guessing for other work apps)" : "on (activity rules)"
         case .legacyHeuristic: auto = "on"
         case .off: auto = "off"
         }

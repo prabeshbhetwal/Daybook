@@ -521,7 +521,9 @@ enum AskSettingCatalog {
         if matches(key, ["auto session", "automatic session", "guess session"]) {
             if prefs.activityRuleAutomationEnabled {
                 return openOnly(title: "Automatic sessions", section: .activities, sectionTitle: "Automation",
-                                reason: "Activity rules are currently driving automatic sessions (so “Guess sessions from the app in front” is off and disabled). Manage activity rules in Settings › Automation.")
+                                reason: prefs.guessUnassignedApps
+                                    ? "Activity rules and guessing for unassigned work apps are on. Manage both in Settings › Automation."
+                                    : "Only apps in enabled activity rules can start sessions. Manage rules and guessing in Settings › Automation.")
             }
             guard let flag = parseBool(valFold) else {
                 return AskLookupResult(text: "Automatic sessions supports On or Off.", links: [settingsLink(.automatic, "Automation")])

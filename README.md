@@ -101,8 +101,10 @@ Behind those choices is one rule: evidence comes before interpretation.
   break app such as a video player.
 - Activity rules, which you turn on in Settings, let you say which apps belong
   to which activity, such as Coding, and how long to wait before a session
-  starts (30 seconds to 30 minutes). While rules are on, they replace the
-  guessing. A rule starts a session only when none is running, and an app
+  starts (30 seconds to 30 minutes). Choose **Use rules only** or keep
+  guessing for focused apps without rules. Apps in disabled rules stay
+  excluded from guessing while rules are on. Turning off rules restores the
+  previous guessing setting. A rule starts a session only when none is running, and an app
   shared by two rules asks which one you mean rather than starting both.
 - Every automatic start says why it happened and offers Undo. A session you
   started and named yourself is never relabelled.

@@ -35,6 +35,7 @@ struct AutoSessionDetector {
     /// evaluation below `autoStartThreshold` clears this — the run must be
     /// unbroken, not merely frequent.
     private var qualifyingRunStart: Date?
+    private var unassignedSegment: UUID?
 
     /// The real moment the session we auto-started actually began, i.e. when
     /// `.start` was returned — not the backdated time credited in the
@@ -62,8 +63,13 @@ struct AutoSessionDetector {
         self.autoSessionPauseLimit = autoSessionPauseLimit
     }
 
-    mutating func reset() {
+    mutating func cancelQualification() {
         qualifyingRunStart = nil
+        unassignedSegment = nil
+    }
+
+    mutating func reset() {
+        cancelQualification()
         suppressedUntil = nil
         clearRunningState()
     }
@@ -133,6 +139,39 @@ struct AutoSessionDetector {
             return evaluateWhilePaused(score: score, at: moment)
         }
         return evaluateWhileRunning(score: score, at: moment, startedAt: startedAt)
+    }
+
+    /// When rules own automation, only a continuous visit to a focused,
+    /// unassigned app can qualify. Never inherit time from the previous app,
+    /// an idle gap, a disabled rule, or the general 15-minute score.
+    mutating func evaluateUnassigned(_ input: ActivityRuleInput, visit: AppUsageSession?,
+                                     scorer: FocusScorer, activity: InputActivity,
+                                     learner: PurposeLearner) -> AutoDecision {
+        clearRunningState()
+        guard input.automationEnabled, input.trackingEnabled, input.presence == .present,
+              input.ownership == .none, !input.pendingManualState, input.foregroundIsActive,
+              !input.controlsAreForeground, let visit, visit.bundleID == input.foregroundBundleID,
+              let id = ActivityRule.normalisedBundleID(visit.bundleID),
+              id != ActivityRule.normalisedBundleID(FocusConstants.bundleIdentifier),
+              !input.rules.contains(where: { $0.bundleIDs.contains(id) }),
+              let coverage = input.recordingCoverage, coverage.end >= input.timestamp,
+              visit.start < input.timestamp, visit.end >= input.timestamp.addingTimeInterval(-1),
+              activity != .absent else {
+            cancelQualification()
+            return .none
+        }
+        if unassignedSegment != visit.id || (qualifyingRunStart.map { $0 < coverage.start } ?? false) {
+            qualifyingRunStart = nil
+            unassignedSegment = visit.id
+        }
+        let score = scorer.score(segments: [visit], activity: activity,
+                                 window: (visit.start, input.timestamp))
+        guard score.signals.dominantPurpose.isFocused else {
+            cancelQualification()
+            return .none
+        }
+        startThreshold = learner.startThreshold(for: visit.bundleID)
+        return evaluateForStart(score: score, at: input.timestamp)
     }
 
     // MARK: - Not running: watching for a start

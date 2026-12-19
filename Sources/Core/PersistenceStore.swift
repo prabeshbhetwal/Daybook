@@ -71,6 +71,7 @@ final class PersistenceStore {
         static let goalsMigratedVersion = "fc.goalsMigratedVersion"
         static let goalResultsByDay = "fc.goalResultsByDay"
         static let goalSnapshotsByDay = "fc.goalSnapshotsByDay"
+        static let guessUnassignedApps = "fc.guessUnassignedApps"
         static let activityRuleAutomationEnabled = "fc.activityRuleAutomationEnabled"
         static let activityRuleVersion = "fc.activityRuleVersion"
         static let automaticActivityRecord = "fc.automaticActivityRecord"
@@ -467,6 +468,17 @@ final class PersistenceStore {
                 cachedGoalResults = (data, newValue)
             }
         }
+    }
+
+    /// The old guessing switch was masked while rules were active. It is not
+    /// consent to start sessions outside those rules after an update.
+    var guessUnassignedApps: Bool {
+        get { defaults.bool(forKey: Key.guessUnassignedApps) }
+        set { defaults.set(newValue, forKey: Key.guessUnassignedApps) }
+    }
+
+    var usesFocusDetector: Bool {
+        activityRuleAutomationEnabled ? guessUnassignedApps : autoSessionsEnabled
     }
 
     var activityRuleAutomationEnabled: Bool {
@@ -1368,7 +1380,7 @@ final class PersistenceStore {
                     Key.pendingAmbientPowerOwners,
                     Key.pendingPowerMetadataError, Key.activityRules,
                     Key.dailyGoalItems, Key.goalResultsByDay, Key.goalSnapshotsByDay, Key.goalsMigratedVersion,
-                    Key.activityRuleAutomationEnabled, Key.activityRuleVersion,
+                    Key.activityRuleAutomationEnabled, Key.guessUnassignedApps, Key.activityRuleVersion,
                     Key.automaticActivityRecord, Key.activityRuleCooldownUntil,
                     Key.workTypes, Key.savedActivities, Key.categoryChoices,
                     Key.idlePauseThreshold, Key.agentQuietPolicy, Key.agentUnattendedLimit, Key.labsHandOff, Key.countsAgentAppInFront,

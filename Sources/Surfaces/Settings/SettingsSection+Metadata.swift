@@ -65,7 +65,7 @@ extension SettingsSection {
                     "Auto-start breaks", "Auto-start next round after break",
                     "Play a sound when a round ends", "Break reminders during Pomodoro"]
         case .automatic:
-            return ["Guess sessions from the app in front", "Start automatic session after",
+            return ["Guess sessions from the app in front", "Guess sessions in apps without rules", "Start automatic session after",
                     "Count reading & AI tools with light typing", "Stop a paused automatic session after"]
         case .activities:
             return ["Use my activity rules", "Activity rules", "New Rule", "Activity name",
@@ -144,7 +144,7 @@ extension SettingsSection {
                                 .pomodoroIdleStartBehavior, .pomodoroOnSessionStop, .pomodoroPauseBehavior,
                                 .pomodoroAwayBehavior, .pomodoroHandOffBehavior, .pomodoroAutoStartBreak,
                                 .pomodoroAutoStartNextRound, .pomodoroWorkEndSound, .pomodoroBreakReminderPolicy]
-        case .automatic: return [.automaticSessions, .automaticStartDwell, .automaticQuietReading, .automaticGap]
+        case .automatic: return [.automaticSessions, .guessUnassignedApps, .automaticStartDwell, .automaticQuietReading, .automaticGap]
         case .activities: return [.activityRuleAutomation, .activityRules]
         case .appCategories: return [.appCategories]
         case .aiAgents:

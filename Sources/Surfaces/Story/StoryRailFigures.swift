@@ -42,6 +42,20 @@ enum StoryRailFigures {
         var total: Int { duringFocus + duringPauses + outside }
     }
 
+    /// Match the sidebar's printed total, including its per-part rounding.
+    /// Preserve sub-minute evidence when all the minute buckets are empty.
+    static func appUseFacts(_ evidence: StoryUsageBreakdown, handsOn: TimeInterval) -> [String] {
+        guard evidence.tracked > 0 else { return [] }
+        let rows = macRows(tracked: evidence.tracked, insideSessions: evidence.insideSessions,
+                           countedFocus: handsOn)
+        let total = rows.total > 0 ? TimeInterval(rows.total * 60) : evidence.tracked
+        var facts = ["\(Tokens.preciseDuration(total)) recorded app use"]
+        if rows.outside > 0 {
+            facts.append("\(Tokens.preciseDuration(TimeInterval(rows.outside * 60))) outside sessions")
+        }
+        return facts
+    }
+
     /// Recorded app use split three ways that add up to the whole.
     static func macRows(tracked: TimeInterval, insideSessions: TimeInterval,
                         countedFocus: TimeInterval) -> MacRows {

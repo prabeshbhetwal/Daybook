@@ -163,6 +163,7 @@ struct ProjectedDayStoryColumn: View {
     @StateObject private var disclosure = StoryDisclosureState()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettingsSection) private var openSettingsSection
     /// The measurement disclosure's key in the day's shared open set.
     static let summaryKey = "summary"
 
@@ -199,6 +200,18 @@ struct ProjectedDayStoryColumn: View {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if context == .main, projection.isCurrentDay, !isHistory, store.isTrackingEnabled,
+               let notice = store.ruleCoverageNotice(for: projection) {
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    Text(notice)
+                        .font(Tokens.Typography.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let openSettingsSection {
+                        Button("Review automation") { openSettingsSection(.activities) }
+                            .buttonStyle(StoryLinkStyle())
+                    }
+                }
             }
             StoryCorrectionNotice(store: store)
             if !projection.summaryFacts.isEmpty {
@@ -277,7 +290,10 @@ struct ProjectedDayStoryColumn: View {
 
     private var facts: [String] {
         var parts: [String] = []
-        if context == .underRow, projection.tracked > 0 {
+        if projection.focused > 0, projection.tracked > 0 {
+            parts += StoryRailFigures.appUseFacts(store.storyUsageBreakdown(on: projection.date),
+                                                  handsOn: store.storyHandsOnFocusSeconds(on: projection.date))
+        } else if context == .underRow, projection.tracked > 0 {
             parts.append("\(Tokens.duration(projection.tracked)) recorded app use")
         }
         if projection.recordedBreakSeconds > 0 {

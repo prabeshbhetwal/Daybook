@@ -83,8 +83,9 @@ enum ProvenanceCarryChecks: CheckSuite {
         let legacy = SelfTest.makeEngine(clock)
         legacy.store.activityRuleAutomationEnabled = false
         legacy.store.autoSessionsEnabled = true
-        legacy.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
-        expect(legacy.state == .running && legacy.activeProvenance == .manual,
+        legacy.transition(on: .appActivated(bundleID: "com.t3tools.t3code", name: "Example IDE"))
+        expect(legacy.state == .running && legacy.activeProvenance.origin == .automatic && !legacy.activeIsAuto
+               && legacy.activeDetectedApp == "com.t3tools.t3code",
                "the legacy work-app start read \(legacy.activeProvenance)", &problems)
         return problems
     }

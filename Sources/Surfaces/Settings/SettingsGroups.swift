@@ -6,6 +6,7 @@ struct SettingsGroups: View {
     @ObservedObject var model: SettingsModel
     /// The app chooser of the Daily goals panel.
     @State var choosingGoalApp = false
+    @State var choosingRuleCoverage = false
     let section: SettingsSection
     @Environment(\.focusInterfaceDensity) private var density
     @Environment(\.permissions) var permissions
@@ -241,8 +242,24 @@ struct SettingsGroups: View {
         VStack(alignment: .leading, spacing: layout.panelSpacing) {
             SurfacePanel(title: "Activity rules", layout: layout) {
                 toggleRow("Use my activity rules",
-                          detail: "Rules start a session only when none is running.",
-                          isOn: $model.activityRuleAutomationEnabled)
+                          detail: "Rules start a named session when none is running. Switching apps keeps the session open.",
+                          isOn: Binding(get: { model.activityRuleAutomationEnabled }, set: { enabled in
+                              if enabled && model.autoSessionsEnabled {
+                                  choosingRuleCoverage = true
+                              } else if enabled {
+                                  model.enableActivityRules(guessOtherApps: false)
+                              } else {
+                                  model.activityRuleAutomationEnabled = false
+                              }
+                          }))
+                    .confirmationDialog("What should happen in apps without a rule?",
+                                        isPresented: $choosingRuleCoverage, titleVisibility: .visible) {
+                        Button("Keep guessing in other work apps") { model.enableActivityRules(guessOtherApps: true) }
+                        Button("Use rules only") { model.enableActivityRules(guessOtherApps: false) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("With rules only, an app such as a code editor can record hours of use without starting a focus session.")
+                    }
                 if !model.isTrackingEnabled {
                     crossPageNotice(
                         "Record app use is off in Privacy & Data, so activity rules cannot observe apps to start sessions.",

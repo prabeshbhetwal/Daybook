@@ -19,7 +19,7 @@ extension SessionEngine {
         if state == .idle || (!carryingOn && activeWorkType == .unsorted) {
             activeWorkType = activeWorkType.startableOrFallback
         }
-        // A session begun by activation is the user's, not the app's guess.
+        // Fresh starts are not managed by the score detector.
         activeIsAuto = false
         activeAutomaticAction = nil
         if !carryingOn {

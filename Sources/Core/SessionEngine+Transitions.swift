@@ -60,7 +60,13 @@ extension SessionEngine {
             // all-off records foreground use without starting focus. A break
             // with no session is not an absence: nothing starts under it.
             if store.automationMode == .legacyHeuristic, activeBreak == nil,
-               categories.category(for: bundleID) == .work { beginFreshSession() }
+               categories.category(for: bundleID) == .work {
+                beginFreshSession()
+                // Activation is automatic even though the score detector
+                // does not own this session or its pause / stop decisions.
+                activeProvenance.origin = .automatic
+                activeDetectedApp = currentAppBundleID
+            }
         case (.idle, .resetSession):
             beginFreshSession()
             forceEmit = true

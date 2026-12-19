@@ -39,7 +39,8 @@ extension SettingsModel {
             continueWindow = FocusConstants.continueWindow
 
         case .automatic:
-            autoSessionsEnabled = false
+            autoSessionsEnabled = true
+            guessUnassignedApps = false
             autoStartDwell = FocusConstants.autoStartDwell
             autoSessionsIncludeQuietReading = true
             autoSessionPauseLimit = FocusConstants.defaultAutoSessionPauseLimit

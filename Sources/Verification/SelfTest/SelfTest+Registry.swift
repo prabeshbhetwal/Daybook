@@ -299,6 +299,7 @@ extension SelfTest {
             + UIChromeSettingsAuditFixChecks.tests
             + MASComplianceChecks.tests
             + UxPolishChecks.tests
+            + ActivityCategorisationChecks.coverageTests
     }
 
     /// SelfTest's own checks 1 to 107.

@@ -222,11 +222,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let usageSnapshot = store.effectiveUsageSnapshot ?? AppUsageSnapshot(archive: usage, tracker: tracker)
         let window = (start: moment.addingTimeInterval(-FocusConstants.focusWindow),
                       end: moment)
-        let score = FocusScorer(
+        let scorer = FocusScorer(
             purposeOverrides: engine.store.purposeOverrides,
             allowQuietFocusedApps: engine.store.autoSessionsIncludeQuietReading,
             watchedApps: store.currentWatchedApps)
-            .score(segments: usageSnapshot.sessions, activity: density.activity, window: window)
+        let score = scorer.score(segments: usageSnapshot.sessions, activity: density.activity, window: window)
 
         // Rebuilt each pass so a break length or start wait changed in settings
         // takes effect rather than being frozen at whatever it was on first use.
@@ -234,12 +234,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         detector.startDwell = engine.store.autoStartDwell
         // Learned per app: sessions the user keeps make the app quicker to
         // start for that app, sessions they undo make it slower.
-        detector.startThreshold = PurposeLearner(signals: engine.store.autoStartLearning)
-            .startThreshold(for: score.signals.dominantApp)
+        let learner = PurposeLearner(signals: engine.store.autoStartLearning)
+        detector.startThreshold = learner.startThreshold(for: score.signals.dominantApp)
 
-        if engine.store.automationMode == .activityRules {
-            detector.reset()
-            activityAutomation.observe(activityRuleInput(at: moment))
+        let rules = engine.store.automationMode == .activityRules ? activityRuleInput(at: moment) : nil
+        if let rules {
+            activityAutomation.observe(rules)
         } else {
             activityAutomation.cancel()
             store.presentActivityChoice(nil)
@@ -251,7 +251,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // declared Hand-Off.
         let absentFromDesk = screenLocked || machineSleeping || store.isAwaitingPresence
             || store.isAway || engine.isHandedOff
-        if engine.store.automationMode == .legacyHeuristic && !decisionPending && !store.isOnBreak && !absentFromDesk {
+        let mayEvaluate = engine.store.usesFocusDetector && !decisionPending && !store.isOnBreak && !absentFromDesk
+        if mayEvaluate, let rules, engine.state == .idle {
+            lastScoredApp = rules.foregroundBundleID
+            let decision = detector.evaluateUnassigned(
+                rules, visit: tracker.usageOverlaySessions().last, scorer: scorer,
+                activity: density.activity, learner: learner)
+            apply(decision)
+        } else if mayEvaluate && (engine.state == .idle || engine.activeProvenance.origin != .rule) {
             // `state != .idle` rather than `state.isRunning`: a session the
             // detector paused is still its session, and reporting it as gone
             // would make the detector discard the pause it is timing.
@@ -262,18 +269,16 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                                              enginePaused: engine.state.isPaused,
                                              holdQualifyingRun: store.isAgentActivelyWorking)
             apply(decision)
-        } else if engine.store.automationMode != .activityRules {
-            // While absent during an existing session, leave detector's
-            // ownership state alone so unlocking preserves it; when idle or
-            // disabled/pending/on-break, reset so stale dwell cannot fire later.
-            if !absentFromDesk || engine.state == .idle {
-                detector.reset()
-            }
+        } else if !absentFromDesk || engine.state == .idle {
+            // Never let the score detector manage a rule-owned session.
+            // An interruption discards pending time but preserves Undo.
+            detector.cancelQualification()
         }
         evaluateRewards(score: score, at: moment, usageSnapshot: usageSnapshot)
     }
 
     private func ruleConfigurationChanged() {
+        detector.cancelQualification()
         activityAutomation.cancel()
         store.presentActivityChoice(nil)
         scheduleAutomation()
@@ -367,7 +372,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             // table's guess.
             let workType = engine.categories.learnedWorkType(for: lastScoredApp) ?? guessedType
             // Nothing started, nothing to announce or learn from.
-            guard store.startAutomatically(workType: workType, name: name,
+            guard store.canApplyGuess(from: backdatedTo),
+                  store.startAutomatically(workType: workType, name: name,
                                            backdatedTo: backdatedTo, because: because) else { return }
             autoStartedFor = lastScoredApp
             // Deliberately not gated on `rewardsEnabled`: this is a notice about

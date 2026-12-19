@@ -948,6 +948,15 @@ struct SessionEntryCard: View {
                 inlineEditor
             }
             Divider()
+            if let origin, origin.lines.first?.kind == .rule {
+                OriginMark(text: origin)
+                if let tree = chronologyTree, tree.categories.count > 1 {
+                    Text("The rule names the session. The categories below show the apps you used.")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if let tree = chronologyTree, !tree.isEmpty {
                 if tree.categories.count > 1 {
                     SessionProportionBar(tree: tree)
