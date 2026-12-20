@@ -56,12 +56,24 @@ final class AgentActivityModel: ObservableObject {
         var candidates: [SetupCandidate]
     }
 
+    #if MAS_BUILD
+    static let unavailable = AgentActivityModel(
+        preferences: AgentActivityPreferences(defaults: MemoryDefaults.suite(named: "fc-agent-unavailable") ?? .standard),
+        archive: AgentActivityArchive(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("daybook-agent-unavailable", isDirectory: true)),
+        socketURL: nil,
+        startsReceiver: false,
+        allowsAdapters: false,
+        observesCalendarChanges: false,
+        prunesOnInit: false)
+    #else
     static let unavailable = AgentActivityModel(
         preferences: AgentActivityPreferences(defaults: MemoryDefaults.suite(named: "fc-agent-unavailable") ?? .standard),
         archive: AgentActivityArchive(directory: FileManager.default.temporaryDirectory
             .appendingPathComponent("daybook-agent-unavailable", isDirectory: true)),
         socketURL: nil,
         startsReceiver: false)
+    #endif
 
     let preferences: AgentActivityPreferences
     let archive: AgentActivityArchive
@@ -74,20 +86,36 @@ final class AgentActivityModel: ObservableObject {
     private let now: () -> Date
     private let calendar: () -> Calendar
     private let startsReceiver: Bool
-    #if !MAS_BUILD
+    #if MAS_BUILD
+    private let allowsAdapters: Bool
+    #else
     private var receiver: AgentEventReceiver?
     private var t3ReadPending = false
     private var t3ReadStartedAt: Date?
     private var t3ReadToken = 0
     private let t3ReadStaleTimeout: TimeInterval = 15
+    private var t3ActiveHandle: T3AgentPresenceReader.ActiveReadHandle?
+    private lazy var t3ReadQueues: [DispatchQueue] = [
+        DispatchQueue(label: "com.prabesh.daybook.t3-presence.0", qos: .utility),
+        DispatchQueue(label: "com.prabesh.daybook.t3-presence.1", qos: .utility),
+    ]
+    private var t3ReadLaneBusy = [false, false]
+    private var t3InFlightCount = 0
+    private let maxConcurrentT3Reads = 2
     private var t3TrackingGeneration = 0
     private var t3LastAttempt: Date?
     private var t3LastConfirmation: Date?
     private var t3WorkSince: Date?
+
+    var t3InFlightReadCount: Int { t3InFlightCount }
     #endif
     private let clearGenerationLock = NSLock()
     private var clearGeneration = 0
     private var lastPruneDay: Date?
+    private var lastPruneFailureDay: Date?
+    private var consecutivePruneFailures = 0
+    private var nextPruneRetryAt: Date?
+    private(set) var pruneAttemptCount = 0
     private var lastTickSecond: Int = 0
     private var calendarObserver: NSObjectProtocol?
 
@@ -115,19 +143,26 @@ final class AgentActivityModel: ObservableObject {
          archive: AgentActivityArchive,
          socketURL: URL?,
          startsReceiver: Bool = false,
+         allowsAdapters: Bool = true,
+         observesCalendarChanges: Bool = false,
+         prunesOnInit: Bool = true,
          policy: AgentActivityEngine.Policy = .default,
          now: @escaping () -> Date = Date.init,
          calendar: @escaping () -> Calendar = { Calendar.current }) {
         self.preferences = preferences
         self.archive = archive
-        self.socketURL = socketURL
+        self.socketURL = nil
         self.startsReceiver = false
+        self.allowsAdapters = allowsAdapters
         self.now = now
         self.calendar = calendar
 
-        let enabled = preferences.enabledAdapterIDs
+        let enabled: Set<String> = allowsAdapters ? preferences.enabledAdapterIDs : []
         self.enabledAdapterIDs = enabled
-        self.engine = AgentActivityEngine(now: now, policy: policy, enabledAdapterIDs: enabled.subtracting([AgentAdapterRegistry.t3CodeID]))
+        self.engine = AgentActivityEngine(
+            now: now,
+            policy: policy,
+            enabledAdapterIDs: enabled.subtracting([AgentAdapterRegistry.t3CodeID]))
         self.engine.onIntervalRecorded = { [weak self] interval in
             guard let self else { return }
             do {
@@ -136,12 +171,21 @@ final class AgentActivityModel: ObservableObject {
                 Diagnostics.log("failed to persist agent activity interval: \(error)")
             }
         }
-        pruneOncePerDayIfNeeded()
+        if prunesOnInit {
+            pruneOncePerDayIfNeeded()
+        }
         if let bounds = SessionRecord.dayBounds(now(), calendar: calendar()) {
             let todayClosed = archive.intervals(in: DateInterval(start: bounds.start, end: bounds.end))
             engine.loadRecordedIntervals(todayClosed)
         }
         publishState()
+
+        if observesCalendarChanges {
+            calendarObserver = NotificationCenter.default.addObserver(
+                forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+                self?.refresh(pruneIfNeeded: true)
+            }
+        }
     }
     #else
     init(preferences: AgentActivityPreferences,
@@ -208,6 +252,7 @@ final class AgentActivityModel: ObservableObject {
             NotificationCenter.default.removeObserver(observer)
         }
         #if !MAS_BUILD
+        t3ActiveHandle?.cancel()
         receiver?.stop()
         #endif
     }
@@ -215,7 +260,17 @@ final class AgentActivityModel: ObservableObject {
     static func live(defaults: UserDefaults = .standard,
                      dataDirectory: URL = SessionArchive.defaultDirectory) -> AgentActivityModel {
         #if MAS_BUILD
-        return .unavailable
+        let runningSelfTestOnLiveDir =
+            ProcessInfo.processInfo.arguments.contains("--selftest")
+            && JournalFile.cleanPath(for: dataDirectory) == JournalFile.cleanPath(for: SessionArchive.defaultDirectory)
+        return AgentActivityModel(
+            preferences: AgentActivityPreferences(defaults: defaults),
+            archive: AgentActivityArchive(directory: dataDirectory.appendingPathComponent(AgentActivityArchive.folderName)),
+            socketURL: nil,
+            startsReceiver: false,
+            allowsAdapters: false,
+            observesCalendarChanges: !runningSelfTestOnLiveDir,
+            prunesOnInit: !runningSelfTestOnLiveDir)
         #else
         let installer = AgentAdapterInstaller(
             adaptersRoot: dataDirectory.appendingPathComponent(AgentAdapterInstaller.folderName, isDirectory: true))
@@ -450,6 +505,9 @@ final class AgentActivityModel: ObservableObject {
     }
 
     func setAdapterEnabled(_ enabled: Bool, id: String) {
+        #if MAS_BUILD
+        guard allowsAdapters else { return }
+        #endif
         preferences.setEnabled(enabled, for: id)
         let updated = preferences.enabledAdapterIDs
         if !updated.contains(AgentAdapterRegistry.t3CodeID) { resetT3Presence() }
@@ -541,6 +599,9 @@ final class AgentActivityModel: ObservableObject {
         do {
             _ = try archive.clearAll()
             clearHistoryError = nil
+            lastPruneFailureDay = nil
+            consecutivePruneFailures = 0
+            nextPruneRetryAt = nil
             engine.clearRecordedIntervals(at: clearMoment)
             objectWillChange.send()
             publishState()
@@ -628,26 +689,36 @@ final class AgentActivityModel: ObservableObject {
         if t3ReadPending {
             let elapsed = t3ReadStartedAt.map { moment.timeIntervalSince($0) }
             if elapsed == nil || elapsed! >= t3ReadStaleTimeout || elapsed! < 0 {
+                t3ActiveHandle?.cancel()
+                t3ActiveHandle = nil
                 t3ReadPending = false
                 t3ReadStartedAt = nil
                 t3ReadToken &+= 1
             }
         }
         let age = t3LastAttempt.map { moment.timeIntervalSince($0) } ?? .infinity
-        if (age < 0 || age >= 5), !t3ReadPending {
+        if (age < 0 || age >= 5), !t3ReadPending, t3InFlightCount < maxConcurrentT3Reads,
+           let lane = t3ReadLaneBusy.firstIndex(of: false) {
+            let handle = T3AgentPresenceReader.ActiveReadHandle()
+            t3ActiveHandle = handle
+            t3ReadLaneBusy[lane] = true
+            t3InFlightCount += 1
             t3ReadPending = true
             t3ReadStartedAt = moment
             t3ReadToken &+= 1
             let token = t3ReadToken
             t3LastAttempt = moment
             let generation = t3TrackingGeneration
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                let reading = T3AgentPresenceReader.read(in: directory)
+            t3ReadQueues[lane].async { [weak self] in
+                let reading = T3AgentPresenceReader.read(in: directory, handle: handle)
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
+                    self.t3ReadLaneBusy[lane] = false
+                    self.t3InFlightCount = max(0, self.t3InFlightCount - 1)
                     guard self.t3ReadToken == token else { return }
                     self.t3ReadPending = false
                     self.t3ReadStartedAt = nil
+                    self.t3ActiveHandle = nil
                     guard self.t3TrackingGeneration == generation,
                           (0...10).contains(self.now().timeIntervalSince(moment)) else { return }
                     switch reading {
@@ -692,7 +763,9 @@ final class AgentActivityModel: ObservableObject {
 
     func resetT3Presence() {
         #if !MAS_BUILD
-        let hadPendingRead = t3ReadPending || t3ReadStartedAt != nil
+        t3ActiveHandle?.cancel()
+        let hadPendingRead = t3ReadPending || t3ReadStartedAt != nil || t3ActiveHandle != nil
+        t3ActiveHandle = nil
         t3ReadPending = false
         t3ReadStartedAt = nil
         t3ReadToken &+= 1
@@ -718,6 +791,7 @@ final class AgentActivityModel: ObservableObject {
 
     func shutdown() {
         #if !MAS_BUILD
+        resetT3Presence()
         receiver?.stop()
         #endif
         if isListening { isListening = false }
@@ -789,16 +863,39 @@ final class AgentActivityModel: ObservableObject {
         let current = now()
         let today = calendar().startOfDay(for: current)
         guard lastPruneDay != today else { return }
-        do {
-            let removed = try archive.pruneReportingErrors(
-                olderThan: ActivityConstants.defaultBeatRetentionDays,
-                now: current)
-            lastPruneDay = today
-            if removed > 0 {
+        if lastPruneFailureDay != nil && lastPruneFailureDay != today {
+            consecutivePruneFailures = 0
+            nextPruneRetryAt = nil
+        }
+        if let retryAt = nextPruneRetryAt {
+            if retryAt.timeIntervalSince(current) > 3_600 {
+                nextPruneRetryAt = nil
+            } else if current < retryAt {
+                return
+            }
+        }
+        pruneAttemptCount += 1
+        let outcome = archive.prune(
+            olderThan: ActivityConstants.defaultBeatRetentionDays,
+            now: current)
+        if let error = outcome.error {
+            lastPruneFailureDay = today
+            consecutivePruneFailures += 1
+            let exponent = min(consecutivePruneFailures - 1, 6)
+            let cooldown = min(3_600.0, 60.0 * pow(2.0, Double(exponent)))
+            nextPruneRetryAt = current.addingTimeInterval(cooldown)
+            Diagnostics.log("failed to prune agent activity archive: \(error)")
+            if outcome.removed > 0 {
                 objectWillChange.send()
             }
-        } catch {
-            Diagnostics.log("failed to prune agent activity archive: \(error)")
+        } else {
+            lastPruneDay = today
+            lastPruneFailureDay = nil
+            consecutivePruneFailures = 0
+            nextPruneRetryAt = nil
+            if outcome.removed > 0 {
+                objectWillChange.send()
+            }
         }
     }
 

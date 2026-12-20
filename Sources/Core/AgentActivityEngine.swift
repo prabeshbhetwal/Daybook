@@ -223,6 +223,9 @@ final class AgentActivityEngine {
     private var seenFingerprints: Set<String> = []
     private var fingerprintOrder: [String] = []
     private var lastWallClock: Date?
+    /// Monotonic lower bound set by `clearRecordedIntervals(at:)`. No interval
+    /// or waiting start may accrue or be emitted before this timestamp.
+    private(set) var historyClearedAt: Date?
 
     private static let defaultUnkeyedWaitID = "__default__"
 
@@ -255,18 +258,17 @@ final class AgentActivityEngine {
         var all = recordedIntervals
         for tracked in sessions.values {
             guard let open = tracked.openInterval else { continue }
-            let end = max(open.start, at)
-            if end > open.start {
-                all.append(AgentActivityInterval(
-                    sessionKey: tracked.snapshot.key,
-                    providerDisplayName: tracked.snapshot.providerDisplayName,
-                    adapterID: tracked.snapshot.adapterID,
-                    kind: open.kind,
-                    certainty: .confirmed,
-                    start: open.start,
-                    end: end,
-                    workspace: tracked.snapshot.workspace))
-            }
+            let start = clampedToClearFloor(open.start)
+            guard at > start else { continue }
+            all.append(AgentActivityInterval(
+                sessionKey: tracked.snapshot.key,
+                providerDisplayName: tracked.snapshot.providerDisplayName,
+                adapterID: tracked.snapshot.adapterID,
+                kind: open.kind,
+                certainty: .confirmed,
+                start: start,
+                end: at,
+                workspace: tracked.snapshot.workspace))
         }
         return all
     }
@@ -276,6 +278,8 @@ final class AgentActivityEngine {
         sessions.values.compactMap { tracked -> AgentAttentionItem? in
             guard case .waiting(let since, let pending) = tracked.snapshot.state,
                   let oldest = pending.min(by: { $0.openedAt < $1.openedAt }) else { return nil }
+            let clampedSince = clampedToClearFloor(since)
+            let clampedOldest = clampedToClearFloor(oldest.openedAt)
             return AgentAttentionItem(
                 id: tracked.snapshot.id,
                 sessionKey: tracked.snapshot.key,
@@ -286,7 +290,7 @@ final class AgentActivityEngine {
                 workspacePath: tracked.snapshot.workspace?.path,
                 primaryWaitKind: oldest.kind,
                 pendingCount: pending.count,
-                waitingSince: min(since, oldest.openedAt),
+                waitingSince: min(clampedSince, clampedOldest),
                 sessionLink: tracked.snapshot.sessionLink)
         }
         .sorted { lhs, rhs in
@@ -306,7 +310,7 @@ final class AgentActivityEngine {
                 providerDisplayName: tracked.snapshot.providerDisplayName,
                 mode: tracked.snapshot.key.mode,
                 workspaceName: tracked.snapshot.workspace?.displayName,
-                workingSince: since,
+                workingSince: clampedToClearFloor(since),
                 sessionLink: tracked.snapshot.sessionLink)
         }
         .sorted { lhs, rhs in
@@ -468,7 +472,11 @@ final class AgentActivityEngine {
 
     /// Marks all sessions belonging to a lost source instance as `.unknown`
     /// (not `.resolved`) with `.uncertainEnded` intervals.
-    func handleSourceDisconnected(provider: String, mode: AgentMode? = nil, sourceInstance: String, at moment: Date? = nil) {
+    func handleSourceDisconnected(provider: String,
+                                  mode: AgentMode? = nil,
+                                  sourceInstance: String,
+                                  adapterID: String? = nil,
+                                  at moment: Date? = nil) {
         let at = moment ?? now()
         for key in Array(sessions.keys) {
             guard key.provider == provider,
@@ -476,6 +484,12 @@ final class AgentActivityEngine {
                   mode == nil || key.mode == mode,
                   var tracked = sessions[key],
                   !tracked.snapshot.state.isEnded else { continue }
+            if let adapterID {
+                guard tracked.snapshot.adapterID == adapterID else { continue }
+            } else if AgentAdapterRegistry.isCustomAdapterID(tracked.snapshot.adapterID),
+                      AgentAdapterRegistry.reservedBuiltInAdapterIDs.contains(provider) {
+                continue
+            }
             markUnknown(&tracked, at: max(tracked.snapshot.lastEventAt, at), reason: .sourceDisconnected)
             sessions[key] = tracked
         }
@@ -499,22 +513,37 @@ final class AgentActivityEngine {
     func restoreSnapshotsAfterRestart(_ saved: [AgentSessionSnapshot], at moment: Date? = nil) {
         let at = moment ?? now()
         lastWallClock = at
-        for var snap in saved {
-            if !AgentAdapterRegistry.isCustomAdapterID(snap.adapterID) {
-                snap.sessionLink = nil
-            }
-            if let authoritative = AgentAdapterRegistry.authoritativeCapabilities(
+        for snap in saved {
+            let canonicalKey = AgentSessionKey(
+                adapterID: snap.adapterID,
+                provider: snap.key.provider,
+                mode: snap.key.mode,
+                sourceInstance: snap.key.sourceInstance,
+                sessionID: snap.key.sessionID)
+            let sanitizedLink = AgentAdapterRegistry.isCustomAdapterID(snap.adapterID) ? snap.sessionLink : nil
+            let resolvedCapabilities = AgentAdapterRegistry.authoritativeCapabilities(
                 forAdapterID: snap.adapterID,
-                mode: snap.key.mode) {
-                snap.capabilities = authoritative
-            }
+                mode: canonicalKey.mode) ?? snap.capabilities
+            let restoredState: AgentSessionState
             if snap.state.isWorking || snap.state.isWaiting {
-                snap.state = .unknown(since: snap.lastEventAt, reason: .appRestarted)
+                restoredState = .unknown(since: snap.lastEventAt, reason: .appRestarted)
+            } else {
+                restoredState = snap.state
             }
-            sessions[snap.key] = TrackedSession(
-                snapshot: snap,
+            let normalized = AgentSessionSnapshot(
+                key: canonicalKey,
+                adapterID: snap.adapterID,
+                providerDisplayName: snap.providerDisplayName,
+                state: restoredState,
+                workspace: snap.workspace,
+                sessionLink: sanitizedLink,
+                capabilities: resolvedCapabilities,
+                lastEventAt: snap.lastEventAt,
+                lastObservedAt: snap.lastObservedAt)
+            sessions[canonicalKey] = TrackedSession(
+                snapshot: normalized,
                 openInterval: nil,
-                lastEventTimestamp: snap.lastEventAt,
+                lastEventTimestamp: normalized.lastEventAt,
                 pendingByID: [:],
                 resolvedTombstones: [:])
         }
@@ -543,26 +572,49 @@ final class AgentActivityEngine {
     }
 
     /// Clears recorded intervals (e.g. when user clears agent activity data)
-    /// and re-anchors live open intervals at `anchor` so pre-clear time is
-    /// discarded immediately and cannot be resurrected when sessions later close.
+    /// and re-anchors live open intervals and pending waits at `anchor` so
+    /// pre-clear time is discarded immediately and cannot be resurrected when
+    /// delayed events arrive or sessions later close.
     func clearRecordedIntervals(at moment: Date? = nil) {
         let anchor = moment ?? now()
+        let floor = max(historyClearedAt ?? .distantPast, anchor)
+        historyClearedAt = floor
         recordedIntervals.removeAll()
         for key in Array(sessions.keys) {
             guard var tracked = sessions[key] else { continue }
             var modified = false
-            if var open = tracked.openInterval, open.start < anchor {
-                open.start = anchor
+            if var open = tracked.openInterval, open.start < floor {
+                open.start = floor
                 tracked.openInterval = open
                 modified = true
             }
+            if !tracked.pendingByID.isEmpty {
+                var updatedPending: [String: PendingAgentWait] = [:]
+                for (reqID, wait) in tracked.pendingByID {
+                    if wait.openedAt < floor {
+                        updatedPending[reqID] = PendingAgentWait(
+                            requestID: wait.requestID,
+                            kind: wait.kind,
+                            openedAt: floor,
+                            turnID: wait.turnID)
+                        modified = true
+                    } else {
+                        updatedPending[reqID] = wait
+                    }
+                }
+                tracked.pendingByID = updatedPending
+            }
             switch tracked.snapshot.state {
-            case .working(let since) where since < anchor:
-                tracked.snapshot.state = .working(since: anchor)
+            case .working(let since) where since < floor:
+                tracked.snapshot.state = .working(since: floor)
                 modified = true
-            case .waiting(let since, let pending) where since < anchor:
-                tracked.snapshot.state = .waiting(since: max(since, anchor), pending: pending)
-                modified = true
+            case .waiting(let since, let existingPending):
+                let clampedPending = sortedPending(tracked.pendingByID)
+                let clampedSince = max(since, floor)
+                if clampedSince != since || clampedPending != existingPending {
+                    tracked.snapshot.state = .waiting(since: clampedSince, pending: clampedPending)
+                    modified = true
+                }
             default:
                 break
             }
@@ -603,6 +655,7 @@ final class AgentActivityEngine {
             if isOutOfOrder { return .staleOutOfOrderIgnored }
             tracked.lastEventTimestamp = ts
             tracked.snapshot.lastEventAt = ts
+            let workingStart = clampedToClearFloor(ts)
 
             // If a provider without correlated request IDs (only the synthetic default wait)
             // signals active tool execution/progress, that proves the unkeyed prompt closed.
@@ -613,8 +666,8 @@ final class AgentActivityEngine {
                    !tracked.snapshot.capabilities.supportsParallelRequests {
                     tracked.pendingByID.removeValue(forKey: only.requestID)
                     closeOpenInterval(&tracked, at: ts, certainty: .confirmed)
-                    openInterval(&tracked, kind: .working, at: ts)
-                    tracked.snapshot.state = .working(since: ts)
+                    openInterval(&tracked, kind: .working, at: workingStart)
+                    tracked.snapshot.state = .working(since: workingStart)
                     return .applied
                 }
                 // Parallel correlated waits remain blocked until resolved by ID.
@@ -626,8 +679,8 @@ final class AgentActivityEngine {
                 return .applied
             }
             closeOpenInterval(&tracked, at: ts, certainty: .confirmed)
-            openInterval(&tracked, kind: .working, at: ts)
-            tracked.snapshot.state = .working(since: ts)
+            openInterval(&tracked, kind: .working, at: workingStart)
+            tracked.snapshot.state = .working(since: workingStart)
             return .applied
 
         case .waitOpened:
@@ -651,16 +704,21 @@ final class AgentActivityEngine {
             }
 
             let wasWaiting = !tracked.pendingByID.isEmpty
-            let pending = PendingAgentWait(requestID: reqID, kind: kind, openedAt: ts, turnID: event.turnID)
+            let clampedOpenedAt = clampedToClearFloor(ts)
+            let pending = PendingAgentWait(
+                requestID: reqID,
+                kind: kind,
+                openedAt: clampedOpenedAt,
+                turnID: event.turnID)
             tracked.pendingByID[reqID] = pending
 
             if !wasWaiting {
                 // Transition from working/idle/unknown into confirmed waiting.
                 closeOpenInterval(&tracked, at: ts, certainty: .confirmed)
-                openInterval(&tracked, kind: .waiting(kind), at: ts)
+                openInterval(&tracked, kind: .waiting(kind), at: clampedOpenedAt)
             }
             let sorted = sortedPending(tracked.pendingByID)
-            let waitStart = sorted.first?.openedAt ?? ts
+            let waitStart = clampedToClearFloor(sorted.first?.openedAt ?? clampedOpenedAt)
             tracked.snapshot.state = .waiting(since: waitStart, pending: sorted)
             return .applied
 
@@ -684,10 +742,10 @@ final class AgentActivityEngine {
                 return isOutOfOrder ? .staleOutOfOrderIgnored : .applied
             }
 
-            let effectiveEnd = max(resolvedWait.openedAt, ts)
-            if effectiveEnd >= tracked.lastEventTimestamp {
-                tracked.lastEventTimestamp = effectiveEnd
-                tracked.snapshot.lastEventAt = effectiveEnd
+            let effectiveEnd = max(resolvedWait.openedAt, clampedToClearFloor(ts))
+            if ts >= tracked.lastEventTimestamp {
+                tracked.lastEventTimestamp = ts
+                tracked.snapshot.lastEventAt = ts
             }
 
             if tracked.pendingByID.isEmpty {
@@ -706,7 +764,7 @@ final class AgentActivityEngine {
             } else {
                 // Other pending requests are STILL blocked: session remains waiting!
                 let remaining = sortedPending(tracked.pendingByID)
-                let oldestStart = remaining.first?.openedAt ?? effectiveEnd
+                let oldestStart = clampedToClearFloor(remaining.first?.openedAt ?? effectiveEnd)
                 tracked.snapshot.state = .waiting(since: oldestStart, pending: remaining)
             }
             return .applied
@@ -759,21 +817,33 @@ final class AgentActivityEngine {
         tracked.snapshot.lastEventAt = clamped
     }
 
+    private func clampedToClearFloor(_ date: Date) -> Date {
+        if let clearedAt = historyClearedAt {
+            return max(date, clearedAt)
+        }
+        return date
+    }
+
     private func openInterval(_ tracked: inout TrackedSession, kind: AgentActivityIntervalKind, at start: Date) {
-        tracked.openInterval = OpenInterval(kind: kind, start: start)
+        let clampedStart = clampedToClearFloor(start)
+        tracked.openInterval = OpenInterval(kind: kind, start: clampedStart)
     }
 
     private func closeOpenInterval(_ tracked: inout TrackedSession, at end: Date, certainty: AgentIntervalCertainty) {
         guard let open = tracked.openInterval else { return }
         tracked.openInterval = nil
-        guard end > open.start else { return }
+        if let clearedAt = historyClearedAt, end <= clearedAt {
+            return
+        }
+        let effectiveStart = clampedToClearFloor(open.start)
+        guard end > effectiveStart else { return }
         let interval = AgentActivityInterval(
             sessionKey: tracked.snapshot.key,
             providerDisplayName: tracked.snapshot.providerDisplayName,
             adapterID: tracked.snapshot.adapterID,
             kind: open.kind,
             certainty: certainty,
-            start: open.start,
+            start: effectiveStart,
             end: end,
             workspace: tracked.snapshot.workspace)
         recordedIntervals.append(interval)

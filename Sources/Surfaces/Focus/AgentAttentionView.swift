@@ -11,7 +11,7 @@ enum AgentAttentionPresentation {
     }
 
     static func verifiedSessionLink(for item: AgentAttentionItem) -> VerifiedSessionLink? {
-        guard item.adapterID == AgentAdapterRegistry.customAdapterID,
+        guard AgentAdapterRegistry.isCustomAdapterID(item.adapterID),
               let link = item.sessionLink,
               let validated = AgentSessionLink(url: link.url, label: link.label),
               let url = URL(string: validated.url) else {
@@ -22,6 +22,14 @@ enum AgentAttentionPresentation {
             label: validated.label ?? "Open",
             destination: validated.destinationSummary
         )
+    }
+
+    static func adapterBadge(for item: AgentAttentionItem) -> String? {
+        AgentAdapterRegistry.isCustomAdapterID(item.adapterID) ? "Custom tool" : nil
+    }
+
+    static func adapterBadge(for item: AgentWorkingItem) -> String? {
+        AgentAdapterRegistry.isCustomAdapterID(item.adapterID) ? "Custom tool" : nil
     }
 
     static func title(for item: AgentAttentionItem) -> String {
@@ -55,10 +63,18 @@ enum AgentAttentionPresentation {
     static func workingSummary(_ items: [AgentWorkingItem]) -> String? {
         guard !items.isEmpty else { return nil }
         let labels = items.prefix(2).map { item -> String in
-            if let ws = item.workspaceName, !ws.isEmpty {
+            let badge = adapterBadge(for: item)
+            let workspace = item.workspaceName.flatMap { $0.isEmpty ? nil : $0 }
+            switch (badge, workspace) {
+            case (let badge?, let ws?):
+                return "\(item.providerDisplayName) (\(badge) · \(ws))"
+            case (let badge?, nil):
+                return "\(item.providerDisplayName) (\(badge))"
+            case (nil, let ws?):
                 return "\(item.providerDisplayName) (\(ws))"
+            case (nil, nil):
+                return item.providerDisplayName
             }
-            return item.providerDisplayName
         }
         let remainder = items.count - labels.count
         let suffix = remainder > 0 ? " +\(remainder)" : ""
@@ -168,14 +184,20 @@ struct AgentAttentionCard: View {
 
     private func waitingRow(_ item: AgentAttentionItem, now: Date) -> some View {
         let title = AgentAttentionPresentation.title(for: item)
+        let badge = AgentAttentionPresentation.adapterBadge(for: item)
         let verifiedLink = AgentAttentionPresentation.verifiedSessionLink(for: item)
         return HStack(alignment: .top, spacing: Tokens.Space.s) {
             VStack(alignment: .leading, spacing: 2.zoomed) {
-                Text(title)
-                    .font(Tokens.Typography.rowTitle)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(title)
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
+                    Text(title)
+                        .font(Tokens.Typography.rowTitle)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(title)
+                    if let badge {
+                        CustomAdapterBadge(text: badge)
+                    }
+                }
                 Text(durations: AgentAttentionPresentation.detail(for: item, now: now))
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
@@ -231,13 +253,19 @@ struct AgentAttentionStrip: View {
             }
             ForEach(store.agentAttentionItems) { item in
                 let title = AgentAttentionPresentation.title(for: item)
+                let badge = AgentAttentionPresentation.adapterBadge(for: item)
                 let verifiedLink = AgentAttentionPresentation.verifiedSessionLink(for: item)
                 HStack(spacing: Tokens.Space.m) {
-                    Text(title)
-                        .font(Tokens.Typography.rowTitle)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help(title)
+                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
+                        Text(title)
+                            .font(Tokens.Typography.rowTitle)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .help(title)
+                        if let badge {
+                            CustomAdapterBadge(text: badge)
+                        }
+                    }
                     Text(durations: AgentAttentionPresentation.detail(for: item, now: now))
                         .font(Tokens.Typography.body.monospacedDigit())
                         .foregroundStyle(StoryStyle.supportingInk)
@@ -298,5 +326,22 @@ struct AgentAttentionStrip: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agents waiting for your attention")
+    }
+}
+
+private struct CustomAdapterBadge: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(Tokens.Typography.pill)
+            .foregroundStyle(StoryStyle.supportingInk)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, Tokens.Space.xs)
+            .padding(.vertical, 2.zoomed)
+            .background(Tokens.Colour.elevated, in: Capsule())
+            .overlay(Capsule().strokeBorder(StoryStyle.line))
+            .accessibilityLabel("Source: \(text)")
     }
 }

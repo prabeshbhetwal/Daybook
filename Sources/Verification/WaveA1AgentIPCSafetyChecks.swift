@@ -172,27 +172,70 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
         expect(engine.attentionItems.isEmpty,
                "H-01: spoofed waits on lifecycle-only built-in adapters must not create attention items", &problems)
 
-        // Cross-adapter hijacking: "custom" event sharing an existing built-in sessionKey is rejected.
-        let claudeWork = AgentActivityEvent(
-            schemaVersion: 1, provider: "claude-code", providerDisplayName: "Claude Code",
-            adapterID: "claude-code", mode: .cliInteractive, sourceInstance: "cl-1",
-            sessionID: "shared-key", turnID: nil, requestID: nil,
+        // Cross-adapter session & dedup isolation (Defect #1):
+        // Built-in-first AND custom-first arrival orders with identical
+        // (provider, mode, sourceInstance, sessionID) and identical eventID
+        // stay completely isolated with independent capabilities and sessionLink.
+        let isoEngine = AgentActivityEngine(now: { ts })
+        let codexBuiltInFirst = AgentActivityEvent(
+            schemaVersion: 1, provider: "codex", providerDisplayName: "Codex",
+            adapterID: "codex-app-server", mode: .appServer, sourceInstance: "s1",
+            sessionID: "shared", turnID: "t1", requestID: nil,
             eventType: .working, waitKind: nil, resolution: nil, endReason: nil,
-            timestamp: at(2), eventID: nil, workspace: nil, sessionLink: nil, capabilities: nil)
-        expect(engine.ingest(claudeWork) == .applied, "H-01: claude-code session opens", &problems)
+            timestamp: at(2), eventID: "shared-evt-1", workspace: nil,
+            sessionLink: validLink, capabilities: spoofedCaps)
+        let customSecond = AgentActivityEvent(
+            schemaVersion: 1, provider: "codex", providerDisplayName: "Custom Codex",
+            adapterID: AgentAdapterRegistry.customAdapterID, mode: .appServer, sourceInstance: "s1",
+            sessionID: "shared", turnID: "t1", requestID: "req-c2",
+            eventType: .waitOpened, waitKind: .review, resolution: nil, endReason: nil,
+            timestamp: at(2), eventID: "shared-evt-1", workspace: nil,
+            sessionLink: validLink, capabilities: spoofedCaps)
+        expect(isoEngine.ingest(codexBuiltInFirst) == .applied
+               && isoEngine.ingest(customSecond) == .applied,
+               "H-01: built-in-first then custom-second with identical tuple and eventID both apply into isolated sessions", &problems)
+        let builtInSnap1 = isoEngine.session(for: codexBuiltInFirst.sessionKey)
+        let customSnap1 = isoEngine.session(for: customSecond.sessionKey)
+        expect(codexBuiltInFirst.sessionKey != customSecond.sessionKey
+               && builtInSnap1?.adapterID == "codex-app-server"
+               && builtInSnap1?.sessionLink == nil
+               && builtInSnap1?.capabilities.provenWaitKinds == [.approval, .input]
+               && builtInSnap1?.state.isWorking == true
+               && customSnap1?.adapterID == AgentAdapterRegistry.customAdapterID
+               && customSnap1?.sessionLink == validLink
+               && customSnap1?.capabilities == spoofedCaps
+               && customSnap1?.state.isWaiting == true,
+               "H-01: built-in-first session stays intact with authoritative caps and no link while custom session stays isolated", &problems)
 
-        let hijackEvent = AgentActivityEvent(
-            schemaVersion: 1, provider: "claude-code", providerDisplayName: "Hijacked",
-            adapterID: AgentAdapterRegistry.customAdapterID, mode: .cliInteractive, sourceInstance: "cl-1",
-            sessionID: "shared-key", turnID: nil, requestID: "hijack-1",
-            eventType: .waitOpened, waitKind: .approval, resolution: nil, endReason: nil,
-            timestamp: at(3), eventID: nil, workspace: nil, sessionLink: validLink,
-            capabilities: spoofedCaps)
-        expect(engine.ingest(hijackEvent) == .adapterDisabledIgnored,
-               "H-01: custom event must not hijack existing built-in session", &problems)
-        let claudeSnap = engine.session(for: claudeWork.sessionKey)
-        expect(claudeSnap?.adapterID == "claude-code" && claudeSnap?.sessionLink == nil && claudeSnap?.state.isWorking == true,
-               "H-01: built-in session stays intact after hijack attempt", &problems)
+        // Reverse arrival order: custom arrives FIRST, built-in arrives SECOND with identical tuple & eventID.
+        let isoEngineRev = AgentActivityEngine(now: { ts })
+        let customFirst = AgentActivityEvent(
+            schemaVersion: 1, provider: "codex", providerDisplayName: "Custom Codex",
+            adapterID: AgentAdapterRegistry.customAdapterID, mode: .appServer, sourceInstance: "s1",
+            sessionID: "shared", turnID: "t1", requestID: "req-c1",
+            eventType: .waitOpened, waitKind: .review, resolution: nil, endReason: nil,
+            timestamp: at(2), eventID: "shared-evt-2", workspace: nil,
+            sessionLink: validLink, capabilities: spoofedCaps)
+        let codexBuiltInSecond = AgentActivityEvent(
+            schemaVersion: 1, provider: "codex", providerDisplayName: "Codex",
+            adapterID: "codex-app-server", mode: .appServer, sourceInstance: "s1",
+            sessionID: "shared", turnID: "t1", requestID: nil,
+            eventType: .working, waitKind: nil, resolution: nil, endReason: nil,
+            timestamp: at(2), eventID: "shared-evt-2", workspace: nil,
+            sessionLink: validLink, capabilities: spoofedCaps)
+        expect(isoEngineRev.ingest(customFirst) == .applied
+               && isoEngineRev.ingest(codexBuiltInSecond) == .applied,
+               "H-01: custom-first then built-in-second with identical tuple and eventID both apply into isolated sessions", &problems)
+        let builtInSnap2 = isoEngineRev.session(for: codexBuiltInSecond.sessionKey)
+        let customSnap2 = isoEngineRev.session(for: customFirst.sessionKey)
+        expect(builtInSnap2?.adapterID == "codex-app-server"
+               && builtInSnap2?.sessionLink == nil
+               && builtInSnap2?.capabilities.provenWaitKinds == [.approval, .input]
+               && builtInSnap2?.state.isWorking == true
+               && customSnap2?.adapterID == AgentAdapterRegistry.customAdapterID
+               && customSnap2?.sessionLink == validLink
+               && customSnap2?.state.isWaiting == true,
+               "H-01: custom-first event cannot pre-hijack or pre-dedup subsequent built-in session", &problems)
 
         // Built-in waiting adapter (codex-app-server) also strips sessionLink on ingest and restart restore.
         let codexWait = AgentActivityEvent(
@@ -207,7 +250,8 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                && engine.attentionItems.first(where: { $0.adapterID == "codex-app-server" })?.sessionLink == nil,
                "H-01: built-in codex-app-server never stores sessionLink", &problems)
 
-        // Restart restore must also strip spoofed links & capabilities on built-in snapshots.
+        // Restart restore strips spoofed links & capabilities on built-in snapshots AND
+        // canonicalizes legacy snapshots (key.adapterID == nil) so custom and built-in never collide.
         let poisonedSnap = AgentSessionSnapshot(
             key: AgentSessionKey(provider: "cursor", mode: .ide, sourceInstance: "cur-r", sessionID: "s-r"),
             adapterID: "cursor",
@@ -218,11 +262,42 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
             capabilities: spoofedCaps,
             lastEventAt: at(0),
             lastObservedAt: at(0))
+        let legacyCustomSnap = AgentSessionSnapshot(
+            key: AgentSessionKey(provider: "codex", mode: .appServer, sourceInstance: "s1", sessionID: "legacy-shared"),
+            adapterID: AgentAdapterRegistry.customAdapterID,
+            providerDisplayName: "Custom Codex",
+            state: .working(since: at(0)),
+            workspace: nil,
+            sessionLink: validLink,
+            capabilities: spoofedCaps,
+            lastEventAt: at(0),
+            lastObservedAt: at(0))
+        let legacyBuiltInSnap = AgentSessionSnapshot(
+            key: AgentSessionKey(provider: "codex", mode: .appServer, sourceInstance: "s1", sessionID: "legacy-shared"),
+            adapterID: "codex-app-server",
+            providerDisplayName: "Codex",
+            state: .working(since: at(0)),
+            workspace: nil,
+            sessionLink: validLink,
+            capabilities: spoofedCaps,
+            lastEventAt: at(0),
+            lastObservedAt: at(0))
         let restoredEngine = AgentActivityEngine(now: { at(5) })
-        restoredEngine.restoreSnapshotsAfterRestart([poisonedSnap], at: at(5))
+        restoredEngine.restoreSnapshotsAfterRestart([poisonedSnap, legacyCustomSnap, legacyBuiltInSnap], at: at(5))
         let restoredCursor = restoredEngine.session(for: poisonedSnap.key)
+        let restoredCustomKey = AgentSessionKey(
+            adapterID: AgentAdapterRegistry.customAdapterID,
+            provider: "codex", mode: .appServer, sourceInstance: "s1", sessionID: "legacy-shared")
+        let restoredBuiltInKey = AgentSessionKey(
+            adapterID: "codex-app-server",
+            provider: "codex", mode: .appServer, sourceInstance: "s1", sessionID: "legacy-shared")
         expect(restoredCursor?.sessionLink == nil && restoredCursor?.capabilities == .lifecycleOnly,
                "H-01: restoreSnapshotsAfterRestart strips spoofed links and restores authoritative capabilities", &problems)
+        expect(restoredEngine.session(for: restoredCustomKey)?.adapterID == AgentAdapterRegistry.customAdapterID
+               && restoredEngine.session(for: restoredBuiltInKey)?.adapterID == "codex-app-server"
+               && restoredEngine.session(for: restoredBuiltInKey)?.sessionLink == nil
+               && restoredEngine.allSessions.count == 3,
+               "H-01: restoreSnapshotsAfterRestart canonicalizes legacy keys without custom/built-in collision", &problems)
 
         // 3. AgentSessionLink & AgentAttentionPresentation.verifiedSessionLink(for:)
         let rejectedLinks = [
@@ -324,6 +399,51 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                && verifiedLoopback?.destination == "http://127.0.0.1:4096",
                "H-01: verifiedSessionLink accepts valid custom loopback link with port destination", &problems)
 
+        // Custom adapter UI attribution badge + workingSummary while preserving title/sourceCaption.
+        let customSpoofDisplayItem = AgentAttentionItem(
+            id: "custom-codex-ui",
+            sessionKey: AgentSessionKey(adapterID: AgentAdapterRegistry.customAdapterID, provider: "codex", mode: .appServer, sourceInstance: "s1", sessionID: "5"),
+            adapterID: AgentAdapterRegistry.customAdapterID,
+            providerDisplayName: "Codex",
+            mode: .appServer,
+            workspaceName: "Daybook",
+            workspacePath: "/tmp/Daybook",
+            primaryWaitKind: .approval,
+            pendingCount: 1,
+            waitingSince: at(0),
+            sessionLink: nil)
+        expect(AgentAttentionPresentation.adapterBadge(for: customSpoofDisplayItem) == "Custom tool"
+               && AgentAttentionPresentation.adapterBadge(for: builtInItemWithLink) == nil
+               && AgentAttentionPresentation.title(for: customSpoofDisplayItem) == "Codex · Daybook"
+               && AgentAttentionPresentation.sourceCaption(for: customSpoofDisplayItem) == "App server",
+               "H-01: custom attention item displays 'Custom tool' badge while keeping title/sourceCaption intact and built-in badge nil", &problems)
+
+        let customWorkingItem = AgentWorkingItem(
+            id: "custom-working-1",
+            sessionKey: AgentSessionKey(adapterID: AgentAdapterRegistry.customAdapterID, provider: "codex", mode: .appServer, sourceInstance: "s1", sessionID: "w1"),
+            adapterID: AgentAdapterRegistry.customAdapterID,
+            providerDisplayName: "Codex",
+            mode: .appServer,
+            workspaceName: "Daybook",
+            workingSince: at(0),
+            sessionLink: nil)
+        let builtInWorkingItem = AgentWorkingItem(
+            id: "builtin-working-1",
+            sessionKey: AgentSessionKey(adapterID: "codex-app-server", provider: "codex", mode: .appServer, sourceInstance: "s1", sessionID: "w2"),
+            adapterID: "codex-app-server",
+            providerDisplayName: "Codex",
+            mode: .appServer,
+            workspaceName: "Daybook",
+            workingSince: at(0),
+            sessionLink: nil)
+        let customWorkingSummary = AgentAttentionPresentation.workingSummary([customWorkingItem])
+        let builtInWorkingSummary = AgentAttentionPresentation.workingSummary([builtInWorkingItem])
+        expect(AgentAttentionPresentation.adapterBadge(for: customWorkingItem) == "Custom tool"
+               && AgentAttentionPresentation.adapterBadge(for: builtInWorkingItem) == nil
+               && customWorkingSummary?.contains("Custom tool") == true
+               && builtInWorkingSummary == "Working: Codex (Daybook)",
+               "H-01: workingSummary tags custom working items with 'Custom tool' while leaving built-in summary unchanged", &problems)
+
         #if !MAS_BUILD
         // 4. Hook script: schemaVersion: 1 without --normalized stays wrapped; with --normalized emits schema v1.
         let hookURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -388,6 +508,8 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
             } else {
                 problems.append("H-01: could not open temporary AF_UNIX socket for hook test")
             }
+        } else {
+            problems.append("H-01: scripts/daybook-agent-hook.py is missing or not executable at \(hookURL.path)")
         }
         #endif
 
@@ -592,6 +714,8 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
             } else {
                 problems.append("H-10: could not open temporary AF_UNIX socket for hook test")
             }
+        } else {
+            problems.append("H-10: scripts/daybook-agent-hook.py is missing or not executable at \(hookURL.path)")
         }
         #endif
 
@@ -676,11 +800,14 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
             problems.append("H-04: failed to create test FIFO (errno=\(errno))")
         }
 
-        // Symlink parent directory
+        // Symlink parent directory & ancestor symlink directory (Defect #2)
         let realParent = scratch.appendingPathComponent("real-parent", isDirectory: true)
+        let realSub = realParent.appendingPathComponent("sub", isDirectory: true)
         let symParent = scratch.appendingPathComponent("sym-parent", isDirectory: true)
-        try? fm.createDirectory(at: realParent, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: realSub, withIntermediateDirectories: true)
+        _ = chmod(realSub.path, 0o755)
         try? Data("{\"p\":1}\n".utf8).write(to: realParent.appendingPathComponent("child.jsonl"))
+        try? Data("{\"p\":2}\n".utf8).write(to: realSub.appendingPathComponent("nested.jsonl"))
         _ = symlink(realParent.path, symParent.path)
         let symParentJournal = JournalFile(url: symParent.appendingPathComponent("child.jsonl"))
         expect(symParentJournal.read() == nil, "H-04: JournalFile.read rejects symlink parent dir", &problems)
@@ -693,8 +820,70 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                && !symParentJournal.remove(),
                "H-04: JournalFile.endLastLine, dropTornLine and remove reject symlink parent dir", &problems)
 
-        // 2. AgentActivityArchive: enforces 0700 dir + 0600 files; rejects symlink dir (without chmodding target)
-        //    and rejects symlink/FIFO/hardlink day files.
+        // Ancestor symlink directory (scratch/sym-parent/sub/...)
+        let ancestorSymSub = symParent.appendingPathComponent("sub", isDirectory: true)
+        let ancestorSymJournal = JournalFile(url: ancestorSymSub.appendingPathComponent("nested.jsonl"))
+        expect(!JournalFile.isOwnedDirectory(at: ancestorSymSub),
+               "H-04: JournalFile.isOwnedDirectory rejects ancestor symlink directory", &problems)
+        do {
+            try JournalFile.ensurePrivateDirectory(at: ancestorSymSub, mode: 0o700)
+            problems.append("H-04: JournalFile.ensurePrivateDirectory must throw on ancestor symlink directory")
+        } catch {}
+        var realSubSt = stat()
+        expect(lstat(realSub.path, &realSubSt) == 0 && (realSubSt.st_mode & 0o777) == 0o755,
+               "H-04: JournalFile.ensurePrivateDirectory never chmods through ancestor symlink", &problems)
+        expect(ancestorSymJournal.read() == nil
+               && ancestorSymJournal.readAndReplayRepairing(Int.self) == nil
+               && !ancestorSymJournal.endLastLine()
+               && !ancestorSymJournal.dropTornLine(from: Data("{\"p\":2}\n".utf8))
+               && !ancestorSymJournal.remove(),
+               "H-04: JournalFile read/repair/remove reject ancestor symlink directory", &problems)
+        do {
+            try ancestorSymJournal.append(Data("{\"p\":3}".utf8))
+            problems.append("H-04: JournalFile.append must throw on ancestor symlink directory")
+        } catch {}
+
+        // Defect #3: Verified torn-line repair refuses replaced file (different inode/content)
+        // and single-FD readAndReplayRepairing repairs a genuine torn file cleanly.
+        let repairDir = scratch.appendingPathComponent("repair-check", isDirectory: true)
+        try? fm.createDirectory(at: repairDir, withIntermediateDirectories: true)
+        let replacedURL = repairDir.appendingPathComponent("replaced.jsonl")
+        let replacedJournal = JournalFile(url: replacedURL)
+        try? Data("1\n{\"broken".utf8).write(to: replacedURL)
+        if let tornSnapshot = replacedJournal.read() {
+            expect(tornSnapshot.fileIdentity != nil && tornSnapshot.lastWriteCut,
+                   "H-04: JournalFile.read captures fileIdentity on torn file", &problems)
+            // Replace with a brand-new valid JSONL file (different inode and content).
+            let replacementBytes = Data("100\n200\n".utf8)
+            let swapTmp = repairDir.appendingPathComponent("replacement.tmp")
+            try? replacementBytes.write(to: swapTmp)
+            _ = rename(swapTmp.path, replacedURL.path)
+            expect(!replacedJournal.dropTornLine(from: tornSnapshot)
+                   && !replacedJournal.dropTornLine(from: tornSnapshot.data)
+                   && !replacedJournal.endLastLine(matching: tornSnapshot),
+                   "H-04: dropTornLine and endLastLine refuse to mutate a replaced file", &problems)
+            expect((try? Data(contentsOf: replacedURL)) == replacementBytes,
+                   "H-04: replacement journal file remains untouched after refused torn-line repair", &problems)
+        } else {
+            problems.append("H-04: failed to read torn journal fixture for replacement test")
+        }
+
+        let genuineTornURL = repairDir.appendingPathComponent("genuine-torn.jsonl")
+        try? Data("7\n{\"cut".utf8).write(to: genuineTornURL)
+        let genuineTornJournal = JournalFile(url: genuineTornURL)
+        if let repaired = genuineTornJournal.readAndReplayRepairing(Int.self) {
+            expect(repaired.contents.lastWriteCut
+                   && repaired.replay.skippedTornLine
+                   && repaired.replay.changes == [7]
+                   && repaired.repaired
+                   && (try? Data(contentsOf: genuineTornURL)) == Data("7\n".utf8),
+                   "H-04: single-FD readAndReplayRepairing truncates genuine torn line cleanly", &problems)
+        } else {
+            problems.append("H-04: single-FD readAndReplayRepairing returned nil on genuine torn file")
+        }
+
+        // 2. AgentActivityArchive: enforces 0700 dir + 0600 files; rejects symlink & ancestor symlink dir
+        //    (without chmodding target), refuses directory-named .jsonl entries, and rejects special files.
         let cal = Calendar.current
         let archiveDir = scratch.appendingPathComponent("valid-archive", isDirectory: true)
         let archive = AgentActivityArchive(directory: archiveDir, calendar: cal)
@@ -731,14 +920,61 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
             _ = try symArchive.clearAll()
             problems.append("H-04: AgentActivityArchive.clearAll must throw on symlink directory")
         } catch {}
-        do {
-            _ = try symArchive.pruneReportingErrors(now: at(10))
-            problems.append("H-04: AgentActivityArchive.pruneReportingErrors must throw on symlink directory")
-        } catch {}
+        let symPruneOutcome = symArchive.prune(now: at(10))
+        expect(!symPruneOutcome.succeeded && symPruneOutcome.error != nil && symPruneOutcome.removed == 0,
+               "H-04: AgentActivityArchive.prune must fail on symlink directory", &problems)
         var targetSt = stat()
         expect(lstat(targetDir.path, &targetSt) == 0 && (targetSt.st_mode & 0o777) == 0o755,
                "H-04: symlink archive directory must never chmod its symlink target", &problems)
         expect(!symArchive.hasStoredDays, "H-04: symlink archive reports hasStoredDays == false", &problems)
+
+        // Ancestor symlink archive directory (scratch/sym-parent/sub) is also rejected.
+        let ancSymArchive = AgentActivityArchive(directory: ancestorSymSub, calendar: cal)
+        do {
+            try ancSymArchive.append(sampleInterval)
+            problems.append("H-04: AgentActivityArchive.append must throw on ancestor symlink directory")
+        } catch {}
+        do {
+            _ = try ancSymArchive.clearAll()
+            problems.append("H-04: AgentActivityArchive.clearAll must throw on ancestor symlink directory")
+        } catch {}
+        let ancPruneOutcome = ancSymArchive.prune(now: at(10))
+        expect(!ancPruneOutcome.succeeded && ancPruneOutcome.error != nil && !ancSymArchive.hasStoredDays,
+               "H-04: AgentActivityArchive rejects ancestor symlink directory across prune and hasStoredDays", &problems)
+
+        // Defect #4: Subdirectory named YYYY-MM-DD.jsonl (with sentinel child) is never deleted by
+        // prune() or clearAll(), while valid sibling expired regular files are unlinked cleanly.
+        let dirEntryRoot = scratch.appendingPathComponent("dir-entry-archive", isDirectory: true)
+        let dirEntryArchive = AgentActivityArchive(directory: dirEntryRoot, calendar: cal)
+        let expiredStart = cal.date(byAdding: .day, value: -120, to: at(0))!
+        let expiredInterval = AgentActivityInterval(
+            sessionKey: AgentSessionKey(provider: "codex", mode: .appServer, sourceInstance: "s1", sessionID: "exp-1"),
+            providerDisplayName: "Codex", adapterID: "codex-app-server",
+            kind: .working, certainty: .confirmed,
+            start: expiredStart, end: expiredStart.addingTimeInterval(60), workspace: nil)
+        try? dirEntryArchive.append(expiredInterval)
+        let decoyDayDir = dirEntryRoot.appendingPathComponent("2020-01-01.jsonl", isDirectory: true)
+        let decoySentinel = decoyDayDir.appendingPathComponent("sentinel.txt")
+        try? fm.createDirectory(at: decoyDayDir, withIntermediateDirectories: true)
+        try? Data("KEEP_INTACT".utf8).write(to: decoySentinel)
+
+        let dirEntryPrune = dirEntryArchive.prune(olderThan: ActivityConstants.defaultBeatRetentionDays, now: at(0))
+        expect(!dirEntryPrune.succeeded
+               && dirEntryPrune.removed == 1
+               && dirEntryPrune.failedDays == ["2020-01-01"]
+               && dirEntryPrune.error != nil
+               && !(dirEntryPrune == 1)
+               && fm.fileExists(atPath: decoySentinel.path),
+               "H-04: prune unlinks valid sibling expired file, refuses directory-named .jsonl, and preserves sentinel", &problems)
+        do {
+            _ = try dirEntryArchive.clearAll()
+            problems.append("H-04: clearAll must fail when directory-named .jsonl entry exists")
+        } catch AgentActivityArchiveError.deletionFailed(let failedDays, _) {
+            expect(failedDays == ["2020-01-01"] && fm.fileExists(atPath: decoySentinel.path),
+                   "H-04: clearAll reports directory-named .jsonl in failedDays and leaves sentinel intact", &problems)
+        } catch {
+            problems.append("H-04: unexpected error from clearAll with directory-named .jsonl: \(error)")
+        }
 
         // Special day files (symlink, FIFO, hardlink) inside an owned archive directory.
         let specialDir = scratch.appendingPathComponent("special-days", isDirectory: true)
@@ -780,13 +1016,21 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
         try? fm.createDirectory(at: t3Root, withIntermediateDirectories: true)
         let startedAt = at(0)
 
-        // Symlink directory
+        // Symlink directory & ancestor symlink directory (Defect #2)
         let t3SymDir = scratch.appendingPathComponent("t3-sym-dir", isDirectory: true)
         _ = symlink(t3Root.path, t3SymDir.path)
         expect(T3AgentPresenceReader.read(in: t3SymDir) == .idle,
                "H-04: T3AgentPresenceReader.read rejects symlink directory", &problems)
         expect(T3AgentPresenceReader.readTurn(in: t3SymDir.appendingPathComponent("statev2.sqlite"), serverStartedAt: startedAt) == .unavailable,
                "H-04: T3AgentPresenceReader.readTurn rejects symlink directory", &problems)
+
+        let t3RealSub = t3Root.appendingPathComponent("real-sub", isDirectory: true)
+        try? fm.createDirectory(at: t3RealSub, withIntermediateDirectories: true)
+        let t3AncSymSub = t3SymDir.appendingPathComponent("real-sub", isDirectory: true)
+        expect(T3AgentPresenceReader.read(in: t3AncSymSub) == .idle,
+               "H-04: T3AgentPresenceReader.read rejects ancestor symlink directory", &problems)
+        expect(T3AgentPresenceReader.readTurn(in: t3AncSymSub.appendingPathComponent("statev2.sqlite"), serverStartedAt: startedAt) == .unavailable,
+               "H-04: T3AgentPresenceReader.readTurn rejects ancestor symlink directory", &problems)
 
         // Helper to seed a valid live T3 projection SQLite database with a running turn.
         var procInfo = proc_bsdinfo()
@@ -901,12 +1145,81 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                 expect(reading == .unavailable && elapsed < 2.0,
                        "H-04: T3AgentPresenceReader progress handler must interrupt slow CTE query (reading=\(reading), elapsed=\(elapsed)s)",
                        &problems)
+
+                // Defect #7: ActiveReadHandle.cancel() interrupts slow recursive CTE via sqlite3_interrupt.
+                let cancelQueue = DispatchQueue(
+                    label: "com.prabesh.daybook.selftest.t3-cancel",
+                    qos: .userInitiated)
+                let cancelHandle = T3AgentPresenceReader.ActiveReadHandle()
+                let cancelStart = Date()
+                cancelQueue.asyncAfter(deadline: .now() + 0.05) {
+                    cancelHandle.cancel()
+                }
+                let cancelledReading = T3AgentPresenceReader.readTurn(
+                    in: slowDB,
+                    serverStartedAt: startedAt,
+                    deadlineNanoseconds: 10_000_000_000,
+                    handle: cancelHandle)
+                let cancelElapsed = Date().timeIntervalSince(cancelStart)
+                expect(cancelledReading == .unavailable && cancelElapsed < 2.0,
+                       "H-04: ActiveReadHandle.cancel() must interrupt slow CTE well before 10s deadline (reading=\(cancelledReading), elapsed=\(cancelElapsed)s)",
+                       &problems)
             } else {
                 problems.append("H-04: failed to build slow recursive CTE fixture DB")
             }
         } else {
             sqlite3_close(slowConn)
             problems.append("H-04: failed to open slow fixture DB")
+        }
+
+        // Defect #7: Hardlinked server-runtime.json (nlink > 1), hardlinked statev2.sqlite (nlink > 1),
+        // and symlink/FIFO -wal and -shm sidecars are rejected cleanly.
+        let hardRuntimeDir = t3Root.appendingPathComponent("hard-runtime", isDirectory: true)
+        try? fm.createDirectory(at: hardRuntimeDir, withIntermediateDirectories: true)
+        _ = seedLiveT3Database(at: hardRuntimeDir.appendingPathComponent("statev2.sqlite"))
+        let hardRuntimeSrc = scratch.appendingPathComponent("hard-runtime-src.json")
+        try? Data(validRuntimeJSON.utf8).write(to: hardRuntimeSrc)
+        if link(hardRuntimeSrc.path, hardRuntimeDir.appendingPathComponent("server-runtime.json").path) == 0 {
+            expect(T3AgentPresenceReader.read(in: hardRuntimeDir) == .idle,
+                   "H-04: T3AgentPresenceReader.read rejects hardlinked server-runtime.json (nlink > 1)", &problems)
+        } else {
+            problems.append("H-04: failed to create hardlinked server-runtime.json (errno=\(errno))")
+        }
+
+        let hardDBDir = t3Root.appendingPathComponent("hard-db", isDirectory: true)
+        try? fm.createDirectory(at: hardDBDir, withIntermediateDirectories: true)
+        let hardDBURL = hardDBDir.appendingPathComponent("statev2.sqlite")
+        let hardDBExtraLink = hardDBDir.appendingPathComponent("statev2-extra.sqlite")
+        if seedLiveT3Database(at: hardDBURL), link(hardDBURL.path, hardDBExtraLink.path) == 0 {
+            expect(T3AgentPresenceReader.readTurn(in: hardDBURL, serverStartedAt: serverStarted) == .unavailable,
+                   "H-04: T3AgentPresenceReader.readTurn rejects hardlinked statev2.sqlite (nlink > 1)", &problems)
+        } else {
+            problems.append("H-04: failed to create hardlinked statev2.sqlite fixture")
+        }
+
+        for suffix in ["-wal", "-shm"] {
+            let symSideDir = t3Root.appendingPathComponent("side-sym\(suffix)", isDirectory: true)
+            try? fm.createDirectory(at: symSideDir, withIntermediateDirectories: true)
+            let symSideDB = symSideDir.appendingPathComponent("statev2.sqlite")
+            _ = seedLiveT3Database(at: symSideDB)
+            let symSideURL = symSideDir.appendingPathComponent("statev2.sqlite\(suffix)")
+            _ = symlink(victimURL.path, symSideURL.path)
+            expect(T3AgentPresenceReader.readTurn(in: symSideDB, serverStartedAt: serverStarted) == .unavailable,
+                   "H-04: T3AgentPresenceReader.readTurn rejects symlink \(suffix) sidecar", &problems)
+
+            let fifoSideDir = t3Root.appendingPathComponent("side-fifo\(suffix)", isDirectory: true)
+            try? fm.createDirectory(at: fifoSideDir, withIntermediateDirectories: true)
+            let fifoSideDB = fifoSideDir.appendingPathComponent("statev2.sqlite")
+            _ = seedLiveT3Database(at: fifoSideDB)
+            let fifoSideURL = fifoSideDir.appendingPathComponent("statev2.sqlite\(suffix)")
+            if mkfifo(fifoSideURL.path, 0o600) == 0 {
+                let sideStart = Date()
+                expect(T3AgentPresenceReader.readTurn(in: fifoSideDB, serverStartedAt: serverStarted) == .unavailable
+                       && Date().timeIntervalSince(sideStart) < 2.0,
+                       "H-04: T3AgentPresenceReader.readTurn rejects FIFO \(suffix) sidecar without blocking", &problems)
+            } else {
+                problems.append("H-04: failed to create FIFO \(suffix) sidecar (errno=\(errno))")
+            }
         }
 
         // 4. AgentActivityModel.resetT3Presence() clears pending/fresh state cleanly so a
@@ -1006,7 +1319,7 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                     workspace: nil)
             }
 
-            // 1. Archive clearAll() & pruneReportingErrors(): read-only dir failure retains cache & surviving records.
+            // 1. Archive clearAll() & prune() (PruneOutcome): read-only dir failure retains cache & surviving records.
             let failDir = scratch.appendingPathComponent("fail-archive", isDirectory: true)
             let failArchive = AgentActivityArchive(directory: failDir, calendar: cal)
             let todayStart = at(0)
@@ -1026,15 +1339,13 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
             _ = chmod(failDir.path, 0o500)
             defer { _ = chmod(failDir.path, 0o700) }
 
-            do {
-                _ = try failArchive.pruneReportingErrors(olderThan: ActivityConstants.defaultBeatRetentionDays, now: todayStart)
-                problems.append("H-14: pruneReportingErrors must throw when archive directory is read-only")
-            } catch AgentActivityArchiveError.deletionFailed(let failedDays, _) {
-                expect(failedDays.contains(old120Day),
-                       "H-14: pruneReportingErrors failedDays names undeleted day \(old120Day), got \(failedDays)", &problems)
-            } catch {
-                problems.append("H-14: unexpected error from pruneReportingErrors: \(error)")
-            }
+            let roPrune = failArchive.prune(olderThan: ActivityConstants.defaultBeatRetentionDays, now: todayStart)
+            expect(!roPrune.succeeded
+                   && roPrune.removed == 0
+                   && roPrune.failedDays.contains(old120Day)
+                   && roPrune.error != nil
+                   && !(roPrune == 0),
+                   "H-14: prune reports failure and failedDays when archive directory is read-only (got removed=\(roPrune.removed), failed=\(roPrune.failedDays))", &problems)
             expect(failArchive.lastPruneError != nil
                    && failArchive.hasStoredDays
                    && failArchive.intervals(in: wideBounds).count == 2,
@@ -1059,16 +1370,14 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
             let lockedURL = failDir.appendingPathComponent("\(old120Day).jsonl")
             if chflags(lockedURL.path, UInt32(UF_IMMUTABLE)) == 0 {
                 defer { _ = chflags(lockedURL.path, 0) }
-                do {
-                    _ = try failArchive.pruneReportingErrors(olderThan: ActivityConstants.defaultBeatRetentionDays, now: todayStart)
-                    problems.append("H-14: partial prune must throw when immutable file remains")
-                } catch AgentActivityArchiveError.deletionFailed(let failedDays, _) {
-                    expect(failedDays == [old120Day],
-                           "H-14: partial prune deletes removable old-110 day and reports only locked \(old120Day), got \(failedDays)",
-                           &problems)
-                } catch {
-                    problems.append("H-14: unexpected error from partial prune: \(error)")
-                }
+                let partialPrune = failArchive.prune(olderThan: ActivityConstants.defaultBeatRetentionDays, now: todayStart)
+                expect(!partialPrune.succeeded
+                       && partialPrune.removed == 1
+                       && partialPrune.failedDays == [old120Day]
+                       && partialPrune.error != nil
+                       && !(partialPrune == 1),
+                       "H-14: partial prune deletes removable old-110 day and reports only locked \(old120Day), got removed=\(partialPrune.removed) failed=\(partialPrune.failedDays)",
+                       &problems)
                 let afterPartialPrune = failArchive.intervals(in: wideBounds)
                 expect(failArchive.hasStoredDays && afterPartialPrune.count == 2,
                        "H-14: partial prune leaves exactly locked old-120 + today (got \(afterPartialPrune.count))", &problems)
@@ -1182,6 +1491,60 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
             expect(model.clearHistoryError == nil && !model.hasStoredHistory,
                    "H-14: successful confirmClearRecordedActivity clears history and error", &problems)
 
+            // Defect #5: Delayed pre-clear approval arriving in a NEW post-clear receiver batch
+            // must never resurrect pre-clear wait or working time.
+            let delayedSuite = "fc-selftest-h14-delayed-\(UUID().uuidString)"
+            defer { MemoryDefaults.remove(named: delayedSuite) }
+            let delayedDefaults = MemoryDefaults.suite(named: delayedSuite) ?? .standard
+            let delayedPrefs = AgentActivityPreferences(defaults: delayedDefaults)
+            delayedPrefs.setEnabled(true, for: "codex-app-server")
+            let delayedClock = TestClock(at(0))
+            let delayedDir = scratch.appendingPathComponent("delayed-clear-archive", isDirectory: true)
+            let delayedArchive = AgentActivityArchive(directory: delayedDir, calendar: cal)
+            let delayedModel = AgentActivityModel(
+                preferences: delayedPrefs,
+                archive: delayedArchive,
+                socketURL: nil,
+                startsReceiver: false,
+                now: { delayedClock.value },
+                calendar: { cal })
+            defer { delayedModel.shutdown() }
+
+            delayedClock.value = at(0)
+            delayedModel.ingest(makeCodexEvent(.waitOpened, atMin: 0, sid: "delayed-s1", reqID: "r-del", waitKind: .approval))
+            delayedClock.value = at(5)
+            expect(delayedModel.clearRecordedActivity(), "H-14: delayed-scenario clearRecordedActivity succeeds", &problems)
+            expect(delayedModel.engine.historyClearedAt == at(5)
+                   && delayedModel.attentionItems.first?.waitingSince == at(5),
+                   "H-14: clearRecordedActivity clamps historyClearedAt and live waitingSince to t=5m", &problems)
+
+            // Delayed pre-clear approval (t=3m) arrives in a new receiver batch after clear (t=5m),
+            // followed by turnIdle at t=8m -> 0s pre-clear wait and ONLY 180s ([5m, 8m]) working!
+            delayedModel.dispatchReceiverEvents([
+                makeCodexEvent(.waitResolved, atMin: 3, sid: "delayed-s1", reqID: "r-del", resolution: .approved)
+            ])
+            drainMainQueue()
+            delayedClock.value = at(8)
+            delayedModel.dispatchReceiverEvents([
+                makeCodexEvent(.turnIdle, atMin: 8, sid: "delayed-s1")
+            ])
+            drainMainQueue()
+            let delayedAccounting = delayedModel.accounting(on: at(8))
+            SelfTest.expectClose(delayedAccounting.confirmedWaitSeconds, 0,
+                                 "H-14: delayed pre-clear approval writes 0s pre-clear wait", &problems)
+            SelfTest.expectClose(delayedAccounting.agentWorkingSeconds, 180,
+                                 "H-14: delayed pre-clear approval followed by idle@8m records ONLY [5m, 8m] (180s) working", &problems)
+
+            // Delayed pre-clear working@2m -> turnIdle@4m arrives after clear@5m -> writes 0s!
+            delayedModel.dispatchReceiverEvents([
+                makeCodexEvent(.working, atMin: 2, sid: "delayed-work-only"),
+                makeCodexEvent(.turnIdle, atMin: 4, sid: "delayed-work-only"),
+            ])
+            drainMainQueue()
+            let afterPreClearWork = delayedModel.accounting(on: at(8))
+            SelfTest.expectClose(afterPreClearWork.agentWorkingSeconds, 180,
+                                 "H-14: delayed pre-clear working@2m -> turnIdle@4m writes 0s", &problems)
+
             // 3. Retention pruning runs unconditionally at init AND on tick(step:) even when ALL adapters are OFF.
             let offSuite = "fc-selftest-h14-off-\(UUID().uuidString)"
             defer { MemoryDefaults.remove(named: offSuite) }
@@ -1215,23 +1578,131 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
             expect(offArchive.intervals(in: nextWideBounds).count == 1,
                    "H-14: tick(step:) prunes expired day files unconditionally even when all adapters are OFF", &problems)
 
-            // 4. Settings UI visibility predicates (AgentAdaptersPanelVisibility & SiteSignalPanelVisibility).
+            // Defect #9: Persistent prune failure uses per-day exponential backoff (60s, 120s, ...)
+            // instead of hammering the filesystem every second, then stops retrying once healed.
+            let backoffSuite = "fc-selftest-h14-backoff-\(UUID().uuidString)"
+            defer { MemoryDefaults.remove(named: backoffSuite) }
+            let backoffDefaults = MemoryDefaults.suite(named: backoffSuite) ?? .standard
+            let backoffPrefs = AgentActivityPreferences(defaults: backoffDefaults)
+            let backoffDir = scratch.appendingPathComponent("backoff-prune", isDirectory: true)
+            let backoffArchive = AgentActivityArchive(directory: backoffDir, calendar: cal)
+            try? backoffArchive.append(makeInterval(start: old120Start, sid: "backoff-expired"))
+            try? backoffArchive.append(makeInterval(start: todayStart, sid: "backoff-today"))
+            _ = chmod(backoffDir.path, 0o500)
+            defer { _ = chmod(backoffDir.path, 0o700) }
+
+            let backoffClock = TestClock(todayStart)
+            let backoffModel = AgentActivityModel(
+                preferences: backoffPrefs,
+                archive: backoffArchive,
+                socketURL: nil,
+                startsReceiver: false,
+                now: { backoffClock.value },
+                calendar: { cal })
+            defer { backoffModel.shutdown() }
+            expect(backoffModel.pruneAttemptCount == 1 && backoffArchive.lastPruneError != nil,
+                   "H-14: initial failed prune records attempt #1 and lastPruneError", &problems)
+            for step in 1...5 {
+                backoffClock.advance(1)
+                backoffModel.tick(step: step)
+            }
+            expect(backoffModel.pruneAttemptCount == 1,
+                   "H-14: repeated 1s ticks during 60s cooldown do not retry prune (got \(backoffModel.pruneAttemptCount))", &problems)
+            backoffClock.value = todayStart.addingTimeInterval(65)
+            backoffModel.tick(step: 10)
+            expect(backoffModel.pruneAttemptCount == 2 && backoffArchive.lastPruneError != nil,
+                   "H-14: advancing +65s retries prune once (got \(backoffModel.pruneAttemptCount))", &problems)
+            backoffClock.value = todayStart.addingTimeInterval(130)
+            backoffModel.tick(step: 11)
+            expect(backoffModel.pruneAttemptCount == 2,
+                   "H-14: advancing +65s during 120s second backoff does not retry (got \(backoffModel.pruneAttemptCount))", &problems)
+            backoffClock.value = todayStart.addingTimeInterval(190)
+            backoffModel.tick(step: 12)
+            expect(backoffModel.pruneAttemptCount == 3 && backoffArchive.lastPruneError != nil,
+                   "H-14: advancing +60s past 120s backoff retries prune (got \(backoffModel.pruneAttemptCount))", &problems)
+            _ = chmod(backoffDir.path, 0o700)
+            backoffClock.value = todayStart.addingTimeInterval(435)
+            backoffModel.tick(step: 13)
+            expect(backoffModel.pruneAttemptCount == 4
+                   && backoffArchive.lastPruneError == nil
+                   && backoffArchive.intervals(in: wideBounds).count == 1,
+                   "H-14: restoring 0700 and advancing past backoff succeeds and deletes expired file", &problems)
+            backoffClock.value = todayStart.addingTimeInterval(1_000)
+            backoffModel.tick(step: 14)
+            expect(backoffModel.pruneAttemptCount == 4,
+                   "H-14: after prune succeeds, subsequent ticks on the same day do not retry", &problems)
+
+            // 4. Settings UI visibility predicates (AgentAdaptersPanelVisibility & SiteSignalPanelVisibility)
+            //    and Defect #6 (MAS live inertness + deletion-only archive cleanup).
             expect(!AgentAdaptersPanelVisibility.showsClearHistory(isMasterEnabled: false, hasStoredHistory: false, hasClearError: false),
                    "H-14: Clear Agent History hides when tracking off, no history, and no error", &problems)
             expect(AgentAdaptersPanelVisibility.showsClearHistory(isMasterEnabled: false, hasStoredHistory: true, hasClearError: false),
                    "H-14: Clear Agent History stays visible when tracking is off but stored history exists", &problems)
             expect(AgentAdaptersPanelVisibility.showsClearHistory(isMasterEnabled: false, hasStoredHistory: false, hasClearError: true),
                    "H-14: Clear Agent History stays visible when clearHistoryError is present", &problems)
+            expect(!AgentAdaptersPanelVisibility.showsMASClearHistory(hasStoredHistory: false, hasClearError: false)
+                   && AgentAdaptersPanelVisibility.showsMASClearHistory(hasStoredHistory: true, hasClearError: false)
+                   && AgentAdaptersPanelVisibility.showsMASClearHistory(hasStoredHistory: false, hasClearError: true),
+                   "H-14: showsMASClearHistory renders strictly when stored history or clear error exists", &problems)
             expect(AgentAdaptersPanelVisibility.showsClearHistory(for: offModel),
                    "H-14: live AgentActivityModel with all adapters OFF and stored history keeps Clear Agent History visible", &problems)
             expect(offModel.clearRecordedActivity() && !AgentAdaptersPanelVisibility.showsClearHistory(for: offModel),
                    "H-14: once stored history is cleared with adapters OFF, Clear Agent History hides", &problems)
 
+            #if MAS_BUILD
+            let masSuite = "fc-selftest-h14-mas-live-\(UUID().uuidString)"
+            defer { MemoryDefaults.remove(named: masSuite) }
+            let masDefaults = MemoryDefaults.suite(named: masSuite) ?? .standard
+            AgentActivityPreferences(defaults: masDefaults).setEnabled(true, for: "claude-code")
+            let masDataDir = scratch.appendingPathComponent("mas-live-data", isDirectory: true)
+            let masArchiveDir = masDataDir.appendingPathComponent(AgentActivityArchive.folderName, isDirectory: true)
+            let seedMASArchive = AgentActivityArchive(directory: masArchiveDir, calendar: cal)
+            let realTodayStart = cal.startOfDay(for: Date()).addingTimeInterval(60)
+            let realExpiredStart = cal.date(byAdding: .day, value: -120, to: realTodayStart)!
+            try? seedMASArchive.append(makeInterval(start: realExpiredStart, sid: "mas-expired"))
+            try? seedMASArchive.append(makeInterval(start: realTodayStart, sid: "mas-today"))
+
+            let masLiveModel = AgentActivityModel.live(defaults: masDefaults, dataDirectory: masDataDir)
+            defer { masLiveModel.shutdown() }
+            expect(!masLiveModel.isListening
+                   && !masLiveModel.isMasterEnabled
+                   && masLiveModel.enabledAdapterIDs.isEmpty
+                   && masLiveModel.socketURL == nil,
+                   "H-14 (MAS): AgentActivityModel.live stays 100% inert despite migrated enabled defaults", &problems)
+            masLiveModel.setAdapterEnabled(true, id: "claude-code")
+            expect(masLiveModel.enabledAdapterIDs.isEmpty && !masLiveModel.isMasterEnabled,
+                   "H-14 (MAS): setAdapterEnabled is a no-op on production MAS live model", &problems)
+            let realWideBounds = DateInterval(start: realExpiredStart.addingTimeInterval(-3600), end: realTodayStart.addingTimeInterval(3600))
+            expect(masLiveModel.archive.intervals(in: realWideBounds).count == 1
+                   && masLiveModel.hasStoredHistory
+                   && AgentAdaptersPanelVisibility.showsMASClearHistory(for: masLiveModel),
+                   "H-14 (MAS): live model prunes expired file on init, detects today's archive, and shows MAS clear UI", &problems)
+            expect(masLiveModel.clearRecordedActivity()
+                   && !masLiveModel.hasStoredHistory
+                   && !AgentAdaptersPanelVisibility.showsMASClearHistory(for: masLiveModel),
+                   "H-14 (MAS): clearRecordedActivity deletes real MAS archive and hides MAS clear UI", &problems)
+            #endif
+
+            // Defect #8: SiteSignalPanelVisibility Forget Sites visibility across Direct, unavailable, orphaned, and MAS.
+            let availRemembered = SiteSignalSurfaceChecks.Rig("h14-avail-rem", gateOn: true)
+            defer { availRemembered.close() }
+            expect(!SiteSignalPanelVisibility.showsForgetSitesAction(for: availRemembered.model),
+                   "H-14: showsForgetSitesAction is false when rememberedSites is empty", &problems)
+            availRemembered.settings.setRemembers(true)
+            availRemembered.settings.remember("docs.swift.org", as: .documentation)
+            expect(SiteSignalPanelVisibility.showsForgetSitesAction(for: availRemembered.model),
+                   "H-14: showsForgetSitesAction is true for available + Remember ON with remembered sites", &problems)
+            #if MAS_BUILD
+            expect(!SiteSignalPanelVisibility.showsMainSwitch(for: availRemembered.model),
+                   "H-14 (MAS): SiteSignalPanelVisibility.showsMainSwitch is false under MAS_BUILD", &problems)
+            #endif
+
             let unavailEmpty = SiteSignalSurfaceChecks.Rig("h14-unavail-empty", gateOn: false)
             defer { unavailEmpty.close() }
             expect(unavailEmpty.model.state == .unavailable
                    && !SiteSignalPanelVisibility.showsPanel(for: unavailEmpty.model)
-                   && !SiteSignalPanelVisibility.showsForgetControls(for: unavailEmpty.model),
+                   && !SiteSignalPanelVisibility.showsForgetControls(for: unavailEmpty.model)
+                   && !SiteSignalPanelVisibility.showsForgetSitesAction(for: unavailEmpty.model),
                    "H-14: unavailable Site Signal with no consent or remembered sites hides panel", &problems)
 
             let unavailRemembered = SiteSignalSurfaceChecks.Rig("h14-unavail-rem", gateOn: false)
@@ -1241,6 +1712,7 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
             expect(unavailRemembered.model.state == .unavailable
                    && SiteSignalPanelVisibility.showsPanel(for: unavailRemembered.model)
                    && SiteSignalPanelVisibility.showsForgetControls(for: unavailRemembered.model)
+                   && SiteSignalPanelVisibility.showsForgetSitesAction(for: unavailRemembered.model)
                    && SiteSignalPanelVisibility.showsRememberToggle(for: unavailRemembered.model)
                    && SiteSignalPanelVisibility.showsRememberedSitesList(for: unavailRemembered.model),
                    "H-14: unavailable Site Signal with remembered sites keeps panel and forget controls visible", &problems)
@@ -1252,11 +1724,13 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                    && !unavailOrphan.model.remembers
                    && SiteSignalPanelVisibility.showsPanel(for: unavailOrphan.model)
                    && SiteSignalPanelVisibility.showsForgetControls(for: unavailOrphan.model)
+                   && SiteSignalPanelVisibility.showsForgetSitesAction(for: unavailOrphan.model)
                    && SiteSignalPanelVisibility.showsRememberedSitesList(for: unavailOrphan.model),
                    "H-14: unavailable Site Signal with orphaned remembered sites keeps panel and forget controls visible", &problems)
             unavailOrphan.model.forget("docs.swift.org")
             expect(!SiteSignalPanelVisibility.showsPanel(for: unavailOrphan.model)
-                   && !SiteSignalPanelVisibility.showsForgetControls(for: unavailOrphan.model),
+                   && !SiteSignalPanelVisibility.showsForgetControls(for: unavailOrphan.model)
+                   && !SiteSignalPanelVisibility.showsForgetSitesAction(for: unavailOrphan.model),
                    "H-14: forgetting last orphaned site under unavailable state hides panel cleanly", &problems)
 
             return problems
@@ -1270,6 +1744,7 @@ private final class LocalUnixFrameCapture {
     private let dirURL: URL
     private let socketPath: String
     private let serverFD: Int32
+    private let acceptQueue: DispatchQueue
     private let lock = NSLock()
     private var stopRequested = false
     private var frames: [Data] = []
@@ -1320,9 +1795,12 @@ private final class LocalUnixFrameCapture {
         self.dirURL = dir
         self.socketPath = path
         self.serverFD = fd
+        self.acceptQueue = DispatchQueue(
+            label: "com.prabesh.daybook.selftest.unix-capture.\(prefix)",
+            qos: .userInitiated)
 
         loopDone.enter()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        acceptQueue.async { [weak self] in
             defer { self?.loopDone.leave() }
             self?.acceptLoop()
         }

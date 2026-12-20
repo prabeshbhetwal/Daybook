@@ -18,7 +18,9 @@ extension EnvironmentValues {
 extension SettingsGroups {
     var agentsPanel: some View {
         VStack(alignment: .leading, spacing: layout.panelSpacing) {
-            #if !MAS_BUILD
+            #if MAS_BUILD
+            MASAgentHistoryCleanupSection(groups: self)
+            #else
             AgentAdaptersSettingsSection(groups: self)
             #endif
 
@@ -93,9 +95,95 @@ enum AgentAdaptersPanelVisibility {
             hasStoredHistory: model.hasStoredHistory,
             hasClearError: model.clearHistoryError != nil)
     }
+
+    static func showsMASClearHistory(hasStoredHistory: Bool, hasClearError: Bool) -> Bool {
+        hasStoredHistory || hasClearError
+    }
+
+    static func showsMASClearHistory(for model: AgentActivityModel) -> Bool {
+        showsMASClearHistory(
+            hasStoredHistory: model.hasStoredHistory,
+            hasClearError: model.clearHistoryError != nil)
+    }
 }
 
-#if !MAS_BUILD
+#if MAS_BUILD
+/// Deletion-only MAS panel under Settings › AI & Agents.
+/// Renders strictly when locally stored agent history or a clear error exists,
+/// allowing the user to delete archived agent intervals with zero tool setup
+/// controls.
+private struct MASAgentHistoryCleanupSection: View {
+    let groups: SettingsGroups
+    @Environment(\.agentActivity) private var agentActivity
+
+    var body: some View {
+        MASAgentHistoryCleanupPanel(groups: groups, agentActivity: agentActivity)
+    }
+}
+
+private struct MASAgentHistoryCleanupPanel: View {
+    let groups: SettingsGroups
+    @ObservedObject var agentActivity: AgentActivityModel
+    @State private var clearHistoryRevision = 0
+
+    private var hasRecordedAgentHistory: Bool {
+        _ = clearHistoryRevision
+        return agentActivity.hasStoredHistory
+    }
+
+    var body: some View {
+        if AgentAdaptersPanelVisibility.showsMASClearHistory(for: agentActivity) {
+            let hasHistory = hasRecordedAgentHistory
+            SurfacePanel(title: "Recorded agent history", layout: groups.layout) {
+                VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                    Text("Locally saved agent work and wait history is stored on this Mac. Deleting it keeps your focus sessions untouched.")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack {
+                        Group {
+                            Button("Clear Agent History…") {
+                                agentActivity.requestClearRecordedActivity()
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(!hasHistory)
+                            .accessibilityHint("Asks before deleting locally recorded agent work and wait intervals without affecting your focus sessions")
+                        }
+                        .help(hasHistory
+                              ? "Deletes locally recorded agent work and wait history"
+                              : "No recorded agent history to clear")
+                        .confirmationDialog("Clear recorded agent history?",
+                                            isPresented: Binding(
+                                                get: { agentActivity.pendingClearHistoryConfirmation },
+                                                set: { if !$0 { agentActivity.cancelClearRecordedActivity() } }
+                                            ),
+                                            titleVisibility: .visible) {
+                            Button("Clear Agent History", role: .destructive) {
+                                agentActivity.confirmClearRecordedActivity()
+                                clearHistoryRevision &+= 1
+                            }
+                            Button("Cancel", role: .cancel) {
+                                agentActivity.cancelClearRecordedActivity()
+                            }
+                        } message: {
+                            Text("Deletes locally recorded agent work and wait intervals. Your focus sessions are kept. This cannot be undone.")
+                        }
+                        Spacer(minLength: 0)
+                    }
+
+                    if let clearError = agentActivity.clearHistoryError {
+                        Text(clearError)
+                            .font(Tokens.Typography.caption)
+                            .foregroundStyle(Tokens.Colour.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+}
+#else
 /// Calm, one-click AI coding tools panel under Settings › Away.
 /// Mirrors `SiteSignalSection`: one master switch opens the Connect sheet,
 /// automatically wires ticked tools, and cleanly removes observers on turn-off.

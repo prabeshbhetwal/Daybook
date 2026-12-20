@@ -9,17 +9,66 @@ enum T3AgentPresenceReader {
         case working, idle, unavailable
     }
 
+    /// Thread-safe cancellation handle that interrupts any active SQLite read
+    /// promptly via `sqlite3_interrupt` without racing against `sqlite3_close`.
+    final class ActiveReadHandle {
+        private let lock = NSLock()
+        private var connection: OpaquePointer?
+        private var cancelled = false
+
+        init() {}
+
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            if let connection {
+                sqlite3_interrupt(connection)
+            }
+            lock.unlock()
+        }
+
+        fileprivate func attach(_ connection: OpaquePointer) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if cancelled { return false }
+            self.connection = connection
+            return true
+        }
+
+        fileprivate func detach() {
+            lock.lock()
+            connection = nil
+            lock.unlock()
+        }
+    }
+
     private struct Runtime: Decodable {
         let pid: Int32
         let startedAt: String
     }
 
+    private struct ProgressContext {
+        let deadline: UInt64
+        let handle: Unmanaged<ActiveReadHandle>?
+    }
+
     private static let maxRuntimeFileBytes = 16_384
 
-    static func read(in directory: URL) -> Reading {
-        guard JournalFile.isOwnedDirectory(at: directory) else { return .idle }
-        let runtimeURL = directory.appendingPathComponent("server-runtime.json")
-        guard let data = readBoundedRegularFile(at: runtimeURL, maxBytes: maxRuntimeFileBytes),
+    static func read(in directory: URL, handle: ActiveReadHandle? = nil) -> Reading {
+        if handle?.isCancelled == true { return .unavailable }
+        guard let dirFD = try? JournalFile.openVerifiedDirectory(at: directory, createIfMissing: false) else {
+            return .idle
+        }
+        defer { close(dirFD) }
+
+        if handle?.isCancelled == true { return .unavailable }
+        guard let data = readBoundedRegularFile(inDirFD: dirFD, fileName: "server-runtime.json", maxBytes: maxRuntimeFileBytes),
               let runtime = try? JSONDecoder().decode(Runtime.self, from: data), runtime.pid > 1,
               let started = AgentTimestampParser.parse(runtime.startedAt) else { return .idle }
 
@@ -33,40 +82,53 @@ enum T3AgentPresenceReader {
         let born = Date(timeIntervalSince1970: birth)
         guard (-5..<300).contains(started.timeIntervalSince(born)) else { return .idle }
 
-        return readTurn(in: directory.appendingPathComponent("statev2.sqlite"), serverStartedAt: started)
+        return readTurn(
+            inDirFD: dirFD,
+            fileName: "statev2.sqlite",
+            serverStartedAt: started,
+            deadlineNanoseconds: 500_000_000,
+            handle: handle)
     }
 
     /// A current provider turn proves work. A queued run, an unresolved human
     /// request, a completed or superseded attempt, and a stale turn do not.
     static func readTurn(in database: URL,
                          serverStartedAt: Date,
-                         deadlineNanoseconds: UInt64 = 500_000_000) -> Reading {
+                         deadlineNanoseconds: UInt64 = 500_000_000,
+                         handle: ActiveReadHandle? = nil) -> Reading {
+        if handle?.isCancelled == true { return .unavailable }
         let fileName = database.lastPathComponent
-        guard !fileName.isEmpty, fileName != ".", fileName != "..", fileName != "/" else {
+        guard isValidLeafName(fileName) else { return .unavailable }
+        guard let dirFD = try? JournalFile.openVerifiedDirectory(
+            at: database.deletingLastPathComponent(),
+            createIfMissing: false) else {
             return .unavailable
         }
-
-        let parentPath = JournalFile.cleanPath(for: database.deletingLastPathComponent())
-        var parentStat = stat()
-        guard lstat(parentPath, &parentStat) == 0,
-              (parentStat.st_mode & S_IFMT) == S_IFDIR,
-              parentStat.st_uid == getuid() else {
-            return .unavailable
-        }
-
-        var dirFD: Int32 = -1
-        while true {
-            dirFD = open(parentPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            if dirFD < 0 && errno == EINTR { continue }
-            break
-        }
-        guard dirFD >= 0 else { return .unavailable }
         defer { close(dirFD) }
+        return readTurn(
+            inDirFD: dirFD,
+            fileName: fileName,
+            serverStartedAt: serverStartedAt,
+            deadlineNanoseconds: deadlineNanoseconds,
+            handle: handle)
+    }
 
-        var fdStat = stat()
-        guard fstat(dirFD, &fdStat) == 0,
-              (fdStat.st_mode & S_IFMT) == S_IFDIR,
-              fdStat.st_uid == getuid() else {
+    private static func readTurn(inDirFD dirFD: Int32,
+                                 fileName: String,
+                                 serverStartedAt: Date,
+                                 deadlineNanoseconds: UInt64,
+                                 handle: ActiveReadHandle?) -> Reading {
+        if handle?.isCancelled == true { return .unavailable }
+        guard isValidLeafName(fileName) else { return .unavailable }
+
+        var preStat = stat()
+        guard fstatat(dirFD, fileName, &preStat, AT_SYMLINK_NOFOLLOW) == 0,
+              (preStat.st_mode & S_IFMT) == S_IFREG,
+              preStat.st_nlink == 1,
+              preStat.st_uid == getuid() else {
+            return .unavailable
+        }
+        guard validateOptionalSidecars(inDirFD: dirFD, fileName: fileName) else {
             return .unavailable
         }
 
@@ -81,17 +143,41 @@ enum T3AgentPresenceReader {
         guard !canonicalParent.isEmpty else { return .unavailable }
 
         let dbPath = canonicalParent == "/" ? "/\(fileName)" : "\(canonicalParent)/\(fileName)"
-        var st = stat()
-        guard lstat(dbPath, &st) == 0,
-              (st.st_mode & S_IFMT) == S_IFREG,
-              st.st_uid == getuid() else {
-            return .unavailable
-        }
+        if handle?.isCancelled == true { return .unavailable }
 
         var connection: OpaquePointer?
         let opened = sqlite3_open_v2(dbPath, &connection, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW, nil)
-        defer { sqlite3_close(connection) }
+        defer {
+            handle?.detach()
+            sqlite3_close(connection)
+        }
         guard opened == SQLITE_OK, let connection else { return .unavailable }
+        if let handle, !handle.attach(connection) {
+            return .unavailable
+        }
+
+        // Immediately verify the opened database matches the pre-validated single-link
+        // regular file anchored in `dirFD` before preparing or stepping any SQL.
+        guard let openedFilename = sqlite3_db_filename(connection, "main") else {
+            return .unavailable
+        }
+        var openedStat = stat()
+        var postStat = stat()
+        guard lstat(openedFilename, &openedStat) == 0,
+              fstatat(dirFD, fileName, &postStat, AT_SYMLINK_NOFOLLOW) == 0,
+              openedStat.st_dev == preStat.st_dev,
+              openedStat.st_ino == preStat.st_ino,
+              postStat.st_dev == preStat.st_dev,
+              postStat.st_ino == preStat.st_ino,
+              (openedStat.st_mode & S_IFMT) == S_IFREG,
+              openedStat.st_nlink == 1,
+              openedStat.st_uid == getuid() else {
+            return .unavailable
+        }
+        guard validateOptionalSidecars(inDirFD: dirFD, fileName: fileName) else {
+            return .unavailable
+        }
+
         sqlite3_busy_timeout(connection, 250)
 
         let sql = """
@@ -115,34 +201,67 @@ enum T3AgentPresenceReader {
             """
 
         let (sum, overflow) = DispatchTime.now().uptimeNanoseconds.addingReportingOverflow(deadlineNanoseconds)
-        var deadline = overflow ? UInt64.max : sum
-        return withUnsafeMutablePointer(to: &deadline) { deadlinePtr in
-            sqlite3_progress_handler(connection, 1_000, { rawContext -> Int32 in
-                guard let rawContext else { return 0 }
-                let limit = rawContext.assumingMemoryBound(to: UInt64.self).pointee
-                return DispatchTime.now().uptimeNanoseconds >= limit ? 1 : 0
-            }, deadlinePtr)
-            defer { sqlite3_progress_handler(connection, 0, nil, nil) }
+        let deadline = overflow ? UInt64.max : sum
+        return withExtendedLifetime(handle) {
+            var progressContext = ProgressContext(
+                deadline: deadline,
+                handle: handle.map(Unmanaged.passUnretained))
+            return withUnsafeMutablePointer(to: &progressContext) { contextPtr in
+                sqlite3_progress_handler(connection, 1_000, { rawContext -> Int32 in
+                    guard let rawContext else { return 0 }
+                    let ctx = rawContext.assumingMemoryBound(to: ProgressContext.self).pointee
+                    if DispatchTime.now().uptimeNanoseconds >= ctx.deadline { return 1 }
+                    if ctx.handle?.takeUnretainedValue().isCancelled == true { return 1 }
+                    return 0
+                }, contextPtr)
+                defer { sqlite3_progress_handler(connection, 0, nil, nil) }
 
-            return AgentTimestampParser.format(serverStartedAt).withCString { threshold in
-                var statement: OpaquePointer?
-                guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else { return .unavailable }
-                defer { sqlite3_finalize(statement) }
-                guard sqlite3_bind_text(statement, 1, threshold, -1, nil) == SQLITE_OK else { return .unavailable }
-                switch sqlite3_step(statement) {
-                case SQLITE_ROW: return .working
-                case SQLITE_DONE: return .idle
-                default: return .unavailable
+                if handle?.isCancelled == true { return .unavailable }
+                return AgentTimestampParser.format(serverStartedAt).withCString { threshold in
+                    var statement: OpaquePointer?
+                    guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else { return .unavailable }
+                    defer { sqlite3_finalize(statement) }
+                    guard sqlite3_bind_text(statement, 1, threshold, -1, nil) == SQLITE_OK else { return .unavailable }
+                    switch sqlite3_step(statement) {
+                    case SQLITE_ROW: return .working
+                    case SQLITE_DONE: return .idle
+                    default: return .unavailable
+                    }
                 }
             }
         }
     }
 
-    private static func readBoundedRegularFile(at url: URL, maxBytes: Int) -> Data? {
-        let path = JournalFile.cleanPath(for: url)
+    private static func validateOptionalSidecars(inDirFD dirFD: Int32, fileName: String) -> Bool {
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = fileName + suffix
+            var sideStat = stat()
+            if fstatat(dirFD, sidecar, &sideStat, AT_SYMLINK_NOFOLLOW) == 0 {
+                guard (sideStat.st_mode & S_IFMT) == S_IFREG,
+                      sideStat.st_nlink == 1,
+                      sideStat.st_uid == getuid() else {
+                    return false
+                }
+            } else if errno != ENOENT {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func isValidLeafName(_ name: String) -> Bool {
+        !name.isEmpty
+            && name != "."
+            && name != ".."
+            && !name.contains("/")
+            && !name.contains("\u{0}")
+    }
+
+    private static func readBoundedRegularFile(inDirFD dirFD: Int32, fileName: String, maxBytes: Int) -> Data? {
+        guard isValidLeafName(fileName) else { return nil }
         var fd: Int32 = -1
         while true {
-            fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            fd = openat(dirFD, fileName, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
             if fd < 0 && errno == EINTR { continue }
             break
         }
@@ -152,9 +271,15 @@ enum T3AgentPresenceReader {
         var st = stat()
         guard fstat(fd, &st) == 0,
               (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_nlink == 1,
               st.st_uid == getuid(),
               st.st_size >= 0,
               st.st_size <= off_t(maxBytes) else {
+            return nil
+        }
+
+        let currentFlags = fcntl(fd, F_GETFL)
+        if currentFlags < 0 || fcntl(fd, F_SETFL, currentFlags & ~O_NONBLOCK) < 0 {
             return nil
         }
 

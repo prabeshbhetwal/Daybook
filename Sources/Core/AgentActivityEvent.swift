@@ -247,16 +247,50 @@ struct AgentSessionLink: Codable, Equatable, Hashable {
     }
 }
 
-/// Scoped session identity: two providers or two source instances emitting
+/// Scoped session identity: two adapters, providers or source instances emitting
 /// the exact same opaque `sessionID` never collide.
 struct AgentSessionKey: Codable, Equatable, Hashable {
+    let adapterID: String?
     let provider: String
     let mode: AgentMode
     let sourceInstance: String
     let sessionID: String
 
+    init(adapterID: String? = nil,
+         provider: String,
+         mode: AgentMode,
+         sourceInstance: String,
+         sessionID: String) {
+        self.adapterID = adapterID
+        self.provider = provider
+        self.mode = mode
+        self.sourceInstance = sourceInstance
+        self.sessionID = sessionID
+    }
+
+    var effectiveAdapterNamespace: String {
+        if let adapterID, !adapterID.isEmpty { return adapterID }
+        return provider
+    }
+
     var storageKey: String {
-        "\(provider)|\(mode.rawValue)|\(sourceInstance)|\(sessionID)"
+        "\(effectiveAdapterNamespace)|\(provider)|\(mode.rawValue)|\(sourceInstance)|\(sessionID)"
+    }
+
+    static func == (lhs: AgentSessionKey, rhs: AgentSessionKey) -> Bool {
+        lhs.effectiveAdapterNamespace == rhs.effectiveAdapterNamespace
+            && lhs.provider == rhs.provider
+            && lhs.mode == rhs.mode
+            && lhs.sourceInstance == rhs.sourceInstance
+            && lhs.sessionID == rhs.sessionID
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(effectiveAdapterNamespace)
+        hasher.combine(provider)
+        hasher.combine(mode)
+        hasher.combine(sourceInstance)
+        hasher.combine(sessionID)
     }
 }
 
@@ -300,7 +334,12 @@ struct AgentActivityEvent: Codable, Equatable {
     }
 
     var sessionKey: AgentSessionKey {
-        AgentSessionKey(provider: provider, mode: mode, sourceInstance: sourceInstance, sessionID: sessionID)
+        AgentSessionKey(
+            adapterID: effectiveAdapterID,
+            provider: provider,
+            mode: mode,
+            sourceInstance: sourceInstance,
+            sessionID: sessionID)
     }
 
     /// Deterministic deduplication key so duplicate delivery never adds time or
