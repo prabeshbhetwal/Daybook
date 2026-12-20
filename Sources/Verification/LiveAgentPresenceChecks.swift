@@ -77,10 +77,13 @@ enum LiveAgentPresenceChecks: CheckSuite {
             return ["could not create the isolated T3 fixture directory: \(error)"]
         }
         let database = root.appendingPathComponent("statev2.sqlite")
-        func working() -> Bool {
-            T3AgentPresenceReader.hasRunningTurn(in: database, serverStartedAt: "2026-12-20T00:00:00.000Z")
+        guard let startedAt = AgentTimestampParser.parse("2026-12-20T00:00:00Z") else {
+            return ["could not parse the fixture server start"]
         }
-        expect(!working() && !FileManager.default.fileExists(atPath: database.path),
+        func read() -> T3AgentPresenceReader.Reading {
+            T3AgentPresenceReader.readTurn(in: database, serverStartedAt: startedAt)
+        }
+        expect(read() == .unavailable && !FileManager.default.fileExists(atPath: database.path),
                "a missing database produces no evidence and creates no file", &problems)
         var writer: OpaquePointer?
         guard sqlite3_open(database.path, &writer) == SQLITE_OK else {
@@ -103,23 +106,27 @@ enum LiveAgentPresenceChecks: CheckSuite {
             INSERT INTO orchestration_v2_projection_provider_turns
                 VALUES ('a', 'old', 'running', '2026-12-19T23:59:59.999Z', NULL);
             """)
-        expect(!working(), "a run left over from a prior server instance is ignored", &problems)
+        expect(read() == .idle, "a run left over from a prior server instance is ignored", &problems)
         exec("""
             INSERT INTO orchestration_v2_projection_provider_turns
-                VALUES ('a', 'current', 'running', '2026-12-20T00:00:01.000Z', NULL);
+                VALUES ('a', 'current', 'running', '2026-12-20T01:00:01+01:00', NULL);
             """)
-        expect(working(), "a current provider turn proves T3 work", &problems)
+        expect(read() == .working, "a current turn proves work even with a different timestamp offset", &problems)
+        exec("BEGIN EXCLUSIVE")
+        expect(read() == .unavailable, "a locked projection is unavailable, rather than idle", &problems)
+        exec("COMMIT")
+        expect(read() == .working, "the same turn remains working when the lock clears", &problems)
         exec("INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('current', 'pending', NULL)")
-        expect(!working(), "a turn waiting on a person provides no agent activity", &problems)
+        expect(read() == .idle, "a turn waiting on a person provides no agent activity", &problems)
         exec("""
             INSERT INTO orchestration_v2_projection_provider_turns
                 VALUES ('a', 'parallel', 'running', '2026-12-20T00:00:02.000Z', NULL);
             """)
-        expect(working(), "another current turn can work while the first awaits a reply", &problems)
+        expect(read() == .working, "another current turn can work while the first awaits a reply", &problems)
         exec("UPDATE orchestration_v2_projection_run_attempts SET status = 'superseded'")
-        expect(!working(), "superseded work is rejected even if turns still say running", &problems)
+        expect(read() == .idle, "superseded work is rejected even if turns still say running", &problems)
         exec("DROP TABLE orchestration_v2_projection_provider_turns")
-        expect(!working(), "an incompatible projection is treated as unavailable", &problems)
+        expect(read() == .unavailable, "an incompatible projection is treated as unavailable", &problems)
         return problems
     }
     #endif

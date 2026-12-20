@@ -21,7 +21,7 @@ extension SessionStore {
     var isAgentActivelyWorking: Bool {
         guard engine.store.agentQuietPolicy != .ignore,
               !screenLocked, readDisplayAwake(), !presenceGate.isAwaitingConfirmation else { return false }
-        if agentWorkingCount > 0 || agentActivity?.hasFreshT3Work(at: now()) == true { return true }
+        if agentWorkingCount > 0 { return true }
         guard let ping = lastAgentPing else { return false }
         let age = now().timeIntervalSince(ping)
         return age >= 0 && age <= AgentPresence.window
@@ -32,6 +32,7 @@ extension SessionStore {
     /// they had already walked away (and nothing watched was active). Manual
     /// locks (`Cmd+Ctrl+Q`, Apple → Sleep) move input counters and stamp `now()`.
     func beginSystemAway(trigger: AwayTrigger) {
+        agentActivity?.resetT3Presence()
         let moment = now()
         if trigger == .screenLock { endBeatRecording(at: moment) }
         let currentInputCount = idle.inputCount()
@@ -66,6 +67,7 @@ extension SessionStore {
     /// Mac slept (power readings kept running, and live AI agents were not
     /// suspended).
     func noteDisplayWake() {
+        agentActivity?.resetT3Presence()
         presenceGate.noteMachineWake(inputCount: idle.inputCount())
         deferredAutomationPending = true
     }
@@ -212,8 +214,14 @@ extension SessionStore {
         let quiet = applyPresenceObservation(observation)
         let screenInUse = displayAwake && !screenLocked && !presenceGate.isAwaitingConfirmation
         let policy = engine.store.agentQuietPolicy
-        let t3Since = agentActivity?.t3WorkingSince(
-            at: now, observe: screenInUse && policy != .ignore && engine.state != .idle)
+        let canObserveT3: Bool
+        switch engine.state {
+        case .running, .paused(reason: .watching), .awaitingUserDecision:
+            canObserveT3 = !engine.isHandedOff && screenInUse && policy != .ignore && quiet < engine.store.longAwayCap
+        default:
+            canObserveT3 = false
+        }
+        let t3Since = agentActivity?.t3WorkingSince(at: now, observe: canObserveT3)
         observeStandalonePomodoroIdle(quiet: quiet, now: now)
         let lastInput: Date
         switch observation {
@@ -277,8 +285,7 @@ extension SessionStore {
         // left the Mac; explicit hooks keep the user's configured limit.
         // A live turn is ongoing evidence even when no step emitted a recent
         // ping. It still obeys the user's quiet policy and long-away limit.
-        let liveTurn = screenInUse && quiet < engine.store.longAwayCap ? t3Since : nil
-        let explicitSeen = liveTurn.map { _ in now } ?? (screenInUse
+        let explicitSeen = t3Since.map { _ in now } ?? (screenInUse
             ? AgentPresence.lastSeen(now: now, quiet: quiet, lastActivity: explicitPing,
                                      policy: policy, cap: engine.store.longAwayCap)
             : nil)
@@ -319,7 +326,7 @@ extension SessionStore {
         engine.transition(on: reading.event)
         if case .watchingObserved(_, true) = reading.event, let agentSeen {
             noteAgentAtWork(signal: agentSeen, lastInput: now.addingTimeInterval(-quiet),
-                            liveSince: liveTurn, app: t3Since == nil ? nil : AgentPresence.t3CodeBundleID)
+                            liveSince: t3Since, app: t3Since == nil ? nil : AgentPresence.t3CodeBundleID)
         }
         if case .watchingObserved(_, let byAgent) = reading.event {
             noteBeatReading(byAgent ? .agent : .watched, watched: holders.watchedApps)
@@ -355,12 +362,14 @@ extension SessionStore {
             let used = self.appsUsedInSession(), watched = self.readWatching().watchedApps
             let overrides = self.engine.store.purposeOverrides
             let own = Bundle.main.bundleIdentifier
+            let tracksT3 = self.agentActivity?.isAdapterEnabled(AgentAdapterRegistry.t3CodeID) == true
             func counting(sending: Bool) -> (Int32) -> String? {
                 { pid in
-                    reading.apps[pid].flatMap {
-                        WorkTraffic.counts($0, used: used, watched: watched, own: own,
-                                           sending: sending, overrides: overrides) ? $0 : nil
+                    guard let app = reading.apps[pid], !tracksT3 || app != AgentPresence.t3CodeBundleID else {
+                        return nil
                     }
+                    return WorkTraffic.counts(app, used: used, watched: watched, own: own,
+                                              sending: sending, overrides: overrides) ? app : nil
                 }
             }
             let at = self.now()

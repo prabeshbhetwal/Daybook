@@ -220,8 +220,13 @@ enum AgentLaneChecks: CheckSuite {
             let store = FixtureFactory.store(for: .running)
             let initialLine = Tokens.liveLaneSplit(worked: store.elapsed, agent: store.agentElapsed,
                                                   together: store.agentTogether)
-            expect(initialLine.hasSuffix("Agent 0m"),
+            expect(store.clock.showsAgentLane && initialLine.hasSuffix("Agent 0m"),
                    "before agent activity the menu shows both lanes, got \(initialLine)", &problems)
+            let policy = store.engine.store.agentQuietPolicy
+            store.engine.store.agentQuietPolicy = .ignore
+            store.refresh()
+            expect(!store.clock.showsAgentLane, "an empty lane stays out of the panel when tracking is disabled", &problems)
+            store.engine.store.agentQuietPolicy = policy
             let firstMinute = Tokens.liveLaneSplit(worked: 600, agent: 30, together: 15)
             expect(firstMinute == "You 9m · Agent <1m · <1m at once",
                    "a short run and its overlap are visible, got \(firstMinute)", &problems)

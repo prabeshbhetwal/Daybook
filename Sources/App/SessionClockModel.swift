@@ -13,6 +13,8 @@ final class SessionClockModel: ObservableObject {
     /// The Agent lane's part of `elapsed`: shown beneath the clock as
     /// `You … · Agent …`.
     @Published var agentElapsed: TimeInterval = 0
+    @Published var showsAgentLane = false
+    @Published var isT3Working = false
     /// The part of `agentElapsed` the person also worked, in another app.
     @Published var agentTogether: TimeInterval = 0
     /// The clock the user sees across stretches of today's active activity.

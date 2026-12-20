@@ -1156,15 +1156,22 @@ private struct LiveHeroDisplayClock<Trailing: View>: View {
             } else {
                 clockText
             }
-            let lanes = Tokens.liveLaneSplit(worked: clock.elapsed, agent: clock.agentElapsed,
-                                             together: clock.agentTogether)
-            HStack(alignment: .center, spacing: Tokens.Space.xs) {
-                Text(durations: lanes)
-                    .font(Tokens.Typography.body.monospacedDigit())
+            if clock.showsAgentLane {
+                let lanes = Tokens.liveLaneSplit(worked: clock.elapsed, agent: clock.agentElapsed,
+                                                 together: clock.agentTogether)
+                HStack(alignment: .center, spacing: Tokens.Space.xs) {
+                    Text(lanes)
+                        .font(Tokens.Typography.body.monospacedDigit())
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .accessibilityLabel(DurationText.spoken(in: lanes.replacingOccurrences(of: "<", with: "less than ")))
+                    InfoMark(title: "Agent time",
+                             entries: [HelpEntry("You, Agent and at once", AgentPresence.timeBreakdownExplanation)])
+                }
+            }
+            if !quiet, clock.isT3Working, clock.agentElapsed < 60 {
+                Text("T3 Code is working")
+                    .font(Tokens.Typography.caption)
                     .foregroundStyle(StoryStyle.supportingInk)
-                    .accessibilityLabel(DurationText.spoken(in: lanes.replacingOccurrences(of: "<", with: "less than ")))
-                InfoMark(title: "Agent time",
-                         entries: [HelpEntry("You, Agent and at once", AgentPresence.timeBreakdownExplanation)])
             }
         }
     }

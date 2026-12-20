@@ -78,7 +78,8 @@ final class AgentActivityModel: ObservableObject {
     private var receiver: AgentEventReceiver?
     private var t3ReadPending = false
     private var t3TrackingGeneration = 0
-    private var t3LastRead: Date?
+    private var t3LastAttempt: Date?
+    private var t3LastConfirmation: Date?
     private var t3WorkSince: Date?
     #endif
     private var lastPruneDay: Date?
@@ -172,7 +173,7 @@ final class AgentActivityModel: ObservableObject {
         }
 
         if let installer {
-            if !enabled.isEmpty {
+            if !enabled.subtracting([AgentAdapterRegistry.t3CodeID]).isEmpty {
                 _ = installer.stageBundledHelpers()
             }
             self.detectedTools = installer.detectAll()
@@ -272,6 +273,7 @@ final class AgentActivityModel: ObservableObject {
         if installErrors[id] != nil {
             return "Needs manual setup"
         }
+        if id == AgentAdapterRegistry.t3CodeID && hasFreshT3Work(at: moment ?? now()) { return "Working" }
         let waiting = engine.waitingSessionCount(forAdapterID: id)
         if waiting > 0 {
             let needsInput = attentionItems.contains { $0.adapterID == id && $0.primaryWaitKind == .input }
@@ -563,20 +565,32 @@ final class AgentActivityModel: ObservableObject {
             resetT3Presence()
             return nil
         }
-        let age = t3LastRead.map { moment.timeIntervalSince($0) } ?? .infinity
-        if age < 0 || age > 10 { t3WorkSince = nil }
+        if !hasFreshT3Work(at: moment) { setT3WorkSince(nil) }
+        let age = t3LastAttempt.map { moment.timeIntervalSince($0) } ?? .infinity
         if (age < 0 || age >= 5), !t3ReadPending {
             t3ReadPending = true
-            t3LastRead = moment
+            t3LastAttempt = moment
             let generation = t3TrackingGeneration
             DispatchQueue.global(qos: .utility).async { [weak self] in
-                let working = T3AgentPresenceReader.isWorking(in: directory)
+                let reading = T3AgentPresenceReader.read(in: directory)
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.t3ReadPending = false
                     guard self.t3TrackingGeneration == generation,
                           (0...10).contains(self.now().timeIntervalSince(moment)) else { return }
-                    self.t3WorkSince = working ? (self.t3WorkSince ?? moment) : nil
+                    switch reading {
+                    case .working:
+                        let since = self.hasFreshT3Work(at: moment) ? self.t3WorkSince : moment
+                        self.t3LastConfirmation = moment
+                        self.setT3WorkSince(since)
+                    case .idle:
+                        self.t3LastConfirmation = nil
+                        self.setT3WorkSince(nil)
+                    case .unavailable:
+                        // A writer can briefly lock the projection. Only a
+                        // confirmed idle result clears fresh work immediately.
+                        break
+                    }
                 }
             }
         }
@@ -589,19 +603,28 @@ final class AgentActivityModel: ObservableObject {
     func hasFreshT3Work(at moment: Date) -> Bool {
         #if !MAS_BUILD
         guard enabledAdapterIDs.contains(AgentAdapterRegistry.t3CodeID),
-              let t3LastRead, t3WorkSince != nil else { return false }
-        return (0...10).contains(moment.timeIntervalSince(t3LastRead))
+              let t3LastConfirmation, t3WorkSince != nil else { return false }
+        return (0...10).contains(moment.timeIntervalSince(t3LastConfirmation))
         #else
         return false
         #endif
     }
 
-    private func resetT3Presence() {
+    #if !MAS_BUILD
+    private func setT3WorkSince(_ since: Date?) {
+        let changed = (since != nil) != (t3WorkSince != nil)
+        t3WorkSince = since
+        if changed { objectWillChange.send() }
+    }
+    #endif
+
+    func resetT3Presence() {
         #if !MAS_BUILD
-        guard t3LastRead != nil else { return }
-        t3LastRead = nil
-        t3WorkSince = nil
+        guard t3LastAttempt != nil else { return }
+        t3LastAttempt = nil
+        t3LastConfirmation = nil
         t3TrackingGeneration += 1
+        setT3WorkSince(nil)
         #endif
     }
 

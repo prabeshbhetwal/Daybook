@@ -23,7 +23,7 @@ extension SessionEngine {
         let sameQuiet = spans.last.map { !$0.isAlongside && abs($0.since.timeIntervalSince(lastInput)) < 1 } ?? false
         let knownStart = liveSince.map { max($0, youUntil) }
         if let last = spans.last, sameQuiet,
-           knownStart.map({ $0 <= last.end }) ?? (signal.timeIntervalSince(last.end) <= AgentPresence.window) {
+           (knownStart.map { $0 <= last.end } ?? false) || signal.timeIntervalSince(last.end) <= AgentPresence.window {
             spans[spans.count - 1].end = max(last.end, signal)
         } else {
             let opening = knownStart ?? (sameQuiet ? signal : max(first, youUntil))
