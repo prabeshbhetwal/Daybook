@@ -350,6 +350,39 @@ final class AppUsageArchive {
     /// display-only view for this process. Existing bytes are never downgraded
     /// or overwritten after either condition.
     private(set) var isReadOnly = false
+    /// True for the rest of this launch when `app-usage.json` or
+    /// `app-usage-journal.jsonl` held unreadable data that had to be set aside
+    /// or left behind.
+    private(set) var hadUnreadableRecords = false
+    /// Whether this launch may be missing app usage it could not read.
+    var isDegraded: Bool { isReadOnly || hadUnreadableRecords }
+    /// True when an unresolved corrupt snapshot or journal copy remains in the
+    /// data folder, or when the folder could not be safely inspected.
+    private(set) var hasSetAsideCopies = false
+    /// Whether app usage may be missing history from this launch or an earlier one.
+    var isHistoryIncomplete: Bool { isDegraded || hasSetAsideCopies }
+
+    static let corruptSnapshotPrefix = "app-usage-corrupt-"
+    static let corruptJournalPrefix = "app-usage-journal-corrupt-"
+
+    private static let corruptSnapshotPrefixBytes = Array(corruptSnapshotPrefix.utf8)
+    private static let corruptJournalPrefixBytes = Array(corruptJournalPrefix.utf8)
+    private static let jsonSuffixBytes = Array(".json".utf8)
+    private static let jsonlSuffixBytes = Array(".jsonl".utf8)
+
+    private static func isSetAsideCopyName(_ name: [UInt8]) -> Bool {
+        SafeSetAsideScanner.matches(name, prefix: corruptSnapshotPrefixBytes, suffix: jsonSuffixBytes)
+            || SafeSetAsideScanner.matches(name, prefix: corruptJournalPrefixBytes, suffix: jsonlSuffixBytes)
+    }
+
+    /// True when any unresolved `app-usage-corrupt-*.json` or
+    /// `app-usage-journal-corrupt-*.jsonl` file exists in `directory`, or when
+    /// the directory cannot be safely opened and read (failing closed on any
+    /// error other than `ENOENT`).
+    static func hasSetAsideCopies(in directory: URL) -> Bool {
+        SafeSetAsideScanner.hasMatchingEntry(in: directory, matching: isSetAsideCopyName(_:))
+    }
+
     /// Tracks whether `app-usage.json` exists on disk so fresh installs write
     /// their initial snapshot (preserving Day 1 `metadata.accurateFrom`) right
     /// away instead of waiting for 500 journal lines.
@@ -367,10 +400,13 @@ final class AppUsageArchive {
         self.cache = []
         self.metadata = AppUsageMetadata(accurateFrom: now())
         self.cache = load()
-        guard !isReadOnly else { return }
-        replayJournal()
-        guard !isReadOnly else { return }
-        recoverSetAsideFiles()
+        if !isReadOnly {
+            replayJournal()
+        }
+        if !isReadOnly {
+            recoverSetAsideFiles()
+        }
+        self.hasSetAsideCopies = Self.hasSetAsideCopies(in: directory)
     }
 
     /// Processes that are the system talking to itself, never work the user
@@ -540,7 +576,8 @@ final class AppUsageArchive {
     }
 
     private func preserveCorruptFile(after decodeError: Any) -> [AppUsageSession] {
-        if let aside = UnreadableFile.setAside(fileURL, prefix: "app-usage-corrupt-",
+        hadUnreadableRecords = true
+        if let aside = UnreadableFile.setAside(fileURL, prefix: Self.corruptSnapshotPrefix,
                                                pathExtension: "json", at: now()) {
             Diagnostics.log("app usage unreadable, moved to \(aside.lastPathComponent): \(decodeError)")
         } else {
@@ -691,8 +728,9 @@ final class AppUsageArchive {
             metadata = AppUsageMetadata(schemaVersion: metadata.schemaVersion, accurateFrom: earliest)
         }
         if let unreadableLine = replay.unreadableLine {
+            hadUnreadableRecords = true
             guard !changed || save(sessions: sessions),
-                  let aside = UnreadableFile.setAside(journal.url, prefix: "app-usage-journal-corrupt-",
+                  let aside = UnreadableFile.setAside(journal.url, prefix: Self.corruptJournalPrefix,
                                                       pathExtension: "jsonl", at: now()) else {
                 isReadOnly = true
                 Diagnostics.log("app usage journal unreadable at line \(unreadableLine); kept in place read-only, since its readable lines could not be saved to a snapshot or it could not be set aside")
@@ -731,11 +769,35 @@ final class AppUsageArchive {
     /// The accuracy epoch is left alone: recovered records may predate it and
     /// are then shown as less certain, which is the honest reading.
     private func recoverSetAsideFiles() {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for name in names.sorted()
-        where name.hasPrefix("app-usage-corrupt-") && name.hasSuffix(".json") {
-            let url = directory.appendingPathComponent(name)
-            guard let data = try? Data(contentsOf: url) else { continue }
+        guard case .opened(let dirFD) = SafeSetAsideScanner.openDirectory(at: directory) else { return }
+        defer { close(dirFD) }
+        guard case .entries(let rawNames) = SafeSetAsideScanner.listEntryNames(
+            inDirectoryFD: dirFD,
+            maxMatches: 256,
+            matching: { SafeSetAsideScanner.matches($0, prefix: Self.corruptSnapshotPrefixBytes, suffix: Self.jsonSuffixBytes) }
+        ) else {
+            return
+        }
+        let sortedCandidates = rawNames
+            .compactMap { bytes -> (name: String, bytes: [UInt8])? in
+                guard let name = String(bytes: bytes, encoding: .utf8) else { return nil }
+                return (name, bytes)
+            }
+            .sorted { $0.name < $1.name }
+            .prefix(SafeSetAsideScanner.maxCandidateFiles)
+
+        var remainingBudget = SafeSetAsideScanner.maxTotalBytes
+        for candidate in sortedCandidates {
+            guard remainingBudget > 0 else { break }
+            let limit = min(SafeSetAsideScanner.maxSingleFileBytes, remainingBudget)
+            guard case .data(let data) = SafeSetAsideScanner.readSafeRegularFile(
+                inDirectoryFD: dirFD,
+                nameBytes: candidate.bytes,
+                maxBytes: limit
+            ) else {
+                continue
+            }
+            remainingBudget -= data.count
             let recovered: [AppUsageSession]
             if let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
                envelope.metadata.schemaVersion == 2 {
@@ -755,11 +817,14 @@ final class AppUsageArchive {
                 cache = merged
                 revision += 1
                 noteChange(from: missing.map(\.start).min())
-                Diagnostics.log("recovered \(missing.count) app usage records from \(name)", level: .info)
+                Diagnostics.log("recovered \(missing.count) app usage records from \(candidate.name)", level: .info)
             }
-            let restored = directory.appendingPathComponent(
-                name.replacingOccurrences(of: "app-usage-corrupt-", with: "app-usage-recovered-"))
-            try? FileManager.default.moveItem(at: url, to: restored)
+            let restoredName = "app-usage-recovered-" + candidate.name.dropFirst(Self.corruptSnapshotPrefix.count)
+            _ = candidate.name.withCString { oldName in
+                restoredName.withCString { newName in
+                    renameatx_np(dirFD, oldName, dirFD, newName, UInt32(RENAME_EXCL))
+                }
+            }
         }
     }
 }

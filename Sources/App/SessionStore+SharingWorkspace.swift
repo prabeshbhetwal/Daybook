@@ -491,11 +491,16 @@ extension SessionStore {
         do {
             guard let pending = try SharingWorkspaceFiles.loadPending(from: sharingDataDirectory) else { return nil }
             // Recovery decides from which records are present. A history that
-            // could not be read, or read only in part, is missing records it
-            // cannot vouch for: an empty removal list would match it and the
-            // receipt would be deleted, or the import's notes finished or
-            // reversed, on no evidence. The receipt waits for a whole history.
-            if engine.archive.isDegraded {
+            // could not be read, read only in part, or still has unresolved
+            // set-aside copies is missing records it cannot vouch for: an empty
+            // removal list would match it and the receipt would be deleted, or
+            // the import's notes finished or reversed, on no evidence. The
+            // receipt waits for a whole history.
+            if engine.archive.isHistoryIncomplete {
+                if engine.archive.hasSetAsideCopies {
+                    return "Session history has a set-aside recovery copy, so the interrupted sync was kept as it is. "
+                        + "Check Recovery in Settings › Privacy & Data before finishing sync."
+                }
                 return "Session history couldn't be read in full, so the interrupted sync was kept as it is. "
                     + "Reopen Daybook to finish it."
             }

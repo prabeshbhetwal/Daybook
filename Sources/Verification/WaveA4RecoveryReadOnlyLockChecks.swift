@@ -20,16 +20,26 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
              unreadableHistoryKeepsMetadata),
             ("H-15: A refused write-back of the readable sessions leaves history read-only",
              refusedWriteBackIsReadOnly),
+            ("H-15: Set-aside scan enforces POSIX safety, bounds, and non-blocking reads",
+             setAsideScanEnforcesSecurityBounds),
+            ("H-15: Beat pruning defers under degraded history, set-aside copies, or read-only metadata",
+             beatPruningDefersWhenIncompleteOrReadOnly),
             ("H-16: A read-only or partly read history keeps the interrupted sync receipt",
              degradedHistoryKeepsSyncReceipt),
             ("H-16: A read-only or partly read history keeps a pending correction and its owed work",
              degradedHistoryKeepsPendingCorrection),
             ("H-16: A read-only or partly read history keeps the away answer's receipt",
              degradedHistoryKeepsAwayReceipt),
+            ("H-16: Restore keeps awaiting decisions and outgrown breaks intact when history is incomplete",
+             incompleteHistoryDefersRestoreTeardown),
+            ("H-16: Leisure recording and category assistant settlement defer when history is incomplete",
+             incompleteHistoryDefersLeisureAndAssistant),
             ("H-17: Unreadable sessions or app use never freeze a past day as missed, and it closes once both read",
              unreadableEvidenceLeavesPastDayOpen),
             ("H-18: The instance lock is owner-only, closed on exec, and never a link",
              instanceLockIsHardened),
+            ("H-18: Launch fallback fails closed on unsafe locks and tie-breaks unavailable locks by lowest PID",
+             launchFallbackDecisions),
         ]
         #if !MAS_BUILD
         all.append(("H-18: The rename migration never follows a link or moves a folder in use",
@@ -117,6 +127,7 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
 
             let recovery = withDefaults("h15") { persistence -> [String] in
                 var found: [String] = []
+                persistence.pendingAmbientPowerOwners = [damaged.id, orphan]
                 let archive = SessionArchive(directory: directory, now: { base })
                 expect(archive.records.map(\.id) == [kept.id] && archive.hadUnreadableRecords && !archive.isReadOnly,
                        "the recovery launch reads the one good session, writable and marked as partly read, got "
@@ -126,6 +137,8 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                 let store = SessionStore(engine: engine, schedulesTicker: false,
                                          metadataArchive: SessionMetadataArchive(directory: directory), now: { base })
                 store.refreshSessionMetadataRetention()
+                expect(persistence.pendingAmbientPowerOwners == [damaged.id, orphan],
+                       "the recovery launch kept every pending ambient-power owner, got \(persistence.pendingAmbientPowerOwners)", &found)
                 return found
             }
             problems += recovery
@@ -138,17 +151,26 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                    "the recovery launch pruned nothing at all", &problems)
 
             // The next launch reads the recovered history whole. Retention runs
-            // again, but the set-aside copy still names the damaged session.
+            // again, but the intact set-aside copy still names the damaged session
+            // and protects both its metadata and its pending ambient-power owner.
             problems += withDefaults("h15-next") { persistence -> [String] in
                 var found: [String] = []
+                persistence.pendingAmbientPowerOwners = [damaged.id, orphan]
                 let archive = SessionArchive(directory: directory, now: { base.addingTimeInterval(60) })
-                expect(!archive.isDegraded, "the relaunch reads the recovered history whole", &found)
+                expect(!archive.isDegraded && archive.hasSetAsideCopies,
+                       "the relaunch reads the recovered history whole while noting set-aside copies", &found)
+                expect(archive.setAsideRecordIDs == .ids(Set([kept.id, damaged.id])),
+                       "intact partial set-aside copy yields exact record IDs, got \(archive.setAsideRecordIDs)", &found)
                 let engine = SessionEngine(store: persistence, archive: archive, ownBundleID: "fc.wavea4",
                                            schedulesDwell: false, now: { base.addingTimeInterval(60) })
                 let store = SessionStore(engine: engine, schedulesTicker: false,
                                          metadataArchive: SessionMetadataArchive(directory: directory),
                                          now: { base.addingTimeInterval(60) })
                 store.refreshSessionMetadataRetention()
+                expect(persistence.pendingAmbientPowerOwners.contains(damaged.id),
+                       "Launch 2 kept the set-aside session's ambient-power owner", &found)
+                expect(!persistence.pendingAmbientPowerOwners.contains(orphan),
+                       "Launch 2 dropped the orphan ambient-power owner after intact set-aside scan", &found)
                 return found
             }
             let afterRelaunch = SessionMetadataArchive(directory: directory)
@@ -160,12 +182,16 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
             expect(afterRelaunch.metadata(for: orphan) == nil,
                    "a later launch still prunes a sidecar entry no history names", &problems)
 
-            // A history that is not a list at all keeps everything on its recovery launch.
+            // A history that is not a list at all keeps everything on Launch 1 AND Launch 2
+            // (`.holdAll` prevents sidecar pruning and ambient-power owner dropping).
             let whole = SelfTest.scratchDirectory()
             let wholeMeta = SessionMetadataArchive(directory: whole)
             _ = wholeMeta.saveNote("Whole note", for: kept.id)
+            _ = wholeMeta.appendPower(reading(at: 60), for: damaged.id)
+            _ = wholeMeta.saveNote("Whole orphan", for: orphan)
             damage(whole, .unreadableRecords)
             problems += withDefaults("h15-whole") { persistence -> [String] in
+                persistence.pendingAmbientPowerOwners = [kept.id, damaged.id, orphan]
                 let archive = SessionArchive(directory: whole, now: { base })
                 let engine = SessionEngine(store: persistence, archive: archive, ownBundleID: "fc.wavea4",
                                            schedulesDwell: false, now: { base })
@@ -175,10 +201,76 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                 var found: [String] = []
                 expect(archive.records.isEmpty && archive.hadUnreadableRecords,
                        "an archive that is not a list reads no sessions and is marked partly read", &found)
+                expect(persistence.pendingAmbientPowerOwners == [kept.id, damaged.id, orphan],
+                       "Launch 1 total corruption preserved all ambient-power owners", &found)
                 return found
             }
             expect(SessionMetadataArchive(directory: whole).metadata(for: kept.id)?.note == "Whole note",
                    "an archive that is not a list kept every note on its recovery launch", &problems)
+
+            // Launch 2 over total corruption: sessions.json is now clean `[]`, but the
+            // corrupt set-aside copy fails validation -> `.holdAll`.
+            problems += withDefaults("h15-whole-l2") { persistence -> [String] in
+                var found: [String] = []
+                persistence.pendingAmbientPowerOwners = [kept.id, damaged.id, orphan]
+                let archive = SessionArchive(directory: whole, now: { base.addingTimeInterval(60) })
+                expect(!archive.isDegraded && archive.hasSetAsideCopies && archive.setAsideRecordIDs == .holdAll,
+                       "Launch 2 over total corruption returns .holdAll, got \(archive.setAsideRecordIDs)", &found)
+                let engine = SessionEngine(store: persistence, archive: archive, ownBundleID: "fc.wavea4",
+                                           schedulesDwell: false, now: { base.addingTimeInterval(60) })
+                let store = SessionStore(engine: engine, schedulesTicker: false,
+                                         metadataArchive: SessionMetadataArchive(directory: whole),
+                                         now: { base.addingTimeInterval(60) })
+                store.refreshSessionMetadataRetention()
+                expect(persistence.pendingAmbientPowerOwners == [kept.id, damaged.id, orphan],
+                       "Launch 2 over total corruption kept every ambient-power owner", &found)
+                return found
+            }
+            let afterWholeL2 = SessionMetadataArchive(directory: whole)
+            expect(afterWholeL2.metadata(for: kept.id)?.note == "Whole note"
+                   && afterWholeL2.metadata(for: damaged.id)?.power.count == 1
+                   && afterWholeL2.metadata(for: orphan)?.note == "Whole orphan",
+                   "Launch 2 over total corruption kept kept, damaged, and orphan metadata", &problems)
+
+            // Truncated JSON, non-array JSON, missing id, and invalid UUID id all return `.holdAll`
+            // and hold all metadata + ambient-power owners on Launch 2.
+            let malformedCases: [(String, String)] = [
+                ("truncated", "[{\"id\":\"\(kept.id.uuidString)\""),
+                ("non-array", #"{"version":2,"sessions":[]}"#),
+                ("missing-id", #"[{"name":"Missing ID"}]"#),
+                ("invalid-uuid", #"[{"id":"not-a-uuid"}]"#),
+            ]
+            for (label, payload) in malformedCases {
+                let dir = SelfTest.scratchDirectory()
+                write([kept], in: dir)
+                let meta = SessionMetadataArchive(directory: dir)
+                _ = meta.saveNote("Kept \(label)", for: kept.id)
+                _ = meta.saveNote("Damaged \(label)", for: damaged.id)
+                _ = meta.appendPower(reading(at: 120), for: damaged.id)
+                _ = meta.saveNote("Orphan \(label)", for: orphan)
+                try? Data(payload.utf8).write(to: dir.appendingPathComponent("\(SessionArchive.setAsidePrefix)1700000000.json"))
+                expect(SessionArchive.scanSetAsideRecordIDs(in: dir) == .holdAll,
+                       "\(label): scanSetAsideRecordIDs must return .holdAll", &problems)
+                problems += withDefaults("h15-\(label)") { persistence -> [String] in
+                    var found: [String] = []
+                    persistence.pendingAmbientPowerOwners = [damaged.id, orphan]
+                    let archive = SessionArchive(directory: dir, now: { base })
+                    let engine = SessionEngine(store: persistence, archive: archive, ownBundleID: "fc.wavea4",
+                                               schedulesDwell: false, now: { base })
+                    let store = SessionStore(engine: engine, schedulesTicker: false,
+                                             metadataArchive: SessionMetadataArchive(directory: dir), now: { base })
+                    store.refreshSessionMetadataRetention()
+                    expect(persistence.pendingAmbientPowerOwners == [damaged.id, orphan],
+                           "\(label): Launch 2 kept all pendingAmbientPowerOwners under .holdAll", &found)
+                    return found
+                }
+                let reloadedMeta = SessionMetadataArchive(directory: dir)
+                expect(reloadedMeta.metadata(for: kept.id)?.note == "Kept \(label)"
+                       && reloadedMeta.metadata(for: damaged.id)?.note == "Damaged \(label)"
+                       && reloadedMeta.metadata(for: damaged.id)?.power.count == 1
+                       && reloadedMeta.metadata(for: orphan)?.note == "Orphan \(label)",
+                       "\(label): Launch 2 preserved kept, damaged, and orphan sidecar metadata", &problems)
+            }
             return problems
         }
     }
@@ -189,14 +281,194 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
         damage(directory, .unreadableRecords)
         let file = directory.appendingPathComponent("sessions.json")
         let original = try? Data(contentsOf: file)
-        let archive = SessionArchive(directory: directory, now: { base }, writeOverride: { _ in "refused" })
+        var attempts = 0
+        let archive = SessionArchive(directory: directory, now: { base }, writeOverride: { _ in
+            attempts += 1
+            return attempts == 1 ? "refused" : nil
+        })
         expect(archive.isReadOnly && archive.hadUnreadableRecords,
                "a refused write-back is read-only and partly read, got read-only \(archive.isReadOnly)", &problems)
+        expect(attempts == 1, "load invoked writeOverride once, got \(attempts)", &problems)
         expect(archive.append(record("Later", at: 0)) != nil,
                "a read-only archive refuses a new session", &problems)
+        expect(attempts == 1,
+               "isReadOnly blocked append without invoking writeOverride a second time, got \(attempts)", &problems)
         expect((try? Data(contentsOf: file)) == original,
                "sessions.json keeps the original bytes after a refused write-back", &problems)
         return problems
+    }
+
+    private static func setAsideScanEnforcesSecurityBounds() -> [String] {
+        var problems: [String] = []
+        let manager = FileManager.default
+        let sample = record("Sample", at: 0)
+        let validArray = Data("[{\"id\":\"\(sample.id.uuidString)\"}]".utf8)
+
+        // FIFO: neither scanSetAsideRecordIDs nor load()'s dedup scan blocks.
+        let fifoDir = SelfTest.scratchDirectory()
+        try? manager.createDirectory(at: fifoDir, withIntermediateDirectories: true)
+        let fifoFile = fifoDir.appendingPathComponent("\(SessionArchive.setAsidePrefix)1.json")
+        if mkfifo(fifoFile.path, 0o600) == 0 {
+            expect(SessionArchive.hasSetAsideCopies(in: fifoDir),
+                   "FIFO matching set-aside pattern sets hasSetAsideCopies", &problems)
+            expect(SessionArchive.scanSetAsideRecordIDs(in: fifoDir) == .holdAll,
+                   "FIFO set-aside copy fails closed to .holdAll without blocking", &problems)
+            damage(fifoDir, .unreadableRecords)
+            let loaded = SessionArchive(directory: fifoDir, now: { base })
+            expect(loaded.hadUnreadableRecords && !loaded.isReadOnly,
+                   "load() dedup scan skips planted FIFO without blocking", &problems)
+        } else {
+            problems.append("could not create FIFO for set-aside security test")
+        }
+
+        // Symlinked candidate: scan returns .holdAll and load() dedup skips it without following.
+        let symFileDir = SelfTest.scratchDirectory()
+        try? manager.createDirectory(at: symFileDir, withIntermediateDirectories: true)
+        let symTarget = symFileDir.appendingPathComponent("real-target.json")
+        try? validArray.write(to: symTarget)
+        try? manager.createSymbolicLink(at: symFileDir.appendingPathComponent("\(SessionArchive.setAsidePrefix)2.json"),
+                                        withDestinationURL: symTarget)
+        expect(SessionArchive.scanSetAsideRecordIDs(in: symFileDir) == .holdAll,
+               "symlinked set-aside copy returns .holdAll", &problems)
+        damage(symFileDir, .unreadableRecords)
+        let symLoaded = SessionArchive(directory: symFileDir, now: { base })
+        expect(symLoaded.hadUnreadableRecords && !symLoaded.isReadOnly
+               && (try? Data(contentsOf: symTarget)) == validArray,
+               "load() dedup skips symlinked set-aside copy without touching target", &problems)
+
+        // Hardlinked candidate (st_nlink == 2) -> .holdAll.
+        let hardDir = SelfTest.scratchDirectory()
+        try? manager.createDirectory(at: hardDir, withIntermediateDirectories: true)
+        let hardOrig = hardDir.appendingPathComponent("original.json")
+        let hardAside = hardDir.appendingPathComponent("\(SessionArchive.setAsidePrefix)3.json")
+        try? validArray.write(to: hardOrig)
+        if link(hardOrig.path, hardAside.path) == 0 {
+            expect(SessionArchive.scanSetAsideRecordIDs(in: hardDir) == .holdAll,
+                   "hardlinked set-aside copy (st_nlink > 1) returns .holdAll", &problems)
+        } else {
+            problems.append("could not create hardlink for set-aside security test")
+        }
+
+        // Unreadable candidate (0o000) -> .holdAll (permissions restored in defer).
+        let unreadFileDir = SelfTest.scratchDirectory()
+        try? manager.createDirectory(at: unreadFileDir, withIntermediateDirectories: true)
+        let unreadAside = unreadFileDir.appendingPathComponent("\(SessionArchive.setAsidePrefix)4.json")
+        try? validArray.write(to: unreadAside)
+        try? manager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadAside.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: unreadAside.path) }
+        expect(SessionArchive.scanSetAsideRecordIDs(in: unreadFileDir) == .holdAll,
+               "unreadable (0o000) set-aside copy returns .holdAll", &problems)
+
+        // Symlinked directory -> hasSetAsideCopies fails closed (`true`) and scan returns `.holdAll`.
+        let symRoot = SelfTest.scratchDirectory()
+        let realDir = symRoot.appendingPathComponent("real", isDirectory: true)
+        let symDir = symRoot.appendingPathComponent("linked", isDirectory: true)
+        try? manager.createDirectory(at: realDir, withIntermediateDirectories: true)
+        try? manager.createSymbolicLink(at: symDir, withDestinationURL: realDir)
+        expect(SessionArchive.hasSetAsideCopies(in: symDir),
+               "symlinked directory fails closed for SessionArchive.hasSetAsideCopies", &problems)
+        expect(SessionArchive.scanSetAsideRecordIDs(in: symDir) == .holdAll,
+               "symlinked directory fails closed to .holdAll", &problems)
+        expect(AppUsageArchive.hasSetAsideCopies(in: symDir),
+               "symlinked directory fails closed for AppUsageArchive.hasSetAsideCopies", &problems)
+
+        // More than 32 matching set-aside files -> .holdAll.
+        let manyDir = SelfTest.scratchDirectory()
+        try? manager.createDirectory(at: manyDir, withIntermediateDirectories: true)
+        for index in 0..<33 {
+            try? validArray.write(to: manyDir.appendingPathComponent("\(SessionArchive.setAsidePrefix)\(index).json"))
+        }
+        expect(SessionArchive.scanSetAsideRecordIDs(in: manyDir) == .holdAll,
+               "more than 32 matching set-aside files returns .holdAll", &problems)
+
+        // AppUsageArchive recoverSetAsideFiles does not block on a planted FIFO either.
+        let usageFifoDir = SelfTest.scratchDirectory()
+        try? manager.createDirectory(at: usageFifoDir, withIntermediateDirectories: true)
+        if mkfifo(usageFifoDir.appendingPathComponent("\(AppUsageArchive.corruptSnapshotPrefix)1.json").path, 0o600) == 0 {
+            let usage = AppUsageArchive(directory: usageFifoDir, now: { base })
+            expect(usage.hasSetAsideCopies,
+                   "AppUsageArchive does not block on FIFO set-aside copy and reports hasSetAsideCopies", &problems)
+        } else {
+            problems.append("could not create FIFO for AppUsageArchive test")
+        }
+        return problems
+    }
+
+    private static func beatPruningDefersWhenIncompleteOrReadOnly() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let calendar = Calendar.current
+            guard let oldStart = calendar.date(byAdding: .day, value: -(ActivityConstants.defaultBeatRetentionDays + 5), to: base) else {
+                return ["could not build an expired beat date"]
+            }
+            let oldBeat = Beat(start: oldStart,
+                               slices: [BeatSlice(app: "test.wavea4.editor", seconds: 30, keys: 1, clicks: 0, scrolls: 0)],
+                               presence: .input)
+            let beatWindow = DateInterval(start: oldStart.addingTimeInterval(-3_600),
+                                          end: oldStart.addingTimeInterval(3_600))
+
+            func makeBeatDir() -> URL {
+                let dir = SelfTest.scratchDirectory()
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let beats = BeatArchive(directory: dir.appendingPathComponent(BeatArchive.folderName))
+                try? beats.append(oldBeat)
+                return dir
+            }
+
+            func runPrune(in dir: URL, label: String, expectPruned: Bool) {
+                problems += withDefaults("h15-prune-\(label)") { persistence -> [String] in
+                    var found: [String] = []
+                    let archive = SessionArchive(directory: dir, now: { base })
+                    let metadata = SessionMetadataArchive(directory: dir)
+                    let evidence = ActivityEvidence(archive: BeatArchive(directory: dir.appendingPathComponent(BeatArchive.folderName)))
+                    let engine = SessionEngine(store: persistence, archive: archive, ownBundleID: "fc.wavea4",
+                                               schedulesDwell: false, now: { base })
+                    let store = SessionStore(engine: engine, schedulesTicker: false,
+                                             metadataArchive: metadata, activityEvidence: evidence, now: { base })
+                    store.pruneBeatsOncePerDay(at: base)
+                    let remaining = BeatArchive(directory: dir.appendingPathComponent(BeatArchive.folderName))
+                        .beats(in: beatWindow)
+                    if expectPruned {
+                        expect(remaining.isEmpty, "\(label): healthy launch should prune >90-day beat", &found)
+                        expect(evidence.lastPruneDay == calendar.startOfDay(for: base),
+                               "\(label): healthy launch should advance lastPruneDay", &found)
+                    } else {
+                        expect(remaining.count == 1,
+                               "\(label): expired beat must stay intact, got \(remaining.count)", &found)
+                        expect(evidence.lastPruneDay == nil,
+                               "\(label): lastPruneDay must not advance while deferred", &found)
+                    }
+                    return found
+                }
+            }
+
+            // (a) Degraded sessions.json (both unreadableRecords and readOnly).
+            for kind in Damage.allCases {
+                let dir = makeBeatDir()
+                damage(dir, kind)
+                runPrune(in: dir, label: "degraded-\(kind)", expectPruned: false)
+            }
+
+            // (b) Launch 2 with clean sessions.json beside unresolved set-aside copy.
+            let launch2Dir = makeBeatDir()
+            write([], in: launch2Dir)
+            try? Data("corrupt".utf8).write(to: launch2Dir.appendingPathComponent("\(SessionArchive.setAsidePrefix)1700000000.json"))
+            runPrune(in: launch2Dir, label: "launch2-setaside", expectPruned: false)
+
+            // (c) Read-only metadataArchive (directory in place of session-metadata.json).
+            let roMetaDir = makeBeatDir()
+            write([], in: roMetaDir)
+            try? FileManager.default.createDirectory(at: roMetaDir.appendingPathComponent("session-metadata.json"),
+                                                     withIntermediateDirectories: true)
+            runPrune(in: roMetaDir, label: "readonly-metadata", expectPruned: false)
+
+            // (d) Healthy launch prunes >90-day beat cleanly.
+            let healthyDir = makeBeatDir()
+            write([], in: healthyDir)
+            runPrune(in: healthyDir, label: "healthy", expectPruned: true)
+
+            return problems
+        }
     }
 
     // MARK: - H-16
@@ -229,6 +501,24 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                     let kept = (try? SharingWorkspaceFiles.loadPending(from: directory)) ?? nil
                     expect(kept == pending, "\(kind): the launch kept sharing-pending.json as it was", &found)
                     expect(failure != nil, "\(kind): recovery says why the sync waits", &found)
+                    if kind == .unreadableRecords {
+                        expect(failure?.contains("Recovery") == true && failure?.contains("Reopen Daybook") != true,
+                               "set-aside sync recovery directs user to Recovery, got \(String(describing: failure))", &found)
+                        // Launch 2: sessions.json now decodes cleanly (`[]`), but the set-aside copy remains.
+                        let archive2 = SessionArchive(directory: directory, now: { base.addingTimeInterval(60) })
+                        expect(!archive2.isDegraded && archive2.hasSetAsideCopies,
+                               "Launch 2 reads sessions.json cleanly while seeing set-aside copy", &found)
+                        let engine2 = SessionEngine(store: persistence, archive: archive2, ownBundleID: "fc.wavea4",
+                                                    schedulesDwell: false, now: { base.addingTimeInterval(60) })
+                        let store2 = SessionStore(engine: engine2, schedulesTicker: false,
+                                                  metadataArchive: SessionMetadataArchive(directory: directory),
+                                                  now: { base.addingTimeInterval(60) })
+                        let failure2 = store2.recoverSharingIfNeeded()
+                        let kept2 = (try? SharingWorkspaceFiles.loadPending(from: directory)) ?? nil
+                        expect(kept2 == pending, "Launch 2 kept sharing-pending.json as it was", &found)
+                        expect(failure2?.contains("Recovery") == true && failure2?.contains("Reopen Daybook") != true,
+                               "Launch 2 sync recovery directs user to Recovery, got \(String(describing: failure2))", &found)
+                    }
                     return found
                 }
             }
@@ -283,6 +573,35 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                     let onDisk = DecisionHistory(directory: directory, now: base).document.pending
                     expect(onDisk?.owed == [owed] && onDisk?.removed.map(\.id) == [discarded.id],
                            "\(kind): correction-history.json still holds the pending correction and its owed work", &found)
+
+                    if kind == .unreadableRecords {
+                        // Launch 2: clean `[]` beside `sessions-unreadable-*.json`.
+                        let launch2 = SessionArchive(directory: directory, now: { base.addingTimeInterval(60) })
+                        expect(!launch2.isDegraded && launch2.hasSetAsideCopies,
+                               "Launch 2 reads sessions.json cleanly while seeing set-aside copy", &found)
+                        let reloaded2 = DecisionHistory(directory: directory, now: base.addingTimeInterval(60))
+                        expect(!reloaded2.pendingAfterIsCommitted(in: launch2),
+                               "Launch 2 does not treat empty addition as committed beside set-aside copy", &found)
+                        expect(reloaded2.owed(in: launch2).isEmpty,
+                               "Launch 2 offers no owed work beside set-aside copy", &found)
+                        let reconcile2 = reloaded2.reconcile(archive: launch2)
+                        expect(reconcile2?.contains("Recovery") == true && reconcile2?.contains("Reopen Daybook") != true,
+                               "Launch 2 reconcile directs user to Recovery, got \(String(describing: reconcile2))", &found)
+                        expect(reloaded2.document.pending != nil,
+                               "Launch 2 leaves pending correction intact", &found)
+                        let engine2 = SessionEngine(store: persistence, archive: launch2, ownBundleID: "fc.wavea4",
+                                                    schedulesDwell: false, now: { base.addingTimeInterval(60) })
+                        let store2 = SessionStore(engine: engine2, schedulesTicker: false,
+                                                  metadataArchive: SessionMetadataArchive(directory: directory),
+                                                  now: { base.addingTimeInterval(60) })
+                        expect(store2.settleOwedWork().contains(discarded.id),
+                               "Launch 2 keeps owed record held beside set-aside copy", &found)
+                        expect(SessionMetadataArchive(directory: directory).metadata(for: discarded.id)?.power.isEmpty != false,
+                               "Launch 2 did not run owed step beside set-aside copy", &found)
+                        let onDisk2 = DecisionHistory(directory: directory, now: base.addingTimeInterval(60)).document.pending
+                        expect(onDisk2?.owed == [owed] && onDisk2?.removed.map(\.id) == [discarded.id],
+                               "Launch 2 preserved correction-history.json pending correction and owed work", &found)
+                    }
                     return found
                 }
             }
@@ -326,10 +645,288 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                        + "\(String(describing: receipt?.decision)) \(String(describing: receipt?.insertedRecord?.id))", &found)
                 expect(persistence.loadState()?.awayDecisions?.contains { $0.id == answered.id && $0.decision == .tookBreak } != false,
                        "\(kind): no cleared receipt was saved", &found)
+                if kind == .unreadableRecords {
+                    // Launch 2: clean `[]` beside `sessions-unreadable-*.json`.
+                    let archive2 = SessionArchive(directory: directory, now: { clock.value.addingTimeInterval(60) })
+                    expect(!archive2.isDegraded && archive2.hasSetAsideCopies,
+                           "Launch 2 reads sessions.json cleanly while seeing set-aside copy", &found)
+                    let restored2 = SessionEngine(store: persistence, archive: archive2,
+                                                  ownBundleID: "fc.wavea4", schedulesDwell: false,
+                                                  now: { clock.value.addingTimeInterval(60) })
+                    restored2.restore(from: snapshot)
+                    let receipt2 = restored2.lastAwayDecision
+                    expect(receipt2?.decision == .tookBreak && receipt2?.insertedRecord?.id == inserted.id,
+                           "Launch 2 preserved the away answer and its record beside set-aside copy", &found)
+                    expect(persistence.loadState()?.awayDecisions?.contains { $0.id == answered.id && $0.decision == .tookBreak } != false,
+                           "Launch 2 saved no cleared receipt", &found)
+                }
                 return found
             }
         }
         return problems
+    }
+
+    private static func incompleteHistoryDefersRestoreTeardown() -> [String] {
+        var problems: [String] = []
+        enum RestoreMode: CaseIterable {
+            case launch1Unreadable
+            case launch1ReadOnly
+            case launch2SetAside
+        }
+
+        for mode in RestoreMode.allCases {
+            problems += withDefaults("h16-restore-\(mode)") { persistence -> [String] in
+                var found: [String] = []
+                persistence.longAwayCap = 3_600
+                let later = base.addingTimeInterval(20_000)
+
+                func preparedDirectory() -> URL {
+                    let dir = SelfTest.scratchDirectory()
+                    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    switch mode {
+                    case .launch1Unreadable:
+                        damage(dir, .unreadableRecords)
+                    case .launch1ReadOnly:
+                        damage(dir, .readOnly)
+                    case .launch2SetAside:
+                        write([], in: dir)
+                        try? Data("corrupt".utf8).write(to: dir.appendingPathComponent("\(SessionArchive.setAsidePrefix)1700000000.json"))
+                    }
+                    return dir
+                }
+
+                // Awaiting snapshot left past longAwayCap skips endStretch and preserves .awaiting in UserDefaults.
+                let awaitingDir = preparedDirectory()
+                let pendingID = UUID()
+                var awaitingSnap = PersistedState(
+                    state: .awaitingUserDecision(away: 1_200, lastApp: "Editor"),
+                    name: "Deep Focus",
+                    sessionStart: base,
+                    totalPaused: 1_200,
+                    pausedSpans: nil,
+                    pauseStart: nil,
+                    away: nil,
+                    lastApp: "Editor",
+                    lastAppBundleID: "test.wavea4.editor",
+                    decisionStarted: base.addingTimeInterval(1_800),
+                    savedAt: base.addingTimeInterval(1_800),
+                    threadID: UUID(),
+                    activeWorkType: .deepWork,
+                    isAuto: false,
+                    shadowAway: 0)
+                awaitingSnap.pendingDecisionID = pendingID
+                awaitingSnap.awayReturnedAt = base.addingTimeInterval(1_800)
+                persistence.saveState(awaitingSnap)
+
+                let awaitingArchive = SessionArchive(directory: awaitingDir, now: { later })
+                expect(awaitingArchive.isHistoryIncomplete,
+                       "\(mode): archive should report isHistoryIncomplete", &found)
+                let awaitingEngine = SessionEngine(store: persistence, archive: awaitingArchive,
+                                                   ownBundleID: "fc.wavea4", schedulesDwell: false, now: { later })
+                awaitingEngine.restore(from: awaitingSnap)
+                let stillAwaiting: Bool
+                if case .awaitingUserDecision = awaitingEngine.state { stillAwaiting = true } else { stillAwaiting = false }
+                expect(stillAwaiting,
+                       "\(mode): restore kept .awaitingUserDecision past cap instead of ending stretch, got \(awaitingEngine.state)", &found)
+                expect(persistence.loadState()?.kind == .awaiting && persistence.loadState()?.pendingDecisionID == pendingID,
+                       "\(mode): UserDefaults preserved .awaiting and pendingDecisionID", &found)
+                expect(awaitingArchive.records.isEmpty,
+                       "\(mode): restore wrote no stretch record from !answerSaved", &found)
+
+                // Outgrown activeBreak (standalone and session break) skips expireBreakIfOutgrown().
+                for onBreak in [false, true] {
+                    let breakDir = preparedDirectory()
+                    let brk = ActiveBreak(start: base, plannedEnd: base.addingTimeInterval(600),
+                                          label: "Walk", threadID: onBreak ? UUID() : nil)
+                    var breakSnap = PersistedState(
+                        state: onBreak ? .paused(reason: .onBreak) : .idle,
+                        name: onBreak ? "Deep Focus" : "",
+                        sessionStart: base.addingTimeInterval(-1_800),
+                        totalPaused: 0,
+                        pausedSpans: nil,
+                        pauseStart: onBreak ? base : nil,
+                        away: nil,
+                        lastApp: "Editor",
+                        lastAppBundleID: "test.wavea4.editor",
+                        decisionStarted: nil,
+                        savedAt: base,
+                        threadID: brk.threadID ?? UUID(),
+                        activeWorkType: .deepWork,
+                        isAuto: false,
+                        shadowAway: 0)
+                    breakSnap.activeBreak = brk
+                    persistence.saveState(breakSnap)
+
+                    let breakArchive = SessionArchive(directory: breakDir, now: { later })
+                    let breakEngine = SessionEngine(store: persistence, archive: breakArchive,
+                                                    ownBundleID: "fc.wavea4", schedulesDwell: false, now: { later })
+                    breakEngine.restore(from: breakSnap)
+                    expect(breakEngine.activeBreak?.id == brk.id,
+                           "\(mode) onBreak=\(onBreak): restore preserved activeBreak instead of expiring it", &found)
+                    expect(breakArchive.records.isEmpty,
+                           "\(mode) onBreak=\(onBreak): restore fabricated no break record", &found)
+                    expect(persistence.loadState()?.activeBreak?.id == brk.id,
+                           "\(mode) onBreak=\(onBreak): UserDefaults preserved activeBreak", &found)
+                }
+                return found
+            }
+        }
+        return problems
+    }
+
+    private static func incompleteHistoryDefersLeisureAndAssistant() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            defer { WorkTypeCatalog.shared.apply(customisations: []) }
+
+            let kept = record("Morning", at: -7_200)
+            let damaged = record("Damaged", at: -3_600)
+            guard let encoded = try? JSONEncoder().encode([kept, damaged]),
+                  var elements = (try? JSONSerialization.jsonObject(with: encoded)) as? [[String: Any]] else {
+                return ["could not build partly readable archive fixture"]
+            }
+            elements[1]["workSeconds"] = "not a number"
+            guard let partlyReadable = try? JSONSerialization.data(withJSONObject: elements) else {
+                return ["could not serialise partly readable archive fixture"]
+            }
+
+            // Part A: SessionStore.recordLeisure() defers under writable isDegraded AND Launch 2 hasSetAsideCopies.
+            let leisureDir = SelfTest.scratchDirectory()
+            try? FileManager.default.createDirectory(at: leisureDir, withIntermediateDirectories: true)
+            try? partlyReadable.write(to: leisureDir.appendingPathComponent("sessions.json"))
+            let watchStart = base
+            let afterWatch = watchStart.addingTimeInterval(25 * 60)
+            let leisureBeats = BeatArchive(directory: leisureDir.appendingPathComponent(BeatArchive.folderName))
+            for beat in LeisureBlockChecks.watching(20, from: watchStart) { try? leisureBeats.append(beat) }
+
+            problems += withDefaults("h16-leisure") { persistence -> [String] in
+                var found: [String] = []
+                persistence.activityRuleAutomationEnabled = true
+                // Launch 1: writable partly-read archive (`!isReadOnly && hadUnreadableRecords`).
+                let l1Archive = SessionArchive(directory: leisureDir, now: { afterWatch })
+                expect(!l1Archive.isReadOnly && l1Archive.hadUnreadableRecords && l1Archive.isDegraded,
+                       "leisure Launch 1 should be writable yet degraded", &found)
+                let l1Evidence = ActivityEvidence(archive: BeatArchive(directory: leisureDir.appendingPathComponent(BeatArchive.folderName)))
+                let l1Engine = SessionEngine(store: persistence, archive: l1Archive, ownBundleID: "fc.wavea4",
+                                             schedulesDwell: false, now: { afterWatch })
+                let l1Store = SessionStore(engine: l1Engine, schedulesTicker: false,
+                                           metadataArchive: SessionMetadataArchive(directory: leisureDir),
+                                           activityEvidence: l1Evidence, now: { afterWatch })
+                l1Store.recordLeisure()
+                expect(l1Store.leisureStore.blocks.isEmpty,
+                       "recordLeisure deferred on Launch 1 writable degraded archive, got \(l1Store.leisureStore.blocks)", &found)
+
+                // Launch 2: clean sessions.json beside set-aside copy (`!isDegraded && hasSetAsideCopies`).
+                let l2Archive = SessionArchive(directory: leisureDir, now: { afterWatch.addingTimeInterval(60) })
+                expect(!l2Archive.isDegraded && l2Archive.hasSetAsideCopies,
+                       "leisure Launch 2 should be non-degraded with hasSetAsideCopies", &found)
+                let l2Evidence = ActivityEvidence(archive: BeatArchive(directory: leisureDir.appendingPathComponent(BeatArchive.folderName)))
+                let l2Engine = SessionEngine(store: persistence, archive: l2Archive, ownBundleID: "fc.wavea4",
+                                             schedulesDwell: false, now: { afterWatch.addingTimeInterval(60) })
+                let l2Store = SessionStore(engine: l2Engine, schedulesTicker: false,
+                                           metadataArchive: SessionMetadataArchive(directory: leisureDir),
+                                           activityEvidence: l2Evidence, now: { afterWatch.addingTimeInterval(60) })
+                l2Store.recordLeisure()
+                expect(l2Store.leisureStore.blocks.isEmpty,
+                       "recordLeisure deferred on Launch 2 beside set-aside copy, got \(l2Store.leisureStore.blocks)", &found)
+
+                // Healthy control: removing set-aside copies lets recordLeisure record the 20m block.
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: leisureDir.path)) ?? []
+                for name in names where name.hasPrefix(SessionArchive.setAsidePrefix) {
+                    try? FileManager.default.removeItem(at: leisureDir.appendingPathComponent(name))
+                }
+                let l3Archive = SessionArchive(directory: leisureDir, now: { afterWatch.addingTimeInterval(120) })
+                expect(!l3Archive.isHistoryIncomplete, "healthy control should have complete history", &found)
+                let l3Evidence = ActivityEvidence(archive: BeatArchive(directory: leisureDir.appendingPathComponent(BeatArchive.folderName)))
+                let l3Engine = SessionEngine(store: persistence, archive: l3Archive, ownBundleID: "fc.wavea4",
+                                             schedulesDwell: false, now: { afterWatch.addingTimeInterval(120) })
+                let l3Store = SessionStore(engine: l3Engine, schedulesTicker: false,
+                                           metadataArchive: SessionMetadataArchive(directory: leisureDir),
+                                           activityEvidence: l3Evidence, now: { afterWatch.addingTimeInterval(120) })
+                l3Store.recordLeisure()
+                expect(l3Store.leisureStore.blocks.count == 1,
+                       "healthy control recorded the leisure block, got \(l3Store.leisureStore.blocks.count)", &found)
+                return found
+            }
+
+            // Part B: SessionStore.installCategoryAssistant(_:) defers aiLabels settlement/archival
+            // under isDegraded AND Launch 2 hasSetAsideCopies.
+            let aiDir = SelfTest.scratchDirectory()
+            try? FileManager.default.createDirectory(at: aiDir, withIntermediateDirectories: true)
+            try? partlyReadable.write(to: aiDir.appendingPathComponent("sessions.json"))
+            let fingerprint = ActivityFingerprint(shares: Array(repeating: 0, count: AppPurpose.allCases.count),
+                                                  topApps: ["test.wavea4.editor", ""], siteKind: "none")
+            var book = AILabelBook()
+            let labelID = "ai.\(UUID().uuidString)"
+            guard let made = book.addUnkeptLabel(id: labelID, name: "WaveA4Defer", dominant: .coding,
+                                                 fingerprint: fingerprint, now: base) else {
+                return problems + ["could not create AILabel fixture"]
+            }
+            book.recordAnswer(.pick(WorkType.deepWork.rawValue), recordID: UUID(), fingerprint: fingerprint,
+                              offered: [WorkType.deepWork.rawValue], now: base)
+            _ = AILabelStore(directory: aiDir, now: base).save(book, at: base)
+            let later = base.addingTimeInterval(AILabelConstants.answerExpiry + 60)
+
+            problems += withDefaults("h16-assistant") { persistence -> [String] in
+                var found: [String] = []
+                var keptDef = made.hiddenDefinition
+                keptDef.isUnkeptAILabel = false
+                persistence.workTypeDefinitions += [keptDef]
+
+                // Launch 1: degraded writable archive.
+                let l1Archive = SessionArchive(directory: aiDir, now: { later })
+                expect(l1Archive.isDegraded && !l1Archive.isReadOnly,
+                       "assistant Launch 1 should be degraded and writable", &found)
+                let l1Engine = SessionEngine(store: persistence, archive: l1Archive, ownBundleID: "fc.wavea4",
+                                             schedulesDwell: false, now: { later })
+                let l1Store = SessionStore(engine: l1Engine, schedulesTicker: false,
+                                           metadataArchive: SessionMetadataArchive(directory: aiDir), now: { later })
+                let l1Assistant = CategoryAssistant(store: l1Store, labels: AILabelStore(directory: aiDir, now: later),
+                                                    assigns: { false })
+                l1Store.installCategoryAssistant(l1Assistant)
+                let afterL1 = AILabelStore(directory: aiDir, now: later).book
+                expect(afterL1.labels.contains { $0.id == labelID } && afterL1.answers.count == 1,
+                       "Launch 1 degraded archive deferred aiLabels settlement and stale archival", &found)
+
+                // Launch 2: clean sessions.json beside set-aside copy.
+                let l2Archive = SessionArchive(directory: aiDir, now: { later.addingTimeInterval(60) })
+                expect(!l2Archive.isDegraded && l2Archive.hasSetAsideCopies,
+                       "assistant Launch 2 should see hasSetAsideCopies without isDegraded", &found)
+                let l2Engine = SessionEngine(store: persistence, archive: l2Archive, ownBundleID: "fc.wavea4",
+                                             schedulesDwell: false, now: { later.addingTimeInterval(60) })
+                let l2Store = SessionStore(engine: l2Engine, schedulesTicker: false,
+                                           metadataArchive: SessionMetadataArchive(directory: aiDir),
+                                           now: { later.addingTimeInterval(60) })
+                let l2Assistant = CategoryAssistant(store: l2Store,
+                                                    labels: AILabelStore(directory: aiDir, now: later.addingTimeInterval(60)),
+                                                    assigns: { false })
+                l2Store.installCategoryAssistant(l2Assistant)
+                let afterL2 = AILabelStore(directory: aiDir, now: later.addingTimeInterval(60)).book
+                expect(afterL2.labels.contains { $0.id == labelID } && afterL2.answers.count == 1,
+                       "Launch 2 beside set-aside copy deferred aiLabels settlement and stale archival", &found)
+
+                // Healthy control: removing set-aside copies settles the kept label and prunes stale answer.
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: aiDir.path)) ?? []
+                for name in names where name.hasPrefix(SessionArchive.setAsidePrefix) {
+                    try? FileManager.default.removeItem(at: aiDir.appendingPathComponent(name))
+                }
+                let l3Archive = SessionArchive(directory: aiDir, now: { later.addingTimeInterval(120) })
+                let l3Engine = SessionEngine(store: persistence, archive: l3Archive, ownBundleID: "fc.wavea4",
+                                             schedulesDwell: false, now: { later.addingTimeInterval(120) })
+                let l3Store = SessionStore(engine: l3Engine, schedulesTicker: false,
+                                           metadataArchive: SessionMetadataArchive(directory: aiDir),
+                                           now: { later.addingTimeInterval(120) })
+                let l3Assistant = CategoryAssistant(store: l3Store,
+                                                    labels: AILabelStore(directory: aiDir, now: later.addingTimeInterval(120)),
+                                                    assigns: { false })
+                l3Store.installCategoryAssistant(l3Assistant)
+                let afterL3 = AILabelStore(directory: aiDir, now: later.addingTimeInterval(120)).book
+                expect(!afterL3.labels.contains { $0.id == labelID } && afterL3.answers.isEmpty,
+                       "healthy launch settled the kept AI label and archived stale answers", &found)
+                return found
+            }
+            return problems
+        }
     }
 
     // MARK: - H-17
@@ -354,7 +951,8 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                                          end: yesterday.addingTimeInterval(11 * 3_600 + 1_800))
 
             /// One launch over `directory`, with this day's goals standing yesterday.
-            func launch(_ directory: URL, _ persistence: PersistenceStore) -> SessionStore {
+            func launch(_ directory: URL, _ persistence: PersistenceStore)
+                -> (store: SessionStore, archive: SessionArchive, usage: AppUsageArchive) {
                 let archive = SessionArchive(directory: directory, now: { base })
                 let usage = AppUsageArchive(directory: directory, now: { base })
                 let engine = SessionEngine(store: persistence, archive: archive, ownBundleID: "fc.wavea4",
@@ -364,7 +962,14 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                 store.attach(tracker: AppUsageTracker(archive: usage, ownBundleID: "fc.wavea4",
                                                       idle: .disabled, now: { base }), usage: usage)
                 store.recordGoalResultsIfNewDay()
-                return store
+                return (store, archive, usage)
+            }
+
+            func removeFiles(in directory: URL, matching predicate: (String) -> Bool) {
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+                for name in names where predicate(name) {
+                    try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+                }
             }
 
             problems += withDefaults("h17") { persistence -> [String] in
@@ -377,14 +982,35 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
 
                 for kind in Damage.allCases {
                     damage(directory, kind)
-                    let store = launch(directory, persistence)
+                    let launched = launch(directory, persistence)
                     expect(persistence.goalResultsByDay[yesterdayKey] == nil,
                            "\(kind) session history froze yesterday as \(String(describing: persistence.goalResultsByDay[yesterdayKey]))", &found)
-                    expect(store.goalResultsDayKey != todayKey,
+                    expect(launched.store.goalResultsDayKey != todayKey,
                            "\(kind) session history marked today's closing pass as done", &found)
+                    if kind == .unreadableRecords {
+                        // Launch 2: clean sessions.json beside unresolved sessions-unreadable-*.json still defers.
+                        let launch2 = launch(directory, persistence)
+                        expect(!launch2.archive.isDegraded && launch2.archive.hasSetAsideCopies,
+                               "Launch 2 reads sessions.json cleanly while seeing sessions-unreadable-*.json", &found)
+                        expect(persistence.goalResultsByDay[yesterdayKey] == nil,
+                               "Launch 2 with sessions-unreadable-*.json froze yesterday", &found)
+                        expect(launch2.store.goalResultsDayKey != todayKey,
+                               "Launch 2 with sessions-unreadable-*.json marked today's closing pass as done", &found)
+                    }
                 }
 
-                // App use that cannot be read, beside whole session history.
+                // Launch 2 with clean sessions.json beside legacy sessions-corrupt-*.json also defers.
+                let legacyAsideDir = SelfTest.scratchDirectory()
+                write([worked], in: legacyAsideDir)
+                AppUsageArchive(directory: legacyAsideDir, now: { base }).record(appUse)
+                try? Data("corrupt".utf8).write(to: legacyAsideDir.appendingPathComponent("\(SessionArchive.legacySetAsidePrefix)1700000000.json"))
+                let legacyAsideLaunch = launch(legacyAsideDir, persistence)
+                expect(!legacyAsideLaunch.archive.isDegraded && legacyAsideLaunch.archive.hasSetAsideCopies,
+                       "legacy sessions-corrupt-*.json sets hasSetAsideCopies", &found)
+                expect(persistence.goalResultsByDay[yesterdayKey] == nil && legacyAsideLaunch.store.goalResultsDayKey != todayKey,
+                       "legacy sessions-corrupt-*.json must keep yesterday open without advancing goalResultsDayKey", &found)
+
+                // App use that cannot be read at all (I/O error -> isReadOnly), beside whole session history.
                 let usageless = SelfTest.scratchDirectory()
                 write([worked], in: usageless)
                 try? FileManager.default.createDirectory(at: usageless.appendingPathComponent("app-usage.json"),
@@ -392,17 +1018,72 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                 let unreadUsage = launch(usageless, persistence)
                 expect(persistence.goalResultsByDay[yesterdayKey] == nil,
                        "unreadable app use froze yesterday", &found)
-                expect(unreadUsage.goalResultsDayKey != todayKey,
+                expect(unreadUsage.store.goalResultsDayKey != todayKey,
                        "unreadable app use marked today's closing pass as done", &found)
 
-                // The first launch that reads both judges the day on what it holds.
+                // Corrupt AppUsageArchive snapshot (app-usage.json invalid JSON): Launch 1 + Launch 2 defer until resolved.
+                let corruptUsageDir = SelfTest.scratchDirectory()
+                write([worked], in: corruptUsageDir)
+                try? Data("not valid usage json".utf8).write(to: corruptUsageDir.appendingPathComponent("app-usage.json"))
+                let corruptUsageL1 = launch(corruptUsageDir, persistence)
+                expect(corruptUsageL1.usage.hadUnreadableRecords && corruptUsageL1.usage.isDegraded
+                       && corruptUsageL1.usage.hasSetAsideCopies && !corruptUsageL1.usage.isReadOnly,
+                       "corrupt app-usage.json Launch 1 sets hadUnreadableRecords, isDegraded, and hasSetAsideCopies", &found)
+                expect(persistence.goalResultsByDay[yesterdayKey] == nil && corruptUsageL1.store.goalResultsDayKey != todayKey,
+                       "corrupt app-usage.json Launch 1 froze yesterday or advanced goalResultsDayKey", &found)
+                let corruptUsageL2 = launch(corruptUsageDir, persistence)
+                expect(!corruptUsageL2.usage.isDegraded && corruptUsageL2.usage.hasSetAsideCopies,
+                       "corrupt app-usage.json Launch 2 still reports hasSetAsideCopies", &found)
+                expect(persistence.goalResultsByDay[yesterdayKey] == nil && corruptUsageL2.store.goalResultsDayKey != todayKey,
+                       "corrupt app-usage.json Launch 2 froze yesterday or advanced goalResultsDayKey", &found)
+
+                // Corrupt AppUsageArchive journal (app-usage-journal.jsonl unreadable complete line): Launch 1 + Launch 2 defer.
+                let corruptJournalDir = SelfTest.scratchDirectory()
+                write([worked], in: corruptJournalDir)
+                try? Data("not a valid journal line\n".utf8)
+                    .write(to: corruptJournalDir.appendingPathComponent("app-usage-journal.jsonl"))
+                let corruptJournalL1 = launch(corruptJournalDir, persistence)
+                expect(corruptJournalL1.usage.hadUnreadableRecords && corruptJournalL1.usage.isDegraded
+                       && corruptJournalL1.usage.hasSetAsideCopies && !corruptJournalL1.usage.isReadOnly,
+                       "corrupt app-usage-journal.jsonl Launch 1 sets hadUnreadableRecords, isDegraded, and hasSetAsideCopies", &found)
+                expect(persistence.goalResultsByDay[yesterdayKey] == nil && corruptJournalL1.store.goalResultsDayKey != todayKey,
+                       "corrupt app-usage-journal.jsonl Launch 1 froze yesterday or advanced goalResultsDayKey", &found)
+                let corruptJournalL2 = launch(corruptJournalDir, persistence)
+                expect(!corruptJournalL2.usage.isDegraded && corruptJournalL2.usage.hasSetAsideCopies,
+                       "corrupt app-usage-journal.jsonl Launch 2 still reports hasSetAsideCopies", &found)
+                expect(persistence.goalResultsByDay[yesterdayKey] == nil && corruptJournalL2.store.goalResultsDayKey != todayKey,
+                       "corrupt app-usage-journal.jsonl Launch 2 froze yesterday or advanced goalResultsDayKey", &found)
+
+                // The first launch that reads both whole with no unresolved set-aside copies judges the day.
+                removeFiles(in: directory) {
+                    $0.hasPrefix(SessionArchive.setAsidePrefix) || $0.hasPrefix(SessionArchive.legacySetAsidePrefix)
+                }
                 write([worked], in: directory)
                 let healthy = launch(directory, persistence)
+                expect(!healthy.archive.isHistoryIncomplete && !healthy.usage.isHistoryIncomplete,
+                       "healthy launch has complete sessions and app usage", &found)
                 let result = persistence.goalResultsByDay[yesterdayKey]?.first { $0.goalID == goal.id }
                 expect(result?.met == true && (result?.counted ?? 0) >= 1_800,
                        "a healthy launch judged yesterday on its work, got \(String(describing: result))", &found)
-                expect(healthy.goalResultsDayKey == todayKey,
+                expect(healthy.store.goalResultsDayKey == todayKey,
                        "a healthy launch marked today's closing pass as done", &found)
+
+                // Resolving corrupt app-usage set-aside copies also allows closing yesterday cleanly.
+                removeFiles(in: corruptUsageDir) { $0.hasPrefix(AppUsageArchive.corruptSnapshotPrefix) }
+                AppUsageArchive(directory: corruptUsageDir, now: { base }).record(appUse)
+                persistence.goalResultsByDay = [:]
+                let resolvedUsage = launch(corruptUsageDir, persistence)
+                expect(!resolvedUsage.usage.hasSetAsideCopies && resolvedUsage.store.goalResultsDayKey == todayKey
+                       && persistence.goalResultsByDay[yesterdayKey]?.first(where: { $0.goalID == goal.id })?.met == true,
+                       "resolving app-usage-corrupt-*.json allows yesterday to close cleanly", &found)
+
+                removeFiles(in: corruptJournalDir) { $0.hasPrefix(AppUsageArchive.corruptJournalPrefix) }
+                AppUsageArchive(directory: corruptJournalDir, now: { base }).record(appUse)
+                persistence.goalResultsByDay = [:]
+                let resolvedJournal = launch(corruptJournalDir, persistence)
+                expect(!resolvedJournal.usage.hasSetAsideCopies && resolvedJournal.store.goalResultsDayKey == todayKey
+                       && persistence.goalResultsByDay[yesterdayKey]?.first(where: { $0.goalID == goal.id })?.met == true,
+                       "resolving app-usage-journal-corrupt-*.jsonl allows yesterday to close cleanly", &found)
 
                 // Closed is closed: a later unreadable launch leaves it as recorded.
                 let recorded = persistence.goalResultsByDay
@@ -442,12 +1123,35 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
         expect(!InstanceLock.isHeld(in: folder), "a released lock reads as free", &problems)
         expect(!InstanceLock.isHeld(in: SelfTest.scratchDirectory()), "a folder with no lock file is free", &problems)
 
-        // A lock file an earlier build left readable by everyone is narrowed.
+        // Concurrent read probes use LOCK_SH | LOCK_NB and never contend with each other.
+        let sharedFD = open(lock.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        if sharedFD >= 0, flock(sharedFD, LOCK_SH | LOCK_NB) == 0 {
+            expect(!InstanceLock.isHeld(in: folder),
+                   "a concurrent shared probe does not make isHeld report held", &problems)
+            close(sharedFD)
+        } else {
+            if sharedFD >= 0 { close(sharedFD) }
+            problems.append("could not hold a shared lock to verify LOCK_SH non-contention")
+        }
+
+        // A lock file an earlier build left readable by everyone is narrowed only after flock succeeds.
         let older = SelfTest.scratchDirectory()
         try? manager.createDirectory(at: older, withIntermediateDirectories: true)
         let olderLock = older.appendingPathComponent(InstanceLock.fileName)
         try? Data().write(to: olderLock)
         try? manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: olderLock.path)
+        let holderFD = open(olderLock.path, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        if holderFD >= 0, flock(holderFD, LOCK_EX | LOCK_NB) == 0 {
+            let contender = InstanceLock.acquire(in: older)
+            expect(contender == .heldElsewhere,
+                   "a contender sees heldElsewhere while another copy holds the lock, got \(contender)", &problems)
+            expect(mode(olderLock).map { $0 & 0o777 } == 0o644,
+                   "a contender does not fchmod the lock file before flock succeeds", &problems)
+            close(holderFD)
+        } else {
+            if holderFD >= 0 { close(holderFD) }
+            problems.append("could not hold the older lock file to verify fchmod ordering")
+        }
         if case .acquired(let held) = InstanceLock.acquire(in: older) { close(held) } else {
             problems.append("an existing plain lock file did not give the lock")
         }
@@ -460,20 +1164,82 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
         try? Data("keep".utf8).write(to: target)
         try? manager.createSymbolicLink(at: linked.appendingPathComponent(InstanceLock.fileName), withDestinationURL: target)
         let throughLink = InstanceLock.acquire(in: linked)
-        expect(throughLink == .unavailable, "a link at the lock's name is refused, got \(throughLink)", &problems)
+        expect(throughLink == .unsafe, "a link at the lock's name fails closed as unsafe, got \(throughLink)", &problems)
         expect((try? Data(contentsOf: target)) == Data("keep".utf8), "the link's target is untouched", &problems)
         expect(InstanceLock.isHeld(in: linked), "a link at the lock's name never reads as free", &problems)
         let dangling = SelfTest.scratchDirectory()
         try? manager.createDirectory(at: dangling, withIntermediateDirectories: true)
         let nowhere = dangling.appendingPathComponent("nowhere")
         try? manager.createSymbolicLink(at: dangling.appendingPathComponent(InstanceLock.fileName), withDestinationURL: nowhere)
-        expect(InstanceLock.acquire(in: dangling) == .unavailable && !manager.fileExists(atPath: nowhere.path),
-               "a dangling link is refused and creates nothing", &problems)
+        expect(InstanceLock.acquire(in: dangling) == .unsafe && !manager.fileExists(atPath: nowhere.path),
+               "a dangling link fails closed as unsafe and creates nothing", &problems)
+        expect(InstanceLock.isHeld(in: dangling), "a dangling link never reads as free", &problems)
 
-        // Something that is not a plain file is refused.
+        // Something that is not a plain file (directory, FIFO, hardlink) is unsafe.
         let notAFile = SelfTest.scratchDirectory()
         try? manager.createDirectory(at: notAFile.appendingPathComponent(InstanceLock.fileName), withIntermediateDirectories: true)
-        expect(InstanceLock.acquire(in: notAFile) == .unavailable, "a folder at the lock's name is refused", &problems)
+        expect(InstanceLock.acquire(in: notAFile) == .unsafe, "a folder at the lock's name is unsafe", &problems)
+        expect(InstanceLock.isHeld(in: notAFile), "a folder at the lock's name never reads as free", &problems)
+
+        let fifoFolder = SelfTest.scratchDirectory()
+        try? manager.createDirectory(at: fifoFolder, withIntermediateDirectories: true)
+        let fifoPath = fifoFolder.appendingPathComponent(InstanceLock.fileName).path
+        if mkfifo(fifoPath, 0o600) == 0 {
+            expect(InstanceLock.isHeld(in: fifoFolder),
+                   "a FIFO at the lock's name fails closed without blocking", &problems)
+            expect(InstanceLock.acquire(in: fifoFolder) == .unsafe,
+                   "a FIFO at the lock's name returns unsafe without blocking", &problems)
+        } else {
+            problems.append("could not create a FIFO to test non-blocking lock hardening")
+        }
+
+        let hardlinkFolder = SelfTest.scratchDirectory()
+        try? manager.createDirectory(at: hardlinkFolder, withIntermediateDirectories: true)
+        let hardlinkSource = hardlinkFolder.appendingPathComponent("original")
+        let hardlinkLock = hardlinkFolder.appendingPathComponent(InstanceLock.fileName)
+        try? Data("keep".utf8).write(to: hardlinkSource)
+        if link(hardlinkSource.path, hardlinkLock.path) == 0 {
+            expect(InstanceLock.acquire(in: hardlinkFolder) == .unsafe,
+                   "a hardlinked lock file (st_nlink > 1) fails closed as unsafe", &problems)
+            expect(InstanceLock.isHeld(in: hardlinkFolder),
+                   "a hardlinked lock file never reads as free", &problems)
+        } else {
+            problems.append("could not create a hardlink to test st_nlink hardening")
+        }
+
+        // Symlinked directory, broken-symlink directory, and symlinked parent directory are unsafe.
+        let symRoot = SelfTest.scratchDirectory()
+        let realDir = symRoot.appendingPathComponent("real", isDirectory: true)
+        try? manager.createDirectory(at: realDir, withIntermediateDirectories: true)
+        let symDir = symRoot.appendingPathComponent("sym-dir", isDirectory: true)
+        try? manager.createSymbolicLink(at: symDir, withDestinationURL: realDir)
+        expect(InstanceLock.acquire(in: symDir) == .unsafe,
+               "a symlinked lock directory fails closed as unsafe", &problems)
+        expect(InstanceLock.isHeld(in: symDir),
+               "a symlinked lock directory never reads as free", &problems)
+
+        let brokenTarget = symRoot.appendingPathComponent("missing-target", isDirectory: true)
+        let brokenDir = symRoot.appendingPathComponent("broken-dir", isDirectory: true)
+        try? manager.createSymbolicLink(at: brokenDir, withDestinationURL: brokenTarget)
+        expect(InstanceLock.acquire(in: brokenDir) == .unsafe && !manager.fileExists(atPath: brokenTarget.path),
+               "a broken-symlink lock directory fails closed as unsafe and creates nothing", &problems)
+        expect(InstanceLock.isHeld(in: brokenDir),
+               "a broken-symlink lock directory never reads as free", &problems)
+
+        let underSymParent = symDir.appendingPathComponent("Daybook", isDirectory: true)
+        expect(InstanceLock.acquire(in: underSymParent) == .unsafe
+               && !manager.fileExists(atPath: realDir.appendingPathComponent("Daybook").path),
+               "a lock directory under a symlinked parent fails closed as unsafe without creating anything", &problems)
+        expect(InstanceLock.isHeld(in: underSymParent),
+               "a lock directory under a symlinked parent never reads as free", &problems)
+
+        // A genuinely read-only directory reports benign unavailable (not unsafe).
+        let readOnlyDir = SelfTest.scratchDirectory()
+        try? manager.createDirectory(at: readOnlyDir, withIntermediateDirectories: true)
+        try? manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnlyDir.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnlyDir.path) }
+        expect(InstanceLock.acquire(in: readOnlyDir) == .unavailable,
+               "a read-only directory reports benign unavailable", &problems)
 
         // The launch lock and the data folder's lock never wait on each other.
         let support = SelfTest.scratchDirectory()
@@ -486,6 +1252,38 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
             if case .acquired(let a) = launch { close(a) }
             if case .acquired(let b) = data { close(b) }
         }
+        return problems
+    }
+
+    private static func launchFallbackDecisions() -> [String] {
+        var problems: [String] = []
+        expect(InstanceLock.decideLaunch(outcome: .acquired(42), ownPID: 200,
+                                         liveBundlePIDs: [100, 200], legacyAppIsRunning: true) == .proceedWithLock(42),
+               "acquired always proceeds with the descriptor", &problems)
+        expect(InstanceLock.decideLaunch(outcome: .heldElsewhere, ownPID: 100,
+                                         liveBundlePIDs: [100], legacyAppIsRunning: false) == .handOff(targetPID: nil),
+               "heldElsewhere hands off without a specific tie-break PID", &problems)
+        expect(InstanceLock.decideLaunch(outcome: .unsafe, ownPID: 100,
+                                         liveBundlePIDs: [], legacyAppIsRunning: false) == .refuseUnsafe,
+               "unsafe fails closed even when no other copy is running", &problems)
+        expect(InstanceLock.decideLaunch(outcome: .unsafe, ownPID: 200,
+                                         liveBundlePIDs: [100, 200], legacyAppIsRunning: true) == .refuseUnsafe,
+               "unsafe fails closed ahead of any fallback", &problems)
+        expect(InstanceLock.decideLaunch(outcome: .unavailable, ownPID: 100,
+                                         liveBundlePIDs: [100], legacyAppIsRunning: true) == .deferToLegacyApp,
+               "unavailable defers when the legacy app is running", &problems)
+        expect(InstanceLock.decideLaunch(outcome: .unavailable, ownPID: 100,
+                                         liveBundlePIDs: [100, 200], legacyAppIsRunning: false) == .proceedWithoutLock,
+               "unavailable proceeds when this process has the lowest live PID", &problems)
+        expect(InstanceLock.decideLaunch(outcome: .unavailable, ownPID: 200,
+                                         liveBundlePIDs: [100, 200], legacyAppIsRunning: false) == .handOff(targetPID: 100),
+               "unavailable hands off to the lowest live PID when a lower PID exists", &problems)
+        expect(InstanceLock.decideLaunch(outcome: .unavailable, ownPID: 200,
+                                         liveBundlePIDs: [100], legacyAppIsRunning: false) == .handOff(targetPID: 100),
+               "unavailable hands off to a lower peer PID even if ownPID is not yet listed", &problems)
+        expect(InstanceLock.decideLaunch(outcome: .unavailable, ownPID: 100,
+                                         liveBundlePIDs: [], legacyAppIsRunning: false) == .proceedWithoutLock,
+               "unavailable proceeds when no peers are running", &problems)
         return problems
     }
 
@@ -529,6 +1327,51 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
         expect((try? Data(contentsOf: linkedNew.legacy.appendingPathComponent("sessions.json"))) == history,
                "the old history stays where it was", &problems)
 
+        // The new folder is a link to a folder WITH history: it is never followed.
+        let linkedWithHistory = folders()
+        try? manager.createDirectory(at: linkedWithHistory.legacy, withIntermediateDirectories: true)
+        try? history.write(to: linkedWithHistory.legacy.appendingPathComponent("sessions.json"))
+        let targetWithHistory = linkedWithHistory.support.appendingPathComponent("target-history", isDirectory: true)
+        try? manager.createDirectory(at: targetWithHistory, withIntermediateDirectories: true)
+        let otherHistory = Data("[{\"name\":\"Other\"}]".utf8)
+        try? otherHistory.write(to: targetWithHistory.appendingPathComponent("sessions.json"))
+        try? manager.createSymbolicLink(at: linkedWithHistory.named, withDestinationURL: targetWithHistory)
+        let toHistoryLink = NameMigration.carryFolders(support: linkedWithHistory.support,
+                                                       named: linkedWithHistory.named, log: { _ in })
+        expect(toHistoryLink?.standardizedFileURL == linkedWithHistory.legacy.standardizedFileURL,
+               "a symlink at current pointing to history is never followed and keeps legacy, got \(String(describing: toHistoryLink))",
+               &problems)
+        expect(isLink(linkedWithHistory.named)
+               && (try? Data(contentsOf: targetWithHistory.appendingPathComponent("sessions.json"))) == otherHistory,
+               "the symlink and its target history are left untouched", &problems)
+        expect((try? Data(contentsOf: linkedWithHistory.legacy.appendingPathComponent("sessions.json"))) == history,
+               "the legacy history stays intact", &problems)
+
+        // A symlinked parent directory for legacy or current refuses migration cleanly.
+        let parentLinkRoot = SelfTest.scratchDirectory()
+        let realSupport = parentLinkRoot.appendingPathComponent("real-support", isDirectory: true)
+        let realLegacy = realSupport.appendingPathComponent(NameMigration.legacyFolderName, isDirectory: true)
+        try? manager.createDirectory(at: realLegacy, withIntermediateDirectories: true)
+        try? history.write(to: realLegacy.appendingPathComponent("sessions.json"))
+        let symSupport = parentLinkRoot.appendingPathComponent("sym-support", isDirectory: true)
+        try? manager.createSymbolicLink(at: symSupport, withDestinationURL: realSupport)
+        let symSupportNamed = symSupport.appendingPathComponent("Renamed", isDirectory: true)
+        let fromSymParent = NameMigration.carryFolders(support: symSupport, named: symSupportNamed, log: { _ in })
+        expect(fromSymParent == nil
+               && manager.fileExists(atPath: realLegacy.appendingPathComponent("sessions.json").path)
+               && !manager.fileExists(atPath: realSupport.appendingPathComponent("Renamed").path),
+               "a symlinked parent refuses to move legacy, got \(String(describing: fromSymParent))", &problems)
+
+        let realCurrentParent = parentLinkRoot.appendingPathComponent("real-dest", isDirectory: true)
+        try? manager.createDirectory(at: realCurrentParent, withIntermediateDirectories: true)
+        let symCurrentParent = parentLinkRoot.appendingPathComponent("sym-dest", isDirectory: true)
+        try? manager.createSymbolicLink(at: symCurrentParent, withDestinationURL: realCurrentParent)
+        let destUnderSymParent = symCurrentParent.appendingPathComponent("Renamed", isDirectory: true)
+        let usedWithSymDestParent = NameMigration.carryFolder(from: realLegacy, to: destUnderSymParent, log: { _ in })
+        expect(usedWithSymDestParent.standardizedFileURL == realLegacy.standardizedFileURL
+               && !manager.fileExists(atPath: realCurrentParent.appendingPathComponent("Renamed").path),
+               "a symlinked destination parent keeps legacy in use, got \(usedWithSymDestParent.path)", &problems)
+
         // A running copy holds the old folder's lock: it stays where it is.
         let live = folders()
         try? manager.createDirectory(at: live.legacy, withIntermediateDirectories: true)
@@ -543,15 +1386,99 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
             problems.append("could not hold the old folder's lock for the check")
         }
 
+        // Aborted or refused NameMigration.migrate never mutates target preferences.
+        let migrateSuite = "fc-selftest-wavea4-migrate-\(UUID().uuidString)"
+        if let defaults = MemoryDefaults.suite(named: migrateSuite) {
+            defer { MemoryDefaults.remove(named: migrateSuite) }
+            func verifyAbortedMigrate(
+                _ label: String,
+                legacyAppIsRunning: Bool = false,
+                supportOverride: URL? = nil,
+                namedOverride: URL? = nil,
+                setup: (URL, URL, URL) -> (() -> Void)?
+            ) {
+                let caseFolders = folders()
+                let support = supportOverride ?? caseFolders.support
+                let legacy = support.appendingPathComponent(NameMigration.legacyFolderName, isDirectory: true)
+                let named = namedOverride ?? caseFolders.named
+                let legacyDom = "\(migrateSuite)-legacy-\(label)"
+                let targetDom = "\(migrateSuite)-target-\(label)"
+                defaults.setPersistentDomain(["fc.dailyGoal": 7_200], forName: legacyDom)
+                defer {
+                    defaults.removePersistentDomain(forName: legacyDom)
+                    defaults.removePersistentDomain(forName: targetDom)
+                }
+                let cleanup = setup(support, legacy, named)
+                defer { cleanup?() }
+                let result = NameMigration.migrate(
+                    defaults: defaults,
+                    domain: targetDom,
+                    support: support,
+                    named: named,
+                    legacyDomain: legacyDom,
+                    legacyAppIsRunning: { legacyAppIsRunning },
+                    log: { _ in }
+                )
+                let targetPrefs = defaults.persistentDomain(forName: targetDom)
+                expect(!result.preferencesCarried
+                       && (targetPrefs == nil || targetPrefs?.isEmpty == true)
+                       && targetPrefs?[NameMigration.carriedKey] == nil,
+                       "\(label): aborted migration must leave preferences untouched, got result=\(result) prefs=\(String(describing: targetPrefs))",
+                       &problems)
+                if legacyAppIsRunning {
+                    expect(!result.canLaunch, "\(label): running legacy app stops launch", &problems)
+                }
+            }
+
+            verifyAbortedMigrate("symlink-current-history") { support, legacy, named in
+                try? manager.createDirectory(at: legacy, withIntermediateDirectories: true)
+                try? history.write(to: legacy.appendingPathComponent("sessions.json"))
+                let target = support.appendingPathComponent("target", isDirectory: true)
+                try? manager.createDirectory(at: target, withIntermediateDirectories: true)
+                try? history.write(to: target.appendingPathComponent("sessions.json"))
+                try? manager.createSymbolicLink(at: named, withDestinationURL: target)
+                return nil
+            }
+            verifyAbortedMigrate("live-lock") { _, legacy, _ in
+                try? manager.createDirectory(at: legacy, withIntermediateDirectories: true)
+                try? history.write(to: legacy.appendingPathComponent("sessions.json"))
+                guard case .acquired(let fd) = InstanceLock.acquire(in: legacy) else { return nil }
+                return { close(fd) }
+            }
+            verifyAbortedMigrate("stray-file") { _, legacy, named in
+                try? manager.createDirectory(at: legacy, withIntermediateDirectories: true)
+                try? history.write(to: legacy.appendingPathComponent("sessions.json"))
+                try? manager.createDirectory(at: named, withIntermediateDirectories: true)
+                try? Data("stray".utf8).write(to: named.appendingPathComponent("stray.tmp"))
+                return nil
+            }
+            verifyAbortedMigrate("legacy-running", legacyAppIsRunning: true) { _, legacy, _ in
+                try? manager.createDirectory(at: legacy, withIntermediateDirectories: true)
+                try? history.write(to: legacy.appendingPathComponent("sessions.json"))
+                return nil
+            }
+            verifyAbortedMigrate("symlink-parent", supportOverride: symSupport, namedOverride: symSupportNamed) { _, _, _ in
+                nil
+            }
+        } else {
+            problems.append("could not create isolated defaults for aborted migration checks")
+        }
+
         // The app under the old name still running: nothing is moved or carried.
         let suite = "fc-selftest-wavea4-migration-\(UUID().uuidString)"
         let defaults = MemoryDefaults.suite(named: suite)
         defer { MemoryDefaults.remove(named: suite) }
         if let defaults {
+            defaults.setPersistentDomain(["fc.dailyGoal": 7_200], forName: NameMigration.legacyDomain)
+            defer { defaults.removePersistentDomain(forName: NameMigration.legacyDomain) }
             let before = NameMigration.keptLegacyDirectory
             let ran = NameMigration.run(defaults: defaults, domain: suite, legacyAppIsRunning: { true })
+            let targetPrefs = defaults.persistentDomain(forName: suite)
             expect(!ran && NameMigration.keptLegacyDirectory == before,
                    "a legacy app still running stops the migration before it moves or carries anything", &problems)
+            expect(targetPrefs?[NameMigration.carriedKey] == nil && targetPrefs?["fc.dailyGoal"] == nil,
+                   "a legacy app still running leaves target preferences untouched, got \(String(describing: targetPrefs))",
+                   &problems)
         } else {
             problems.append("could not create isolated defaults")
         }

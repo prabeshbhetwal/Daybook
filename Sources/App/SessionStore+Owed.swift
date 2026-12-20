@@ -14,9 +14,11 @@ extension SessionStore {
     /// from the journal. Returns the records whose owed work is still not done.
     @discardableResult
     func settleOwedWork() -> Set<UUID> {
-        // A history read only in part cannot show which records the work rests on, so none of it is done and
-        // every record it touches stays held: a split or join must not work out its steps over it meanwhile.
-        guard !engine.archive.isDegraded else { return engine.decisionHistory.owedRecordIDs }
+        // A history read only in part, or beside an unresolved set-aside copy,
+        // cannot show which records the work rests on, so none of it is done
+        // and every record it touches stays held: a split or join must not work
+        // out its steps over it meanwhile.
+        guard !engine.archive.isHistoryIncomplete else { return engine.decisionHistory.owedRecordIDs }
         let owed = engine.decisionHistory.owed(in: engine.archive)
         guard !owed.isEmpty else { return [] }
         var done = Set<UUID>(), blocked = Set<UUID>()

@@ -115,11 +115,17 @@ final class DecisionHistory {
         }
         guard let pending = document.pending else { return nil }
         // Matching decides from which records are present. With records this
-        // launch could not read, a transaction that adds nothing would match
-        // as committed and one that removes nothing as rolled back, on no
+        // launch could not read, or an unresolved set-aside copy still beside
+        // sessions.json, a transaction that adds nothing would match as
+        // committed and one that removes nothing as rolled back, on no
         // evidence either way. It stays pending until the history reads whole.
-        if archive.hadUnreadableRecords {
-            return "Session history couldn't be read in full, so an unfinished correction was kept as it is. Reopen Daybook to try again."
+        if archive.isHistoryIncomplete {
+            if archive.hasSetAsideCopies {
+                return "Session history has a set-aside recovery copy, so an unfinished correction was kept as it is. "
+                    + "Check Recovery in Settings › Privacy & Data before trying again."
+            }
+            return "Session history couldn't be read in full, so an unfinished correction was kept as it is. "
+                + "Reopen Daybook to try again."
         }
         let ids = Set((pending.removed + pending.added).map(\.id))
         let actual = archive.records.filter { ids.contains($0.id) }
@@ -184,7 +190,7 @@ final class DecisionHistory {
     /// transaction that is still pending carries when its records are already in. None while the history may be
     /// missing records: owed steps rewrite sidecar entries on the strength of records this launch may not see.
     func owed(in archive: SessionArchive) -> [OwedWork] {
-        guard !archive.isDegraded else { return [] }
+        guard !archive.isHistoryIncomplete else { return [] }
         let finished = pendingAfterIsCommitted(in: archive) ? document.pending?.owed : nil
         return Self.owing(document.owed, adding: finished) ?? []
     }
@@ -214,7 +220,7 @@ final class DecisionHistory {
     /// Whether the pending transaction's records are in the archive. Never while the history may be missing
     /// records: an empty `added` would match an archive that simply could not be read.
     func pendingAfterIsCommitted(in archive: SessionArchive) -> Bool {
-        guard !archive.isDegraded, let pending = document.pending else { return false }
+        guard !archive.isHistoryIncomplete, let pending = document.pending else { return false }
         let ids = Set((pending.removed + pending.added).map(\.id))
         let actual = archive.records.filter { ids.contains($0.id) }
         return actual.count == pending.added.count && pending.added.allSatisfy { actual.contains($0) }

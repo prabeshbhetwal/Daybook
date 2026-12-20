@@ -24,7 +24,16 @@ enum InstanceLockChecks: CheckSuite {
         let file = folder.appendingPathComponent("not-a-folder")
         try? Data().write(to: file)
         let blocked = InstanceLock.acquire(in: file)
-        expect(blocked == .unavailable, "a lock that cannot be opened lets the app start, got \(blocked)", &problems)
+        expect(blocked == .unsafe, "a non-directory in place of the lock folder fails closed as unsafe, got \(blocked)",
+               &problems)
+
+        let readOnly = SelfTest.scratchDirectory()
+        try? FileManager.default.createDirectory(at: readOnly, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnly.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnly.path) }
+        let unavailable = InstanceLock.acquire(in: readOnly)
+        expect(unavailable == .unavailable,
+               "a read-only folder with no lock file reports benign unavailable, got \(unavailable)", &problems)
         return problems
     }
 }

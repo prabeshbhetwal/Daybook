@@ -27,9 +27,10 @@ enum Entry {
         }
         #endif
         #if !MAS_BUILD
-        // Before anything moves or picks a data folder: a second copy starting
-        // at the same time waits its turn here instead of moving a folder the
-        // first is about to open.
+        // Before anything moves or picks a data folder: `InstanceLock.acquire`
+        // takes a non-blocking exclusive lock (`LOCK_EX | LOCK_NB`), so a
+        // second copy starting at the same time immediately hands off and exits
+        // instead of racing on a folder the first is about to move or open.
         guard holdLaunchLock() else { return }
         quitLegacyApp()
         guard NameMigration.run(legacyAppIsRunning: { legacyAppIsRunning() }) else {
@@ -44,24 +45,41 @@ enum Entry {
     /// Held, never closed, for the life of the process.
     private static var instanceLock: Int32 = -1
     #if !MAS_BUILD
-    /// Held, never closed, for the life of the process, so no later copy
-    /// runs the migration while this one is using a data folder.
+    /// Held for the life of the process while starting or running, so no later
+    /// copy runs the migration while this one is using a data folder; released
+    /// before any blocking pre-launch modal so a relaunch is never wedged.
     private static var launchLock: Int32 = -1
 
+    private static func releaseLaunchLock() {
+        if launchLock >= 0 {
+            close(launchLock)
+            launchLock = -1
+        }
+    }
+
     private static func holdLaunchLock() -> Bool {
-        switch InstanceLock.acquire(in: SessionArchive.supportDirectory, fileName: InstanceLock.launchFileName) {
-        case .acquired(let descriptor):
+        let outcome = InstanceLock.acquire(in: SessionArchive.supportDirectory, fileName: InstanceLock.launchFileName)
+        let decision = InstanceLock.decideLaunch(
+            outcome: outcome,
+            ownPID: ProcessInfo.processInfo.processIdentifier,
+            liveBundlePIDs: outcome == .unavailable ? liveBundlePIDs() : [],
+            legacyAppIsRunning: false
+        )
+        switch decision {
+        case .proceedWithLock(let descriptor):
             launchLock = descriptor
             return true
-        case .unavailable:
-            guard !otherCopyIsRunning() else {
-                handOffToRunningCopy()
-                return false
-            }
-            Diagnostics.log("could not open the launch lock; no other copy is running, so starting")
+        case .proceedWithoutLock:
+            Diagnostics.log("could not open the launch lock; lowest live copy, so starting")
             return true
-        case .heldElsewhere:
-            handOffToRunningCopy()
+        case .handOff(let targetPID):
+            handOffToRunningCopy(targetPID: targetPID)
+            return false
+        case .deferToLegacyApp:
+            reportLegacyAppStillRunning()
+            return false
+        case .refuseUnsafe:
+            Diagnostics.log("refusing to launch: the launch lock path is unsafe")
             return false
         }
     }
@@ -70,39 +88,65 @@ enum Entry {
     /// A second copy, from any folder, brings the running one's window
     /// forward and quits before it reads or writes anything.
     private static func holdInstanceLock() -> Bool {
-        switch InstanceLock.acquire(in: SessionArchive.defaultDirectory) {
-        case .acquired(let descriptor):
+        let outcome = InstanceLock.acquire(in: SessionArchive.defaultDirectory)
+        let legacyRunning: Bool
+        #if !MAS_BUILD
+        legacyRunning = outcome == .unavailable ? legacyAppIsRunning() : false
+        #else
+        legacyRunning = false
+        #endif
+        let decision = InstanceLock.decideLaunch(
+            outcome: outcome,
+            ownPID: ProcessInfo.processInfo.processIdentifier,
+            liveBundlePIDs: outcome == .unavailable ? liveBundlePIDs() : [],
+            legacyAppIsRunning: legacyRunning
+        )
+        switch decision {
+        case .proceedWithLock(let descriptor):
             instanceLock = descriptor
             return true
-        case .unavailable:
-            // A lock that cannot be opened (or is not a plain file) proves
-            // nothing either way, so ask the system whether another copy is
-            // running before starting a second writer.
-            guard !otherCopyIsRunning() else {
-                handOffToRunningCopy()
-                return false
-            }
-            Diagnostics.log("could not open the instance lock; no other copy is running, so starting")
+        case .proceedWithoutLock:
+            Diagnostics.log("could not open the instance lock; lowest live copy, so starting")
             return true
-        case .heldElsewhere:
-            handOffToRunningCopy()
+        case .handOff(let targetPID):
+            #if !MAS_BUILD
+            releaseLaunchLock()
+            #endif
+            handOffToRunningCopy(targetPID: targetPID)
+            return false
+        case .deferToLegacyApp:
+            #if !MAS_BUILD
+            reportLegacyAppStillRunning()
+            #endif
+            return false
+        case .refuseUnsafe:
+            #if !MAS_BUILD
+            releaseLaunchLock()
+            #endif
+            Diagnostics.log("refusing to launch: the instance lock path is unsafe")
             return false
         }
     }
 
-    /// Another live process with this bundle identifier, from any folder.
-    private static func otherCopyIsRunning() -> Bool {
-        let own = ProcessInfo.processInfo.processIdentifier
-        return NSRunningApplication.runningApplications(withBundleIdentifier: FocusConstants.bundleIdentifier)
-            .contains { $0.processIdentifier != own && !$0.isTerminated }
+    /// Live PIDs matching this bundle identifier (excluding terminated copies),
+    /// from any folder.
+    private static func liveBundlePIDs() -> [pid_t] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: FocusConstants.bundleIdentifier)
+            .filter { !$0.isTerminated }
+            .map(\.processIdentifier)
     }
 
-    private static func handOffToRunningCopy() {
+    private static func handOffToRunningCopy(targetPID: pid_t? = nil) {
         DistributedNotificationCenter.default().postNotificationName(
             InstanceLock.reopenNotification, object: nil, userInfo: nil, deliverImmediately: true)
         let own = ProcessInfo.processInfo.processIdentifier
-        NSRunningApplication.runningApplications(withBundleIdentifier: FocusConstants.bundleIdentifier)
-            .first { $0.processIdentifier != own }?.activate()
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: FocusConstants.bundleIdentifier)
+            .filter { $0.processIdentifier != own && !$0.isTerminated }
+        if let targetPID, let target = running.first(where: { $0.processIdentifier == targetPID }) {
+            target.activate()
+            return
+        }
+        running.min(by: { $0.processIdentifier < $1.processIdentifier })?.activate()
     }
 
     #if !MAS_BUILD
@@ -127,11 +171,15 @@ enum Entry {
 
     /// Said once, before quitting, rather than starting a second writer.
     private static func reportLegacyAppStillRunning() {
+        releaseLaunchLock()
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = NameMigration.legacyStillRunningTitle
         alert.informativeText = NameMigration.legacyStillRunningDetail
-        NSApplication.shared.activate()
+        alert.window.level = .floating
+        app.activate(ignoringOtherApps: true)
         alert.runModal()
     }
 

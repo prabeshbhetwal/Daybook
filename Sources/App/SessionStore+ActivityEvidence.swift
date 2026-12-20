@@ -79,7 +79,10 @@ extension SessionStore {
     /// A refresh runs at launch and when "Record app use" is switched off, when no tick may come.
     func pruneBeatsOncePerDay(at now: Date) {
         let day = periodCalendar.startOfDay(for: now)
-        guard activityEvidence.enabled, activityEvidence.lastPruneDay != day else { return }
+        guard activityEvidence.enabled,
+              activityEvidence.lastPruneDay != day,
+              !engine.archive.isHistoryIncomplete,
+              !metadataArchive.isReadOnly else { return }
         activityEvidence.lastPruneDay = day
         activityEvidence.archive.prune(olderThan: ActivityConstants.defaultBeatRetentionDays, now: now)
     }

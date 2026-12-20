@@ -91,7 +91,11 @@ extension SessionEngine {
         } ?? false
         snapshot.activeBreak = restorableBreak(in: snapshot)
         activeBreak = snapshot.activeBreak
-        defer { if expireBreakIfOutgrown() != nil { onStateChanged?(state) } }
+        // Do not auto-expire a restored break when the archive is degraded or
+        // has unresolved set-aside copies: the break may already be recorded in
+        // missing history, and expiring it would fabricate a duplicate record
+        // or wipe `activeBreak` from preferences.
+        defer { if !archive.isHistoryIncomplete, expireBreakIfOutgrown() != nil { onStateChanged?(state) } }
         awayDecisions = snapshot.awayDecisions ?? snapshot.awayDecision.map { [$0] } ?? []
         correctionGeneration = snapshot.correctionGeneration ?? 0
         liveCorrectionGeneration = liveGeneration(of: snapshot)
@@ -149,11 +153,14 @@ extension SessionEngine {
         let leftPastCap = snapshot.kind != .idle && !onBreak
             && interval(from: absentSince) >= store.longAwayCap
         // A saved answer to the question is replayed below first, so its
-        // records stand, and its successor is ended after it.
+        // records stand, and its successor is ended after it. Under an
+        // incomplete history, `!answerSaved` cannot prove the answer wasn't
+        // already recorded, so keep `.awaiting` intact in preferences rather
+        // than tearing it down via `endStretch`.
         let answerSaved = snapshot.kind == .awaiting && archive.records.contains {
             $0.id == snapshot.pendingDecisionID || $0.id == activeRecordID
         }
-        if leftPastCap, !answerSaved {
+        if leftPastCap, !answerSaved, !(snapshot.kind == .awaiting && archive.isHistoryIncomplete) {
             shadowAway = snapshot.shadowAway ?? 0
             shadowAwaySpans = snapshot.shadowAwaySpans ?? []
             endStretch(leftAt: left)
