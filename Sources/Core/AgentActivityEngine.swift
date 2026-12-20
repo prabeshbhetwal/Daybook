@@ -315,6 +315,12 @@ final class AgentActivityEngine {
         }
     }
 
+    /// Most recent event received from a session that is still working.
+    var latestWorkingObservation: Date? {
+        sessions.values.lazy.filter { $0.snapshot.state.isWorking }
+            .map(\.snapshot.lastObservedAt).max()
+    }
+
     /// Last event timestamp observed for a given adapter ID (for Settings status).
     func lastEventDate(forAdapterID adapterID: String) -> Date? {
         sessions.values

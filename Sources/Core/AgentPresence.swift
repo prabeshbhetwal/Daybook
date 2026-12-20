@@ -46,11 +46,13 @@ enum AgentPresence {
     /// tick the focus clock while the user is away.
     static let passiveCap: TimeInterval = 15 * 60
 
+    static let t3CodeBundleID = "com.t3tools.t3code"
+
     /// Agent clients, and the terminals command-line agents run in. Any other
     /// app Daybook counts as coding (`PurposeMap`) is a work app too.
     static let appBundleIDs: Set<String> = [
         "com.anthropic.claudefordesktop", "com.openai.codex", "com.openai.chat", "com.google.GeminiMacOS",
-        "com.t3tools.t3code",
+        t3CodeBundleID,
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
         "dev.warp.Warp-Stable", "com.github.wez.wezterm", "net.kovidgoyal.kitty"
     ]

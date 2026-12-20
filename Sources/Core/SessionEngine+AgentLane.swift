@@ -13,7 +13,7 @@ extension SessionEngine {
     /// the lane grows to the new signal; one silent longer than the presence
     /// window (a relaunch, a pause) starts a new span at this signal rather
     /// than bridge the gap.
-    func noteAgentAtWork(first: Date, signal: Date, lastInput: Date, app: String?) {
+    func noteAgentAtWork(first: Date, signal: Date, lastInput: Date, app: String?, liveSince: Date? = nil) {
         guard state == .running, handOffSince == nil, store.agentQuietPolicy.keepsSessionRunning,
               var spans = agentSpans, signal <= now() else { return }
         let youUntil = lastInput.addingTimeInterval(store.idlePauseThreshold)
@@ -21,10 +21,12 @@ extension SessionEngine {
         // A run alongside you ended with your last input; what follows is the agent's alone
         // and starts a span of its own rather than stretch the shared one.
         let sameQuiet = spans.last.map { !$0.isAlongside && abs($0.since.timeIntervalSince(lastInput)) < 1 } ?? false
-        if let last = spans.last, sameQuiet, signal.timeIntervalSince(last.end) <= AgentPresence.window {
+        let knownStart = liveSince.map { max($0, youUntil) }
+        if let last = spans.last, sameQuiet,
+           (knownStart.map { $0 <= last.end } ?? false) || signal.timeIntervalSince(last.end) <= AgentPresence.window {
             spans[spans.count - 1].end = max(last.end, signal)
         } else {
-            let opening = sameQuiet ? signal : max(first, youUntil)
+            let opening = knownStart ?? (sameQuiet ? signal : max(first, youUntil))
             let start = min(max(opening, sessionStartDate), signal)
             spans.append(AgentSpan(start: start, end: signal, since: lastInput, app: app))
         }

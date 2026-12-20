@@ -189,8 +189,14 @@ extension SessionStore {
         publish(\.elapsed, engine.state == .idle ? 0 : engine.elapsed)
         publish(\.stretchToday, engine.state == .idle ? 0 : stretchToday)
         let lane = engine.runningAgentSpans
-        publish(\.agentElapsed, lane.map { AgentLane.seconds($0) } ?? 0)
+        let agentElapsed = lane.map { AgentLane.seconds($0) } ?? 0
+        publish(\.agentElapsed, agentElapsed)
         publish(\.agentTogether, lane.map { AgentLane.together($0) } ?? 0)
+        let showsAgentLane = lane != nil
+            && (agentElapsed > 0 || engine.store.agentQuietPolicy.keepsSessionRunning || engine.isHandedOff)
+        if clock.showsAgentLane != showsAgentLane { clock.showsAgentLane = showsAgentLane }
+        let isT3Working = agentActivity?.hasFreshT3Work(at: moment) == true
+        if clock.isT3Working != isT3Working { clock.isT3Working = isT3Working }
         publish(\.isHandedOff, engine.isHandedOff)
         publish(\.offersHandOff, engine.store.offersHandOff)
         publish(\.threadElapsed, engine.state == .idle ? 0 : threadBaseSeconds + stretchToday)

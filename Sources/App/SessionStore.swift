@@ -61,7 +61,7 @@ final class SessionStore: ObservableObject {
         set { clock.stretchToday = newValue }
     }
     /// The Agent lane's part of `elapsed`: shown beneath the clock as
-    /// `You … · Agent …`, and only when it holds time.
+    /// `You … · Agent …`.
     var agentElapsed: TimeInterval {
         get { clock.agentElapsed }
         set { clock.agentElapsed = newValue }
