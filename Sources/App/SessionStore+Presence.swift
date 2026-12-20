@@ -87,6 +87,31 @@ extension SessionStore {
         }
     }
 
+    /// Arms presence confirmation after cold launch restores an unattended
+    /// pause (Step Away or idle pause) so machine-generated app activations
+    /// with zero human input cannot bypass the unattended guard.
+    ///
+    /// - During Step Away (`.paused(.away)`): suspends tracking and keeps
+    ///   `pendingWakeActivation` nil so launch-time frontmost state is never
+    ///   replayed on minor pointer movement to exit Step Away silently.
+    /// - During an idle pause (`.paused(.idle)`): prepares both the tracker and
+    ///   `pendingWakeActivation` with `frontmost` so genuine human input in an
+    ///   already-frontmost app keeps engine, tracker and beats aligned.
+    func prepareRestoredUnattendedPause(frontmost: (bundleID: String?, name: String)? = nil) {
+        withRefreshTransaction {
+            presenceGate.noteRestoredUnattendedPause(inputCount: idle.inputCount(), at: now())
+            if isAway {
+                tracker?.suspend()
+                pendingWakeActivation = nil
+            } else if engine.state == .paused(reason: .idle), let frontmost {
+                prepareTrackingResume(bundleID: frontmost.bundleID, name: frontmost.name)
+            } else {
+                pendingWakeActivation = nil
+            }
+            updateTicker()
+        }
+    }
+
     /// Unlock and explicit returns are direct proof of presence. A waiting app
     /// candidate begins at this instant; an already-active tracker is unchanged.
     @discardableResult
@@ -154,6 +179,7 @@ extension SessionStore {
             } else {
                 // Delivered now, so it replaces any that was waiting: the
                 // first input must not replay an older app over this one.
+                let wasAway = isAway
                 pendingWakeActivation = nil
                 engine.transition(on: .appActivated(bundleID: bundleID, name: name))
                 _ = applyLongAwayResult()
@@ -163,8 +189,13 @@ extension SessionStore {
                 if isOnBreak || isAway {
                     tracker?.prepareToResume(bundleID: bundleID, name: name)
                 } else {
+                    let moment = now()
                     tracker?.appActivated(bundleID: bundleID, name: name)
-                    noteBeatActivation(bundleID: bundleID, at: now())
+                    // If a work-app activation just ended Step Away while the
+                    // tracker was waiting after an earlier neutral activation,
+                    // confirm the updated candidate so recording resumes now.
+                    if wasAway { tracker?.confirmPresence(at: moment) }
+                    noteBeatActivation(bundleID: bundleID, at: moment)
                 }
                 delivered = true
             }

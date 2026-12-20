@@ -41,10 +41,10 @@ extension SessionStore {
     /// Immediately clears any open carried site kind and cancels pending or
     /// in-flight reads when Site Signal is switched off/disallowed or when a
     /// break starts, without waiting for the next 30s beat edge and even while
-    /// a break is active.
+    /// a break is active, while keeping per-browser timeout breakers intact.
     func clearOpenSiteSignal(at moment: Date? = nil) {
         let evidence = activityEvidence
-        evidence.siteReader?.reset()
+        evidence.siteReader?.cancelPending()
         guard evidence.recording, evidence.recorder.openSite != nil else { return }
         let at = moment ?? now()
         evidence.recorder.clearOpenSite(at: at, counters: evidence.reading, idleSeconds: idle.idleSeconds())

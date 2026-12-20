@@ -20,6 +20,18 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
          h20SessionNoteDeleteRequiresConfirmation),
         ("H-20: Quit pre-flight flushes pending usage, protects failed note saves with cancel/retry/quit-anyway, and stays safe headless or on system shutdown",
          h20QuitProtectionGuardsFailedNotesAndFlushesUsage),
+        ("H-11: Step Away relaunch blocks unattended work-app activation until genuine human input confirms presence",
+         h11StepAwayRelaunchGuardsUnattendedActivation),
+        ("H-11: Idle-pause relaunch aligns engine, tracker and beats with frontmost app on return",
+         h11IdlePauseRelaunchAlignsFrontmostAttribution),
+        ("H-13: Short post-withdrawal intervals stay unattributed instead of folding into revoked site kind",
+         h13ShortPostWithdrawalDoesNotFoldIntoRevokedSite),
+        ("H-13: Break start and signal clear cancel pending reads without resetting per-browser timeout breaker",
+         h13ClearOpenSiteSignalPreservesTimeoutBreaker),
+        ("H-20: Persistent usage write failures guard interactive quit across pending closes, active stretches, retries and read-only archives",
+         h20UsageWriteFailureGuardsInteractiveQuit),
+        ("H-20: Quit alerts ignore stale earlier note failures and honour willPowerOffNotification fallback within grace",
+         h20QuitIgnoresStaleNoteErrorsAndHonoursPowerOffFallback),
     ]
 
     // MARK: - C-01
@@ -222,7 +234,9 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
                                               idle: .disabled, now: { clock.value })
                 let restoredStore = SessionStore(engine: restoredEngine, schedulesTicker: false,
                                                  now: { clock.value })
+                restoredStore.attach(tracker: tracker, usage: usage)
                 let seeded = AppCoordinator.seedInitialLaunchState(
+                    store: restoredStore,
                     engine: restoredEngine,
                     tracker: tracker,
                     screenLocked: false,
@@ -230,7 +244,6 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
                     onBreak: restoredStore.isOnBreak,
                     isAway: restoredStore.isAway,
                     frontmost: (bundleID: "com.apple.dt.Xcode", name: "Xcode"))
-                restoredStore.attach(tracker: tracker, usage: usage)
                 if restoredStore.isOnBreak || restoredStore.isAway { tracker.suspend() }
 
                 expect(!seeded, "H-11(away): relaunch during Step Away must not seed frontmost app", &problems)
@@ -281,7 +294,9 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
                                               idle: .disabled, now: { clock.value })
                 let restoredStore = SessionStore(engine: restoredEngine, schedulesTicker: false,
                                                  now: { clock.value })
+                restoredStore.attach(tracker: tracker, usage: usage)
                 let seeded = AppCoordinator.seedInitialLaunchState(
+                    store: restoredStore,
                     engine: restoredEngine,
                     tracker: tracker,
                     screenLocked: false,
@@ -289,7 +304,6 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
                     onBreak: restoredStore.isOnBreak,
                     isAway: restoredStore.isAway,
                     frontmost: (bundleID: "com.apple.dt.Xcode", name: "Xcode"))
-                restoredStore.attach(tracker: tracker, usage: usage)
 
                 expect(!seeded, "H-11(idle): relaunch during idle pause must not deliver initial activation", &problems)
                 expect(restoredEngine.state == .paused(reason: .idle),
@@ -832,6 +846,1162 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
             expect(copy.title.contains("2") && copy.message.contains("Disk full."),
                    "H-20(quit): alert copy should include count and error, got \(copy)", &problems)
 
+            return problems
+        }
+    }
+
+    // MARK: - Correction Round 1 Regressions (Defects #1, #4, #2, #5)
+
+    private static func h11StepAwayRelaunchGuardsUnattendedActivation() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+
+            // 1. Core PresenceGate: restored unattended pause arms baseline and confirmation.
+            do {
+                let clock = TestClock(SelfTest.base)
+                var gate = PresenceGate()
+                gate.noteRestoredUnattendedPause(inputCount: 50, at: clock.value)
+                expect(gate.isAwaitingConfirmation,
+                       "H-11(gate): restored unattended pause must await confirmation", &problems)
+                expect(gate.isQuietWithoutInput,
+                       "H-11(gate): unmoved baseline must report isQuietWithoutInput", &problems)
+                expect(gate.isQuietWithoutInput(rawIdleSeconds: 0.2, inputCount: 50, at: clock.value),
+                       "H-11(gate): live check must stay quiet when baseline counter has not moved", &problems)
+                expect(!gate.isQuietWithoutInput(rawIdleSeconds: 0.2, inputCount: 51, at: clock.value),
+                       "H-11(gate): live check must clear once counted input increments", &problems)
+
+                clock.advance(1)
+                let tick1 = gate.observe(rawIdleSeconds: 0.2, at: clock.value, displayAwake: true,
+                                         screenLocked: false, inputCount: 50)
+                if case .quiet = tick1 {} else {
+                    problems.append("H-11(gate): unmoved counter on tick 1 must stay quiet, got \(tick1)")
+                }
+                clock.advance(1)
+                let phantom = gate.observe(rawIdleSeconds: 0.1, at: clock.value, displayAwake: true,
+                                           screenLocked: false, inputCount: 50)
+                if case .quiet = phantom {} else {
+                    problems.append("H-11(gate): phantom HID reset with unmoved counter must stay quiet, got \(phantom)")
+                }
+                clock.advance(1)
+                let synthetic = gate.observe(rawIdleSeconds: 600, at: clock.value, displayAwake: true,
+                                             screenLocked: false, inputCount: 51)
+                if case .quiet = synthetic {} else {
+                    problems.append("H-11(gate): synthetic counter bump with stale HID idle must stay quiet, got \(synthetic)")
+                }
+                expect(gate.isAwaitingConfirmation,
+                       "H-11(gate): gate must still await confirmation before genuine input", &problems)
+
+                clock.advance(1)
+                let human = gate.observe(rawIdleSeconds: 0.2, at: clock.value, displayAwake: true,
+                                         screenLocked: false, inputCount: 52)
+                if case .active = human {} else {
+                    problems.append("H-11(gate): genuine human input must confirm presence, got \(human)")
+                }
+                expect(!gate.isAwaitingConfirmation && !gate.isQuietWithoutInput,
+                       "H-11(gate): confirmed human input must clear awaiting and quiet flags", &problems)
+
+                // Counterless baseline still requires an idle drop after the first post-relaunch sample.
+                var counterless = PresenceGate()
+                counterless.noteRestoredUnattendedPause(inputCount: nil, at: clock.value)
+                expect(counterless.isAwaitingConfirmation,
+                       "H-11(gate): counterless restored pause must await confirmation", &problems)
+                clock.advance(1)
+                if case .quiet = counterless.observe(rawIdleSeconds: 10, at: clock.value,
+                                                     displayAwake: true, screenLocked: false, inputCount: nil) {} else {
+                    problems.append("H-11(gate): counterless first sample must stay quiet")
+                }
+                clock.advance(1)
+                if case .quiet = counterless.observe(rawIdleSeconds: 11, at: clock.value,
+                                                     displayAwake: true, screenLocked: false, inputCount: nil) {} else {
+                    problems.append("H-11(gate): counterless rising idle must stay quiet")
+                }
+                clock.advance(1)
+                if case .active = counterless.observe(rawIdleSeconds: 0.2, at: clock.value,
+                                                      displayAwake: true, screenLocked: false, inputCount: nil) {} else {
+                    problems.append("H-11(gate): counterless genuine idle drop must confirm presence")
+                }
+            }
+
+            // 2. End-to-end Step Away relaunch -> machine-generated Xcode activation -> quiet ticks -> human input.
+            do {
+                let suite = "fc-selftest-h11-away-machine-\(UUID().uuidString)"
+                defer { MemoryDefaults.remove(named: suite) }
+                guard let defaults = MemoryDefaults.suite(named: suite) else {
+                    return problems + ["H-11(machine): could not create isolated preferences"]
+                }
+                let dir = SelfTest.scratchDirectory()
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let clock = TestClock(Beat.gridStart(for: SelfTest.base))
+                let prefs = PersistenceStore(defaults: defaults)
+                prefs.removeAll()
+                let firstEngine = SessionEngine(store: prefs,
+                                                archive: SessionArchive(directory: dir, now: { clock.value }),
+                                                ownBundleID: "com.test.self", schedulesDwell: false,
+                                                now: { clock.value })
+                firstEngine.start(workType: .deepWork, intent: "Coding")
+                firstEngine.transition(on: .appActivated(bundleID: "com.microsoft.VSCode", name: "VS Code"))
+                clock.advance(600)
+                firstEngine.transition(on: .markedAway)
+
+                // Relaunch 5m later while unlocked with zero human input.
+                clock.advance(300)
+                let restoredEngine = SessionEngine(store: prefs,
+                                                   archive: SessionArchive(directory: dir, now: { clock.value }),
+                                                   ownBundleID: "com.test.self", schedulesDwell: false,
+                                                   now: { clock.value })
+                expect(AppCoordinator.restorePersistedEngine(restoredEngine, awayAtLaunch: false),
+                       "H-11(machine): relaunch should restore Step Away", &problems)
+                let usage = AppUsageArchive(directory: dir, now: { clock.value })
+                let tracker = AppUsageTracker(archive: usage, ownBundleID: "com.test.self",
+                                              idle: .disabled, now: { clock.value })
+                var rawIdle: TimeInterval = 0.2
+                var inputCount: UInt64 = 50
+                let beatsDir = dir.appendingPathComponent("beats")
+                let evidence = ActivityEvidence(
+                    archive: BeatArchive(directory: beatsDir),
+                    counters: InputCounters(keys: { UInt32(truncatingIfNeeded: inputCount) },
+                                            clicks: { 0 }, scrolls: { 0 }))
+                let restoredStore = SessionStore(
+                    engine: restoredEngine,
+                    schedulesTicker: true,
+                    activityEvidence: evidence,
+                    now: { clock.value },
+                    idle: IdleMonitor(idleSeconds: { rawIdle }, inputCount: { inputCount }),
+                    readDisplayAwake: { true })
+                restoredStore.attach(tracker: tracker, usage: usage)
+                let seeded = AppCoordinator.seedInitialLaunchState(
+                    store: restoredStore,
+                    engine: restoredEngine,
+                    tracker: tracker,
+                    screenLocked: false,
+                    displayAsleep: false,
+                    onBreak: restoredStore.isOnBreak,
+                    isAway: restoredStore.isAway,
+                    frontmost: (bundleID: "com.apple.dt.Xcode", name: "Xcode"))
+
+                expect(!seeded && restoredStore.isAwaitingPresence,
+                       "H-11(machine): Step Away relaunch must arm awaiting-presence without seeding", &problems)
+                expect(restoredEngine.state == .paused(reason: .away) && restoredStore.isAway,
+                       "H-11(machine): relaunch must remain in Step Away, got \(restoredEngine.state)", &problems)
+                expect(tracker.currentBundleID == nil && !tracker.isObserving && !restoredStore.hasScheduledTicker,
+                       "H-11(machine): tracker and ticker must stay stopped immediately after Step Away relaunch",
+                       &problems)
+
+                // Machine-generated work-app activation with zero human input must be deferred.
+                let delivered = restoredStore.handleApplicationActivation(
+                    bundleID: "com.apple.dt.Xcode", name: "Xcode")
+                expect(!delivered,
+                       "H-11(machine): machine-generated Xcode activation must be deferred during Step Away", &problems)
+                expect(restoredStore.hasScheduledTicker,
+                       "H-11(machine): deferred activation must start the ticker so real input can be observed",
+                       &problems)
+                expect(restoredEngine.state == .paused(reason: .away) && restoredStore.isAway,
+                       "H-11(machine): deferred Xcode activation must not exit Step Away", &problems)
+
+                // Run 60 quiet ticks (including phantom HID reset) with unmoved input counter.
+                for step in 0..<60 {
+                    rawIdle = step == 30 ? 0.1 : TimeInterval(step + 1)
+                    restoredStore.runTick()
+                    clock.advance(1)
+                }
+                tracker.flush()
+                expect(restoredEngine.state == .paused(reason: .away) && restoredStore.isAway,
+                       "H-11(machine): quiet ticks with zero input must keep Step Away active, got \(restoredEngine.state)",
+                       &problems)
+                expect(tracker.currentBundleID == nil && usage.sessions.isEmpty,
+                       "H-11(machine): zero usage may accrue while Step Away holds, got \(usage.sessions)", &problems)
+                let quietBeats = evidence.archive.beats(in: DateInterval(
+                    start: clock.value.addingTimeInterval(-3_600),
+                    end: clock.value.addingTimeInterval(3_600)))
+                expect(quietBeats.isEmpty,
+                       "H-11(machine): no beats may record during Step Away, got \(quietBeats.count)", &problems)
+
+                // Genuine human input confirms presence, delivers deferred Xcode, and D5 resumes Step Away.
+                inputCount = 51
+                rawIdle = 0.2
+                restoredStore.runTick()
+                clock.advance(1)
+                expect(!restoredStore.isAwaitingPresence,
+                       "H-11(machine): genuine human input must confirm presence", &problems)
+                expect(restoredEngine.state == .running && !restoredStore.isAway,
+                       "H-11(machine): confirmed human input must deliver deferred work app and end Step Away, got \(restoredEngine.state)",
+                       &problems)
+                expect(restoredEngine.currentAppBundleID == "com.apple.dt.Xcode",
+                       "H-11(machine): engine should attribute to Xcode, got \(String(describing: restoredEngine.currentAppBundleID))",
+                       &problems)
+                expect(tracker.currentBundleID == "com.apple.dt.Xcode",
+                       "H-11(machine): tracker must start recording Xcode on D5 resume, got \(String(describing: tracker.currentBundleID))",
+                       &problems)
+
+                for _ in 0..<35 {
+                    inputCount += 1
+                    rawIdle = 0.2
+                    restoredStore.runTick()
+                    clock.advance(1)
+                }
+                tracker.flush()
+                expect(usage.sessions.contains { $0.bundleID == "com.apple.dt.Xcode" && $0.seconds >= 30 },
+                       "H-11(machine): post-resume usage must record Xcode, got \(usage.sessions)", &problems)
+            }
+
+            // 3. Step Away relaunch with NO machine activation: human activates neutral Finder (stays away),
+            //    then switches to Xcode (D5 resumes AND tracker starts recording).
+            do {
+                let suite = "fc-selftest-h11-away-human-\(UUID().uuidString)"
+                defer { MemoryDefaults.remove(named: suite) }
+                guard let defaults = MemoryDefaults.suite(named: suite) else {
+                    return problems + ["H-11(human): could not create isolated preferences"]
+                }
+                let dir = SelfTest.scratchDirectory()
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let clock = TestClock(Beat.gridStart(for: SelfTest.base))
+                let prefs = PersistenceStore(defaults: defaults)
+                prefs.removeAll()
+                let firstEngine = SessionEngine(store: prefs,
+                                                archive: SessionArchive(directory: dir, now: { clock.value }),
+                                                ownBundleID: "com.test.self", schedulesDwell: false,
+                                                now: { clock.value })
+                firstEngine.start(workType: .deepWork, intent: "Coding")
+                firstEngine.transition(on: .appActivated(bundleID: "com.microsoft.VSCode", name: "VS Code"))
+                clock.advance(600)
+                firstEngine.transition(on: .markedAway)
+
+                clock.advance(300)
+                let restoredEngine = SessionEngine(store: prefs,
+                                                   archive: SessionArchive(directory: dir, now: { clock.value }),
+                                                   ownBundleID: "com.test.self", schedulesDwell: false,
+                                                   now: { clock.value })
+                _ = AppCoordinator.restorePersistedEngine(restoredEngine, awayAtLaunch: false)
+                let usage = AppUsageArchive(directory: dir, now: { clock.value })
+                let tracker = AppUsageTracker(archive: usage, ownBundleID: "com.test.self",
+                                              idle: .disabled, now: { clock.value })
+                var rawIdle: TimeInterval = 120
+                var inputCount: UInt64 = 100
+                let restoredStore = SessionStore(
+                    engine: restoredEngine,
+                    schedulesTicker: false,
+                    now: { clock.value },
+                    idle: IdleMonitor(idleSeconds: { rawIdle }, inputCount: { inputCount }),
+                    readDisplayAwake: { true })
+                restoredStore.attach(tracker: tracker, usage: usage)
+                _ = AppCoordinator.seedInitialLaunchState(
+                    store: restoredStore,
+                    engine: restoredEngine,
+                    tracker: tracker,
+                    screenLocked: false,
+                    displayAsleep: false,
+                    onBreak: restoredStore.isOnBreak,
+                    isAway: restoredStore.isAway,
+                    frontmost: (bundleID: "com.apple.dt.Xcode", name: "Xcode"))
+
+                // Human returns and activates neutral Finder: confirms presence but keeps Step Away.
+                inputCount = 101
+                rawIdle = 0.1
+                _ = restoredStore.handleApplicationActivation(bundleID: "com.apple.finder", name: "Finder")
+                restoredStore.runTick()
+                clock.advance(1)
+                tracker.flush()
+                expect(!restoredStore.isAwaitingPresence,
+                       "H-11(human): real input on Finder switch should confirm presence", &problems)
+                expect(restoredEngine.state == .paused(reason: .away) && restoredStore.isAway,
+                       "H-11(human): neutral Finder activation must keep Step Away active", &problems)
+                expect(tracker.currentBundleID == nil && usage.sessions.isEmpty,
+                       "H-11(human): neutral Finder while in Step Away must record zero usage", &problems)
+
+                // Human then switches to work app Xcode -> immediate D5 resume and tracker starts recording.
+                inputCount = 102
+                rawIdle = 0.1
+                let delivered = restoredStore.handleApplicationActivation(
+                    bundleID: "com.apple.dt.Xcode", name: "Xcode")
+                expect(delivered,
+                       "H-11(human): post-confirmation Xcode activation must deliver immediately", &problems)
+                expect(restoredEngine.state == .running && !restoredStore.isAway,
+                       "H-11(human): Xcode activation must end Step Away via D5, got \(restoredEngine.state)",
+                       &problems)
+                expect(tracker.currentBundleID == "com.apple.dt.Xcode",
+                       "H-11(human): tracker must resume recording Xcode immediately, got \(String(describing: tracker.currentBundleID))",
+                       &problems)
+            }
+
+            return problems
+        }
+    }
+
+    private static func h11IdlePauseRelaunchAlignsFrontmostAttribution() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+
+            // 1. Unlocked relaunch during `.paused(.idle)` with saved app Xcode and frontmost app Safari.
+            do {
+                let suite = "fc-selftest-h11-idle-align-\(UUID().uuidString)"
+                defer { MemoryDefaults.remove(named: suite) }
+                guard let defaults = MemoryDefaults.suite(named: suite) else {
+                    return problems + ["H-11(align): could not create isolated preferences"]
+                }
+                let dir = SelfTest.scratchDirectory()
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let clock = TestClock(Beat.gridStart(for: SelfTest.base))
+                let prefs = PersistenceStore(defaults: defaults)
+                prefs.removeAll()
+                prefs.idlePauseThreshold = 600
+                let firstEngine = SessionEngine(store: prefs,
+                                                archive: SessionArchive(directory: dir, now: { clock.value }),
+                                                ownBundleID: "com.test.self", schedulesDwell: false,
+                                                now: { clock.value })
+                firstEngine.start(workType: .deepWork, intent: "Coding")
+                firstEngine.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
+                clock.advance(600)
+                firstEngine.transition(on: .idleObserved(seconds: 600))
+                expect(firstEngine.state == .paused(reason: .idle),
+                       "H-11(align) setup: expected idle pause, got \(firstEngine.state)", &problems)
+
+                // Cold relaunch 2m later while Safari (different from saved Xcode) is frontmost.
+                clock.advance(120)
+                let restoredEngine = SessionEngine(store: prefs,
+                                                   archive: SessionArchive(directory: dir, now: { clock.value }),
+                                                   ownBundleID: "com.test.self", schedulesDwell: false,
+                                                   now: { clock.value })
+                expect(AppCoordinator.restorePersistedEngine(restoredEngine, awayAtLaunch: false),
+                       "H-11(align): relaunch should restore idle pause", &problems)
+                let usage = AppUsageArchive(directory: dir, now: { clock.value })
+                let tracker = AppUsageTracker(archive: usage, ownBundleID: "com.test.self",
+                                              idle: .disabled, now: { clock.value })
+                var rawIdle: TimeInterval = 120
+                var inputCount: UInt64 = 50
+                let beatsDir = dir.appendingPathComponent("beats")
+                let evidence = ActivityEvidence(
+                    archive: BeatArchive(directory: beatsDir),
+                    counters: InputCounters(keys: { UInt32(truncatingIfNeeded: inputCount) },
+                                            clicks: { 0 }, scrolls: { 0 }))
+                let restoredStore = SessionStore(
+                    engine: restoredEngine,
+                    schedulesTicker: false,
+                    activityEvidence: evidence,
+                    now: { clock.value },
+                    idle: IdleMonitor(idleSeconds: { rawIdle }, inputCount: { inputCount }),
+                    readDisplayAwake: { true })
+                restoredStore.attach(tracker: tracker, usage: usage)
+                let seeded = AppCoordinator.seedInitialLaunchState(
+                    store: restoredStore,
+                    engine: restoredEngine,
+                    tracker: tracker,
+                    screenLocked: false,
+                    displayAsleep: false,
+                    onBreak: restoredStore.isOnBreak,
+                    isAway: restoredStore.isAway,
+                    frontmost: (bundleID: "com.apple.Safari", name: "Safari"))
+
+                expect(!seeded && restoredStore.isAwaitingPresence,
+                       "H-11(align): idle-pause relaunch must arm presence gate without seeding", &problems)
+                expect(restoredEngine.state == .paused(reason: .idle)
+                       && restoredEngine.currentAppBundleID == "com.apple.dt.Xcode",
+                       "H-11(align): before input, engine must remain idle-paused on saved Xcode", &problems)
+                expect(tracker.currentBundleID == nil,
+                       "H-11(align): before input, tracker must record no usage", &problems)
+
+                // Advance across quiet ticks (including phantom reset) with zero human input.
+                for step in 0..<10 {
+                    rawIdle = step == 5 ? 0.2 : TimeInterval(121 + step)
+                    restoredStore.runTick()
+                    clock.advance(1)
+                }
+                tracker.flush()
+                expect(restoredEngine.state == .paused(reason: .idle)
+                       && tracker.currentBundleID == nil
+                       && usage.sessions.isEmpty,
+                       "H-11(align): zero usage and idle pause must hold across quiet ticks", &problems)
+
+                // Genuine human input arrives WITHOUT switching apps: engine, tracker, and beats all align to Safari.
+                for _ in 0..<65 {
+                    inputCount += 1
+                    rawIdle = 0.2
+                    restoredStore.runTick()
+                    clock.advance(1)
+                }
+                tracker.flush()
+
+                expect(!restoredStore.isAwaitingPresence && restoredEngine.state == .running,
+                       "H-11(align): genuine human input must confirm presence and resume idle pause, got \(restoredEngine.state)",
+                       &problems)
+                expect(restoredEngine.currentAppBundleID == "com.apple.Safari",
+                       "H-11(align): engine must attribute to frontmost Safari, got \(String(describing: restoredEngine.currentAppBundleID))",
+                       &problems)
+                expect(tracker.currentBundleID == "com.apple.Safari",
+                       "H-11(align): tracker must attribute to Safari, got \(String(describing: tracker.currentBundleID))",
+                       &problems)
+                expect(!usage.sessions.isEmpty && usage.sessions.allSatisfy { $0.bundleID == "com.apple.Safari" },
+                       "H-11(align): recorded usage must belong exclusively to Safari, got \(usage.sessions)",
+                       &problems)
+                let beats = evidence.archive.beats(in: DateInterval(
+                    start: clock.value.addingTimeInterval(-3_600),
+                    end: clock.value.addingTimeInterval(3_600)))
+                expect(beats.count >= 2,
+                       "H-11(align): expected at least 2 closed beats, got \(beats.count)", &problems)
+                let postReturnBeats = Array(beats.dropFirst())
+                expect(!postReturnBeats.isEmpty
+                       && postReturnBeats.flatMap(\.slices).allSatisfy { $0.app == "com.apple.Safari" },
+                       "H-11(align): BeatRecorder beats after return must attribute to Safari, got \(postReturnBeats.map(\.slices))",
+                       &problems)
+            }
+
+            // 2. First-tick human input (no prior quiet ticks) produces beat 1 attributed solely to Safari.
+            do {
+                let suite = "fc-selftest-h11-idle-firsttick-\(UUID().uuidString)"
+                defer { MemoryDefaults.remove(named: suite) }
+                guard let defaults = MemoryDefaults.suite(named: suite) else {
+                    return problems + ["H-11(align-first): could not create isolated preferences"]
+                }
+                let dir = SelfTest.scratchDirectory()
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let clock = TestClock(Beat.gridStart(for: SelfTest.base))
+                let prefs = PersistenceStore(defaults: defaults)
+                prefs.removeAll()
+                prefs.idlePauseThreshold = 600
+                let firstEngine = SessionEngine(store: prefs,
+                                                archive: SessionArchive(directory: dir, now: { clock.value }),
+                                                ownBundleID: "com.test.self", schedulesDwell: false,
+                                                now: { clock.value })
+                firstEngine.start(workType: .deepWork, intent: "Coding")
+                firstEngine.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
+                clock.advance(600)
+                firstEngine.transition(on: .idleObserved(seconds: 600))
+                clock.advance(120)
+
+                let restoredEngine = SessionEngine(store: prefs,
+                                                   archive: SessionArchive(directory: dir, now: { clock.value }),
+                                                   ownBundleID: "com.test.self", schedulesDwell: false,
+                                                   now: { clock.value })
+                _ = AppCoordinator.restorePersistedEngine(restoredEngine, awayAtLaunch: false)
+                let usage = AppUsageArchive(directory: dir, now: { clock.value })
+                let tracker = AppUsageTracker(archive: usage, ownBundleID: "com.test.self",
+                                              idle: .disabled, now: { clock.value })
+                var rawIdle: TimeInterval = 0.2
+                var inputCount: UInt64 = 10
+                let evidence = ActivityEvidence(
+                    archive: BeatArchive(directory: dir.appendingPathComponent("beats")),
+                    counters: InputCounters(keys: { UInt32(truncatingIfNeeded: inputCount) },
+                                            clicks: { 0 }, scrolls: { 0 }))
+                let restoredStore = SessionStore(
+                    engine: restoredEngine,
+                    schedulesTicker: false,
+                    activityEvidence: evidence,
+                    now: { clock.value },
+                    idle: IdleMonitor(idleSeconds: { rawIdle }, inputCount: { inputCount }),
+                    readDisplayAwake: { true })
+                restoredStore.attach(tracker: tracker, usage: usage)
+                _ = AppCoordinator.seedInitialLaunchState(
+                    store: restoredStore,
+                    engine: restoredEngine,
+                    tracker: tracker,
+                    screenLocked: false,
+                    displayAsleep: false,
+                    onBreak: restoredStore.isOnBreak,
+                    isAway: restoredStore.isAway,
+                    frontmost: (bundleID: "com.apple.Safari", name: "Safari"))
+
+                for _ in 0..<31 {
+                    inputCount += 1
+                    rawIdle = 0.2
+                    restoredStore.runTick()
+                    clock.advance(1)
+                }
+                let beats = evidence.archive.beats(in: DateInterval(
+                    start: clock.value.addingTimeInterval(-3_600),
+                    end: clock.value.addingTimeInterval(3_600)))
+                expect(beats.count == 1
+                       && beats[0].slices.allSatisfy { $0.app == "com.apple.Safari" },
+                       "H-11(align-first): first beat on immediate human return must be Safari only, got \(beats.map(\.slices))",
+                       &problems)
+            }
+
+            return problems
+        }
+    }
+
+    private static func h13ShortPostWithdrawalDoesNotFoldIntoRevokedSite() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let chrome = SiteSignalWiringChecks.chrome
+            let safari = SiteSignalChecks.safari
+
+            // 1. BeatRecorder Core: clearOpenSite at seconds 26, 27, 28, 29 of a 30s .video beat
+            //    keeps post-withdrawal seconds as `site: nil` instead of folding back into .video.
+            for cutSecond in [26, 27, 28, 29] {
+                let rig = BeatRecorderChecks.Rig()
+                rig.activate(chrome)
+                rig.tick(1)
+                rig.recorder.site(.video, app: chrome, requestedAt: rig.at(0),
+                                  at: rig.clock.value, counters: rig.counts, idleSeconds: rig.idle)
+                rig.tick(cutSecond - 1)
+                rig.recorder.clearOpenSite(at: rig.clock.value, counters: rig.counts, idleSeconds: rig.idle)
+                rig.tick(30 - cutSecond + 1)
+                let slices = rig.beats.first?.slices ?? []
+                let expected = [
+                    BeatSlice(app: chrome, seconds: cutSecond, keys: 0, clicks: 0, scrolls: 0, site: .video),
+                    BeatSlice(app: chrome, seconds: 30 - cutSecond, keys: 0, clicks: 0, scrolls: 0, site: nil),
+                ]
+                expect(slices == expected,
+                       "H-13(fold @\(cutSecond)s): expected \(expected), got \(slices)", &problems)
+                expect(slices.allSatisfy { $0.seconds > 0 },
+                       "H-13(fold @\(cutSecond)s): must not emit 0s BeatSlice", &problems)
+            }
+
+            // 2. BeatRecorder Core: clearOpenSite and site(nil, ...) 1-3s before stop(at:) preserve nil site,
+            //    0s trailing post-clear slice is never emitted, leading nil boundary never folds forward,
+            //    and ordinary <=4s app-switch flicks still fold as before.
+            do {
+                let stopRig = BeatRecorderChecks.Rig()
+                stopRig.activate(chrome)
+                stopRig.tick(1)
+                stopRig.recorder.site(.video, app: chrome, requestedAt: stopRig.at(0),
+                                      at: stopRig.clock.value, counters: stopRig.counts, idleSeconds: stopRig.idle)
+                stopRig.tick(14) // at +15s
+                stopRig.recorder.clearOpenSite(at: stopRig.clock.value, counters: stopRig.counts,
+                                               idleSeconds: stopRig.idle)
+                stopRig.tick(2) // at +17s
+                let partial = stopRig.recorder.stop(at: stopRig.clock.value, counters: stopRig.counts,
+                                                    idleSeconds: stopRig.idle)
+                expect(partial?.slices == [
+                    BeatSlice(app: chrome, seconds: 15, keys: 0, clicks: 0, scrolls: 0, site: .video),
+                    BeatSlice(app: chrome, seconds: 2, keys: 0, clicks: 0, scrolls: 0, site: nil),
+                ], "H-13(stop-clear): 2s before stop must preserve nil site, got \(String(describing: partial?.slices))",
+                   &problems)
+
+                let siteNilRig = BeatRecorderChecks.Rig()
+                siteNilRig.activate(chrome)
+                siteNilRig.tick(1)
+                siteNilRig.recorder.site(.video, app: chrome, requestedAt: siteNilRig.at(0),
+                                         at: siteNilRig.clock.value, counters: siteNilRig.counts,
+                                         idleSeconds: siteNilRig.idle)
+                siteNilRig.tick(14) // at +15s
+                siteNilRig.recorder.site(nil, app: chrome, requestedAt: siteNilRig.at(15),
+                                         at: siteNilRig.clock.value, counters: siteNilRig.counts,
+                                         idleSeconds: siteNilRig.idle)
+                siteNilRig.tick(3) // at +18s
+                let partialNil = siteNilRig.recorder.stop(at: siteNilRig.clock.value, counters: siteNilRig.counts,
+                                                          idleSeconds: siteNilRig.idle)
+                expect(partialNil?.slices == [
+                    BeatSlice(app: chrome, seconds: 15, keys: 0, clicks: 0, scrolls: 0, site: .video),
+                    BeatSlice(app: chrome, seconds: 3, keys: 0, clicks: 0, scrolls: 0, site: nil),
+                ], "H-13(stop-site-nil): 3s site(nil) before stop must preserve nil site, got \(String(describing: partialNil?.slices))",
+                   &problems)
+
+                // Zero-second trailing boundary slice (29.8s rounds to 30s) must never emit a 0s BeatSlice.
+                let zeroRig = BeatRecorderChecks.Rig()
+                zeroRig.activate(chrome)
+                zeroRig.tick(1)
+                zeroRig.recorder.site(.video, app: chrome, requestedAt: zeroRig.at(0),
+                                      at: zeroRig.clock.value, counters: zeroRig.counts, idleSeconds: zeroRig.idle)
+                zeroRig.tick(28) // clock is +29s
+                zeroRig.clock.value = zeroRig.at(29.8)
+                zeroRig.recorder.clearOpenSite(at: zeroRig.clock.value, counters: zeroRig.counts,
+                                               idleSeconds: zeroRig.idle)
+                zeroRig.clock.value = zeroRig.at(30.0)
+                zeroRig.tick(1)
+                expect(zeroRig.beats.first?.slices == [
+                    BeatSlice(app: chrome, seconds: 30, keys: 0, clicks: 0, scrolls: 0, site: .video),
+                ], "H-13(0s-clear): 0s trailing clear slice must not emit a 0s slice, got \(String(describing: zeroRig.beats.first?.slices))",
+                   &problems)
+
+                // Leading cleared boundary (3s nil) must never fold forward into a following non-nil site.
+                let leadRig = BeatRecorderChecks.Rig()
+                leadRig.activate(chrome)
+                leadRig.tick(1) // +0s opened, clock +1s
+                leadRig.recorder.site(.video, app: chrome, requestedAt: leadRig.at(0),
+                                      at: leadRig.clock.value, counters: leadRig.counts, idleSeconds: leadRig.idle)
+                leadRig.recorder.clearOpenSite(at: leadRig.at(0), counters: leadRig.counts, idleSeconds: leadRig.idle)
+                leadRig.tick(2) // +3s
+                leadRig.recorder.site(.documentation, app: chrome, requestedAt: leadRig.at(3),
+                                      at: leadRig.clock.value, counters: leadRig.counts, idleSeconds: leadRig.idle)
+                leadRig.tick(28) // closes at +30s
+                expect(leadRig.beats.first?.slices == [
+                    BeatSlice(app: chrome, seconds: 3, keys: 0, clicks: 0, scrolls: 0, site: nil),
+                    BeatSlice(app: chrome, seconds: 27, keys: 0, clicks: 0, scrolls: 0, site: .documentation),
+                ], "H-13(leading-clear): leading nil boundary must not fold forward into .documentation, got \(String(describing: leadRig.beats.first?.slices))",
+                   &problems)
+
+                // Ordinary <=4s app-switch flick still folds into its neighbour unchanged.
+                let flickRig = BeatRecorderChecks.Rig()
+                flickRig.activate(chrome)
+                flickRig.tick(1)
+                flickRig.recorder.site(.video, app: chrome, requestedAt: flickRig.at(0),
+                                       at: flickRig.clock.value, counters: flickRig.counts,
+                                       idleSeconds: flickRig.idle)
+                flickRig.tick(11) // +12s
+                flickRig.activate("com.apple.finder")
+                flickRig.tick(3) // +15s
+                flickRig.activate(chrome)
+                flickRig.recorder.site(.video, app: chrome, requestedAt: flickRig.at(15),
+                                       at: flickRig.clock.value, counters: flickRig.counts,
+                                       idleSeconds: flickRig.idle)
+                flickRig.tick(16) // closes at +30s
+                expect(flickRig.beats.first?.slices == [
+                    BeatSlice(app: chrome, seconds: 30, keys: 0, clicks: 0, scrolls: 0, site: .video),
+                ], "H-13(ordinary-flick): ordinary 3s app flick must still fold into neighbour, got \(String(describing: flickRig.beats.first?.slices))",
+                   &problems)
+            }
+
+            // 3. End-to-end Store: startBreak at second 27 of a 30s .video beat keeps 3s nil slice.
+            do {
+                guard let rig = ActivityEvidenceStoreChecks.rig(session: true, sessionAge: 1_200) else {
+                    return problems + ["H-13(late-break): could not create isolated rig"]
+                }
+                let w = SiteSignalWiringChecks.Wiring(rig, consented: true)
+                defer { w.close() }
+                w.fake.answer = SiteSignalWiringChecks.video
+                w.r.run(3)
+                w.r.activate(chrome)
+                w.r.run(24) // clock is now +27s (3s before beat edge)
+                w.r.store.startBreak(length: 300)
+                expect(w.r.store.isOnBreak,
+                       "H-13(late-break) setup: break should start at second 27", &problems)
+                w.r.run(4) // ticks at +27, +28, +29, +30 (closes beat 0)
+                let slices = w.r.beats.first?.slices ?? []
+                expect(slices.map(\.site) == [.video, nil]
+                       && slices.map(\.seconds) == [27, 3],
+                       "H-13(late-break): break at 27s must keep [27s .video, 3s nil], got \(slices)", &problems)
+            }
+
+            // 4. End-to-end Store + SiteSignalModel: removing Chrome at second 28 triggers
+            //    onSignalConfigurationChanged -> clearOpenSiteSignal and keeps 2s nil slice.
+            do {
+                guard let rig = ActivityEvidenceStoreChecks.rig(session: true, sessionAge: 1_200) else {
+                    return problems + ["H-13(browser-remove): could not create isolated rig"]
+                }
+                let w = SiteSignalWiringChecks.Wiring(rig, consented: true)
+                defer { w.close() }
+                w.settings.turnOn(apps: [chrome, safari])
+                let model = SiteSignalModel(
+                    settings: w.settings,
+                    gateOn: true,
+                    isTrusted: { true },
+                    promptForTrust: {},
+                    open: { _ in },
+                    webLinkApps: { [(chrome, "Chrome"), (safari, "Safari")] })
+                model.onSignalConfigurationChanged = { w.r.store.clearOpenSiteSignal(at: w.r.clock.value) }
+
+                w.fake.answer = SiteSignalWiringChecks.video
+                w.r.run(3)
+                w.r.activate(chrome)
+                w.r.run(25) // clock is now +28s (2s before beat edge)
+                expect(w.r.evidence.recorder.openSite == .video,
+                       "H-13(browser-remove) setup: expected openSite == .video", &problems)
+
+                model.changeApps()
+                model.setTicked(chrome, false)
+                model.confirmApps()
+                expect(w.r.evidence.recorder.openSite == nil,
+                       "H-13(browser-remove): removing Chrome via SiteSignalModel must clear openSite immediately",
+                       &problems)
+
+                w.r.run(3) // ticks at +28, +29, +30 (closes beat 0)
+                let firstSlices = w.r.beats.first?.slices ?? []
+                expect(firstSlices.map(\.site) == [.video, nil]
+                       && firstSlices.map(\.seconds) == [28, 2],
+                       "H-13(browser-remove): removing Chrome at 28s must keep [28s .video, 2s nil], got \(firstSlices)",
+                       &problems)
+
+                let askedAfterRemove = w.fake.asked.count
+                w.r.run(31) // closes beat 1
+                expect(w.fake.asked.count == askedAfterRemove,
+                       "H-13(browser-remove): removed browser must not be read on subsequent beat edges",
+                       &problems)
+                expect(w.r.beats.dropFirst().flatMap(\.slices).allSatisfy { $0.site == nil },
+                       "H-13(browser-remove): subsequent beats must stay site == nil", &problems)
+            }
+
+            return problems
+        }
+    }
+
+    private static func h13ClearOpenSiteSignalPreservesTimeoutBreaker() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let chrome = SiteSignalChecks.chrome
+            let safari = SiteSignalChecks.safari
+            let chromePID = SiteSignalChecks.chromePID
+            let safariPID: pid_t = 4243
+
+            // 1. Unit check on SiteSignalReader.cancelPending() vs reset().
+            do {
+                let rig = SiteSignalChecks.Rig("cancel-pending-breaker")
+                defer { rig.close() }
+                rig.settings.turnOn(apps: [chrome, safari])
+                rig.frontApps[safariPID] = safari
+                rig.fake.answer = .timedOut
+
+                expect(rig.reader.request(app: chrome, pid: chromePID, at: SelfTest.base),
+                       "H-13(breaker-unit): first Chrome request should run", &problems)
+                expect(rig.reader.request(app: chrome, pid: chromePID, at: SelfTest.base.addingTimeInterval(30)),
+                       "H-13(breaker-unit): second Chrome request should run", &problems)
+                expect(!rig.reader.request(app: chrome, pid: chromePID, at: SelfTest.base.addingTimeInterval(60)),
+                       "H-13(breaker-unit): third Chrome request must be skipped by breaker", &problems)
+                expect(rig.fake.asked == [chromePID, chromePID],
+                       "H-13(breaker-unit): expected exactly 2 Chrome reads, got \(rig.fake.asked)", &problems)
+
+                // Queue a deferred Safari read, then cancelPending() — cancels pending job without resetting Chrome's breaker.
+                rig.deferred = []
+                rig.fake.answer = SiteSignalWiringChecks.video
+                expect(rig.reader.request(app: safari, pid: safariPID, at: SelfTest.base.addingTimeInterval(65)),
+                       "H-13(breaker-unit): Safari read should queue", &problems)
+                rig.reader.cancelPending()
+                rig.runDeferred()
+                expect(rig.fake.asked == [chromePID, chromePID],
+                       "H-13(breaker-unit): cancelPending must drop pending Safari job without calling reader",
+                       &problems)
+                expect(!rig.reader.request(app: chrome, pid: chromePID, at: SelfTest.base.addingTimeInterval(70)),
+                       "H-13(breaker-unit): cancelPending must NOT reset Chrome's tripped timeout breaker",
+                       &problems)
+
+                // Safari (untripped) still reads normally after cancelPending().
+                rig.deferred = nil
+                expect(rig.reader.request(app: safari, pid: safariPID, at: SelfTest.base.addingTimeInterval(75)),
+                       "H-13(breaker-unit): untripped Safari should still read after cancelPending", &problems)
+                expect(rig.fake.asked == [chromePID, chromePID, safariPID],
+                       "H-13(breaker-unit): Safari read should execute normally, got \(rig.fake.asked)", &problems)
+
+                // Full reset() clears Chrome's breaker for a new recording.
+                rig.reader.reset()
+                expect(rig.reader.request(app: chrome, pid: chromePID, at: SelfTest.base.addingTimeInterval(90)),
+                       "H-13(breaker-unit): reset() must still clear Chrome's breaker on new recording", &problems)
+            }
+
+            // 2. End-to-end Store: 2 timeouts -> startBreak + clearOpenSiteSignal -> endBreak ->
+            //    Chrome remains skipped until recording resets on stop + new session.
+            do {
+                guard let rig = ActivityEvidenceStoreChecks.rig(session: true, sessionAge: 1_200) else {
+                    return problems + ["H-13(breaker-store): could not create isolated rig"]
+                }
+                let w = SiteSignalWiringChecks.Wiring(rig, consented: true)
+                defer { w.close() }
+                w.fake.answer = .timedOut
+                w.r.front.value = (chrome, "Chrome")
+                w.r.activate(chrome)
+                w.r.run(61)
+                expect(w.fake.asked.count == 2,
+                       "H-13(breaker-store) setup: two timeouts must trip breaker, got \(w.fake.asked.count)",
+                       &problems)
+
+                // Start a break and also invoke clearOpenSiteSignal explicitly.
+                w.r.store.startBreak(length: 300)
+                expect(w.r.store.isOnBreak,
+                       "H-13(breaker-store) setup: break should be active", &problems)
+                w.r.store.clearOpenSiteSignal(at: w.r.clock.value)
+                w.r.run(5)
+
+                // End the break: Chrome is frontmost again, and its breaker must STILL skip it.
+                w.r.store.endBreak()
+                expect(!w.r.store.isOnBreak,
+                       "H-13(breaker-store) setup: break should end before post-break reads", &problems)
+                w.r.run(61)
+                expect(w.fake.asked.count == 2,
+                       "H-13(breaker-store): startBreak/clearOpenSiteSignal must NOT reset breaker across break, got \(w.fake.asked.count)",
+                       &problems)
+
+                // Ending the recording (stop) and starting a fresh session resets the breaker.
+                w.r.store.stop()
+                w.r.run(2)
+                w.r.engine.start(workType: .deepWork, intent: "Next")
+                w.r.activate(chrome)
+                w.r.run(2)
+                expect(w.fake.asked.count == 3,
+                       "H-13(breaker-store): new recording after stop must reset breaker, got \(w.fake.asked.count)",
+                       &problems)
+            }
+
+            return problems
+        }
+    }
+
+    // MARK: - H-20 Correction Round 1 (Defects #3 and #6)
+
+    private static func h20UsageWriteFailureGuardsInteractiveQuit() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let suite = "fc-selftest-h20-usage-quit-\(UUID().uuidString)"
+            defer { MemoryDefaults.remove(named: suite) }
+            guard let defaults = MemoryDefaults.suite(named: suite) else {
+                return ["H-20(usage-quit): could not create isolated preferences"]
+            }
+            let dir = SelfTest.scratchDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let clock = TestClock(SelfTest.base)
+            let prefs = PersistenceStore(defaults: defaults)
+            prefs.removeAll()
+            let archive = SessionArchive(directory: dir, now: { clock.value })
+            let engine = SessionEngine(store: prefs, archive: archive, ownBundleID: "com.test.self",
+                                       schedulesDwell: false, now: { clock.value })
+            var refuseNotes = false
+            let metadata = SessionMetadataArchive(
+                directory: dir,
+                writeOverride: { _ in refuseNotes ? "Read-only volume." : nil })
+            let store = SessionStore(engine: engine, schedulesTicker: false,
+                                     metadataArchive: metadata, now: { clock.value })
+
+            let usage = AppUsageArchive(directory: dir, now: { clock.value })
+            let tracker = AppUsageTracker(archive: usage, ownBundleID: "com.test.self",
+                                          idle: .disabled, now: { clock.value })
+            store.attach(tracker: tracker, usage: usage)
+
+            let journalURL = dir.appendingPathComponent("app-usage-journal.jsonl")
+            func blockUsageJournal() {
+                try? FileManager.default.removeItem(at: journalURL)
+                try? FileManager.default.createDirectory(at: journalURL, withIntermediateDirectories: true)
+            }
+            func unblockUsageJournal() {
+                try? FileManager.default.removeItem(at: journalURL)
+            }
+
+            // 1. Pending close in `.pendingPersistence` fails flush -> interactive quit prompts instead of dropping usage.
+            tracker.appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode")
+            clock.advance(60)
+            blockUsageJournal()
+            tracker.appActivated(bundleID: "com.apple.Safari", name: "Safari")
+            clock.advance(45)
+            expect(tracker.hasPendingCloses && usage.sessions.isEmpty,
+                   "H-20(usage-quit) setup: blocked journal should leave pending close unpersisted", &problems)
+            expect(!tracker.flush(),
+                   "H-20(usage-quit): flush() must return false when pending close write fails", &problems)
+
+            var pendingFailure: QuitNoteSaveFailure?
+            let pendingCancelReply = store.prepareForTermination(
+                quit: nil,
+                tracker: tracker,
+                isInteractive: true,
+                prompt: { failure in
+                    pendingFailure = failure
+                    return .cancelQuit
+                })
+            expect(pendingCancelReply == .terminateCancel,
+                   "H-20(usage-quit): Cancel Quit on pending-close failure must return .terminateCancel", &problems)
+            expect(pendingFailure == QuitNoteSaveFailure(failedCount: 0, firstError: nil, usageSaveFailed: true),
+                   "H-20(usage-quit): pending-close failure summary mismatch, got \(String(describing: pendingFailure))",
+                   &problems)
+            expect(tracker.hasPendingCloses && tracker.currentBundleID == "com.apple.Safari"
+                   && tracker.unpersistedSeconds() >= 105 && usage.sessions.isEmpty,
+                   "H-20(usage-quit): Cancel Quit must keep pending closes and live stretch intact", &problems)
+            if let pendingFailure {
+                let copy = QuitTerminationGuard.alertCopy(for: pendingFailure)
+                expect(copy.title.contains("app usage") && !copy.title.contains("0 session"),
+                       "H-20(usage-quit): usage-only alert copy should name app usage cleanly, got \(copy)", &problems)
+            }
+
+            // Retry while blocked re-prompts; unblocking lets both pending close + active stretch persist.
+            var usageRetryAttempts = 0
+            let pendingRetryReply = store.prepareForTermination(
+                quit: nil,
+                tracker: tracker,
+                isInteractive: true,
+                prompt: { _ in
+                    usageRetryAttempts += 1
+                    if usageRetryAttempts == 2 { unblockUsageJournal() }
+                    return .retrySave
+                })
+            expect(pendingRetryReply == .terminateNow && usageRetryAttempts == 2,
+                   "H-20(usage-quit): Retry must keep prompting until usage flush succeeds (attempts: \(usageRetryAttempts))",
+                   &problems)
+            let persistedAfterRetry = Set(usage.sessions.map(\.bundleID))
+            expect(!tracker.hasPendingCloses
+                   && persistedAfterRetry.contains("com.apple.dt.Xcode")
+                   && persistedAfterRetry.contains("com.apple.Safari"),
+                   "H-20(usage-quit): successful Retry must persist both pending close and active stretch, got \(persistedAfterRetry)",
+                   &problems)
+
+            // 2. Active stretch >= 5s failing checkpoint (no pending close yet) also guards interactive quit.
+            blockUsageJournal()
+            clock.advance(30)
+            expect(!tracker.hasPendingCloses && !tracker.flush(),
+                   "H-20(usage-quit): active stretch checkpoint failure must return false from flush()", &problems)
+            var activeFailure: QuitNoteSaveFailure?
+            let activeCancelReply = store.prepareForTermination(
+                quit: nil,
+                tracker: tracker,
+                isInteractive: true,
+                prompt: { failure in
+                    activeFailure = failure
+                    return .cancelQuit
+                })
+            expect(activeCancelReply == .terminateCancel
+                   && activeFailure?.usageSaveFailed == true
+                   && activeFailure?.failedCount == 0,
+                   "H-20(usage-quit): active checkpoint failure must prompt and cancel cleanly, got \(String(describing: activeFailure))",
+                   &problems)
+            expect(tracker.currentBundleID == "com.apple.Safari" && tracker.unpersistedSeconds() >= 30,
+                   "H-20(usage-quit): Cancel Quit on active checkpoint failure must preserve live unpersisted tail", &problems)
+
+            // Non-interactive and system quits still bypass modal prompts when usage fails.
+            var nonInteractivePrompted = false
+            let headlessReply = store.prepareForTermination(
+                quit: nil,
+                tracker: tracker,
+                isInteractive: false,
+                prompt: { _ in nonInteractivePrompted = true; return .cancelQuit })
+            expect(headlessReply == .terminateNow && !nonInteractivePrompted,
+                   "H-20(usage-quit): non-interactive quit must never block on usage failure", &problems)
+
+            let activeQuitAnywayReply = store.prepareForTermination(
+                quit: nil,
+                tracker: tracker,
+                isInteractive: true,
+                prompt: { _ in .quitAnyway })
+            expect(activeQuitAnywayReply == .terminateNow,
+                   "H-20(usage-quit): Quit Anyway on usage failure must return .terminateNow", &problems)
+
+            // 3. Combined note + usage failure requires BOTH to succeed on Retry.
+            refuseNotes = true
+            let combinedNoteID = UUID()
+            store.beginNoteEditing(for: combinedNoteID)
+            store.setNoteDraft("Combined quit protection note", for: combinedNoteID)
+            var combinedFailures: [QuitNoteSaveFailure] = []
+            let combinedReply = store.prepareForTermination(
+                quit: nil,
+                tracker: tracker,
+                isInteractive: true,
+                prompt: { failure in
+                    combinedFailures.append(failure)
+                    if combinedFailures.count == 1 {
+                        // First retry fixes notes only; usage is still blocked so quit must still wait.
+                        refuseNotes = false
+                    } else {
+                        // Second retry fixes usage too so both succeed.
+                        unblockUsageJournal()
+                    }
+                    return .retrySave
+                })
+            expect(combinedReply == .terminateNow && combinedFailures.count == 2,
+                   "H-20(usage-quit): Retry must require BOTH notes and usage to succeed, observed \(combinedFailures)",
+                   &problems)
+            expect(combinedFailures.first == QuitNoteSaveFailure(failedCount: 1,
+                                                                 firstError: "Read-only volume.",
+                                                                 usageSaveFailed: true),
+                   "H-20(usage-quit): first prompt should report both note and usage failure, got \(String(describing: combinedFailures.first))",
+                   &problems)
+            expect(combinedFailures.last == QuitNoteSaveFailure(failedCount: 0,
+                                                                firstError: nil,
+                                                                usageSaveFailed: true),
+                   "H-20(usage-quit): after notes recover, second prompt should report usage-only failure, got \(String(describing: combinedFailures.last))",
+                   &problems)
+            if let bothFailure = combinedFailures.first {
+                let bothCopy = QuitTerminationGuard.alertCopy(for: bothFailure)
+                expect(bothCopy.title.contains("session note") && bothCopy.title.contains("app usage")
+                       && bothCopy.message.contains("Read-only volume."),
+                       "H-20(usage-quit): combined alert copy should name both notes and usage, got \(bothCopy)", &problems)
+            }
+            expect(metadata.metadata(for: combinedNoteID)?.note == "Combined quit protection note"
+                   && tracker.unpersistedSeconds() == 0,
+                   "H-20(usage-quit): final combined Retry must persist both note and active usage", &problems)
+
+            // 4. Read-only archive: sub-5s unsaved noise does not fail quit, while >= 5s real usage does.
+            do {
+                struct FutureEnvelope: Codable {
+                    let metadata: AppUsageMetadata
+                    let sessions: [AppUsageSession]
+                }
+                let roDir = SelfTest.scratchDirectory()
+                defer { try? FileManager.default.removeItem(at: roDir) }
+                try? FileManager.default.createDirectory(at: roDir, withIntermediateDirectories: true)
+                let roFile = roDir.appendingPathComponent("app-usage.json")
+                let roData = (try? JSONEncoder().encode(FutureEnvelope(
+                    metadata: AppUsageMetadata(schemaVersion: 99, accurateFrom: clock.value),
+                    sessions: []))) ?? Data()
+                try? roData.write(to: roFile)
+
+                let roArchive = AppUsageArchive(directory: roDir, now: { clock.value })
+                let roTracker = AppUsageTracker(archive: roArchive, ownBundleID: "com.test.self",
+                                                idle: .disabled, now: { clock.value })
+                expect(roArchive.isReadOnly && roTracker.isArchiveReadOnly && roTracker.flush(),
+                       "H-20(usage-quit): stopped tracker on read-only archive should flush cleanly", &problems)
+
+                roTracker.appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode")
+                clock.advance(2)
+                var noisePrompted = false
+                let noiseReply = store.prepareForTermination(
+                    quit: nil,
+                    tracker: roTracker,
+                    isInteractive: true,
+                    prompt: { _ in noisePrompted = true; return .cancelQuit })
+                expect(roTracker.flush() && noiseReply == .terminateNow && !noisePrompted,
+                       "H-20(usage-quit): < 5s unsaved noise on read-only archive must not falsely block quit", &problems)
+
+                clock.advance(10)
+                var roFailure: QuitNoteSaveFailure?
+                let roReply = store.prepareForTermination(
+                    quit: nil,
+                    tracker: roTracker,
+                    isInteractive: true,
+                    prompt: { failure in
+                        roFailure = failure
+                        return .cancelQuit
+                    })
+                expect(!roTracker.flush() && roReply == .terminateCancel,
+                       "H-20(usage-quit): >= 5s usage on read-only archive must fail flush and guard quit", &problems)
+                expect(roFailure?.usageSaveFailed == true && roFailure?.failedCount == 0
+                       && roFailure?.firstError?.contains("read-only") == true,
+                       "H-20(usage-quit): read-only usage failure should surface read-only reason, got \(String(describing: roFailure))",
+                       &problems)
+            }
+
+            return problems
+        }
+    }
+
+    private static func h20QuitIgnoresStaleNoteErrorsAndHonoursPowerOffFallback() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let suite = "fc-selftest-h20-stale-poweroff-\(UUID().uuidString)"
+            defer { MemoryDefaults.remove(named: suite) }
+            guard let defaults = MemoryDefaults.suite(named: suite) else {
+                return ["H-20(stale-poweroff): could not create isolated preferences"]
+            }
+            let dir = SelfTest.scratchDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let clock = TestClock(SelfTest.base)
+            let prefs = PersistenceStore(defaults: defaults)
+            prefs.removeAll()
+            let archive = SessionArchive(directory: dir, now: { clock.value })
+            let engine = SessionEngine(store: prefs, archive: archive, ownBundleID: "com.test.self",
+                                       schedulesDwell: false, now: { clock.value })
+            var noteWriteError: String? = nil
+            let metadata = SessionMetadataArchive(
+                directory: dir,
+                writeOverride: { _ in noteWriteError })
+            let store = SessionStore(engine: engine, schedulesTicker: false,
+                                     metadataArchive: metadata, now: { clock.value })
+
+            let usage = AppUsageArchive(directory: dir, now: { clock.value })
+            let tracker = AppUsageTracker(archive: usage, ownBundleID: "com.test.self",
+                                          idle: .disabled, now: { clock.value })
+            store.attach(tracker: tracker, usage: usage)
+
+            // 1. Defect #6A: Stale earlier errors on reverted or blank drafts must never leak into quit alerts.
+            let staleID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+            let blankID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+            let activeID = UUID(uuidString: "ffffffff-ffff-ffff-ffff-ffffffffffff")!
+
+            _ = metadata.saveNote("Original A", for: staleID)
+            _ = metadata.saveNote("Original B", for: blankID)
+
+            // Cause earlier failures on both low-sorting UUIDs, then revert one and blank the other.
+            noteWriteError = "Stale earlier disk error."
+            store.beginNoteEditing(for: staleID)
+            store.setNoteDraft("Unsaved edit A", for: staleID)
+            expect(!store.saveNote(for: staleID),
+                   "H-20(stale) setup: staleID initial save should fail", &problems)
+            store.setNoteDraft("Original A", for: staleID)
+
+            store.beginNoteEditing(for: blankID)
+            store.setNoteDraft("Unsaved edit B", for: blankID)
+            expect(!store.saveNote(for: blankID),
+                   "H-20(stale) setup: blankID initial save should fail", &problems)
+            store.setNoteDraft("   ", for: blankID)
+            expect(store.noteError(for: staleID) == "Stale earlier disk error."
+                   && store.noteError(for: blankID) == "Stale earlier disk error.",
+                   "H-20(stale) setup: stale errors should remain present on store before quit", &problems)
+
+            // 1a. With no dirty non-blank drafts remaining, quit succeeds cleanly without prompting.
+            var cleanPrompted = false
+            let cleanReply = store.prepareForTermination(
+                quit: nil,
+                tracker: tracker,
+                isInteractive: true,
+                prompt: { _ in cleanPrompted = true; return .cancelQuit })
+            expect(cleanReply == .terminateNow && !cleanPrompted,
+                   "H-20(stale): reverted and blank drafts with stale errors must not trigger quit alert", &problems)
+
+            // 1b. When a different dirty note fails during quit, only that note and its error are reported.
+            noteWriteError = "Current read-only failure."
+            store.beginNoteEditing(for: activeID)
+            store.setNoteDraft("Fresh unsaved note", for: activeID)
+            var currentFailure: QuitNoteSaveFailure?
+            let currentReply = store.prepareForTermination(
+                quit: nil,
+                tracker: tracker,
+                isInteractive: true,
+                prompt: { failure in
+                    currentFailure = failure
+                    return .cancelQuit
+                })
+            expect(currentReply == .terminateCancel,
+                   "H-20(stale): failing active note must prompt and cancel cleanly", &problems)
+            expect(currentFailure == QuitNoteSaveFailure(failedCount: 1,
+                                                         firstError: "Current read-only failure.",
+                                                         usageSaveFailed: false),
+                   "H-20(stale): alert must report only the 1 note failing in this quit pass (not stale errors), got \(String(describing: currentFailure))",
+                   &problems)
+
+            // 1c. When usage fails while only stale note errors exist, alert must report usage-only failure.
+            expect(store.cancelNoteEditing(for: activeID, discardingChanges: true),
+                   "H-20(stale) setup: cancelling activeID draft should succeed", &problems)
+            let journalURL = dir.appendingPathComponent("app-usage-journal.jsonl")
+            try? FileManager.default.removeItem(at: journalURL)
+            try? FileManager.default.createDirectory(at: journalURL, withIntermediateDirectories: true)
+            tracker.appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode")
+            clock.advance(30)
+            var usageOnlyFailure: QuitNoteSaveFailure?
+            let usageOnlyReply = store.prepareForTermination(
+                quit: nil,
+                tracker: tracker,
+                isInteractive: true,
+                prompt: { failure in
+                    usageOnlyFailure = failure
+                    return .cancelQuit
+                })
+            expect(usageOnlyReply == .terminateCancel
+                   && usageOnlyFailure == QuitNoteSaveFailure(failedCount: 0,
+                                                              firstError: nil,
+                                                              usageSaveFailed: true),
+                   "H-20(stale): stale note errors must not leak into usage-only quit failure, got \(String(describing: usageOnlyFailure))",
+                   &problems)
+
+            // 2. Defect #6B: `willPowerOffNotification` fallback suppresses interactive quit prompts within grace.
+            let base = SelfTest.base
+            expect(!QuitTerminationGuard.isPowerOffAnnounced(since: nil, at: base),
+                   "H-20(powerOff): nil announcement must be false", &problems)
+            expect(QuitTerminationGuard.isPowerOffAnnounced(since: base, at: base)
+                   && QuitTerminationGuard.isPowerOffAnnounced(since: base,
+                                                               at: base.addingTimeInterval(MachineEventRecorder.powerOffGrace)),
+                   "H-20(powerOff): announcement within powerOffGrace must be true", &problems)
+            expect(!QuitTerminationGuard.isPowerOffAnnounced(since: base,
+                                                             at: base.addingTimeInterval(MachineEventRecorder.powerOffGrace + 1)),
+                   "H-20(powerOff): expired announcement past powerOffGrace must be false", &problems)
+            expect(!QuitTerminationGuard.isPowerOffAnnounced(since: base,
+                                                             at: base.addingTimeInterval(-5)),
+                   "H-20(powerOff): backwards wall-clock step must not treat future announcement as active", &problems)
+
+            expect(!QuitTerminationGuard.isSystemQuit(nil, powerOffAnnounced: false)
+                   && QuitTerminationGuard.isSystemQuit(nil, powerOffAnnounced: true),
+                   "H-20(powerOff): nil quit with powerOffAnnounced must classify as system quit", &problems)
+            let systemSettingsQuit = MachineEventRecorder.QuitRequest(
+                reason: OSType(kAEReallyLogOut),
+                sender: "com.apple.systempreferences",
+                senderName: "System Settings")
+            expect(!QuitTerminationGuard.isSystemQuit(systemSettingsQuit, powerOffAnnounced: true),
+                   "H-20(powerOff): System Settings Quit & Reopen must still classify as app quit, not power-off", &problems)
+
+            // Re-arm a failing dirty note alongside the failing usage journal and verify powerOffAnnounced bypasses alert.
+            store.beginNoteEditing(for: activeID)
+            store.setNoteDraft("Unsaved during power-off", for: activeID)
+            var powerOffPrompted = false
+            let powerOffReply = store.prepareForTermination(
+                quit: nil,
+                powerOffAnnounced: true,
+                tracker: tracker,
+                isInteractive: true,
+                prompt: { _ in powerOffPrompted = true; return .cancelQuit })
+            expect(powerOffReply == .terminateNow && !powerOffPrompted,
+                   "H-20(powerOff): active willPowerOffNotification fallback must never block with a modal alert", &problems)
+
+            var interactivePrompted = false
+            let interactiveReply = store.prepareForTermination(
+                quit: nil,
+                powerOffAnnounced: false,
+                tracker: tracker,
+                isInteractive: true,
+                prompt: { _ in interactivePrompted = true; return .cancelQuit })
+            expect(interactiveReply == .terminateCancel && interactivePrompted,
+                   "H-20(powerOff): without powerOffAnnounced, interactive quit must still prompt and allow Cancel Quit", &problems)
+
+            try? FileManager.default.removeItem(at: journalURL)
             return problems
         }
     }
