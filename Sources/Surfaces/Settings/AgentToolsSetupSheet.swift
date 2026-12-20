@@ -70,7 +70,7 @@ struct AgentToolsSetupSheet: View {
                 .font(Tokens.Typography.body)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text("Daybook adds a small read-only observer to each tool you tick, and removes it when you turn it off. Daybook never reads your prompts, code or replies.")
+            Text("Daybook installs read-only observers for selected tools and removes them when you disconnect. For T3 Code, Daybook reads local run status without changing T3 Code settings.")
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)

@@ -12,4 +12,17 @@ extension Tokens {
         let line = "You \(duration(max(0, worked - agent + shared))) · Agent \(duration(agent))"
         return shared >= 60 ? line + " · \(duration(shared)) at once" : line
     }
+
+    /// The running clock always shows both lanes, including the first minute.
+    static func liveLaneSplit(worked: TimeInterval, agent: TimeInterval, together: TimeInterval) -> String {
+        let shared = min(max(0, together), agent)
+        let you = laneDuration(max(0, worked - agent + shared))
+        let line = "You \(you) · Agent \(laneDuration(agent))"
+        return shared > 0 ? line + " · \(laneDuration(shared)) at once" : line
+    }
+
+    private static func laneDuration(_ seconds: TimeInterval) -> String {
+        if seconds <= 0 { return "0m" }
+        return seconds < 60 ? "<1m" : duration(seconds)
+    }
 }

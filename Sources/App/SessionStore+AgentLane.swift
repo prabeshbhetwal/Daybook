@@ -11,9 +11,10 @@ extension SessionStore {
     }
 
     /// The agent held the session at `signal`: the lane runs to it.
-    func noteAgentAtWork(signal: Date, lastInput: Date) {
+    func noteAgentAtWork(signal: Date, lastInput: Date, liveSince: Date?, app: String?) {
         let first = firstAgentSignal.flatMap { $0 > lastInput ? $0 : nil } ?? signal
-        engine.noteAgentAtWork(first: first, signal: signal, lastInput: lastInput, app: agentApp())
+        engine.noteAgentAtWork(first: first, signal: signal, lastInput: lastInput,
+                               app: app ?? agentApp(), liveSince: liveSince)
     }
 
     /// An agent's hooks pinged while the person works in another app: the

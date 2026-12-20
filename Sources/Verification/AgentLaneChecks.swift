@@ -16,8 +16,8 @@ enum AgentLaneChecks: CheckSuite {
         ("Goals count only your time, or yours and the agent's up to the unattended limit",
          goalsFollowTheSetting),
         ("Time in the Agent lane is the agent app's, never the person's credit", creditKeepsLaneApart),
-        ("A session shows You and Agent only when the Agent lane holds time", laneSplitText),
-        ("The menu panel clock shows You and Agent beneath it once an agent has held the session",
+        ("History shows the lane split once the Agent lane holds a minute", laneSplitText),
+        ("The menu panel clock shows both lanes from the start of focus",
          panelLaneLine),
     ]
 
@@ -213,19 +213,25 @@ enum AgentLaneChecks: CheckSuite {
         return problems
     }
 
-    /// The panel hero draws `Tokens.laneSplit(worked: store.elapsed, agent: store.agentElapsed)`.
+    /// The panel shows the lane totals even before the first recorded agent second.
     private static func panelLaneLine() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
             let store = FixtureFactory.store(for: .running)
-            expect(store.agentElapsed == 0 && Tokens.laneSplit(worked: store.elapsed, agent: store.agentElapsed) == nil,
-                   "a session no agent touched shows no line, got agent \(store.agentElapsed)", &problems)
+            let initialLine = Tokens.liveLaneSplit(worked: store.elapsed, agent: store.agentElapsed,
+                                                  together: store.agentTogether)
+            expect(initialLine.hasSuffix("Agent 0m"),
+                   "before agent activity the menu shows both lanes, got \(initialLine)", &problems)
+            let firstMinute = Tokens.liveLaneSplit(worked: 600, agent: 30, together: 15)
+            expect(firstMinute == "You 9m · Agent <1m · <1m at once",
+                   "a short run and its overlap are visible, got \(firstMinute)", &problems)
             let start = store.engine.sessionStartDate
             store.engine.noteAgentAtWork(first: start.addingTimeInterval(660), signal: start.addingTimeInterval(2_712),
                                          lastInput: start, app: "com.apple.Terminal")
             store.refresh()
             SelfTest.expectClose(store.agentElapsed, 2_052, "the store publishes the running lane", &problems)
-            let line = Tokens.laneSplit(worked: store.elapsed, agent: store.agentElapsed)
+            let line = Tokens.liveLaneSplit(worked: store.elapsed, agent: store.agentElapsed,
+                                            together: store.agentTogether)
             expect(line == "You 11m · Agent 34m", "the panel reads both lanes, got \(String(describing: line))", &problems)
             return problems
         }

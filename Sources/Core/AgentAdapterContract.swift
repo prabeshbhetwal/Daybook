@@ -21,7 +21,7 @@ struct AgentAdapterDescriptor: Identifiable, Equatable {
     /// in the tool's official local config file on a single click.
     var supportsAutomaticSetup: Bool {
         switch id {
-        case "opencode", "claude-code", "codex-cli", "antigravity", "cursor", "gemini-cli", "copilot":
+        case "opencode", "claude-code", "codex-cli", "antigravity", "cursor", "gemini-cli", "copilot", "t3-code":
             return true
         default:
             return false
@@ -47,6 +47,7 @@ struct AgentAdapterDescriptor: Identifiable, Equatable {
 
     /// Plain-English capability line without technical jargon.
     var plainCapabilitySummary: String {
+        if id == "t3-code" { return "Uses only local run status for focus time" }
         if capabilities.provenWaitKinds.isEmpty {
             return "Shows when working or idle"
         }
@@ -1048,12 +1049,26 @@ enum AgentAdapterNormalizer {
 /// via the `"custom"` adapter) without modifying accounting or UI logic.
 enum AgentAdapterRegistry {
     static let socketFileName = "agent-events.sock"
+    static let t3CodeID = "t3-code"
 
     static var defaultSocketPath: String {
         SessionArchive.defaultDirectory.appendingPathComponent(socketFileName).path
     }
 
     static let descriptors: [AgentAdapterDescriptor] = [
+        AgentAdapterDescriptor(
+            id: t3CodeID,
+            provider: "t3-code",
+            displayName: "T3 Code",
+            mode: .appServer,
+            testedVersion: "0.1.17",
+            supportStatus: .limited,
+            capabilities: .lifecycleOnly,
+            officialDocsURL: "https://t3.codes/docs",
+            summary: "Uses local T3 Code run status for the live focus timer and Agent lane.",
+            setupInstructions: "Choose T3 Code in Connect AI coding tools. Daybook reads local run status without changing T3 Code or reading chat content.",
+            removalInstructions: "Deselect T3 Code in Choose AI coding tools.",
+            limitationsNote: "Uses the default T3 Code server on this Mac. Linked machines and other server data directories are outside this connection."),
         AgentAdapterDescriptor(
             id: "codex-app-server",
             provider: "codex",

@@ -21,7 +21,7 @@ extension SessionStore {
     var isAgentActivelyWorking: Bool {
         guard engine.store.agentQuietPolicy != .ignore,
               !screenLocked, readDisplayAwake(), !presenceGate.isAwaitingConfirmation else { return false }
-        if agentWorkingCount > 0 { return true }
+        if agentWorkingCount > 0 || agentActivity?.hasFreshT3Work(at: now()) == true { return true }
         guard let ping = lastAgentPing else { return false }
         let age = now().timeIntervalSince(ping)
         return age >= 0 && age <= AgentPresence.window
@@ -210,6 +210,10 @@ extension SessionStore {
                                                screenLocked: screenLocked,
                                                inputCount: inputCount)
         let quiet = applyPresenceObservation(observation)
+        let screenInUse = displayAwake && !screenLocked && !presenceGate.isAwaitingConfirmation
+        let policy = engine.store.agentQuietPolicy
+        let t3Since = agentActivity?.t3WorkingSince(
+            at: now, observe: screenInUse && policy != .ignore && engine.state != .idle)
         observeStandalonePomodoroIdle(quiet: quiet, now: now)
         let lastInput: Date
         switch observation {
@@ -232,11 +236,13 @@ extension SessionStore {
             noteBeatReading(.quiet, watched: nil)
             return
         }
-        let explicitPing = lastAgentPing
+        // Provider lifecycle hooks prove a step at receipt time. A working
+        // label can outlive a lost connection, so only T3's fresh runtime
+        // observation advances the clock without a new event.
+        let explicitPing = [lastAgentPing, agentActivity?.engine.latestWorkingObservation].compactMap { $0 }.max()
         let passiveSignal = [workTraffic.lastBusy, workLoad.lastBusy].compactMap { $0 }.max()
         let lastAgentSignal = [explicitPing, passiveSignal].compactMap { $0 }.max()
         noteAgentSignal(lastAgentSignal, lastInput: now.addingTimeInterval(-quiet))
-        let screenInUse = displayAwake && !screenLocked && !presenceGate.isAwaitingConfirmation
         sampleWorkTraffic(now: now, quiet: quiet, screenInUse: screenInUse)
         if quiet < 60 {
             // Recent input: nothing to tell apart, and any watching is over.
@@ -269,10 +275,13 @@ extension SessionStore {
         // at `AgentPresence.passiveCap` (15m) so background IDE/browser work
         // never silently holds a session running for an hour while the person
         // left the Mac; explicit hooks keep the user's configured limit.
-        let explicitSeen = screenInUse
+        // A live turn is ongoing evidence even when no step emitted a recent
+        // ping. It still obeys the user's quiet policy and long-away limit.
+        let liveTurn = screenInUse && quiet < engine.store.longAwayCap ? t3Since : nil
+        let explicitSeen = liveTurn.map { _ in now } ?? (screenInUse
             ? AgentPresence.lastSeen(now: now, quiet: quiet, lastActivity: explicitPing,
-                                     policy: engine.store.agentQuietPolicy, cap: engine.store.longAwayCap)
-            : nil
+                                     policy: policy, cap: engine.store.longAwayCap)
+            : nil)
         let configuredUnattended = FocusConstants.isNever(engine.store.agentUnattendedLimit)
             ? AgentPresence.passiveCap
             : min(engine.store.agentUnattendedLimit, AgentPresence.passiveCap)
@@ -309,7 +318,8 @@ extension SessionStore {
         tracker?.observeIdle(seconds: reading.trackerSeconds)
         engine.transition(on: reading.event)
         if case .watchingObserved(_, true) = reading.event, let agentSeen {
-            noteAgentAtWork(signal: agentSeen, lastInput: now.addingTimeInterval(-quiet))
+            noteAgentAtWork(signal: agentSeen, lastInput: now.addingTimeInterval(-quiet),
+                            liveSince: liveTurn, app: t3Since == nil ? nil : AgentPresence.t3CodeBundleID)
         }
         if case .watchingObserved(_, let byAgent) = reading.event {
             noteBeatReading(byAgent ? .agent : .watched, watched: holders.watchedApps)
@@ -385,8 +395,8 @@ extension SessionStore {
     /// with its clock moved on, so what runs here is what runs in the app.
     func runTick() {
         tick += 1
-        observeIdle()
         tickAgentActivity()
+        observeIdle()
         recordBeatTick(at: now())
         // A break under way is timed, ended and announced from here, after the
         // idle reading above has told the presence gate what it needs to know.

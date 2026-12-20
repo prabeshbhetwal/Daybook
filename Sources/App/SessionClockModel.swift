@@ -11,7 +11,7 @@ final class SessionClockModel: ObservableObject {
     /// when a session crosses midnight).
     @Published var stretchToday: TimeInterval = 0
     /// The Agent lane's part of `elapsed`: shown beneath the clock as
-    /// `You … · Agent …`, and only when it holds time.
+    /// `You … · Agent …`.
     @Published var agentElapsed: TimeInterval = 0
     /// The part of `agentElapsed` the person also worked, in another app.
     @Published var agentTogether: TimeInterval = 0

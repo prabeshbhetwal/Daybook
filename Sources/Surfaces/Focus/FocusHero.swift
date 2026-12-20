@@ -1156,17 +1156,15 @@ private struct LiveHeroDisplayClock<Trailing: View>: View {
             } else {
                 clockText
             }
-            // The clock's two lanes, only once an agent has held some of it.
-            if let lanes = Tokens.laneSplit(worked: clock.elapsed, agent: clock.agentElapsed,
-                                            together: clock.agentTogether) {
-                HStack(alignment: .center, spacing: Tokens.Space.xs) {
-                    Text(durations: lanes)
-                        .font(Tokens.Typography.body.monospacedDigit())
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .accessibilityLabel(DurationText.spoken(in: lanes))
-                    InfoMark(title: "Agent time",
-                             entries: [HelpEntry("You, Agent and at once", AgentPresence.timeBreakdownExplanation)])
-                }
+            let lanes = Tokens.liveLaneSplit(worked: clock.elapsed, agent: clock.agentElapsed,
+                                             together: clock.agentTogether)
+            HStack(alignment: .center, spacing: Tokens.Space.xs) {
+                Text(durations: lanes)
+                    .font(Tokens.Typography.body.monospacedDigit())
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityLabel(DurationText.spoken(in: lanes.replacingOccurrences(of: "<", with: "less than ")))
+                InfoMark(title: "Agent time",
+                         entries: [HelpEntry("You, Agent and at once", AgentPresence.timeBreakdownExplanation)])
             }
         }
     }
