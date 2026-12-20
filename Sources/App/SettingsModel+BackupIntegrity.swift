@@ -168,6 +168,9 @@ extension SettingsModel {
                       isDirectory.boolValue else {
                     throw BackupIntegrity.Failure.notADirectory
                 }
+                // The same revalidation every backup and prune runs: no
+                // link, no Trash, no overlap with the live data folder.
+                try DataBackup.validateDestination(parent, liveDataDirectory: live)
                 if BackupIntegrity.isInsideOrSame(parent, as: backup) || BackupIntegrity.isSymbolicLink(parent, fileManager: .default) {
                     throw BackupIntegrity.Failure.destinationUnsafe
                 }

@@ -1402,20 +1402,39 @@ final class SettingsModel: ObservableObject {
         return next <= now ? .due : .at(next)
     }
 
+    /// Where a backup goes, and what to tell the reader when it cannot. A
+    /// saved bookmark that no longer resolves never falls back to the stored
+    /// plain path: the folder at that path may not be the one that was
+    /// chosen, so the reader is asked to choose again. The stored path is
+    /// used only when no bookmark was ever saved, and every destination is
+    /// revalidated by `DataBackup.validateDestination` before anything is
+    /// written into it.
+    private struct ResolvedBackupRoot {
+        let root: URL?
+        let refreshedBookmark: Data?
+        let failure: DataBackup.Failure?
+    }
+
     private static func resolveBackupRoot(
         for destination: BackupDestination,
         explicitICloudRoot: URL?,
         bookmarkData: Data?
-    ) -> (root: URL?, refreshedBookmark: Data?) {
+    ) -> ResolvedBackupRoot {
         switch destination {
         case .iCloudDrive:
             let root = explicitICloudRoot ?? DataBackup.resolveICloudDriveRoot()
-            return (root, nil)
+            return ResolvedBackupRoot(root: root, refreshedBookmark: nil, failure: nil)
         case .folder(let fallback):
-            if let bookmarkData, let resolved = DataBackup.resolveBookmark(bookmarkData) {
-                return (resolved.url, resolved.refreshedData)
+            if let bookmarkData {
+                guard let resolved = DataBackup.resolveBookmark(bookmarkData) else {
+                    return ResolvedBackupRoot(root: nil, refreshedBookmark: nil,
+                                              failure: .folderUnreachable)
+                }
+                return ResolvedBackupRoot(root: resolved.url,
+                                          refreshedBookmark: resolved.refreshedData,
+                                          failure: nil)
             }
-            return (fallback, nil)
+            return ResolvedBackupRoot(root: fallback, refreshedBookmark: nil, failure: nil)
         }
     }
 
@@ -1438,9 +1457,10 @@ final class SettingsModel: ObservableObject {
             return
         }
         backupRunning = true
-        let destination = backupDestination, retention = backupRetention
+        let destination = backupDestination, retention = backupRetention, schedule = backupSchedule
         let explicitRoot = explicitBackupRoot, bookmarkData = store.backupFolderBookmark
         let preferences = store.backupSnapshot, trash = trashBackup
+        let liveDataDirectory = dataDirectoryURL
         let source: URL?
         do {
             source = try DataBackup.clone(of: dataDirectoryURL)
@@ -1455,17 +1475,25 @@ final class SettingsModel: ObservableObject {
                 bookmarkData: bookmarkData
             )
             let result: Result<URL, Error>
-            if let root = resolved.root {
+            if let failure = resolved.failure {
+                result = .failure(failure)
+            } else if let root = resolved.root {
                 result = DataBackup.withScopedAccess(to: root) { scopedRoot in
                     let made = Result {
                         // No data folder yet: a nil source makes an empty backup
                         // and never reads a folder beside the destination.
                         try DataBackup.make(from: source,
                                             preferences: preferences, into: scopedRoot, at: date, automatic: automatic,
-                                            isICloudDrive: destination == .iCloudDrive)
+                                            isICloudDrive: destination == .iCloudDrive,
+                                            liveDataDirectory: liveDataDirectory)
                     }
-                    if case .success = made, let cutoff = retention.cutoff(at: date, calendar: .current) {
-                        DataBackup.pruneAutomatic(in: scopedRoot, before: cutoff, trash: trash)
+                    // Only the schedule's own keeping period prunes: a manual
+                    // Back Up Now while automatic backups are turned off must
+                    // not remove the automatic backups already there.
+                    if case .success = made, schedule != .off,
+                       let cutoff = retention.cutoff(at: date, calendar: .current) {
+                        DataBackup.pruneAutomatic(in: scopedRoot, before: cutoff,
+                                                  liveDataDirectory: liveDataDirectory, trash: trash)
                     }
                     return made
                 }
@@ -1555,8 +1583,8 @@ final class SettingsModel: ObservableObject {
         backupWork { [weak self] in
             let cloudRoot = explicitRoot ?? DataBackup.resolveICloudDriveRoot()
             let cloudIsOn = cloudRoot.map { DataBackup.iCloudDriveIsOn(root: $0) } ?? false
-            let resolvedCustom: (root: URL?, refreshedBookmark: Data?) = destination == .iCloudDrive
-                ? (nil, nil)
+            let resolvedCustom: ResolvedBackupRoot = destination == .iCloudDrive
+                ? ResolvedBackupRoot(root: nil, refreshedBookmark: nil, failure: nil)
                 : Self.resolveBackupRoot(for: destination, explicitICloudRoot: explicitRoot, bookmarkData: bookmarkData)
             let state: DataBackup.UploadState? = folder.map { target in
                 if let customRoot = resolvedCustom.root {
@@ -1608,6 +1636,16 @@ final class SettingsModel: ObservableObject {
             backupStatus = "Choose a folder outside Daybook's own data folder."
             return
         }
+        // The Trash never keeps anything, and a link can be repointed after
+        // it is bookmarked, so the folder itself is what gets saved.
+        if BackupIntegrity.isSymbolicLink(url, fileManager: .default) {
+            backupStatus = "Choose the folder itself, not a link to it."
+            return
+        }
+        if DataBackup.isTrashLocation(url) {
+            backupStatus = "Choose a folder outside the Trash."
+            return
+        }
         let iCloudRoot = (explicitBackupRoot ?? resolvedICloudRoot)?.resolvingSymlinksInPath().standardizedFileURL.path
         if let iCloudRoot, chosen == iCloudRoot {
             store.backupFolderBookmark = nil
@@ -1652,6 +1690,13 @@ final class SettingsModel: ObservableObject {
             )
             if let refreshed = resolved.refreshedBookmark {
                 store.backupFolderBookmark = refreshed
+            }
+            // A bookmark that no longer resolves never falls back to the
+            // stored path: the reader is told, instead of Finder opening a
+            // folder that may not be the one that was chosen.
+            if let failure = resolved.failure {
+                backupStatus = failure.localizedDescription
+                return
             }
             let root = resolved.root ?? fallback
             DataBackup.withScopedAccess(to: root) { scopedRoot in

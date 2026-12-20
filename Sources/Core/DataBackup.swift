@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// A copy of everything Daybook keeps: the data folder, plus the preferences
@@ -66,12 +67,15 @@ enum DataBackup {
     }
 
     /// Resolves a persisted backup folder bookmark, regenerating fresh bookmark
-    /// data whenever macOS reports `isStale`.
+    /// data whenever macOS reports `isStale`. Resolution never mounts an
+    /// offline volume and never shows blocking UI: this runs on background
+    /// jobs and on the main thread, and a disk that is not connected is the
+    /// caller's problem to report, not macOS's to wait on.
     static func resolveBookmark(_ data: Data) -> ResolvedBookmark? {
         var isStale = false
         let resolved: URL?
         if let scoped = try? URL(resolvingBookmarkData: data,
-                                 options: [.withSecurityScope],
+                                 options: [.withSecurityScope, .withoutMounting, .withoutUI],
                                  relativeTo: nil,
                                  bookmarkDataIsStale: &isStale) {
             resolved = scoped
@@ -81,7 +85,7 @@ enum DataBackup {
             #else
             isStale = false
             resolved = try? URL(resolvingBookmarkData: data,
-                                options: [],
+                                options: [.withoutMounting, .withoutUI],
                                 relativeTo: nil,
                                 bookmarkDataIsStale: &isStale)
             #endif
@@ -111,6 +115,14 @@ enum DataBackup {
     enum Failure: LocalizedError {
         case noDestination
         case folderMissing(String)
+        /// A saved bookmark that no longer resolves. The stored plain path is
+        /// never used in its place: the folder at that path may not be the
+        /// one that was chosen, so the reader picks the folder again.
+        case folderUnreachable
+        case folderIsLink
+        case folderInTrash
+        case folderOverlapsData
+        case notAFolder
 
         var errorDescription: String? {
             switch self {
@@ -118,8 +130,82 @@ enum DataBackup {
             case .folderMissing(let name):
                 return "The backup folder “\(name)” is not available, so nothing was backed up. "
                     + "If it is on another disk, connect it."
+            case .folderUnreachable:
+                return "The backup folder could not be opened, so nothing was backed up. "
+                    + "If it is on a disk that is not connected, connect it, or choose the folder again in Settings."
+            case .folderIsLink:
+                return "The backup folder is a symbolic link, so nothing was backed up. "
+                    + "Choose the folder itself, not a link to it."
+            case .folderInTrash:
+                return "The backup folder is in the Trash, so nothing was backed up. Choose a folder outside the Trash."
+            case .folderOverlapsData:
+                return "The backup folder overlaps Daybook's own data folder, so nothing was backed up. "
+                    + "Choose a folder outside it."
+            case .notAFolder:
+                return "The backup destination is not a folder, so nothing was backed up. Choose a folder."
             }
         }
+    }
+
+    /// Revalidated before every backup, prune and export: the folder itself,
+    /// reached without a symbolic link, outside the Trash and clear of the
+    /// live data folder. Choosing a folder refuses such a destination when
+    /// it is picked; this catches one that changed since, or a bookmark
+    /// that resolves somewhere new, before anything is written or removed.
+    static func validateDestination(_ root: URL, liveDataDirectory: URL?,
+                                    fileManager: FileManager = .default) throws {
+        var info = stat()
+        guard lstat(root.path, &info) == 0 else {
+            throw Failure.folderMissing(fileManager.displayName(atPath: root.path))
+        }
+        let kind = info.st_mode & S_IFMT
+        guard kind != S_IFLNK else { throw Failure.folderIsLink }
+        guard kind == S_IFDIR else { throw Failure.notAFolder }
+        // Where the folder really is, every link resolved — by realpath,
+        // which also resolves the system's own links (/var, /tmp), unlike
+        // URL.resolvingSymlinksInPath. The Trash and the live data folder
+        // are refused there, so a link that points into either cannot serve
+        // as a destination, and no ancestor of the real location may itself
+        // be a link.
+        guard let resolved = realPath(of: root) else { throw Failure.folderIsLink }
+        var walked = resolved
+        while true {
+            var entry = stat()
+            guard lstat(walked.path, &entry) == 0, (entry.st_mode & S_IFMT) != S_IFLNK else {
+                throw Failure.folderIsLink
+            }
+            guard walked.path != "/" else { break }
+            let parent = walked.deletingLastPathComponent()
+            if parent.path == walked.path { break }
+            walked = parent
+        }
+        if isTrashLocation(resolved) { throw Failure.folderInTrash }
+        if let liveDataDirectory {
+            let live = realPath(of: liveDataDirectory)
+                ?? liveDataDirectory.resolvingSymlinksInPath().standardizedFileURL
+            if BackupIntegrity.isInsideOrSame(resolved, as: live)
+                || BackupIntegrity.isInsideOrSame(live, as: resolved) {
+                throw Failure.folderOverlapsData
+            }
+        }
+    }
+
+    /// The folder's real path, every link resolved, or nil when it cannot
+    /// be resolved (it is missing, or a link in it points nowhere).
+    private static func realPath(of url: URL) -> URL? {
+        guard let real = url.path.withCString({ realpath($0, nil) }) else { return nil }
+        defer { free(real) }
+        guard let path = String(cString: real, encoding: .utf8) else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// Whether `url` is the Trash or inside it: the reader's own `~/.Trash`,
+    /// or a volume's `.Trashes`, where macOS puts what it trashes from that
+    /// disk. Judged on the resolved path, so a link into the Trash counts.
+    static func isTrashLocation(_ url: URL) -> Bool {
+        let resolved = (realPath(of: url) ?? url.resolvingSymlinksInPath()).standardizedFileURL
+        let components = resolved.pathComponents
+        return components.contains(".Trash") || components.contains(".Trashes")
     }
 
     /// Whether iCloud Drive is on for this Mac: signed in to iCloud with
@@ -131,10 +217,13 @@ enum DataBackup {
     /// Copies `dataDirectory` and `preferences` into
     /// `<root>/Daybook Backups/<yyyy-MM-dd HHmm>` and returns that
     /// folder. A folder already taken gets " 2", " 3" and so on. An automatic
-    /// backup's name ends in "(automatic)".
+    /// backup's name ends in "(automatic)". `liveDataDirectory` is the real
+    /// data folder (the copy is a clone of it); the destination is refused if
+    /// it overlaps it.
     static func make(from dataDirectory: URL?, preferences: [String: Any]?,
                      into root: URL, at date: Date, automatic: Bool = false,
                      isICloudDrive: Bool = true, portable: Bool = false,
+                     liveDataDirectory: URL? = nil,
                      fileManager: FileManager = .default) throws -> URL {
         // When the root is iCloud Drive itself and it is missing, iCloud Drive
         // is off, and creating it would make an ordinary folder that never
@@ -143,6 +232,7 @@ enum DataBackup {
             throw isICloudDrive ? Failure.noDestination
                 : Failure.folderMissing(fileManager.displayName(atPath: root.path))
         }
+        try validateDestination(root, liveDataDirectory: liveDataDirectory, fileManager: fileManager)
         let parent = root.appendingPathComponent(folderName, isDirectory: true)
         #if !MAS_BUILD
         if !portable {
@@ -161,13 +251,18 @@ enum DataBackup {
         // crash, a shutdown). The folder may be shared with another Mac, in
         // iCloud Drive or on a network disk, whose copy is still being
         // written, so only a stage begun over a day ago counts as abandoned.
-        // It is a part copy, not a backup. Its start is in its name: a copy
-        // keeps its source's dates.
+        // It is a part copy, not a backup. Only a folder named exactly as
+        // this app names its stages, and a real directory rather than a
+        // link, is ours to remove; anything else in the folder is not.
         let now = Int(Date().timeIntervalSince1970)
-        for name in (try? fileManager.contentsOfDirectory(atPath: parent.path)) ?? []
-        where !portable && name.hasPrefix(".") && name.hasSuffix(stageSuffix) {
-            if stageStart(name, otherwise: now) < now - 86_400 {
-                try? fileManager.removeItem(at: parent.appendingPathComponent(name, isDirectory: true))
+        if !portable {
+            for name in (try? fileManager.contentsOfDirectory(atPath: parent.path)) ?? [] {
+                guard name.hasPrefix("."), let start = stagingStart(name),
+                      start < now - 86_400 else { continue }
+                let stage = parent.appendingPathComponent(name, isDirectory: true)
+                var info = stat()
+                guard lstat(stage.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { continue }
+                try? fileManager.removeItem(at: stage)
             }
         }
 
@@ -258,6 +353,8 @@ enum DataBackup {
     /// - `AgentAdapterContract.socketFileName` is a live UNIX domain socket that
     ///   `FileManager.copyItem` cannot copy.
     /// - `"adapters"` holds installed adapter scripts, not user history.
+    /// - `folderName` ("Daybook Backups"): a backup folder nested in the data
+    ///   folder by mistake must never be backed up into itself.
     private static let excludedEntries: Set<String> = [
         SharingWorkspace.sidecarFileName,
         SharingWorkspace.pendingFileName,
@@ -267,7 +364,8 @@ enum DataBackup {
         BeatArchive.folderName,
         AgentActivityArchive.folderName,
         AgentAdapterRegistry.socketFileName,
-        "adapters"
+        "adapters",
+        folderName
     ]
 
     /// Copies every regular file and subdirectory from `source` into a newly
@@ -326,29 +424,112 @@ enum DataBackup {
     private static let stageSuffix = ".partial"
 
     /// When a stage named `.<backup>.<seconds>-<id>.partial` was begun, or
-    /// `otherwise` for a name without one.
+    /// `otherwise` for a name Daybook would never write.
     static func stageStart(_ name: String, otherwise: Int) -> Int {
-        let tag = name.dropLast(stageSuffix.count).split(separator: ".").last ?? ""
-        return Int(tag.prefix { $0 != "-" }) ?? otherwise
+        stagingStart(name) ?? otherwise
+    }
+
+    /// The unix time a staging folder of ours was named with, or nil for a
+    /// name Daybook would never write. A stage is named
+    /// `.<backup name>.<seconds>-<id>.partial`: the backup name is one
+    /// `make` would create, the seconds say when the copy began, and the id
+    /// is the first eight hex digits of a UUID. Nothing else — an unrelated
+    /// dotfile that happens to end in `.partial`, a stage name with an
+    /// extra part — is ever treated as one of ours.
+    static func stagingStart(_ name: String) -> Int? {
+        guard name.hasPrefix("."), name.hasSuffix(stageSuffix),
+              name.count > 1 + stageSuffix.count else { return nil }
+        let stem = name.dropFirst().dropLast(stageSuffix.count)
+        let parts = stem.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 2, backupFolderName(String(parts[0])) != nil else { return nil }
+        let tag = parts[1]
+        guard let dash = tag.firstIndex(of: "-"), dash != tag.startIndex else { return nil }
+        let seconds = tag[..<dash]
+        let id = tag[tag.index(after: dash)...]
+        guard !seconds.isEmpty, seconds.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let start = Int(seconds) else { return nil }
+        let hexDigits = Set("0123456789ABCDEF")
+        guard id.count == 8, id.allSatisfy({ hexDigits.contains($0) }) else { return nil }
+        return start
+    }
+
+    /// A folder name `make` writes — `<stamp>`, optionally ` (automatic)`,
+    /// then only when the name was already taken ` 2`, ` 3` and so on — with
+    /// the time it names. Anything else (a reader's annotation such as
+    /// `... (automatic) - KEEP`, another app's folder, a name with the wrong
+    /// stamp) is not one of ours.
+    static func backupFolderName(_ name: String) -> (made: Date, automatic: Bool)? {
+        guard name.count >= 15 else { return nil }
+        let stamp = String(name.prefix(15))
+        guard isStamp(stamp), let made = stampFormatter.date(from: stamp) else { return nil }
+        var rest = name.dropFirst(15)
+        var automatic = false
+        let marked = " " + automaticMark
+        if rest.hasPrefix(marked) {
+            automatic = true
+            rest = rest.dropFirst(marked.count)
+        }
+        if !rest.isEmpty {
+            // A copy number from a name collision: " 2", " 3", …
+            let copy = rest.dropFirst()
+            guard rest.hasPrefix(" "), !copy.isEmpty,
+                  copy.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let number = Int(copy), number > 1 else { return nil }
+        }
+        return (made, automatic)
+    }
+
+    /// `yyyy-MM-dd HHmm` in western digits, naming a real date: the exact
+    /// shape `stampFormatter` writes, whatever the reader's locale.
+    private static func isStamp(_ text: String) -> Bool {
+        guard text.count == 15 else { return false }
+        let characters = Array(text)
+        for (index, character) in characters.enumerated() {
+            switch index {
+            case 4, 7:
+                guard character == "-" else { return false }
+            case 10:
+                guard character == " " else { return false }
+            default:
+                guard character.isASCII, character.isNumber else { return false }
+            }
+        }
+        guard let date = stampFormatter.date(from: text) else { return false }
+        return stampFormatter.string(from: date) == text
     }
 
     /// Moves automatic backups in `<root>/Daybook Backups` made before
-    /// `cutoff` to the Trash, and returns them. The newest automatic backup
-    /// always stays, and a backup made on request is never touched. One the
-    /// Trash will not take (a network share has none) is left where it is:
-    /// a backup is never deleted outright.
+    /// `cutoff` to the Trash, and returns them. Only a folder named exactly
+    /// as Daybook names an automatic backup, that is a real directory (not a
+    /// link, not a file wearing the name) and still reads as a Daybook
+    /// backup — its manifest matches, or it is an older one that holds
+    /// recognizable Daybook files — is ever taken; a reader's annotation, a
+    /// file or a link with a similar name is never touched. The newest
+    /// automatic backup always stays, and a backup made on request is never
+    /// touched. One the Trash will not take (a network share has none) is
+    /// left where it is: a backup is never deleted outright.
     @discardableResult
     static func pruneAutomatic(in root: URL, before cutoff: Date,
+                               liveDataDirectory: URL? = nil,
                                fileManager: FileManager = .default,
                                trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
         -> [URL] {
+        do {
+            try validateDestination(root, liveDataDirectory: liveDataDirectory, fileManager: fileManager)
+        } catch {
+            Diagnostics.log("automatic backups in \(root.path) were left alone: \(error)")
+            return []
+        }
         let parent = root.appendingPathComponent(folderName, isDirectory: true)
         let names = (try? fileManager.contentsOfDirectory(atPath: parent.path)) ?? []
         let automatic = names.compactMap { name -> (url: URL, made: Date)? in
-            guard !name.hasPrefix("."), name.contains(automaticMark),
-                  let made = stampFormatter.date(from: String(name.prefix(15)))
-            else { return nil }
-            return (parent.appendingPathComponent(name, isDirectory: true), made)
+            guard let folder = backupFolderName(name), folder.automatic else { return nil }
+            let url = parent.appendingPathComponent(name, isDirectory: true)
+            var info = stat()
+            guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { return nil }
+            let status = BackupIntegrity.inspect(url, fileManager: fileManager).status
+            guard status == .intact || status == .legacy else { return nil }
+            return (url, folder.made)
         }.sorted { $0.made < $1.made }
         var moved: [URL] = []
         for backup in automatic.dropLast() where backup.made < cutoff {
