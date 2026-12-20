@@ -262,6 +262,17 @@ struct MainWindowView: View {
                                  scrolls: settingsScrolls)
                 case .awards:
                     AwardsView(store: store, scrolls: insightsScrolls)
+                case .dailyReview:
+                    DailyReviewView(store: store, navigation: navigation,
+                                    onFinish: navigation.closeSheet, onLeave: navigation.closeSheet)
+                case .projects:
+                    ProjectHistoryView(store: store)
+                case .patterns:
+                    WorkPatternsView(store: store, settings: settings)
+                case .sharing:
+                    SharingWorkspaceView(store: store)
+                case .agents:
+                    AgentHistoryView(store: store)
                 case .ask:
                     if let ask = navigation.askModel { AskSheet(model: ask, navigation: navigation) }
                 }
@@ -319,7 +330,7 @@ struct StoryCanvas: View {
 
     private var column: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
-            DayStoryColumn(store: store)
+            DayStoryColumn(store: store, openDestination: navigation.openSheet)
             // A new day is a new reading, so it is a new view: stepping
             // forward nudges it in from the trailing edge, back from the
             // leading, and a jump settles in place.

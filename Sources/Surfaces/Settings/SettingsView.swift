@@ -39,6 +39,12 @@ enum SettingsLayout {
     static var windowMargin: CGFloat { 40.zoomed }
 
     static func sheetSize(for kind: StorySheetKind, within window: CGSize?) -> CGSize {
+        if StorySheetKind.destinations.contains(kind) || kind == .awards {
+            let wanted = CGSize(width: 880.zoomed, height: 650.zoomed)
+            guard let window else { return wanted }
+            return CGSize(width: max(0, min(wanted.width, window.width - windowMargin)),
+                          height: max(0, min(wanted.height, window.height - windowMargin)))
+        }
         if kind == .ask {
             let wanted = CGSize(width: 640.zoomed, height: 600.zoomed)
             guard let window else { return wanted }

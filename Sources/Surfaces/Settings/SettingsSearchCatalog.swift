@@ -181,10 +181,10 @@ extension SettingsSearchEngine {
             panelTitle: "Starting and ending", section: .focus,
             keywords: ["minimum session", "short sessions", "discard"]),
         SettingsSearchEntry(
-            id: "focus.continue", title: "Offer to continue for",
-            subtitle: "How long after ending a session you can pick it back up.",
+            id: "focus.continue", title: "Continue and Start Again",
+            subtitle: ContinuationPolicy.explanation,
             panelTitle: "Starting and ending", section: .focus,
-            keywords: ["resume", "continue today", "window"]),
+            keywords: ["resume", "continue today", "offer to continue for", "window", "next step"]),
 
         // Session Categories
         SettingsSearchEntry(

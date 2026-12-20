@@ -84,6 +84,7 @@ extension SessionEngine {
         activeIsAuto = false
         activeAutomaticAction = nil
         handOffSince = nil
+        handOffScreenLocked = false
         handOffClosedAt = nil
         lastAgentAppSeenAt = nil
         cancelDwell()

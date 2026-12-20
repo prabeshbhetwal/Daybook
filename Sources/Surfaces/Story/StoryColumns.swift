@@ -138,11 +138,12 @@ struct StoryHeadline: View {
 
 struct DayStoryColumn: View {
     @ObservedObject var store: SessionStore
+    var openDestination: ((StorySheetKind) -> Void)? = nil
 
     var body: some View {
         ProjectedDayStoryColumn(store: store,
                                 projection: store.storyDayProjection(on: store.selectedDay),
-                                context: .main)
+                                context: .main, openDestination: openDestination)
     }
 }
 
@@ -160,6 +161,7 @@ struct ProjectedDayStoryColumn: View {
     let context: DayStoryContext
     /// History reads the day: no Start again, Remove, Pause or Stop.
     var isHistory = false
+    var openDestination: ((StorySheetKind) -> Void)? = nil
     @StateObject private var disclosure = StoryDisclosureState()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openWindow) private var openWindow
@@ -191,10 +193,18 @@ struct ProjectedDayStoryColumn: View {
                 }
             }
             if context == .main {
-                StoryHeadline(eyebrow: isHistory ? "" : Tokens.longDate(projection.date),
-                              sentence: sentence,
-                              facts: facts,
-                              highlight: Tokens.preciseDuration(projection.focused))
+                VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                    if projection.focused > 0 {
+                        GoalExplanation(store: store, day: projection.date, overview: projection, facts: facts)
+                            .id(projection.id)
+                    } else {
+                        StoryHeadline(eyebrow: isHistory ? "" : Tokens.longDate(projection.date),
+                                      sentence: sentence, facts: facts)
+                    }
+                    if !isHistory, projection.isCurrentDay, let openDestination {
+                        DaybookDestinations(open: openDestination)
+                    }
+                }
             } else if !facts.isEmpty {
                 Text(facts.joined(separator: "  ·  "))
                     .font(Tokens.Typography.body)
@@ -300,7 +310,7 @@ struct ProjectedDayStoryColumn: View {
             parts.append("\(Tokens.duration(projection.recordedBreakSeconds)) recorded break")
         }
         let longest = projection.longestFocusStretch
-        if longest > 0 { parts.append("longest stretch \(Tokens.preciseDuration(longest))") }
+        if longest > 0 { parts.append("Longest stretch \(Tokens.preciseDuration(longest))") }
         return parts
     }
 }

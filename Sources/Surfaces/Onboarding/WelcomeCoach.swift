@@ -12,6 +12,9 @@ import AppKit
 final class FirstRunCoach: ObservableObject {
     @Published private(set) var progress: FirstRunProgress?
     private let onFinish: () -> Void
+    /// The last window state the welcome observed, so the fast path can
+    /// complete a start that is already running.
+    private var lastSignals = FirstRunSignals()
 
     init(onFinish: @escaping () -> Void = {}) {
         self.onFinish = onFinish
@@ -28,6 +31,7 @@ final class FirstRunCoach: ObservableObject {
     }
 
     func observe(_ signals: FirstRunSignals) {
+        lastSignals = signals
         guard var next = progress else { return }
         next.observe(signals)
         apply(next)
@@ -54,6 +58,15 @@ final class FirstRunCoach: ObservableObject {
     func skip() {
         guard var next = progress else { return }
         next.skip()
+        apply(next)
+    }
+
+    /// Fast path: leave the opener and go straight to starting a session.
+    /// The remaining chapters stay on Next, and replay still begins at the
+    /// welcome.
+    func startFirstSession() {
+        guard var next = progress else { return }
+        next.startFirstSession(observing: lastSignals)
         apply(next)
     }
 
@@ -96,6 +109,8 @@ struct WelcomeCoachOverlay: View {
                                  onBack: { coach.back() },
                                  onJump: { coach.jump(to: $0) },
                                  onSkip: { coach.skip() },
+                                 onStartFirstSession: { coach.startFirstSession() },
+                                 onFinishEarly: { coach.skip() },
                                  availableSize: proxy.size)
                     .padding(Tokens.Space.xl)
             }
@@ -113,6 +128,12 @@ struct WelcomeCoachCard: View {
     let onBack: () -> Void
     let onJump: (FirstRunChapter) -> Void
     let onSkip: () -> Void
+    /// Fast path from the opener to the first session. Defaulted so a still
+    /// render of the card needs no extra wiring.
+    var onStartFirstSession: () -> Void = {}
+    /// Ends the tour after the first session, without walking the remaining
+    /// chapters. Skip Tour and a full reading-through stay as they were.
+    var onFinishEarly: () -> Void = {}
     /// Available overlay size from `WelcomeCoachOverlay`, or nil in isolated renders.
     var availableSize: CGSize? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -128,6 +149,7 @@ struct WelcomeCoachCard: View {
     @AccessibilityFocusState private var readerOnCard: Bool
 
     private enum CardFocus: Hashable {
+        case startSession
         case forward
         case chapter(FirstRunChapter)
     }
@@ -139,6 +161,12 @@ struct WelcomeCoachCard: View {
     private var isFinalCard: Bool {
         progress.chapter.next == nil
             && progress.card + 1 >= FirstRunScript.chapter(progress.chapter).cards.count
+    }
+
+    /// Once a session has actually started, the reader can leave the rest of
+    /// the tour. Next still walks every remaining chapter.
+    private var canFinishEarly: Bool {
+        !isFinalCard && progress.performed.contains(.startSession)
     }
 
     private var cardWidth: CGFloat {
@@ -415,27 +443,47 @@ struct WelcomeCoachCard: View {
     /// and Finder use, and nothing in the window already claims them, so a
     /// reader without a mouse can still turn the pages.
     private var controls: some View {
-        HStack(spacing: Tokens.Space.s) {
-            if !isFinalCard {
-                Button("Skip Tour", action: onSkip)
-                    .buttonStyle(StoryLinkStyle())
-                    .help("Ends the tour; replay any time in Settings › General")
-                    .accessibilityHint("Ends the tour for good; Settings › General can start it again")
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            if progress.isFirstCard || canFinishEarly {
+                HStack(spacing: Tokens.Space.s) {
+                    if progress.isFirstCard {
+                        Button("Start a session", action: onStartFirstSession)
+                            .buttonStyle(StoryActionStyle(tint: StoryStyle.focus))
+                            .focused($focus, equals: .startSession)
+                            .help("Go straight to starting a session")
+                            .accessibilityHint("Opens the first session step. Show Me still walks the full tour.")
+                    }
+                    if canFinishEarly {
+                        Button("Start using Daybook", action: onFinishEarly)
+                            .buttonStyle(StoryActionStyle())
+                            .help("End the tour and keep working")
+                            .accessibilityHint("Ends the tour. Settings › General can replay it.")
+                    }
+                    Spacer(minLength: 0)
+                }
             }
-            Spacer(minLength: Tokens.Space.s)
-            if !progress.isFirstCard {
-                Button("Back", action: onBack)
-                    .buttonStyle(StoryActionStyle())
-                    .keyboardShortcut("[", modifiers: .command)
-                    .help("Back (⌘[)")
+            HStack(spacing: Tokens.Space.s) {
+                if !isFinalCard {
+                    Button("Skip Tour", action: onSkip)
+                        .buttonStyle(StoryLinkStyle())
+                        .help("Ends the tour; replay any time in Settings › General")
+                        .accessibilityHint("Ends the tour for good; Settings › General can start it again")
+                }
+                Spacer(minLength: Tokens.Space.s)
+                if !progress.isFirstCard {
+                    Button("Back", action: onBack)
+                        .buttonStyle(StoryActionStyle())
+                        .keyboardShortcut("[", modifiers: .command)
+                        .help("Back (⌘[)")
+                }
+                Button(forwardTitle, action: onForward)
+                    .buttonStyle(StoryActionStyle(tint: progress.isFirstCard ? nil : StoryStyle.focus))
+                    .keyboardShortcut("]", modifiers: .command)
+                    .focused($focus, equals: .forward)
+                    .help(progress.isWaiting
+                          ? "Step past this for now (⌘])"
+                          : "\(forwardTitle) (⌘])")
             }
-            Button(forwardTitle, action: onForward)
-                .buttonStyle(StoryActionStyle(tint: StoryStyle.focus))
-                .keyboardShortcut("]", modifiers: .command)
-                .focused($focus, equals: .forward)
-                .help(progress.isWaiting
-                      ? "Step past this for now (⌘])"
-                      : "\(forwardTitle) (⌘])")
         }
         .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
     }
@@ -452,9 +500,10 @@ struct WelcomeCoachCard: View {
     }
 
     /// A card that is waiting for the reader to act leaves the keyboard where
-    /// they will act; anything else puts it on the way forward.
+    /// they will act; anything else puts it on the way forward. The opener
+    /// puts it on Start a session, the fast path, while Show Me stays on ⌘].
     private func takeFocus() {
         guard !progress.isWaiting else { return }
-        DispatchQueue.main.async { focus = .forward }
+        DispatchQueue.main.async { focus = progress.isFirstCard ? .startSession : .forward }
     }
 }

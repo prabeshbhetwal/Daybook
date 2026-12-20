@@ -132,9 +132,9 @@ enum DataBackup {
     /// `<root>/Daybook Backups/<yyyy-MM-dd HHmm>` and returns that
     /// folder. A folder already taken gets " 2", " 3" and so on. An automatic
     /// backup's name ends in "(automatic)".
-    static func make(from dataDirectory: URL, preferences: [String: Any]?,
+    static func make(from dataDirectory: URL?, preferences: [String: Any]?,
                      into root: URL, at date: Date, automatic: Bool = false,
-                     isICloudDrive: Bool = true,
+                     isICloudDrive: Bool = true, portable: Bool = false,
                      fileManager: FileManager = .default) throws -> URL {
         // When the root is iCloud Drive itself and it is missing, iCloud Drive
         // is off, and creating it would make an ordinary folder that never
@@ -145,12 +145,17 @@ enum DataBackup {
         }
         let parent = root.appendingPathComponent(folderName, isDirectory: true)
         #if !MAS_BUILD
+        if !portable {
         // Backups made before the rename join the new ones here, not at
         // launch: launch never reaches into iCloud Drive.
         NameMigration.carryFolder(from: root.appendingPathComponent(NameMigration.legacyBackupFolderName,
                                                                     isDirectory: true),
                                   to: parent, fileManager: fileManager)
+        }
         #endif
+        guard !BackupIntegrity.isSymbolicLink(parent, fileManager: fileManager) else {
+            throw BackupIntegrity.Failure.destinationUnsafe
+        }
         try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
         // A stage left by a copy that did not live to finish (a quit, a
         // crash, a shutdown). The folder may be shared with another Mac, in
@@ -160,8 +165,8 @@ enum DataBackup {
         // keeps its source's dates.
         let now = Int(Date().timeIntervalSince1970)
         for name in (try? fileManager.contentsOfDirectory(atPath: parent.path)) ?? []
-        where name.hasPrefix(".") && name.hasSuffix(stageSuffix) {
-            if now - stageStart(name, otherwise: 0) > 86_400 {
+        where !portable && name.hasPrefix(".") && name.hasSuffix(stageSuffix) {
+            if stageStart(name, otherwise: now) < now - 86_400 {
                 try? fileManager.removeItem(at: parent.appendingPathComponent(name, isDirectory: true))
             }
         }
@@ -181,9 +186,13 @@ enum DataBackup {
         let stage = parent.appendingPathComponent(
             ".\(destination.lastPathComponent).\(now)-\(UUID().uuidString.prefix(8))\(stageSuffix)", isDirectory: true)
         do {
-            if fileManager.fileExists(atPath: dataDirectory.path) {
+            if let dataDirectory {
+                guard fileManager.fileExists(atPath: dataDirectory.path),
+                      !BackupIntegrity.isSymbolicLink(dataDirectory, fileManager: fileManager) else {
+                    throw BackupIntegrity.Failure.destinationUnsafe
+                }
                 try copyDirectoryContents(from: dataDirectory, to: stage,
-                                          excluding: excludedEntries,
+                                          excluding: excludedEntries.union([BackupIntegrity.manifestFile]),
                                           fileManager: fileManager)
             } else {
                 try fileManager.createDirectory(at: stage, withIntermediateDirectories: false)
@@ -192,6 +201,11 @@ enum DataBackup {
                 let data = try PropertyListSerialization.data(fromPropertyList: preferences,
                                                               format: .xml, options: 0)
                 try data.write(to: stage.appendingPathComponent(preferencesFile), options: .atomic)
+            }
+            try BackupIntegrity.writeManifest(in: stage, createdAt: date, fileManager: fileManager)
+            let preview = BackupIntegrity.inspect(stage, fileManager: fileManager)
+            guard preview.status == .intact else {
+                throw BackupIntegrity.Failure.copyFailed("The backup did not match its hashes.")
             }
             try fileManager.moveItem(at: stage, to: destination)
         } catch {
@@ -245,6 +259,9 @@ enum DataBackup {
     ///   `FileManager.copyItem` cannot copy.
     /// - `"adapters"` holds installed adapter scripts, not user history.
     private static let excludedEntries: Set<String> = [
+        SharingWorkspace.sidecarFileName,
+        SharingWorkspace.pendingFileName,
+        SharingWorkspace.undoFileName,
         InstanceLock.fileName,
         RunMarker.fileName,
         BeatArchive.folderName,
@@ -253,21 +270,28 @@ enum DataBackup {
         "adapters"
     ]
 
-    /// Copies every regular file, subdirectory and symlink from `source` into
-    /// a newly created `destination`, skipping top-level `excluding` names and
-    /// any special file (UNIX domain socket, FIFO, device node) at any depth.
+    /// Copies every regular file and subdirectory from `source` into a newly
+    /// created `destination`, skipping top-level `excluding` names, symbolic
+    /// links (never followed) and any special file (UNIX domain socket, FIFO,
+    /// device node) at any depth.
     private static func copyDirectoryContents(from source: URL, to destination: URL,
                                               excluding: Set<String>,
                                               fileManager: FileManager) throws {
         try fileManager.createDirectory(at: destination, withIntermediateDirectories: false)
         let entries = try fileManager.contentsOfDirectory(
             at: source,
-            includingPropertiesForKeys: [.fileResourceTypeKey],
+            includingPropertiesForKeys: [.fileResourceTypeKey, .isSymbolicLinkKey],
             options: []
         )
         for item in entries {
             let name = item.lastPathComponent
-            if excluding.contains(name) { continue }
+            if excluding.contains(name) || name.hasPrefix(".daybook-recovery-")
+                || (name.hasPrefix(".") && name.hasSuffix(".partial")) { continue }
+            if BackupIntegrity.isIgnoredMetadata(name) { continue }
+            if BackupIntegrity.isSymbolicLink(item, fileManager: fileManager) {
+                if name == "sessions.json" { throw BackupIntegrity.Failure.destinationUnsafe }
+                continue
+            }
             if isNonCopyableSpecialFile(item, fileManager: fileManager) { continue }
             let target = destination.appendingPathComponent(name)
             let itemType = (try? fileManager.attributesOfItem(atPath: item.path)[.type] as? FileAttributeType)

@@ -96,9 +96,66 @@ struct PowerObservation: Codable, Equatable, Identifiable {
     }
 }
 
+/// A private reminder for one ended stretch. Dismissing it in Focus keeps
+/// the text on the session. Clearing it removes this field altogether.
+struct SessionNextStep: Codable, Equatable {
+    let text: String
+    let savedAt: Date
+    var dismissed = false
+}
+
+extension SessionNextStep {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let text = try container.decode(String.self, forKey: .text)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .text, in: container,
+                                                   debugDescription: "Empty next step")
+        }
+        self.init(text: text, savedAt: try container.decode(Date.self, forKey: .savedAt),
+                  dismissed: try container.decodeIfPresent(Bool.self, forKey: .dismissed) ?? false)
+    }
+}
+
 struct SessionMetadata: Codable, Equatable, Identifiable {
+    private enum CodingKeys: String, CodingKey {
+        case recordID, note, power, activityShape, splitFrom, declinedSplits, headSummary
+        case storedNextStep = "nextStep"
+    }
+
+    /// A note edit or journal compaction rewrites the whole entry. Carry an
+    /// unrecognised reminder through those saves under its original JSON key
+    /// without presenting it as a usable step or an empty slot.
+    private enum StoredNextStep: Encodable, Equatable {
+        case readable(SessionNextStep)
+        case unreadable(JSONValue)
+
+        func encode(to encoder: Encoder) throws {
+            switch self {
+            case .readable(let step): try step.encode(to: encoder)
+            case .unreadable(let raw): try raw.encode(to: encoder)
+            }
+        }
+    }
+
     let recordID: UUID
     var note: String?
+    private var storedNextStep: StoredNextStep?
+    var hasStoredNextStep: Bool { storedNextStep != nil }
+    var hasUnreadableNextStep: Bool {
+        if case .unreadable? = storedNextStep { return true }
+        return false
+    }
+    var nextStep: SessionNextStep? {
+        get {
+            guard case .readable(let step)? = storedNextStep else { return nil }
+            return step
+        }
+        set {
+            guard !hasUnreadableNextStep else { return }
+            storedNextStep = newValue.map(StoredNextStep.readable)
+        }
+    }
     var power: [PowerObservation]
     /// What the session's phases were, kept after the beats they came from expire. A sidecar
     /// written before this existed decodes it as nil, and an older build ignores the key.
@@ -113,7 +170,7 @@ struct SessionMetadata: Codable, Equatable, Identifiable {
     var id: UUID { recordID }
     /// Nothing left to keep: the archive drops an entry like this.
     var isEmpty: Bool {
-        note == nil && power.isEmpty && activityShape == nil && splitFrom == nil && (declinedSplits ?? []).isEmpty
+        note == nil && !hasStoredNextStep && power.isEmpty && activityShape == nil && splitFrom == nil && (declinedSplits ?? []).isEmpty
             && headSummary == nil
     }
 
@@ -129,6 +186,11 @@ struct SessionMetadata: Codable, Equatable, Identifiable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         recordID = try container.decode(UUID.self, forKey: .recordID)
         note = try container.decodeIfPresent(String.self, forKey: .note)
+        if let step = try? container.decodeIfPresent(SessionNextStep.self, forKey: .storedNextStep) {
+            storedNextStep = .readable(step)
+        } else if let raw = try container.decodeIfPresent(JSONValue.self, forKey: .storedNextStep) {
+            storedNextStep = .unreadable(raw)
+        }
         power = try container.decode([PowerObservation].self, forKey: .power)
         // A summary no run could have written is lost the same way: the readers of a stored one trust it.
         activityShape = (try? container.decodeIfPresent(SessionActivityShape.self, forKey: .activityShape))

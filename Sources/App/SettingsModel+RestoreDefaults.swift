@@ -36,7 +36,6 @@ extension SettingsModel {
             defaultWorkType = .deepWork
             suggestionWindowDays = 30
             minimumRecordedSession = FocusConstants.minimumRecordedSession
-            continueWindow = FocusConstants.continueWindow
 
         case .automatic:
             autoSessionsEnabled = true
@@ -118,6 +117,7 @@ extension SettingsModel {
 
         case .labs:
             offersHandOff = false
+            handOffSurvivesScreenLock = false
 
         case .categories, .appCategories, .permissions, .tracking, .data, .advanced:
             break

@@ -39,7 +39,7 @@ final class SessionEngine {
     /// restored from before the lane existed.
     var agentSpans: [AgentSpan]? = [] {
         // A fresh or restored lane starts with no hand-off of its own.
-        didSet { if agentSpans?.isEmpty ?? true { handOffSince = nil; handOffClosedAt = nil } }
+        didSet { if agentSpans?.isEmpty ?? true { handOffSince = nil; handOffClosedAt = nil; handOffScreenLocked = false } }
     }
     /// Where the last hand-off closed. An idle pause is never back-dated across
     /// it: that would take the declared Agent time out with the pause.
@@ -47,6 +47,11 @@ final class SessionEngine {
     /// When the person handed the session to their agent (Labs); nil when
     /// they have not. Only `SessionEngine+HandOff` sets it.
     var handOffSince: Date?
+    /// The surviving hand-off is currently behind a screen lock. Lock-screen
+    /// input is not a return; a relaunch never carries this on.
+    var handOffScreenLocked = false
+    /// HID samples immediately after unlock may still describe input on the lock screen.
+    var handOffUnlockedAt: Date?
     /// When the person was last seen working directly in the session's agent app,
     /// so an `alongside` span never stretches across time spent in that app.
     var lastAgentAppSeenAt: Date?

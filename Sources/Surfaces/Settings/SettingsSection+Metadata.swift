@@ -44,7 +44,7 @@ extension SettingsSection {
         case .focus:
             return ["Daily goal", "Daily goals", "Add Goal", "App limit", "Usual pace compares with",
                     "Streak counts a day after", "Celebrate milestones", "New sessions start as",
-                    "Suggest activities from", "Keep sessions longer than", "Offer to continue for"]
+                    "Suggest activities from", "Keep sessions longer than", "Continue and Start Again"]
         case .categories:
             return ["Session categories", "Categories", "New Session Category", "New Category", "Category name",
                     "Icon", "Colour", "Daily goal", "Retire", "Restore",
@@ -120,9 +120,9 @@ extension SettingsSection {
             return ["Diagnostics", "Recovery", "App use measured precisely since", "Copy Diagnostics"]
         case .labs:
             #if MAS_BUILD
-            return ["Hand off to agent"]
+            return ["Hand off to agent", "Keep hand-off through a screen lock"]
             #else
-            return ["Labs", "Hand off to agent"]
+            return ["Labs", "Hand off to agent", "Keep hand-off through a screen lock"]
             #endif
         }
     }
@@ -134,7 +134,7 @@ extension SettingsSection {
         case .keyboard: return []
         case .haptics: return [.haptics, .hapticStrength, .hapticStyle, .hapticDuration]
         case .focus: return [.dailyGoal, .paceWindow, .suggestionWindow, .streakMinimum, .rewards, .defaultCategory,
-                             .minimumSession, .continueWindow]
+                             .minimumSession]
         case .categories: return [.categories]
         case .away: return [.idlePause, .breakThreshold, .longAwayCap, .fullPromptAfter]
         case .breaks: return [.reminders, .breakRhythm, .breakWeekdays, .breakOverrides, .workingHours, .breakEyes,
@@ -164,7 +164,7 @@ extension SettingsSection {
             return [.updateChecks, .updateFrequency, .updateInstall]
             #endif
         case .advanced: return []
-        case .labs: return [.handOff]
+        case .labs: return [.handOff, .handOffLock]
         }
     }
 
@@ -198,6 +198,7 @@ extension SettingsControlKey {
             #endif
         case .agentLimit: return ["Unattended", "Agent limit", "No limit"]
         case .handOff: return ["Agent", "Step back", "Cloud task", "Hand off"]
+        case .handOffLock: return ["Screen lock", "Lock", "Hand off", "Cloud task"]
         case .breakRhythm: return BreakPreset.allCases.map(\.title)
         case .backupSchedule: return ["iCloud", "Schedule", "Copy"]
         case .backupDestination: return ["iCloud Drive", "Folder", "External disk"]

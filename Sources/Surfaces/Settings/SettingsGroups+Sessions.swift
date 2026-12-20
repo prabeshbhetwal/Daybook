@@ -51,10 +51,8 @@ extension SettingsGroups {
                         options: FocusConstants.minimumRecordedSessionOptions) { Tokens.preciseDuration($0) }
             }
             rowDivider
-            preferenceRow("Offer to continue for", detail: "Counted from when a session ends.") {
-                ThresholdControl(label: "Offer to continue for", selection: $model.continueWindow,
-                                 options: FocusConstants.continueWindowOptions)
-            }
+            readOnlyRow("Continue and Start Again", value: ContinuationPolicy.explanation,
+                        valueLayout: .statusBlock)
         }
     }
 

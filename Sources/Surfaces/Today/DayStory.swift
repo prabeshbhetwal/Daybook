@@ -459,7 +459,7 @@ struct DayStory: View {
             let canRemove = !isHistory && store.canRemoveSession(session)
             let removeBlockReason = isHistory ? nil : store.removalBlockReason(for: session)
             let noteFacts = SessionCardSignature.noteFacts(of: recordIDs, in: store)
-            let canStartNew = store.canStartNewSession(session) && !store.isThreadRunning(session.threadID)
+            let canStartNew = store.canStartNewSession(session)
             let canContinueSession = store.canContinue(session)
             let (origin, aiMark) = store.rowMarks(for: session)
             let isAnalysing = SessionEntryCard.isAnalysing(
@@ -473,7 +473,10 @@ struct DayStory: View {
                 clock: live.clock, liveStatus: live.liveStatus, isAnalysing: isAnalysing,
                 threadSummary: live.threadSummary,
                 power: power, recordIDs: recordIDs,
-                notes: noteFacts.notes, editorsOpen: noteFacts.editorsOpen, metadataError: noteFacts.error,
+                notes: noteFacts.notes,
+                nextSteps: isOpen ? recordIDs.map { store.sessionMetadata(for: $0)?.nextStep } : [],
+                nextStepsBlocked: store.hasUnresolvedAwayDecision,
+                editorsOpen: noteFacts.editorsOpen, metadataError: noteFacts.error,
                 isHistory: isHistory, canRemove: canRemove, removeBlockReason: removeBlockReason,
                 pauseTitle: live.pauseTitle, canControl: live.canControl,
                 minimumRecorded: store.engine.store.minimumRecordedSession, origin: origin, aiMark: aiMark,
@@ -825,6 +828,14 @@ struct SessionEntryCard: View {
         .overlay(RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous)
             .strokeBorder(clock != nil ? tint.opacity(0.30) : Tokens.Colour.line,
                           lineWidth: clock != nil ? 1.5.zoomed : 1))
+        .overlay(alignment: .leading) {
+            Capsule()
+                .fill(tint)
+                .frame(width: 3.zoomed)
+                .padding(.vertical, StoryStyle.entryRadius)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .accessibilityElement(children: .contain)
         .contextMenu { RowContextMenu(items: menuItems, perform: perform) }
         // On the card, not the Remove button: the menu removes a closed card
@@ -1066,8 +1077,8 @@ struct SessionEntryCard: View {
     }
 
     /// Calm, understated footer strip replacing heavy stacked action buttons:
-    /// `See Full Report`, `Add Note` (when empty), `Continue This` (when eligible),
-    /// and a quiet `•••` menu reusing `SessionCardMenu.items` for Rename, Start Again,
+    /// `See Full Report`, `Add Note` (when empty), `Continue` (when eligible),
+    /// or `Start Again`, and a quiet `•••` menu for Rename,
     /// Edit Note, and Remove.
     @ViewBuilder private func cardFooter(reportPrefix: String?) -> some View {
         let canAddNote: Bool = {
@@ -1087,8 +1098,15 @@ struct SessionEntryCard: View {
                     .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
                 }
                 if showsContinue, let onContinue {
-                    Button("Continue This", action: onContinue)
+                    Button("Continue", action: onContinue)
                         .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                        .help(ContinuationPolicy.explanation)
+                        .accessibilityHint("Adds a stretch to the same thread from now")
+                } else if canStartNewSession, let onStartNewSession {
+                    Button("Start Again", action: onStartNewSession)
+                        .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                        .help("Starts a new thread from now. The gap is not counted.")
+                        .accessibilityHint("Starts a new thread from now")
                 }
                 Spacer(minLength: Tokens.Space.s)
                 if !menuItems.isEmpty {
@@ -1169,6 +1187,12 @@ struct SessionEntryCard: View {
                                 .accessibilityLabel("Edit note for stretch \(index + 1)")
                         }
                     }
+                }
+                if metadataStore.sessionMetadata(for: recordID)?.hasStoredNextStep == true
+                    || (!session.isRunning && recordID == noteTargetID) {
+                    NextStepControl(store: metadataStore, recordID: recordID,
+                                    title: noteRecordIDs.count > 1 ? stretchNoteHeading(at: index)
+                                        : session.workType.sessionTitle(named: session.name))
                 }
                 if metadataStore.expandedNoteEditorIDs.contains(recordID) {
                     SessionNoteEditor(store: metadataStore, recordID: recordID)

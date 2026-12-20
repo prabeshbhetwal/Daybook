@@ -14,6 +14,17 @@ enum AskDaybookGuide {
                     names: names.isEmpty ? [label, "Settings"] : names + ["Settings"])
         }
 
+        func continuationGuide() -> AskLookupResult {
+            let text = ContinuationPolicy.explanation
+                + " The limit is fixed. After stopping work, choose Add Next Step to leave a reminder "
+                + "in Focus and the menu bar, even the next day. It disappears when you dismiss it "
+                + "or finish another stretch of that activity. "
+                + "Open the session to edit or clear it independently of its notes."
+            return AskLookupResult(text: AskFacts.capped(text), links: [settingsLink(.focus, "Settings · Sessions")])
+        }
+
+        if matches(query, anyOf: ["continuation", "start again", "next step"]) { return continuationGuide() }
+
         // 1. How app time vs focus time vs goal credit are counted.
         // Anchored so countdowns, site signal, and "why ..." questions about
         // pauses or break reminders reach their own guides below.
@@ -121,9 +132,13 @@ enum AskDaybookGuide {
                 links: [settingsLink(.focus, "Settings · Sessions & Goals", names: ["Sessions & Goals", "Sessions", "Daily goal"])])
         }
 
+        // "Continue" can also refer to a Pomodoro, a streak or counting time.
+        // Give those topics their own guide before the general session action.
+        if matchesWord(query, anyOf: ["continue"]) { return continuationGuide() }
+
         // 5. Sessions, automatic sessions, activity rules, categories, phases, timeline tree, edits/undo
         if matches(query, anyOf: ["session", "auto", "rule", "categor", "phase", "tree", "nested", "timeline",
-                                  "split", "rename", "undo", "stretch", "continue"]) {
+                                  "split", "rename", "undo", "stretch"]) {
             let autoSummary: String
             switch prefs.automationMode {
             case .activityRules:
@@ -137,12 +152,11 @@ enum AskDaybookGuide {
             }
             let autoStop = durationOrNever(prefs.autoSessionPauseLimit)
             let minRec = DurationText.precise(prefs.minimumRecordedSession)
-            let cont = DurationText.compact(prefs.continueWindow)
             let defCat = prefs.defaultWorkType.displayName
             let overrides = store.purposeOverrides.values.compactMap(AppPurpose.init(rawValue:)).count
             let text = "Session settings right now: Default category is \(defCat); automatic sessions are \(autoSummary) "
                 + "(stop paused auto session after \(autoStop)); "
-                + "keep sessions longer than \(minRec); offer to continue for \(cont); \(overrides) custom app category override\(overrides == 1 ? "" : "s"). "
+                + "keep sessions longer than \(minRec). Continue is available for up to \(ContinuationPolicy.windowLabel). \(overrides) custom app category override\(overrides == 1 ? "" : "s"). "
                 + "Renaming or recategorising a stretch edits only that stretch (detaching it if needed) with full Undo. "
                 + "Opening a session on the Today spine expands its activity breakdown and chronological app tree."
             return AskLookupResult(

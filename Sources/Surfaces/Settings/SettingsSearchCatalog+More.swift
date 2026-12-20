@@ -222,7 +222,7 @@ extension SettingsSearchEngine {
             id: "labs.handoff", title: "Hand off to agent",
             subtitle: "Optional Hand Off button beside Step Away for cloud agent runs.",
             panelTitle: "Hand off to agent", section: .labs,
-            keywords: ["cloud task", "step back", "agent", "handoff", "hand off"]),
+            keywords: ["cloud task", "step back", "agent", "handoff", "hand off", "screen lock", "lock"]),
 
         // Diagnostics — inside About
         SettingsSearchEntry(

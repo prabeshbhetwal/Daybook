@@ -64,7 +64,9 @@ extension SessionEngine {
         restoreHandOff(snapshot.kind == .running ? snapshot.handOffSince : nil,
                        savedAt: snapshot.savedAt,
                        awayAtLaunch: awayAtLaunch,
-                       declaredApp: declaredApp)
+                       declaredApp: declaredApp,
+                       survivingLock: snapshot.handOffScreenLocked == true,
+                       refuseUnverifiedLockRestore: true)
         pauseStartDate = snapshot.pauseStart
         currentAppName = snapshot.lastApp
         currentAppBundleID = snapshot.lastAppBundleID

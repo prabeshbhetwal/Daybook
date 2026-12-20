@@ -30,6 +30,10 @@ final class SessionMetadataArchive {
     }
     /// A write the injected writer refused, with its message.
     private struct WriteRefused: Error { let message: String }
+    static func canDecodeJournalLine(_ data: Data) -> Bool {
+        (try? JSONDecoder().decode(JournalLine.self, from: data)) != nil
+    }
+
     private struct JournalUnreadable: Error {}
 
     /// Journal lines kept before the snapshot is rewritten. A power reading is
@@ -70,6 +74,24 @@ final class SessionMetadataArchive {
     func saveNote(_ note: String?, for recordID: UUID) -> SessionMetadataWriteResult {
         let value = note.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         return update(recordID) { $0.note = value }
+    }
+
+    /// One metadata journal entry for the entire transaction, including
+    /// reversal. A later edit always wins over recovery.
+    func applySyncNotes(_ changes: [SharingWorkspace.UndoNote], reversing: Bool) -> SessionMetadataWriteResult {
+        guard !changes.isEmpty else { return .saved }
+        var candidate = cache
+        for change in changes {
+            let before = reversing ? change.applied : change.previous
+            let after = reversing ? change.previous : change.applied
+            var metadata = candidate[change.recordID] ?? SessionMetadata(recordID: change.recordID)
+            guard metadata.note == before || metadata.note == after else {
+                return .failed("A note changed during sync. The newer note and the recovery receipt were kept.")
+            }
+            metadata.note = after
+            candidate[change.recordID] = metadata.isEmpty ? nil : metadata
+        }
+        return commit(candidate)
     }
 
     /// One change to a session's metadata; an entry with nothing left in it is removed.

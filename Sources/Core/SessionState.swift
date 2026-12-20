@@ -500,6 +500,9 @@ struct PersistedState: Codable, Equatable {
     var agentSpans: [AgentSpan]? = nil
     /// When the running hand-off began; nil when none was.
     var handOffSince: Date? = nil
+    /// True when that hand-off was still running through a screen lock.
+    /// Nil in snapshots written before lock survival existed.
+    var handOffScreenLocked: Bool? = nil
     var pauseStart: Date?
     var pauseReason: String?
     var pauseBundleID: String?
@@ -665,12 +668,6 @@ enum FocusConstants {
     static let fullPromptAfterOptions: [TimeInterval] = [
         20 * 60, 30 * 60, 45 * 60, 60 * 60, 90 * 60, 120 * 60
     ]
-    /// How far back "Continue Today" looks. Recency rather than the calendar
-    /// date: at ten past midnight the thing you want to resume is what you were
-    /// doing at eleven, and nothing about that work changed because a date
-    /// rolled over. A calendar rule offers yesterday's work all of today and
-    /// hides tonight's ten minutes after you started it.
-    static let continueWindow: TimeInterval = 6 * 3_600
     /// Idle time after which a session pauses itself. Deliberately tolerant:
     /// reading a long document, thinking, and taking a call are all work the
     /// keyboard cannot see, and a three-minute rule punishes them. Lunch is
@@ -708,7 +705,6 @@ enum FocusConstants {
     static let idleLockDisplayLimit: TimeInterval = 3_600
     static let streakMinimumOptions: [TimeInterval] = [5 * 60, 10 * 60, 15 * 60, 25 * 60, 30 * 60, 45 * 60, 60 * 60]
     static let minimumRecordedSessionOptions: [TimeInterval] = [10, 30, 60, 120, 300]
-    static let continueWindowOptions: [TimeInterval] = [1 * 3_600, 2 * 3_600, 4 * 3_600, 6 * 3_600, 12 * 3_600, 24 * 3_600]
     /// "Never", for a threshold: a span no absence, pause or wait reaches.
     /// Stored like any other value, so nothing downstream needs a special
     /// case; only the picker names it.

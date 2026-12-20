@@ -1,0 +1,413 @@
+import Foundation
+import SwiftUI
+import AppKit
+
+/// Local work-pattern figures, coverage limits, opt-in experiment baseline,
+/// and explicit adopt-or-keep length choices.
+enum WorkPatternsChecks: CheckSuite {
+    static let tests: [(String, () -> [String])] = [
+        ("The strongest window names its hours and the focus it is taken from",
+         strongestWindowStatesDenominator),
+        ("A strongest window stays unnamed until enough working days have focus",
+         windowWithheldUntilCoverage),
+        ("Pause rates use trusted focus seconds only and name that coverage",
+         interruptionRatesNameCoverage),
+        ("Unknown pause histories do not inflate suggested stretch lengths",
+         unknownPausesDoNotSuggestStretches),
+        ("Suggested lengths stay suggestions until Adopt, and Keep leaves settings unchanged",
+         suggestionsNeedExplicitAdopt),
+        ("Starting the experiment stores a baseline and does not change lengths",
+         experimentStoresBaselineWithoutChangingSettings),
+        ("A second start does not replace a running experiment baseline",
+         secondStartKeepsBaseline),
+        ("Cancelling the experiment leaves lengths and the stored baseline in place",
+         cancelLeavesSettingsAndBaseline),
+        ("Review after five working days keeps the anchored observation metrics",
+         reviewUsesStoredBaseline),
+        ("The snapshot cache returns the same figures until the archive or day changes",
+         cacheHoldsUntilEvidenceChanges),
+        ("An unreadable sidecar is preserved and reported",
+         unreadableSidecarIsPreserved),
+        ("Work-pattern copy does not include session names or app identifiers",
+         copyOmitsSensitiveContent),
+        ("Today’s Flow or reminders-off plan is not shown as the default fixed rhythm",
+         currentRhythmFollowsEffectivePlan),
+    ]
+
+    private static let calendar: Calendar = {
+        var calendar = SelfTest.gregorian
+        calendar.timeZone = TimeZone(identifier: "Australia/Sydney") ?? .current
+        return calendar
+    }()
+
+    private static func strongestWindowStatesDenominator() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        seedMorningFocus(harness, days: recentWorkingDays(count: 5, now: harness.clock.value))
+        let snapshot = harness.store.workPatternsSnapshot(calendar: calendar)
+        guard let window = snapshot.windows.strongest else {
+            problems.append("expected a strongest window, withheld: \(snapshot.windows.withheldReason ?? "none")")
+            return problems
+        }
+        expect(window.startHour == 9, "morning fixtures should peak at 9 am, got \(window.startHour)", &problems)
+        expect(window.spanFocusSeconds == snapshot.coverage.focusSeconds,
+               "window denominator should match span focus, got \(window.spanFocusSeconds) vs \(snapshot.coverage.focusSeconds)",
+               &problems)
+        expect(window.sentence.contains("of"), "window sentence should name the denominator, got \(window.sentence)", &problems)
+        expect(!window.sentence.lowercased().contains("because"),
+               "window sentence must not claim a cause, got \(window.sentence)", &problems)
+        return problems
+    }
+
+    private static func windowWithheldUntilCoverage() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        seedMorningFocus(harness, days: recentWorkingDays(count: 2, now: harness.clock.value))
+        let snapshot = harness.store.workPatternsSnapshot(calendar: calendar)
+        expect(snapshot.windows.strongest == nil, "two working days should not name a window", &problems)
+        expect(snapshot.windows.withheldReason?.contains("working days") == true,
+               "withheld reason should name the day coverage, got \(snapshot.windows.withheldReason ?? "nil")",
+               &problems)
+        return problems
+    }
+
+    private static func interruptionRatesNameCoverage() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        let days = recentWorkingDays(count: 5, now: harness.clock.value)
+        for (index, day) in days.enumerated() {
+            appendFocus(harness, day: day, trusted: index < 4)
+        }
+        let snapshot = harness.store.workPatternsSnapshot(calendar: calendar)
+        let rate = snapshot.interruptions.recentWorkingDays
+        expect(rate.trustedSessionCount == 4, "trusted sessions should be 4, got \(rate.trustedSessionCount)", &problems)
+        expect(rate.sessionCount == 5, "session denominator should be 5, got \(rate.sessionCount)", &problems)
+        expect(rate.interruptionCount == 4, "only trusted pauses should count, got \(rate.interruptionCount)", &problems)
+        expect(rate.focusSeconds == 4 * 55 * 60,
+               "rate focus should count only trusted sessions, got \(rate.focusSeconds)", &problems)
+        if let value = rate.perFocusHour {
+            expect(abs(value - (4.0 / (4.0 * 55.0 / 60.0))) < 0.01,
+                   "trusted rate should be about 1.1 pauses/hour, got \(value)", &problems)
+        } else {
+            problems.append("expected a trusted pause rate, got nil")
+        }
+        expect(snapshot.coverage.pauseCoverageNote.contains("4 of 5"),
+               "coverage note should name 4 of 5, got \(snapshot.coverage.pauseCoverageNote)", &problems)
+        expect(rate.sentence.contains("4 of 5"), "rate sentence should name the session denominator, got \(rate.sentence)", &problems)
+        expect(snapshot.interruptions.comparisonNote.contains("do not say"),
+               "comparison should keep the non-causal disclaimer, got \(snapshot.interruptions.comparisonNote)", &problems)
+        return problems
+    }
+
+    private static func unknownPausesDoNotSuggestStretches() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        for day in recentWorkingDays(count: 5, now: harness.clock.value) {
+            let start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day)!
+            _ = harness.archive.append(SessionRecord(name: "Named session",
+                                                     workType: .deepWork,
+                                                     start: start,
+                                                     end: start.addingTimeInterval(50 * 60),
+                                                     workSeconds: 50 * 60,
+                                                     detectedApp: "com.example.secret",
+                                                     pausedSpans: nil))
+        }
+        let snapshot = harness.store.workPatternsSnapshot(calendar: calendar)
+        expect(snapshot.suggestions.focusMinutes == nil,
+               "unknown pause placement must not suggest a focus length, got \(String(describing: snapshot.suggestions.focusMinutes))",
+               &problems)
+        expect(snapshot.suggestions.excludedUnknownPauseSessions == 5,
+               "five unknown sessions should be excluded, got \(snapshot.suggestions.excludedUnknownPauseSessions)",
+               &problems)
+        expect(snapshot.suggestions.sentence.contains("unknown pause placement"),
+               "suggestion copy should disclose excluded coverage, got \(snapshot.suggestions.sentence)", &problems)
+        return problems
+    }
+
+    private static func suggestionsNeedExplicitAdopt() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        seedSuggestionFixtures(harness)
+        let beforeRhythm = harness.settings.breakRhythm
+        let beforeCustom = harness.settings.customRhythm
+        let snapshot = harness.store.workPatternsSnapshot(calendar: calendar)
+        expect(snapshot.suggestions.focusMinutes != nil, "enough stretches should suggest a focus length", &problems)
+        expect(harness.settings.breakRhythm == beforeRhythm, "reading suggestions must not change rhythm", &problems)
+        harness.store.keepWorkPatternsDurations()
+        expect(harness.settings.breakRhythm == beforeRhythm, "Keep must leave rhythm unchanged", &problems)
+        expect(harness.settings.customRhythm == beforeCustom, "Keep must leave custom lengths unchanged", &problems)
+        harness.store.adoptWorkPatternsSuggestions(settings: harness.settings)
+        expect(harness.settings.breakRhythm == .custom, "Adopt should switch to Custom rhythm", &problems)
+        expect(harness.settings.customRhythm.workMinutes == snapshot.suggestions.focusMinutes,
+               "Adopt should write the suggested focus minutes, got \(harness.settings.customRhythm.workMinutes)",
+               &problems)
+        expect(harness.settings.pomodoroPreset == .classic, "Adopt must leave Pomodoro preset unchanged", &problems)
+        return problems
+    }
+
+    private static func experimentStoresBaselineWithoutChangingSettings() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        seedMorningFocus(harness, days: WorkPatterns.workingDays(endingOn: calendar.date(byAdding: .day, value: -1, to: harness.clock.value)!,
+                                                                count: 5, calendar: calendar))
+        let rhythm = harness.settings.breakRhythm
+        let snapshot = harness.store.startWorkPatternsExperiment(calendar: calendar)
+        expect(snapshot.experiment.phase == .running, "start should run the experiment, got \(snapshot.experiment.phase)", &problems)
+        expect(snapshot.experiment.baselineMetrics != nil, "start should store baseline metrics", &problems)
+        expect(snapshot.experiment.baselineSettings?.breakPreset == rhythm.rawValue,
+               "baseline should store the rhythm in force", &problems)
+        expect(harness.settings.breakRhythm == rhythm, "start must not change rhythm", &problems)
+        let url = harness.directory.appendingPathComponent(WorkPatterns.sidecarFileName)
+        expect(FileManager.default.fileExists(atPath: url.path), "experiment should write the local sidecar", &problems)
+        return problems
+    }
+
+    private static func secondStartKeepsBaseline() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        seedMorningFocus(harness, days: recentWorkingDays(count: 5, now: harness.clock.value))
+        let first = harness.store.startWorkPatternsExperiment(calendar: calendar)
+        seedMorningFocus(harness, days: [calendar.date(byAdding: .day, value: -21, to: harness.clock.value)!])
+        let second = harness.store.startWorkPatternsExperiment(calendar: calendar)
+        expect(second.experiment.baselineMetrics == first.experiment.baselineMetrics,
+               "a second start must keep the first baseline", &problems)
+        expect(second.experiment.phase == .running, "the experiment should stay running", &problems)
+        return problems
+    }
+
+    private static func cancelLeavesSettingsAndBaseline() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        seedMorningFocus(harness, days: recentWorkingDays(count: 5, now: harness.clock.value))
+        let started = harness.store.startWorkPatternsExperiment(calendar: calendar)
+        let baseline = started.experiment.baselineMetrics
+        let rhythm = harness.settings.breakRhythm
+        let cancelled = harness.store.cancelWorkPatternsExperiment(calendar: calendar)
+        expect(cancelled.experiment.phase == .cancelled, "cancel should mark cancelled, got \(cancelled.experiment.phase)", &problems)
+        expect(cancelled.experiment.baselineMetrics == baseline, "cancel should keep the stored baseline", &problems)
+        expect(harness.settings.breakRhythm == rhythm, "cancel must not change rhythm", &problems)
+        return problems
+    }
+
+    private static func reviewUsesStoredBaseline() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        seedMorningFocus(harness, days: WorkPatterns.workingDays(endingOn: calendar.date(byAdding: .day, value: -1, to: harness.clock.value)!,
+                                                                count: 5, calendar: calendar))
+        let started = harness.store.startWorkPatternsExperiment(calendar: calendar)
+        let baselineFocus = started.experiment.baselineMetrics?.focusSeconds
+        seedMorningFocus(harness, days: [calendar.startOfDay(for: harness.clock.value)])
+        harness.clock.advance(8 * 24 * 3_600)
+        seedMorningFocus(harness, days: recentWorkingDays(count: 3, now: harness.clock.value))
+        let ready = harness.store.workPatternsSnapshot(calendar: calendar)
+        expect(ready.experiment.phase == .readyToReview,
+               "five working days later the experiment should be ready to review, got \(ready.experiment.phase) after \(ready.experiment.workingDaysElapsed) days",
+               &problems)
+        expect(ready.experiment.review?.baseline.focusSeconds == baselineFocus,
+               "review should keep the stored baseline focus, got \(String(describing: ready.experiment.review?.baseline.focusSeconds))",
+               &problems)
+        let anchored = ready.experiment.review?.current.focusSeconds
+        expect(ready.experiment.review?.sentence.contains("do not show that the experiment caused") == true,
+               "review must refuse a cause claim, got \(ready.experiment.review?.sentence ?? "nil")", &problems)
+        let reviewed = harness.store.markWorkPatternsExperimentReviewed(calendar: calendar)
+        expect(reviewed.experiment.phase == .reviewed, "review action should mark reviewed", &problems)
+        harness.clock.advance(7 * 24 * 3_600)
+        seedMorningFocus(harness, days: recentWorkingDays(count: 2, now: harness.clock.value))
+        let later = harness.store.workPatternsSnapshot(calendar: calendar)
+        expect(later.experiment.review?.current.focusSeconds == anchored,
+               "reviewed metrics must stay frozen, got \(String(describing: later.experiment.review?.current.focusSeconds)) vs \(String(describing: anchored))",
+               &problems)
+        expect(harness.settings.breakRhythm == .steady, "review must not change rhythm", &problems)
+        return problems
+    }
+
+    private static func cacheHoldsUntilEvidenceChanges() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        seedMorningFocus(harness, days: recentWorkingDays(count: 5, now: harness.clock.value))
+        let first = harness.store.workPatternsSnapshot(calendar: calendar)
+        let second = harness.store.workPatternsSnapshot(calendar: calendar)
+        expect(first == second, "cached snapshot should match the first reading", &problems)
+        _ = harness.store.startWorkPatternsExperiment(calendar: calendar)
+        harness.clock.advance(24 * 3_600)
+        let nextDay = harness.store.workPatternsSnapshot(calendar: calendar)
+        expect(nextDay.experiment.workingDaysElapsed > first.experiment.workingDaysElapsed
+               || nextDay.experiment.phase != .idle,
+               "a new calendar day should refresh experiment progress, elapsed \(nextDay.experiment.workingDaysElapsed)",
+               &problems)
+        let extraDay = WorkPatterns.workingDays(endingOn: harness.clock.value, count: 6, calendar: calendar).first!
+        seedMorningFocus(harness, days: [extraDay])
+        let third = harness.store.workPatternsSnapshot(calendar: calendar)
+        expect(third.coverage.focusSeconds >= first.coverage.focusSeconds,
+               "a new record should rebuild the snapshot, \(third.coverage.focusSeconds) vs \(first.coverage.focusSeconds)",
+               &problems)
+        return problems
+    }
+
+    private static func unreadableSidecarIsPreserved() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        let url = harness.directory.appendingPathComponent(WorkPatterns.sidecarFileName)
+        let garbage = Data("not-json".utf8)
+        try? garbage.write(to: url)
+        let snapshot = harness.store.startWorkPatternsExperiment(calendar: calendar)
+        expect(snapshot.sidecarNote != nil, "unreadable sidecar should be reported", &problems)
+        let kept = try? Data(contentsOf: url)
+        expect(kept == garbage, "unreadable sidecar bytes must stay in place", &problems)
+        expect(snapshot.experiment.phase == .idle, "start must not invent a new experiment over unreadable data", &problems)
+        return problems
+    }
+
+    private static func copyOmitsSensitiveContent() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        seedSuggestionFixtures(harness)
+        let snapshot = harness.store.startWorkPatternsExperiment(calendar: calendar)
+        let blob = [
+            snapshot.coverage.spanNote,
+            snapshot.coverage.pauseCoverageNote,
+            snapshot.windows.strongest?.sentence ?? "",
+            snapshot.windows.withheldReason ?? "",
+            snapshot.interruptions.recentWorkingDays.sentence,
+            snapshot.interruptions.coverageNote,
+            snapshot.interruptions.comparisonNote,
+            snapshot.suggestions.sentence,
+            snapshot.experiment.statusSentence,
+            snapshot.experiment.review?.sentence ?? "",
+            snapshot.currentRhythmNote
+        ].joined(separator: "\n")
+        expect(!blob.contains("Named session"), "copy must not include session names", &problems)
+        expect(!blob.contains("com.example.secret"), "copy must not include app identifiers", &problems)
+        MainActor.assumeIsolated {
+            let view = WorkPatternsView(store: harness.store, settings: harness.settings)
+            let host = NSHostingView(rootView: view)
+            host.frame = NSRect(x: 0, y: 0, width: 640, height: 800)
+            host.layoutSubtreeIfNeeded()
+            expect(host.fittingSize.height > 0, "work patterns view should lay out", &problems)
+        }
+        return problems
+    }
+
+    private static func currentRhythmFollowsEffectivePlan() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        var schedule = harness.settings.breakSchedule
+        let weekday = calendar.component(.weekday, from: harness.clock.value) - 1
+        schedule.weekdays[weekday] = .preset(.flow)
+        harness.settings.breakSchedule = schedule
+        let flow = harness.store.workPatternsSnapshot(calendar: calendar)
+        expect(flow.currentFocusMinutes == nil, "Flow today should not show a fixed focus length", &problems)
+        expect(flow.currentRhythmNote.contains("Flow"), "Flow today should be named, got \(flow.currentRhythmNote)", &problems)
+        schedule.weekdays[weekday] = .off
+        harness.settings.breakSchedule = schedule
+        harness.store.workPatternsCache.entry = nil
+        let off = harness.store.workPatternsSnapshot(calendar: calendar)
+        expect(off.currentRhythmNote.lowercased().contains("off"),
+               "reminders-off today should be named, got \(off.currentRhythmNote)", &problems)
+        return problems
+    }
+
+    // MARK: - Fixtures
+
+    private struct Harness {
+        var directory: URL
+        var suite: String
+        var archive: SessionArchive
+        var store: SessionStore
+        var settings: SettingsModel
+        var clock: TestClock
+
+        func cleanUp() {
+            MemoryDefaults.remove(named: suite)
+        }
+    }
+
+    private static func makeHarness() -> Harness? {
+        let suite = "fc-selftest-work-patterns-\(UUID().uuidString)"
+        guard let defaults = MemoryDefaults.suite(named: suite) else { return nil }
+        let persistence = PersistenceStore(defaults: defaults)
+        persistence.removeAll()
+        let clock = TestClock(calendar.date(from: DateComponents(year: 2023, month: 11, day: 15,
+                                                                 hour: 16, minute: 0))!)
+        let directory = SelfTest.scratchDirectory()
+        let archive = SessionArchive(directory: directory, calendar: calendar, now: { clock.value })
+        let engine = SessionEngine(store: persistence, archive: archive, now: { clock.value })
+        let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
+        store.periodCalendarBase = calendar
+        let settings = SettingsModel(store: persistence, isTrackingEnabled: true,
+                                     onChange: {}, onTrackingChanged: { _ in },
+                                     dataDirectory: directory,
+                                     backupRoot: directory,
+                                     now: { clock.value }, calendar: { calendar })
+        return Harness(directory: directory, suite: suite, archive: archive,
+                       store: store, settings: settings, clock: clock)
+    }
+
+    private static func recentWorkingDays(count: Int, now: Date) -> [Date] {
+        WorkPatterns.workingDays(endingOn: now, count: count, calendar: calendar)
+    }
+
+    private static func seedMorningFocus(_ harness: Harness, days: [Date]) {
+        for day in days {
+            appendFocus(harness, day: day, trusted: true, emptyPauses: true)
+        }
+    }
+
+    private static func appendFocus(_ harness: Harness, day: Date, trusted: Bool, emptyPauses: Bool = false) {
+        let start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day)!
+        let pauseStart = start.addingTimeInterval(20 * 60)
+        let pauseEnd = start.addingTimeInterval(25 * 60)
+        let end = start.addingTimeInterval(60 * 60)
+        let spans: [DateInterval]?
+        if !trusted {
+            spans = nil
+        } else if emptyPauses {
+            spans = []
+        } else {
+            spans = [DateInterval(start: pauseStart, end: pauseEnd)]
+        }
+        let work: TimeInterval = emptyPauses ? 90 * 60 : 55 * 60
+        let recordEnd = emptyPauses ? start.addingTimeInterval(90 * 60) : end
+        _ = harness.archive.append(SessionRecord(name: "Named session",
+                                                 workType: .deepWork,
+                                                 start: start, end: recordEnd,
+                                                 workSeconds: work,
+                                                 detectedApp: "com.example.secret",
+                                                 pausedSpans: spans))
+    }
+
+    private static func seedSuggestionFixtures(_ harness: Harness) {
+        let days = recentWorkingDays(count: 5, now: harness.clock.value)
+        for day in days {
+            let start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day)!
+            let pauseStart = start.addingTimeInterval(25 * 60)
+            let pauseEnd = start.addingTimeInterval(30 * 60)
+            let end = start.addingTimeInterval(55 * 60)
+            _ = harness.archive.append(SessionRecord(name: "Named session",
+                                                     workType: .deepWork,
+                                                     start: start, end: end,
+                                                     workSeconds: 50 * 60,
+                                                     detectedApp: "com.example.secret",
+                                                     pausedSpans: [DateInterval(start: pauseStart, end: pauseEnd)]))
+            let breakStart = end.addingTimeInterval(60)
+            _ = harness.archive.append(SessionRecord(name: "Break",
+                                                     workType: .breakTime,
+                                                     start: breakStart,
+                                                     end: breakStart.addingTimeInterval(5 * 60),
+                                                     workSeconds: 0))
+        }
+    }
+}

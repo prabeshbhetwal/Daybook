@@ -221,6 +221,18 @@ struct FirstRunProgress: Equatable {
         isFinished = true
     }
 
+    /// Fast path to the first session. Lands on the card that asks the
+    /// reader to name the work and start, which is the step that opens the
+    /// session controls. The full tour is unchanged: Next from the opener
+    /// still walks every chapter, and Settings can still replay it.
+    mutating func startFirstSession(observing signals: FirstRunSignals = FirstRunSignals()) {
+        guard !isFinished else { return }
+        let cards = FirstRunScript.chapter(.firstSession).cards
+        let start = cards.firstIndex(where: { $0.task == .startSession }) ?? 0
+        move(to: .firstSession, card: start)
+        observe(signals)
+    }
+
     private mutating func move(to target: FirstRunChapter, card index: Int) {
         chapter = target
         card = index

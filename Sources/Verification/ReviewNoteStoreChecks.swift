@@ -20,6 +20,22 @@ enum ReviewNoteStoreChecks: CheckSuite {
         ("Yesterday's figures line is right when History has never been open", figuresLineWithoutHistory),
         ("Wrap up today is offered only when today has a session and none is running", wrapUpOffer),
         ("A day's, a week's and the Yesterday line's goal figures use the store's goal and the day's goal credit", goalLines),
+        ("Yesterday's factual recap is offered when on-device notes are unusable, and Wrap up today is not",
+         recapOfferedWithoutNotes),
+        ("Dismissing yesterday's recap, an empty day and a date rollover still hold when notes are unusable",
+         recapDismissalEmptyAndRollover),
+        ("Changing the Agent at work rule rebuilds yesterday's recap and its goal figures",
+         recapFollowsAgentGoalRule),
+        ("A usage correction to yesterday rebuilds the recap, and today's live use does not",
+         recapFollowsYesterdayUsage),
+        ("Renaming an overnight running session rebuilds yesterday's recap with the new name",
+         recapFollowsOvernightRename),
+        ("Yesterday's offer reuses one projection for the figures, the recap and the prose facts",
+         offerReusesOneProjection),
+        ("An in-place rename rebuilds Yesterday's prose from the offer's new facts",
+         proseFollowsRenamedFacts),
+        ("A cross-midnight overlay leaves yesterday's usage stamp still until idle rolls it back",
+         yesterdayStampIgnoresAdvancingOverlay),
     ]
 
     private typealias Fixture = AskLookupChecks.Fixture
@@ -263,6 +279,243 @@ enum ReviewNoteStoreChecks: CheckSuite {
             let missedLine = f.store.noteFiguresLine(for: tuesday)
             expect(missedLine == "1h 30m focus · 1h towards 1h 30m goal · 1 session",
                    "the Yesterday line at a 1h 30m goal says “\(missedLine)”", &problems)
+        }
+    }
+
+    /// The recap's figures are the day's own, so they stay available when the
+    /// model cannot write. Wrap up today is still a written note.
+    private static func recapOfferedWithoutNotes() -> [String] {
+        AskLookupChecks.withFixture { f, problems in
+            let tuesday = f.store.notePlace(forDayContaining: moment(f, back: 1, 12))
+            let offers = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
+            expect(offers.yesterday == tuesday, "unusable notes hid yesterday: \(String(describing: offers.yesterday))",
+                   &problems)
+            expect(offers.yesterdayFigures.hasPrefix("1h 30m focus") && offers.yesterdayFigures.hasSuffix("1 session"),
+                   "the unusable-notes figures line says “\(offers.yesterdayFigures)”", &problems)
+            expect(offers.yesterdayRecap != nil, "unusable notes left yesterday without a recap", &problems)
+            expect(offers.yesterdayRecap == f.store.noteRecap(for: tuesday),
+                   "the offered recap differs from the day's own figures", &problems)
+            expect(offers.wrapUp == nil, "Wrap up today was offered while notes were unusable", &problems)
+
+            f.engine.start(workType: .deepWork, intent: "Review")
+            f.clock.advance(10 * 60)
+            expect(f.engine.stop(), "the session did not stop", &problems)
+            let afterStop = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
+            expect(afterStop.wrapUp == nil, "Wrap up today appeared after a session while notes were unusable",
+                   &problems)
+            let usable = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: true) }
+            expect(usable.yesterday == tuesday, "usable notes dropped yesterday: \(String(describing: usable.yesterday))",
+                   &problems)
+            expect(usable.wrapUp != nil, "Wrap up today was not offered once notes were usable", &problems)
+        }
+    }
+
+    /// Dismissal, a day with no focus session, and midnight still decide the
+    /// recap when the model cannot write.
+    private static func recapDismissalEmptyAndRollover() -> [String] {
+        AskLookupChecks.withFixture { f, problems in
+            func offers() -> TodayNoteOffers {
+                MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
+            }
+            let tuesday = f.store.notePlace(forDayContaining: moment(f, back: 1, 12))
+            expect(offers().yesterday == tuesday, "the recap is for \(String(describing: offers().yesterday))",
+                   &problems)
+            f.store.dismissYesterdayNote(tuesday)
+            expect(offers().yesterday == nil, "the recap came back after Done", &problems)
+
+            f.engine.start(workType: .deepWork, intent: "Review")
+            f.clock.advance(30 * 60)
+            expect(f.engine.stop(), "the session did not stop", &problems)
+            let wednesday = f.store.notePlace(forDayContaining: f.clock.value)
+            f.clock.value = f.calendar.date(byAdding: .day, value: 1, to: f.clock.value)!
+            expect(offers().yesterday == wednesday, "the next day's recap is \(String(describing: offers().yesterday))",
+                   &problems)
+
+            let lunch = f.calendar.date(bySettingHour: 8, minute: 0, second: 0, of: f.clock.value)!
+            let rest = SessionRecord(name: "Lunch", workType: .breakTime, start: lunch,
+                                     end: lunch.addingTimeInterval(30 * 60), workSeconds: 1_800)
+            expect(f.engine.archive.append(rest) == nil, "the break was not saved", &problems)
+            f.clock.value = f.calendar.date(byAdding: .day, value: 1, to: f.clock.value)!
+            expect(offers().yesterday == nil, "a break-only day offered a recap", &problems)
+        }
+    }
+
+    /// Agent time on yesterday changes goal credit when the rule changes, so
+    /// the held offer must move with it.
+    private static func recapFollowsAgentGoalRule() -> [String] {
+        AskLookupChecks.withFixture { f, problems in
+            let start = moment(f, back: 1, 16)
+            let agent = SessionRecord(name: "Night agent", workType: .deepWork, start: start,
+                                      end: start.addingTimeInterval(3_600), workSeconds: 3_600,
+                                      agentSpans: [AgentSpan(start: start, end: start.addingTimeInterval(3_600),
+                                                             since: start)])
+            expect(f.engine.archive.append(agent) == nil, "the agent session was not saved", &problems)
+            f.engine.store.dailyGoal = 5_400
+            f.engine.store.agentQuietPolicy = .trackSeparately
+            func cause() -> TodayNoteOffers.Cause {
+                MainActor.assumeIsolated { TodayNoteOffers.cause(store: f.store, usable: false) }
+            }
+            func offers() -> TodayNoteOffers {
+                MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
+            }
+            let separate = cause()
+            let separateLine = offers().yesterdayFigures
+            let separateCredit = f.store.storyDayProjection(on: f.store.notePlace(forDayContaining: start).start,
+                                                            calendar: f.calendar).goalCredit
+            f.engine.store.agentQuietPolicy = .countAsWork
+            expect(cause() != separate, "changing Agent at work left the offer cause as it was", &problems)
+            let countedLine = offers().yesterdayFigures
+            let countedCredit = f.store.storyDayProjection(on: f.store.notePlace(forDayContaining: start).start,
+                                                           calendar: f.calendar).goalCredit
+            expect(countedCredit != separateCredit,
+                   "the fixture's goal credit did not move with the rule: \(separateCredit) then \(countedCredit)",
+                   &problems)
+            expect(separateLine.contains("towards 1h 30m goal"),
+                   "with agent time left out, yesterday's line is “\(separateLine)”", &problems)
+            expect(countedLine.contains("goal met"),
+                   "with agent time counted, yesterday's line is “\(countedLine)”", &problems)
+            expect(countedLine != separateLine,
+                   "yesterday's figures stayed “\(countedLine)” after the rule changed", &problems)
+            expect(offers().yesterdayFacts == nil, "unusable notes still built prose facts", &problems)
+            let prose = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: true) }
+            expect(prose.yesterdayFacts == nil,
+                   "countAsWork still offered Yesterday prose from hands-on wording", &problems)
+        }
+    }
+
+    /// Idle cutoff after midnight rewrites yesterday's usage. Today's own
+    /// tail must not rebuild the recap.
+    private static func recapFollowsYesterdayUsage() -> [String] {
+        AskLookupChecks.withFixture { f, problems in
+            guard let usage = f.store.usage else { problems.append("the fixture has no app use"); return }
+            func cause() -> TodayNoteOffers.Cause {
+                MainActor.assumeIsolated { TodayNoteOffers.cause(store: f.store, usable: false) }
+            }
+            func offers() -> TodayNoteOffers {
+                MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
+            }
+            let before = cause()
+            let recorded = AppUsageSession(bundleID: "com.example.editor", appName: "Editor",
+                                           start: moment(f, back: 1, 16), end: moment(f, back: 1, 16, 30))
+            expect(usage.record(recorded), "yesterday's extra app use was not saved", &problems)
+            expect(cause() != before, "a write to yesterday left the offer cause as it was", &problems)
+            let withEditor = offers().yesterdayRecap?.apps.map(\.name) ?? []
+            expect(withEditor.contains("Editor"), "the recap apps are \(withEditor)", &problems)
+
+            var shortened = recorded
+            shortened.end = moment(f, back: 1, 16, 10)
+            expect(usage.checkpoint(shortened), "the idle correction was not saved", &problems)
+            let corrected = offers()
+            let editor = corrected.yesterdayRecap?.apps.first { $0.name == "Editor" }?.worked
+            expect(editor == 600, "the recap kept Editor at \(String(describing: editor)) after the cutoff", &problems)
+
+            let afterYesterday = cause()
+            let todayUse = AppUsageSession(bundleID: "com.example.editor", appName: "Editor",
+                                           start: moment(f, back: 0, 9), end: moment(f, back: 0, 9, 20))
+            expect(usage.record(todayUse), "today's app use was not saved", &problems)
+            expect(cause() == afterYesterday, "today's app use rebuilt yesterday's offer", &problems)
+        }
+    }
+
+    /// A running session that crossed midnight is still unarchived, so its
+    /// rename does not move the archive revision.
+    private static func recapFollowsOvernightRename() -> [String] {
+        AskLookupChecks.withFixture { f, problems in
+            f.clock.value = moment(f, back: 0, 23, 30)
+            expect(f.engine.start(workType: .deepWork, intent: "Night shift"), "the overnight session did not start",
+                   &problems)
+            f.clock.value = f.calendar.date(byAdding: .day, value: 1, to: f.calendar.startOfDay(for: f.clock.value))!
+            f.clock.advance(30 * 60)
+            func cause() -> TodayNoteOffers.Cause {
+                MainActor.assumeIsolated { TodayNoteOffers.cause(store: f.store, usable: false) }
+            }
+            let before = cause()
+            let archive = f.store.noteEvidence.sessions
+            guard let live = f.store.storyDayProjection(on: before.today.span.start, calendar: f.calendar)
+                    .sessions.compactMap({ entry -> DaySession? in
+                        if case .session(let session) = entry, session.isRunning { return session }
+                        return nil
+                    }).first else {
+                problems.append("the overnight session is missing from today")
+                return
+            }
+            expect(f.store.renameSession(live, to: "Dawn shift"), "the overnight rename was refused", &problems)
+            expect(f.store.noteEvidence.sessions == archive,
+                   "the overnight rename moved the archive revision, so this proves nothing", &problems)
+            expect(cause() != before, "the overnight rename left the offer cause as it was", &problems)
+            let names = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
+                .yesterdayRecap?.sessions.map(\.name) ?? []
+            expect(names.contains("Dawn shift"), "yesterday's recap still says \(names)", &problems)
+        }
+    }
+
+    /// The offer's figures, recap and facts come from one yesterday reading.
+    private static func offerReusesOneProjection() -> [String] {
+        AskLookupChecks.withFixture { f, problems in
+            let offer = f.store.yesterdayOffer(includeFacts: true)
+            expect(offer != nil, "yesterday had no offer", &problems)
+            guard let offer else { return }
+            expect(offer.figures == f.store.noteFiguresLine(for: offer.place),
+                   "the offer figures “\(offer.figures)” differ from the day's line", &problems)
+            expect(offer.recap == f.store.noteRecap(for: offer.place),
+                   "the offer recap differs from the day's recap", &problems)
+            expect(offer.facts == f.store.noteFacts(for: offer.place),
+                   "the offer facts differ from the day's facts", &problems)
+            let held = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: true) }
+            expect(held.yesterdayFacts == offer.facts, "Today's offer dropped the precomputed facts", &problems)
+            expect(held.yesterdayEvidence == offer.evidence, "Today's offer dropped the evidence held with those facts",
+                   &problems)
+        }
+    }
+
+    /// Prepared facts must move with the offer. Reusing the previous facts
+    /// after a rename would leave the old paragraph beside the new figures.
+    private static func proseFollowsRenamedFacts() -> [String] {
+        ReviewNoteWriterChecks.withWriter { f, writer, model, problems in
+            writer.responder = model.answer(ReviewNoteWriterChecks.plain)
+            var offers = TodayNoteOffers(store: f.store, usable: true)
+            guard let place = offers.yesterday, let first = offers.yesterdayFacts else {
+                problems.append("yesterday had no prose facts")
+                return
+            }
+            writer.request(place, requested: false, facts: first)
+            expect(ReviewNoteWriterChecks.settle(writer, place), "the first note never settled", &problems)
+            guard let parser = ReviewNoteWriterChecks.session(on: place, f) else {
+                problems.append("yesterday has no session to rename")
+                return
+            }
+            expect(f.store.renameSession(parser, to: "Lexer"), "the rename was refused", &problems)
+            writer.request(place, requested: false, facts: first)
+            expect(model.calls == 1, "reusing the old facts wrote the note again after \(model.calls) calls", &problems)
+
+            offers = TodayNoteOffers(store: f.store, usable: true)
+            expect(offers.yesterdayFacts != first, "the rebuilt offer kept the pre-rename facts", &problems)
+            expect(offers.yesterdayFacts?.text.contains("Lexer") == true,
+                   "the rebuilt facts say \(offers.yesterdayFacts?.text ?? "none")", &problems)
+            writer.request(place, requested: false, facts: offers.yesterdayFacts)
+            expect(ReviewNoteWriterChecks.settle(writer, place) && model.calls == 2
+                   && model.facts.last == offers.yesterdayFacts,
+                   "the writer was not given the renamed facts after \(model.calls) calls", &problems)
+        }
+    }
+
+    /// An app left in front across midnight grows today's tail, not
+    /// yesterday's clipped total. Idle rollback then shortens yesterday.
+    private static func yesterdayStampIgnoresAdvancingOverlay() -> [String] {
+        AskLookupChecks.withFixture { f, problems in
+            guard let tracker = f.store.tracker else { problems.append("the fixture has no tracker"); return }
+            f.clock.value = moment(f, back: 0, 23, 50)
+            tracker.appActivated(bundleID: "com.example.editor", name: "Editor")
+            f.clock.value = f.calendar.date(byAdding: .day, value: 1, to: f.calendar.startOfDay(for: f.clock.value))!
+            f.clock.advance(10 * 60)
+            let afterMidnight = f.store.yesterdayUsageStamp
+            f.clock.advance(5)
+            expect(f.store.yesterdayUsageStamp == afterMidnight,
+                   "yesterday's usage stamp moved while the overlay only grew into today", &problems)
+            // 15 minutes idle at 00:10 ends the stretch at 23:55, inside yesterday.
+            tracker.observeIdle(seconds: 15 * 60)
+            expect(f.store.yesterdayUsageStamp != afterMidnight,
+                   "idle rollback left yesterday's usage stamp as it was", &problems)
         }
     }
 }

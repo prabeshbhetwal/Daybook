@@ -88,6 +88,10 @@ struct AgentAdapterInstaller {
 
     // MARK: - Staged Helper Paths
 
+    var t3DataDirectory: URL {
+        homeDirectory.appendingPathComponent(".t3/userdata", isDirectory: true)
+    }
+
     var hookScriptURL: URL { adaptersRoot.appendingPathComponent(Self.hookScriptName) }
     var codexBridgeURL: URL { adaptersRoot.appendingPathComponent(Self.codexBridgeName) }
     var openCodePluginURL: URL { adaptersRoot.appendingPathComponent("opencode", isDirectory: true) }
@@ -150,6 +154,8 @@ struct AgentAdapterInstaller {
 
     func isToolInstalled(_ adapterID: String) -> Bool {
         switch adapterID {
+        case AgentAdapterRegistry.t3CodeID:
+            return fileManager.fileExists(atPath: t3DataDirectory.appendingPathComponent("statev2.sqlite").path)
         case "opencode":
             return binaryExists("opencode") || directoryExists(homeDirectory.appendingPathComponent(".config/opencode"))
         case "claude-code":
@@ -247,6 +253,7 @@ struct AgentAdapterInstaller {
     // MARK: - Automatic Install & Uninstall
 
     func install(adapterID: String) -> Result<Void, InstallError> {
+        if adapterID == AgentAdapterRegistry.t3CodeID { return .success(()) }
         guard AgentAdapterRegistry.descriptor(for: adapterID)?.supportsAutomaticSetup == true else {
             return .failure(.unsupportedAutomaticSetup(adapterID))
         }

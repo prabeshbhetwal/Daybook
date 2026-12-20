@@ -15,7 +15,6 @@ enum AskSettingCatalog {
     private static let autoStopOptions: [TimeInterval] = [300, 600, 900, 1_200, 1_800, 2_700, 3_600]
     private static let streakOptions: [TimeInterval] = [300, 600, 900, 1_500, 1_800, 2_700, 3_600]
     private static let minSessionOptions: [TimeInterval] = [10, 30, 60, 120, 300]
-    private static let continueOptions: [TimeInterval] = [3_600, 7_200, 14_400, 21_600, 43_200, 86_400]
     private static let agentLimitOptions: [TimeInterval] = [1_800, 3_600, 7_200, 14_400]
     private static let quietFoldOptions: [Int] = [0, 2, 3, 5, 8]
     private static let paceWindowOptions: [Int] = [7, 14, 21, 30]
@@ -83,6 +82,12 @@ enum AskSettingCatalog {
                            section: .appCategories, sectionTitle: "Activities",
                            currentRaw: previousOverride, proposedRaw: nextPurpose.rawValue,
                            currentLabel: currentPurpose.displayName, proposedLabel: nextPurpose.displayName)
+        }
+
+        if matches(key, ["continue window", "continuewindow", "continuation window", "offer to continue",
+                         "continue and start again"]) || key == "continue" {
+            return AskLookupResult(text: "The time limit is fixed. " + ContinuationPolicy.explanation,
+                                   links: [settingsLink(.focus, "Sessions")])
         }
 
         // 0. Explicit per-app category overrides (checked first so app names like
@@ -640,15 +645,6 @@ enum AskSettingCatalog {
                            currentLabel: DurationText.precise(prefs.minimumRecordedSession), proposedLabel: DurationText.precise(snapped))
         }
 
-        if matches(key, ["continue window", "offer to continue"]) {
-            guard let seconds = parseDuration(valFold), let snapped = nearest(seconds, in: continueOptions) else {
-                return AskLookupResult(text: "Offer to continue for supports 1h, 2h, 4h, 6h, 12h, or 24h.", links: [settingsLink(.focus, "Sessions")])
-            }
-            return propose(idKey: "continueWindow", title: "Offer to continue for", section: .focus, sectionTitle: "Sessions",
-                           currentRaw: String(Int(prefs.continueWindow)), proposedRaw: String(Int(snapped)),
-                           currentLabel: DurationText.compact(prefs.continueWindow), proposedLabel: DurationText.compact(snapped))
-        }
-
         if matches(key, ["default category", "new sessions start as", "default work type"]) {
             guard let matched = WorkType.startable.first(where: { SearchWords.fold($0.displayName).contains(valFold) || SearchWords.fold($0.rawValue) == valFold }) else {
                 let choices = WorkType.startable.map(\.displayName).joined(separator: ", ")
@@ -864,10 +860,6 @@ enum AskSettingCatalog {
         case "minimumRecordedSession":
             guard let v = Double(rawValue) else { return false }
             if let settings { settings.minimumRecordedSession = v } else { prefs.minimumRecordedSession = v; store.refresh() }
-            return true
-        case "continueWindow":
-            guard let v = Double(rawValue) else { return false }
-            if let settings { settings.continueWindow = v } else { prefs.continueWindow = v; store.refresh() }
             return true
         case "defaultWorkType":
             let v = WorkType(rawValue: rawValue)

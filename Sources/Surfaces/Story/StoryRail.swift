@@ -114,6 +114,7 @@ struct StoryRail: View {
         VStack(alignment: .leading, spacing: StoryStyle.railSpacing(for: density)) {
             if day == nil {
                 if store.isToday {
+                    TodayBriefing(store: store, open: navigation.openSheet)
                     TodayNotes(store: store, writer: navigation.notes, usable: notesUsable, offers: $noteOffers)
                 }
                 BackupOfferNotice(settings: settings)
@@ -131,7 +132,7 @@ struct StoryRail: View {
         .onChange(of: store.dayOffset) { selectedApp.text = "" }
         .onChange(of: day) { selectedApp.text = "" }
         .onChange(of: settings.storyTileOrder) { _, order in arrangement.synchronise(order) }
-        .onChange(of: TodayNoteOffers.cause(store: store, usable: notesUsable), initial: true) {
+        .onChange(of: day == nil ? TodayNoteOffers.cause(store: store, usable: notesUsable) : nil, initial: true) {
             if day == nil { noteOffers = TodayNoteOffers(store: store, usable: notesUsable) }
         }
         // Asking is the rail's to start, not the notice's: the notice draws
@@ -456,6 +457,10 @@ struct StoryRail: View {
                              accessibilityTitle: "Share of goal")
                 }
             }
+            if goal.goal > 0 && evidence.focused > 0 {
+                GoalExplanation(store: store, day: shownDay)
+                    .id(Calendar.current.startOfDay(for: shownDay))
+            }
             let cats = categoryGoals
             let targets = activityTargets
             let apps = appLimits
@@ -466,8 +471,8 @@ struct StoryRail: View {
                 categoryGoalRows(categories: cats, activityTargets: targets,
                                  appLimits: apps, activityLimits: limits, siteLimits: sites)
             }
-            // The Yesterday notice says it when it is offered; without one (no focus
-            // session, or the on-device model unavailable) the card does.
+            // The Yesterday notice says it when it is offered; without one (no
+            // focus session, or the notice already dismissed) the card does.
             if isShowingToday, noteOffers.yesterday == nil, store.yesterdayWasPerfect {
                 Label("Yesterday was a perfect day", systemImage: "checkmark.seal.fill")
                     .font(Tokens.Typography.body)
@@ -499,7 +504,7 @@ struct StoryRail: View {
     /// here rather than under the ring.
     private func goalsHelp(logged: TimeInterval, counted: TimeInterval) -> [HelpEntry] {
         var entries = [HelpEntry("The ring", "Your focus for the day against your daily goal. Only focus time "
-                                 + "with an app in use counts."),
+                                 + "with recorded app use or eligible agent time counts."),
                        HelpEntry("Goals", "Each goal row with a bar is a target, counted the same way, so "
                                  + "it never adds up to more than the ring."),
                        HelpEntry("Limits", "A row marked as a limit is an app you want to keep under a time. "

@@ -76,6 +76,11 @@ final class AgentActivityModel: ObservableObject {
     private let startsReceiver: Bool
     #if !MAS_BUILD
     private var receiver: AgentEventReceiver?
+    private var t3ReadPending = false
+    private var t3TrackingGeneration = 0
+    private var t3LastAttempt: Date?
+    private var t3LastConfirmation: Date?
+    private var t3WorkSince: Date?
     #endif
     private var lastPruneDay: Date?
     private var lastTickSecond: Int = 0
@@ -115,7 +120,7 @@ final class AgentActivityModel: ObservableObject {
 
         let enabled = preferences.enabledAdapterIDs
         self.enabledAdapterIDs = enabled
-        self.engine = AgentActivityEngine(now: now, policy: policy, enabledAdapterIDs: enabled)
+        self.engine = AgentActivityEngine(now: now, policy: policy, enabledAdapterIDs: enabled.subtracting([AgentAdapterRegistry.t3CodeID]))
         self.engine.onIntervalRecorded = { [weak self] interval in
             guard let self else { return }
             do {
@@ -149,7 +154,7 @@ final class AgentActivityModel: ObservableObject {
 
         let enabled = preferences.enabledAdapterIDs
         self.enabledAdapterIDs = enabled
-        self.engine = AgentActivityEngine(now: now, policy: policy, enabledAdapterIDs: enabled)
+        self.engine = AgentActivityEngine(now: now, policy: policy, enabledAdapterIDs: enabled.subtracting([AgentAdapterRegistry.t3CodeID]))
 
         self.engine.onIntervalRecorded = { [weak self] interval in
             guard let self else { return }
@@ -168,7 +173,7 @@ final class AgentActivityModel: ObservableObject {
         }
 
         if let installer {
-            if !enabled.isEmpty {
+            if !enabled.subtracting([AgentAdapterRegistry.t3CodeID]).isEmpty {
                 _ = installer.stageBundledHelpers()
             }
             self.detectedTools = installer.detectAll()
@@ -268,6 +273,7 @@ final class AgentActivityModel: ObservableObject {
         if installErrors[id] != nil {
             return "Needs manual setup"
         }
+        if id == AgentAdapterRegistry.t3CodeID && hasFreshT3Work(at: moment ?? now()) { return "Working" }
         let waiting = engine.waitingSessionCount(forAdapterID: id)
         if waiting > 0 {
             let needsInput = attentionItems.contains { $0.adapterID == id && $0.primaryWaitKind == .input }
@@ -381,8 +387,9 @@ final class AgentActivityModel: ObservableObject {
 
         installErrors = errors
         let updated = preferences.enabledAdapterIDs
+        if !updated.contains(AgentAdapterRegistry.t3CodeID) { resetT3Presence() }
         enabledAdapterIDs = updated
-        engine.enabledAdapterIDs = updated
+        engine.enabledAdapterIDs = updated.subtracting([AgentAdapterRegistry.t3CodeID])
         setupSession = nil
         refreshDetectedTools()
         syncReceiverState()
@@ -403,6 +410,7 @@ final class AgentActivityModel: ObservableObject {
             engine.clearLiveState(forAdapterID: id)
         }
         installErrors = [:]
+        resetT3Presence()
         enabledAdapterIDs = []
         engine.enabledAdapterIDs = []
         setupSession = nil
@@ -421,8 +429,9 @@ final class AgentActivityModel: ObservableObject {
     func setAdapterEnabled(_ enabled: Bool, id: String) {
         preferences.setEnabled(enabled, for: id)
         let updated = preferences.enabledAdapterIDs
+        if !updated.contains(AgentAdapterRegistry.t3CodeID) { resetT3Presence() }
         enabledAdapterIDs = updated
-        engine.enabledAdapterIDs = updated
+        engine.enabledAdapterIDs = updated.subtracting([AgentAdapterRegistry.t3CodeID])
         if !enabled {
             engine.clearLiveState(forAdapterID: id)
             installErrors.removeValue(forKey: id)
@@ -546,7 +555,81 @@ final class AgentActivityModel: ObservableObject {
         pruneOncePerDayIfNeeded()
     }
 
+    /// Samples only during a live focus session, using the existing presence
+    /// tick. SQLite is read off the main thread and a late answer cannot
+    /// revive evidence cleared by a lock, sleep, or a disabled connection.
+    func t3WorkingSince(at moment: Date, observe: Bool) -> Date? {
+        #if !MAS_BUILD
+        guard observe, enabledAdapterIDs.contains(AgentAdapterRegistry.t3CodeID),
+              let directory = installer?.t3DataDirectory else {
+            resetT3Presence()
+            return nil
+        }
+        if !hasFreshT3Work(at: moment) { setT3WorkSince(nil) }
+        let age = t3LastAttempt.map { moment.timeIntervalSince($0) } ?? .infinity
+        if (age < 0 || age >= 5), !t3ReadPending {
+            t3ReadPending = true
+            t3LastAttempt = moment
+            let generation = t3TrackingGeneration
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let reading = T3AgentPresenceReader.read(in: directory)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.t3ReadPending = false
+                    guard self.t3TrackingGeneration == generation,
+                          (0...10).contains(self.now().timeIntervalSince(moment)) else { return }
+                    switch reading {
+                    case .working:
+                        let since = self.hasFreshT3Work(at: moment) ? self.t3WorkSince : moment
+                        self.t3LastConfirmation = moment
+                        self.setT3WorkSince(since)
+                    case .idle:
+                        self.t3LastConfirmation = nil
+                        self.setT3WorkSince(nil)
+                    case .unavailable:
+                        // A writer can briefly lock the projection. Only a
+                        // confirmed idle result clears fresh work immediately.
+                        break
+                    }
+                }
+            }
+        }
+        return t3WorkSince
+        #else
+        return nil
+        #endif
+    }
+
+    func hasFreshT3Work(at moment: Date) -> Bool {
+        #if !MAS_BUILD
+        guard enabledAdapterIDs.contains(AgentAdapterRegistry.t3CodeID),
+              let t3LastConfirmation, t3WorkSince != nil else { return false }
+        return (0...10).contains(moment.timeIntervalSince(t3LastConfirmation))
+        #else
+        return false
+        #endif
+    }
+
+    #if !MAS_BUILD
+    private func setT3WorkSince(_ since: Date?) {
+        let changed = (since != nil) != (t3WorkSince != nil)
+        t3WorkSince = since
+        if changed { objectWillChange.send() }
+    }
+    #endif
+
+    func resetT3Presence() {
+        #if !MAS_BUILD
+        guard t3LastAttempt != nil else { return }
+        t3LastAttempt = nil
+        t3LastConfirmation = nil
+        t3TrackingGeneration += 1
+        setT3WorkSince(nil)
+        #endif
+    }
+
     func handleSleepWake() {
+        resetT3Presence()
         guard !enabledAdapterIDs.isEmpty else { return }
         engine.handleSleepWake(at: now())
         publishState()
@@ -589,7 +672,7 @@ final class AgentActivityModel: ObservableObject {
             if isListening { isListening = false }
             return
         }
-        if enabledAdapterIDs.isEmpty {
+        if enabledAdapterIDs.subtracting([AgentAdapterRegistry.t3CodeID]).isEmpty {
             receiver?.stop()
             receiver = nil
             if isListening { isListening = false }

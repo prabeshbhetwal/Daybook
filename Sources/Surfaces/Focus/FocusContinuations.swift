@@ -21,19 +21,28 @@ enum FocusContinuationSource {
     static func rows(threads: [ThreadSummary],
                      quickStarts: [QuickStart],
                      limit: Int,
+                     featured: FocusNextStep? = nil,
                      excluding current: (name: String, workType: WorkType)? = nil) -> [FocusContinuationRow] {
-        let count = min(3, max(0, limit))
+        let count = min(3, max(0, limit)) - (featured == nil ? 0 : 1)
         guard count > 0 else { return [] }
-        if !threads.isEmpty {
-            return threads.prefix(count).map(FocusContinuationRow.thread)
+        // The saved reminder already offers its own action. Never repeat
+        // the same thread or offer a conflicting quick start beside it.
+        let featuredKey = featured.map { ContinuationPolicy.activityKey(name: $0.source.name, workType: $0.source.workType) }
+        let currentKey = current.map { ContinuationPolicy.activityKey(name: $0.name, workType: $0.workType) }
+        let otherThreads = threads.filter { thread in
+            guard let featuredKey else { return true }
+            return thread.threadID != featured?.source.threadID
+                && ContinuationPolicy.activityKey(name: thread.name, workType: thread.workType) != featuredKey
+        }
+        if !otherThreads.isEmpty {
+            return otherThreads.prefix(count).map(FocusContinuationRow.thread)
         }
         // While a session runs, the row for that same activity is the one
         // thing the list must not offer: "switch to what you are doing" is
         // not an action.
         let offered = quickStarts.filter { quick in
-            guard let current else { return true }
-            return !(quick.workType == current.workType
-                     && quick.name.caseInsensitiveCompare(current.name) == .orderedSame)
+            let key = ContinuationPolicy.activityKey(name: quick.name, workType: quick.workType)
+            return key != featuredKey && key != currentKey
         }
         return offered.prefix(count).map(FocusContinuationRow.quickStart)
     }
@@ -61,34 +70,40 @@ struct FocusContinuations: View {
     private var isSwitching: Bool { !store.isIdle }
 
     var body: some View {
-        let threads = store.continuableThreads
+        let featured = store.focusNextStep
         let rows = FocusContinuationSource.rows(
-            threads: threads, quickStarts: store.quickStarts, limit: limit,
-            excluding: isSwitching ? (store.activeIntent, store.activeWorkType) : nil)
+            threads: store.continuableThreads, quickStarts: store.quickStarts, limit: limit,
+            featured: featured, excluding: isSwitching ? (store.activeIntent, store.activeWorkType) : nil)
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            HStack(spacing: Tokens.Space.xs) {
-                SectionHeader(title: rowsTitle(threads: threads), compact: compact)
-                if offersNewSession && isSwitching {
-                    PopoverNewSessionButton(store: store)
+            FocusNextSteps(store: store, compact: compact)
+            if !rows.isEmpty || featured == nil {
+                if featured != nil || store.nextStepPrompt != nil {
+                    Divider().padding(.vertical, Tokens.Space.xs)
                 }
-            }
-            .padding(.bottom, offersNewSession && isSwitching ? 0 : Tokens.Space.xs)
-            if rows.isEmpty {
-                Text(isSwitching
-                     ? "Names you start will be here to switch to next time."
-                     : "Sessions you start appear here.")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                ForEach(rows) { row in continuation(row) }
+                HStack(spacing: Tokens.Space.xs) {
+                    SectionHeader(title: rowsTitle(rows), compact: compact)
+                    if offersNewSession && isSwitching {
+                        PopoverNewSessionButton(store: store)
+                    }
+                }
+                .padding(.bottom, offersNewSession && isSwitching ? 0 : Tokens.Space.xs)
+                if rows.isEmpty {
+                    Text(isSwitching
+                         ? "Names you start will be here to switch to next time."
+                         : "Sessions you start appear here.")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(rows) { row in continuation(row) }
+                }
             }
         }
     }
 
-    private func rowsTitle(threads: [ThreadSummary]) -> String {
+    private func rowsTitle(_ rows: [FocusContinuationRow]) -> String {
         if isSwitching { return "Switch to" }
-        if !threads.isEmpty { return "Continue" }
+        if case .thread? = rows.first { return "Continue" }
         if !store.quickStarts.isEmpty { return "Quick start" }
         return "Your next focus"
     }
@@ -112,15 +127,17 @@ struct FocusContinuations: View {
                                : isSwitching ? "Switches to this activity"
                                : "Continues this activity")
         case .quickStart(let quick):
+            let key = ContinuationPolicy.activityKey(name: quick.name, workType: quick.workType)
+            let hasHistory = store.currentContinuationIndex.latestByActivity[key] != nil
             continuationButton(enabled: true, action: { store.startQuick(quick) }) {
                 FocusContinuationLabel(title: quick.name,
                                        detail: quick.workType.displayName,
-                                       action: isSwitching ? .switchTo : .start,
+                                       action: isSwitching ? .switchTo : hasHistory ? .startAgain : .start,
                                        workType: quick.workType, compact: compact)
             }
             .accessibilityHint(isSwitching
                                ? "Ends the current session and switches to this activity"
-                               : "Starts this activity")
+                               : hasHistory ? "Starts a new thread from now" : "Starts this activity")
         }
     }
 
@@ -148,6 +165,7 @@ struct FocusContinuations: View {
 /// What the row's trailing edge says the tap will do.
 enum FocusContinuationAction: Equatable {
     case start
+    case startAgain
     case switchTo
     case duration(TimeInterval)
     case current
@@ -185,6 +203,7 @@ private struct FocusContinuationLabel: View {
 
     private var rowHelp: String {
         switch action {
+        case .startAgain: return "Start Again in a new thread"
         case .start: return "Start \(title) · \(detail)"
         case .switchTo: return "Switch to \(title) · \(detail)"
         case .duration: return "Continue \(title) · \(detail)"
@@ -194,12 +213,12 @@ private struct FocusContinuationLabel: View {
 
     @ViewBuilder private var trailing: some View {
         switch action {
-        case .start, .switchTo:
+        case .start, .startAgain, .switchTo:
             // A verb in a quiet pill: the row is the button, this says what
             // pressing it does.
             // The blue ink made for text on the blue tint: the action blue
             // on its own tint was under 4.5:1 on some surfaces.
-            Text(action == .start ? "Start" : "Switch")
+            Text(action == .startAgain ? "Start Again" : action == .start ? "Start" : "Switch")
                 .font(Tokens.Typography.label)
                 .foregroundStyle(StoryStyle.ink(.blue))
                 .padding(.horizontal, Tokens.Space.m)

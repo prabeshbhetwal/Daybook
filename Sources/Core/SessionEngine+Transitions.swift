@@ -5,6 +5,10 @@ extension SessionEngine {
     // MARK: - Transition table (§3.1)
 
     func transition(on event: SessionEvent) {
+        if handOffScreenLocked, isHandedOff {
+            // A delayed wake/lock callback can arrive before the next timer tick.
+            observeHandOff(lastInput: nil)
+        }
         transitionRevision &+= 1
         lastLongAwayTransition = nil
         let previous = state
@@ -25,9 +29,19 @@ extension SessionEngine {
         // Anything that stops the clock, or takes the person from the Mac
         // (a lock, a real machine sleep), ends a hand-off where it happened.
         // Display dimming alone leaves a declared cloud hand-off running.
+        // An opt-in lock survival also leaves a declared hand-off running
+        // through a screen lock, never through sleep.
         if handOffSince != nil {
             var leaves = state != .running
-            if case .awayBegan(let trigger, _) = event, trigger != .displaySleep { leaves = true }
+            if case .awayBegan(let trigger, _) = event {
+                if trigger == .displaySleep {
+                    // Display dimming is not leaving the Mac.
+                } else if trigger == .screenLock, store.handOffMaySurviveScreenLock {
+                    // Opt-in: the declared cloud hand-off continues while locked.
+                } else {
+                    leaves = true
+                }
+            }
             if leaves {
                 endHandOff(at: now())
                 forceEmit = true
@@ -88,8 +102,24 @@ extension SessionEngine {
         // .running
         case (.running, .awayBegan(let trigger, let startedAt)):
             if isHandedOff, trigger == .displaySleep { break }
+            if isHandedOff, trigger == .screenLock, store.handOffMaySurviveScreenLock {
+                // No away interval: an away would bank a pause that clips the
+                // declared Agent span and ask the away question on unlock.
+                handOffScreenLocked = true
+                persist()
+                break
+            }
             recordAway(trigger, startedAt: startedAt)
         case (.running, .awayEnded):
+            // Unlock after an opt-in lock-surviving hand-off: the person is
+            // back at an unlocked screen. The hand-off continues until input
+            // or the unattended limit, as after display wake.
+            if handOffScreenLocked {
+                handOffUnlockedAt = now()
+                handOffScreenLocked = false
+                persist()
+                forceEmit = true
+            }
             resolveAway()
         case (.running, .appActivated(let bundleID, let name)):
             if isSelf(bundleID) { break }   // our own alert must not cancel a dwell

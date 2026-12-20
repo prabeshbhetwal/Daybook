@@ -88,10 +88,10 @@ enum NoteState: Equatable {
         request(place, requested: true)
     }
 
-    func request(_ place: HistoryPlace, requested: Bool) {
+    func request(_ place: HistoryPlace, requested: Bool, facts prepared: NoteFacts? = nil) {
         guard isUsable, let store else { return }
         pending.removeAll { $0.place.id == place.id }
-        guard let facts = store.noteFacts(for: place) else {
+        guard let facts = prepared ?? store.noteFacts(for: place) else {
             if running?.placeID == place.id { stop() }
             fail(place.id, key: Self.cacheKey(place, nil), requested: requested)
             startPending()

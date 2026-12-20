@@ -66,9 +66,9 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
     case appsAtWork
     #endif
     case handOff
+    case handOffLock
     case streakMinimum
     case minimumSession
-    case continueWindow
     case defaultCategory
     case openAtLogin
     case menuBarTime
@@ -150,9 +150,9 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
         case .appsAtWork: return \SettingsModel.noticesAppsAtWork
         #endif
         case .handOff: return \SettingsModel.offersHandOff
+        case .handOffLock: return \SettingsModel.handOffSurvivesScreenLock
         case .streakMinimum: return \SettingsModel.streakMinimum
         case .minimumSession: return \SettingsModel.minimumRecordedSession
-        case .continueWindow: return \SettingsModel.continueWindow
         case .defaultCategory: return \SettingsModel.defaultWorkType
         case .openAtLogin: return \SettingsModel.opensAtLogin
         case .menuBarTime: return \SettingsModel.menuBarShowsTime
@@ -532,10 +532,23 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var iCloudDriveIsOn = false
     /// Whether the last backup has reached iCloud; nil when there is none.
     @Published private(set) var backupUploadState: DataBackup.UploadState?
+    /// Read-only preview of the backup the reader chose. Never applied.
+    @Published var backupPreview: BackupIntegrity.Preview?
+    /// Folder last previewed, so Recover and Export use the same one.
+    var previewedBackupFolder: URL?
+    /// Local data-folder health, read without writing or setting files aside.
+    @Published var localDataHealth: BackupIntegrity.Health?
+    /// What preview, recovery or export last did, announced under those buttons.
+    @Published var backupIntegrityStatus: String?
+    /// True while a preview, health read, recovery or export is running.
+    @Published var backupIntegrityBusy = false
+    /// In-flight integrity operations. A finished health check must not clear
+    /// this while recovery is still running.
+    var backupIntegrityOperations = 0
     /// Moves an expired automatic backup to the Trash. Checks pass a scratch folder, so nothing reaches the Trash.
     private let trashBackup: (URL) throws -> Void
     /// Runs a backup's copy: off the main thread in the app, in place in checks.
-    private let backupWork: (@escaping () -> Void) -> Void
+    let backupWork: (@escaping () -> Void) -> Void
     private var backupRunning = false
     /// Back Up Now was pressed while a backup ran.
     private var backUpAgain = false
@@ -1013,6 +1026,13 @@ final class SettingsModel: ObservableObject {
         set { write { store.offersHandOff = newValue } }
     }
 
+    /// Opt-in: declared hand-off continues through a screen lock, up to the
+    /// finite unattended limit. Off by default.
+    var handOffSurvivesScreenLock: Bool {
+        get { store.handOffSurvivesScreenLock }
+        set { write { store.handOffSurvivesScreenLock = newValue } }
+    }
+
     var agentQuietPolicy: AgentQuietPolicy {
         get { store.agentQuietPolicy }
         set { write { store.agentQuietPolicy = newValue } }
@@ -1042,11 +1062,6 @@ final class SettingsModel: ObservableObject {
     var minimumRecordedSession: TimeInterval {
         get { store.minimumRecordedSession }
         set { write { store.minimumRecordedSession = newValue } }
-    }
-
-    var continueWindow: TimeInterval {
-        get { store.continueWindow }
-        set { write { store.continueWindow = newValue } }
     }
 
     var defaultWorkType: WorkType {
@@ -1443,8 +1458,9 @@ final class SettingsModel: ObservableObject {
             if let root = resolved.root {
                 result = DataBackup.withScopedAccess(to: root) { scopedRoot in
                     let made = Result {
-                        // No data folder yet: a path that does not exist makes an empty backup.
-                        try DataBackup.make(from: source ?? scopedRoot.appendingPathComponent("no-data-yet"),
+                        // No data folder yet: a nil source makes an empty backup
+                        // and never reads a folder beside the destination.
+                        try DataBackup.make(from: source,
                                             preferences: preferences, into: scopedRoot, at: date, automatic: automatic,
                                             isICloudDrive: destination == .iCloudDrive)
                     }

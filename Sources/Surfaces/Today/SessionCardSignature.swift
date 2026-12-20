@@ -30,6 +30,8 @@ struct SessionCardSignature: Equatable {
     /// Read by the card from the store: each stretch's note, whether its
     /// editor is open, and the power metadata error.
     var notes: [String?]
+    var nextSteps: [SessionNextStep?] = []
+    var nextStepsBlocked = false
     var editorsOpen: [Bool]
     var metadataError: String?
     var isHistory: Bool

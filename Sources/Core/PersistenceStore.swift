@@ -83,6 +83,7 @@ final class PersistenceStore {
         static let agentQuietPolicy = "fc.agentQuietPolicy"
         static let agentUnattendedLimit = "fc.agentUnattendedLimit"
         static let labsHandOff = "fc.labs.handOffToAgent"
+        static let labsHandOffSurvivesLock = "fc.labs.handOffSurvivesScreenLock"
         /// Retired: an agent window in front or a keep-awake app is no longer
         /// presence. Kept so a reset still clears an old value.
         static let countsAgentAppInFront = "fc.countsAgentAppInFront"
@@ -90,7 +91,7 @@ final class PersistenceStore {
         static let countsKeepAwake = "fc.countsKeepAwake"
         static let streakMinimum = "fc.streakMinimum"
         static let minimumRecordedSession = "fc.minimumRecordedSession"
-        static let continueWindow = "fc.continueWindow"
+        static let retiredContinueWindow = "fc.continueWindow"
         static let defaultWorkType = "fc.defaultWorkType"
         static let menuBarShowsTime = "fc.menuBarShowsTime"
         static let showsMenuBarIcon = "fc.showsMenuBarIcon"
@@ -915,6 +916,18 @@ final class PersistenceStore {
         set { defaults.set(newValue, forKey: Key.labsHandOff) }
     }
 
+    /// Opt-in: a declared hand-off may continue through a screen lock, up to a
+    /// finite unattended limit. Off by default. Sleep never uses this.
+    var handOffSurvivesScreenLock: Bool {
+        get { defaults.bool(forKey: Key.labsHandOffSurvivesLock) }
+        set { defaults.set(newValue, forKey: Key.labsHandOffSurvivesLock) }
+    }
+
+    /// Lock survival is available only with Hand off on and a bounded cap.
+    var handOffMaySurviveScreenLock: Bool {
+        offersHandOff && handOffSurvivesScreenLock && !FocusConstants.isNever(agentUnattendedLimit)
+    }
+
     /// Whether an app used in the session that keeps sending data or keeps
     /// the processor busy counts as work going on (`WorkTraffic`). On by
     /// default: it is the one way that needs no setup and works with any app.
@@ -939,15 +952,6 @@ final class PersistenceStore {
             return stored > 0 ? stored : FocusConstants.minimumRecordedSession
         }
         set { defaults.set(newValue, forKey: Key.minimumRecordedSession) }
-    }
-
-    /// How long after a session ends it is still offered to continue.
-    var continueWindow: TimeInterval {
-        get {
-            let stored = defaults.double(forKey: Key.continueWindow)
-            return stored > 0 ? stored : FocusConstants.continueWindow
-        }
-        set { defaults.set(newValue, forKey: Key.continueWindow) }
     }
 
     /// The chord that reaches the app from any other, or nil once turned
@@ -1354,6 +1358,7 @@ final class PersistenceStore {
         defaults.dictionaryRepresentation().filter {
             $0.key.hasPrefix("fc.")
                 && $0.key != Key.backupFolderBookmark
+                && $0.key != Key.retiredContinueWindow
                 && !$0.key.hasPrefix(SiteSignalSettings.keyPrefix)
                 && !AIAssignSetting.keys.contains($0.key)
         }
@@ -1383,10 +1388,10 @@ final class PersistenceStore {
                     Key.activityRuleAutomationEnabled, Key.guessUnassignedApps, Key.activityRuleVersion,
                     Key.automaticActivityRecord, Key.activityRuleCooldownUntil,
                     Key.workTypes, Key.savedActivities, Key.categoryChoices,
-                    Key.idlePauseThreshold, Key.agentQuietPolicy, Key.agentUnattendedLimit, Key.labsHandOff, Key.countsAgentAppInFront,
+                    Key.idlePauseThreshold, Key.agentQuietPolicy, Key.agentUnattendedLimit, Key.labsHandOff, Key.labsHandOffSurvivesLock, Key.countsAgentAppInFront,
                     Key.noticesAppsAtWork, Key.countsKeepAwake,
                     Key.streakMinimum, Key.minimumRecordedSession,
-                    Key.continueWindow, Key.defaultWorkType, Key.menuBarShowsTime,
+                    Key.retiredContinueWindow, Key.defaultWorkType, Key.menuBarShowsTime,
                     Key.showsMenuBarIcon, Key.dockIconMode, Key.nameCategoryKept,
                     Key.paceWindowDays, Key.suggestionWindowDays, Key.breakTiersDisabled,
                     Key.quietFold, Key.looseGapBridge, Key.welcomeLeftAt, Key.globalShortcut, Key.appShortcuts, Key.skippedConfirmations,
