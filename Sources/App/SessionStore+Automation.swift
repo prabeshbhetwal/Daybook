@@ -3,6 +3,40 @@ import AppKit
 import Combine
 
 extension SessionStore {
+    /// Explain current settings only. An earlier stretch may have been
+    /// recorded under a different configuration.
+    func ruleCoverageNotice(for day: StoryDayProjection) -> String? {
+        let prefs = engine.store
+        guard day.isCurrentDay, prefs.activityRuleAutomationEnabled else { return nil }
+        let spans = day.chronology.compactMap { item -> DateInterval? in
+            guard case .moment(.appUse(let span, _)) = item else { return nil }
+            return span
+        }
+        guard !spans.isEmpty else { return nil }
+        let rules = prefs.activityRules
+        let startable = Set(WorkType.startable)
+        let overrides = prefs.purposeOverrides
+        let wait = prefs.autoStartDwell
+        for app in appRanks(within: spans) where app.total >= wait {
+            guard PurposeMap.shownPurpose(for: app.bundleID, overrides: overrides).isFocused,
+                  let id = ActivityRule.normalisedBundleID(app.bundleID) else { continue }
+            let matches = rules.filter { $0.bundleIDs.contains(id) }
+            guard !matches.contains(where: { $0.canStart(in: startable) }) else { continue }
+            let reason: String
+            if matches.contains(where: { $0.isEnabled && !startable.contains($0.workType) }) {
+                reason = "Its rule uses a category that’s no longer available."
+            } else if matches.contains(where: { $0.isEnabled }) {
+                reason = "Its rule needs editing before it can start a session."
+            } else if !matches.isEmpty {
+                reason = "Its rules are disabled."
+            } else if !prefs.guessUnassignedApps {
+                reason = "Only apps in rules can start sessions, and this app has no rule."
+            } else { continue }
+            return "\(app.appName) has \(DurationText.precise(app.total)) outside sessions today. \(reason) Open a stretch below to log it."
+        }
+        return nil
+    }
+
     /// True while the running session was started by the detector rather than
     /// by hand — the popover labels it, and only these may be undone.
     var isAutoSession: Bool { state != .idle && engine.activeIsAuto }
@@ -111,6 +145,14 @@ extension SessionStore {
     /// while they are on a break. `hasUnresolvedAwayDecision` stays what it
     /// was, because the manual actions and the surfaces read it too.
     var automationWaits: Bool { hasUnresolvedAwayDecision || isOnBreak }
+
+    /// A pending guess can only fill an empty interval. Check at the point of
+    /// application in case work was started or logged during the wait.
+    func canApplyGuess(from start: Date) -> Bool {
+        let moment = now()
+        return engine.state == .idle && start <= moment
+            && !engine.archive.records.contains { $0.end > start && $0.start < moment }
+    }
 
     /// Starts a session on the detector's behalf, backdated to when the
     /// qualifying stretch actually began. False when nothing started: a

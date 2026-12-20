@@ -49,7 +49,15 @@ struct FocusScorer {
     }
 
     func score(segments: [AppUsageSession], activity: InputActivity,
-               window: (start: Date, end: Date)) -> FocusScore {
+               window: (start: Date, end: Date), resumingUnder rules: ActivityRuleInput? = nil) -> FocusScore {
+        var excluded = Set<String>()
+        if let rules {
+            excluded = ActivityRule.excludedApps(in: rules.rules)
+            guard rules.trackingEnabled, rules.automationEnabled, rules.foregroundIsActive,
+                  !rules.controlsAreForeground, rules.presence == .present,
+                  let id = rules.foregroundBundleID.flatMap(ActivityRule.normalisedBundleID),
+                  !excluded.contains(id) else { return .zero }
+        }
         // Clip each segment to the window; a session that only partially
         // overlaps must not contribute time it did not spend inside it.
         struct Clipped {
@@ -63,6 +71,8 @@ struct FocusScorer {
         var clipped: [Clipped] = []
         for segment in segments.reversed() {
             if segment.end < window.start { break }
+            if !excluded.isEmpty, let id = ActivityRule.normalisedBundleID(segment.bundleID),
+               excluded.contains(id) { continue }
             let start = max(segment.start, window.start)
             let end = min(segment.end, window.end)
             guard end > start else { continue }

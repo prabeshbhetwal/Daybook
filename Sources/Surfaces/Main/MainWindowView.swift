@@ -140,6 +140,7 @@ struct MainWindowView: View {
         .environment(\.focusExpandsEntryDetails, settings.expandsEntryDetails)
         .environment(\.confirmationPolicy, settings.confirmationPolicy)
         .environment(\.openSessionReport) { session in navigation.openReport(for: session) }
+        .environment(\.openSettingsSection) { section in navigation.openSettings(section: section) }
         .environment(\.openAppCategories) { query in navigation.openAppCategories(search: query) }
         .environment(\.openActivityEditor, openActivityEditor)
         .environment(\.openCategoryEditor, openCategoryEditor)

@@ -38,7 +38,8 @@ extension SettingsModel {
             minimumRecordedSession = FocusConstants.minimumRecordedSession
 
         case .automatic:
-            autoSessionsEnabled = false
+            autoSessionsEnabled = true
+            guessUnassignedApps = false
             autoStartDwell = FocusConstants.autoStartDwell
             autoSessionsIncludeQuietReading = true
             autoSessionPauseLimit = FocusConstants.defaultAutoSessionPauseLimit

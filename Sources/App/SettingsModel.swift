@@ -37,6 +37,7 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
     case pomodoroWorkEndSound
     case pomodoroBreakReminderPolicy
     case automaticSessions
+    case guessUnassignedApps
     case automaticStartDwell
     case automaticQuietReading
     case activityRuleAutomation
@@ -120,6 +121,7 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
         case .pomodoroWorkEndSound: return \SettingsModel.pomodoroWorkEndSound
         case .pomodoroBreakReminderPolicy: return \SettingsModel.pomodoroBreakReminderPolicy
         case .automaticSessions: return \SettingsModel.autoSessionsEnabled
+        case .guessUnassignedApps: return \SettingsModel.guessUnassignedApps
         case .automaticStartDwell: return \SettingsModel.autoStartDwell
         case .automaticQuietReading: return \SettingsModel.autoSessionsIncludeQuietReading
         case .activityRuleAutomation: return \SettingsModel.activityRuleAutomationEnabled
@@ -693,6 +695,22 @@ final class SettingsModel: ObservableObject {
             write { store.autoSessionsEnabled = newValue }
             onActivityRulesChanged()
         }
+    }
+
+    var guessUnassignedApps: Bool {
+        get { store.guessUnassignedApps }
+        set {
+            write { store.guessUnassignedApps = newValue }
+            onActivityRulesChanged()
+        }
+    }
+
+    func enableActivityRules(guessOtherApps: Bool) {
+        write {
+            store.guessUnassignedApps = guessOtherApps
+            store.activityRuleAutomationEnabled = true
+        }
+        onActivityRulesChanged()
     }
 
     var activityRuleAutomationEnabled: Bool {

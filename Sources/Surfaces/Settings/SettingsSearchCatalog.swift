@@ -200,6 +200,11 @@ extension SettingsSearchEngine {
             panelTitle: "Automatic sessions", section: .automatic,
             keywords: ["automatic sessions", "auto start", "detect", "front app"]),
         SettingsSearchEntry(
+            id: "auto.unassigned", title: "Guess sessions in apps without rules",
+            subtitle: "With rules on, also start sessions after sustained work in other focused apps.",
+            panelTitle: "Automatic sessions", section: .automatic,
+            keywords: ["automatic sessions", "unassigned", "coverage", "rules only"]),
+        SettingsSearchEntry(
             id: "auto.dwell", title: "Start automatic session after",
             subtitle: "How long focused work must hold before an automatic session begins.",
             panelTitle: "Automatic sessions", section: .automatic,

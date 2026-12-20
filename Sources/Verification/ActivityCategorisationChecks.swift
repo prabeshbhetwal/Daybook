@@ -4,6 +4,14 @@ import Foundation
 /// user-configurable automation & Story grouping options, overnight gap
 /// labelling, noise-floor filtering, and reversible retroactive session logging.
 enum ActivityCategorisationChecks: CheckSuite {
+    static let coverageTests: [(String, () -> [String])] = [
+        ("Rules and guessing preserve separate choices, coverage notices and Undo", ruleCoverage),
+        ("Unassigned work qualifies only from continuous, present, unowned app use", unassignedStarts),
+        ("A short focus session keeps the day's recorded and outside time visible", appUseFacts),
+        ("A working agent holds a guess but an old detector pause cannot end a manual pause", detectorOwnership),
+        ("Disabled assignments cannot resume a guess through scores or activation", excludedResume),
+    ]
+
     static let tests: [(String, () -> [String])] = [
         ("Quiet reading in fixed focused apps qualifies while confirmed browser video still vetoes",
          quietFocusedAppsAndBrowserVeto),
@@ -16,6 +24,245 @@ enum ActivityCategorisationChecks: CheckSuite {
         ("New automation and Story grouping options persist, invalidate Story cache, and restore defaults",
          newSettingsOptionsPersistAndRestoreDefaults),
     ]
+
+    private static func ruleCoverage() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let clock = TestClock(at(90))
+            let engine = SelfTest.makeEngine(clock)
+            let prefs = engine.store
+            let settings = SettingsModel(store: prefs, isTrackingEnabled: true,
+                                         onChange: {}, onTrackingChanged: { _ in })
+            let id = "com.t3tools.t3code"
+            let usage = SelfTest.makeUsageArchive(clock, sessions: [
+                AppUsageSession(bundleID: id, appName: "Example IDE", start: at(0), end: at(80))
+            ], accurateFrom: at(0))
+            let tracker = AppUsageTracker(archive: usage, ownBundleID: "fc.test.own",
+                                          idle: .disabled, now: { clock.value })
+            let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value },
+                                     idle: .disabled, readDisplayAwake: { true })
+            store.attach(tracker: tracker, usage: usage)
+            prefs.activityRules = ActivityRuleChecks.rules
+            prefs.activityRuleAutomationEnabled = true
+            let today = store.storyDayProjection(on: clock.value)
+            expect(!prefs.usesFocusDetector && prefs.autoSessionsEnabled,
+                   "upgrading a rules-only setup must not opt into guessing", &problems)
+            expect(store.ruleCoverageNotice(for: today)?.contains("Example IDE") == true,
+                   "unassigned focused use needs a visible explanation", &problems)
+            var beats = 0
+            var detector = AutoSessionDetector(autoSessionPauseLimit: 600)
+            var decision = AutoDecision.none
+            store.onAutomationHeartbeat = { [weak store] in
+                guard let store, let snapshot = store.effectiveUsageSnapshot else { return }
+                beats += 1
+                let input = ActivityRuleInput(timestamp: clock.value, foregroundBundleID: tracker.currentBundleID,
+                    foregroundIsActive: true, controlsAreForeground: false, foregroundGeneration: 1,
+                    presence: .present, trackingEnabled: tracker.isEnabled, automationEnabled: true,
+                    ruleVersion: prefs.activityRuleVersion, rules: prefs.activityRules,
+                    ownership: store.activityOwnership, pendingManualState: store.hasPendingManualActivityState,
+                    recordingCoverage: AppCoordinator.recentCoverage(snapshot.sessions, endingAt: clock.value))
+                decision = detector.evaluateUnassigned(input, visit: tracker.usageOverlaySessions().last,
+                    scorer: FocusScorer(allowQuietFocusedApps: true), activity: .passive,
+                    learner: PurposeLearner(signals: [:]))
+            }
+            tracker.appActivated(bundleID: id, name: "Example IDE")
+            for _ in 0..<30 { clock.advance(1); store.runTick() }
+            expect(beats == 0 && engine.state == .idle, "rules alone must not guess", &problems)
+            settings.enableActivityRules(guessOtherApps: true)
+            for _ in 0..<30 { clock.advance(1); store.runTick() }
+            expect(beats == 1 && prefs.usesFocusDetector && store.ruleCoverageNotice(for: today) == nil,
+                   "guessing works in one uninterrupted app without a further activation", &problems)
+            let firstBeat = clock.value
+            for second in 1...300 {
+                clock.advance(1)
+                if second.isMultiple(of: 60) { tracker.flush() }
+                store.runTick()
+                if second < 300 && decision != .none { return ["started before the full wait"] }
+            }
+            if case .start(let type, let name, let back, let reason) = decision {
+                expect(back == firstBeat && name == "Coding", "credit the first qualifying beat", &problems)
+                guard store.canApplyGuess(from: back),
+                      store.startAutomatically(workType: type, name: name, backdatedTo: back, because: reason)
+                else { return problems + ["the qualifying start was refused"] }
+                // Let the main queue deliver the engine's state to the store
+                // before testing the controls a person can use on the next turn.
+                expect(store.catchUpWithEngine(), "the store must receive the engine transition", &problems)
+                expect(engine.sessionStartDate == firstBeat && store.isAutoSession,
+                       "a single foreground visit across checkpoints should start once", &problems)
+                expect(!store.canApplyGuess(from: back), "never replace a running session", &problems)
+                guard store.undoAutoSession() else { return problems + ["Undo was refused"] }
+                expect(store.catchUpWithEngine(), "the store must receive the engine transition", &problems)
+                expect(engine.state == .idle && engine.archive.records.isEmpty,
+                       "Undo should restore the recorded app use without a session", &problems)
+                let error = engine.archive.append(SessionRecord(name: "Earlier", workType: .deepWork,
+                    start: back, end: clock.value, workSeconds: 300))
+                expect(error == nil, "the adjacent fixture must be saved", &problems)
+                expect(!store.canApplyGuess(from: back) && store.canApplyGuess(from: clock.value),
+                       "refuse overlap while allowing adjacent sessions", &problems)
+            } else { problems.append("no session after a full wait in one app across checkpoints") }
+            let reloaded = PersistenceStore(defaults: MemoryDefaults.suite(named: SelfTest.suiteName)!)
+            expect(reloaded.usesFocusDetector && reloaded.automationMode == .activityRules,
+                   "the combined choice must survive a relaunch", &problems)
+            var excluded = ActivityRule(name: "Coding", workType: .deepWork, bundleIDs: [id], isEnabled: false)
+            prefs.activityRules = [excluded]
+            expect(store.ruleCoverageNotice(for: today)?.contains("disabled") == true,
+                   "a disabled assignment must be explained", &problems)
+            excluded.isEnabled = true
+            prefs.activityRules = [excluded]
+            expect(store.ruleCoverageNotice(for: today) == nil, "covered apps need no warning", &problems)
+            let retired = ActivityRule(name: "Other", workType: .admin, bundleIDs: [id])
+            prefs.activityRules = [retired]
+            settings.setCategoryRetired(id: WorkType.admin.rawValue, true)
+            expect(store.ruleCoverageNotice(for: today)?.contains("category") == true,
+                   "an enabled rule with a retired category cannot start", &problems)
+            prefs.activityRules = [retired, excluded]
+            expect(store.ruleCoverageNotice(for: today) == nil, "a usable second rule covers the app", &problems)
+            prefs.activityRules = [retired]
+            settings.setCategoryRetired(id: WorkType.admin.rawValue, false)
+            expect(store.ruleCoverageNotice(for: today) == nil, "restoring a category restores coverage", &problems)
+            settings.activityRuleAutomationEnabled = false
+            expect(prefs.automationMode == .legacyHeuristic, "turning off rules restores guessing", &problems)
+            settings.autoSessionsEnabled = false
+            settings.activityRuleAutomationEnabled = true
+            expect(prefs.guessUnassignedApps && prefs.usesFocusDetector && !prefs.autoSessionsEnabled,
+                   "re-enabling rules preserves the separate opt-in for unassigned apps", &problems)
+            settings.enableActivityRules(guessOtherApps: false)
+            settings.activityRuleAutomationEnabled = false
+            expect(prefs.automationMode == .off && !prefs.usesFocusDetector, "preserve a manual-only choice", &problems)
+            settings.restoreDefaults(for: SettingsPage.automation.sections)
+            expect(prefs.automationMode == .legacyHeuristic && !prefs.guessUnassignedApps,
+                   "Restore Defaults must match a clean install", &problems)
+            return problems
+        }
+    }
+
+    private static func unassignedStarts() -> [String] {
+        var problems: [String] = []
+        let id = "com.t3tools.t3code"
+        let start = ActivityRuleChecks.t0
+        let visitID = UUID()
+        var scorer = FocusScorer(allowQuietFocusedApps: true)
+        let learner = PurposeLearner(signals: [:])
+        var detector = AutoSessionDetector(autoSessionPauseLimit: 600)
+        func observe(_ seconds: Double, visit: UUID? = nil, activity: InputActivity = .passive,
+                     rules: [ActivityRule] = [], owner: ActivityOwnership = .none,
+                     presence: ActivityPresence = .present, tracking: Bool = true,
+                     coverageStart: Double = 0, pending: Bool = false, working: Bool = false) -> AutoDecision {
+            let input = ActivityRuleChecks.input(at: seconds, app: id, presence: presence, tracking: tracking,
+                                                 ownership: owner, pending: pending, coverageStart: coverageStart,
+                                                 customRules: rules)
+            let segment = AppUsageSession(id: visit ?? visitID, bundleID: id, appName: "Example IDE",
+                                          start: start, end: input.timestamp)
+            return detector.evaluateUnassigned(input, visit: segment, scorer: scorer,
+                                               activity: activity, learner: learner, holdQualifyingRun: working)
+        }
+        let rule = ActivityRule(name: "Assigned", workType: .deepWork, bundleIDs: [id.uppercased()])
+        var disabled = rule
+        disabled.isEnabled = false
+        for event: () -> AutoDecision in [
+            { observe(301, rules: [rule]) }, { observe(301, rules: [disabled]) },
+            { observe(301, owner: .manual(activityName: "Mine", workType: .deepWork)) },
+            { observe(301, owner: .automatic(ruleID: rule.id, recordID: UUID())) },
+            { observe(301, activity: .absent) }, { observe(301, presence: .locked) },
+            { observe(301, presence: .away) }, { observe(301, presence: .sleeping) },
+            { observe(301, tracking: false) }, { observe(301, pending: true) },
+            { observe(301, visit: UUID()) }, { observe(301, coverageStart: 250) }
+        ] {
+            detector.reset()
+            expect(observe(1) == .none && event() == .none && observe(302) == .none,
+                   "an excluded boundary must interrupt qualification", &problems)
+        }
+        detector.reset()
+        expect(observe(30) == .none && observe(329) == .none, "never start early", &problems)
+        guard case .start(_, "Coding", let back, _) = observe(330) else {
+            return problems + ["quiet continuous coding did not start with rules enabled"]
+        }
+        expect(back == start.addingTimeInterval(30), "credit only the qualifying run", &problems)
+        detector.suppressStarts(until: start.addingTimeInterval(1200))
+        detector.suspend()
+        expect(observe(360) == .none && observe(930) == .none, "Undo must survive app changes", &problems)
+        detector.reset()
+        scorer = FocusScorer(allowQuietFocusedApps: false)
+        expect(observe(1, activity: .active) == .none && observe(181, working: true) == .none,
+               "a quiet agent turn cannot start a session by itself", &problems)
+        guard case .start(_, _, let held, _) = observe(301, activity: .active),
+              held == start.addingTimeInterval(1) else {
+            return problems + ["a short passive reading with a confirmed agent lost the unassigned dwell"]
+        }
+        return problems
+    }
+
+    private static func detectorOwnership() -> [String] {
+        var problems: [String] = []
+        var detector = AutoSessionDetector(autoSessionPauseLimit: 600)
+        func read(_ seconds: Double, paused: Bool = false, working: Bool = false) -> AutoDecision {
+            detector.evaluate(score: .zero, at: at(0).addingTimeInterval(seconds),
+                              sessionRunning: true, sessionWasAutoStarted: true,
+                              enginePaused: paused, agentKeepsRunning: working)
+        }
+        expect(read(0) == .none && read(1_080, working: true) == .none,
+               "confirmed agent work must survive a quiet keyboard", &problems)
+        guard case .pause = read(1_110) else { return problems + ["no pause after the agent finished"] }
+        detector.suspend()
+        expect(read(3_600, paused: true) == .none,
+               "disabling detection must forget the old pause before a later manual pause", &problems)
+        return problems
+    }
+
+    private static func excludedResume() -> [String] {
+        var problems: [String] = []
+        let id = AgentPresence.t3CodeBundleID
+        let disabled = ActivityRule(name: "Excluded", workType: .deepWork, bundleIDs: [id], isEnabled: false)
+        let start = ActivityRuleChecks.t0
+        let end = start.addingTimeInterval(600)
+        let usage = [AppUsageSession(bundleID: id, appName: "Example IDE", start: start, end: end)]
+        func score(_ app: String, rules: [ActivityRule]) -> Double {
+            FocusScorer().score(segments: usage, activity: .active, window: (start, end),
+                resumingUnder: ActivityRuleChecks.input(at: 600, app: app, customRules: rules)).value
+        }
+        expect(score(id, rules: [disabled]) == 0 && score("com.apple.Notes", rules: [disabled]) == 0,
+               "a disabled app cannot resume directly or lend its earlier work to a resume", &problems)
+        let allowed = ActivityRule(name: "Allowed", workType: .deepWork, bundleIDs: [id])
+        expect(score(id, rules: [disabled, allowed]) > 0, "a valid second assignment still counts", &problems)
+
+        let clock = TestClock(start)
+        let engine = SelfTest.makeEngine(clock)
+        engine.store.activityRuleAutomationEnabled = true
+        engine.store.guessUnassignedApps = true
+        engine.store.activityRules = [disabled]
+        engine.start(workType: .deepWork, intent: "Code", isAuto: true)
+        clock.advance(600)
+        engine.transition(on: .manualPause)
+        engine.transition(on: .appActivated(bundleID: id, name: "Example IDE"))
+        expect(engine.state == .paused(reason: .manual), "a work-app activation bypassed the exclusion", &problems)
+        engine.transition(on: .manualResume)
+        expect(engine.state == .running, "the person can always resume directly", &problems)
+        let music = "com.spotify.client"
+        engine.transition(on: .appActivated(bundleID: music, name: "Music"))
+        engine.transition(on: .dwellExpired(bundleID: music))
+        let distracted = SessionState.paused(reason: .distractionApp(bundleID: music))
+        expect(engine.state == distracted, "a break-app dwell should pause the guess", &problems)
+        engine.transition(on: .appActivated(bundleID: id, name: "Example IDE"))
+        engine.transition(on: .overrideApplied(bundleID: id))
+        expect(engine.state == distracted, "a disabled app must not end a distraction pause", &problems)
+        engine.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
+        expect(engine.state == .running, "an eligible work app can still end the pause", &problems)
+        return problems
+    }
+
+    private static func appUseFacts() -> [String] {
+        var problems: [String] = []
+        let usage = StoryUsageBreakdown(focused: 170, tracked: 5620, insideSessions: 170,
+                                         outsideSessions: 5450, uncoveredFocus: 0)
+        let facts = StoryRailFigures.appUseFacts(usage, handsOn: 170)
+        expect(facts == ["1h 32m recorded app use", "1h 30m outside sessions"],
+               "match the individual sidebar buckets, got \(facts)", &problems)
+        let paused = StoryUsageBreakdown(focused: 300, tracked: 300, insideSessions: 300,
+                                         outsideSessions: 0, uncoveredFocus: 120)
+        expect(StoryRailFigures.appUseFacts(paused, handsOn: 180) == ["5m recorded app use"],
+               "a pause within a session is not outside it", &problems)
+        return problems
+    }
 
     private static func at(_ minutes: Double) -> Date { SelfTest.base.addingTimeInterval(minutes * 60) }
 

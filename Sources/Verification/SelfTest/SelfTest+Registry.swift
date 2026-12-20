@@ -303,6 +303,7 @@ extension SelfTest {
             + MASComplianceChecks.tests
             + UxPolishChecks.tests
             + LiveAgentPresenceChecks.tests
+            + ActivityCategorisationChecks.coverageTests
     }
 
     /// SelfTest's own checks 1 to 107.

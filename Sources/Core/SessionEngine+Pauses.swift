@@ -3,6 +3,14 @@ import Foundation
 extension SessionEngine {
     // MARK: - Side effects
 
+    /// Work-app activation starts a new session without giving the score
+    /// detector control over its pauses or stop time.
+    func beginWorkAppSession() {
+        beginFreshSession()
+        activeProvenance = .automatic(nameByApp: false)
+        activeDetectedApp = currentAppBundleID
+    }
+
     /// `carryingOn`: the stretch is the same session to the person (a break or
     /// a declared away ended, an away answer that keeps the thread), so it keeps
     /// how it began. `keepingIdentity`: explicit `start(workType:intent:threadID:)`
@@ -19,7 +27,7 @@ extension SessionEngine {
         if state == .idle || (!carryingOn && activeWorkType == .unsorted) {
             activeWorkType = activeWorkType.startableOrFallback
         }
-        // A session begun by activation is the user's, not the app's guess.
+        // Fresh starts are not managed by the score detector.
         activeIsAuto = false
         activeAutomaticAction = nil
         if !carryingOn {

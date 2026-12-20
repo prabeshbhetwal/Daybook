@@ -291,9 +291,12 @@ enum SettingsHelpText {
 
     static let automatic: [HelpEntry] = [
         HelpEntry("Guess sessions from the app in front", """
-            Daybook starts a focus session by itself after about 5 minutes in work apps, such as a code \
-            editor, and pauses it when you move to a break app, such as a video player. You can undo one it \
-            started.
+            Opening a known work app can start focus right away. Daybook can also spot sustained work \
+            after the wait you set below. You can undo a guess from the start notice.
+            """),
+        HelpEntry("Guess sessions in apps without rules", """
+            With activity rules on, a focused app you have not assigned can still start a session after \
+            sustained use. Apps in disabled rules stay excluded. Turn this off to use rules only.
             """),
         HelpEntry("Start automatic session after", """
             How long focused work must last before Daybook starts a session on its own. Once that time is \
@@ -332,9 +335,8 @@ enum SettingsHelpText {
 
     static let activityRules: [HelpEntry] = [
         HelpEntry("Use my activity rules", """
-            Lets your rules start sessions by themselves. A rule links an activity, such as Coding, to the \
-            apps you use for it. A rule starts one only when none is running. While this is on, guessing \
-            from the app in front is off.
+            Rules start named sessions in the apps you choose. Switching apps keeps the session name. \
+            You can keep guessing for other work apps. Turning rules off restores your previous guessing setting.
             """)
     ]
 
