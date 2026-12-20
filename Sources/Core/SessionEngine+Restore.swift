@@ -72,8 +72,10 @@ extension SessionEngine {
         currentAppBundleID = snapshot.lastAppBundleID
         decisionStartDate = snapshot.decisionStarted
         activeThreadID = snapshot.threadID ?? UUID()
+        isRestoringSnapshot = true
         activeRecordID = snapshot.activeRecordID ?? legacyActiveRecordID(for: snapshot,
             pendingDecisionID: original.pendingDecisionID)
+        isRestoringSnapshot = false
         activeWorkType = snapshot.activeWorkType ?? .deepWork
         activeDetectedApp = snapshot.activeDetectedApp
         activeIsAuto = snapshot.isAuto ?? false
@@ -91,6 +93,7 @@ extension SessionEngine {
         } ?? false
         snapshot.activeBreak = restorableBreak(in: snapshot)
         activeBreak = snapshot.activeBreak
+        deferredRestoredBreakID = archive.isHistoryIncomplete ? activeBreak?.id : nil
         // Do not auto-expire a restored break when the archive is degraded or
         // has unresolved set-aside copies: the break may already be recorded in
         // missing history, and expiring it would fabricate a duplicate record
@@ -121,7 +124,10 @@ extension SessionEngine {
             // record of its own means the break ended too soon to be written.
             // It is not live again, whatever its cap: that would record a
             // twenty-second break as hours of rest.
-            if snapshot.kind == .paused, snapshot.restoredPauseReason == .onBreak { activeBreak = nil }
+            if snapshot.kind == .paused, snapshot.restoredPauseReason == .onBreak {
+                activeBreak = nil
+                deferredRestoredBreakID = nil
+            }
             activeIsAuto = false
             activeAutomaticAction = nil
             pauseStartDate = nil

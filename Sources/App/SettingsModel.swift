@@ -250,10 +250,34 @@ struct SettingsDiagnostics {
             // Set aside by an earlier build, which kept none of it.
             notes.append("Session history that couldn't be read was kept as "
                 + "\(aside.lastPathComponent) and isn't shown. " + reveal)
+        } else if sessions?.isHistoryIncomplete == true {
+            notes.append("Session history has unresolved set-aside copies or couldn't be verified whole, "
+                + "so closing past goal days and pending recovery wait until it is resolved. " + reveal)
         }
         if usage.isReadOnly {
             notes.append("App use is read-only because its saved history couldn't be read "
-                + "or safely rewritten. " + reveal)
+                + "or safely rewritten. Closing past goal days is paused until it is resolved. " + reveal)
+        } else if usage.recoveryFailure != nil {
+            notes.append("App use recovered older history, but couldn't finish renaming a set-aside copy, "
+                + "so closing past goal days is paused until it is resolved. " + reveal)
+        } else if usage.isDegraded || usage.hasSetAsideCopies {
+            let corruptJournalName = ((try? fileManager.contentsOfDirectory(
+                at: dataDirectory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
+                .map(\.lastPathComponent)
+                .filter { $0.hasPrefix(AppUsageArchive.corruptJournalPrefix) && $0.hasSuffix(".jsonl") }
+                .sorted()
+                .last
+            if let aside = latestSetAside(prefix: AppUsageArchive.corruptSnapshotPrefix, in: dataDirectory,
+                                          fileManager: fileManager) {
+                notes.append("App use history had unreadable data that was kept as \(aside.lastPathComponent), "
+                    + "so closing past goal days is paused until it is resolved. " + reveal)
+            } else if let corruptJournalName {
+                notes.append("App use history had unreadable journal data that was kept as \(corruptJournalName), "
+                    + "so closing past goal days is paused until it is resolved. " + reveal)
+            } else {
+                notes.append("App use history had unreadable or set-aside data, "
+                    + "so closing past goal days is paused until it is resolved. " + reveal)
+            }
         } else if backup != nil {
             notes.append("Older app use was upgraded only after a copy of the original file was kept.")
         }

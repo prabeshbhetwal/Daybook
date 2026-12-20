@@ -152,6 +152,19 @@ extension SessionStore {
         return StoryPowerTrace(interval: interval, observations: observations, events: machineEventLog?.events(in: reach) ?? [])
     }
 
+    /// Whether `recordID`, absent from `engine.archive.records`, is known to be
+    /// a discarded session whose power sidecar should transfer to `ambientPower`
+    /// rather than a historical record hidden by unreadable or set-aside history.
+    private func canQueueAmbientPowerRecovery(for recordID: UUID) -> Bool {
+        guard !engine.archive.records.contains(where: { $0.id == recordID }) else { return false }
+        if !engine.archive.isHistoryIncomplete { return true }
+        if case .ids(let setAsideIDs) = engine.archive.setAsideRecordIDs {
+            if setAsideIDs.contains(recordID) { return false }
+            if !engine.archive.isDegraded { return true }
+        }
+        return engine.isCurrentProcessRecordID(recordID)
+    }
+
     func reconcilePowerBoundaries() {
         // Recovery must precede ownership transfers and retention. Otherwise a
         // queued predecessor sample could be appended after its transfer ran.
@@ -159,7 +172,7 @@ extension SessionStore {
         // A blocked queue can outlive the process, but lastPowerRecordID
         // cannot. Remember a dropped owner before replay can return early.
         if !pendingPowerObservations.isEmpty, let previous = lastPowerRecordID, previous != currentID,
-           !engine.archive.isHistoryIncomplete, !engine.archive.records.contains(where: { $0.id == previous }) {
+           canQueueAmbientPowerRecovery(for: previous) {
             engine.store.pendingAmbientPowerOwners.insert(previous)
         }
         guard replayPendingPowerObservations() else { return }
@@ -210,7 +223,8 @@ extension SessionStore {
                 if abs(sampleTime.timeIntervalSince(record.end)) <= Self.powerBoundaryTolerance {
                     capturePowerObservation(for: previousID, boundary: .stretchEnded)
                 }
-            } else if !engine.archive.isHistoryIncomplete, let power = metadataArchive.metadata(for: previousID)?.power,
+            } else if canQueueAmbientPowerRecovery(for: previousID),
+                      let power = metadataArchive.metadata(for: previousID)?.power,
                       power.contains(where: { $0.boundary != .stretchStarted }) {
                 // The minimum-duration rule may discard a short predecessor
                 // after a long absence. Retention is about to drop its sidecar.

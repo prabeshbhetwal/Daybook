@@ -354,8 +354,12 @@ final class AppUsageArchive {
     /// `app-usage-journal.jsonl` held unreadable data that had to be set aside
     /// or left behind.
     private(set) var hadUnreadableRecords = false
-    /// Whether this launch may be missing app usage it could not read.
-    var isDegraded: Bool { isReadOnly || hadUnreadableRecords }
+    /// Non-nil when a recovered set-aside file could not be persisted or
+    /// renamed out of the corrupt prefix, leaving set-aside recovery incomplete.
+    private(set) var recoveryFailure: String?
+    /// Whether this launch may be missing app usage it could not read or
+    /// finish recovering.
+    var isDegraded: Bool { isReadOnly || hadUnreadableRecords || recoveryFailure != nil }
     /// True when an unresolved corrupt snapshot or journal copy remains in the
     /// data folder, or when the folder could not be safely inspected.
     private(set) var hasSetAsideCopies = false
@@ -813,18 +817,91 @@ final class AppUsageArchive {
                 let merged = (cache + missing).sorted {
                     ($0.start, $0.end) < ($1.start, $1.end)
                 }
-                guard compact(to: merged) else { return }
+                guard compact(to: merged) else {
+                    let message = "could not save recovered app usage records from \(candidate.name)"
+                    if recoveryFailure == nil { recoveryFailure = message }
+                    Diagnostics.log(message)
+                    return
+                }
                 cache = merged
                 revision += 1
                 noteChange(from: missing.map(\.start).min())
                 Diagnostics.log("recovered \(missing.count) app usage records from \(candidate.name)", level: .info)
             }
-            let restoredName = "app-usage-recovered-" + candidate.name.dropFirst(Self.corruptSnapshotPrefix.count)
-            _ = candidate.name.withCString { oldName in
-                restoredName.withCString { newName in
-                    renameatx_np(dirFD, oldName, dirFD, newName, UInt32(RENAME_EXCL))
-                }
+            let suffix = ".json"
+            let withoutPrefix = candidate.name.dropFirst(Self.corruptSnapshotPrefix.count)
+            let stem = withoutPrefix.hasSuffix(suffix)
+                ? String(withoutPrefix.dropLast(suffix.count))
+                : String(withoutPrefix)
+            let renameResult = Self.renameRecoveredSetAsideFile(
+                inDirectoryFD: dirFD,
+                from: candidate.name,
+                toStem: stem
+            )
+            if let error = renameResult.error {
+                if recoveryFailure == nil { recoveryFailure = error }
+                Diagnostics.log(error)
             }
         }
+    }
+
+    /// Renames a recovered `app-usage-corrupt-<stem>.json` file inside `dirFD`
+    /// to a collision-free `app-usage-recovered-<stem>[-N].json` destination
+    /// without overwriting an existing recovered copy. Falls back cleanly on
+    /// filesystems that do not support `renameatx_np(..., RENAME_EXCL)`.
+    static func renameRecoveredSetAsideFile(
+        inDirectoryFD dirFD: Int32,
+        from oldName: String,
+        toStem stem: String,
+        maxAttempts: Int = 100,
+        renameExclusive: (Int32, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>, UInt32) -> Int32 = renameatx_np
+    ) -> (renamedTo: String?, error: String?) {
+        let attempts = max(1, maxAttempts)
+        enum StepOutcome {
+            case succeeded
+            case collision
+            case failed(Int32)
+        }
+        for attempt in 1...attempts {
+            let candidateName = attempt == 1
+                ? "app-usage-recovered-\(stem).json"
+                : "app-usage-recovered-\(stem)-\(attempt).json"
+            let outcome: StepOutcome = oldName.withCString { oldCStr in
+                candidateName.withCString { newCStr in
+                    let rc = SafeSetAsideScanner.retryEINTR {
+                        renameExclusive(dirFD, oldCStr, dirFD, newCStr, UInt32(RENAME_EXCL))
+                    }
+                    if rc == 0 { return .succeeded }
+                    let err = errno
+                    if err == EEXIST { return .collision }
+                    if err == ENOTSUP || err == ENOSYS {
+                        var st = stat()
+                        let statRC = SafeSetAsideScanner.retryEINTR {
+                            fstatat(dirFD, newCStr, &st, AT_SYMLINK_NOFOLLOW)
+                        }
+                        if statRC == 0 { return .collision }
+                        let statErr = errno
+                        guard statErr == ENOENT else { return .failed(statErr) }
+                        let fallbackRC = SafeSetAsideScanner.retryEINTR {
+                            renameat(dirFD, oldCStr, dirFD, newCStr)
+                        }
+                        if fallbackRC == 0 { return .succeeded }
+                        let fallbackErr = errno
+                        return fallbackErr == EEXIST ? .collision : .failed(fallbackErr)
+                    }
+                    return .failed(err)
+                }
+            }
+            switch outcome {
+            case .succeeded:
+                return (candidateName, nil)
+            case .collision:
+                continue
+            case .failed(let err):
+                let reason = String(cString: strerror(err))
+                return (nil, "could not rename recovered app usage file \(oldName) (errno \(err): \(reason))")
+            }
+        }
+        return (nil, "could not rename recovered app usage file \(oldName): all \(attempts) recovered names already exist")
     }
 }

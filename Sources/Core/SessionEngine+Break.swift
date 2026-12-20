@@ -89,6 +89,7 @@ extension SessionEngine {
         if !outgrown { lastLongAwayTransition = nil }
         let began = now()
         let typed = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        deferredRestoredBreakID = nil
         activeBreak = ActiveBreak(start: began, plannedEnd: began.addingTimeInterval(planned),
                                   label: typed?.isEmpty == false ? typed : nil,
                                   threadID: state == .running ? activeThreadID : nil)
@@ -147,6 +148,12 @@ extension SessionEngine {
             activeThreadID = thread
             sessionStartDate = moment
         } else {
+            if archive.isReadOnly, let rest = startedBreakRecord(brk, endingAt: moment) {
+                awayDecisionError = archive.validateEdit(adding: [rest])
+                    ?? "Session history is read-only right now. Nothing was changed. Reopen Daybook to try again."
+                return nil
+            }
+            awayDecisionError = nil
             closeBreak(brk, at: moment)
         }
         persist()
@@ -161,11 +168,16 @@ extension SessionEngine {
     @discardableResult
     func expireBreakIfOutgrown() -> Date? {
         guard let brk = activeBreak else { return nil }
+        guard !isActiveBreakProtectedByIncompleteHistory else { return nil }
         let capEnd = brk.capEnd(longAwayCap: store.longAwayCap)
         guard now() >= capEnd else { return nil }
         if case .paused(.onBreak) = state {
             awayDecisionError = nil
             guard endAbsentSession(alongside: startedBreakRecord(brk, endingAt: capEnd)).applied else { return nil }
+        } else if archive.isReadOnly, let rest = startedBreakRecord(brk, endingAt: capEnd) {
+            awayDecisionError = archive.validateEdit(adding: [rest])
+                ?? "Session history is read-only right now. Nothing was changed. Reopen Daybook to try again."
+            return nil
         }
         closeBreak(brk, at: capEnd, byPerson: false)
         persist()
@@ -178,6 +190,7 @@ extension SessionEngine {
     func closeBreak(_ brk: ActiveBreak, at end: Date, byPerson: Bool = true) {
         recordStartedBreak(brk, endingAt: end)
         activeBreak = nil
+        deferredRestoredBreakID = nil
         lastEndedBreak = EndedBreak(id: brk.id, start: brk.start, end: end, byPerson: byPerson)
     }
 

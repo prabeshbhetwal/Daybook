@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Local-only session history. A plain Codable JSON file in Application Support —
@@ -436,8 +437,13 @@ final class SessionArchive {
         return ids
     }
 
-    private static func existingSetAsideCopy(in directory: URL, matching original: Data) -> URL? {
-        guard original.count <= SafeSetAsideScanner.maxSingleFileBytes else { return nil }
+    static func existingSetAsideCopy(
+        in directory: URL,
+        matching original: Data,
+        dedupSingleFileLimit: Int = SafeSetAsideScanner.maxDedupSingleFileBytes,
+        dedupTotalLimit: Int = SafeSetAsideScanner.maxDedupTotalBytes
+    ) -> URL? {
+        guard original.count <= dedupSingleFileLimit else { return nil }
         guard case .opened(let dirFD) = SafeSetAsideScanner.openDirectory(at: directory) else { return nil }
         defer { close(dirFD) }
         guard case .entries(let matchingNames) = SafeSetAsideScanner.listEntryNames(
@@ -447,11 +453,13 @@ final class SessionArchive {
         ) else {
             return nil
         }
-        var remainingBudget = SafeSetAsideScanner.maxTotalBytes
+        guard !matchingNames.isEmpty else { return nil }
+        let originalDigest = SHA256.hash(data: original)
+        var remainingBudget = dedupTotalLimit
         for nameBytes in matchingNames {
             guard remainingBudget >= original.count else { break }
-            let limit = min(SafeSetAsideScanner.maxSingleFileBytes, remainingBudget)
-            guard case .data(let candidate) = SafeSetAsideScanner.readSafeRegularFile(
+            let limit = min(dedupSingleFileLimit, remainingBudget)
+            guard case .digest(let candidateDigest, let bytesRead) = SafeSetAsideScanner.sha256SafeRegularFile(
                 inDirectoryFD: dirFD,
                 nameBytes: nameBytes,
                 maxBytes: limit,
@@ -459,8 +467,8 @@ final class SessionArchive {
             ) else {
                 continue
             }
-            remainingBudget -= candidate.count
-            if candidate == original, let name = String(bytes: nameBytes, encoding: .utf8) {
+            remainingBudget -= bytesRead
+            if candidateDigest == originalDigest, let name = String(bytes: nameBytes, encoding: .utf8) {
                 return directory.appendingPathComponent(name)
             }
         }
@@ -749,6 +757,9 @@ enum SafeSetAsideScanner {
     static let maxCandidateFiles = 32
     static let maxSingleFileBytes = 16 * 1024 * 1024
     static let maxTotalBytes = 32 * 1024 * 1024
+    static let maxDedupSingleFileBytes = 256 * 1024 * 1024
+    static let maxDedupTotalBytes = 512 * 1024 * 1024
+    static let streamChunkBytes = 64 * 1024
 
     enum DirectoryOpenResult {
         case opened(Int32)
@@ -763,6 +774,13 @@ enum SafeSetAsideScanner {
 
     enum FileReadResult {
         case data(Data)
+        case rejected
+        case tooLarge
+        case unreadable
+    }
+
+    enum FileHashResult: Equatable {
+        case digest(SHA256Digest, bytesRead: Int)
         case rejected
         case tooLarge
         case unreadable
@@ -907,6 +925,65 @@ enum SafeSetAsideScanner {
             } else if count == 0 {
                 if let expectedSize, collected.count != expectedSize { return .rejected }
                 return .data(collected)
+            } else {
+                return .unreadable
+            }
+        }
+    }
+
+    static func sha256SafeRegularFile(inDirectoryFD dirFD: Int32,
+                                      nameBytes: [UInt8],
+                                      maxBytes: Int,
+                                      expectedSize: Int? = nil) -> FileHashResult {
+        guard maxBytes >= 0, !nameBytes.isEmpty, !nameBytes.contains(0) else { return .rejected }
+        var cName = nameBytes.map { CChar(bitPattern: $0) }
+        cName.append(0)
+        let fd = cName.withUnsafeBufferPointer { buf -> Int32 in
+            guard let base = buf.baseAddress else { return -1 }
+            return retryEINTR { openat(dirFD, base, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) }
+        }
+        guard fd >= 0 else {
+            return errno == ELOOP ? .rejected : .unreadable
+        }
+        defer { close(fd) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { return .unreadable }
+        guard (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_uid == geteuid(),
+              info.st_nlink == 1 else {
+            return .rejected
+        }
+        guard info.st_size >= 0 else { return .unreadable }
+        let fileSize = UInt64(info.st_size)
+        if fileSize > UInt64(maxBytes) { return .tooLarge }
+        if let expectedSize, expectedSize < 0 || fileSize != UInt64(expectedSize) { return .rejected }
+
+        let readLimit = expectedSize.map { min(maxBytes, $0) } ?? maxBytes
+        var hasher = SHA256()
+        var totalRead = 0
+        var chunk = [UInt8](repeating: 0, count: streamChunkBytes)
+        while true {
+            let remaining = readLimit == Int.max ? chunk.count : (readLimit - totalRead) + 1
+            guard remaining > 0 else {
+                return expectedSize != nil ? .rejected : .tooLarge
+            }
+            let request = min(chunk.count, remaining)
+            let count: Int = chunk.withUnsafeMutableBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return -1 }
+                return retryEINTR { read(fd, base, request) }
+            }
+            if count > 0 {
+                totalRead += count
+                if totalRead > maxBytes { return .tooLarge }
+                if let expectedSize, totalRead > expectedSize { return .rejected }
+                chunk.withUnsafeBytes { rawBuf in
+                    hasher.update(bufferPointer: UnsafeRawBufferPointer(start: rawBuf.baseAddress, count: count))
+                }
+            } else if count == 0 {
+                if let expectedSize, totalRead != expectedSize { return .rejected }
+                return .digest(hasher.finalize(), bytesRead: totalRead)
             } else {
                 return .unreadable
             }

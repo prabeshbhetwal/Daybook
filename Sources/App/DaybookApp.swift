@@ -1,4 +1,5 @@
 import Combine
+import Darwin
 import SwiftUI
 
 /// Entry point. A separate `@main` type is required: defining `static func main()`
@@ -27,10 +28,12 @@ enum Entry {
         }
         #endif
         #if !MAS_BUILD
-        // Before anything moves or picks a data folder: `InstanceLock.acquire`
-        // takes a non-blocking exclusive lock (`LOCK_EX | LOCK_NB`), so a
-        // second copy starting at the same time immediately hands off and exits
-        // instead of racing on a folder the first is about to move or open.
+        // Before anything moves or picks a data folder:
+        // `InstanceLock.acquireAuthoritative` takes a non-blocking exclusive
+        // lock (`LOCK_EX | LOCK_NB`), falling back to a verified user-private
+        // temp lock only on benign unavailability, so a second copy starting
+        // at the same time immediately hands off and exits instead of racing
+        // on a folder the first is about to move or open.
         guard holdLaunchLock() else { return }
         quitLegacyApp()
         guard NameMigration.run(legacyAppIsRunning: { legacyAppIsRunning() }) else {
@@ -58,28 +61,42 @@ enum Entry {
     }
 
     private static func holdLaunchLock() -> Bool {
-        let outcome = InstanceLock.acquire(in: SessionArchive.supportDirectory, fileName: InstanceLock.launchFileName)
+        let outcome = InstanceLock.acquireAuthoritative(
+            in: SessionArchive.supportDirectory,
+            fileName: InstanceLock.launchFileName
+        )
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let checkPeers = needsPeerCheck(outcome)
+        let selfStartTime = checkPeers
+            ? processStartTime(pid: ownPID, fallbackLaunchDate: NSRunningApplication.current.launchDate)
+            : nil
+        let peers = checkPeers ? livePeers() : []
         let decision = InstanceLock.decideLaunch(
             outcome: outcome,
-            ownPID: ProcessInfo.processInfo.processIdentifier,
-            liveBundlePIDs: outcome == .unavailable ? liveBundlePIDs() : [],
-            legacyAppIsRunning: false
+            ownPID: ownPID,
+            selfStartTime: selfStartTime,
+            livePeers: peers,
+            legacyAppIsRunning: outcome == .unavailable ? legacyAppIsRunning() : false
         )
         switch decision {
         case .proceedWithLock(let descriptor):
             launchLock = descriptor
             return true
-        case .proceedWithoutLock:
-            Diagnostics.log("could not open the launch lock; lowest live copy, so starting")
-            return true
         case .handOff(let targetPID):
+            closeIfAcquired(outcome)
             handOffToRunningCopy(targetPID: targetPID)
             return false
         case .deferToLegacyApp:
+            closeIfAcquired(outcome)
             reportLegacyAppStillRunning()
             return false
         case .refuseUnsafe:
+            closeIfAcquired(outcome)
             Diagnostics.log("refusing to launch: the launch lock path is unsafe")
+            return false
+        case .refuseUnavailable:
+            closeIfAcquired(outcome)
+            Diagnostics.log("refusing to launch: neither the primary nor fallback launch lock could be acquired")
             return false
         }
     }
@@ -88,7 +105,13 @@ enum Entry {
     /// A second copy, from any folder, brings the running one's window
     /// forward and quits before it reads or writes anything.
     private static func holdInstanceLock() -> Bool {
-        let outcome = InstanceLock.acquire(in: SessionArchive.defaultDirectory)
+        let outcome = InstanceLock.acquireAuthoritative(in: SessionArchive.defaultDirectory)
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let checkPeers = needsPeerCheck(outcome)
+        let selfStartTime = checkPeers
+            ? processStartTime(pid: ownPID, fallbackLaunchDate: NSRunningApplication.current.launchDate)
+            : nil
+        let peers = checkPeers ? livePeers() : []
         let legacyRunning: Bool
         #if !MAS_BUILD
         legacyRunning = outcome == .unavailable ? legacyAppIsRunning() : false
@@ -97,43 +120,99 @@ enum Entry {
         #endif
         let decision = InstanceLock.decideLaunch(
             outcome: outcome,
-            ownPID: ProcessInfo.processInfo.processIdentifier,
-            liveBundlePIDs: outcome == .unavailable ? liveBundlePIDs() : [],
+            ownPID: ownPID,
+            selfStartTime: selfStartTime,
+            livePeers: peers,
             legacyAppIsRunning: legacyRunning
         )
         switch decision {
         case .proceedWithLock(let descriptor):
             instanceLock = descriptor
             return true
-        case .proceedWithoutLock:
-            Diagnostics.log("could not open the instance lock; lowest live copy, so starting")
-            return true
         case .handOff(let targetPID):
+            closeIfAcquired(outcome)
             #if !MAS_BUILD
             releaseLaunchLock()
             #endif
             handOffToRunningCopy(targetPID: targetPID)
             return false
         case .deferToLegacyApp:
+            closeIfAcquired(outcome)
             #if !MAS_BUILD
             reportLegacyAppStillRunning()
             #endif
             return false
         case .refuseUnsafe:
+            closeIfAcquired(outcome)
             #if !MAS_BUILD
             releaseLaunchLock()
             #endif
             Diagnostics.log("refusing to launch: the instance lock path is unsafe")
             return false
+        case .refuseUnavailable:
+            closeIfAcquired(outcome)
+            #if !MAS_BUILD
+            releaseLaunchLock()
+            #endif
+            Diagnostics.log("refusing to launch: neither the primary nor fallback instance lock could be acquired")
+            return false
         }
     }
 
-    /// Live PIDs matching this bundle identifier (excluding terminated copies),
-    /// from any folder.
-    private static func liveBundlePIDs() -> [pid_t] {
+    private static func needsPeerCheck(_ outcome: InstanceLock.Outcome) -> Bool {
+        switch outcome {
+        case .acquired, .acquiredFallback, .unavailable:
+            return true
+        case .heldElsewhere, .unsafe:
+            return false
+        }
+    }
+
+    private static func closeIfAcquired(_ outcome: InstanceLock.Outcome) {
+        if let descriptor = outcome.acquiredDescriptor, descriptor >= 0 {
+            close(descriptor)
+        }
+    }
+
+    /// Reads the process start timestamp from Darwin's `PROC_PIDTBSDINFO` on
+    /// Direct builds, falling back to `NSRunningApplication.launchDate` (and
+    /// using only public `NSRunningApplication.launchDate` on MAS builds).
+    private static func processStartTime(pid: pid_t, fallbackLaunchDate: Date?) -> TimeInterval? {
+        #if !MAS_BUILD
+        if pid > 0 {
+            var info = proc_bsdinfo()
+            let expectedSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
+            let actualSize = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, expectedSize)
+            if actualSize == expectedSize,
+               (info.pbi_start_tvsec > 0 || info.pbi_start_tvusec > 0),
+               info.pbi_start_tvusec < 1_000_000 {
+                let timestamp = TimeInterval(info.pbi_start_tvsec)
+                    + (TimeInterval(info.pbi_start_tvusec) / 1_000_000.0)
+                if timestamp.isFinite {
+                    return timestamp
+                }
+            }
+        }
+        #else
+        _ = pid
+        #endif
+        if let fallback = fallbackLaunchDate?.timeIntervalSince1970, fallback.isFinite {
+            return fallback
+        }
+        return nil
+    }
+
+    /// Live copies matching this bundle identifier (excluding terminated
+    /// copies), from any folder, paired with their start timestamps.
+    private static func livePeers() -> [InstanceLock.LivePeer] {
         NSRunningApplication.runningApplications(withBundleIdentifier: FocusConstants.bundleIdentifier)
             .filter { !$0.isTerminated }
-            .map(\.processIdentifier)
+            .map { app in
+                InstanceLock.LivePeer(
+                    pid: app.processIdentifier,
+                    startTime: processStartTime(pid: app.processIdentifier, fallbackLaunchDate: app.launchDate)
+                )
+            }
     }
 
     private static func handOffToRunningCopy(targetPID: pid_t? = nil) {
@@ -146,7 +225,21 @@ enum Entry {
             target.activate()
             return
         }
-        running.min(by: { $0.processIdentifier < $1.processIdentifier })?.activate()
+        let preferred = running.min { lhs, rhs in
+            let lhsStart = processStartTime(pid: lhs.processIdentifier, fallbackLaunchDate: lhs.launchDate)
+            let rhsStart = processStartTime(pid: rhs.processIdentifier, fallbackLaunchDate: rhs.launchDate)
+            switch (lhsStart, rhsStart) {
+            case let (a?, b?) where a != b:
+                return a < b
+            case (.some, .none):
+                return true
+            case (.none, .some):
+                return false
+            default:
+                return lhs.processIdentifier < rhs.processIdentifier
+            }
+        }
+        preferred?.activate()
     }
 
     #if !MAS_BUILD

@@ -71,6 +71,16 @@ final class SessionEngine {
     /// paused a session (`.paused(.onBreak)`) or began with none running
     /// (`.idle`). Only `SessionEngine+Break` sets it.
     var activeBreak: ActiveBreak?
+    /// Identity of an `activeBreak` restored while `archive.isHistoryIncomplete`,
+    /// so automatic cap-expiry and input-driven completion wait until history
+    /// is whole or the person explicitly acts on the break.
+    var deferredRestoredBreakID: UUID?
+    /// True while the current `activeBreak` was restored under an incomplete
+    /// archive history (`archive.isHistoryIncomplete`).
+    var isActiveBreakProtectedByIncompleteHistory: Bool {
+        guard let id = activeBreak?.id, let deferredID = deferredRestoredBreakID else { return false }
+        return id == deferredID && archive.isHistoryIncomplete
+    }
     /// The break that ended last, from this launch. Set wherever a break ends,
     /// so the store can tell each end from the others by its id.
     var lastEndedBreak: EndedBreak?
@@ -185,8 +195,32 @@ final class SessionEngine {
     /// The thread the running session belongs to. A fresh session gets a fresh
     /// thread; continuing adopts an existing one.
     var activeThreadID = UUID()
+    /// Record identities loaded from a persisted snapshot during `restore(from:)`,
+    /// never minted fresh in this process.
+    var restoredRecordIDs: Set<UUID> = []
+    /// Record identities freshly minted for live sessions during this process.
+    var liveCreatedRecordIDs: Set<UUID> = []
+    /// Set around `activeRecordID` assignment in `restore(from:)` so restored
+    /// identities are never misclassified as created in this process.
+    var isRestoringSnapshot = false
     /// The identity under which this exact stretch will be archived.
-    var activeRecordID = UUID()
+    var activeRecordID = UUID() {
+        didSet {
+            if isRestoringSnapshot {
+                restoredRecordIDs.insert(activeRecordID)
+                liveCreatedRecordIDs.remove(activeRecordID)
+            } else if !restoredRecordIDs.contains(activeRecordID),
+                      activeRecordID != decisionHistory.document.checkpoint?.activeRecordID {
+                liveCreatedRecordIDs.insert(activeRecordID)
+            }
+        }
+    }
+
+    /// True when `id` was freshly minted for a live session during this launch
+    /// rather than restored from persisted preferences or a correction checkpoint.
+    func isCurrentProcessRecordID(_ id: UUID) -> Bool {
+        liveCreatedRecordIDs.contains(id) && !restoredRecordIDs.contains(id)
+    }
     /// Whether the running session was started by the detector rather than the
     /// user. Only the app's own guesses may be undone automatically.
     var activeIsAuto = false

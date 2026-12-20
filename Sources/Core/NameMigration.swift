@@ -1,4 +1,5 @@
 #if !MAS_BUILD
+import Darwin
 import Foundation
 
 /// The app was called FocusContinuity until October 2026. Its first launch
@@ -108,13 +109,14 @@ enum NameMigration {
     /// and the old one is left as it is; when it holds anything else, the old
     /// one stays in use, so history is never hidden behind a stray file.
     ///
-    /// Links are never followed or replaced: an old folder that is a link is
-    /// not moved or used, and a new folder that is a link is never inspected
-    /// or removed to make way. Parent directories are verified as real
-    /// directories via `lstat`, and an empty `current` folder is cleared via
-    /// `open(..., O_DIRECTORY | O_NOFOLLOW)`, `unlinkat`, and non-recursive
-    /// `rmdir`. An old folder whose instance lock a running copy holds stays
-    /// where it is, so a live folder is never moved from under its writer.
+    /// Links are never followed or replaced at any ancestor or leaf: parent
+    /// directories are opened via `TrustedDirectoryWalk` from `/` and kept
+    /// open for the entire migration. Inspection, `.DS_Store` clearing, empty
+    /// directory removal (`unlinkat(..., AT_REMOVEDIR)`), and the final move
+    /// (`renameatx_np(..., RENAME_EXCL)`) are all descriptor-relative with
+    /// `(st_dev, st_ino)` revalidation. An old folder whose instance lock a
+    /// running copy holds stays where it is, so a live folder is never moved
+    /// from under its writer.
     @discardableResult
     static func carryFolder(from legacy: URL, to current: URL,
                             fileManager: FileManager = .default,
@@ -134,11 +136,11 @@ enum NameMigration {
         defaults.setPersistentDomain(current, forName: domain)
     }
 
-    // MARK: - Verified POSIX Folder Migration
+    // MARK: - Verified Descriptor-Relative POSIX Folder Migration
 
     private enum EntryState: Equatable {
         case missing
-        case present(mode_t)
+        case present(mode_t, TrustedDirectoryWalk.FileIdentity)
         case unreadable(Int32)
     }
 
@@ -154,202 +156,316 @@ enum NameMigration {
         fileManager: FileManager,
         log: (String) -> Void
     ) -> (directory: URL, completed: Bool) {
-        let legacyStd = legacy.standardizedFileURL
-        let currentStd = current.standardizedFileURL
-        guard legacyStd != currentStd else { return (current, true) }
+        _ = fileManager
 
-        let legacyParent = legacyStd.deletingLastPathComponent()
-        let currentParent = currentStd.deletingLastPathComponent()
-        let legacyParentState = entryState(legacyParent)
-        let currentParentState = legacyParent == currentParent
-            ? legacyParentState
-            : entryState(currentParent)
-
-        switch legacyParentState {
-        case .missing:
-            return validateWhenLegacyMissing(current: current,
-                                             currentParent: currentParent,
-                                             currentParentState: currentParentState,
-                                             log: log)
-        case .present(let mode) where mode == S_IFDIR:
-            break
-        case .present(let mode) where mode == S_IFLNK:
-            log("\(legacyParent.lastPathComponent) is a link, so \(legacy.lastPathComponent) was not moved")
+        guard let legacyComponents = TrustedDirectoryWalk.validatedComponents(for: legacy),
+              let legacyName = legacyComponents.last else {
+            log("\(legacy.lastPathComponent) has an unsafe path, so migration did not complete")
             return (current, false)
+        }
+        let legacyParentComponents = Array(legacyComponents.dropLast())
+        let legacyParentLabel = legacyParentComponents.last ?? "/"
+
+        let legacyParentFD: Int32
+        switch TrustedDirectoryWalk.openDirectory(components: legacyParentComponents, createMissing: false) {
+        case .opened(let fd):
+            legacyParentFD = fd
+        case .missing:
+            return validateWhenLegacyMissing(
+                current: current,
+                knownMissingParent: legacyParentComponents,
+                existingParent: nil,
+                log: log
+            )
+        case .unsafe:
+            log("\(legacyParentLabel) is a link or unsafe path, so \(legacyName) was not moved")
+            return (current, false)
+        case .unavailable(let err):
+            log("\(legacyParentLabel) could not be checked (errno \(err)), so \(legacyName) was not moved")
+            return (current, false)
+        }
+        defer { close(legacyParentFD) }
+
+        var legacyParentInfo = stat()
+        guard TrustedDirectoryWalk.retryOnInterrupt({ fstat(legacyParentFD, &legacyParentInfo) }) == 0,
+              (legacyParentInfo.st_mode & S_IFMT) == S_IFDIR else {
+            log("\(legacyParentLabel) is not a folder, so \(legacyName) was not moved")
+            return (current, false)
+        }
+
+        let legacyIdentity: TrustedDirectoryWalk.FileIdentity
+        switch entryState(inParentFD: legacyParentFD, name: legacyName) {
+        case .missing:
+            return validateWhenLegacyMissing(
+                current: current,
+                knownMissingParent: nil,
+                existingParent: (legacyParentComponents, legacyParentFD),
+                log: log
+            )
+        case .present(let mode, _) where mode == S_IFLNK:
+            log("\(legacyName) is a link, so it was not followed or moved")
+            return (current, false)
+        case .present(let mode, let identity) where mode == S_IFDIR:
+            legacyIdentity = identity
         case .present:
-            log("\(legacyParent.lastPathComponent) is not a folder, so \(legacy.lastPathComponent) was not moved")
+            log("\(legacyName) is not a folder, so it was not moved")
             return (current, false)
         case .unreadable(let err):
-            log("\(legacyParent.lastPathComponent) could not be checked (errno \(err)), "
-                + "so \(legacy.lastPathComponent) was not moved")
+            log("\(legacyName) could not be checked (errno \(err)), so it was not moved")
             return (current, false)
         }
 
-        switch entryState(legacy) {
+        guard let currentComponents = TrustedDirectoryWalk.validatedComponents(for: current),
+              let currentName = currentComponents.last else {
+            log("\(current.lastPathComponent) has an unsafe path, so \(legacyName) stays in use")
+            return (legacy, false)
+        }
+        let currentParentComponents = Array(currentComponents.dropLast())
+        let currentParentLabel = currentParentComponents.last ?? "/"
+
+        let currentParentFD: Int32
+        let ownsCurrentParentFD: Bool
+        if currentParentComponents == legacyParentComponents {
+            if legacyName == currentName {
+                return (current, true)
+            }
+            currentParentFD = legacyParentFD
+            ownsCurrentParentFD = false
+        } else {
+            switch TrustedDirectoryWalk.openDirectory(components: currentParentComponents, createMissing: false) {
+            case .opened(let fd):
+                currentParentFD = fd
+                ownsCurrentParentFD = true
+            case .missing:
+                log("\(currentParentLabel) is missing, so \(legacyName) stays in use")
+                return (legacy, false)
+            case .unsafe:
+                log("\(currentParentLabel) is a link or unsafe path, so \(legacyName) stays in use")
+                return (legacy, false)
+            case .unavailable(let err):
+                log("\(currentParentLabel) could not be checked (errno \(err)), so \(legacyName) stays in use")
+                return (legacy, false)
+            }
+        }
+        defer {
+            if ownsCurrentParentFD {
+                close(currentParentFD)
+            }
+        }
+
+        if ownsCurrentParentFD {
+            var currentParentInfo = stat()
+            guard TrustedDirectoryWalk.retryOnInterrupt({ fstat(currentParentFD, &currentParentInfo) }) == 0,
+                  (currentParentInfo.st_mode & S_IFMT) == S_IFDIR else {
+                log("\(currentParentLabel) is not a folder, so \(legacyName) stays in use")
+                return (legacy, false)
+            }
+            if legacyParentInfo.st_dev == currentParentInfo.st_dev
+                && legacyParentInfo.st_ino == currentParentInfo.st_ino
+                && legacyName == currentName {
+                return (current, true)
+            }
+        }
+
+        if InstanceLock.isHeld(inParentFD: legacyParentFD,
+                               directoryName: legacyName,
+                               expectedIdentity: legacyIdentity)
+            || InstanceLock.isFallbackHeld(for: legacy) {
+            log("\(legacyName) is in use by a running copy, so it stays where it is")
+            return (legacy, false)
+        }
+
+        switch entryState(inParentFD: currentParentFD, name: currentName) {
         case .missing:
-            return validateWhenLegacyMissing(current: current,
-                                             currentParent: currentParent,
-                                             currentParentState: currentParentState,
-                                             log: log)
-        case .present(let mode) where mode == S_IFLNK:
-            log("\(legacy.lastPathComponent) is a link, so it was not followed or moved")
-            return (current, false)
-        case .present(let mode) where mode == S_IFDIR:
             break
-        case .present:
-            log("\(legacy.lastPathComponent) is not a folder, so it was not moved")
-            return (current, false)
-        case .unreadable(let err):
-            log("\(legacy.lastPathComponent) could not be checked (errno \(err)), so it was not moved")
-            return (current, false)
-        }
-
-        switch currentParentState {
-        case .present(let mode) where mode == S_IFDIR:
-            break
-        case .present(let mode) where mode == S_IFLNK:
-            log("\(currentParent.lastPathComponent) is a link, so \(legacy.lastPathComponent) stays in use")
-            return (legacy, false)
-        case .present:
-            log("\(currentParent.lastPathComponent) is not a folder, so \(legacy.lastPathComponent) stays in use")
-            return (legacy, false)
-        case .missing:
-            log("\(currentParent.lastPathComponent) is missing, so \(legacy.lastPathComponent) stays in use")
-            return (legacy, false)
-        case .unreadable(let err):
-            log("\(currentParent.lastPathComponent) could not be checked (errno \(err)), "
-                + "so \(legacy.lastPathComponent) stays in use")
-            return (legacy, false)
-        }
-
-        if InstanceLock.isHeld(in: legacy) {
-            log("\(legacy.lastPathComponent) is in use by a running copy, so it stays where it is")
-            return (legacy, false)
-        }
-
-        switch entryState(current) {
-        case .missing:
-            break
-        case .present(let mode) where mode == S_IFLNK:
+        case .present(let mode, _) where mode == S_IFLNK:
             // Never inspect or follow a link at `current`.
-            log("\(current.lastPathComponent) is a link, so it is not replaced and "
-                + "\(legacy.lastPathComponent) stays in use")
+            log("\(currentName) is a link, so it is not replaced and \(legacyName) stays in use")
             return (legacy, false)
-        case .present(let mode) where mode == S_IFDIR:
-            switch inspectAndClearCurrentDirectory(at: current, legacyName: legacy.lastPathComponent) {
+        case .present(let mode, let currentIdentity) where mode == S_IFDIR:
+            switch inspectAndClearCurrentDirectory(
+                parentFD: currentParentFD,
+                name: currentName,
+                expectedIdentity: currentIdentity,
+                legacyName: legacyName
+            ) {
             case .holdsHistory:
-                log("both \(legacy.lastPathComponent) and \(current.lastPathComponent) hold history; "
-                    + "using \(current.lastPathComponent) and leaving the other as it is")
+                log("both \(legacyName) and \(currentName) hold history; "
+                    + "using \(currentName) and leaving the other as it is")
                 return (current, true)
             case .keepLegacy(let message):
                 log(message)
                 return (legacy, false)
             case .clearedForRemoval:
-                // Both dirStream and dirFD are closed before non-recursive rmdir,
-                // so any concurrent file creation safely fails with ENOTEMPTY.
-                if retryOnInterrupt({ rmdir(normalizedPath(current)) }) != 0 {
+                // Revalidate that `currentName` still names the exact inspected
+                // directory before descriptor-relative removal.
+                guard case .present(let verifiedMode, let verifiedIdentity) =
+                        entryState(inParentFD: currentParentFD, name: currentName),
+                      verifiedMode == S_IFDIR,
+                      verifiedIdentity == currentIdentity else {
+                    log("\(currentName) changed before it could be cleared, so \(legacyName) stays in use")
+                    return (legacy, false)
+                }
+                if TrustedDirectoryWalk.retryOnInterrupt({
+                    unlinkat(currentParentFD, currentName, AT_REMOVEDIR)
+                }) != 0 {
                     let err = errno
-                    log("could not clear the empty \(current.lastPathComponent) folder, so "
-                        + "\(legacy.lastPathComponent) stays in use: errno \(err)")
+                    log("could not clear the empty \(currentName) folder, so "
+                        + "\(legacyName) stays in use: errno \(err)")
                     return (legacy, false)
                 }
             }
         case .present:
-            log("\(current.lastPathComponent) is not a folder, so \(legacy.lastPathComponent) stays in use")
+            log("\(currentName) is not a folder, so \(legacyName) stays in use")
             return (legacy, false)
         case .unreadable(let err):
-            log("\(current.lastPathComponent) could not be checked (errno \(err)), "
-                + "so \(legacy.lastPathComponent) stays in use")
+            log("\(currentName) could not be checked (errno \(err)), so \(legacyName) stays in use")
             return (legacy, false)
         }
 
-        do {
-            try fileManager.moveItem(at: legacy, to: current)
-            return (current, true)
-        } catch {
-            log("could not rename \(legacy.lastPathComponent) to \(current.lastPathComponent), "
-                + "so it stays in use where it is: \(error)")
+        // Revalidate `legacy` immediately before moving it.
+        guard case .present(let verifiedLegacyMode, let verifiedLegacyIdentity) =
+                entryState(inParentFD: legacyParentFD, name: legacyName),
+              verifiedLegacyMode == S_IFDIR,
+              verifiedLegacyIdentity == legacyIdentity else {
+            log("\(legacyName) changed during migration, so it stays in use where it is")
             return (legacy, false)
         }
+
+        if TrustedDirectoryWalk.retryOnInterrupt({
+            renameatx_np(legacyParentFD, legacyName, currentParentFD, currentName, UInt32(RENAME_EXCL))
+        }) == 0 {
+            return (current, true)
+        }
+
+        let renameErr = errno
+        if renameErr == ENOTSUP || renameErr == ENOSYS {
+            var destCheck = stat()
+            if TrustedDirectoryWalk.retryOnInterrupt({
+                fstatat(currentParentFD, currentName, &destCheck, AT_SYMLINK_NOFOLLOW)
+            }) == 0 {
+                log("could not rename \(legacyName) to \(currentName), because \(currentName) appeared")
+                return (legacy, false)
+            }
+            let checkErr = errno
+            guard checkErr == ENOENT else {
+                log("could not check \(currentName) before rename (errno \(checkErr)), "
+                    + "so \(legacyName) stays in use")
+                return (legacy, false)
+            }
+            if TrustedDirectoryWalk.retryOnInterrupt({
+                renameat(legacyParentFD, legacyName, currentParentFD, currentName)
+            }) == 0 {
+                return (current, true)
+            }
+            let fallbackErr = errno
+            log("could not rename \(legacyName) to \(currentName), so it stays in use where it is: "
+                + "errno \(fallbackErr)")
+            return (legacy, false)
+        }
+
+        log("could not rename \(legacyName) to \(currentName), so it stays in use where it is: errno \(renameErr)")
+        return (legacy, false)
     }
 
     private static func validateWhenLegacyMissing(
         current: URL,
-        currentParent: URL,
-        currentParentState: EntryState,
+        knownMissingParent: [String]?,
+        existingParent: (components: [String], fd: Int32)?,
         log: (String) -> Void
     ) -> (directory: URL, completed: Bool) {
-        switch currentParentState {
-        case .missing:
-            return (current, true)
-        case .present(let mode) where mode == S_IFDIR:
-            break
-        case .present(let mode) where mode == S_IFLNK:
-            log("\(currentParent.lastPathComponent) is a link, so migration did not complete")
-            return (current, false)
-        case .present:
-            log("\(currentParent.lastPathComponent) is not a folder, so migration did not complete")
-            return (current, false)
-        case .unreadable(let err):
-            log("\(currentParent.lastPathComponent) could not be checked (errno \(err)), "
-                + "so migration did not complete")
+        guard let currentComponents = TrustedDirectoryWalk.validatedComponents(for: current),
+              let currentName = currentComponents.last else {
+            log("\(current.lastPathComponent) has an unsafe path, so migration did not complete")
             return (current, false)
         }
+        let currentParentComponents = Array(currentComponents.dropLast())
+        let currentParentLabel = currentParentComponents.last ?? "/"
 
-        switch entryState(current) {
+        if let knownMissingParent, knownMissingParent == currentParentComponents {
+            return (current, true)
+        }
+
+        let currentParentFD: Int32
+        let ownsCurrentParentFD: Bool
+        if let existingParent, existingParent.components == currentParentComponents {
+            currentParentFD = existingParent.fd
+            ownsCurrentParentFD = false
+        } else {
+            switch TrustedDirectoryWalk.openDirectory(components: currentParentComponents, createMissing: false) {
+            case .opened(let fd):
+                currentParentFD = fd
+                ownsCurrentParentFD = true
+            case .missing:
+                return (current, true)
+            case .unsafe:
+                log("\(currentParentLabel) is a link or unsafe path, so migration did not complete")
+                return (current, false)
+            case .unavailable(let err):
+                log("\(currentParentLabel) could not be checked (errno \(err)), so migration did not complete")
+                return (current, false)
+            }
+        }
+        defer {
+            if ownsCurrentParentFD {
+                close(currentParentFD)
+            }
+        }
+
+        switch entryState(inParentFD: currentParentFD, name: currentName) {
         case .missing:
             return (current, true)
-        case .present(let mode) where mode == S_IFDIR:
+        case .present(let mode, _) where mode == S_IFDIR:
             return (current, true)
-        case .present(let mode) where mode == S_IFLNK:
-            log("\(current.lastPathComponent) is a link, so migration did not complete")
+        case .present(let mode, _) where mode == S_IFLNK:
+            log("\(currentName) is a link, so migration did not complete")
             return (current, false)
         case .present:
-            log("\(current.lastPathComponent) is not a folder, so migration did not complete")
+            log("\(currentName) is not a folder, so migration did not complete")
             return (current, false)
         case .unreadable(let err):
-            log("\(current.lastPathComponent) could not be checked (errno \(err)), "
-                + "so migration did not complete")
+            log("\(currentName) could not be checked (errno \(err)), so migration did not complete")
             return (current, false)
         }
     }
 
-    /// Inspects `current` via an `O_DIRECTORY | O_NOFOLLOW` descriptor and, if
-    /// it holds only `.`, `..`, and optionally a regular `.DS_Store`, unlinks
-    /// `.DS_Store` via `unlinkat` so the caller can remove `current` with
-    /// non-recursive `rmdir`.
+    /// Inspects `name` under `parentFD` via an `O_DIRECTORY | O_NOFOLLOW`
+    /// descriptor verified against `expectedIdentity` and, if it holds only
+    /// `.`, `..`, and optionally a regular `.DS_Store`, unlinks `.DS_Store`
+    /// via `unlinkat` so the caller can remove the directory descriptor-relative
+    /// via `unlinkat(parentFD, name, AT_REMOVEDIR)`.
     private static func inspectAndClearCurrentDirectory(
-        at current: URL,
+        parentFD: Int32,
+        name: String,
+        expectedIdentity: TrustedDirectoryWalk.FileIdentity,
         legacyName: String
     ) -> CurrentFolderDisposition {
-        let currentPath = normalizedPath(current)
-        let dirFD = retryOnInterrupt {
-            open(currentPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let dirFD = TrustedDirectoryWalk.retryOnInterrupt {
+            openat(parentFD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         }
         guard dirFD >= 0 else {
             let err = errno
-            return .keepLegacy("could not inspect \(current.lastPathComponent) (errno \(err)), "
-                + "so \(legacyName) stays in use")
+            return .keepLegacy("could not inspect \(name) (errno \(err)), so \(legacyName) stays in use")
         }
         defer { close(dirFD) }
 
         var dirInfo = stat()
-        guard retryOnInterrupt({ fstat(dirFD, &dirInfo) }) == 0,
-              (dirInfo.st_mode & S_IFMT) == S_IFDIR else {
-            return .keepLegacy("\(current.lastPathComponent) is not a folder, so \(legacyName) stays in use")
+        guard TrustedDirectoryWalk.retryOnInterrupt({ fstat(dirFD, &dirInfo) }) == 0,
+              (dirInfo.st_mode & S_IFMT) == S_IFDIR,
+              dirInfo.st_dev == expectedIdentity.dev,
+              dirInfo.st_ino == expectedIdentity.ino else {
+            return .keepLegacy("\(name) is not the verified folder, so \(legacyName) stays in use")
         }
 
-        let dupFD = retryOnInterrupt { fcntl(dirFD, F_DUPFD_CLOEXEC, 0) }
+        let dupFD = TrustedDirectoryWalk.retryOnInterrupt { fcntl(dirFD, F_DUPFD_CLOEXEC, 0) }
         guard dupFD >= 0 else {
             let err = errno
-            return .keepLegacy("could not inspect \(current.lastPathComponent) (errno \(err)), "
-                + "so \(legacyName) stays in use")
+            return .keepLegacy("could not inspect \(name) (errno \(err)), so \(legacyName) stays in use")
         }
         guard let dirStream = fdopendir(dupFD) else {
             let err = errno
             close(dupFD)
-            return .keepLegacy("could not list \(current.lastPathComponent) (errno \(err)), "
-                + "so \(legacyName) stays in use")
+            return .keepLegacy("could not list \(name) (errno \(err)), so \(legacyName) stays in use")
         }
         defer { closedir(dirStream) }
 
@@ -362,23 +478,22 @@ enum NameMigration {
             guard let entry = readdir(dirStream) else {
                 let readErr = errno
                 if readErr != 0 {
-                    return .keepLegacy("could not list \(current.lastPathComponent) (errno \(readErr)), "
-                        + "so \(legacyName) stays in use")
+                    return .keepLegacy("could not list \(name) (errno \(readErr)), so \(legacyName) stays in use")
                 }
                 break
             }
-            let name = entryName(entry)
-            if name == "." || name == ".." { continue }
+            let itemName = entryName(entry)
+            if itemName == "." || itemName == ".." { continue }
 
             var entryInfo = stat()
-            let statOK = retryOnInterrupt {
-                fstatat(dirFD, name, &entryInfo, AT_SYMLINK_NOFOLLOW)
+            let statOK = TrustedDirectoryWalk.retryOnInterrupt {
+                fstatat(dirFD, itemName, &entryInfo, AT_SYMLINK_NOFOLLOW)
             } == 0
             let isRegularFile = statOK && (entryInfo.st_mode & S_IFMT) == S_IFREG
 
-            if historyFiles.contains(name) && isRegularFile {
+            if historyFiles.contains(itemName) && isRegularFile {
                 hasHistory = true
-            } else if name == ".DS_Store" && isRegularFile {
+            } else if itemName == ".DS_Store" && isRegularFile {
                 hasDSStore = true
             } else {
                 hasOtherEntry = true
@@ -389,13 +504,13 @@ enum NameMigration {
             return .holdsHistory
         }
         if hasOtherEntry {
-            return .keepLegacy("\(current.lastPathComponent) holds other files, so \(legacyName) stays in use")
+            return .keepLegacy("\(name) holds other files, so \(legacyName) stays in use")
         }
         if hasDSStore {
-            if retryOnInterrupt({ unlinkat(dirFD, ".DS_Store", 0) }) != 0 {
+            if TrustedDirectoryWalk.retryOnInterrupt({ unlinkat(dirFD, ".DS_Store", 0) }) != 0 {
                 let err = errno
                 if err != ENOENT {
-                    return .keepLegacy("could not clear the empty \(current.lastPathComponent) folder, so "
+                    return .keepLegacy("could not clear the empty \(name) folder, so "
                         + "\(legacyName) stays in use: errno \(err)")
                 }
             }
@@ -403,30 +518,17 @@ enum NameMigration {
         return .clearedForRemoval
     }
 
-    private static func normalizedPath(_ url: URL) -> String {
-        var path = url.path
-        while path.count > 1 && path.hasSuffix("/") {
-            path.removeLast()
-        }
-        return path
-    }
-
-    private static func retryOnInterrupt(_ body: () -> Int32) -> Int32 {
-        while true {
-            let result = body()
-            if result >= 0 || errno != EINTR {
-                return result
-            }
-        }
-    }
-
     /// Distinguishes genuinely missing (`ENOENT`) from links, folders, other
-    /// file types, and `lstat` errors (`EACCES`, `ELOOP`, `ENOTDIR`, etc.).
-    private static func entryState(_ url: URL) -> EntryState {
-        let path = normalizedPath(url)
+    /// file types, and `fstatat` errors (`EACCES`, `ELOOP`, `ENOTDIR`, etc.).
+    private static func entryState(inParentFD parentFD: Int32, name: String) -> EntryState {
         var info = stat()
-        if retryOnInterrupt({ lstat(path, &info) }) == 0 {
-            return .present(info.st_mode & S_IFMT)
+        if TrustedDirectoryWalk.retryOnInterrupt({
+            fstatat(parentFD, name, &info, AT_SYMLINK_NOFOLLOW)
+        }) == 0 {
+            return .present(
+                info.st_mode & S_IFMT,
+                TrustedDirectoryWalk.FileIdentity(dev: info.st_dev, ino: info.st_ino)
+            )
         }
         let err = errno
         return err == ENOENT ? .missing : .unreadable(err)
