@@ -1,4 +1,6 @@
 #if !MAS_BUILD
+import CryptoKit
+import Darwin
 import Foundation
 
 /// Safe, reversible local detector and auto-installer for documented AI coding
@@ -6,8 +8,7 @@ import Foundation
 ///
 /// Safety guarantees:
 /// - Never edits any file until the user explicitly chooses to connect a tool.
-/// - Never reads transcripts, credentials, prompts, or private config values
-///   during detection (checks only binary/folder existence).
+/// - Detects installed tools by existence and configured hooks by exact entry.
 /// - Stages Daybook's bundled read-only helpers into a stable per-user folder
 ///   (`~/Library/Application Support/Daybook/adapters/`) with `0700` directory
 ///   permissions so app updates never break configured paths.
@@ -25,6 +26,8 @@ struct AgentAdapterInstaller {
         case missingBundledHelper(String)
         case unreadableConfig(path: String)
         case writeFailed(path: String)
+        case unsafePath(path: String)
+        case conflict(path: String)
 
         var plainMessage: String {
             switch self {
@@ -35,6 +38,12 @@ struct AgentAdapterInstaller {
             case .unreadableConfig(let path):
                 let file = URL(fileURLWithPath: path).lastPathComponent
                 return "Could not update \(file) automatically because it has custom formatting. Use manual setup instead."
+            case .unsafePath(let path):
+                let file = URL(fileURLWithPath: path).lastPathComponent
+                return "Daybook can’t safely update \(file). Check for symbolic links or use manual setup."
+            case .conflict(let path):
+                let file = URL(fileURLWithPath: path).lastPathComponent
+                return "\(file) changed or contains a different plugin. Review it before trying again."
             case .writeFailed(let path):
                 let file = URL(fileURLWithPath: path).lastPathComponent
                 return "Could not save changes to \(file). Check file permissions and try again."
@@ -139,7 +148,7 @@ struct AgentAdapterInstaller {
         }
     }
 
-    // MARK: - Detection (Existence Checks Only — Never Reads Private Files)
+    // MARK: - Detection
 
     func detectAll() -> [DetectedTool] {
         AgentAdapterRegistry.descriptors.map { desc in
@@ -189,65 +198,89 @@ struct AgentAdapterInstaller {
     func isConfigured(adapterID: String) -> Bool {
         guard let url = configURL(for: adapterID) else { return false }
         if adapterID == "opencode" {
-            return fileManager.fileExists(atPath: url.appendingPathComponent("server.mjs").path)
+            let name = "server.mjs"
+            guard let data = try? Target(url.appendingPathComponent(name), create: false)?.data else { return false }
+            let receipt = try? pluginReceipt(create: false)
+            return ownsPluginFile(name, data: data, receipt: receipt?.hashes ?? [:])
         }
-        guard let data = try? Data(contentsOf: url),
-              let text = String(data: data, encoding: .utf8) else {
-            return false
-        }
-        switch adapterID {
-        case "antigravity":
-            return text.contains(Self.antigravityHookKey)
-        default:
-            return text.contains(Self.hookScriptName) && text.contains("--adapter \(adapterID)")
+        guard let data = try? Target(url, create: false)?.data,
+              let root = try? JSONSerialization.jsonObject(with: data) as? Object,
+              let hooks = root[hookKey(adapterID)] as? Object else { return false }
+        return hookEntries(for: adapterID).contains { entry in
+            guard let list = hooks[entry.event] as? [Any] else { return false }
+            return entry.removingOwned(from: list).changed
         }
     }
 
     // MARK: - Helper Staging
 
+    func resolveBundledFile(relativeResource: String, fallbackRepoRelative: String) -> URL? {
+        func regularFile(_ relative: String, in root: URL) -> URL? {
+            let parts = relative.components(separatedBy: "/")
+            guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.contains("\0") }) else { return nil }
+            var file = root
+            var info = stat()
+            guard lstat(root.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+            for (index, part) in parts.enumerated() {
+                file.appendPathComponent(part, isDirectory: index != parts.count - 1)
+                let kind = index == parts.count - 1 ? S_IFREG : S_IFDIR
+                guard lstat(file.path, &info) == 0, info.st_mode & S_IFMT == kind else { return nil }
+            }
+            let base = root.resolvingSymlinksInPath()
+            let canonical = file.resolvingSymlinksInPath()
+            guard canonical.path == base.path + "/" + relative else { return nil }
+            return canonical
+        }
+
+        #if DAYBOOK_VERIFICATION
+        // Only unbundled verification harnesses may explicitly opt into repo fixtures.
+        guard let root = bundledResourcesRoot else {
+            let cwd = URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true)
+            return regularFile(fallbackRepoRelative, in: cwd)
+        }
+        #else
+        guard let resources = Bundle.main.resourceURL?.resolvingSymlinksInPath() else { return nil }
+        let root = resources.appendingPathComponent("AgentAdapters", isDirectory: true)
+        #endif
+        return regularFile(relativeResource, in: root)
+    }
+
+    private func bundledData(_ name: String) throws -> Data {
+        let fallback = (name.hasPrefix("opencode/") ? "adapters/" : "scripts/") + name
+        guard let file = resolveBundledFile(relativeResource: name, fallbackRepoRelative: fallback),
+              let parent = try Target.openDirectory(file.deletingLastPathComponent(), create: false) else {
+            throw InstallError.missingBundledHelper(name)
+        }
+        defer { close(parent) }
+        let fd = openat(parent, file.lastPathComponent, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw InstallError.missingBundledHelper(name) }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd(),
+              !data.isEmpty, data.count == info.st_size else { throw InstallError.missingBundledHelper(name) }
+        return data
+    }
+
+    private static let pluginFiles = ["package.json", "server.mjs"]
+
     @discardableResult
     func stageBundledHelpers() -> Result<Void, InstallError> {
         do {
-            try fileManager.createDirectory(at: adaptersRoot,
-                                            withIntermediateDirectories: true,
-                                            attributes: [.posixPermissions: 0o700])
-            try fileManager.createDirectory(at: openCodePluginURL,
-                                            withIntermediateDirectories: true,
-                                            attributes: [.posixPermissions: 0o700])
+            let names = [Self.hookScriptName, Self.codexBridgeName] + Self.pluginFiles.map { "opencode/" + $0 }
+            let sources = try names.map { ($0, try bundledData($0)) }
+            let copies = try sources.map { name, bytes -> (Target, Data, mode_t) in
+                let url = adaptersRoot.appendingPathComponent(name)
+                guard let target = try Target(url, create: true) else { throw InstallError.writeFailed(path: url.path) }
+                return (target, bytes, name.hasSuffix(".py") ? 0o700 : 0o600)
+            }
+            for (target, bytes, mode) in copies {
+                try target.write(bytes, helperMode: mode)
+            }
+            return .success(())
         } catch {
-            return .failure(.writeFailed(path: adaptersRoot.path))
+            return .failure(error as? InstallError ?? .writeFailed(path: adaptersRoot.path))
         }
-
-        let copies: [(source: URL?, dest: URL, executable: Bool)] = [
-            (resolveBundledFile(relativeResource: Self.hookScriptName, fallbackRepoRelative: "scripts/\(Self.hookScriptName)"),
-             hookScriptURL, true),
-            (resolveBundledFile(relativeResource: Self.codexBridgeName, fallbackRepoRelative: "scripts/\(Self.codexBridgeName)"),
-             codexBridgeURL, true),
-            (resolveBundledFile(relativeResource: "opencode/package.json", fallbackRepoRelative: "adapters/opencode/package.json"),
-             openCodePluginURL.appendingPathComponent("package.json"), false),
-            (resolveBundledFile(relativeResource: "opencode/server.mjs", fallbackRepoRelative: "adapters/opencode/server.mjs"),
-             openCodePluginURL.appendingPathComponent("server.mjs"), false),
-        ]
-
-        for item in copies {
-            guard let src = item.source, let data = try? Data(contentsOf: src) else {
-                return .failure(.missingBundledHelper(item.dest.lastPathComponent))
-            }
-            if let existing = try? Data(contentsOf: item.dest), existing == data {
-                if item.executable {
-                    try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: item.dest.path)
-                }
-                continue
-            }
-            do {
-                try data.write(to: item.dest, options: .atomic)
-                try fileManager.setAttributes([.posixPermissions: item.executable ? 0o755 : 0o644],
-                                              ofItemAtPath: item.dest.path)
-            } catch {
-                return .failure(.writeFailed(path: item.dest.path))
-            }
-        }
-        return .success(())
     }
 
     // MARK: - Automatic Install & Uninstall
@@ -257,35 +290,15 @@ struct AgentAdapterInstaller {
         guard AgentAdapterRegistry.descriptor(for: adapterID)?.supportsAutomaticSetup == true else {
             return .failure(.unsupportedAutomaticSetup(adapterID))
         }
-        if case .failure(let err) = stageBundledHelpers() {
-            return .failure(err)
-        }
-        switch adapterID {
-        case "opencode": return installOpenCode()
-        case "claude-code": return installNestedHooks(adapterID: "claude-code", events: Self.claudeCodeEvents, matcherEvents: [], timeoutMs: nil, includeName: false)
-        case "codex-cli": return installNestedHooks(adapterID: "codex-cli", events: Self.codexCLIEvents, matcherEvents: ["PreToolUse", "PostToolUse"], timeoutMs: nil, includeName: false)
-        case "antigravity": return installAntigravity()
-        case "cursor": return installCursor()
-        case "gemini-cli": return installNestedHooks(adapterID: "gemini-cli", events: Self.geminiCLIEvents, matcherEvents: ["BeforeTool", "AfterTool"], timeoutMs: 5_000, includeName: true)
-        case "copilot": return installCopilot()
-        default: return .failure(.unsupportedAutomaticSetup(adapterID))
-        }
+        if case .failure(let err) = stageBundledHelpers() { return .failure(err) }
+        return adapterID == "opencode" ? updateOpenCode(install: true) : updateHooks(adapterID, install: true)
     }
 
     func uninstall(adapterID: String) -> Result<Void, InstallError> {
         guard AgentAdapterRegistry.descriptor(for: adapterID)?.supportsAutomaticSetup == true else {
             return .success(())
         }
-        switch adapterID {
-        case "opencode": return uninstallOpenCode()
-        case "claude-code": return uninstallNestedHooks(adapterID: "claude-code")
-        case "codex-cli": return uninstallNestedHooks(adapterID: "codex-cli")
-        case "antigravity": return uninstallAntigravity()
-        case "cursor": return uninstallCursor()
-        case "gemini-cli": return uninstallNestedHooks(adapterID: "gemini-cli")
-        case "copilot": return uninstallCopilot()
-        default: return .success(())
-        }
+        return adapterID == "opencode" ? updateOpenCode(install: false) : updateHooks(adapterID, install: false)
     }
 
     // MARK: - Event Lists
@@ -316,303 +329,375 @@ struct AgentAdapterInstaller {
         "postToolUseFailure", "notification", "agentStop", "errorOccurred", "sessionEnd"
     ]
 
-    // MARK: - Per-Tool Implementations
+    // MARK: - OpenCode
 
-    /// Installs Daybook's OpenCode v2 read-only server plugin into OpenCode's
-    /// auto-discovered global plugins folder (`~/.config/opencode/plugins/daybook-agent-activity/`).
-    /// Avoids editing `opencode.json` altogether, so custom JSONC comments are never disturbed.
-    private func installOpenCode() -> Result<Void, InstallError> {
-        guard let pluginDir = configURL(for: "opencode") else {
-            return .failure(.unsupportedAutomaticSetup("opencode"))
+    /// Record the exact files installed across app upgrades. Pre-receipt
+    /// installations are recognised only by byte equality with this build.
+    private func pluginReceipt(create: Bool) throws -> (file: Target?, hashes: [String: Data]) {
+        let url = adaptersRoot.appendingPathComponent("opencode-receipt.json")
+        let target = try Target(url, create: create)
+        guard let bytes = target?.data else { return (target, [:]) }
+        guard let hashes = try? JSONDecoder().decode([String: Data].self, from: bytes) else {
+            throw InstallError.unreadableConfig(path: url.path)
         }
-        let pkgSrc = openCodePluginURL.appendingPathComponent("package.json")
-        let srvSrc = openCodePluginURL.appendingPathComponent("server.mjs")
-        guard let pkgData = try? Data(contentsOf: pkgSrc),
-              let srvData = try? Data(contentsOf: srvSrc) else {
-            return .failure(.missingBundledHelper("opencode/server.mjs"))
-        }
+        return (target, hashes)
+    }
+
+    private func ownsPluginFile(_ name: String, data: Data, receipt: [String: Data]) -> Bool {
+        if let hash = receipt[name] { return hash == Data(SHA256.hash(data: data)) }
+        return data == (try? bundledData("opencode/" + name))
+    }
+
+    private func updateOpenCode(install: Bool) -> Result<Void, InstallError> {
+        guard let dir = configURL(for: "opencode") else { return .failure(.unsupportedAutomaticSetup("opencode")) }
         do {
-            try fileManager.createDirectory(at: pluginDir, withIntermediateDirectories: true)
-            try pkgData.write(to: pluginDir.appendingPathComponent("package.json"), options: .atomic)
-            try srvData.write(to: pluginDir.appendingPathComponent("server.mjs"), options: .atomic)
-            return .success(())
+            let receipt = try pluginReceipt(create: install)
+            var updates: [(Target, Data?)] = []
+            var hashes: [String: Data] = [:]
+            // Inspect both destinations before writing either one.
+            for name in Self.pluginFiles {
+                let url = dir.appendingPathComponent(name)
+                guard let target = try Target(url, create: install) else { continue }
+                if let existing = target.data, !ownsPluginFile(name, data: existing, receipt: receipt.hashes) {
+                    if install { throw InstallError.conflict(path: url.path) }
+                    continue
+                }
+                if install {
+                    let data = try bundledData("opencode/" + name)
+                    hashes[name] = Data(SHA256.hash(data: data))
+                    updates.append((target, data))
+                } else if target.data != nil {
+                    updates.append((target, nil))
+                }
+            }
+            for (target, bytes) in updates {
+                if let bytes { try target.write(bytes) } else { try target.remove() }
+            }
+            if install {
+                try receipt.file?.write(JSONEncoder().encode(hashes), helperMode: 0o600)
+                return .success(())
+            }
+            try receipt.file?.remove()
+            if !updates.isEmpty, let parent = try Target.openDirectory(dir.deletingLastPathComponent(), create: false) {
+                defer { close(parent) }
+                // rmdir semantics: never enumerate or recursively delete user files.
+                if unlinkat(parent, dir.lastPathComponent, AT_REMOVEDIR) != 0 && errno != ENOTEMPTY && errno != ENOENT {
+                    throw InstallError.writeFailed(path: dir.path)
+                }
+            }
         } catch {
-            return .failure(.writeFailed(path: pluginDir.path))
+            return .failure(error as? InstallError ?? .writeFailed(path: dir.path))
         }
-    }
-
-    private func uninstallOpenCode() -> Result<Void, InstallError> {
-        if let pluginDir = configURL(for: "opencode"),
-           fileManager.fileExists(atPath: pluginDir.path) {
-            do {
-                try fileManager.removeItem(at: pluginDir)
-            } catch {
-                return .failure(.writeFailed(path: pluginDir.path))
+        let legacy = homeDirectory.appendingPathComponent(".config/opencode/opencode.json")
+        return updateJSONObject(at: legacy, createIfMissing: false) { root in
+            guard var plugins = root["plugins"] as? [Any] else { return .success(false) }
+            let before = plugins.count
+            plugins.removeAll { item in
+                guard let path = item as? String else { return false }
+                return path == openCodePluginURL.path || path == openCodePluginURL.path + "/"
             }
-        }
-        // Also cleanly remove any legacy Daybook entry from opencode.json if present.
-        let legacyConfig = homeDirectory.appendingPathComponent(".config/opencode/opencode.json")
-        if fileManager.fileExists(atPath: legacyConfig.path) {
-            _ = updateJSONObject(at: legacyConfig, createIfMissing: false) { root in
-                guard var plugins = root["plugins"] as? [Any] else { return .success(false) }
-                let before = plugins.count
-                plugins.removeAll { isDaybookOpenCodePlugin($0) }
-                guard plugins.count != before else { return .success(false) }
-                root["plugins"] = plugins
-                return .success(true)
-            }
-        }
-        return .success(())
-    }
-
-    private func isDaybookOpenCodePlugin(_ value: Any) -> Bool {
-        guard let str = value as? String else { return false }
-        return str == openCodePluginURL.path
-            || str.hasSuffix("/Daybook/adapters/opencode")
-            || str.hasSuffix("/Daybook/adapters/opencode/")
-    }
-
-    private func installNestedHooks(adapterID: String,
-                                    events: [String],
-                                    matcherEvents: Set<String>,
-                                    timeoutMs: Int?,
-                                    includeName: Bool) -> Result<Void, InstallError> {
-        guard let url = configURL(for: adapterID) else { return .failure(.unsupportedAutomaticSetup(adapterID)) }
-        let cmd = hookCommand(for: adapterID)
-        return updateJSONObject(at: url, createIfMissing: true) { root in
-            var hooks: [String: Any]
-            if let existing = root["hooks"] {
-                guard let dict = existing as? [String: Any] else { return .failure(.unreadableConfig(path: url.path)) }
-                hooks = dict
-            } else {
-                hooks = [:]
-            }
-            for event in events {
-                var groups = (hooks[event] as? [Any]) ?? []
-                groups = stripDaybookNestedGroups(from: groups, adapterID: adapterID)
-                var handler: [String: Any] = ["type": "command", "command": cmd]
-                if let timeoutMs { handler["timeout"] = timeoutMs } else { handler["timeout"] = 5 }
-                if includeName { handler["name"] = Self.antigravityHookKey }
-                var group: [String: Any] = ["hooks": [handler]]
-                if matcherEvents.contains(event) { group["matcher"] = "*" }
-                groups.append(group)
-                hooks[event] = groups
-            }
-            root["hooks"] = hooks
+            guard before != plugins.count else { return .success(false) }
+            root["plugins"] = plugins
             return .success(true)
         }
     }
 
-    private func uninstallNestedHooks(adapterID: String) -> Result<Void, InstallError> {
-        guard let url = configURL(for: adapterID) else { return .success(()) }
-        return updateJSONObject(at: url, createIfMissing: false) { root in
-            guard var hooks = root["hooks"] as? [String: Any] else { return .success(false) }
+    // MARK: - Hook ownership
+
+    /// Installation, detection and removal share the same event and exact
+    /// handler. A name, a command substring or a customised entry isn't ours.
+    private struct HookEntry {
+        let event: String
+        let handler: Object
+        let nested: Bool
+        let matcher: Bool
+
+        var item: Object {
+            guard nested else { return handler }
+            var group: Object = ["hooks": [handler]]
+            if matcher { group["matcher"] = "*" }
+            return group
+        }
+
+        func removingOwned(from entries: [Any]) -> (list: [Any], changed: Bool) {
             var changed = false
-            for (event, value) in hooks {
-                guard let groups = value as? [Any] else { continue }
-                let cleaned = stripDaybookNestedGroups(from: groups, adapterID: adapterID)
-                if cleaned.count != groups.count || !jsonArraysEqual(cleaned, groups) {
+            let remaining = entries.compactMap { entry -> Any? in
+                guard var group = entry as? Object else { return entry }
+                if !nested {
+                    guard sameJSON(group, handler) else { return entry }
                     changed = true
-                    if cleaned.isEmpty {
-                        hooks.removeValue(forKey: event)
-                    } else {
-                        hooks[event] = cleaned
+                    return nil
+                }
+                guard let handlers = group["hooks"] as? [Any] else { return entry }
+                let kept = handlers.filter { !sameJSON($0, handler) }
+                guard kept.count != handlers.count else { return entry }
+                changed = true
+                group["hooks"] = kept
+                if kept.isEmpty && group.keys.count == (matcher ? 2 : 1)
+                    && (!matcher || group["matcher"] as? String == "*") { return nil }
+                return group
+            }
+            return (remaining, changed)
+        }
+    }
+
+    // Unlike NSNumber equality, JSON distinguishes false from 0 and true from 1.
+    private static func sameJSON(_ lhs: Any, _ rhs: Object) -> Bool {
+        guard let dict = lhs as? Object, dict.keys == rhs.keys,
+              let left = try? JSONSerialization.data(withJSONObject: dict, options: .sortedKeys),
+              let right = try? JSONSerialization.data(withJSONObject: rhs, options: .sortedKeys) else { return false }
+        return left == right
+    }
+
+    private func hookKey(_ id: String) -> String {
+        id == "antigravity" ? Self.antigravityHookKey : "hooks"
+    }
+
+    private func hookEntries(for id: String) -> [HookEntry] {
+        let cmd = hookCommand(for: id)
+        let events: [String]
+        let matchers: Set<String>
+        switch id {
+        case "claude-code": events = Self.claudeCodeEvents; matchers = []
+        case "codex-cli": events = Self.codexCLIEvents; matchers = ["PreToolUse", "PostToolUse"]
+        case "gemini-cli": events = Self.geminiCLIEvents; matchers = ["BeforeTool", "AfterTool"]
+        case "antigravity":
+            events = ["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "PostInvocation", "Stop"]
+            matchers = ["PreToolUse", "PostToolUse"]
+        case "cursor": events = Self.cursorEvents; matchers = []
+        case "copilot": events = Self.copilotEvents; matchers = []
+        default: return []
+        }
+        return events.map { event in
+            let matcher = matchers.contains(event)
+            let handler: Object
+            switch id {
+            case "copilot": handler = ["type": "command", "bash": cmd]
+            case "cursor": handler = ["command": cmd, "timeout": 5, "failClosed": false]
+            case "gemini-cli":
+                handler = ["type": "command", "command": cmd, "timeout": 5_000, "name": Self.antigravityHookKey]
+            default:
+                let preTool = id == "antigravity" && event == "PreToolUse"
+                handler = ["type": "command", "command": preTool ? cmd + " --event PreToolUse" : cmd, "timeout": 5]
+            }
+            let nested = matcher || (id != "cursor" && id != "copilot" && id != "antigravity")
+            return HookEntry(event: event, handler: handler, nested: nested, matcher: matcher)
+        }
+    }
+
+    private func updateHooks(_ id: String, install: Bool) -> Result<Void, InstallError> {
+        let entries = hookEntries(for: id)
+        guard let url = configURL(for: id), !entries.isEmpty else { return .failure(.unsupportedAutomaticSetup(id)) }
+        let key = hookKey(id)
+        return updateJSONObject(at: url, createIfMissing: install) { root in
+            guard var hooks = (root[key] ?? Object()) as? Object else { return .failure(.unreadableConfig(path: url.path)) }
+            if !install && (id == "copilot" || id == "antigravity") {
+                var owned: Object = [:]
+                for entry in entries { owned[entry.event] = [entry.item] }
+                if id == "copilot" && Self.sameJSON(root, ["version": 1, key: owned]) {
+                    root.removeAll()
+                    return .success(true)
+                }
+                owned["enabled"] = true
+                if id == "antigravity" && Self.sameJSON(hooks, owned) {
+                    root.removeValue(forKey: key)
+                    return .success(true)
+                }
+            }
+            var changed = false
+            for entry in entries {
+                guard var list = (hooks[entry.event] ?? [Any]()) as? [Any] else {
+                    return .failure(.unreadableConfig(path: url.path))
+                }
+                let cleaned = entry.removingOwned(from: list)
+                if install {
+                    guard !cleaned.changed else { continue }
+                    list.append(entry.item)
+                } else {
+                    guard cleaned.changed else { continue }
+                    list = cleaned.list
+                }
+                changed = true
+                hooks[entry.event] = list.isEmpty ? nil : list
+            }
+            guard changed else { return .success(false) }
+            if install && (id == "copilot" || id == "cursor") && root["version"] == nil {
+                root["version"] = 1
+            }
+            if install && id == "antigravity" && root[key] == nil {
+                hooks["enabled"] = true
+            }
+            // Preserve shared documents even if the last owned handler is gone.
+            root[key] = hooks.isEmpty && id != "copilot" && id != "antigravity" ? nil : hooks
+            return .success(true)
+        }
+    }
+
+    // MARK: - Descriptor-relative reads, writes and removals
+
+    /// Keep the parent pinned across the whole read/modify/write. Walk one
+    /// component at a time so even a swapped ancestor cannot redirect a write.
+    private final class Target {
+        let url: URL
+        let parent: Int32
+        private let original: Snapshot?
+        var data: Data? { original?.data }
+
+        init?(_ url: URL, create: Bool) throws {
+            guard let directory = try Self.openDirectory(url.deletingLastPathComponent(), create: create) else { return nil }
+            do {
+                original = try Self.snapshot(url, in: directory)
+            } catch {
+                close(directory)
+                throw error
+            }
+            self.url = url
+            parent = directory
+        }
+
+        deinit { close(parent) }
+
+        static func openDirectory(_ directory: URL, create: Bool) throws -> Int32? {
+            var parts = directory.pathComponents
+            guard parts.first == "/", !parts.contains("..") else { throw InstallError.unsafePath(path: directory.path) }
+            parts.removeFirst()
+            // macOS spells its system temporary directories both ways.
+            if parts.first == "var" || parts.first == "tmp" { parts.insert("private", at: 0) }
+            let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+            var fd = open("/", flags)
+            guard fd >= 0 else { throw InstallError.unreadableConfig(path: directory.path) }
+            for part in parts {
+                var child = openat(fd, part, flags)
+                if child < 0 && errno == ENOENT {
+                    guard create else { close(fd); return nil }
+                    guard mkdirat(fd, part, 0o700) == 0 || errno == EEXIST else {
+                        close(fd)
+                        throw InstallError.writeFailed(path: directory.path)
                     }
+                    child = openat(fd, part, flags)
+                }
+                close(fd)
+                guard child >= 0 else { throw InstallError.unsafePath(path: directory.path) }
+                fd = child
+            }
+            return fd
+        }
+
+        private struct Snapshot: Equatable {
+            let device: dev_t
+            let inode: ino_t
+            let mode: mode_t
+            let modified: timespec
+            let changed: timespec
+            let data: Data
+
+            static func == (lhs: Snapshot, rhs: Snapshot) -> Bool {
+                lhs.device == rhs.device && lhs.inode == rhs.inode && lhs.mode == rhs.mode
+                    && lhs.modified.tv_sec == rhs.modified.tv_sec && lhs.modified.tv_nsec == rhs.modified.tv_nsec
+                    && lhs.changed.tv_sec == rhs.changed.tv_sec && lhs.changed.tv_nsec == rhs.changed.tv_nsec
+                    && lhs.data == rhs.data
+            }
+        }
+
+        private static func snapshot(_ url: URL, in parent: Int32) throws -> Snapshot? {
+            let name = url.lastPathComponent
+            var entry = stat()
+            // fstatat with AT_SYMLINK_NOFOLLOW is lstat relative to the pinned directory.
+            guard fstatat(parent, name, &entry, AT_SYMLINK_NOFOLLOW) == 0 else {
+                if errno == ENOENT { return nil }
+                throw InstallError.unreadableConfig(path: url.path)
+            }
+            guard entry.st_mode & S_IFMT == S_IFREG, entry.st_nlink == 1 else {
+                throw InstallError.unsafePath(path: url.path)
+            }
+            let fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { throw InstallError.unreadableConfig(path: url.path) }
+            defer { close(fd) }
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                  info.st_dev == entry.st_dev, info.st_ino == entry.st_ino, info.st_nlink == 1,
+                  info.st_uid == geteuid() else { throw InstallError.unsafePath(path: url.path) }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+            let bytes = try handle.readToEnd() ?? Data()
+            guard bytes.count == info.st_size else { throw InstallError.conflict(path: url.path) }
+            return Snapshot(device: info.st_dev, inode: info.st_ino, mode: info.st_mode & 0o7777,
+                            modified: info.st_mtimespec, changed: info.st_ctimespec, data: bytes)
+        }
+
+        private func checkUnchanged() throws {
+            guard let current = try Self.openDirectory(url.deletingLastPathComponent(), create: false) else {
+                throw InstallError.conflict(path: url.path)
+            }
+            defer { close(current) }
+            var pinned = stat(), live = stat()
+            guard fstat(parent, &pinned) == 0, fstat(current, &live) == 0,
+                  pinned.st_dev == live.st_dev, pinned.st_ino == live.st_ino,
+                  try Self.snapshot(url, in: parent) == original else { throw InstallError.conflict(path: url.path) }
+        }
+
+        func remove() throws {
+            guard original != nil else { return }
+            try checkUnchanged()
+            guard unlinkat(parent, url.lastPathComponent, 0) == 0 else { throw InstallError.writeFailed(path: url.path) }
+        }
+
+        func write(_ bytes: Data, helperMode: mode_t? = nil) throws {
+            let mode = helperMode ?? ((original?.mode ?? 0o600) & 0o666)
+            if helperMode != nil {
+                var directory = stat()
+                guard fstat(parent, &directory) == 0, directory.st_uid == geteuid(),
+                      directory.st_mode & 0o077 == 0 || fchmod(parent, 0o700) == 0 else {
+                    throw InstallError.unsafePath(path: url.deletingLastPathComponent().path)
                 }
             }
-            guard changed else { return .success(false) }
-            if hooks.isEmpty {
-                root.removeValue(forKey: "hooks")
-            } else {
-                root["hooks"] = hooks
-            }
-            return .success(true)
-        }
-    }
-
-    private func stripDaybookNestedGroups(from groups: [Any], adapterID: String) -> [Any] {
-        var result: [Any] = []
-        for item in groups {
-            guard var group = item as? [String: Any],
-                  let handlers = group["hooks"] as? [Any] else {
-                result.append(item)
-                continue
-            }
-            let remaining = handlers.filter { !isDaybookHookHandler($0, adapterID: adapterID) }
-            if !remaining.isEmpty {
-                group["hooks"] = remaining
-                result.append(group)
+            if original?.mode == mode && data == bytes { return try checkUnchanged() }
+            let temporary = ".daybook-\(UUID().uuidString)"
+            let fd = openat(parent, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+            guard fd >= 0 else { throw InstallError.writeFailed(path: url.path) }
+            defer { unlinkat(parent, temporary, 0) }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            try handle.write(contentsOf: bytes)
+            guard fchmod(fd, mode) == 0 else { throw InstallError.writeFailed(path: url.path) }
+            try handle.close()
+            try checkUnchanged()
+            let flags = original == nil ? UInt32(RENAME_EXCL) : 0
+            guard renameatx_np(parent, temporary, parent, url.lastPathComponent, flags) == 0 else {
+                if errno == EEXIST { throw InstallError.conflict(path: url.path) }
+                throw InstallError.writeFailed(path: url.path)
             }
         }
-        return result
-    }
-
-    private func isDaybookHookHandler(_ item: Any, adapterID: String) -> Bool {
-        guard let dict = item as? [String: Any] else { return false }
-        let cmd = (dict["command"] as? String) ?? (dict["bash"] as? String) ?? ""
-        return cmd.contains(Self.hookScriptName) && cmd.contains("--adapter \(adapterID)")
-    }
-
-    private func installAntigravity() -> Result<Void, InstallError> {
-        guard let url = configURL(for: "antigravity") else { return .failure(.unsupportedAutomaticSetup("antigravity")) }
-        let cmd = hookCommand(for: "antigravity")
-        let preToolCmd = cmd + " --event PreToolUse"
-        let handler: [String: Any] = ["type": "command", "command": cmd, "timeout": 5]
-        let preToolGrouped: [[String: Any]] = [["matcher": "*", "hooks": [["type": "command", "command": preToolCmd, "timeout": 5]]]]
-        let postToolGrouped: [[String: Any]] = [["matcher": "*", "hooks": [handler]]]
-        let groupConfig: [String: Any] = [
-            "enabled": true,
-            "SessionStart": [handler],
-            "PreInvocation": [handler],
-            "PreToolUse": preToolGrouped,
-            "PostToolUse": postToolGrouped,
-            "PostInvocation": [handler],
-            "Stop": [handler],
-        ]
-        return updateJSONObject(at: url, createIfMissing: true) { root in
-            root[Self.antigravityHookKey] = groupConfig
-            return .success(true)
-        }
-    }
-
-    private func uninstallAntigravity() -> Result<Void, InstallError> {
-        guard let url = configURL(for: "antigravity") else { return .success(()) }
-        return updateJSONObject(at: url, createIfMissing: false) { root in
-            guard root[Self.antigravityHookKey] != nil else { return .success(false) }
-            root.removeValue(forKey: Self.antigravityHookKey)
-            return .success(true)
-        }
-    }
-
-    private func installCursor() -> Result<Void, InstallError> {
-        guard let url = configURL(for: "cursor") else { return .failure(.unsupportedAutomaticSetup("cursor")) }
-        let cmd = hookCommand(for: "cursor")
-        return updateJSONObject(at: url, createIfMissing: true) { root in
-            if root["version"] == nil { root["version"] = 1 }
-            var hooks: [String: Any]
-            if let existing = root["hooks"] {
-                guard let dict = existing as? [String: Any] else { return .failure(.unreadableConfig(path: url.path)) }
-                hooks = dict
-            } else {
-                hooks = [:]
-            }
-            let entry: [String: Any] = ["command": cmd, "timeout": 5, "failClosed": false]
-            for event in Self.cursorEvents {
-                var list = (hooks[event] as? [Any]) ?? []
-                list.removeAll { isDaybookHookHandler($0, adapterID: "cursor") }
-                list.append(entry)
-                hooks[event] = list
-            }
-            root["hooks"] = hooks
-            return .success(true)
-        }
-    }
-
-    private func uninstallCursor() -> Result<Void, InstallError> {
-        guard let url = configURL(for: "cursor") else { return .success(()) }
-        return updateJSONObject(at: url, createIfMissing: false) { root in
-            guard var hooks = root["hooks"] as? [String: Any] else { return .success(false) }
-            var changed = false
-            for (event, value) in hooks {
-                guard var list = value as? [Any] else { continue }
-                let before = list.count
-                list.removeAll { isDaybookHookHandler($0, adapterID: "cursor") }
-                if list.count != before {
-                    changed = true
-                    if list.isEmpty { hooks.removeValue(forKey: event) }
-                    else { hooks[event] = list }
-                }
-            }
-            guard changed else { return .success(false) }
-            root["hooks"] = hooks
-            return .success(true)
-        }
-    }
-
-    private func installCopilot() -> Result<Void, InstallError> {
-        guard let url = configURL(for: "copilot") else { return .failure(.unsupportedAutomaticSetup("copilot")) }
-        let cmd = hookCommand(for: "copilot")
-        var hooks: [String: Any] = [:]
-        for event in Self.copilotEvents {
-            hooks[event] = [["type": "command", "bash": cmd]]
-        }
-        let payload: [String: Any] = ["version": 1, "hooks": hooks]
-        return writeJSONObject(payload, to: url)
-    }
-
-    private func uninstallCopilot() -> Result<Void, InstallError> {
-        guard let url = configURL(for: "copilot"),
-              fileManager.fileExists(atPath: url.path) else {
-            return .success(())
-        }
-        // Only remove the file if it belongs to Daybook.
-        if let text = try? String(contentsOf: url, encoding: .utf8),
-           text.contains(Self.hookScriptName) {
-            do {
-                try fileManager.removeItem(at: url)
-            } catch {
-                return .failure(.writeFailed(path: url.path))
-            }
-        }
-        return .success(())
     }
 
     // MARK: - Safe JSON File I/O
 
-    private func updateJSONObject(at url: URL,
-                                  createIfMissing: Bool,
-                                  mutate: (inout [String: Any]) -> Result<Bool, InstallError>) -> Result<Void, InstallError> {
-        var root: [String: Any]
-        if fileManager.fileExists(atPath: url.path) {
-            guard let data = try? Data(contentsOf: url) else {
-                return .failure(.unreadableConfig(path: url.path))
-            }
-            if data.isEmpty || String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
-                root = [:]
-            } else if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                root = obj
-            } else {
-                return .failure(.unreadableConfig(path: url.path))
-            }
-        } else {
-            guard createIfMissing else { return .success(()) }
-            root = [:]
-        }
+    private typealias Object = [String: Any]
 
-        switch mutate(&root) {
-        case .failure(let err):
-            return .failure(err)
-        case .success(let dirty):
-            guard dirty else { return .success(()) }
-            return writeJSONObject(root, to: url)
-        }
-    }
-
-    private func writeJSONObject(_ object: [String: Any], to url: URL) -> Result<Void, InstallError> {
-        let parent = url.deletingLastPathComponent()
+    func updateJSONObject(at url: URL, createIfMissing: Bool,
+                          mutate: (inout [String: Any]) -> Result<Bool, InstallError>) -> Result<Void, InstallError> {
         do {
-            try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
-            let existingPerms = (try? fileManager.attributesOfItem(atPath: url.path)[.posixPermissions]) as? NSNumber
-            var data = try JSONSerialization.data(
-                withJSONObject: object,
-                options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            data.append(UInt8(ascii: "\n"))
-            try data.write(to: url, options: .atomic)
-            if let existingPerms {
-                try? fileManager.setAttributes([.posixPermissions: existingPerms.intValue], ofItemAtPath: url.path)
+            guard let target = try Target(url, create: createIfMissing) else { return .success(()) }
+            var root: Object = [:]
+            if let data = target.data {
+                guard let object = try? JSONSerialization.jsonObject(with: data) as? Object else {
+                    return .failure(.unreadableConfig(path: url.path))
+                }
+                root = object
+            } else if !createIfMissing {
+                return .success(())
+            }
+            guard try mutate(&root).get() else { return .success(()) }
+            if !createIfMissing && root.isEmpty && url == configURL(for: "copilot") {
+                try target.remove()
+            } else {
+                var bytes = try JSONSerialization.data(withJSONObject: root,
+                                                       options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+                bytes.append(UInt8(ascii: "\n"))
+                try target.write(bytes)
             }
             return .success(())
         } catch {
-            return .failure(.writeFailed(path: url.path))
+            return .failure(error as? InstallError ?? .writeFailed(path: url.path))
         }
-    }
-
-    private func jsonArraysEqual(_ lhs: [Any], _ rhs: [Any]) -> Bool {
-        guard let a = try? JSONSerialization.data(withJSONObject: lhs, options: [.sortedKeys]),
-              let b = try? JSONSerialization.data(withJSONObject: rhs, options: [.sortedKeys]) else {
-            return false
-        }
-        return a == b
     }
 
     // MARK: - Path Helpers
@@ -630,17 +715,6 @@ struct AgentAdapterInstaller {
     private func directoryExists(_ url: URL) -> Bool {
         var isDir: ObjCBool = false
         return fileManager.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
-    }
-
-    private func resolveBundledFile(relativeResource: String, fallbackRepoRelative: String) -> URL? {
-        if let root = bundledResourcesRoot {
-            let candidate = root.appendingPathComponent(relativeResource)
-            if fileManager.fileExists(atPath: candidate.path) { return candidate }
-        }
-        let cwdCandidate = URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true)
-            .appendingPathComponent(fallbackRepoRelative)
-        if fileManager.fileExists(atPath: cwdCandidate.path) { return cwdCandidate }
-        return nil
     }
 }
 #endif
