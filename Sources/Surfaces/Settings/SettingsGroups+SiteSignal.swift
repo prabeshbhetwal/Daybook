@@ -25,6 +25,31 @@ struct SiteSignalSection: View {
     var body: some View { SiteSignalPanel(groups: groups, model: model, onDeviceAI: onDeviceAI) }
 }
 
+/// Pure visibility predicates for `SiteSignalPanel` so stored consent and
+/// remembered sites always remain withdrawable and deletable even on macOS
+/// versions where the live browser-tab signal is unavailable.
+enum SiteSignalPanelVisibility {
+    static func showsMainSwitch(for model: SiteSignalModel) -> Bool {
+        model.state != .unavailable || model.canChangeSwitch
+    }
+
+    static func showsRememberToggle(for model: SiteSignalModel) -> Bool {
+        model.state != .unavailable || model.remembers
+    }
+
+    static func showsRememberedSitesList(for model: SiteSignalModel) -> Bool {
+        model.remembers || !model.rememberedSites.isEmpty
+    }
+
+    static func showsForgetControls(for model: SiteSignalModel) -> Bool {
+        model.remembers || !model.rememberedSites.isEmpty
+    }
+
+    static func showsPanel(for model: SiteSignalModel) -> Bool {
+        showsMainSwitch(for: model) || showsForgetControls(for: model)
+    }
+}
+
 private struct SiteSignalPanel: View {
     let groups: SettingsGroups
     @ObservedObject var model: SiteSignalModel
@@ -34,43 +59,55 @@ private struct SiteSignalPanel: View {
         #if MAS_BUILD
         EmptyView()
         #else
-        // Hide completely on unsupported macOS versions unless stored consent
-        // exists to withdraw — avoids permanently disabled switches and fake pills.
-        if model.state != .unavailable || model.canChangeSwitch {
+        // Hide completely on unsupported macOS versions unless stored consent or
+        // remembered-site data exists to withdraw or delete.
+        if SiteSignalPanelVisibility.showsPanel(for: model) {
+            let showMainSwitch = SiteSignalPanelVisibility.showsMainSwitch(for: model)
+            let showRememberSection = model.state != .unavailable || SiteSignalPanelVisibility.showsForgetControls(for: model)
             SurfacePanel(title: "Site signal", layout: groups.layout) {
-                groups.toggleRow("Read the kind of site in the front browser tab", detail: model.stateText,
-                                 isOn: $model.isOn)
-                    .disabled(!model.canChangeSwitch)
-                if model.state == .awaitingPermission {
-                    groups.explanation("Nothing is read until Daybook is allowed in Privacy & Security › Accessibility.")
-                    AccessibilityFixBox(onOpenSettings: model.openAccessibilitySettings, compact: false)
-                }
-                if model.canChangeApps {
-                    groups.rowDivider
-                    let enabledNames = model.enabledAppNames
-                    let detail = enabledNames.isEmpty ? nil : enabledNames.joined(separator: ", ")
-                    groups.preferenceRow("Apps Daybook reads", detail: detail) {
-                        Button("Change Apps…") { model.changeApps(from: .siteSignalPanel) }
-                            .buttonStyle(.bordered)
-                            .accessibilityHint("Chooses the apps whose front tab Daybook reads")
+                if showMainSwitch {
+                    groups.toggleRow("Read the kind of site in the front browser tab", detail: model.stateText,
+                                     isOn: $model.isOn)
+                        .disabled(!model.canChangeSwitch)
+                    if model.state == .awaitingPermission {
+                        groups.explanation("Nothing is read until Daybook is allowed in Privacy & Security › Accessibility.")
+                        AccessibilityFixBox(onOpenSettings: model.openAccessibilitySettings, compact: false)
+                    }
+                    if model.canChangeApps {
+                        groups.rowDivider
+                        let enabledNames = model.enabledAppNames
+                        let detail = enabledNames.isEmpty ? nil : enabledNames.joined(separator: ", ")
+                        groups.preferenceRow("Apps Daybook reads", detail: detail) {
+                            Button("Change Apps…") { model.changeApps(from: .siteSignalPanel) }
+                                .buttonStyle(.bordered)
+                                .accessibilityHint("Chooses the apps whose front tab Daybook reads")
+                        }
                     }
                 }
-                if model.state != .unavailable {
-                    groups.rowDivider
-                    groups.toggleRow("Remember sites", detail: SiteSignalConstants.rememberDisclosure, isOn: $model.remembers)
-                        .disabled(!model.canChangeRemembers)
-                        .confirmationDialog(SiteSignalModel.forgetTitle(model.pendingForgetCount ?? 0),
-                                            isPresented: Binding(get: { model.pendingForgetCount != nil },
-                                                                 set: { if !$0 { model.cancelForgetSites() } }),
-                                            titleVisibility: .visible) {
-                            Button("Delete", role: .destructive, action: model.confirmForgetSites)
-                            Button("Cancel", role: .cancel, action: model.cancelForgetSites)
-                        } message: {
-                            Text("Turning off Remember sites deletes the list. This cannot be undone.")
-                        }
-                    if model.remembers { rememberedSites }
-                    groups.rowDivider
-                    whatDaybookSees
+                if showRememberSection {
+                    if showMainSwitch {
+                        groups.rowDivider
+                    }
+                    if SiteSignalPanelVisibility.showsRememberToggle(for: model) {
+                        groups.toggleRow("Remember sites", detail: SiteSignalConstants.rememberDisclosure, isOn: $model.remembers)
+                            .disabled(!model.canChangeRemembers)
+                            .confirmationDialog(SiteSignalModel.forgetTitle(model.pendingForgetCount ?? 0),
+                                                isPresented: Binding(get: { model.pendingForgetCount != nil },
+                                                                     set: { if !$0 { model.cancelForgetSites() } }),
+                                                titleVisibility: .visible) {
+                                Button("Delete", role: .destructive, action: model.confirmForgetSites)
+                                Button("Cancel", role: .cancel, action: model.cancelForgetSites)
+                            } message: {
+                                Text("Turning off Remember sites deletes the list. This cannot be undone.")
+                            }
+                    }
+                    if SiteSignalPanelVisibility.showsRememberedSitesList(for: model) {
+                        rememberedSites
+                    }
+                    if model.state != .unavailable {
+                        groups.rowDivider
+                        whatDaybookSees
+                    }
                 }
             }
             .sheet(isPresented: Binding(get: { model.isPresentingSheet(on: .siteSignalPanel) },
@@ -102,32 +139,49 @@ private struct SiteSignalPanel: View {
                     .accessibilityLabel("Remove \(site.name)")
             }
         }
-        HStack(spacing: Tokens.Space.s) {
-            TextField("Site, such as example.com", text: $model.newSite)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(model.addSite)
-                .onExitCommand {
-                    if !model.newSite.isEmpty { model.newSite = "" }
+        if model.state != .unavailable && model.remembers {
+            HStack(spacing: Tokens.Space.s) {
+                TextField("Site, such as example.com", text: $model.newSite)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(model.addSite)
+                    .onExitCommand {
+                        if !model.newSite.isEmpty { model.newSite = "" }
+                    }
+                    .accessibilityLabel("Site to remember")
+                RowMenu("Kind of site", selection: $model.newSiteKind, options: SiteKind.allCases) { $0.displayName }
+                    .fixedSize()
+                Group {
+                    Button("Add", action: model.addSite)
+                        .buttonStyle(.bordered)
+                        .disabled(!model.canAdd)
+                        .accessibilityHint("Remembers the site with the kind chosen beside it")
                 }
-                .accessibilityLabel("Site to remember")
-            RowMenu("Kind of site", selection: $model.newSiteKind, options: SiteKind.allCases) { $0.displayName }
-                .fixedSize()
-            Group {
-                Button("Add", action: model.addSite)
-                    .buttonStyle(.bordered)
-                    .disabled(!model.canAdd)
-                    .accessibilityHint("Remembers the site with the kind chosen beside it")
+                .help(model.canAdd
+                      ? "Remembers the site with the kind chosen beside it"
+                      : "Enter a site domain such as example.com")
             }
-            .help(model.canAdd
-                  ? "Remembers the site with the kind chosen beside it"
-                  : "Enter a site domain such as example.com")
-        }
-        if model.refused {
-            Label(SiteSignalModel.refusal, systemImage: "exclamationmark.triangle.fill")
-                .font(Tokens.Typography.body)
-                .foregroundStyle(Tokens.Colour.danger)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel("Site refused: \(SiteSignalModel.refusal)")
+            if model.refused {
+                Label(SiteSignalModel.refusal, systemImage: "exclamationmark.triangle.fill")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(Tokens.Colour.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("Site refused: \(SiteSignalModel.refusal)")
+            }
+        } else if !model.rememberedSites.isEmpty {
+            HStack {
+                Button("Forget Sites") {
+                    if model.remembers {
+                        model.remembers = false
+                    } else {
+                        for site in model.rememberedSites {
+                            model.forget(site.name)
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint("Deletes all remembered sites stored on this Mac")
+                Spacer(minLength: 0)
+            }
         }
     }
 

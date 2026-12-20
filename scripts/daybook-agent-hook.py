@@ -14,57 +14,285 @@ Safety guarantees:
 
 import argparse
 import json
+import math
 import os
 import socket
 import sys
 import time
-from typing import Optional
+from typing import Any, Optional
 
 MAX_FRAME_BYTES = 16384
 MAX_STDIN_BYTES = 524288  # Read up to 512 KiB so large tool_input payloads can still be parsed and stripped safely.
+MAX_STRING_CHARS = 1024
+MAX_LIST_ITEMS = 32
 SOCKET_TIMEOUT_SEC = 0.1
 DEFAULT_SOCKET = os.path.expanduser(
     "~/Library/Application Support/Daybook/agent-events.sock"
 )
 
-FORBIDDEN_KEYS = {
-    "prompt", "prompts", "command", "commands", "tool_input", "toolInput",
-    "tool_response", "toolResponse", "tool_output", "toolOutput", "args",
-    "arguments", "transcript", "transcript_path", "transcriptPath",
-    "messages", "content", "last_assistant_message", "lastUserInput",
-    "prompt_response", "llm_request", "llm_response", "screenshot",
-    "screenshots", "env", "credentials", "credential", "token", "api_key",
-    "apiKey", "authorization", "password", "secret", "secrets", "cookies",
-    "cookie", "cookieHeader", "diff", "patch", "stdout", "stderr", "stdin",
-    "questions", "fields", "resources", "save",
+# Field type sentinels for strict per-adapter allowlists. Anything not listed
+# in the active adapter's schema is dropped before leaving this process.
+_SCALAR = "scalar"
+_STR_LIST = "str_list"
+_STR_OR_STATUS_DICT = "str_or_status_dict"
+
+_OPENCODE_DATA_SCHEMA = {
+    "sessionID": _SCALAR,
+    "directory": _SCALAR,
+    "assistantMessageID": _SCALAR,
+    "id": _SCALAR,
+    "requestID": _SCALAR,
+    "permissionID": _SCALAR,
+    "formID": _SCALAR,
+    "reply": _SCALAR,
+    "decision": _SCALAR,
+    "effect": _SCALAR,
+    "action": _SCALAR,
+    "status": _STR_OR_STATUS_DICT,
+    "info": {
+        "id": _SCALAR,
+    },
+    "request": {
+        "id": _SCALAR,
+        "sessionID": _SCALAR,
+    },
 }
-FORBIDDEN_LOWER = {k.lower() for k in FORBIDDEN_KEYS}
+
+_COPILOT_VSCODE_SCHEMA = {
+    "hook_event_name": _SCALAR,
+    "event": _SCALAR,
+    "sessionId": _SCALAR,
+    "session_id": _SCALAR,
+    "cwd": _SCALAR,
+    "timestamp": _SCALAR,
+    "created": _SCALAR,
+    "startedAtMs": _SCALAR,
+    "notification_type": _SCALAR,
+    "toolName": _SCALAR,
+    "tool_name": _SCALAR,
+}
+
+ADAPTER_SCHEMAS = {
+    "claude-code": {
+        "hook_event_name": _SCALAR,
+        "session_id": _SCALAR,
+        "cwd": _SCALAR,
+        "timestamp": _SCALAR,
+        "created": _SCALAR,
+        "startedAtMs": _SCALAR,
+        "notification_type": _SCALAR,
+        "elicitation_id": _SCALAR,
+        "action": _SCALAR,
+        "reason": _SCALAR,
+        "tool_name": _SCALAR,
+    },
+    "codex-cli": {
+        "hook_event_name": _SCALAR,
+        "session_id": _SCALAR,
+        "turn_id": _SCALAR,
+        "cwd": _SCALAR,
+        "timestamp": _SCALAR,
+        "created": _SCALAR,
+        "startedAtMs": _SCALAR,
+        "tool_name": _SCALAR,
+    },
+    "codex-app-server": {
+        "method": _SCALAR,
+        "id": _SCALAR,
+        "params": {
+            "threadId": _SCALAR,
+            "turnId": _SCALAR,
+            "cwd": _SCALAR,
+            "approvalId": _SCALAR,
+            "itemId": _SCALAR,
+            "isBlocking": _SCALAR,
+            "requestId": _SCALAR,
+            "decision": _SCALAR,
+            "timestamp": _SCALAR,
+            "created": _SCALAR,
+            "startedAtMs": _SCALAR,
+            "thread": {
+                "id": _SCALAR,
+                "cwd": _SCALAR,
+            },
+            "turn": {
+                "id": _SCALAR,
+            },
+            "status": {
+                "type": _SCALAR,
+                "activeFlags": _STR_LIST,
+            },
+        },
+    },
+    "opencode": {
+        "type": _SCALAR,
+        "id": _SCALAR,
+        "sessionID": _SCALAR,
+        "timestamp": _SCALAR,
+        "created": _SCALAR,
+        "startedAtMs": _SCALAR,
+        "location": {
+            "directory": _SCALAR,
+            "workspaceID": _SCALAR,
+        },
+        "data": _OPENCODE_DATA_SCHEMA,
+        "properties": _OPENCODE_DATA_SCHEMA,
+    },
+    "gemini-cli": {
+        "hook_event_name": _SCALAR,
+        "session_id": _SCALAR,
+        "cwd": _SCALAR,
+        "timestamp": _SCALAR,
+        "created": _SCALAR,
+        "startedAtMs": _SCALAR,
+        "notification_type": _SCALAR,
+        "reason": _SCALAR,
+        "tool_name": _SCALAR,
+    },
+    "antigravity": {
+        "hookEventName": _SCALAR,
+        "conversationId": _SCALAR,
+        "cwd": _SCALAR,
+        "workspacePaths": _STR_LIST,
+        "timestamp": _SCALAR,
+        "created": _SCALAR,
+        "startedAtMs": _SCALAR,
+        "fullyIdle": _SCALAR,
+        "toolName": _SCALAR,
+        "tool_name": _SCALAR,
+    },
+    "cursor": {
+        "hook_event_name": _SCALAR,
+        "event": _SCALAR,
+        "conversation_id": _SCALAR,
+        "session_id": _SCALAR,
+        "generation_id": _SCALAR,
+        "cwd": _SCALAR,
+        "workspace_roots": _STR_LIST,
+        "timestamp": _SCALAR,
+        "created": _SCALAR,
+        "startedAtMs": _SCALAR,
+        "status": _SCALAR,
+        "tool_name": _SCALAR,
+    },
+    "pi": {
+        "type": _SCALAR,
+        "event": _SCALAR,
+        "sessionId": _SCALAR,
+        "session_id": _SCALAR,
+        "cwd": _SCALAR,
+        "timestamp": _SCALAR,
+        "created": _SCALAR,
+        "startedAtMs": _SCALAR,
+        "method": _SCALAR,
+        "id": _SCALAR,
+        "cancelled": _SCALAR,
+        "confirmed": _SCALAR,
+        "toolName": _SCALAR,
+        "tool_name": _SCALAR,
+    },
+    "copilot": _COPILOT_VSCODE_SCHEMA,
+    "vscode": _COPILOT_VSCODE_SCHEMA,
+}
+
+NORMALIZED_V1_SCHEMA = {
+    "schemaVersion": _SCALAR,
+    "provider": _SCALAR,
+    "providerDisplayName": _SCALAR,
+    "adapterID": _SCALAR,
+    "mode": _SCALAR,
+    "sourceInstance": _SCALAR,
+    "sessionID": _SCALAR,
+    "turnID": _SCALAR,
+    "requestID": _SCALAR,
+    "eventType": _SCALAR,
+    "waitKind": _SCALAR,
+    "resolution": _SCALAR,
+    "endReason": _SCALAR,
+    "timestamp": _SCALAR,
+    "eventID": _SCALAR,
+    "workspace": {
+        "path": _SCALAR,
+        "displayName": _SCALAR,
+        "worktreeID": _SCALAR,
+    },
+    "sessionLink": {
+        "url": _SCALAR,
+        "label": _SCALAR,
+    },
+    "capabilities": {
+        "provenWaitKinds": _STR_LIST,
+        "supportsParallelRequests": _SCALAR,
+    },
+}
 
 
-def sanitize(value, depth=0):
+def sanitize_scalar(value: Any) -> Any:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        cleaned = value.replace("\x00", "")
+        if len(cleaned) > MAX_STRING_CHARS:
+            return cleaned[:MAX_STRING_CHARS]
+        return cleaned
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    return None
+
+
+def sanitize_str_list(value: Any) -> Optional[list]:
+    if not isinstance(value, list):
+        return None
+    out = []
+    for item in value[:MAX_LIST_ITEMS]:
+        if isinstance(item, str):
+            cleaned = item.replace("\x00", "")
+            if len(cleaned) > MAX_STRING_CHARS:
+                cleaned = cleaned[:MAX_STRING_CHARS]
+            out.append(cleaned)
+    return out
+
+
+def sanitize_with_schema(value: Any, schema: Any, depth: int = 0) -> Any:
     if depth >= 6:
         return None
-    if isinstance(value, dict):
+    if schema == _SCALAR:
+        return sanitize_scalar(value)
+    if schema == _STR_LIST:
+        return sanitize_str_list(value)
+    if schema == _STR_OR_STATUS_DICT:
+        if isinstance(value, str):
+            return sanitize_scalar(value)
+        if isinstance(value, dict):
+            return sanitize_with_schema(value, {"type": _SCALAR}, depth + 1)
+        return None
+    if isinstance(schema, dict):
+        if not isinstance(value, dict):
+            return None
         out = {}
-        for k, v in value.items():
-            if not isinstance(k, str):
+        for key, field_schema in schema.items():
+            if key not in value:
                 continue
-            if k in FORBIDDEN_KEYS or k.lower() in FORBIDDEN_LOWER:
-                continue
-            cleaned = sanitize(v, depth + 1)
+            cleaned = sanitize_with_schema(value[key], field_schema, depth + 1)
             if cleaned is not None:
-                out[k] = cleaned
-        return out
-    if isinstance(value, list):
-        return [
-            c for c in (sanitize(item, depth + 1) for item in value[:32])
-            if c is not None
-        ]
-    if isinstance(value, (str, int, float, bool)):
-        if isinstance(value, str) and len(value) > 1024:
-            return value[:1024]
-        return value
+                out[key] = cleaned
+        return out if (depth == 0 or out) else None
     return None
+
+
+def sanitize_payload(raw_obj: Any, adapter: str, normalized: bool) -> dict:
+    if not isinstance(raw_obj, dict):
+        return {}
+    if normalized:
+        schema = NORMALIZED_V1_SCHEMA
+    else:
+        schema = ADAPTER_SCHEMAS.get((adapter or "").strip().lower())
+        if schema is None:
+            return {}
+    cleaned = sanitize_with_schema(raw_obj, schema, depth=0)
+    return cleaned if isinstance(cleaned, dict) else {}
 
 
 def send_frame(socket_path: str, payload_bytes: bytes) -> None:
@@ -126,12 +354,10 @@ def main() -> int:
         raw_obj = {}
 
     try:
-        clean_payload = sanitize(raw_obj) if isinstance(raw_obj, dict) else {}
-        if not isinstance(clean_payload, dict):
-            clean_payload = {}
+        clean_payload = sanitize_payload(raw_obj, args.adapter, args.normalized)
 
-        if args.normalized or clean_payload.get("schemaVersion") == 1:
-            frame = json.dumps(clean_payload, separators=(",", ":")).encode("utf-8")
+        if args.normalized:
+            frame = json.dumps(clean_payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
         else:
             source = args.source_instance or f"ppid-{os.getppid()}"
             envelope = {
@@ -142,7 +368,7 @@ def main() -> int:
             }
             if args.mode:
                 envelope["mode"] = args.mode
-            frame = json.dumps(envelope, separators=(",", ":")).encode("utf-8")
+            frame = json.dumps(envelope, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
         send_frame(args.socket, frame)
     except Exception:

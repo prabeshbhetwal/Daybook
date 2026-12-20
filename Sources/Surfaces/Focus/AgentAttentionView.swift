@@ -4,6 +4,26 @@ import SwiftUI
 /// Pure presentation helpers for Daybook's compact agent status surfaces.
 /// Keeps formatting testable and guarantees zero hard-coded provider switches.
 enum AgentAttentionPresentation {
+    struct VerifiedSessionLink: Equatable {
+        let url: URL
+        let label: String
+        let destination: String
+    }
+
+    static func verifiedSessionLink(for item: AgentAttentionItem) -> VerifiedSessionLink? {
+        guard item.adapterID == AgentAdapterRegistry.customAdapterID,
+              let link = item.sessionLink,
+              let validated = AgentSessionLink(url: link.url, label: link.label),
+              let url = URL(string: validated.url) else {
+            return nil
+        }
+        return VerifiedSessionLink(
+            url: url,
+            label: validated.label ?? "Open",
+            destination: validated.destinationSummary
+        )
+    }
+
     static func title(for item: AgentAttentionItem) -> String {
         if let workspace = item.workspaceName, !workspace.isEmpty {
             return "\(item.providerDisplayName) · \(workspace)"
@@ -72,6 +92,7 @@ enum AgentAttentionPresentation {
 struct AgentAttentionCard: View {
     @ObservedObject var store: SessionStore
     var dense = false
+    @State private var pendingLinkConfirmation: AgentAttentionPresentation.VerifiedSessionLink?
 
     var body: some View {
         let _ = store.liveMinuteTick
@@ -118,12 +139,36 @@ struct AgentAttentionCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(padding: dense ? Tokens.Space.m : Tokens.Space.l,
               radius: Tokens.Radius.popoverCard)
+        .confirmationDialog(
+            "Open \(pendingLinkConfirmation?.destination ?? "link")?",
+            isPresented: Binding(
+                get: { pendingLinkConfirmation != nil },
+                set: { if !$0 { pendingLinkConfirmation = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let pending = pendingLinkConfirmation {
+                Button("Open \(pending.destination)") {
+                    let url = pending.url
+                    pendingLinkConfirmation = nil
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingLinkConfirmation = nil
+            }
+        } message: {
+            if let pending = pendingLinkConfirmation {
+                Text("This custom adapter link opens \(pending.destination).\n\(pending.url.absoluteString)")
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agent activity")
     }
 
     private func waitingRow(_ item: AgentAttentionItem, now: Date) -> some View {
         let title = AgentAttentionPresentation.title(for: item)
+        let verifiedLink = AgentAttentionPresentation.verifiedSessionLink(for: item)
         return HStack(alignment: .top, spacing: Tokens.Space.s) {
             VStack(alignment: .leading, spacing: 2.zoomed) {
                 Text(title)
@@ -139,15 +184,23 @@ struct AgentAttentionCard: View {
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(StoryStyle.supportingInk)
                 }
+                if let verified = verifiedLink {
+                    Text(verified.destination)
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(verified.url.absoluteString)
+                }
             }
             Spacer(minLength: Tokens.Space.xs)
-            if let link = item.sessionLink, let url = URL(string: link.url) {
-                Button(link.label ?? "Open") {
-                    NSWorkspace.shared.open(url)
+            if let verified = verifiedLink {
+                Button(verified.label) {
+                    pendingLinkConfirmation = verified
                 }
                 .buttonStyle(StoryLinkStyle())
-                .help("Open \(link.url)")
-                .accessibilityHint("Opens the documented session link for \(item.providerDisplayName)")
+                .help("Open \(verified.destination) (\(verified.url.absoluteString))")
+                .accessibilityHint("Asks before opening \(verified.destination) for \(item.providerDisplayName)")
             }
         }
     }
@@ -157,6 +210,7 @@ struct AgentAttentionCard: View {
 /// `SessionUnderline` surface. Hidden completely when no agent waits on the user.
 struct AgentAttentionStrip: View {
     @ObservedObject var store: SessionStore
+    @State private var pendingLinkConfirmation: AgentAttentionPresentation.VerifiedSessionLink?
 
     var body: some View {
         let _ = store.liveMinuteTick
@@ -177,6 +231,7 @@ struct AgentAttentionStrip: View {
             }
             ForEach(store.agentAttentionItems) { item in
                 let title = AgentAttentionPresentation.title(for: item)
+                let verifiedLink = AgentAttentionPresentation.verifiedSessionLink(for: item)
                 HStack(spacing: Tokens.Space.m) {
                     Text(title)
                         .font(Tokens.Typography.rowTitle)
@@ -196,13 +251,21 @@ struct AgentAttentionStrip: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    if let link = item.sessionLink, let url = URL(string: link.url) {
-                        Button(link.label ?? "Open") {
-                            NSWorkspace.shared.open(url)
+                    if let verified = verifiedLink {
+                        HStack(spacing: Tokens.Space.xs) {
+                            Text(verified.destination)
+                                .font(Tokens.Typography.caption)
+                                .foregroundStyle(StoryStyle.supportingInk)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(verified.url.absoluteString)
+                            Button(verified.label) {
+                                pendingLinkConfirmation = verified
+                            }
+                            .buttonStyle(StoryLinkStyle())
+                            .help("Open \(verified.destination) (\(verified.url.absoluteString))")
+                            .accessibilityHint("Asks before opening \(verified.destination) for \(item.providerDisplayName)")
                         }
-                        .buttonStyle(StoryLinkStyle())
-                        .help("Open \(link.url)")
-                        .accessibilityHint("Opens the documented session link for \(item.providerDisplayName)")
                     }
                 }
             }
@@ -210,6 +273,29 @@ struct AgentAttentionStrip: View {
         .padding(Tokens.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(StoryStyle.well, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested))
+        .confirmationDialog(
+            "Open \(pendingLinkConfirmation?.destination ?? "link")?",
+            isPresented: Binding(
+                get: { pendingLinkConfirmation != nil },
+                set: { if !$0 { pendingLinkConfirmation = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let pending = pendingLinkConfirmation {
+                Button("Open \(pending.destination)") {
+                    let url = pending.url
+                    pendingLinkConfirmation = nil
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingLinkConfirmation = nil
+            }
+        } message: {
+            if let pending = pendingLinkConfirmation {
+                Text("This custom adapter link opens \(pending.destination).\n\(pending.url.absoluteString)")
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agents waiting for your attention")
     }

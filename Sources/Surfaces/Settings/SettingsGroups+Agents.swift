@@ -78,6 +78,23 @@ extension SettingsGroups {
     }
 }
 
+/// Pure visibility predicate for the AI coding tools clear-history control so
+/// stored data remains deletable even after all adapters are turned off.
+enum AgentAdaptersPanelVisibility {
+    static func showsClearHistory(isMasterEnabled: Bool,
+                                  hasStoredHistory: Bool,
+                                  hasClearError: Bool) -> Bool {
+        isMasterEnabled || hasStoredHistory || hasClearError
+    }
+
+    static func showsClearHistory(for model: AgentActivityModel) -> Bool {
+        showsClearHistory(
+            isMasterEnabled: model.isMasterEnabled,
+            hasStoredHistory: model.hasStoredHistory,
+            hasClearError: model.clearHistoryError != nil)
+    }
+}
+
 #if !MAS_BUILD
 /// Calm, one-click AI coding tools panel under Settings › Away.
 /// Mirrors `SiteSignalSection`: one master switch opens the Connect sheet,
@@ -101,19 +118,7 @@ private struct AgentAdaptersPanel: View {
 
     private var hasRecordedAgentHistory: Bool {
         _ = clearHistoryRevision
-        let today = agentActivity.todayAccounting
-        if today.agentWorkingSeconds > 0 || today.uncertainWorkingSeconds > 0
-            || today.confirmedWaitSeconds > 0 || today.uncertainWaitSeconds > 0 {
-            return true
-        }
-        let now = Date()
-        if !agentActivity.engine.intervals(at: now).isEmpty {
-            return true
-        }
-        let window = DateInterval(
-            start: now.addingTimeInterval(-TimeInterval(ActivityConstants.defaultBeatRetentionDays + 7) * 86_400),
-            end: now.addingTimeInterval(86_400))
-        return !agentActivity.archive.intervals(in: window).isEmpty
+        return agentActivity.hasStoredHistory
     }
 
     private var masterBinding: Binding<Bool> {
@@ -192,38 +197,46 @@ private struct AgentAdaptersPanel: View {
                     .foregroundStyle(StoryStyle.supportingInk)
             }
 
-            if agentActivity.isMasterEnabled {
+            if AgentAdaptersPanelVisibility.showsClearHistory(for: agentActivity) {
                 let hasHistory = hasRecordedAgentHistory
                 groups.rowDivider
-                HStack {
-                    Group {
-                        Button("Clear Agent History…") {
-                            agentActivity.requestClearRecordedActivity()
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    HStack {
+                        Group {
+                            Button("Clear Agent History…") {
+                                agentActivity.requestClearRecordedActivity()
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(!hasHistory)
+                            .accessibilityHint("Asks before deleting locally recorded AI tool work and wait intervals without affecting your coding history")
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(!hasHistory)
-                        .accessibilityHint("Asks before deleting locally recorded AI tool work and wait intervals without affecting your coding history")
+                        .help(hasHistory
+                              ? "Deletes locally recorded AI tool work and wait times"
+                              : "No recorded AI tool history to clear")
+                        .confirmationDialog("Clear recorded agent history?",
+                                            isPresented: Binding(
+                                                get: { agentActivity.pendingClearHistoryConfirmation },
+                                                set: { if !$0 { agentActivity.cancelClearRecordedActivity() } }
+                                            ),
+                                            titleVisibility: .visible) {
+                            Button("Clear Agent History", role: .destructive) {
+                                agentActivity.confirmClearRecordedActivity()
+                                clearHistoryRevision &+= 1
+                            }
+                            Button("Cancel", role: .cancel) {
+                                agentActivity.cancelClearRecordedActivity()
+                            }
+                        } message: {
+                            Text("Deletes locally recorded AI tool work and wait intervals. Your coding sessions are kept. This cannot be undone.")
+                        }
+                        Spacer(minLength: 0)
                     }
-                    .help(hasHistory
-                          ? "Deletes locally recorded AI tool work and wait times"
-                          : "No recorded AI tool history to clear")
-                    .confirmationDialog("Clear recorded agent history?",
-                                        isPresented: Binding(
-                                            get: { agentActivity.pendingClearHistoryConfirmation },
-                                            set: { if !$0 { agentActivity.cancelClearRecordedActivity() } }
-                                        ),
-                                        titleVisibility: .visible) {
-                        Button("Clear Agent History", role: .destructive) {
-                            agentActivity.confirmClearRecordedActivity()
-                            clearHistoryRevision &+= 1
-                        }
-                        Button("Cancel", role: .cancel) {
-                            agentActivity.cancelClearRecordedActivity()
-                        }
-                    } message: {
-                        Text("Deletes locally recorded AI tool work and wait intervals. Your coding sessions are kept. This cannot be undone.")
+                    if let clearError = agentActivity.clearHistoryError {
+                        Text(clearError)
+                            .font(Tokens.Typography.caption)
+                            .foregroundStyle(Tokens.Colour.danger)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer(minLength: 0)
                 }
             }
         }

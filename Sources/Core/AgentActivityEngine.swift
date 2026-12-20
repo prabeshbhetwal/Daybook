@@ -345,7 +345,13 @@ final class AgentActivityEngine {
 
     @discardableResult
     func ingest(_ event: AgentActivityEvent) -> IngestOutcome {
-        if let enabled = enabledAdapterIDs, !enabled.contains(event.effectiveAdapterID) {
+        let adapterID = event.effectiveAdapterID
+        if let enabled = enabledAdapterIDs, !enabled.contains(adapterID) {
+            return .adapterDisabledIgnored
+        }
+
+        let key = event.sessionKey
+        if let existing = sessions[key], existing.snapshot.adapterID != adapterID {
             return .adapterDisabledIgnored
         }
 
@@ -355,9 +361,12 @@ final class AgentActivityEngine {
         }
         rememberFingerprint(fp)
 
-        let key = event.sessionKey
         let observedNow = now()
         lastWallClock = observedNow
+        let isCustomAdapter = AgentAdapterRegistry.isCustomAdapterID(adapterID)
+        let authoritativeCaps = AgentAdapterRegistry.authoritativeCapabilities(
+            forAdapterID: adapterID,
+            mode: event.mode)
 
         if var existing = sessions[key] {
             // Terminal ended sessions MUST NEVER be resurrected by late events.
@@ -367,8 +376,14 @@ final class AgentActivityEngine {
 
             // Update non-sensitive metadata when reliably provided.
             if let ws = event.workspace { existing.snapshot.workspace = ws }
-            if let link = event.sessionLink { existing.snapshot.sessionLink = link }
-            if let cap = event.capabilities {
+            if isCustomAdapter {
+                if let link = event.sessionLink { existing.snapshot.sessionLink = link }
+            } else {
+                existing.snapshot.sessionLink = nil
+            }
+            if let authoritativeCaps {
+                existing.snapshot.capabilities = authoritativeCaps
+            } else if let cap = event.capabilities {
                 existing.snapshot.capabilities = AgentCapabilities(
                     provenWaitKinds: existing.snapshot.capabilities.provenWaitKinds.union(cap.provenWaitKinds),
                     supportsParallelRequests: existing.snapshot.capabilities.supportsParallelRequests || cap.supportsParallelRequests)
@@ -384,7 +399,7 @@ final class AgentActivityEngine {
         }
 
         // First event seen for this session.
-        let capabilities = event.capabilities ?? .lifecycleOnly
+        let capabilities = authoritativeCaps ?? (event.capabilities ?? .lifecycleOnly)
         if event.eventType == .waitOpened {
             guard let kind = event.waitKind, capabilities.provenWaitKinds.contains(kind) else {
                 return .unsupportedWaitIgnored
@@ -394,11 +409,11 @@ final class AgentActivityEngine {
         var created = TrackedSession(
             snapshot: AgentSessionSnapshot(
                 key: key,
-                adapterID: event.effectiveAdapterID,
+                adapterID: adapterID,
                 providerDisplayName: event.effectiveProviderName,
                 state: .idle(since: event.timestamp),
                 workspace: event.workspace,
-                sessionLink: event.sessionLink,
+                sessionLink: isCustomAdapter ? event.sessionLink : nil,
                 capabilities: capabilities,
                 lastEventAt: event.timestamp,
                 lastObservedAt: observedNow),
@@ -485,6 +500,14 @@ final class AgentActivityEngine {
         let at = moment ?? now()
         lastWallClock = at
         for var snap in saved {
+            if !AgentAdapterRegistry.isCustomAdapterID(snap.adapterID) {
+                snap.sessionLink = nil
+            }
+            if let authoritative = AgentAdapterRegistry.authoritativeCapabilities(
+                forAdapterID: snap.adapterID,
+                mode: snap.key.mode) {
+                snap.capabilities = authoritative
+            }
             if snap.state.isWorking || snap.state.isWaiting {
                 snap.state = .unknown(since: snap.lastEventAt, reason: .appRestarted)
             }
@@ -519,9 +542,34 @@ final class AgentActivityEngine {
         }
     }
 
-    /// Clears recorded intervals (e.g. when user clears agent activity data).
-    func clearRecordedIntervals() {
+    /// Clears recorded intervals (e.g. when user clears agent activity data)
+    /// and re-anchors live open intervals at `anchor` so pre-clear time is
+    /// discarded immediately and cannot be resurrected when sessions later close.
+    func clearRecordedIntervals(at moment: Date? = nil) {
+        let anchor = moment ?? now()
         recordedIntervals.removeAll()
+        for key in Array(sessions.keys) {
+            guard var tracked = sessions[key] else { continue }
+            var modified = false
+            if var open = tracked.openInterval, open.start < anchor {
+                open.start = anchor
+                tracked.openInterval = open
+                modified = true
+            }
+            switch tracked.snapshot.state {
+            case .working(let since) where since < anchor:
+                tracked.snapshot.state = .working(since: anchor)
+                modified = true
+            case .waiting(let since, let pending) where since < anchor:
+                tracked.snapshot.state = .waiting(since: max(since, anchor), pending: pending)
+                modified = true
+            default:
+                break
+            }
+            if modified {
+                sessions[key] = tracked
+            }
+        }
     }
 
     /// Seeds previously persisted closed intervals on launch (from `AgentActivityArchive`).

@@ -188,32 +188,62 @@ struct AgentSessionLink: Codable, Equatable, Hashable {
     var url: String
     var label: String?
 
-    /// Schemes allowed for documented provider session links. Excludes `file`,
-    /// `javascript`, `data` and arbitrary executable schemes.
-    static let allowedSchemes: Set<String> = [
-        "https", "http", "vscode", "cursor", "claude", "codex", "opencode", "antigravity"
-    ]
+    /// Schemes allowed for documented custom-adapter session links. Excludes
+    /// local IDE/app URI handlers (`vscode`, `cursor`, `claude`, `codex`,
+    /// `opencode`, `antigravity`), `file`, `javascript`, `data` and arbitrary
+    /// executable schemes.
+    static let allowedSchemes: Set<String> = ["https", "http"]
+
+    private static let loopbackHosts: Set<String> = ["127.0.0.1", "localhost", "::1", "[::1]"]
 
     init?(url: String?, label: String? = nil) {
         guard let raw = url?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty,
               raw.utf8.count <= AgentEventValidator.maxLinkBytes,
-              let parsed = URL(string: raw),
-              let scheme = parsed.scheme?.lowercased(),
-              Self.allowedSchemes.contains(scheme) else {
+              !raw.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }),
+              let components = URLComponents(string: raw),
+              let scheme = components.scheme?.lowercased(),
+              Self.allowedSchemes.contains(scheme),
+              let host = components.host?.lowercased(),
+              !host.isEmpty,
+              components.user == nil,
+              components.password == nil,
+              URL(string: raw) != nil else {
             return nil
         }
         if scheme == "http" {
             // Plain HTTP is only permitted for loopback local web UIs.
-            let host = parsed.host?.lowercased() ?? ""
-            guard host == "127.0.0.1" || host == "localhost" || host == "::1" else { return nil }
+            guard Self.loopbackHosts.contains(host) else { return nil }
         }
         self.url = raw
-        if let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+        if let label = label?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !label.isEmpty,
+           !label.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
             self.label = String(label.prefix(64))
         } else {
             self.label = nil
         }
+    }
+
+    /// Concise `scheme://host` (plus `:port` when present) summary for clear UI
+    /// display and link-opening confirmations.
+    var destinationSummary: String {
+        guard let components = URLComponents(string: url),
+              let scheme = components.scheme?.lowercased(),
+              let rawHost = components.host?.lowercased(),
+              !rawHost.isEmpty else {
+            return url
+        }
+        let host: String
+        if rawHost.contains(":") && !(rawHost.hasPrefix("[") && rawHost.hasSuffix("]")) {
+            host = "[\(rawHost)]"
+        } else {
+            host = rawHost
+        }
+        if let port = components.port {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
     }
 }
 
@@ -341,17 +371,28 @@ enum AgentEventValidator {
     /// exact IEEE-754 millisecond precision and `Int64` range.
     static let maxUnixTimestampSeconds: TimeInterval = 253_402_300_800
 
-    /// Keys explicitly stripped and never accepted in any raw/normalized envelope.
+    /// Lowercased keys explicitly stripped and never accepted in any raw
+    /// envelope. Every entry is lowercase so `.lowercased()` matching catches
+    /// camelCase, snake_case, and mixed-case variants consistently.
     static let forbiddenSensitiveKeys: Set<String> = [
-        "prompt", "prompts", "command", "commands", "tool_input", "toolInput",
-        "tool_response", "toolResponse", "tool_output", "toolOutput", "args",
-        "arguments", "transcript", "transcript_path", "transcriptPath",
-        "messages", "content", "last_assistant_message", "lastUserInput",
+        "prompt", "prompts", "command", "commands", "tool_input", "toolinput",
+        "tool_response", "toolresponse", "tool_output", "tooloutput", "args",
+        "arguments", "transcript", "transcript_path", "transcriptpath",
+        "messages", "content", "last_assistant_message", "lastuserinput",
         "prompt_response", "llm_request", "llm_response", "screenshot",
         "screenshots", "env", "credentials", "credential", "token", "api_key",
-        "apiKey", "authorization", "password", "secret", "secrets", "cookies",
-        "cookie", "cookieHeader", "diff", "patch", "stdout", "stderr", "stdin",
-        "questions", "fields", "resources", "save"
+        "apikey", "authorization", "password", "secret", "secrets", "cookies",
+        "cookie", "cookieheader", "diff", "patch", "stdout", "stderr", "stdin",
+        "questions", "fields", "resources", "save",
+        "initialprompt", "initial_prompt", "toolargs", "tool_args",
+        "toolresult", "tool_result", "textresultforllm", "text_result_for_llm",
+        "tool_info", "toolinfo", "edits", "old_string", "new_string",
+        "file_path", "filepath", "output", "attachments", "message", "title",
+        "url", "details", "input", "body", "headers", "header", "bearer",
+        "accesstoken", "access_token", "refreshtoken", "refresh_token",
+        "sessiontoken", "session_token", "privatekey", "private_key",
+        "passphrase", "raw", "text", "code", "snippet", "response",
+        "request_body", "response_body", "error_message", "stack", "stacktrace"
     ]
 
     /// Wire-format struct decoding ONLY allowlisted fields. Any extra JSON keys
@@ -430,7 +471,9 @@ enum AgentEventValidator {
         }
     }
 
-    static func decodeAndValidate(_ data: Data, fallbackTimestamp: Date? = nil)
+    static func decodeAndValidate(_ data: Data,
+                                  fallbackTimestamp: Date? = nil,
+                                  requireExplicitCustomAdapter: Bool = false)
         -> Result<AgentActivityEvent, AgentEventValidationError> {
         guard data.count <= maxPayloadBytes else {
             return .failure(.payloadTooLarge(bytes: data.count))
@@ -513,6 +556,21 @@ enum AgentEventValidator {
             return .failure(.unsupportedWaitKind(kind))
         }
 
+        // Schema v1 frames may only belong to the explicit `"custom"` adapter;
+        // built-in adapters must flow through their own raw envelope normalizer.
+        let adapterID: String
+        if let rawAdapterID = wire.adapterID {
+            guard let cleaned = cleanSlug(rawAdapterID, maxChars: maxProviderChars),
+                  AgentAdapterRegistry.isCustomAdapterID(cleaned) else {
+                return .failure(.invalidField("adapterID"))
+            }
+            adapterID = cleaned
+        } else if requireExplicitCustomAdapter {
+            return .failure(.invalidField("adapterID"))
+        } else {
+            adapterID = AgentAdapterRegistry.customAdapterID
+        }
+
         let workspace = wire.workspace.flatMap {
             AgentWorkspace(path: $0.path, displayName: $0.displayName, worktreeID: $0.worktreeID)
         }
@@ -520,7 +578,6 @@ enum AgentEventValidator {
             AgentSessionLink(url: $0.url, label: $0.label)
         }
         let displayName = cleanDisplayName(wire.providerDisplayName)
-        let adapterID = cleanSlug(wire.adapterID, maxChars: maxProviderChars)
 
         return .success(AgentActivityEvent(
             schemaVersion: version,

@@ -1,4 +1,10 @@
+import Darwin
 import Foundation
+
+enum AgentActivityArchiveError: Error {
+    case invalidDirectory(String)
+    case deletionFailed(failedDays: [String], underlying: Error)
+}
 
 /// Persists sanitized `AgentActivityInterval` records to daily JSONL files under
 /// `<dataDir>/agent-activity/YYYY-MM-DD.jsonl` and prunes them in line with
@@ -16,6 +22,7 @@ final class AgentActivityArchive {
     private var cache: [String: [AgentActivityInterval]] = [:]
     private var cachedDayNames: [String]?
     private(set) var revision = 0
+    private(set) var lastPruneError: Error?
 
     init(directory: URL = SessionArchive.defaultDirectory.appendingPathComponent(AgentActivityArchive.folderName),
          calendar: Calendar = .current) {
@@ -24,6 +31,9 @@ final class AgentActivityArchive {
         self.directory = directory
         self.calendar = gregorian
     }
+
+    /// True when at least one valid daily archive file exists on disk.
+    var hasStoredDays: Bool { !dayNames().isEmpty }
 
     /// Appends one sanitized interval to its local-day JSONL file (`0700` dir, `0600` file).
     func append(_ interval: AgentActivityInterval) throws {
@@ -34,8 +44,7 @@ final class AgentActivityArchive {
         if day.contains(where: { $0.id == interval.id }) { return }
 
         let encoded = try JSONEncoder().encode(interval)
-        try JournalFile(url: url).append(encoded)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try JournalFile(url: url).append(encoded, enforceMode: 0o600)
 
         day.append(interval)
         cache[name] = day
@@ -60,50 +69,148 @@ final class AgentActivityArchive {
         return byID.values.sorted { ($0.start, $0.end) < ($1.start, $1.end) }
     }
 
+    /// Removes day files older than `days` days before `now`, reporting any
+    /// directory validation or deletion failures while preserving undeleted
+    /// day entries in the cache so state honestly reflects what stays on disk.
+    @discardableResult
+    func pruneReportingErrors(olderThan days: Int = ActivityConstants.defaultBeatRetentionDays, now: Date) throws -> Int {
+        let result = performPrune(olderThan: days, now: now)
+        if let error = result.error {
+            throw error
+        }
+        return result.removed
+    }
+
     /// Removes day files older than `days` days before `now`.
+    /// Records any failure in `lastPruneError` and returns the exact count of
+    /// files removed even on partial failure.
     @discardableResult
     func prune(olderThan days: Int = ActivityConstants.defaultBeatRetentionDays, now: Date) -> Int {
-        let keepFrom = dayName(for: shifted(now, byDays: -max(1, days)))
-        var removed = 0
-        for name in dayNames() where name < keepFrom {
-            if (try? FileManager.default.removeItem(at: fileURL(name))) != nil {
-                cache[name] = nil
-                removed += 1
-            }
-        }
-        if removed > 0 {
-            cachedDayNames?.removeAll { $0 < keepFrom }
-            revision += 1
-        }
-        return removed
+        performPrune(olderThan: days, now: now).removed
     }
 
     /// Deletes all recorded agent activity files immediately (honouring user reset/clear).
+    /// Retains any files whose deletion failed in `cachedDayNames` and `cache`
+    /// and throws `AgentActivityArchiveError.deletionFailed`.
     @discardableResult
-    func clearAll() -> Int {
+    func clearAll() throws -> Int {
+        let dirPath = JournalFile.cleanPath(for: directory)
+        var st = stat()
+        if lstat(dirPath, &st) != 0 {
+            let err = errno
+            if err == ENOENT {
+                cache.removeAll()
+                cachedDayNames = nil
+                return 0
+            }
+            throw JournalFile.POSIXFileError.systemError(operation: "lstat", path: dirPath, code: err)
+        }
+        guard (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == getuid() else {
+            throw AgentActivityArchiveError.invalidDirectory(dirPath)
+        }
+
+        let allNames = try readDayNamesFromValidatedDirectory(atPath: dirPath)
         var removed = 0
-        for name in dayNames() {
-            if (try? FileManager.default.removeItem(at: fileURL(name))) != nil {
+        var remainingNames: [String] = []
+        var failedDays: [String] = []
+        var firstError: Error?
+
+        for name in allNames {
+            do {
+                try FileManager.default.removeItem(at: fileURL(name))
+                cache[name] = nil
                 removed += 1
+            } catch {
+                if Self.isNotFoundError(error) {
+                    cache[name] = nil
+                } else {
+                    remainingNames.append(name)
+                    failedDays.append(name)
+                    if firstError == nil { firstError = error }
+                }
             }
         }
-        cache.removeAll()
-        cachedDayNames = []
-        revision += 1
+
+        cachedDayNames = remainingNames.sorted()
+        if removed > 0 {
+            revision += 1
+        }
+        if let firstError {
+            throw AgentActivityArchiveError.deletionFailed(failedDays: failedDays, underlying: firstError)
+        }
         return removed
     }
 
     // MARK: - Helpers
 
-    private func ensurePrivateDirectory() throws {
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: directory.path) {
-            try fm.createDirectory(at: directory,
-                                   withIntermediateDirectories: true,
-                                   attributes: [.posixPermissions: 0o700])
-        } else {
-            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+    private func performPrune(olderThan days: Int, now: Date) -> (removed: Int, error: Error?) {
+        let dirPath = JournalFile.cleanPath(for: directory)
+        var st = stat()
+        if lstat(dirPath, &st) != 0 {
+            let err = errno
+            if err == ENOENT {
+                lastPruneError = nil
+                return (0, nil)
+            }
+            let wrapped = JournalFile.POSIXFileError.systemError(operation: "lstat", path: dirPath, code: err)
+            lastPruneError = wrapped
+            return (0, wrapped)
         }
+        guard (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == getuid() else {
+            let wrapped = AgentActivityArchiveError.invalidDirectory(dirPath)
+            lastPruneError = wrapped
+            return (0, wrapped)
+        }
+
+        let allNames: [String]
+        do {
+            allNames = try readDayNamesFromValidatedDirectory(atPath: dirPath)
+        } catch {
+            lastPruneError = error
+            return (0, error)
+        }
+
+        let keepFrom = dayName(for: shifted(now, byDays: -max(1, days)))
+        var removed = 0
+        var remainingNames: [String] = []
+        var failedDays: [String] = []
+        var firstError: Error?
+
+        for name in allNames {
+            guard name < keepFrom else {
+                remainingNames.append(name)
+                continue
+            }
+            do {
+                try FileManager.default.removeItem(at: fileURL(name))
+                cache[name] = nil
+                removed += 1
+            } catch {
+                if Self.isNotFoundError(error) {
+                    cache[name] = nil
+                } else {
+                    remainingNames.append(name)
+                    failedDays.append(name)
+                    if firstError == nil { firstError = error }
+                }
+            }
+        }
+
+        cachedDayNames = remainingNames.sorted()
+        if removed > 0 {
+            revision += 1
+        }
+        if let firstError {
+            let wrapped = AgentActivityArchiveError.deletionFailed(failedDays: failedDays, underlying: firstError)
+            lastPruneError = wrapped
+            return (removed, wrapped)
+        }
+        lastPruneError = nil
+        return (removed, nil)
+    }
+
+    private func ensurePrivateDirectory() throws {
+        try JournalFile.ensurePrivateDirectory(at: directory, mode: 0o700)
     }
 
     private func fileURL(_ name: String) -> URL {
@@ -111,17 +218,25 @@ final class AgentActivityArchive {
     }
 
     private func dayNames() -> [String] {
+        guard JournalFile.isOwnedDirectory(at: directory) else { return [] }
         if let cachedDayNames { return cachedDayNames }
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        let names = files.compactMap { file -> String? in
+        let dirPath = JournalFile.cleanPath(for: directory)
+        guard let names = try? readDayNamesFromValidatedDirectory(atPath: dirPath) else {
+            return []
+        }
+        cachedDayNames = names
+        return names
+    }
+
+    private func readDayNamesFromValidatedDirectory(atPath dirPath: String) throws -> [String] {
+        let files = try FileManager.default.contentsOfDirectory(atPath: dirPath)
+        return files.compactMap { file -> String? in
             guard file.hasSuffix(".jsonl") else { return nil }
             let name = String(file.dropLast(".jsonl".count))
             let parts = name.split(separator: "-", omittingEmptySubsequences: false)
             guard name.count == 10, parts.count == 3, parts.allSatisfy({ Int($0) != nil }) else { return nil }
             return name
         }.sorted()
-        cachedDayNames = names
-        return names
     }
 
     private func dayName(for date: Date) -> String {
@@ -134,6 +249,7 @@ final class AgentActivityArchive {
     }
 
     private func loadDay(_ name: String) -> [AgentActivityInterval]? {
+        guard JournalFile.isOwnedDirectory(at: directory) else { return nil }
         if let cached = cache[name] { return cached }
         let url = fileURL(name)
         let journal = JournalFile(url: url)
@@ -142,14 +258,31 @@ final class AgentActivityArchive {
             let replay = journal.replay(AgentActivityInterval.self, from: contents)
             items = replay.changes
             if contents.lastWriteCut {
-                _ = replay.skippedTornLine
+                let repaired = replay.skippedTornLine
                     ? journal.dropTornLine(from: contents.data)
                     : journal.endLastLine()
+                if !repaired {
+                    return nil
+                }
             }
-        } else if FileManager.default.fileExists(atPath: url.path) {
-            return nil
+        } else {
+            var st = stat()
+            if lstat(JournalFile.cleanPath(for: url), &st) == 0 || errno != ENOENT {
+                return nil
+            }
         }
         cache[name] = items
         return items
+    }
+
+    private static func isNotFoundError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain && nsError.code == CocoaError.fileNoSuchFile.rawValue {
+            return true
+        }
+        if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOENT) {
+            return true
+        }
+        return false
     }
 }
