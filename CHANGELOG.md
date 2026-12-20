@@ -3,7 +3,7 @@
 All notable user-facing changes to Daybook are documented here.
 This file drives both GitHub Release notes and in-app update descriptions.
 
-## [Unreleased]
+## [1.15.0] - 2026-12-20
 
 ### Today and History
 - See logged focus beside the time that counted towards your goal. Open **How this was counted** to trace the difference back to individual sessions.
@@ -12,6 +12,7 @@ This file drives both GitHub Release notes and in-app update descriptions.
 - Track two new milestones and see the last two weeks together in Awards.
 
 ### Agent work
+- Connect T3 Code in **Settings › AI & Agents** so Daybook can recognise a running agent on this Mac during focus. The menu-bar timer shows your time and Agent time separately. Away prompts still cover time after active work ends.
 - See recorded activity, overlap with your work and confirmed waits in Agent History. Open requests stay separate from completed waits.
 - Choose whether a declared hand-off can continue through a screen lock up to a finite limit. Sleep ends the hand-off.
 
