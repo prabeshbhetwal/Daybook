@@ -166,7 +166,7 @@ enum DataBackup {
     @discardableResult
     static func validateDestination(_ root: URL, liveDataDirectory: URL?,
                                     fileManager: FileManager = .default) throws -> PinnedDirectory {
-        let info = try checkedDirectory(root)
+        let checked = try checkedDirectory(root)
         guard let resolved = realPath(of: root) else { throw Failure.folderIsLink }
         if isTrashLocation(resolved) { throw Failure.folderInTrash }
         if let liveDataDirectory {
@@ -177,15 +177,17 @@ enum DataBackup {
                 throw Failure.folderOverlapsData
             }
         }
-        let pin = try PinnedDirectory(root, expected: info)
+        let pin = try PinnedDirectory(root, path: checked.path, expected: checked.info)
         try pin.verify()
         return pin
     }
 
     /// Check the spelling the caller supplied. Resolving or standardizing
     /// first would hide a linked ancestor or a trailing "/.".
-    private static func checkedDirectory(_ url: URL) throws -> stat {
-        guard url.isFileURL, url.path.hasPrefix("/"), !url.path.contains("\0") else {
+    private static func checkedDirectory(_ url: URL) throws -> (path: String, info: stat) {
+        let host = url.host ?? ""
+        guard url.isFileURL, host.isEmpty || host.caseInsensitiveCompare("localhost") == .orderedSame,
+              url.path.hasPrefix("/"), !url.path.contains("\0") else {
             throw Failure.notAFolder
         }
         let parts = url.path.split(separator: "/")
@@ -209,10 +211,12 @@ enum DataBackup {
                 guard readlink(prefix, &bytes, expected.count + 1) == expected.count,
                       bytes.dropLast().elementsEqual(expected),
                       lstat("/private" + prefix, &info) == 0 else { throw Failure.folderIsLink }
+                prefix = "/private" + prefix
             }
             guard info.st_mode & S_IFMT == S_IFDIR else { throw Failure.notAFolder }
         }
-        return info
+        // Open the checked spelling without repeated or trailing slashes.
+        return (prefix.isEmpty ? "/" : prefix, info)
     }
 
     /// Hold the opened directory across a mutation. Descriptor-relative
@@ -223,18 +227,15 @@ enum DataBackup {
         let url: URL
         let fd: Int32
         private let parent: PinnedDirectory?
-        private let device: dev_t
-        private let inode: ino_t
+        fileprivate struct Identity: Equatable {
+            let device: dev_t
+            let inode: ino_t
+        }
+        fileprivate let identity: Identity
 
-        fileprivate init(_ url: URL, expected: stat, parent: PinnedDirectory? = nil) throws {
+        fileprivate init(_ url: URL, path: String, expected: stat, parent: PinnedDirectory? = nil) throws {
             let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-            let descriptor: Int32
-            if let parent {
-                descriptor = openat(parent.fd, url.lastPathComponent, flags)
-            } else {
-                let path = ["/tmp", "/var", "/etc"].contains(url.path) ? "/private" + url.path : url.path
-                descriptor = open(path, flags)
-            }
+            let descriptor = openat(parent?.fd ?? AT_FDCWD, path, flags)
             guard descriptor >= 0 else { throw Failure.folderUnreachable }
             var opened = stat()
             guard fstat(descriptor, &opened) == 0, opened.st_dev == expected.st_dev,
@@ -245,8 +246,7 @@ enum DataBackup {
             self.url = url
             self.parent = parent
             self.fd = descriptor
-            self.device = opened.st_dev
-            self.inode = opened.st_ino
+            self.identity = Identity(device: opened.st_dev, inode: opened.st_ino)
         }
 
         deinit { close(fd) }
@@ -257,10 +257,10 @@ enum DataBackup {
                 try parent.verify()
                 guard lstat(url.path, &current) == 0 else { throw BackupIntegrity.Failure.destinationChanged }
             } else {
-                current = try checkedDirectory(url)
+                current = try checkedDirectory(url).info
             }
             guard current.st_mode & S_IFMT == S_IFDIR,
-                  current.st_dev == device, current.st_ino == inode else {
+                  current.st_dev == identity.device, current.st_ino == identity.inode else {
                 throw BackupIntegrity.Failure.destinationChanged
             }
         }
@@ -283,7 +283,43 @@ enum DataBackup {
             }
             if info.st_mode & S_IFMT == S_IFLNK { throw Failure.folderIsLink }
             guard info.st_mode & S_IFMT == S_IFDIR else { throw Failure.notAFolder }
-            return try PinnedDirectory(child, expected: info, parent: self)
+            return try PinnedDirectory(child, path: name, expected: info, parent: self)
+        }
+
+        /// A dangling link occupies its name just as a file or folder does.
+        func availableName(_ base: String) throws -> String {
+            try verifyChildName(base)
+            var info = stat()
+            var name = base
+            var copy = 1
+            while fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+                copy += 1
+                name = "\(base) \(copy)"
+            }
+            guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            return name
+        }
+
+        /// Publish a single entry relative to the two opened directories.
+        /// Some volumes lack exclusive rename. Only then check the name
+        /// immediately before renameat. That fallback cannot atomically
+        /// exclude a competing creator between the two calls.
+        func publish(_ source: String, from sourceFD: Int32, as destination: String,
+                     exclusiveRename: (Int32, String, Int32, String) -> Int32 = {
+                         renameatx_np($0, $1, $2, $3, UInt32(RENAME_EXCL))
+                     }) throws {
+            try verifyChildName(source)
+            if source != destination { try verifyChildName(destination) }
+            if exclusiveRename(sourceFD, source, fd, destination) == 0 { return }
+            let failure = errno
+            guard failure == ENOTSUP else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+            var info = stat()
+            guard fstatat(fd, destination, &info, AT_SYMLINK_NOFOLLOW) != 0, errno == ENOENT else {
+                throw POSIXError(.EEXIST)
+            }
+            guard renameat(sourceFD, source, fd, destination) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
         }
 
         func create(_ name: String) throws -> PinnedDirectory {
@@ -369,27 +405,24 @@ enum DataBackup {
             for name in (try? fileManager.contentsOfDirectory(atPath: parent.path)) ?? [] {
                 guard name.hasPrefix("."), let start = stagingStart(name),
                       start < now - 86_400 else { continue }
-                guard let stage = try? directory.child(name) else { continue }
-                removeStage(stage, fileManager: fileManager)
+                var stage = try? directory.child(name)
+                removeStage(&stage, in: directory, fileManager: fileManager)
             }
         }
 
         try directory.verify()
         let stamp = stampFormatter.string(from: date) + (automatic ? " " + automaticMark : "")
-        var destination = parent.appendingPathComponent(stamp, isDirectory: true)
-        var copy = 1
-        while fileManager.fileExists(atPath: destination.path) {
-            copy += 1
-            destination = parent.appendingPathComponent("\(stamp) \(copy)", isDirectory: true)
-        }
+        let name = try directory.availableName(stamp)
+        let destination = parent.appendingPathComponent(name, isDirectory: true)
 
         // Copied under a hidden name and renamed once whole, so a copy that
         // fails part-way never stands as a backup or counts as the newest
         // when old ones are pruned. The part is this copy's own, not the
         // reader's data, so it is removed.
         let stageName = ".\(destination.lastPathComponent).\(now)-\(UUID().uuidString.prefix(8))\(stageSuffix)"
-        let stagePin = try directory.create(stageName)
-        let stage = stagePin.url
+        let stage = parent.appendingPathComponent(stageName, isDirectory: true)
+        var stagePin: PinnedDirectory? = try directory.create(stageName)
+        let stageIdentity = stagePin?.identity
         do {
             if let dataDirectory {
                 guard fileManager.fileExists(atPath: dataDirectory.path),
@@ -403,32 +436,39 @@ enum DataBackup {
             if let preferences {
                 let data = try PropertyListSerialization.data(fromPropertyList: preferences,
                                                               format: .xml, options: 0)
-                try stagePin.verify()
+                try stagePin?.verify()
                 try data.write(to: stage.appendingPathComponent(preferencesFile), options: .atomic)
             }
-            try stagePin.verify()
+            try stagePin?.verify()
             try BackupIntegrity.writeManifest(in: stage, createdAt: date, fileManager: fileManager)
             let preview = BackupIntegrity.inspect(stage, fileManager: fileManager)
             guard preview.status == .intact else {
                 throw BackupIntegrity.Failure.copyFailed("The backup did not match its hashes.")
             }
-            try stagePin.verify()
-            guard renameatx_np(directory.fd, stageName, directory.fd, destination.lastPathComponent,
-                               UInt32(RENAME_EXCL)) == 0 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
+            try stagePin?.verify()
+            // Some shares prohibit renaming an open directory. Keep its
+            // parent pinned, and retain the stage identity for cleanup.
+            stagePin = nil
+            try directory.publish(stageName, from: directory.fd, as: name)
         } catch {
-            removeStage(stagePin, fileManager: fileManager)
+            if stagePin == nil { stagePin = try? directory.child(stageName) }
+            if stagePin?.identity == stageIdentity {
+                removeStage(&stagePin, in: directory, fileManager: fileManager)
+            }
             throw error
         }
         try directory.verify()
         return destination
     }
 
-    private static func removeStage(_ stage: PinnedDirectory, fileManager: FileManager) {
+    private static func removeStage(_ stage: inout PinnedDirectory?, in parent: PinnedDirectory,
+                                    fileManager: FileManager) {
+        guard let url = stage?.url else { return }
         do {
-            try stage.verify()
-            try fileManager.removeItem(at: stage.url)
+            try stage?.verify()
+            stage = nil
+            try parent.verify()
+            try fileManager.removeItem(at: url)
         } catch {
             Diagnostics.log("could not safely remove a backup stage: \(error)")
         }
@@ -591,7 +631,8 @@ enum DataBackup {
         // Another Mac can write a minute skipped by our own DST change.
         // Validate in UTC, retaining local wall time for ordinary cutoffs.
         guard let valid = validStamp(stamp) else { return nil }
-        let made = stampFormatter.date(from: stamp) ?? valid
+        let made = stampFormatter.date(from: stamp)
+            ?? valid.addingTimeInterval(-TimeInterval(stampFormatter.timeZone.secondsFromGMT(for: valid)))
         var rest = name.dropFirst(15)
         var automatic = false
         let marked = " " + automaticMark
@@ -678,8 +719,9 @@ enum DataBackup {
         guard let oldest = candidates.last, oldest.made < cutoff else { return [] }
 
         // Walk newest first. Once an intact or legacy keeper is pinned,
-        // skip the other unexpired folders. For two inspected copies of the
-        // same minute the manifest can distinguish their actual write times.
+        // skip the other unexpired folders. Macs in different time zones
+        // can name folders out of order, so prefer actual manifest times
+        // whenever both inspected backups have them.
         struct Verified {
             let pin: PinnedDirectory
             let made: Date
@@ -691,7 +733,8 @@ enum DataBackup {
             if keeper != nil && candidate.made >= cutoff { continue }
             do {
                 try parent.verify()
-                let pin = try PinnedDirectory(candidate.url, expected: candidate.info, parent: parent)
+                let pin = try PinnedDirectory(candidate.url, path: candidate.url.lastPathComponent,
+                                              expected: candidate.info, parent: parent)
                 try pin.verify()
                 let preview = BackupIntegrity.inspect(candidate.url, fileManager: fileManager)
                 guard preview.status == .intact || preview.status == .legacy else { continue }
@@ -701,8 +744,7 @@ enum DataBackup {
                     keeper = expired
                     continue
                 }
-                if newest.made == expired.made, let last = newest.createdAt,
-                   let current = expired.createdAt, current > last {
+                if let last = newest.createdAt, let current = expired.createdAt, current > last {
                     keeper = expired
                     expired = newest
                 }

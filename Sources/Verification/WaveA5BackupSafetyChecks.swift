@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Wave A5 backup safety: a saved bookmark that no longer resolves fails
@@ -24,6 +25,9 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
         ("Pruning inspects only the keeper and expired backups, ordering collisions numerically", pruneInspections),
         ("Backup stamps stay Gregorian across calendars and skipped local hours", gregorianStamps),
         ("A replaced backup parent cannot redirect pruning or stage cleanup", replacedParent),
+        ("Pruning respects skipped clock hours and manifest times across zones", chronologicalKeeper),
+        ("Publication without exclusive rename refuses occupied names and dangling links", publishFallback),
+        ("Upload state stays under the selected root and unsafe moves cannot replace a bookmark", resolvedRoots),
     ]
 
     /// A scratch folder that exists: a backup refuses a destination that does not.
@@ -131,6 +135,17 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
             let remote = URL(string: "https://example.invalid")!.appendingPathComponent(target.path)
             expect((try? DataBackup.validateDestination(remote, liveDataDirectory: live)) == nil,
                    "a non-file URL must not become a local path", &problems)
+            var components = URLComponents()
+            components.scheme = "file"
+            components.host = "backup.example.invalid"
+            components.path = target.path
+            guard let hosted = components.url else { return ["could not construct hosted file URL"] }
+            expect((try? DataBackup.validateDestination(hosted, liveDataDirectory: live)) == nil,
+                   "a remote file URL was treated as a local path", &problems)
+            components.host = "LOCALHOST"
+            components.path = "/" + target.path + "///"
+            guard let local = components.url else { return ["could not construct local file URL"] }
+            try DataBackup.validateDestination(local, liveDataDirectory: live).verify()
             do {
                 try DataBackup.validateDestination(file, liveDataDirectory: live)
                 problems.append("accepted a regular file")
@@ -433,6 +448,9 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
         } catch { return ["could not seed the annotated backup: \(error)"] }
         // A folder whose stamp is not Daybook's grammar.
         makeFolder("2026-01-01_100000 (automatic)")
+        do {
+            try Data("[]".utf8).write(to: backups.appendingPathComponent("2026-01-01_100000 (automatic)/sessions.json"))
+        } catch { return ["could not seed the underscored backup: \(error)"] }
         // A regular file wearing an automatic backup's exact name.
         try? Data("a file".utf8).write(to: backups.appendingPathComponent("2023-10-02 0900 (automatic)"))
         // A symlink wearing one.
@@ -473,6 +491,10 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
     /// Inspection starts with this existence check, before walking or hashing files.
     private final class PruneManager: FileManager {
         var inspected: [String] = []
+        var trashed: [URL] = []
+        override func trashItem(at url: URL, resultingItemURL: AutoreleasingUnsafeMutablePointer<NSURL?>?) throws {
+            trashed.append(url)
+        }
         var onInspect: ((String) -> Void)?
         var afterListing: (() throws -> Void)?
         override func contentsOfDirectory(atPath path: String) throws -> [String] {
@@ -527,6 +549,138 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
             expect(tied == [earlier] && !tied.contains(later),
                    "the later manifest time lost a minute tie", &problems)
         } catch { problems.append("prune fixtures failed: \(error)") }
+        return problems
+    }
+
+    private static func chronologicalKeeper() -> [String] {
+        var problems: [String] = []
+        let manager = PruneManager()
+        func seed(_ root: URL, _ stamp: String, createdAt: Date? = nil) throws -> URL {
+            let url = root.appendingPathComponent(DataBackup.folderName, isDirectory: true)
+                .appendingPathComponent(stamp + " (automatic)", isDirectory: true)
+            try manager.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data("[]".utf8).write(to: url.appendingPathComponent("sessions.json"))
+            if let createdAt { try BackupIntegrity.writeManifest(in: url, createdAt: createdAt, fileManager: manager) }
+            return url
+        }
+        do {
+            // No manifests here. The skipped local minute must not jump
+            // ahead of a later wall time on the same day.
+            for (day, time) in [("2024-10-06", "0900"), ("2024-03-31", "0400")] {
+                let root = folder()
+                let gap = try seed(root, day + " 0230")
+                let later = try seed(root, day + " " + time)
+                manager.trashed = []
+                let removed = DataBackup.pruneAutomatic(in: root, before: .distantFuture,
+                                                         fileManager: manager, trash: nil)
+                expect(removed == [gap] && manager.trashed == [gap] && !removed.contains(later),
+                       "a skipped hour displaced the later backup on \(day), moved \(removed)", &problems)
+            }
+            // Two Macs named folders in different zones. The earlier
+            // local stamp is the later instant recorded in the manifests.
+            let root = folder()
+            let older = try seed(root, "2024-10-06 0900", createdAt: SelfTest.base)
+            let newer = try seed(root, "2024-10-06 0230", createdAt: SelfTest.base.addingTimeInterval(3600))
+            manager.trashed = []
+            let removed = DataBackup.pruneAutomatic(in: root, before: .distantFuture, fileManager: manager, trash: nil)
+            expect(removed == [older] && manager.trashed == [older] && !removed.contains(newer),
+                   "the folder name overruled a newer manifest, moved \(removed)", &problems)
+        } catch { problems.append("chronological keeper fixture failed: \(error)") }
+        return problems
+    }
+
+    private static func publishFallback() -> [String] {
+        var problems: [String] = []
+        let manager = FileManager.default
+        let source = folder(), target = folder()
+        let staged = source.appendingPathComponent("stage")
+        let payload = Data("snapshot".utf8)
+        let other = Data("preserve".utf8)
+        let unsupported: (Int32, String, Int32, String) -> Int32 = { _, _, _, _ in
+            errno = ENOTSUP
+            return -1
+        }
+        do {
+            let from = try DataBackup.validateDestination(source, liveDataDirectory: nil)
+            let to = try DataBackup.validateDestination(target, liveDataDirectory: nil)
+            defer { withExtendedLifetime(from) {} }
+            try payload.write(to: staged)
+            let existing = target.appendingPathComponent("existing")
+            try other.write(to: existing)
+            let link = target.appendingPathComponent("link")
+            try manager.createSymbolicLink(at: link, withDestinationURL: target.appendingPathComponent("absent"))
+            for name in ["existing", "link"] {
+                do {
+                    try to.publish("stage", from: from.fd, as: name, exclusiveRename: unsupported)
+                    problems.append("fallback replaced \(name)")
+                } catch let failure as POSIXError where failure.code == .EEXIST {}
+            }
+            expect((try? Data(contentsOf: existing)) == other && BackupIntegrity.isSymbolicLink(link, fileManager: manager),
+                   "fallback changed the file or dangling link", &problems)
+            do {
+                try to.publish("stage", from: from.fd, as: "denied") { _, _, _, _ in
+                    errno = EACCES
+                    return -1
+                }
+                problems.append("a permission error incorrectly allowed ordinary rename")
+            } catch let failure as POSIXError where failure.code == .EACCES {}
+            try to.publish("stage", from: from.fd, as: "published", exclusiveRename: unsupported)
+            expect(!manager.fileExists(atPath: staged.path)
+                   && (try? Data(contentsOf: target.appendingPathComponent("published"))) == payload,
+                   "fallback did not publish to an unused name", &problems)
+
+            let parent = try to.create(DataBackup.folderName)
+            let stamp = DataBackup.makeStampFormatter().string(from: SelfTest.base)
+            let occupied = parent.url.appendingPathComponent(stamp)
+            try manager.createSymbolicLink(at: occupied, withDestinationURL: target.appendingPathComponent("missing"))
+            let made = try DataBackup.make(from: nil, preferences: nil, into: target, at: SelfTest.base)
+            expect(made.lastPathComponent == stamp + " 2" && BackupIntegrity.isSymbolicLink(occupied, fileManager: manager),
+                   "a dangling backup link did not reserve the first name", &problems)
+        } catch { problems.append("publish fallback fixture failed: \(error)") }
+        return problems
+    }
+
+    private static func resolvedRoots() -> [String] {
+        var problems: [String] = []
+        let manager = FileManager.default
+        let suite = "fc-selftest-wave-a5-roots-\(UUID().uuidString)"
+        defer { MemoryDefaults.remove(named: suite) }
+        guard let defaults = MemoryDefaults.suite(named: suite) else { return ["no isolated preferences"] }
+        let store = PersistenceStore(defaults: defaults)
+        let live = folder(), cloud = folder(), other = folder()
+        let settings = SettingsModel(store: store, isTrackingEnabled: false, onChange: {},
+                                     onTrackingChanged: { _ in }, dataDirectory: live, backupRoot: cloud,
+                                     backupWork: { $0() })
+        do {
+            let name = "2024-03-31 0900"
+            let elsewhere = other.appendingPathComponent(name)
+            try manager.createDirectory(at: elsewhere, withIntermediateDirectories: false)
+            store.backupLog = BackupLog(lastSuccess: SelfTest.base, folderPath: elsewhere.path)
+            settings.refreshBackupState()
+            expect(settings.backupUploadState == .missing, "cloud state probed the unrelated logged path", &problems)
+            let expected = cloud.appendingPathComponent(DataBackup.folderName).appendingPathComponent(name)
+            try manager.createDirectory(at: expected, withIntermediateDirectories: true)
+            try manager.removeItem(at: elsewhere)
+            settings.refreshBackupState()
+            expect(settings.backupUploadState == .notInICloud, "the selected cloud root was ignored", &problems)
+            try manager.moveItem(at: expected, to: elsewhere)
+            try manager.createSymbolicLink(at: expected, withDestinationURL: elsewhere)
+            settings.refreshBackupState()
+            expect(settings.backupUploadState == .missing, "a linked cloud backup was probed", &problems)
+
+            let trash = other.appendingPathComponent(".Trash", isDirectory: true)
+            try manager.createDirectory(at: trash, withIntermediateDirectories: false)
+            for unsafe in [trash, live] {
+                let chosen = other.appendingPathComponent("chosen", isDirectory: true)
+                try manager.createDirectory(at: chosen, withIntermediateDirectories: false)
+                settings.chooseBackupFolder(chosen)
+                let original = store.backupFolderBookmark
+                try manager.moveItem(at: chosen, to: unsafe.appendingPathComponent("moved"))
+                settings.revealBackups { _ in problems.append("an unsafe moved folder opened"); return true }
+                expect(original != nil && store.backupFolderBookmark == original && store.backupDestination == .folder(chosen),
+                       "an unsafe moved bookmark replaced the stored choice", &problems)
+            }
+        } catch { problems.append("resolved root fixture failed: \(error)") }
         return problems
     }
 

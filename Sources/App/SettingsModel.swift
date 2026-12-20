@@ -1448,6 +1448,14 @@ final class SettingsModel: ObservableObject {
               destination == store.backupDestination, bookmark == store.backupFolderBookmark else {
             return destination
         }
+        do {
+            try DataBackup.withScopedAccess(to: root) { scoped in
+                _ = try DataBackup.validateDestination(scoped, liveDataDirectory: dataDirectoryURL)
+            }
+        } catch {
+            Diagnostics.log("ignored a refreshed bookmark for an unsafe backup folder: \(error)")
+            return destination
+        }
         objectWillChange.send()
         store.backupFolderBookmark = refreshed
         store.backupDestination = .folder(root)
@@ -1598,24 +1606,21 @@ final class SettingsModel: ObservableObject {
         backupWork { [weak self] in
             let cloudRoot = explicitRoot ?? DataBackup.resolveICloudDriveRoot()
             let cloudIsOn = cloudRoot.map { DataBackup.iCloudDriveIsOn(root: $0) } ?? false
-            let resolvedCustom: ResolvedBackupRoot = destination == .iCloudDrive
-                ? ResolvedBackupRoot(root: nil, refreshedBookmark: nil, failure: nil)
+            let resolved: ResolvedBackupRoot = destination == .iCloudDrive
+                ? ResolvedBackupRoot(root: cloudRoot, refreshedBookmark: nil, failure: nil)
                 : Self.resolveBackupRoot(for: destination, explicitICloudRoot: explicitRoot, bookmarkData: bookmarkData)
             let state: DataBackup.UploadState? = folder.map { path in
-                guard resolvedCustom.failure == nil else { return .missing }
-                if let customRoot = resolvedCustom.root {
-                    // A move can leave the original path occupied by a
-                    // different folder. Only probe inside the resolved root.
-                    return DataBackup.withScopedAccess(to: customRoot) { root in
-                        let name = (path as NSString).lastPathComponent
-                        guard DataBackup.backupFolderName(name) != nil,
-                              let pin = try? DataBackup.validateDestination(root, liveDataDirectory: live),
-                              let parent = try? pin.child(DataBackup.folderName),
-                              let backup = try? parent.child(name) else { return .missing }
-                        return DataBackup.uploadState(of: backup.url)
-                    }
+                guard resolved.failure == nil, let root = resolved.root else { return .missing }
+                // A move can leave the original path occupied by a different
+                // folder. For both destinations use only the logged leaf.
+                return DataBackup.withScopedAccess(to: root) { scoped in
+                    let name = (path as NSString).lastPathComponent
+                    guard DataBackup.backupFolderName(name) != nil,
+                          let pin = try? DataBackup.validateDestination(scoped, liveDataDirectory: live),
+                          let parent = try? pin.child(DataBackup.folderName),
+                          let backup = try? parent.child(name) else { return .missing }
+                    return DataBackup.uploadState(of: backup.url)
                 }
-                return DataBackup.uploadState(of: URL(fileURLWithPath: path, isDirectory: true))
             }
             let publish: () -> Void = {
                 guard let self else { return }
@@ -1625,7 +1630,7 @@ final class SettingsModel: ObservableObject {
                 }
                 guard self.store.backupDestination == destination, self.store.backupFolderBookmark == bookmarkData,
                       self.store.backupLog.folderPath == folder else { return }
-                self.saveRefreshedBookmark(resolvedCustom, for: destination, replacing: bookmarkData)
+                self.saveRefreshedBookmark(resolved, for: destination, replacing: bookmarkData)
                 self.backupUploadState = state
                 guard rereading, state == .waiting || state == .uploading else { return }
                 for delay in [10.0, 60.0] {

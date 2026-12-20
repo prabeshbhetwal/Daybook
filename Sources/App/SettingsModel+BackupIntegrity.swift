@@ -167,13 +167,8 @@ extension SettingsModel {
                 if BackupIntegrity.isInsideOrSame(parent, as: backup) {
                     throw BackupIntegrity.Failure.destinationUnsafe
                 }
-                var destination = parent.appendingPathComponent("Daybook Export \(stamp)", isDirectory: true)
-                var copy = 1
-                while FileManager.default.fileExists(atPath: destination.path) {
-                    copy += 1
-                    destination = parent.appendingPathComponent("Daybook Export \(stamp) \(copy)", isDirectory: true)
-                }
-                let output = try pin.create(destination.lastPathComponent)
+                let name = try pin.availableName("Daybook Export \(stamp)")
+                let output = try pin.create(name)
                 try output.verify()
                 try BackupIntegrity.export(from: backup, to: output.url, liveDataDirectory: live, expected: expected)
                 try output.verify()

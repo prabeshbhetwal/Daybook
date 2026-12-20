@@ -211,8 +211,8 @@ extension BackupIntegrity {
             guard staged.status == preview.status, staged.files == preview.files,
                   staged.manifestDigest == preview.manifestDigest else { throw Failure.manifestChanged }
             // Move only whole top-level entries. No writable path traverses a
-            // destination subdirectory. A concurrent creator always wins, and
-            // we never roll back by deleting files someone else may have edited.
+            // destination subdirectory. Prefer exclusive rename and never
+            // roll back by deleting files someone else may have edited.
             try destinationPin.verify()
             guard try !directoryHasEntries(destination, fileManager: fileManager) else {
                 throw Failure.destinationChanged
@@ -223,7 +223,9 @@ extension BackupIntegrity {
             let names = try fileManager.contentsOfDirectory(atPath: stage.path)
             let ordered = names.filter { $0 != manifestFile } + (requireManifest ? [manifestFile] : [])
             for name in ordered {
-                guard renameatx_np(sourceFD, name, destinationPin.fd, name, UInt32(RENAME_EXCL)) == 0 else {
+                do {
+                    try destinationPin.publish(name, from: sourceFD, as: name)
+                } catch {
                     throw Failure.copyFailed("The destination changed. A partial copy may remain. Try a new empty folder.")
                 }
             }
