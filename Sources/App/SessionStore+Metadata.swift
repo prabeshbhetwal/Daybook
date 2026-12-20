@@ -159,7 +159,7 @@ extension SessionStore {
         // A blocked queue can outlive the process, but lastPowerRecordID
         // cannot. Remember a dropped owner before replay can return early.
         if !pendingPowerObservations.isEmpty, let previous = lastPowerRecordID, previous != currentID,
-           !engine.archive.isReadOnly, !engine.archive.records.contains(where: { $0.id == previous }) {
+           !engine.archive.isDegraded, !engine.archive.records.contains(where: { $0.id == previous }) {
             engine.store.pendingAmbientPowerOwners.insert(previous)
         }
         guard replayPendingPowerObservations() else { return }
@@ -210,7 +210,7 @@ extension SessionStore {
                 if abs(sampleTime.timeIntervalSince(record.end)) <= Self.powerBoundaryTolerance {
                     capturePowerObservation(for: previousID, boundary: .stretchEnded)
                 }
-            } else if !engine.archive.isReadOnly, let power = metadataArchive.metadata(for: previousID)?.power,
+            } else if !engine.archive.isDegraded, let power = metadataArchive.metadata(for: previousID)?.power,
                       power.contains(where: { $0.boundary != .stretchStarted }) {
                 // The minimum-duration rule may discard a short predecessor
                 // after a long absence. Retention is about to drop its sidecar.
@@ -325,9 +325,14 @@ extension SessionStore {
     func refreshSessionMetadataRetention() {
         // Never prune sidecar metadata when history or the correction journal
         // could not be read — a transient I/O error leaves `archive.records`
-        // empty and pruning would permanently delete notes/power/splits.
-        guard !engine.archive.isReadOnly, !metadataArchive.isReadOnly, engine.decisionHistory.error == nil else { return }
+        // empty and pruning would permanently delete notes/power/splits. The
+        // same holds for a launch that read only part of the history: the
+        // records it could not read are set aside, not gone, and their notes,
+        // next steps, split links, summaries and readings wait with them.
+        guard !engine.archive.isDegraded, !metadataArchive.isReadOnly, engine.decisionHistory.error == nil else { return }
         var retained = Set(engine.archive.records.map(\.id))
+        // On later launches too, while the set-aside copy is still there.
+        retained.formUnion(engine.archive.setAsideRecordIDs)
         retained.formUnion(engine.retainedCorrectionRecordIDs)
         retained.formUnion(engine.decisionHistory.owedRecordIDs)
         retained.formUnion(sessionNoteDrafts.keys)

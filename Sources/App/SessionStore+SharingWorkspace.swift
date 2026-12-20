@@ -490,6 +490,15 @@ extension SessionStore {
     @discardableResult func recoverSharingIfNeeded() -> String? {
         do {
             guard let pending = try SharingWorkspaceFiles.loadPending(from: sharingDataDirectory) else { return nil }
+            // Recovery decides from which records are present. A history that
+            // could not be read, or read only in part, is missing records it
+            // cannot vouch for: an empty removal list would match it and the
+            // receipt would be deleted, or the import's notes finished or
+            // reversed, on no evidence. The receipt waits for a whole history.
+            if engine.archive.isDegraded {
+                return "Session history couldn't be read in full, so the interrupted sync was kept as it is. "
+                    + "Reopen Daybook to finish it."
+            }
             let touched = Set((pending.adding + pending.removing).map(\.id))
             let present = engine.archive.records.filter { touched.contains($0.id) }
             func matches(_ records: [SessionRecord]) -> Bool {

@@ -34,9 +34,25 @@ final class SessionArchive {
         }
     }
     private(set) var revision = 0
-    /// True when an unreadable archive could not be set aside. Its bytes are
-    /// still in `sessions.json` and may be the only copy, so nothing is written.
+    /// True when an unreadable archive could not be set aside, or when the
+    /// records that still read could not be written back over it. Its bytes
+    /// are still in `sessions.json` and may be the only copy, so nothing is written.
     private(set) var isReadOnly = false
+    /// True for the rest of this launch when `sessions.json` held records that
+    /// could not be read, in part or in whole. `records` is then only what
+    /// survived, so the absence of a record proves nothing: recovery that
+    /// infers an outcome from a missing record (sidecar retention, sync and
+    /// correction receipts, closing past goal days) waits for a launch whose
+    /// history read whole.
+    private(set) var hadUnreadableRecords = false
+    /// Whether `records` may be missing records this launch could not read.
+    /// Anything that would delete or conclude from an absent record checks it.
+    var isDegraded: Bool { isReadOnly || hadUnreadableRecords }
+    /// Every record identity named in a copy of damaged history set aside in
+    /// this folder, readable or not. Read once, on first use. Retention keeps
+    /// these records' notes and readings for as long as the copy is kept, so
+    /// a history restored from it by hand still finds them on a later launch.
+    private(set) lazy var setAsideRecordIDs: Set<UUID> = Self.recordIDs(inSetAsideCopiesIn: directory)
     private var cachedDayRecords: [Date: [SessionRecord]] = [:]
     /// The totals and streaks, emptied by a record change and by a catalogue change (`dailyTotals` checks it).
     private var derived = ArchiveTotalsCache()
@@ -258,6 +274,9 @@ final class SessionArchive {
                 Diagnostics.log("archive could not be read; kept read-only: \(error)")
                 return []
             }
+            // Whatever happens below, this launch sees only part of the
+            // history at most, so nothing may be concluded from a gap in it.
+            hadUnreadableRecords = true
             // Never wedge launch and never silently destroy history: move the bad
             // file aside so it can be inspected, and keep every record that
             // still reads. A file that is not a list of records at all (garbage,
@@ -293,9 +312,13 @@ final class SessionArchive {
             Diagnostics.log("archive unreadable, copied to \(aside.lastPathComponent), "
                             + "\(readable.count) records still read: \(error)")
             // Written now, so a relaunch before the next save still shows them.
-            // A refusal leaves the original in place, and that save retries it.
+            // A refusal leaves the original in place, and nothing is written
+            // over it this launch: a later save of the cache would replace the
+            // original with a list it was never checked against. The next
+            // launch reads the original again and retries.
             if case .failure(let detail) = write(readable) {
-                Diagnostics.log("readable records not written back: \(detail)")
+                isReadOnly = true
+                Diagnostics.log("readable records not written back; kept read-only: \(detail)")
             }
             return readable
         }
@@ -317,6 +340,36 @@ final class SessionArchive {
     /// keeping its readable records. Earlier builds used `sessions-corrupt-`
     /// and kept none, so the Recovery note can tell the two apart.
     static let setAsidePrefix = "sessions-unreadable-"
+
+    /// Copies an earlier build set aside, keeping none of their records.
+    static let legacySetAsidePrefix = "sessions-corrupt-"
+
+    /// Every UUID written anywhere in a set-aside copy of the history. The
+    /// text is searched rather than decoded, so a record whose own fields no
+    /// longer read, or a copy that is not a list at all, still names its
+    /// records. A thread or decision id caught too only keeps a little more.
+    static func recordIDs(inSetAsideCopiesIn directory: URL,
+                          fileManager: FileManager = .default) -> Set<UUID> {
+        let names = (try? fileManager.contentsOfDirectory(atPath: directory.path)) ?? []
+        let copies = names.filter {
+            ($0.hasPrefix(setAsidePrefix) || $0.hasPrefix(legacySetAsidePrefix)) && $0.hasSuffix(".json")
+        }
+        guard !copies.isEmpty,
+              let pattern = try? NSRegularExpression(
+                pattern: "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+        else { return [] }
+        var ids = Set<UUID>()
+        for name in copies {
+            guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)) else { continue }
+            let text = String(decoding: data, as: UTF8.self)
+            pattern.enumerateMatches(in: text, range: NSRange(text.startIndex..., in: text)) { match, _, _ in
+                guard let match, let range = Range(match.range, in: text),
+                      let id = UUID(uuidString: String(text[range])) else { return }
+                ids.insert(id)
+            }
+        }
+        return ids
+    }
 
     /// How many of a set-aside archive's records could not be read, so the
     /// Recovery note can say so; nil when it was not a list of records at all.

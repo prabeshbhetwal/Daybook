@@ -216,6 +216,12 @@ extension SessionStore {
         // counted until the idle cutoff rolls it back, and a closed day is never revisited.
         guard key != goalResultsDayKey, usage != nil,
               now().timeIntervalSince(today) >= Self.idleSettleSeconds else { return }
+        // A closed day is judged once and frozen, so it is judged only on
+        // evidence that read whole. Session history or app use that could not
+        // be read reads as no focus and no app use, and every target would be
+        // frozen as missed at 0m. The day stays open, and today unmarked, so
+        // the first launch that reads both whole judges it.
+        guard !engine.archive.isDegraded, usage?.isReadOnly != true else { return }
         let snapshots = engine.store.goalSnapshotsByDay
         var recorded = engine.store.goalResultsByDay
         var changed = false

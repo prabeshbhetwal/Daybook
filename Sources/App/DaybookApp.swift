@@ -27,8 +27,15 @@ enum Entry {
         }
         #endif
         #if !MAS_BUILD
+        // Before anything moves or picks a data folder: a second copy starting
+        // at the same time waits its turn here instead of moving a folder the
+        // first is about to open.
+        guard holdLaunchLock() else { return }
         quitLegacyApp()
-        NameMigration.run()
+        guard NameMigration.run(legacyAppIsRunning: { legacyAppIsRunning() }) else {
+            reportLegacyAppStillRunning()
+            return
+        }
         #endif
         guard holdInstanceLock() else { return }
         DaybookApp.main()
@@ -36,6 +43,29 @@ enum Entry {
 
     /// Held, never closed, for the life of the process.
     private static var instanceLock: Int32 = -1
+    #if !MAS_BUILD
+    /// Held, never closed, for the life of the process, so no later copy
+    /// runs the migration while this one is using a data folder.
+    private static var launchLock: Int32 = -1
+
+    private static func holdLaunchLock() -> Bool {
+        switch InstanceLock.acquire(in: SessionArchive.supportDirectory, fileName: InstanceLock.launchFileName) {
+        case .acquired(let descriptor):
+            launchLock = descriptor
+            return true
+        case .unavailable:
+            guard !otherCopyIsRunning() else {
+                handOffToRunningCopy()
+                return false
+            }
+            Diagnostics.log("could not open the launch lock; no other copy is running, so starting")
+            return true
+        case .heldElsewhere:
+            handOffToRunningCopy()
+            return false
+        }
+    }
+    #endif
 
     /// A second copy, from any folder, brings the running one's window
     /// forward and quits before it reads or writes anything.
@@ -45,20 +75,40 @@ enum Entry {
             instanceLock = descriptor
             return true
         case .unavailable:
-            Diagnostics.log("could not open the instance lock; starting anyway")
+            // A lock that cannot be opened (or is not a plain file) proves
+            // nothing either way, so ask the system whether another copy is
+            // running before starting a second writer.
+            guard !otherCopyIsRunning() else {
+                handOffToRunningCopy()
+                return false
+            }
+            Diagnostics.log("could not open the instance lock; no other copy is running, so starting")
             return true
         case .heldElsewhere:
-            DistributedNotificationCenter.default().postNotificationName(
-                InstanceLock.reopenNotification, object: nil, userInfo: nil, deliverImmediately: true)
-            NSRunningApplication.runningApplications(withBundleIdentifier: FocusConstants.bundleIdentifier)
-                .first { $0 != .current }?.activate()
+            handOffToRunningCopy()
             return false
         }
+    }
+
+    /// Another live process with this bundle identifier, from any folder.
+    private static func otherCopyIsRunning() -> Bool {
+        let own = ProcessInfo.processInfo.processIdentifier
+        return NSRunningApplication.runningApplications(withBundleIdentifier: FocusConstants.bundleIdentifier)
+            .contains { $0.processIdentifier != own && !$0.isTerminated }
+    }
+
+    private static func handOffToRunningCopy() {
+        DistributedNotificationCenter.default().postNotificationName(
+            InstanceLock.reopenNotification, object: nil, userInfo: nil, deliverImmediately: true)
+        let own = ProcessInfo.processInfo.processIdentifier
+        NSRunningApplication.runningApplications(withBundleIdentifier: FocusConstants.bundleIdentifier)
+            .first { $0.processIdentifier != own }?.activate()
     }
 
     #if !MAS_BUILD
     /// A copy still running under the old name writes the same history, so it
     /// is asked to quit before the folder moves, and stopped if it will not.
+    /// `NameMigration.run` checks again that it is gone before moving anything.
     private static func quitLegacyApp() {
         guard NameMigration.legacyDomain != FocusConstants.bundleIdentifier else { return }
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: NameMigration.legacyDomain)
@@ -67,6 +117,22 @@ enum Entry {
         waitUntilGone(running, seconds: 10)
         running.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
         waitUntilGone(running, seconds: 2)
+    }
+
+    private static func legacyAppIsRunning() -> Bool {
+        guard NameMigration.legacyDomain != FocusConstants.bundleIdentifier else { return false }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: NameMigration.legacyDomain)
+            .contains { !$0.isTerminated }
+    }
+
+    /// Said once, before quitting, rather than starting a second writer.
+    private static func reportLegacyAppStillRunning() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = NameMigration.legacyStillRunningTitle
+        alert.informativeText = NameMigration.legacyStillRunningDetail
+        NSApplication.shared.activate()
+        alert.runModal()
     }
 
     private static func waitUntilGone(_ apps: [NSRunningApplication], seconds: TimeInterval) {

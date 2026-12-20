@@ -249,6 +249,11 @@ extension SessionEngine {
             lastAwayDecision = receipt
             return true
         }
+        // Everything below concludes an Undo from what the archive no longer
+        // holds, or holds changed. A history this launch could not read, or
+        // read only in part, proves neither, and a cleared receipt would be
+        // saved over the answer it records.
+        guard !archive.isDegraded else { return false }
         var completedUndo = false
         if receipt.isResolved, let record = receipt.insertedRecord,
            !archive.records.contains(where: { $0.id == record.id }) {
