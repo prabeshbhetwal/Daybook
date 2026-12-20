@@ -23,6 +23,11 @@ struct JournalFile {
         let inode: ino_t
     }
 
+    struct DirectoryIdentity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+    }
+
     /// The journal as the last write left it.
     struct Contents {
         let data: Data
@@ -33,9 +38,9 @@ struct JournalFile {
         let lastWriteCut: Bool
         /// Device and inode of the verified regular-file descriptor that
         /// produced `data`.
-        let fileIdentity: FileIdentity?
+        let fileIdentity: FileIdentity
 
-        init(data: Data, lines: [Data], lastWriteCut: Bool, fileIdentity: FileIdentity? = nil) {
+        init(data: Data, lines: [Data], lastWriteCut: Bool, fileIdentity: FileIdentity) {
             self.data = data
             self.lines = lines
             self.lastWriteCut = lastWriteCut
@@ -61,10 +66,12 @@ struct JournalFile {
     /// to `/private/...` before walking.
     ///
     /// Returns an `O_RDONLY | O_DIRECTORY | O_CLOEXEC` file descriptor for the
-    /// verified final directory owned by the current user. Caller must `close`.
-    static func openVerifiedDirectory(at url: URL,
-                                      createIfMissing: Bool = false,
-                                      createMode: mode_t = 0o700) throws -> Int32 {
+    /// verified final directory owned by the current user along with its
+    /// `(st_dev, st_ino)` identity from `fstat`. Caller must `close(fd)`.
+    static func openVerifiedDirectoryWithIdentity(at url: URL,
+                                                  createIfMissing: Bool = false,
+                                                  createMode: mode_t = 0o700)
+        throws -> (fd: Int32, identity: DirectoryIdentity) {
         let rawPath = cleanPath(for: url)
         guard rawPath.hasPrefix("/"), !rawPath.contains("\u{0}") else {
             throw POSIXFileError.invalidDirectory(rawPath)
@@ -130,11 +137,22 @@ struct JournalFile {
             close(curFD)
             throw POSIXFileError.systemError(operation: "fstat", path: rawPath, code: err)
         }
-        guard (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == getuid() else {
+        guard (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == geteuid() else {
             close(curFD)
             throw POSIXFileError.invalidDirectory(rawPath)
         }
-        return curFD
+        return (fd: curFD, identity: DirectoryIdentity(device: st.st_dev, inode: st.st_ino))
+    }
+
+    /// Returns an `O_RDONLY | O_DIRECTORY | O_CLOEXEC` file descriptor for the
+    /// verified final directory owned by the current user. Caller must `close`.
+    static func openVerifiedDirectory(at url: URL,
+                                      createIfMissing: Bool = false,
+                                      createMode: mode_t = 0o700) throws -> Int32 {
+        try openVerifiedDirectoryWithIdentity(
+            at: url,
+            createIfMissing: createIfMissing,
+            createMode: createMode).fd
     }
 
     /// Returns true iff `url` resolves with zero symlink ancestors to a real
@@ -155,14 +173,25 @@ struct JournalFile {
     }
 
     /// Ensures `url` exists as a private directory owned by the current user,
+    /// enforcing `mode` via `fchmod` on the verified ancestor-walked descriptor,
+    /// and returns that open descriptor along with its verified identity.
+    static func ensurePrivateDirectoryWithIdentity(at url: URL, mode: mode_t = 0o700)
+        throws -> (fd: Int32, identity: DirectoryIdentity) {
+        let path = cleanPath(for: url)
+        let opened = try openVerifiedDirectoryWithIdentity(at: url, createIfMissing: true, createMode: mode)
+        guard retryOnEINTR({ fchmod(opened.fd, mode) }) == 0 else {
+            let err = errno
+            close(opened.fd)
+            throw POSIXFileError.systemError(operation: "fchmod", path: path, code: err)
+        }
+        return opened
+    }
+
+    /// Ensures `url` exists as a private directory owned by the current user,
     /// enforcing `mode` via `fchmod` on the verified ancestor-walked descriptor.
     static func ensurePrivateDirectory(at url: URL, mode: mode_t = 0o700) throws {
-        let path = cleanPath(for: url)
-        let dirFD = try openVerifiedDirectory(at: url, createIfMissing: true, createMode: mode)
-        defer { close(dirFD) }
-        guard retryOnEINTR({ fchmod(dirFD, mode) }) == 0 else {
-            throw POSIXFileError.systemError(operation: "fchmod", path: path, code: errno)
-        }
+        let opened = try ensurePrivateDirectoryWithIdentity(at: url, mode: mode)
+        close(opened.fd)
     }
 
     /// Opens (and optionally creates atomically with `createMode`) a single-link
@@ -193,7 +222,7 @@ struct JournalFile {
             close(fd)
             throw POSIXFileError.systemError(operation: "fstat", path: fileName, code: err)
         }
-        guard (st.st_mode & S_IFMT) == S_IFREG, st.st_nlink == 1, st.st_uid == getuid() else {
+        guard (st.st_mode & S_IFMT) == S_IFREG, st.st_nlink == 1, st.st_uid == geteuid() else {
             close(fd)
             throw POSIXFileError.invalidFile(fileName)
         }
@@ -218,48 +247,37 @@ struct JournalFile {
         return try openRegularFile(inDirFD: dirFD, fileName: fileName, flags: flags, createMode: createMode).fd
     }
 
-    // MARK: - Journal Operations
+    // MARK: - Descriptor-Relative Journal Operations
 
-    /// Nil when there is no journal, or it cannot be read safely as a regular file.
-    func read() -> Contents? {
-        let parent = url.deletingLastPathComponent()
-        let fileName = url.lastPathComponent
-        guard let dirFD = try? Self.openVerifiedDirectory(at: parent, createIfMissing: false) else {
-            return nil
-        }
-        defer { close(dirFD) }
-        guard let opened = try? Self.openRegularFile(inDirFD: dirFD, fileName: fileName, flags: O_RDONLY) else {
+    /// Nil when there is no journal, or it cannot be read safely as a regular file
+    /// relative to the verified directory descriptor `dirFD`.
+    static func read(inDirFD dirFD: Int32, fileName: String) -> Contents? {
+        guard let opened = try? openRegularFile(inDirFD: dirFD, fileName: fileName, flags: O_RDONLY) else {
             return nil
         }
         defer { close(opened.fd) }
-        guard let data = try? Self.readAll(from: opened.fd, path: Self.cleanPath(for: url)) else {
+        guard let data = try? readAll(from: opened.fd, path: fileName) else {
             return nil
         }
-        return Self.makeContents(data: data, stat: opened.stat)
+        return makeContents(data: data, stat: opened.stat)
     }
 
-    /// Single-descriptor read, replay, and tail repair. Opens the journal once
-    /// relative to an ancestor-verified directory FD (`O_RDWR`, falling back to
-    /// `O_RDONLY` on read-only files), reads and replays from that descriptor,
+    /// Single-descriptor read, replay, and tail repair relative to a pre-verified
+    /// directory descriptor `dirFD`. Opens the journal once (`O_RDWR`, falling back
+    /// to `O_RDONLY` on read-only files), reads and replays from that descriptor,
     /// and repairs any cut-short tail directly on the same descriptor without
     /// reopening by pathname.
-    func readAndReplayRepairing<Change: Decodable>(_ type: Change.Type)
+    static func readAndReplayRepairing<Change: Decodable>(_ type: Change.Type,
+                                                          inDirFD dirFD: Int32,
+                                                          fileName: String)
         -> (contents: Contents, replay: Replay<Change>, repaired: Bool)? {
-        let parent = url.deletingLastPathComponent()
-        let fileName = url.lastPathComponent
-        let path = Self.cleanPath(for: url)
-        guard let dirFD = try? Self.openVerifiedDirectory(at: parent, createIfMissing: false) else {
-            return nil
-        }
-        defer { close(dirFD) }
-
         let opened: (fd: Int32, stat: stat)
         let writable: Bool
         do {
-            opened = try Self.openRegularFile(inDirFD: dirFD, fileName: fileName, flags: O_RDWR)
+            opened = try openRegularFile(inDirFD: dirFD, fileName: fileName, flags: O_RDWR)
             writable = true
         } catch POSIXFileError.systemError(_, _, let code) where code == EACCES || code == EROFS || code == EPERM {
-            guard let readOnly = try? Self.openRegularFile(inDirFD: dirFD, fileName: fileName, flags: O_RDONLY) else {
+            guard let readOnly = try? openRegularFile(inDirFD: dirFD, fileName: fileName, flags: O_RDONLY) else {
                 return nil
             }
             opened = readOnly
@@ -269,20 +287,20 @@ struct JournalFile {
         }
         defer { close(opened.fd) }
 
-        guard let data = try? Self.readAll(from: opened.fd, path: path) else {
+        guard let data = try? readAll(from: opened.fd, path: fileName) else {
             return nil
         }
-        let contents = Self.makeContents(data: data, stat: opened.stat)
+        let contents = makeContents(data: data, stat: opened.stat)
         let replayed = replay(type, from: contents)
 
         var repaired = false
         if contents.lastWriteCut {
             if writable {
                 if replayed.skippedTornLine {
-                    let keepLength = Self.offsetBeforeLastLine(in: data)
-                    repaired = Self.retryOnEINTR { ftruncate(opened.fd, off_t(keepLength)) } == 0
+                    let keepLength = offsetBeforeLastLine(in: data)
+                    repaired = retryOnEINTR { ftruncate(opened.fd, off_t(keepLength)) } == 0
                 } else if lseek(opened.fd, 0, SEEK_END) >= 0 {
-                    repaired = (try? Self.writeAll(Data([0x0A]), to: opened.fd, path: path)) != nil
+                    repaired = (try? writeAll(Data([0x0A]), to: opened.fd, path: fileName)) != nil
                 }
             }
         }
@@ -292,7 +310,7 @@ struct JournalFile {
     /// Only the last line can be torn, and only when the last write was cut
     /// short. Any other line that does not read, such as one a newer build
     /// wrote, is noted and passed over, so the lines that do read still apply.
-    func replay<Change: Decodable>(_ type: Change.Type, from contents: Contents) -> Replay<Change> {
+    static func replay<Change: Decodable>(_ type: Change.Type, from contents: Contents) -> Replay<Change> {
         var result = Replay<Change>()
         for (offset, line) in contents.lines.enumerated() {
             guard let change = try? JSONDecoder().decode(Change.self, from: line) else {
@@ -308,6 +326,126 @@ struct JournalFile {
         return result
     }
 
+    /// Appends one line and ends it relative to the pre-verified `dirFD`, so the
+    /// next append starts a line of its own.
+    static func append(_ line: Data, inDirFD dirFD: Int32, fileName: String, enforceMode: mode_t? = nil) throws {
+        let opened = try openRegularFile(
+            inDirFD: dirFD,
+            fileName: fileName,
+            flags: O_RDWR | O_CREAT,
+            createMode: 0o600)
+        defer { close(opened.fd) }
+
+        if let mode = enforceMode, (opened.stat.st_mode & 0o777) != mode {
+            guard retryOnEINTR({ fchmod(opened.fd, mode) }) == 0 else {
+                throw POSIXFileError.systemError(operation: "fchmod", path: fileName, code: errno)
+            }
+        }
+
+        try dropTailOfFailedWrite(fd: opened.fd, path: fileName)
+
+        var ended = line
+        ended.append(0x0A)
+        let endOffset = lseek(opened.fd, 0, SEEK_END)
+        guard endOffset >= 0 else {
+            throw POSIXFileError.systemError(operation: "lseek", path: fileName, code: errno)
+        }
+        do {
+            try writeAll(ended, to: opened.fd, path: fileName)
+        } catch {
+            _ = retryOnEINTR { ftruncate(opened.fd, endOffset) }
+            throw error
+        }
+    }
+
+    /// Truncates the journal to just before its last line on the pre-verified `dirFD`,
+    /// enforcing BOTH file identity `(st_dev, st_ino)` and exact byte match with `contents`
+    /// on the opened descriptor before mutating.
+    static func dropTornLine(from contents: Contents, inDirFD dirFD: Int32, fileName: String) -> Bool {
+        guard let opened = try? openRegularFile(inDirFD: dirFD, fileName: fileName, flags: O_RDWR) else {
+            return false
+        }
+        defer { close(opened.fd) }
+
+        let actual = FileIdentity(device: opened.stat.st_dev, inode: opened.stat.st_ino)
+        guard actual == contents.fileIdentity else { return false }
+        guard let currentData = try? readAll(from: opened.fd, path: fileName),
+              currentData == contents.data else {
+            return false
+        }
+        let keepLength = offsetBeforeLastLine(in: contents.data)
+        return retryOnEINTR { ftruncate(opened.fd, off_t(keepLength)) } == 0
+    }
+
+    /// Writes the newline a cut-short write left off a readable last line on the
+    /// pre-verified `dirFD`, enforcing BOTH file identity `(st_dev, st_ino)` and
+    /// exact byte match with `contents` on the opened descriptor before mutating.
+    static func endLastLine(matching contents: Contents, inDirFD dirFD: Int32, fileName: String) -> Bool {
+        guard let opened = try? openRegularFile(inDirFD: dirFD, fileName: fileName, flags: O_RDWR) else {
+            return false
+        }
+        defer { close(opened.fd) }
+
+        let actual = FileIdentity(device: opened.stat.st_dev, inode: opened.stat.st_ino)
+        guard actual == contents.fileIdentity else { return false }
+        guard let currentData = try? readAll(from: opened.fd, path: fileName),
+              currentData == contents.data else {
+            return false
+        }
+        guard !currentData.isEmpty, currentData.last != 0x0A else {
+            return false
+        }
+        guard lseek(opened.fd, 0, SEEK_END) >= 0 else { return false }
+        return (try? writeAll(Data([0x0A]), to: opened.fd, path: fileName)) != nil
+    }
+
+    /// Removes the journal relative to the pre-verified `dirFD`. True when none is left.
+    static func remove(inDirFD dirFD: Int32, fileName: String) -> Bool {
+        guard isValidLeafName(fileName) else { return false }
+        var st = stat()
+        if fstatat(dirFD, fileName, &st, AT_SYMLINK_NOFOLLOW) != 0 {
+            return errno == ENOENT
+        }
+        guard (st.st_mode & S_IFMT) != S_IFDIR else { return false }
+        return unlinkat(dirFD, fileName, 0) == 0 || errno == ENOENT
+    }
+
+    // MARK: - Journal Operations
+
+    /// Nil when there is no journal, or it cannot be read safely as a regular file.
+    func read() -> Contents? {
+        let parent = url.deletingLastPathComponent()
+        let fileName = url.lastPathComponent
+        guard let dirFD = try? Self.openVerifiedDirectory(at: parent, createIfMissing: false) else {
+            return nil
+        }
+        defer { close(dirFD) }
+        return Self.read(inDirFD: dirFD, fileName: fileName)
+    }
+
+    /// Single-descriptor read, replay, and tail repair. Opens the journal once
+    /// relative to an ancestor-verified directory FD (`O_RDWR`, falling back to
+    /// `O_RDONLY` on read-only files), reads and replays from that descriptor,
+    /// and repairs any cut-short tail directly on the same descriptor without
+    /// reopening by pathname.
+    func readAndReplayRepairing<Change: Decodable>(_ type: Change.Type)
+        -> (contents: Contents, replay: Replay<Change>, repaired: Bool)? {
+        let parent = url.deletingLastPathComponent()
+        let fileName = url.lastPathComponent
+        guard let dirFD = try? Self.openVerifiedDirectory(at: parent, createIfMissing: false) else {
+            return nil
+        }
+        defer { close(dirFD) }
+        return Self.readAndReplayRepairing(type, inDirFD: dirFD, fileName: fileName)
+    }
+
+    /// Only the last line can be torn, and only when the last write was cut
+    /// short. Any other line that does not read, such as one a newer build
+    /// wrote, is noted and passed over, so the lines that do read still apply.
+    func replay<Change: Decodable>(_ type: Change.Type, from contents: Contents) -> Replay<Change> {
+        Self.replay(type, from: contents)
+    }
+
     /// Appends one line and ends it, so the next append starts a line of its own.
     ///
     /// A write that fails part-way, on a full disk say, leaves nothing behind:
@@ -316,43 +454,15 @@ struct JournalFile {
     func append(_ line: Data, enforceMode: mode_t? = nil) throws {
         let parent = url.deletingLastPathComponent()
         let fileName = url.lastPathComponent
-        let path = Self.cleanPath(for: url)
         let dirFD = try Self.openVerifiedDirectory(at: parent, createIfMissing: true)
         defer { close(dirFD) }
-
-        let opened = try Self.openRegularFile(
-            inDirFD: dirFD,
-            fileName: fileName,
-            flags: O_RDWR | O_CREAT,
-            createMode: 0o600)
-        defer { close(opened.fd) }
-
-        if let mode = enforceMode, (opened.stat.st_mode & 0o777) != mode {
-            guard Self.retryOnEINTR({ fchmod(opened.fd, mode) }) == 0 else {
-                throw POSIXFileError.systemError(operation: "fchmod", path: path, code: errno)
-            }
-        }
-
-        try dropTailOfFailedWrite(fd: opened.fd, path: path)
-
-        var ended = line
-        ended.append(0x0A)
-        let endOffset = lseek(opened.fd, 0, SEEK_END)
-        guard endOffset >= 0 else {
-            throw POSIXFileError.systemError(operation: "lseek", path: path, code: errno)
-        }
-        do {
-            try Self.writeAll(ended, to: opened.fd, path: path)
-        } catch {
-            _ = Self.retryOnEINTR { ftruncate(opened.fd, endOffset) }
-            throw error
-        }
+        try Self.append(line, inDirFD: dirFD, fileName: fileName, enforceMode: enforceMode)
     }
 
     /// Cuts a line left by a failed write whose truncation also failed. In a
     /// running process an unended last line can only be that: a launch has
     /// already ended or cut the one it found.
-    private func dropTailOfFailedWrite(fd: Int32, path: String) throws {
+    private static func dropTailOfFailedWrite(fd: Int32, path: String) throws {
         let end = lseek(fd, 0, SEEK_END)
         guard end >= 0 else {
             throw POSIXFileError.systemError(operation: "lseek", path: path, code: errno)
@@ -373,76 +483,37 @@ struct JournalFile {
         guard lseek(fd, 0, SEEK_SET) >= 0 else {
             throw POSIXFileError.systemError(operation: "lseek", path: path, code: errno)
         }
-        let data = try Self.readAll(from: fd, path: path)
-        let keepLength = Self.offsetBeforeLastLine(in: data)
-        guard Self.retryOnEINTR({ ftruncate(fd, off_t(keepLength)) }) == 0 else {
+        let data = try readAll(from: fd, path: path)
+        let keepLength = offsetBeforeLastLine(in: data)
+        guard retryOnEINTR({ ftruncate(fd, off_t(keepLength)) }) == 0 else {
             throw POSIXFileError.systemError(operation: "ftruncate", path: path, code: errno)
         }
     }
 
     /// Writes the newline a cut-short write left off a line that reads, verifying
-    /// identity and bytes on the opened descriptor before mutating.
-    func endLastLine(matching contents: Contents? = nil) -> Bool {
+    /// both file identity and exact bytes from `contents` on the opened descriptor
+    /// before mutating.
+    func endLastLine(matching contents: Contents) -> Bool {
         let parent = url.deletingLastPathComponent()
         let fileName = url.lastPathComponent
-        let path = Self.cleanPath(for: url)
         guard let dirFD = try? Self.openVerifiedDirectory(at: parent, createIfMissing: false) else {
             return false
         }
         defer { close(dirFD) }
-        guard let opened = try? Self.openRegularFile(inDirFD: dirFD, fileName: fileName, flags: O_RDWR) else {
-            return false
-        }
-        defer { close(opened.fd) }
-
-        if let contents, let expectedIdentity = contents.fileIdentity {
-            let actual = FileIdentity(device: opened.stat.st_dev, inode: opened.stat.st_ino)
-            guard actual == expectedIdentity else { return false }
-        }
-        guard let currentData = try? Self.readAll(from: opened.fd, path: path) else {
-            return false
-        }
-        if let contents {
-            guard currentData == contents.data else { return false }
-        }
-        guard !currentData.isEmpty, currentData.last != 0x0A else {
-            return false
-        }
-        guard lseek(opened.fd, 0, SEEK_END) >= 0 else { return false }
-        return (try? Self.writeAll(Data([0x0A]), to: opened.fd, path: path)) != nil
+        return Self.endLastLine(matching: contents, inDirFD: dirFD, fileName: fileName)
     }
 
     /// Truncates the journal to just before its last line, verifying both file
-    /// identity and exact bytes from `contents` on the opened descriptor.
+    /// identity and exact bytes from `contents` on the opened descriptor before
+    /// mutating.
     func dropTornLine(from contents: Contents) -> Bool {
-        dropTornLine(from: contents.data, expectedIdentity: contents.fileIdentity)
-    }
-
-    /// Truncates the journal to just before its last line, refusing to mutate if
-    /// file identity or current bytes on the opened descriptor no longer match.
-    func dropTornLine(from data: Data, expectedIdentity: FileIdentity? = nil) -> Bool {
         let parent = url.deletingLastPathComponent()
         let fileName = url.lastPathComponent
-        let path = Self.cleanPath(for: url)
         guard let dirFD = try? Self.openVerifiedDirectory(at: parent, createIfMissing: false) else {
             return false
         }
         defer { close(dirFD) }
-        guard let opened = try? Self.openRegularFile(inDirFD: dirFD, fileName: fileName, flags: O_RDWR) else {
-            return false
-        }
-        defer { close(opened.fd) }
-
-        if let expectedIdentity {
-            let actual = FileIdentity(device: opened.stat.st_dev, inode: opened.stat.st_ino)
-            guard actual == expectedIdentity else { return false }
-        }
-        guard let currentData = try? Self.readAll(from: opened.fd, path: path),
-              currentData == data else {
-            return false
-        }
-        let keepLength = Self.offsetBeforeLastLine(in: data)
-        return Self.retryOnEINTR { ftruncate(opened.fd, off_t(keepLength)) } == 0
+        return Self.dropTornLine(from: contents, inDirFD: dirFD, fileName: fileName)
     }
 
     /// Removes the journal once a snapshot holds it. True when none is left.
@@ -460,13 +531,7 @@ struct JournalFile {
             return false
         }
         defer { close(dirFD) }
-
-        var st = stat()
-        if fstatat(dirFD, fileName, &st, AT_SYMLINK_NOFOLLOW) != 0 {
-            return errno == ENOENT
-        }
-        guard (st.st_mode & S_IFMT) != S_IFDIR else { return false }
-        return unlinkat(dirFD, fileName, 0) == 0 || errno == ENOENT
+        return Self.remove(inDirFD: dirFD, fileName: fileName)
     }
 
     // MARK: - Low-level POSIX I/O

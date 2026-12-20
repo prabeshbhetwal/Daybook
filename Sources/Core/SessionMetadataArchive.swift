@@ -270,7 +270,7 @@ final class SessionMetadataArchive {
         // The next append must start on a line of its own.
         guard contents.lastWriteCut, FileManager.default.fileExists(atPath: journal.url.path) else { return }
         let repaired = replay.skippedTornLine
-            ? journal.dropTornLine(from: contents.data) : journal.endLastLine()
+            ? journal.dropTornLine(from: contents) : journal.endLastLine(matching: contents)
         if !repaired { throw JournalUnreadable() }
     }
 

@@ -226,7 +226,7 @@ final class SiteSignalModel: ObservableObject {
         get { settings.remembers }
         set {
             guard canChangeRemembers, newValue != remembers else { return }
-            let count = settings.rememberedSites.count
+            let count = settings.storedSiteCount
             if !newValue, count > 0 {
                 pendingForgetCount = count
                 return
@@ -239,6 +239,12 @@ final class SiteSignalModel: ObservableObject {
         settings.rememberedSites.map { RememberedSite(name: $0.key, kind: $0.value) }.sorted { $0.name < $1.name }
     }
 
+    var storedSiteCount: Int { settings.storedSiteCount }
+
+    var unknownStoredSiteCount: Int {
+        max(0, settings.storedSiteCount - settings.rememberedSites.count)
+    }
+
     var canAdd: Bool { gateOn && !newSite.trimmingCharacters(in: .whitespaces).isEmpty }
 
     func addSite() {
@@ -248,6 +254,8 @@ final class SiteSignalModel: ObservableObject {
     }
 
     func forget(_ siteName: String) { change { settings.forget(siteName) } }
+
+    func forgetAllStoredSites() { change { settings.forgetAllStoredSites() } }
 
     static func forgetTitle(_ count: Int) -> String {
         count == 1 ? "Delete 1 Remembered Site?" : "Delete \(count) Remembered Sites?"

@@ -34,9 +34,7 @@ extension SettingsGroups {
                     Spacer(minLength: 0)
                 }
             }
-            #if !MAS_BUILD
             SiteSignalSection(groups: self, onDeviceAI: ModelGate.modelAvailable && model.useAppleIntelligence)
-            #endif
 
             backups
 

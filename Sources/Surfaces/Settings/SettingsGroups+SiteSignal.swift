@@ -48,19 +48,60 @@ enum SiteSignalPanelVisibility {
     }
 
     static func showsRememberedSitesList(for model: SiteSignalModel) -> Bool {
-        model.remembers || !model.rememberedSites.isEmpty
+        model.remembers || model.storedSiteCount > 0
     }
 
     static func showsForgetSitesAction(for model: SiteSignalModel) -> Bool {
-        !model.rememberedSites.isEmpty
+        model.storedSiteCount > 0
     }
 
     static func showsForgetControls(for model: SiteSignalModel) -> Bool {
-        model.remembers || !model.rememberedSites.isEmpty
+        model.remembers || model.storedSiteCount > 0
     }
 
     static func showsPanel(for model: SiteSignalModel) -> Bool {
         showsMainSwitch(for: model) || showsForgetControls(for: model)
+    }
+
+    static func unknownStoredSitesCaption(for model: SiteSignalModel) -> String? {
+        let count = model.unknownStoredSiteCount
+        guard count > 0 else { return nil }
+        return count == 1
+            ? "1 site saved in a newer version of Daybook."
+            : "\(count) sites saved in a newer version of Daybook."
+    }
+}
+
+/// Pure confirmation state for the "Forget Sites…" bulk-delete action, kept
+/// independent from the Remember toggle confirmation (`model.pendingForgetCount`)
+/// so deleting stored sites preserves the Remember toggle and can be tested
+/// deterministically.
+struct SiteSignalBulkForgetConfirmation: Equatable {
+    private(set) var pendingCount: Int?
+
+    var isPresented: Bool { pendingCount != nil }
+
+    var dialogTitle: String {
+        SiteSignalModel.forgetTitle(pendingCount ?? 0)
+    }
+
+    mutating func request(for model: SiteSignalModel) {
+        let count = model.storedSiteCount
+        pendingCount = count > 0 ? count : nil
+    }
+
+    mutating func cancel() {
+        pendingCount = nil
+    }
+
+    /// Clears the entire stored sites dictionary (including unknown/newer kinds)
+    /// while preserving `model.remembers`.
+    @discardableResult
+    mutating func confirm(on model: SiteSignalModel) -> Bool {
+        guard pendingCount != nil else { return false }
+        pendingCount = nil
+        model.forgetAllStoredSites()
+        return true
     }
 }
 
@@ -68,7 +109,7 @@ private struct SiteSignalPanel: View {
     let groups: SettingsGroups
     @ObservedObject var model: SiteSignalModel
     let onDeviceAI: Bool
-    @State private var pendingBulkForgetCount: Int?
+    @State private var bulkForget = SiteSignalBulkForgetConfirmation()
 
     var body: some View {
         // Hide completely on unsupported macOS versions and MAS builds unless stored
@@ -166,6 +207,12 @@ private struct SiteSignalPanel: View {
                     .accessibilityLabel("Remove \(site.name)")
             }
         }
+        if let unknownCaption = SiteSignalPanelVisibility.unknownStoredSitesCaption(for: model) {
+            Text(unknownCaption)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         #if !MAS_BUILD
         if model.state != .unavailable && model.remembers {
             HStack(spacing: Tokens.Space.s) {
@@ -200,40 +247,25 @@ private struct SiteSignalPanel: View {
         if SiteSignalPanelVisibility.showsForgetSitesAction(for: model) {
             HStack {
                 Button("Forget Sites…") {
-                    pendingBulkForgetCount = model.rememberedSites.count
+                    bulkForget.request(for: model)
                 }
                 .buttonStyle(.bordered)
                 .accessibilityHint("Asks before deleting all remembered sites stored on this Mac")
-                .confirmationDialog(SiteSignalModel.forgetTitle(pendingBulkForgetCount ?? 0),
-                                    isPresented: Binding(get: { pendingBulkForgetCount != nil },
-                                                         set: { if !$0 { pendingBulkForgetCount = nil } }),
+                .confirmationDialog(bulkForget.dialogTitle,
+                                    isPresented: Binding(get: { bulkForget.isPresented },
+                                                         set: { if !$0 { bulkForget.cancel() } }),
                                     titleVisibility: .visible) {
                     Button("Delete", role: .destructive) {
-                        confirmBulkForgetSites()
+                        _ = bulkForget.confirm(on: model)
                     }
                     Button("Cancel", role: .cancel) {
-                        pendingBulkForgetCount = nil
+                        bulkForget.cancel()
                     }
                 } message: {
                     Text("Deletes all remembered sites stored on this Mac. This cannot be undone.")
                 }
                 Spacer(minLength: 0)
             }
-        }
-    }
-
-    private func confirmBulkForgetSites() {
-        pendingBulkForgetCount = nil
-        for site in model.rememberedSites {
-            model.forget(site.name)
-        }
-        #if MAS_BUILD
-        let shouldClearRemembers = model.remembers
-        #else
-        let shouldClearRemembers = model.remembers && model.state == .unavailable
-        #endif
-        if shouldClearRemembers {
-            model.remembers = false
         }
     }
 

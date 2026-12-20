@@ -84,6 +84,7 @@ final class AgentActivityModel: ObservableObject {
     #endif
 
     private let now: () -> Date
+    private let monotonicNow: () -> TimeInterval
     private let calendar: () -> Calendar
     private let startsReceiver: Bool
     #if MAS_BUILD
@@ -114,7 +115,7 @@ final class AgentActivityModel: ObservableObject {
     private var lastPruneDay: Date?
     private var lastPruneFailureDay: Date?
     private var consecutivePruneFailures = 0
-    private var nextPruneRetryAt: Date?
+    private var nextPruneRetryMonotonic: TimeInterval?
     private(set) var pruneAttemptCount = 0
     private var lastTickSecond: Int = 0
     private var calendarObserver: NSObjectProtocol?
@@ -148,13 +149,15 @@ final class AgentActivityModel: ObservableObject {
          prunesOnInit: Bool = true,
          policy: AgentActivityEngine.Policy = .default,
          now: @escaping () -> Date = Date.init,
-         calendar: @escaping () -> Calendar = { Calendar.current }) {
+         calendar: @escaping () -> Calendar = { Calendar.current },
+         monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.preferences = preferences
         self.archive = archive
         self.socketURL = nil
         self.startsReceiver = false
         self.allowsAdapters = allowsAdapters
         self.now = now
+        self.monotonicNow = monotonicNow
         self.calendar = calendar
 
         let enabled: Set<String> = allowsAdapters ? preferences.enabledAdapterIDs : []
@@ -170,6 +173,9 @@ final class AgentActivityModel: ObservableObject {
             } catch {
                 Diagnostics.log("failed to persist agent activity interval: \(error)")
             }
+        }
+        if let clearedAt = archive.readClearedAt() {
+            engine.restoreClearBoundary(clearedAt)
         }
         if prunesOnInit {
             pruneOncePerDayIfNeeded()
@@ -195,13 +201,15 @@ final class AgentActivityModel: ObservableObject {
          startsReceiver: Bool = true,
          policy: AgentActivityEngine.Policy = .default,
          now: @escaping () -> Date = Date.init,
-         calendar: @escaping () -> Calendar = { Calendar.current }) {
+         calendar: @escaping () -> Calendar = { Calendar.current },
+         monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.preferences = preferences
         self.archive = archive
         self.socketURL = socketURL
         self.installer = installer
         self.startsReceiver = startsReceiver
         self.now = now
+        self.monotonicNow = monotonicNow
         self.calendar = calendar
 
         let enabled = preferences.enabledAdapterIDs
@@ -215,6 +223,12 @@ final class AgentActivityModel: ObservableObject {
             } catch {
                 Diagnostics.log("failed to persist agent activity interval: \(error)")
             }
+        }
+
+        // Restore any durable clear boundary before enforcing retention or
+        // loading intervals so delayed pre-clear events stay fenced after relaunch.
+        if let clearedAt = archive.readClearedAt() {
+            engine.restoreClearBoundary(clearedAt)
         }
 
         // Enforce retention on launch even when all adapters are turned off,
@@ -257,21 +271,29 @@ final class AgentActivityModel: ObservableObject {
         #endif
     }
 
+    #if MAS_BUILD
     static func live(defaults: UserDefaults = .standard,
-                     dataDirectory: URL = SessionArchive.defaultDirectory) -> AgentActivityModel {
-        #if MAS_BUILD
-        let runningSelfTestOnLiveDir =
-            ProcessInfo.processInfo.arguments.contains("--selftest")
-            && JournalFile.cleanPath(for: dataDirectory) == JournalFile.cleanPath(for: SessionArchive.defaultDirectory)
+                     dataDirectory: URL = SessionArchive.defaultDirectory,
+                     isSelfTest: Bool = ProcessInfo.processInfo.arguments.contains("--selftest")) -> AgentActivityModel {
+        let isSelfTestOnDefaultDirectory =
+            isSelfTest
+            && JournalFile.cleanPath(for: dataDirectory.standardizedFileURL)
+                == JournalFile.cleanPath(for: SessionArchive.defaultDirectory.standardizedFileURL)
+        if isSelfTestOnDefaultDirectory {
+            return .unavailable
+        }
         return AgentActivityModel(
             preferences: AgentActivityPreferences(defaults: defaults),
             archive: AgentActivityArchive(directory: dataDirectory.appendingPathComponent(AgentActivityArchive.folderName)),
             socketURL: nil,
             startsReceiver: false,
             allowsAdapters: false,
-            observesCalendarChanges: !runningSelfTestOnLiveDir,
-            prunesOnInit: !runningSelfTestOnLiveDir)
-        #else
+            observesCalendarChanges: true,
+            prunesOnInit: true)
+    }
+    #else
+    static func live(defaults: UserDefaults = .standard,
+                     dataDirectory: URL = SessionArchive.defaultDirectory) -> AgentActivityModel {
         let installer = AgentAdapterInstaller(
             adaptersRoot: dataDirectory.appendingPathComponent(AgentAdapterInstaller.folderName, isDirectory: true))
         return AgentActivityModel(
@@ -280,8 +302,8 @@ final class AgentActivityModel: ObservableObject {
             socketURL: dataDirectory.appendingPathComponent(AgentAdapterRegistry.socketFileName),
             installer: installer,
             startsReceiver: true)
-        #endif
     }
+    #endif
 
     // MARK: - Plain-English Read Models (Settings & Onboarding)
 
@@ -595,21 +617,22 @@ final class AgentActivityModel: ObservableObject {
     func clearRecordedActivity() -> Bool {
         pendingClearHistoryConfirmation = false
         let clearMoment = now()
+        let effectiveClearMoment = max(engine.historyClearedAt ?? .distantPast, clearMoment)
         bumpClearGeneration()
+
+        let clearAllError: Error?
         do {
             _ = try archive.clearAll()
-            clearHistoryError = nil
-            lastPruneFailureDay = nil
-            consecutivePruneFailures = 0
-            nextPruneRetryAt = nil
-            engine.clearRecordedIntervals(at: clearMoment)
-            objectWillChange.send()
-            publishState()
-            return true
+            clearAllError = nil
         } catch {
+            clearAllError = error
+        }
+
+        if let clearAllError {
+            try? archive.persistClearedAt(effectiveClearMoment)
             clearHistoryError = "Could not delete all recorded agent history. Some files remain on disk."
-            Diagnostics.log("failed to clear agent activity history: \(error)")
-            engine.clearRecordedIntervals(at: clearMoment)
+            Diagnostics.log("failed to clear agent activity history: \(clearAllError)")
+            engine.clearRecordedIntervals(at: effectiveClearMoment)
             if let bounds = SessionRecord.dayBounds(clearMoment, calendar: calendar()) {
                 let remainingToday = archive.intervals(in: DateInterval(start: bounds.start, end: bounds.end))
                 engine.loadRecordedIntervals(remainingToday)
@@ -618,6 +641,29 @@ final class AgentActivityModel: ObservableObject {
             publishState()
             return false
         }
+
+        do {
+            try archive.persistClearedAt(effectiveClearMoment)
+        } catch {
+            clearHistoryError = "Could not finish clearing recorded agent history on disk."
+            Diagnostics.log("failed to persist agent activity clear boundary: \(error)")
+            lastPruneFailureDay = nil
+            consecutivePruneFailures = 0
+            nextPruneRetryMonotonic = nil
+            engine.clearRecordedIntervals(at: effectiveClearMoment)
+            objectWillChange.send()
+            publishState()
+            return false
+        }
+
+        clearHistoryError = nil
+        lastPruneFailureDay = nil
+        consecutivePruneFailures = 0
+        nextPruneRetryMonotonic = nil
+        engine.clearRecordedIntervals(at: effectiveClearMoment)
+        objectWillChange.send()
+        publishState()
+        return true
     }
 
     // MARK: - Event Ingestion & Lifecycle
@@ -861,16 +907,18 @@ final class AgentActivityModel: ObservableObject {
 
     private func pruneOncePerDayIfNeeded() {
         let current = now()
-        let today = calendar().startOfDay(for: current)
+        let cal = calendar()
+        let today = cal.startOfDay(for: current)
         guard lastPruneDay != today else { return }
         if lastPruneFailureDay != nil && lastPruneFailureDay != today {
             consecutivePruneFailures = 0
-            nextPruneRetryAt = nil
+            nextPruneRetryMonotonic = nil
         }
-        if let retryAt = nextPruneRetryAt {
-            if retryAt.timeIntervalSince(current) > 3_600 {
-                nextPruneRetryAt = nil
-            } else if current < retryAt {
+        let monoNow = monotonicNow()
+        if let retryAt = nextPruneRetryMonotonic {
+            if retryAt - monoNow > 3_600 {
+                nextPruneRetryMonotonic = nil
+            } else if monoNow < retryAt {
                 return
             }
         }
@@ -878,24 +926,25 @@ final class AgentActivityModel: ObservableObject {
         let outcome = archive.prune(
             olderThan: ActivityConstants.defaultBeatRetentionDays,
             now: current)
+        let cutoff = cal.startOfDay(
+            for: cal.date(byAdding: .day, value: -max(1, ActivityConstants.defaultBeatRetentionDays), to: current) ?? current)
+        let memoryRemoved = engine.pruneRecordedIntervals(olderThan: cutoff)
         if let error = outcome.error {
             lastPruneFailureDay = today
             consecutivePruneFailures += 1
             let exponent = min(consecutivePruneFailures - 1, 6)
             let cooldown = min(3_600.0, 60.0 * pow(2.0, Double(exponent)))
-            nextPruneRetryAt = current.addingTimeInterval(cooldown)
+            nextPruneRetryMonotonic = monoNow + cooldown
             Diagnostics.log("failed to prune agent activity archive: \(error)")
-            if outcome.removed > 0 {
-                objectWillChange.send()
-            }
         } else {
             lastPruneDay = today
             lastPruneFailureDay = nil
             consecutivePruneFailures = 0
-            nextPruneRetryAt = nil
-            if outcome.removed > 0 {
-                objectWillChange.send()
-            }
+            nextPruneRetryMonotonic = nil
+        }
+        if outcome.removed > 0 || memoryRemoved > 0 {
+            objectWillChange.send()
+            publishState()
         }
     }
 

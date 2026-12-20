@@ -710,13 +710,13 @@ final class AppUsageArchive {
         // bury that record too.
         guard contents.lastWriteCut, FileManager.default.fileExists(atPath: journal.url.path) else { return }
         if replay.skippedTornLine {
-            guard journal.dropTornLine(from: contents.data) else {
+            guard journal.dropTornLine(from: contents) else {
                 isReadOnly = true
                 Diagnostics.log("app usage journal ends in a torn line that could not be removed; kept read-only")
                 return
             }
             Diagnostics.log("app usage journal ended in a torn line; cut it off", level: .info)
-        } else if !journal.endLastLine() {
+        } else if !journal.endLastLine(matching: contents) {
             isReadOnly = true
             Diagnostics.log("app usage journal's last line has no end and could not be given one; kept read-only")
         }

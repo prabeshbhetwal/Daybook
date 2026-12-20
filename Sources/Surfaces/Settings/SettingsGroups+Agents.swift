@@ -133,7 +133,7 @@ private struct MASAgentHistoryCleanupPanel: View {
 
     var body: some View {
         if AgentAdaptersPanelVisibility.showsMASClearHistory(for: agentActivity) {
-            let hasHistory = hasRecordedAgentHistory
+            let canClear = hasRecordedAgentHistory || agentActivity.clearHistoryError != nil
             SurfacePanel(title: "Recorded agent history", layout: groups.layout) {
                 VStack(alignment: .leading, spacing: Tokens.Space.s) {
                     Text("Locally saved agent work and wait history is stored on this Mac. Deleting it keeps your focus sessions untouched.")
@@ -147,10 +147,10 @@ private struct MASAgentHistoryCleanupPanel: View {
                                 agentActivity.requestClearRecordedActivity()
                             }
                             .buttonStyle(.bordered)
-                            .disabled(!hasHistory)
+                            .disabled(!canClear)
                             .accessibilityHint("Asks before deleting locally recorded agent work and wait intervals without affecting your focus sessions")
                         }
-                        .help(hasHistory
+                        .help(canClear
                               ? "Deletes locally recorded agent work and wait history"
                               : "No recorded agent history to clear")
                         .confirmationDialog("Clear recorded agent history?",
@@ -286,7 +286,7 @@ private struct AgentAdaptersPanel: View {
             }
 
             if AgentAdaptersPanelVisibility.showsClearHistory(for: agentActivity) {
-                let hasHistory = hasRecordedAgentHistory
+                let canClear = hasRecordedAgentHistory || agentActivity.clearHistoryError != nil
                 groups.rowDivider
                 VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                     HStack {
@@ -295,10 +295,10 @@ private struct AgentAdaptersPanel: View {
                                 agentActivity.requestClearRecordedActivity()
                             }
                             .buttonStyle(.bordered)
-                            .disabled(!hasHistory)
+                            .disabled(!canClear)
                             .accessibilityHint("Asks before deleting locally recorded AI tool work and wait intervals without affecting your coding history")
                         }
-                        .help(hasHistory
+                        .help(canClear
                               ? "Deletes locally recorded AI tool work and wait times"
                               : "No recorded AI tool history to clear")
                         .confirmationDialog("Clear recorded agent history?",

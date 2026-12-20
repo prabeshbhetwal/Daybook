@@ -6,6 +6,7 @@ import SwiftUI
 struct AgentHistoryView: View {
     @ObservedObject var store: SessionStore
     @State private var scope: AgentHistoryScope = .today
+    @State private var pendingLinkConfirmation: AgentAttentionPresentation.VerifiedSessionLink?
     @FocusState private var scopeFocused: Bool
 
     var body: some View {
@@ -32,6 +33,29 @@ struct AgentHistoryView: View {
         }
         .background(StoryStyle.canvas)
         .zoomRoot()
+        .confirmationDialog(
+            "Open \(pendingLinkConfirmation?.destination ?? "link")?",
+            isPresented: Binding(
+                get: { pendingLinkConfirmation != nil },
+                set: { if !$0 { pendingLinkConfirmation = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let pending = pendingLinkConfirmation {
+                Button("Open \(pending.destination)") {
+                    let url = pending.url
+                    pendingLinkConfirmation = nil
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingLinkConfirmation = nil
+            }
+        } message: {
+            if let pending = pendingLinkConfirmation {
+                Text("This custom adapter link opens \(pending.destination).\n\(pending.url.absoluteString)")
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agent history")
     }
@@ -86,11 +110,19 @@ struct AgentHistoryView: View {
     private func attentionRow(_ item: AgentAttentionItem) -> some View {
         let title = AgentAttentionPresentation.title(for: item)
         let detail = AgentAttentionPresentation.detail(for: item, now: store.now())
+        let badge = AgentAttentionPresentation.adapterBadge(for: item)
+        let verifiedLink = AgentAttentionPresentation.verifiedSessionLink(for: item)
+        let spokenBadge = badge.map { ". \($0)" } ?? ""
         return HStack(alignment: .top, spacing: Tokens.Space.s) {
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                Text(title)
-                    .font(Tokens.Typography.rowTitle)
-                    .lineLimit(2)
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
+                    Text(title)
+                        .font(Tokens.Typography.rowTitle)
+                        .lineLimit(2)
+                    if let badge {
+                        customAdapterBadge(badge)
+                    }
+                }
                 Text(detail)
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.attentionInk)
@@ -99,19 +131,27 @@ struct AgentHistoryView: View {
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(StoryStyle.supportingInk)
                 }
+                if let verified = verifiedLink {
+                    Text(verified.destination)
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(verified.url.absoluteString)
+                }
             }
             Spacer(minLength: Tokens.Space.xs)
-            if let link = item.sessionLink, let url = URL(string: link.url) {
-                Button(link.label ?? "Open") {
-                    NSWorkspace.shared.open(url)
+            if let verified = verifiedLink {
+                Button(verified.label) {
+                    pendingLinkConfirmation = verified
                 }
                 .buttonStyle(StoryLinkStyle())
-                .help("Open \(link.url)")
-                .accessibilityHint("Opens the documented session link for \(item.providerDisplayName)")
+                .help("Open \(verified.destination) (\(verified.url.absoluteString))")
+                .accessibilityHint("Asks before opening \(verified.destination) for \(item.providerDisplayName)")
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(DurationText.spoken(in: "\(title). \(detail)"))
+        .accessibilityLabel(DurationText.spoken(in: "\(title)\(spokenBadge). \(detail)"))
     }
 
     private func returnSection(_ summary: AgentHistoryReturnSummary) -> some View {
@@ -285,49 +325,76 @@ struct AgentHistoryView: View {
     }
 
     private func toolWaitRow(_ tool: AgentHistoryToolWaits) -> some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            Text(tool.toolName)
-                .font(Tokens.Typography.rowTitle)
+        let spokenBadge = tool.isCustomAdapter ? ". Custom tool" : ""
+        return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
+                Text(tool.toolName)
+                    .font(Tokens.Typography.rowTitle)
+                if tool.isCustomAdapter {
+                    customAdapterBadge("Custom tool")
+                }
+            }
             Text(toolWaitDetail(tool))
                 .font(Tokens.Typography.caption.monospacedDigit())
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(DurationText.spoken(in: "\(tool.toolName). \(toolWaitDetail(tool))"))
+        .accessibilityLabel(DurationText.spoken(in: "\(tool.toolName)\(spokenBadge). \(toolWaitDetail(tool))"))
     }
 
     private func outstandingWaitRow(_ wait: AgentHistoryWaitRow) -> some View {
-        HStack(alignment: .top, spacing: Tokens.Space.s) {
+        let item = store.agentAttentionItems.first(where: { "live|\($0.id)" == wait.id })
+        let verifiedLink = item.flatMap { AgentAttentionPresentation.verifiedSessionLink(for: $0) }
+        let spokenBadge = wait.isCustomAdapter ? ". Custom tool" : ""
+        return HStack(alignment: .top, spacing: Tokens.Space.s) {
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                Text(waitTitle(wait))
-                    .font(Tokens.Typography.rowTitle)
-                    .lineLimit(2)
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
+                    Text(waitTitle(wait))
+                        .font(Tokens.Typography.rowTitle)
+                        .lineLimit(2)
+                    if wait.isCustomAdapter {
+                        customAdapterBadge("Custom tool")
+                    }
+                }
                 Text(outstandingWaitDetail(wait))
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.attentionInk)
+                if let verified = verifiedLink {
+                    Text(verified.destination)
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(verified.url.absoluteString)
+                }
             }
             Spacer(minLength: Tokens.Space.xs)
-            if let item = store.agentAttentionItems.first(where: { "live|\($0.id)" == wait.id }),
-               let link = item.sessionLink, let url = URL(string: link.url) {
-                Button(link.label ?? "Open") {
-                    NSWorkspace.shared.open(url)
+            if let item, let verified = verifiedLink {
+                Button(verified.label) {
+                    pendingLinkConfirmation = verified
                 }
                 .buttonStyle(StoryLinkStyle())
-                .help("Open \(link.url)")
-                .accessibilityHint("Opens the documented session link for \(item.providerDisplayName)")
+                .help("Open \(verified.destination) (\(verified.url.absoluteString))")
+                .accessibilityHint("Asks before opening \(verified.destination) for \(item.providerDisplayName)")
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(DurationText.spoken(in: "\(waitTitle(wait)). \(outstandingWaitDetail(wait))"))
+        .accessibilityLabel(DurationText.spoken(in: "\(waitTitle(wait))\(spokenBadge). \(outstandingWaitDetail(wait))"))
     }
 
     private func historyRow(_ row: AgentHistoryRow) -> some View {
         let when = AgentHistory.chronology(row, now: store.now(), calendar: store.periodCalendar)
+        let spokenBadge = row.isCustomAdapter ? ". Custom tool" : ""
         return HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                Text(row.title)
-                    .font(Tokens.Typography.rowTitle)
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
+                    Text(row.title)
+                        .font(Tokens.Typography.rowTitle)
+                    if row.isCustomAdapter {
+                        customAdapterBadge("Custom tool")
+                    }
+                }
                 Text(when)
                     .font(Tokens.Typography.caption)
                     .foregroundStyle(StoryStyle.supportingInk)
@@ -343,7 +410,20 @@ struct AgentHistoryView: View {
         }
         .padding(.vertical, Tokens.Space.xs)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(DurationText.spoken(in: "\(row.title). \(when). \(row.detail). \(AgentHistory.evidenceLabel(row.evidence))"))
+        .accessibilityLabel(DurationText.spoken(in: "\(row.title)\(spokenBadge). \(when). \(row.detail). \(AgentHistory.evidenceLabel(row.evidence))"))
+    }
+
+    private func customAdapterBadge(_ text: String) -> some View {
+        Text(text)
+            .font(Tokens.Typography.pill)
+            .foregroundStyle(StoryStyle.supportingInk)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, Tokens.Space.xs)
+            .padding(.vertical, 2.zoomed)
+            .background(Tokens.Colour.elevated, in: Capsule())
+            .overlay(Capsule().strokeBorder(StoryStyle.line))
+            .accessibilityLabel("Source: \(text)")
     }
 
     private func returnDetail(_ anchor: AgentHistoryAwayAnchor) -> String {

@@ -624,6 +624,22 @@ final class AgentActivityEngine {
         }
     }
 
+    /// Restores a previously persisted clear boundary monotonically so delayed
+    /// pre-clear events arriving after a relaunch cannot resurrect cleared time.
+    func restoreClearBoundary(_ date: Date?) {
+        guard let date else { return }
+        historyClearedAt = max(historyClearedAt ?? .distantPast, date)
+    }
+
+    /// Removes closed intervals that ended at or before `cutoff` from in-memory
+    /// retention so long-running processes do not retain expired history.
+    @discardableResult
+    func pruneRecordedIntervals(olderThan cutoff: Date) -> Int {
+        let before = recordedIntervals.count
+        recordedIntervals.removeAll { $0.end <= cutoff }
+        return before - recordedIntervals.count
+    }
+
     /// Seeds previously persisted closed intervals on launch (from `AgentActivityArchive`).
     func loadRecordedIntervals(_ intervals: [AgentActivityInterval]) {
         recordedIntervals = intervals

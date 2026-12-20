@@ -180,8 +180,8 @@ final class BeatArchive {
             beats = replay.changes
             if contents.lastWriteCut {
                 let repaired = replay.skippedTornLine
-                    ? journal.dropTornLine(from: contents.data)
-                    : journal.endLastLine()
+                    ? journal.dropTornLine(from: contents)
+                    : journal.endLastLine(matching: contents)
                 if !repaired {
                     return requireCleanTail ? nil : beats
                 }
