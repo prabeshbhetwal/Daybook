@@ -16,6 +16,9 @@ enum WaveA2InstallerSafetyChecks: CheckSuite {
         ("A concurrent replacement, edit or creation supersedes a pending write", conflicts),
         ("Missing or escaping helpers cannot be staged from an unrelated directory", resourceBoundary),
         ("Staged helpers have private modes and reject linked destinations", staging),
+        ("Disconnecting OpenCode leaves a commented legacy config untouched", openCodeJSONC),
+        ("OpenCode can finish or undo an upgrade interrupted before the receipt was saved", openCodeRecovery),
+        ("Disconnecting T3 Code needs no hooks or files", t3Disconnect),
     ]
 
     private typealias Installer = AgentAdapterInstaller
@@ -56,6 +59,14 @@ enum WaveA2InstallerSafetyChecks: CheckSuite {
         return lstat(url.path, &info) == 0 ? Int(info.st_mode & 0o7777) : -1
     }
 
+    private static func expectFailure(_ result: Result<Void, Installer.InstallError>,
+                                      _ expected: Installer.InstallError, _ problems: inout [String]) {
+        guard case .failure(let actual) = result, actual == expected else {
+            problems.append("expected \(expected), got \(result)")
+            return
+        }
+    }
+
     private static func linkedPaths() -> [String] {
         fixture { installer, problems in
             let url = installer.configURL(for: "claude-code")!
@@ -65,7 +76,7 @@ enum WaveA2InstallerSafetyChecks: CheckSuite {
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.createSymbolicLink(at: url, withDestinationURL: target)
             for action in [installer.install, installer.uninstall] {
-                if case .success = action("claude-code") { problems.append("linked config accepted") }
+                expectFailure(action("claude-code"), .unsafePath(path: url.path), &problems)
                 expect((try? fm.destinationOfSymbolicLink(atPath: url.path)) == target.path,
                        "config link replaced (mode \(mode(url)))", &problems)
                 expect(mode(target) == 0o600 && (try? Data(contentsOf: target)) == Data("{}".utf8),
@@ -73,7 +84,8 @@ enum WaveA2InstallerSafetyChecks: CheckSuite {
             }
             let folder = installer.homeDirectory.appendingPathComponent(".copilot", isDirectory: true)
             try fm.createSymbolicLink(at: folder, withDestinationURL: url.deletingLastPathComponent())
-            if case .success = installer.install(adapterID: "copilot") { problems.append("linked parent accepted") }
+            expectFailure(installer.install(adapterID: "copilot"),
+                          .unsafePath(path: folder.appendingPathComponent("hooks").path), &problems)
             expect(!fm.fileExists(atPath: url.deletingLastPathComponent().appendingPathComponent("hooks").path),
                    "created directories through parent link", &problems)
         }
@@ -85,9 +97,13 @@ enum WaveA2InstallerSafetyChecks: CheckSuite {
             try installer.install(adapterID: "cursor").get()
             expect(mode(url) == 0o600 && mode(url.deletingLastPathComponent()) == 0o700,
                    "new file/parent modes \(mode(url))/\(mode(url.deletingLastPathComponent()))", &problems)
-            for original in [0o600, 0o640, 0o751] {
-                try fm.setAttributes([.posixPermissions: original], ofItemAtPath: url.path)
+            for original in [0o600, 0o640, 0o751, 0o4755, 0o2750, 0o6755] {
+                guard chmod(url.path, mode_t(original)) == 0, mode(url) == original else {
+                    problems.append("could not set fixture mode \(String(original, radix: 8))")
+                    continue
+                }
                 try installer.uninstall(adapterID: "cursor").get()
+                expect(mode(url) == original & 0o666, "uninstall left mode \(mode(url))", &problems)
                 try installer.install(adapterID: "cursor").get()
                 expect(mode(url) == original & 0o666, "mode \(original) became \(mode(url))", &problems)
             }
@@ -131,7 +147,7 @@ enum WaveA2InstallerSafetyChecks: CheckSuite {
             try installer.uninstall(adapterID: "copilot").get()
             expect(!fm.fileExists(atPath: url.path), "left a standalone Copilot file", &problems)
             try put("{ invalid", at: url)
-            if case .success = installer.install(adapterID: "copilot") { problems.append("accepted malformed Copilot config") }
+            expectFailure(installer.install(adapterID: "copilot"), .unreadableConfig(path: url.path), &problems)
             expect((try? Data(contentsOf: url)) == Data("{ invalid".utf8), "overwrote malformed file", &problems)
         }
     }
@@ -179,7 +195,7 @@ enum WaveA2InstallerSafetyChecks: CheckSuite {
             let other = "/other/Daybook/adapters/opencode"
             try JSONSerialization.data(withJSONObject: ["plugins": [other, installer.openCodePluginURL.path]]).write(to: legacy)
             try put("edited", at: server)
-            if case .success = installer.install(adapterID: "opencode") { problems.append("replaced modified server") }
+            expectFailure(installer.install(adapterID: "opencode"), .conflict(path: server.path), &problems)
             try installer.uninstall(adapterID: "opencode").get()
             expect((try? Data(contentsOf: extra)) == Data("mine".utf8) &&
                    (try? Data(contentsOf: server)) == Data("edited".utf8), "deleted user plugin content", &problems)
@@ -194,7 +210,7 @@ enum WaveA2InstallerSafetyChecks: CheckSuite {
             let dir = installer.configURL(for: "opencode")!
             let server = dir.appendingPathComponent("server.mjs")
             try put("user", at: server)
-            if case .success = installer.install(adapterID: "opencode") { problems.append("claimed unowned plugin") }
+            expectFailure(installer.install(adapterID: "opencode"), .conflict(path: server.path), &problems)
             expect(!fm.fileExists(atPath: dir.appendingPathComponent("package.json").path) &&
                    (try? Data(contentsOf: server)) == Data("user".utf8), "partially overwrote unowned plugin", &problems)
         }
@@ -218,7 +234,7 @@ enum WaveA2InstallerSafetyChecks: CheckSuite {
                     root["stale"] = true
                     return .success(true)
                 }
-                if case .success = result { problems.append("accepted stale write after \(change)") }
+                expectFailure(result, .conflict(path: url.path), &problems)
                 expect((try? Data(contentsOf: url)) == Data(external.utf8), "lost \(change)", &problems)
             }
         }
@@ -236,7 +252,7 @@ enum WaveA2InstallerSafetyChecks: CheckSuite {
                        "accepted resource \(name) or fell back to the working directory", &problems)
             }
             try fm.removeItem(at: root.appendingPathComponent("opencode/server.mjs"))
-            if case .success = installer.stageBundledHelpers() { problems.append("staged incomplete bundle") }
+            expectFailure(installer.stageBundledHelpers(), .missingBundledHelper("opencode/server.mjs"), &problems)
             expect(!fm.fileExists(atPath: installer.hookScriptURL.path), "partially staged missing helpers", &problems)
         }
     }
@@ -255,8 +271,69 @@ enum WaveA2InstallerSafetyChecks: CheckSuite {
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
             try fm.removeItem(at: installer.hookScriptURL)
             try fm.createSymbolicLink(at: installer.hookScriptURL, withDestinationURL: target)
-            if case .success = installer.stageBundledHelpers() { problems.append("accepted linked staged helper") }
+            expectFailure(installer.stageBundledHelpers(), .unsafePath(path: installer.hookScriptURL.path), &problems)
             expect(mode(target) == 0o600, "changed link target mode to \(mode(target))", &problems)
+        }
+    }
+
+    private static func openCodeJSONC() -> [String] {
+        fixture { installer, problems in
+            let legacy = installer.homeDirectory.appendingPathComponent(".config/opencode/opencode.json")
+            let dir = installer.configURL(for: "opencode")!
+            let receipt = installer.adaptersRoot.appendingPathComponent("opencode-receipt.json")
+            let jsonc = "{\n  // my plugins\n  \"plugins\": [\"keep\",],\n}\n"
+            try put(jsonc, at: legacy)
+            try installer.install(adapterID: "opencode").get()
+            try installer.uninstall(adapterID: "opencode").get()
+            expect((try? Data(contentsOf: legacy)) == Data(jsonc.utf8), "rewrote JSONC", &problems)
+            expect(!fm.fileExists(atPath: dir.path) && !fm.fileExists(atPath: receipt.path),
+                   "left plugin files or receipt after disconnect", &problems)
+
+            // Only an unreadable legacy config is optional. Linked paths are still refused.
+            let moved = legacy.appendingPathExtension("original")
+            try fm.moveItem(at: legacy, to: moved)
+            try fm.createSymbolicLink(at: legacy, withDestinationURL: moved)
+            expectFailure(installer.uninstall(adapterID: "opencode"), .unsafePath(path: legacy.path), &problems)
+        }
+    }
+
+    private static func openCodeRecovery() -> [String] {
+        fixture { installer, problems in
+            let dir = installer.configURL(for: "opencode")!
+            let package = dir.appendingPathComponent("package.json")
+            let server = dir.appendingPathComponent("server.mjs")
+            let bundle = installer.bundledResourcesRoot!.appendingPathComponent("opencode")
+            let receipt = installer.adaptersRoot.appendingPathComponent("opencode-receipt.json")
+            try installer.install(adapterID: "opencode").get()
+            let v1 = try Data(contentsOf: receipt)
+            try put("package v2", at: bundle.appendingPathComponent("package.json"))
+            try put("server v2", at: bundle.appendingPathComponent("server.mjs"))
+
+            // Interrupted between the two file writes. Retry needs to recognise both versions.
+            try put("package v2", at: package)
+            try installer.install(adapterID: "opencode").get()
+            expect((try? Data(contentsOf: server)) == Data("server v2".utf8), "did not finish upgrade", &problems)
+            let v2 = try Data(contentsOf: receipt)
+            expect(v1 != v2, "receipt was not refreshed", &problems)
+
+            // Interrupted after both writes. Detection and removal must also work before a retry.
+            try v1.write(to: receipt)
+            expect(installer.isConfigured(adapterID: "opencode"), "stale receipt hid current plugin", &problems)
+            try put("custom", at: package)
+            expectFailure(installer.install(adapterID: "opencode"), .conflict(path: package.path), &problems)
+            expect((try? Data(contentsOf: package)) == Data("custom".utf8), "lost a user edit", &problems)
+            try put("package v2", at: package)
+            try installer.uninstall(adapterID: "opencode").get()
+            expect(!fm.fileExists(atPath: dir.path) && !fm.fileExists(atPath: receipt.path),
+                   "stale receipt stranded a current plugin", &problems)
+        }
+    }
+
+    private static func t3Disconnect() -> [String] {
+        fixture { installer, problems in
+            try installer.uninstall(adapterID: AgentAdapterRegistry.t3CodeID).get()
+            expect(!fm.fileExists(atPath: installer.homeDirectory.path) && !fm.fileExists(atPath: installer.adaptersRoot.path),
+                   "T3 disconnect created configuration files", &problems)
         }
     }
     #endif

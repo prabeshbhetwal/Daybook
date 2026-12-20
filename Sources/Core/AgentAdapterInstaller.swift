@@ -295,6 +295,7 @@ struct AgentAdapterInstaller {
     }
 
     func uninstall(adapterID: String) -> Result<Void, InstallError> {
+        if adapterID == AgentAdapterRegistry.t3CodeID { return .success(()) }
         guard AgentAdapterRegistry.descriptor(for: adapterID)?.supportsAutomaticSetup == true else {
             return .success(())
         }
@@ -344,7 +345,8 @@ struct AgentAdapterInstaller {
     }
 
     private func ownsPluginFile(_ name: String, data: Data, receipt: [String: Data]) -> Bool {
-        if let hash = receipt[name] { return hash == Data(SHA256.hash(data: data)) }
+        if let hash = receipt[name], hash == Data(SHA256.hash(data: data)) { return true }
+        // An interrupted upgrade can leave new files beside the previous receipt.
         return data == (try? bundledData("opencode/" + name))
     }
 
@@ -389,7 +391,7 @@ struct AgentAdapterInstaller {
             return .failure(error as? InstallError ?? .writeFailed(path: dir.path))
         }
         let legacy = homeDirectory.appendingPathComponent(".config/opencode/opencode.json")
-        return updateJSONObject(at: legacy, createIfMissing: false) { root in
+        let cleanup = updateJSONObject(at: legacy, createIfMissing: false) { root in
             guard var plugins = root["plugins"] as? [Any] else { return .success(false) }
             let before = plugins.count
             plugins.removeAll { item in
@@ -400,6 +402,10 @@ struct AgentAdapterInstaller {
             root["plugins"] = plugins
             return .success(true)
         }
+        // OpenCode accepts JSONC. Leave an unparseable legacy document intact
+        // without failing removal of the independently installed plugin.
+        if case .failure(.unreadableConfig) = cleanup { return .success(()) }
+        return cleanup
     }
 
     // MARK: - Hook ownership
