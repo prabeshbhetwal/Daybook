@@ -3,6 +3,17 @@
 All notable user-facing changes to Daybook are documented here.
 This file drives both GitHub Release notes and in-app update descriptions.
 
+## [1.15.1] - 2026-12-20
+
+### Automatic focus
+- Keep your activity rules and let Daybook start sessions in other work apps. Turn on **Guess sessions in apps without rules** in Automation. Apps in disabled rules stay excluded.
+- Turning off activity rules restores your previous guessing preference. Daybook also respects manual pauses when you switch apps.
+
+### Today and History
+- See recorded app use and time outside sessions alongside your focus total, even after a short session starts.
+- Today explains when your current rules leave a work app out. Open a recorded stretch to log it as focus.
+- Expand a session to see which rule named it and how your time was split across app categories.
+
 ## [1.15.0] - 2026-12-20
 
 ### Today and History
