@@ -158,21 +158,15 @@ extension BackupIntegrity {
     static func copyBackup(preview: Preview, from backup: URL, to destination: URL,
                            liveDataDirectory: URL, requireManifest: Bool,
                            fileManager: FileManager) throws {
-        try assertEmptySafeDestination(destination, liveDataDirectory: liveDataDirectory,
-                                       backup: backup, fileManager: fileManager)
+        let destinationPin = try assertEmptySafeDestination(destination, liveDataDirectory: liveDataDirectory,
+                                                            backup: backup, fileManager: fileManager)
         let destIdentity = identity(of: destination)
         if requireManifest {
             try bindManifest(preview: preview, backup: backup, fileManager: fileManager)
         }
         // Keep incomplete files outside the chosen folder, on the same
         // volume. Never clean up by following a path under that folder.
-        let targetFD = open(destination.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard targetFD >= 0 else { throw Failure.destinationUnsafe }
-        defer { close(targetFD) }
-        var pinned = stat()
-        guard fstat(targetFD, &pinned) == 0, identity(of: destination) == destIdentity else {
-            throw Failure.destinationChanged
-        }
+        try destinationPin.verify()
         let stage = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                         appropriateFor: destination, create: true)
         defer { try? fileManager.removeItem(at: stage) }
@@ -219,10 +213,8 @@ extension BackupIntegrity {
             // Move only whole top-level entries. No writable path traverses a
             // destination subdirectory. A concurrent creator always wins, and
             // we never roll back by deleting files someone else may have edited.
-            var current = stat()
-            guard lstat(destination.path, &current) == 0,
-                  pinned.st_dev == current.st_dev, pinned.st_ino == current.st_ino,
-                  try !directoryHasEntries(destination, fileManager: fileManager) else {
+            try destinationPin.verify()
+            guard try !directoryHasEntries(destination, fileManager: fileManager) else {
                 throw Failure.destinationChanged
             }
             let sourceFD = open(stage.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -231,10 +223,11 @@ extension BackupIntegrity {
             let names = try fileManager.contentsOfDirectory(atPath: stage.path)
             let ordered = names.filter { $0 != manifestFile } + (requireManifest ? [manifestFile] : [])
             for name in ordered {
-                guard renameatx_np(sourceFD, name, targetFD, name, UInt32(RENAME_EXCL)) == 0 else {
+                guard renameatx_np(sourceFD, name, destinationPin.fd, name, UInt32(RENAME_EXCL)) == 0 else {
                     throw Failure.copyFailed("The destination changed. A partial copy may remain. Try a new empty folder.")
                 }
             }
+            try destinationPin.verify()
             guard identity(of: destination) == destIdentity else { throw Failure.destinationChanged }
         } catch {
             if let failure = error as? Failure { throw failure }
@@ -243,24 +236,17 @@ extension BackupIntegrity {
     }
 
     static func assertEmptySafeDestination(_ destination: URL, liveDataDirectory: URL,
-                                           backup: URL, fileManager: FileManager) throws {
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: destination.path, isDirectory: &isDirectory),
-              isDirectory.boolValue else {
-            throw Failure.notADirectory
-        }
-        if isSymbolicLink(destination, fileManager: fileManager) {
-            throw Failure.destinationUnsafe
-        }
-        if isInsideOrSame(destination, as: liveDataDirectory) || isInsideOrSame(liveDataDirectory, as: destination) {
-            throw Failure.destinationIsLiveData
-        }
+                                           backup: URL, fileManager: FileManager) throws -> DataBackup.PinnedDirectory {
+        let pin = try DataBackup.validateDestination(destination, liveDataDirectory: liveDataDirectory,
+                                                     fileManager: fileManager)
         if isInsideOrSame(destination, as: backup) {
             throw Failure.destinationUnsafe
         }
         if try directoryHasEntries(destination, fileManager: fileManager) {
             throw Failure.destinationNotEmpty
         }
+        try pin.verify()
+        return pin
     }
 
     /// Confirms `url` stays inside `root` by walking parents, without

@@ -163,19 +163,9 @@ extension SettingsModel {
                 if accessedParent { parent.stopAccessingSecurityScopedResource() }
             }
             let result: Result<URL, Error> = Result {
-                var isDirectory: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: parent.path, isDirectory: &isDirectory),
-                      isDirectory.boolValue else {
-                    throw BackupIntegrity.Failure.notADirectory
-                }
-                // The same revalidation every backup and prune runs: no
-                // link, no Trash, no overlap with the live data folder.
-                try DataBackup.validateDestination(parent, liveDataDirectory: live)
-                if BackupIntegrity.isInsideOrSame(parent, as: backup) || BackupIntegrity.isSymbolicLink(parent, fileManager: .default) {
+                let pin = try DataBackup.validateDestination(parent, liveDataDirectory: live)
+                if BackupIntegrity.isInsideOrSame(parent, as: backup) {
                     throw BackupIntegrity.Failure.destinationUnsafe
-                }
-                if BackupIntegrity.isInsideOrSame(parent, as: live) {
-                    throw BackupIntegrity.Failure.destinationIsLiveData
                 }
                 var destination = parent.appendingPathComponent("Daybook Export \(stamp)", isDirectory: true)
                 var copy = 1
@@ -183,9 +173,11 @@ extension SettingsModel {
                     copy += 1
                     destination = parent.appendingPathComponent("Daybook Export \(stamp) \(copy)", isDirectory: true)
                 }
-                try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
-                try BackupIntegrity.export(from: backup, to: destination, liveDataDirectory: live, expected: expected)
-                return destination
+                let output = try pin.create(destination.lastPathComponent)
+                try output.verify()
+                try BackupIntegrity.export(from: backup, to: output.url, liveDataDirectory: live, expected: expected)
+                try output.verify()
+                return output.url
             }
             let publish: () -> Void = {
                 guard let self else { return }
@@ -220,16 +212,8 @@ extension SettingsModel {
             let accessed = parent.startAccessingSecurityScopedResource()
             defer { if accessed { parent.stopAccessingSecurityScopedResource() } }
             let result: Result<URL, Error> = Result {
-                if BackupIntegrity.isInsideOrSame(parent, as: live) {
-                    throw BackupIntegrity.Failure.destinationIsLiveData
-                }
-                let output = parent.appendingPathComponent(DataBackup.folderName, isDirectory: true)
-                guard !BackupIntegrity.isInsideOrSame(output, as: live),
-                      !BackupIntegrity.isSymbolicLink(output, fileManager: .default) else {
-                    throw BackupIntegrity.Failure.destinationUnsafe
-                }
-                return try DataBackup.make(from: source, preferences: preferences, into: parent, at: date,
-                                           isICloudDrive: false, portable: true)
+                try DataBackup.make(from: source, preferences: preferences, into: parent, at: date,
+                                    isICloudDrive: false, portable: true, liveDataDirectory: live)
             }
             if let source { try? FileManager.default.removeItem(at: source) }
             let publish: () -> Void = {
@@ -255,10 +239,11 @@ extension SettingsModel {
         panel.prompt = "Export Here"
         panel.message = "Daybook writes a dated backup folder here. Nothing is uploaded."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        if BackupIntegrity.isInsideOrSame(url, as: dataDirectoryURL) {
-            backupIntegrityStatus = "Choose a folder outside Daybook's own data folder."
-            return
+        do {
+            try DataBackup.validateDestination(url, liveDataDirectory: dataDirectoryURL)
+            exportCurrentData(into: url)
+        } catch {
+            backupIntegrityStatus = error.localizedDescription
         }
-        exportCurrentData(into: url)
     }
 }

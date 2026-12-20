@@ -19,6 +19,11 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
          pruningIsExact),
         ("Back Up Now with automatic backups off never prunes them",
          manualBackupDoesNotPrune),
+        ("Folder selection, export and recovery reject unsafe path components", unsafePaths),
+        ("Backup and prune refuse links before migrating or listing folders", unsafeBackupParents),
+        ("Pruning inspects only the keeper and expired backups, ordering collisions numerically", pruneInspections),
+        ("Backup stamps stay Gregorian across calendars and skipped local hours", gregorianStamps),
+        ("A replaced backup parent cannot redirect pruning or stage cleanup", replacedParent),
     ]
 
     /// A scratch folder that exists: a backup refuses a destination that does not.
@@ -49,6 +54,18 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
         settings.chooseBackupFolder(bookmarked)
         expect(store.backupFolderBookmark != nil && store.backupDestination == .folder(bookmarked),
                "choosing a folder saves its bookmark and destination", &problems)
+        let original = store.backupFolderBookmark
+        settings.chooseBackupFolder(stored, createBookmark: { _ in throw CocoaError(.fileWriteNoPermission) })
+        expect(store.backupDestination == .folder(bookmarked) && store.backupFolderBookmark == original
+               && settings.backupStatus?.contains("save access") == true,
+               "failed bookmark creation changed the existing choice or gave no remedy", &problems)
+        let link = bookmarked.appendingPathComponent(DataBackup.folderName)
+        do {
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: stored)
+            settings.revealBackups { _ in problems.append("Finder was sent to a linked backup folder"); return true }
+            expect(settings.backupStatus?.contains("symbolic link") == true,
+                   "reveal did not report the backup folder link", &problems)
+        } catch { problems.append("could not create the reveal fixture") }
         // The bookmark goes stale beyond recovery, while the stored plain
         // path still names a perfectly usable folder: the fallback that must
         // not be taken.
@@ -64,10 +81,115 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
                "nothing was written to the stored plain path", &problems)
         expect(DataBackup.resolveBookmark(Data("not a bookmark".utf8)) == nil,
                "unparseable bookmark data does not resolve", &problems)
-        settings.revealBackups()
+        store.backupLog = BackupLog(lastSuccess: SelfTest.base, folderPath: stored.path)
+        settings.refreshBackupState()
+        expect(settings.backupUploadState == .missing,
+               "a failed bookmark must not report the existing stored path as local", &problems)
+        settings.revealBackups { _ in problems.append("Finder opened an unresolvable path"); return true }
         expect(settings.backupStatus?.contains("choose the folder again") == true,
                "revealing with an unresolvable bookmark explains it instead of opening the stored path, "
                + "got \(settings.backupStatus ?? "nothing")", &problems)
+        return problems
+    }
+
+    private static func unsafePaths() -> [String] {
+        var problems: [String] = []
+        let manager = FileManager.default
+        let suite = "fc-selftest-wave-a5-paths-\(UUID().uuidString)"
+        defer { MemoryDefaults.remove(named: suite) }
+        guard let defaults = MemoryDefaults.suite(named: suite) else { return ["no isolated preferences"] }
+        let store = PersistenceStore(defaults: defaults)
+        let outer = folder(), root = folder(), target = folder()
+        let live = outer.appendingPathComponent("live", isDirectory: true)
+        let child = target.appendingPathComponent("child", isDirectory: true)
+        let link = root.appendingPathComponent("link")
+        let dangling = root.appendingPathComponent("dangling")
+        let file = root.appendingPathComponent("file")
+        let trash = root.appendingPathComponent(".trash/empty", isDirectory: true)
+        let volumeTrash = root.appendingPathComponent(".TRASHES/501", isDirectory: true)
+        do {
+            for dir in [live, child, trash, volumeTrash] {
+                try manager.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            try Data("[]".utf8).write(to: live.appendingPathComponent("sessions.json"))
+            try Data().write(to: file)
+            try manager.createSymbolicLink(at: link, withDestinationURL: target)
+            try manager.createSymbolicLink(at: dangling, withDestinationURL: target.appendingPathComponent("missing"))
+            let settings = SettingsModel(store: store, isTrackingEnabled: false, onChange: {},
+                                         onTrackingChanged: { _ in }, dataDirectory: live, backupRoot: folder(),
+                                         backupWork: { $0() })
+            let backup = try DataBackup.make(from: live, preferences: nil, into: folder(), at: SelfTest.base)
+            let indirect = link.appendingPathComponent("child", isDirectory: true)
+            let dot = URL(fileURLWithPath: link.path + "/.", isDirectory: true)
+            let up = URL(fileURLWithPath: child.path + "/..", isDirectory: true)
+            for path in [indirect, dot, up, dangling] {
+                do {
+                    try DataBackup.validateDestination(path, liveDataDirectory: live)
+                    problems.append("accepted an indirect path \(path.lastPathComponent)")
+                } catch DataBackup.Failure.folderIsLink {}
+            }
+            let remote = URL(string: "https://example.invalid")!.appendingPathComponent(target.path)
+            expect((try? DataBackup.validateDestination(remote, liveDataDirectory: live)) == nil,
+                   "a non-file URL must not become a local path", &problems)
+            do {
+                try DataBackup.validateDestination(file, liveDataDirectory: live)
+                problems.append("accepted a regular file")
+            } catch DataBackup.Failure.notAFolder {}
+            do {
+                _ = try DataBackup.make(from: live, preferences: nil, into: dangling, at: SelfTest.base)
+                problems.append("accepted a dangling link")
+            } catch DataBackup.Failure.folderIsLink {} catch { problems.append("dangling link reported as \(error)") }
+            settings.exportBackup(from: backup, into: dangling)
+            expect(settings.backupIntegrityStatus?.contains("symbolic link") == true,
+                   "a dangling export link is diagnosed as a link", &problems)
+            for path in [outer, indirect, link, trash, volumeTrash, file] {
+                settings.chooseBackupFolder(path)
+                expect(store.backupDestination == .iCloudDrive && store.backupFolderBookmark == nil
+                       && settings.backupStatus != nil, "selection accepted \(path.lastPathComponent)", &problems)
+            }
+            settings.exportCurrentData(into: outer)
+            expect(settings.backupIntegrityStatus?.contains("data folder") == true
+                   && !manager.fileExists(atPath: outer.appendingPathComponent(DataBackup.folderName).path),
+                   "export wrote into the parent of live data", &problems)
+            for path in [indirect, trash, volumeTrash] {
+                settings.recoverBackup(from: backup, to: path)
+                let contents = try manager.contentsOfDirectory(atPath: path.path)
+                expect(contents.isEmpty,
+                       "recovery wrote through a link or into the Trash", &problems)
+            }
+        } catch { problems.append("path safety fixture or refusal failed: \(error)") }
+        return problems
+    }
+
+    private static func unsafeBackupParents() -> [String] {
+        var problems: [String] = []
+        let manager = FileManager.default
+        let root = folder(), other = folder(), data = folder()
+        let parent = root.appendingPathComponent(DataBackup.folderName)
+        let real = other.appendingPathComponent(DataBackup.folderName)
+        do {
+            for offset in [-40, -30] {
+                _ = try DataBackup.make(from: data, preferences: nil, into: other, at: day(offset), automatic: true)
+            }
+            try manager.createSymbolicLink(at: parent, withDestinationURL: real)
+            let pruned = DataBackup.pruneAutomatic(in: root, before: SelfTest.base, trash: { _ in })
+            expect(pruned.isEmpty, "pruning followed the backup parent link", &problems)
+            try manager.removeItem(at: parent)
+            #if !MAS_BUILD
+            let legacy = root.appendingPathComponent(NameMigration.legacyBackupFolderName)
+            try manager.createDirectory(at: legacy, withIntermediateDirectories: false)
+            try manager.createSymbolicLink(at: parent, withDestinationURL: folder())
+            expect((try? DataBackup.make(from: data, preferences: nil, into: root, at: SelfTest.base)) == nil
+                   && BackupIntegrity.isSymbolicLink(parent, fileManager: manager)
+                   && manager.fileExists(atPath: legacy.path), "migration replaced a linked parent", &problems)
+            try manager.removeItem(at: parent)
+            try manager.removeItem(at: legacy)
+            try manager.createSymbolicLink(at: legacy, withDestinationURL: real)
+            expect((try? DataBackup.make(from: data, preferences: nil, into: root, at: SelfTest.base)) == nil
+                   && BackupIntegrity.isSymbolicLink(legacy, fileManager: manager)
+                   && !manager.fileExists(atPath: parent.path), "migration moved a linked legacy folder", &problems)
+            #endif
+        } catch { problems.append("backup parent fixture failed: \(error)") }
         return problems
     }
 
@@ -179,10 +301,18 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
         let nested = data.appendingPathComponent(DataBackup.folderName, isDirectory: true)
         try? FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
         try? Data("an older backup".utf8).write(to: nested.appendingPathComponent("2023-01-01 0900"))
+        let paths = ["subDir/Daybook Backups", "subDir/another/DAYBOOK BACKUPS",
+                     "subDir/" + DataBackup.legacyFolderName.lowercased()]
+        for path in paths {
+            do {
+                try FileManager.default.createDirectory(at: data.appendingPathComponent(path),
+                                                        withIntermediateDirectories: true)
+            } catch { return ["could not create nested backup fixture: \(error)"] }
+        }
         guard let clone = try? DataBackup.clone(of: data) else { return ["the clone was not made"] }
         expect(!FileManager.default.fileExists(atPath: clone.appendingPathComponent(DataBackup.folderName).path),
                "a nested Daybook Backups folder is left out of the clone", &problems)
-        try? FileManager.default.removeItem(at: clone)
+        defer { try? FileManager.default.removeItem(at: clone) }
         guard let made = try? DataBackup.make(from: data, preferences: nil, into: root, at: SelfTest.base,
                                               isICloudDrive: false, liveDataDirectory: data) else {
             return problems + ["the backup was not made"]
@@ -191,6 +321,12 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
                "the backup keeps the data folder's files", &problems)
         expect(!FileManager.default.fileExists(atPath: made.appendingPathComponent(DataBackup.folderName).path),
                "a nested Daybook Backups folder is never backed up into itself", &problems)
+        for copy in [clone, made] {
+            for path in paths {
+                expect(!FileManager.default.fileExists(atPath: copy.appendingPathComponent(path).path),
+                       "copied nested backup at \(path)", &problems)
+            }
+        }
         return problems
     }
 
@@ -221,6 +357,21 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
         let writing = backups.appendingPathComponent(
             ".2023-11-01 0902 (automatic).\(now - 60)-CCCC3333.partial", isDirectory: true)
         try? FileManager.default.createDirectory(at: writing, withIntermediateDirectories: true)
+        let manual = backups.appendingPathComponent(".2023-11-01 0903.1699999999-ABCD0123.partial")
+        let collision = backups.appendingPathComponent(".2023-11-01 0904 (automatic) 10.1699999999-ABCD0123.partial")
+        let regular = backups.appendingPathComponent(".2023-11-01 0905.1699999999-ABCD0123.partial")
+        let padded = backups.appendingPathComponent(".2023-11-01 0906 02.1699999999-ABCD0123.partial")
+        do {
+            for dir in [manual, collision, padded] {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+            }
+            try Data().write(to: regular)
+            _ = try DataBackup.make(from: data, preferences: nil, into: root, at: SelfTest.base, portable: true)
+            for item in [manual, collision, stale, regular, padded] {
+                expect(FileManager.default.fileExists(atPath: item.path),
+                       "a portable export cleaned \(item.lastPathComponent)", &problems)
+            }
+        } catch { return problems + ["stage fixture failed: \(error)"] }
 
         guard (try? DataBackup.make(from: data, preferences: nil, into: root, at: SelfTest.base)) != nil else {
             return problems + ["the backup was not made"]
@@ -233,6 +384,14 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
                "a stale Daybook staging folder is cleared by the next backup", &problems)
         expect(FileManager.default.fileExists(atPath: writing.path),
                "a stage still being written is left alone", &problems)
+        for item in [regular, padded] {
+            expect(FileManager.default.fileExists(atPath: item.path),
+                   "cleanup removed \(item.lastPathComponent)", &problems)
+        }
+        for item in [manual, collision] {
+            expect(!FileManager.default.fileExists(atPath: item.path),
+                   "cleanup kept an abandoned stage \(item.lastPathComponent)", &problems)
+        }
 
         // The staging grammar itself: only the exact shape Daybook writes.
         expect(DataBackup.stageStart(".foo.12345.partial", otherwise: -1) == -1,
@@ -269,6 +428,9 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
         }
         // A folder the reader annotated to keep.
         makeFolder("2023-10-01 0900 (automatic) - KEEP")
+        do {
+            try Data("[]".utf8).write(to: backups.appendingPathComponent("2023-10-01 0900 (automatic) - KEEP/sessions.json"))
+        } catch { return ["could not seed the annotated backup: \(error)"] }
         // A folder whose stamp is not Daybook's grammar.
         makeFolder("2026-01-01_100000 (automatic)")
         // A regular file wearing an automatic backup's exact name.
@@ -303,6 +465,130 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
                "an annotated folder is not Daybook's grammar", &problems)
         expect(DataBackup.backupFolderName("2023-11-01 0900 (automatic) 2") != nil,
                "a collision copy is Daybook's grammar", &problems)
+        expect(DataBackup.backupFolderName("2023-11-01 0900 (automatic) 02") == nil,
+               "a padded copy number is not Daybook's grammar", &problems)
+        return problems
+    }
+
+    /// Inspection starts with this existence check, before walking or hashing files.
+    private final class PruneManager: FileManager {
+        var inspected: [String] = []
+        var onInspect: ((String) -> Void)?
+        var afterListing: (() throws -> Void)?
+        override func contentsOfDirectory(atPath path: String) throws -> [String] {
+            let names = try super.contentsOfDirectory(atPath: path)
+            try afterListing?()
+            return names
+        }
+        override func fileExists(atPath path: String, isDirectory: UnsafeMutablePointer<ObjCBool>?) -> Bool {
+            if path.contains(DataBackup.automaticMark) {
+                inspected.append((path as NSString).lastPathComponent)
+                onInspect?(path)
+            }
+            return super.fileExists(atPath: path, isDirectory: isDirectory)
+        }
+    }
+
+    private static func pruneInspections() -> [String] {
+        var problems: [String] = []
+        let root = folder(), data = folder(), manager = PruneManager()
+        do {
+            let first = try DataBackup.make(from: data, preferences: nil, into: root, at: day(-10), automatic: true)
+            let second = try DataBackup.make(from: data, preferences: nil, into: root, at: day(-10), automatic: true)
+            let tenth = first.deletingLastPathComponent().appendingPathComponent(first.lastPathComponent + " 10")
+            try manager.copyItem(at: second, to: tenth)
+            let none = DataBackup.pruneAutomatic(in: root, before: day(-11), fileManager: manager, trash: { _ in })
+            expect(none.isEmpty && manager.inspected.isEmpty,
+                   "inspected unexpired backups \(manager.inspected)", &problems)
+            let moved = DataBackup.pruneAutomatic(in: root, before: SelfTest.base, fileManager: manager, trash: { _ in })
+            expect(Set(moved.map(\.lastPathComponent)) == [first.lastPathComponent, second.lastPathComponent]
+                   && manager.inspected.contains(tenth.lastPathComponent),
+                   "copy 10 should survive copies 1 and 2, got \(moved.map(\.lastPathComponent))", &problems)
+            let recent = try DataBackup.make(from: data, preferences: nil, into: root, at: day(-2), automatic: true)
+            let latest = try DataBackup.make(from: data, preferences: nil, into: root, at: day(-1), automatic: true)
+            manager.inspected = []
+            _ = DataBackup.pruneAutomatic(in: root, before: day(-5), fileManager: manager, trash: { _ in })
+            expect(manager.inspected.contains(latest.lastPathComponent) && !manager.inspected.contains(recent.lastPathComponent),
+                   "expected only the newest keeper and expired copies, got \(manager.inspected)", &problems)
+            // A broken newest backup must not displace the last usable one.
+            try Data("changed".utf8).write(to: latest.appendingPathComponent("sessions.json"))
+            manager.inspected = []
+            let afterDamage = DataBackup.pruneAutomatic(in: root, before: day(1), fileManager: manager, trash: { _ in })
+            expect(manager.inspected.contains(recent.lastPathComponent)
+                   && !afterDamage.contains(recent) && !afterDamage.contains(latest) && afterDamage.count == 3,
+                   "a damaged backup displaced the last usable keeper", &problems)
+
+            let sameMinute = folder()
+            let later = try DataBackup.make(from: data, preferences: nil, into: sameMinute,
+                                            at: day(-4).addingTimeInterval(10), automatic: true)
+            let earlier = try DataBackup.make(from: data, preferences: nil, into: sameMinute,
+                                              at: day(-4), automatic: true)
+            let tied = DataBackup.pruneAutomatic(in: sameMinute, before: day(1), trash: { _ in })
+            expect(tied == [earlier] && !tied.contains(later),
+                   "the later manifest time lost a minute tie", &problems)
+        } catch { problems.append("prune fixtures failed: \(error)") }
+        return problems
+    }
+
+    private static func gregorianStamps() -> [String] {
+        var problems: [String] = []
+        for calendar in ["buddhist", "japanese", "islamic"] {
+            let locale = Locale(identifier: "en_US@calendar=" + calendar)
+            let formatter = DataBackup.makeStampFormatter(locale: locale)
+            expect(locale.calendar.identifier != .gregorian && formatter.calendar.identifier == .gregorian
+                   && formatter.string(from: SelfTest.base) == "2023-11-15 0913",
+                   "backup stamp followed the \(calendar) calendar", &problems)
+        }
+        for gap in ["2024-03-31 0230", "2024-10-06 0230", "2024-03-10 0230"] {
+            expect(DataBackup.backupFolderName(gap)?.copy == 1, "local DST erased \(gap)", &problems)
+        }
+        expect(DataBackup.backupFolderName("2024-02-29 2359 (automatic) 10")?.copy == 10
+               && DataBackup.backupFolderName("2023-02-29 2359") == nil
+               && DataBackup.backupFolderName("2024-03-31 2460") == nil,
+               "invalid Gregorian stamp or collision copy parsing", &problems)
+        return problems
+    }
+
+    private static func replacedParent() -> [String] {
+        var problems: [String] = []
+        let root = folder(), data = folder(), manager = PruneManager()
+        defer {
+            manager.onInspect = nil
+            manager.afterListing = nil
+        }
+        let parent = root.appendingPathComponent(DataBackup.folderName)
+        let moved = root.appendingPathComponent("moved")
+        do {
+            let older = try DataBackup.make(from: data, preferences: nil, into: root, at: day(-5), automatic: true)
+            _ = try DataBackup.make(from: data, preferences: nil, into: root, at: day(-3), automatic: true)
+            // Even when the link reaches the original candidate inode,
+            // the chain from the chosen root has changed.
+            var swapped = false
+            manager.onInspect = { path in
+                guard !swapped, path == older.path else { return }
+                manager.onInspect = nil
+                do {
+                    try manager.moveItem(at: parent, to: moved)
+                    try manager.createSymbolicLink(at: parent, withDestinationURL: moved)
+                    swapped = true
+                } catch { problems.append("could not replace the parent during inspection: \(error)") }
+            }
+            let pruned = DataBackup.pruneAutomatic(in: root, before: SelfTest.base, fileManager: manager, trash: { _ in })
+            expect(swapped && pruned.isEmpty, "pruning accepted a replaced parent", &problems)
+            guard swapped else { return problems }
+            try manager.removeItem(at: parent)
+            try manager.moveItem(at: moved, to: parent)
+            let stale = parent.appendingPathComponent(".2023-11-01 0910.1699999999-ABCD0123.partial")
+            try manager.createDirectory(at: stale, withIntermediateDirectories: false)
+            manager.afterListing = {
+                manager.afterListing = nil
+                try manager.moveItem(at: parent, to: moved)
+                try manager.createDirectory(at: stale, withIntermediateDirectories: true)
+            }
+            let backup = try? DataBackup.make(from: data, preferences: nil, into: root, at: SelfTest.base, fileManager: manager)
+            expect(backup == nil && manager.fileExists(atPath: moved.path) && manager.fileExists(atPath: stale.path),
+                   "stage cleanup followed a real replacement folder", &problems)
+        } catch { problems.append("could not test parent replacement: \(error)") }
         return problems
     }
 
