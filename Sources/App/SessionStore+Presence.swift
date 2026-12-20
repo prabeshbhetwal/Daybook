@@ -21,10 +21,13 @@ extension SessionStore {
     var isAgentActivelyWorking: Bool {
         guard engine.store.agentQuietPolicy != .ignore,
               !screenLocked, readDisplayAwake(), !presenceGate.isAwaitingConfirmation else { return false }
-        if agentWorkingCount > 0 { return true }
-        guard let ping = lastAgentPing else { return false }
-        let age = now().timeIntervalSince(ping)
-        return age >= 0 && age <= AgentPresence.window
+        let moment = now()
+        if agentActivity?.hasFreshT3Work(at: moment) == true { return true }
+        // A cached working label can survive a disconnected agent.
+        return [lastAgentPing, agentActivity?.engine.latestWorkingObservation].contains { ping in
+            guard let ping else { return false }
+            return (0..<AgentPresence.window).contains(moment.timeIntervalSince(ping))
+        }
     }
 
     /// Records a system screen lock or sleep, backdating the absence to the

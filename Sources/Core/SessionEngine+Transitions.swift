@@ -75,11 +75,7 @@ extension SessionEngine {
             // with no session is not an absence: nothing starts under it.
             if store.automationMode == .legacyHeuristic, activeBreak == nil,
                categories.category(for: bundleID) == .work {
-                beginFreshSession()
-                // Activation is automatic even though the score detector
-                // does not own this session or its pause / stop decisions.
-                activeProvenance.origin = .automatic
-                activeDetectedApp = currentAppBundleID
+                beginWorkAppSession()
             }
         case (.idle, .resetSession):
             beginFreshSession()

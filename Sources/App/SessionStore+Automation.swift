@@ -14,15 +14,20 @@ extension SessionStore {
         }
         guard !spans.isEmpty else { return nil }
         let rules = prefs.activityRules
+        let startable = Set(WorkType.startable)
         let overrides = prefs.purposeOverrides
         let wait = prefs.autoStartDwell
         for app in appRanks(within: spans) where app.total >= wait {
             guard PurposeMap.shownPurpose(for: app.bundleID, overrides: overrides).isFocused,
                   let id = ActivityRule.normalisedBundleID(app.bundleID) else { continue }
             let matches = rules.filter { $0.bundleIDs.contains(id) }
-            guard !matches.contains(where: { $0.isEnabled }) else { continue }
+            guard !matches.contains(where: { $0.canStart(in: startable) }) else { continue }
             let reason: String
-            if !matches.isEmpty {
+            if matches.contains(where: { $0.isEnabled && !startable.contains($0.workType) }) {
+                reason = "Its rule uses a category that’s no longer available."
+            } else if matches.contains(where: { $0.isEnabled }) {
+                reason = "Its rule needs editing before it can start a session."
+            } else if !matches.isEmpty {
                 reason = "Its rules are disabled."
             } else if !prefs.guessUnassignedApps {
                 reason = "Only apps in rules can start sessions, and this app has no rule."

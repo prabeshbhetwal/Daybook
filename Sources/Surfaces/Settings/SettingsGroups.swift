@@ -246,10 +246,8 @@ struct SettingsGroups: View {
                           isOn: Binding(get: { model.activityRuleAutomationEnabled }, set: { enabled in
                               if enabled && model.autoSessionsEnabled {
                                   choosingRuleCoverage = true
-                              } else if enabled {
-                                  model.enableActivityRules(guessOtherApps: false)
                               } else {
-                                  model.activityRuleAutomationEnabled = false
+                                  model.activityRuleAutomationEnabled = enabled
                               }
                           }))
                     .confirmationDialog("What should happen in apps without a rule?",

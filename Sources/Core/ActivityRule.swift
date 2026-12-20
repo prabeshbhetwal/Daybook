@@ -47,6 +47,18 @@ struct ActivityRule: Codable, Equatable, Identifiable {
         value.isFinite && value.rounded(.towardZero) == value && value >= 30 && value <= 1_800
     }
 
+    func canStart(in startable: Set<WorkType>) -> Bool {
+        isEnabled && !name.isEmpty && startable.contains(workType) && Self.isValidStartAfter(startAfter)
+    }
+
+    /// Disabled or unavailable assignments exclude an app unless another
+    /// rule for the same app is still usable.
+    static func excludedApps(in rules: [ActivityRule]) -> Set<String> {
+        let startable = Set(WorkType.startable)
+        let covered = rules.filter { $0.canStart(in: startable) }
+        return Set(rules.flatMap(\.bundleIDs)).subtracting(covered.flatMap(\.bundleIDs))
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id, name, workType, bundleIDs, isEnabled, startAfter
     }

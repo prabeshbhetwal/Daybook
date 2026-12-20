@@ -68,10 +68,16 @@ struct AutoSessionDetector {
         unassignedSegment = nil
     }
 
-    mutating func reset() {
+    /// Once observation stops, a later pause need not be the one we made.
+    /// Forget its timer as well as any unfinished dwell, but honour Undo.
+    mutating func suspend() {
         cancelQualification()
-        suppressedUntil = nil
         clearRunningState()
+    }
+
+    mutating func reset() {
+        suspend()
+        suppressedUntil = nil
     }
 
     /// Refuses to start anything until `moment`. Used when the user undoes an
@@ -85,7 +91,8 @@ struct AutoSessionDetector {
                            sessionRunning: Bool,
                            sessionWasAutoStarted: Bool,
                            enginePaused: Bool,
-                           holdQualifyingRun: Bool = false) -> AutoDecision {
+                           holdQualifyingRun: Bool = false,
+                           agentKeepsRunning: Bool = false) -> AutoDecision {
         guard sessionRunning else {
             // Nothing open right now, so any pause/end bookkeeping left over
             // from a prior auto session is stale — the engine already
@@ -138,6 +145,9 @@ struct AutoSessionDetector {
         if isPaused {
             return evaluateWhilePaused(score: score, at: moment)
         }
+        // A confirmed working turn can outlast the keyboard input window.
+        // Do not turn that silence into a manual pause, which stops observation.
+        if agentKeepsRunning { return .none }
         return evaluateWhileRunning(score: score, at: moment, startedAt: startedAt)
     }
 
@@ -146,7 +156,7 @@ struct AutoSessionDetector {
     /// an idle gap, a disabled rule, or the general 15-minute score.
     mutating func evaluateUnassigned(_ input: ActivityRuleInput, visit: AppUsageSession?,
                                      scorer: FocusScorer, activity: InputActivity,
-                                     learner: PurposeLearner) -> AutoDecision {
+                                     learner: PurposeLearner, holdQualifyingRun: Bool = false) -> AutoDecision {
         clearRunningState()
         guard input.automationEnabled, input.trackingEnabled, input.presence == .present,
               input.ownership == .none, !input.pendingManualState, input.foregroundIsActive,
@@ -171,7 +181,7 @@ struct AutoSessionDetector {
             return .none
         }
         startThreshold = learner.startThreshold(for: visit.bundleID)
-        return evaluateForStart(score: score, at: input.timestamp)
+        return evaluateForStart(score: score, at: input.timestamp, holdQualifyingRun: holdQualifyingRun)
     }
 
     // MARK: - Not running: watching for a start

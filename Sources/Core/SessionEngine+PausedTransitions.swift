@@ -1,6 +1,20 @@
 import Foundation
 
 extension SessionEngine {
+    /// A work-app activation can resume directly, without a score reading.
+    /// Apply the same exclusions to a guessed session on this path.
+    private func excludesGuessResume(in bundleID: String?) -> Bool {
+        guard case .paused(let reason) = state, activeIsAuto, activeProvenance.origin == .automatic,
+              store.activityRuleAutomationEnabled, let id = bundleID.flatMap(ActivityRule.normalisedBundleID)
+        else { return false }
+        switch reason {
+        case .manual, .distractionApp:
+            return ActivityRule.excludedApps(in: store.activityRules).contains(id)
+        default:
+            return false
+        }
+    }
+
     /// §3.1 rows for `.paused`. The `.watching` rows come first and win.
     func transitionFromPaused(on event: SessionEvent) -> Bool? {
         // A break the person started ends only by their say-so (or its own
@@ -100,11 +114,11 @@ extension SessionEngine {
                 } else if lockedFor >= store.longAwayCap, let began = pauseStartDate {
                     endStretch(leftAt: began)
                     if store.automationMode == .legacyHeuristic, state == .idle {
-                        beginFreshSession()
+                        beginWorkAppSession()
                     }
                 } else if reason == .away {
                     endDeclaredAway()
-                } else {
+                } else if !excludesGuessResume(in: bundleID) {
                     leavePause()
                 }
             }
@@ -120,9 +134,9 @@ extension SessionEngine {
                 } else if lockedFor >= store.longAwayCap, let began = pauseStartDate {
                     endStretch(leftAt: began)
                     if store.automationMode == .legacyHeuristic, state == .idle {
-                        beginFreshSession()
+                        beginWorkAppSession()
                     }
-                } else {
+                } else if !excludesGuessResume(in: bundleID) {
                     switch reason {
                     case .away: endDeclaredAway()
                     case .idle: endIdlePause()

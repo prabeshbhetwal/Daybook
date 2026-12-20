@@ -119,10 +119,7 @@ struct ActivityRuleDetector {
         // Startable, not only focus: a rule left pointing at a retired
         // category would otherwise keep starting sessions in it.
         let startable = Set(WorkType.startable)
-        let enabled = input.rules.filter {
-            $0.isEnabled && !$0.name.isEmpty && startable.contains($0.workType)
-                && ActivityRule.isValidStartAfter($0.startAfter)
-        }
+        let enabled = input.rules.filter { $0.canStart(in: startable) }
         let matches = enabled.filter { $0.bundleIDs.contains(bundleID) }
             .sorted { $0.id.uuidString < $1.id.uuidString }
 

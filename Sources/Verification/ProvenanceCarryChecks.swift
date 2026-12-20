@@ -84,9 +84,16 @@ enum ProvenanceCarryChecks: CheckSuite {
         legacy.store.activityRuleAutomationEnabled = false
         legacy.store.autoSessionsEnabled = true
         legacy.transition(on: .appActivated(bundleID: "com.t3tools.t3code", name: "Example IDE"))
-        expect(legacy.state == .running && legacy.activeProvenance.origin == .automatic && !legacy.activeIsAuto
+        expect(legacy.state == .running && legacy.activeProvenance == .automatic(nameByApp: false) && !legacy.activeIsAuto
                && legacy.activeDetectedApp == "com.t3tools.t3code",
                "the legacy work-app start read \(legacy.activeProvenance)", &problems)
+        clock.advance(600)
+        legacy.transition(on: .manualPause)
+        clock.advance(legacy.store.longAwayCap + 60)
+        legacy.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
+        expect(legacy.state == .running && legacy.activeProvenance == .automatic(nameByApp: false)
+               && !legacy.activeIsAuto && legacy.activeDetectedApp == "com.apple.dt.Xcode",
+               "a fresh work-app start after a long pause needs the new app and automatic origin", &problems)
         return problems
     }
 

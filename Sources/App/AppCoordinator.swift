@@ -256,29 +256,39 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             lastScoredApp = rules.foregroundBundleID
             let decision = detector.evaluateUnassigned(
                 rules, visit: tracker.usageOverlaySessions().last, scorer: scorer,
-                activity: density.activity, learner: learner)
+                activity: density.activity, learner: learner, holdQualifyingRun: store.isAgentActivelyWorking)
             apply(decision)
         } else if mayEvaluate && (engine.state == .idle || engine.activeProvenance.origin != .rule) {
             // `state != .idle` rather than `state.isRunning`: a session the
             // detector paused is still its session, and reporting it as gone
             // would make the detector discard the pause it is timing.
-            lastScoredApp = score.signals.dominantApp
-            let decision = detector.evaluate(score: score, at: moment,
+            var decisionScore = score
+            if let rules, engine.activeIsAuto, engine.state == .paused(reason: .manual) {
+                decisionScore = scorer.score(segments: usageSnapshot.sessions, activity: density.activity,
+                                             window: window, resumingUnder: rules)
+                detector.startThreshold = learner.startThreshold(for: decisionScore.signals.dominantApp)
+            }
+            lastScoredApp = decisionScore.signals.dominantApp
+            let working = store.isAgentActivelyWorking
+            let decision = detector.evaluate(score: decisionScore, at: moment,
                                              sessionRunning: engine.state != .idle,
                                              sessionWasAutoStarted: engine.activeIsAuto,
                                              enginePaused: engine.state.isPaused,
-                                             holdQualifyingRun: store.isAgentActivelyWorking)
+                                             holdQualifyingRun: working,
+                                             agentKeepsRunning: working && engine.store.agentQuietPolicy.keepsSessionRunning)
             apply(decision)
-        } else if !absentFromDesk || engine.state == .idle {
+        } else if !absentFromDesk || engine.state == .idle || !engine.store.usesFocusDetector
+                    || store.isOnBreak || decisionPending {
             // Never let the score detector manage a rule-owned session.
             // An interruption discards pending time but preserves Undo.
-            detector.cancelQualification()
+            detector.suspend()
         }
         evaluateRewards(score: score, at: moment, usageSnapshot: usageSnapshot)
     }
 
     private func ruleConfigurationChanged() {
-        detector.cancelQualification()
+        if engine.store.usesFocusDetector { detector.cancelQualification() }
+        else { detector.suspend() }
         activityAutomation.cancel()
         store.presentActivityChoice(nil)
         scheduleAutomation()
