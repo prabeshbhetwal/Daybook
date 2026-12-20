@@ -32,6 +32,18 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
          h20UsageWriteFailureGuardsInteractiveQuit),
         ("H-20: Quit alerts ignore stale earlier note failures and honour willPowerOffNotification fallback within grace",
          h20QuitIgnoresStaleNoteErrorsAndHonoursPowerOffFallback),
+        ("H-13: Post-withdrawal nil-site intervals never fold into an earlier non-nil site in the same beat",
+         h13PostWithdrawalNilSiteNeverFoldsIntoEarlierSite),
+        ("H-11: Daybook self-activation and system processes before human return preserve shared resume candidate",
+         h11SelfActivationPreservesResumeCandidate),
+        ("C-01: SessionEngine automatic start and switch capture one timestamp safely across clock rollback",
+         c01SessionEngineAutomaticSingleTimestampIsSafe),
+        ("H-20: Saving a blank or whitespace-only draft on a saved note routes through delete confirmation",
+         h20BlankSaveRoutesThroughDeleteConfirmation),
+        ("H-20: Short app switches and idle on a read-only usage archive do not block quit while real closes and persisted rollbacks still do",
+         h20ReadOnlyShortAppSwitchDoesNotBlockQuit),
+        ("H-20: Quit verification-flag exemption matches DAYBOOK_VERIFICATION gating",
+         h20QuitVerificationExemptionGatedToVerificationBuilds),
     ]
 
     // MARK: - C-01
@@ -354,9 +366,11 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
                 expect(w.r.engine.startBreak(length: 300),
                        "H-13(withdraw) setup: engine.startBreak should succeed", &problems)
                 w.deferred = []
-                _ = w.r.evidence.siteReader?.request(app: SiteSignalWiringChecks.chrome,
-                                                     pid: SiteSignalChecks.chromePID,
-                                                     at: w.r.clock.value)
+                let requested = w.r.evidence.siteReader?.request(app: SiteSignalWiringChecks.chrome,
+                                                                 pid: SiteSignalChecks.chromePID,
+                                                                 at: w.r.clock.value) == true
+                expect(requested && (w.deferred?.count ?? 0) == 1,
+                       "H-13(withdraw) setup: deferred site read should be queued before clear", &problems)
                 let askedBeforeClear = w.fake.asked.count
 
                 // Withdraw Site Signal consent during the break.
@@ -401,9 +415,11 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
 
                 // Queue an in-flight read right before taking a break.
                 w.deferred = []
-                _ = w.r.evidence.siteReader?.request(app: SiteSignalWiringChecks.chrome,
-                                                     pid: SiteSignalChecks.chromePID,
-                                                     at: w.r.clock.value)
+                let requested = w.r.evidence.siteReader?.request(app: SiteSignalWiringChecks.chrome,
+                                                                 pid: SiteSignalChecks.chromePID,
+                                                                 at: w.r.clock.value) == true
+                expect(requested && (w.deferred?.count ?? 0) == 1,
+                       "H-13(startBreak) setup: deferred site read should be queued before startBreak", &problems)
                 let askedBeforeBreak = w.fake.asked.count
 
                 w.r.store.startBreak(length: 300)
@@ -629,7 +645,7 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
 
             let state = SessionNoteEditorState()
             // Direct confirm without requesting delete must not bypass the guard.
-            expect(!state.confirmDelete(for: recordID, in: store),
+            expect(!state.confirmDelete(state.pendingDelete, in: store),
                    "H-20(note-delete): confirmDelete without prior requestDelete must be refused", &problems)
             expect(metadata.metadata(for: recordID)?.note == "Saved summary",
                    "H-20(note-delete): refused confirmDelete must leave saved note intact", &problems)
@@ -644,18 +660,44 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
                    "H-20(note-delete): single click on Delete must preserve draft text", &problems)
 
             // 2. Cancelling preserves saved note and draft untouched.
+            guard let cancelled = state.pendingDelete else { return problems + ["Missing delete request"] }
+            state.confirmsDelete = false
             state.cancelDelete()
-            expect(!state.confirmsDelete,
-                   "H-20(note-delete): cancelDelete must clear confirmation state", &problems)
+            expect(!state.confirmsDelete && !state.confirmDelete(cancelled, in: store),
+                   "H-20(note-delete): cancelled requests cannot be replayed", &problems)
             expect(metadata.metadata(for: recordID)?.note == "Saved summary",
                    "H-20(note-delete): cancelling delete must preserve saved note", &problems)
             expect(store.noteDraft(for: recordID) == "Saved summary + unsaved edits",
                    "H-20(note-delete): cancelling delete must preserve unsaved draft", &problems)
 
-            // 3. Confirmed delete when storage refuses restores the draft and keeps saved note.
+            // A replaced dialog cannot consume the new request or delete later edits.
+            state.requestDelete(for: recordID, in: store)
+            let replaced = state.pendingDelete
+            state.requestDelete(for: recordID, in: store)
+            expect(replaced != nil && !state.confirmDelete(replaced, in: store) && state.confirmsDelete,
+                   "H-20(note-delete): superseded dialog affected its replacement", &problems)
+            let outdated = state.pendingDelete
+            store.setNoteDraft("New draft", for: recordID)
+            expect(outdated != nil && !state.confirmDelete(outdated, in: store)
+                   && store.noteDraft(for: recordID) == "New draft"
+                   && metadata.metadata(for: recordID)?.note == "Saved summary",
+                   "H-20(note-delete): stale dialog erased a newer draft", &problems)
+            store.setNoteDraft("Saved summary + unsaved edits", for: recordID)
+
+            state.requestDelete(for: recordID, in: store)
+            let oldVersion = state.pendingDelete
+            _ = metadata.saveNote("Updated elsewhere", for: recordID)
+            expect(oldVersion != nil && !state.confirmDelete(oldVersion, in: store)
+                   && metadata.metadata(for: recordID)?.note == "Updated elsewhere",
+                   "H-20(note-delete): stale dialog erased a newer saved note", &problems)
+            _ = metadata.saveNote("Saved summary", for: recordID)
+
+            // 3. SwiftUI dismisses first, then the captured button action encounters a write failure.
             refuseWrites = true
             state.requestDelete(for: recordID, in: store)
-            expect(!state.confirmDelete(for: recordID, in: store),
+            let refused = state.pendingDelete
+            state.confirmsDelete = false
+            expect(refused != nil && !state.confirmDelete(refused, in: store) && state.pendingDelete == nil,
                    "H-20(note-delete): confirmed delete on refused write must report false", &problems)
             expect(metadata.metadata(for: recordID)?.note == "Saved summary",
                    "H-20(note-delete): refused delete must leave saved note intact", &problems)
@@ -666,7 +708,9 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
             // 4. Confirmed delete on writable storage deletes the note cleanly.
             refuseWrites = false
             state.requestDelete(for: recordID, in: store)
-            expect(state.confirmDelete(for: recordID, in: store),
+            let accepted = state.pendingDelete
+            state.confirmsDelete = false
+            expect(state.confirmDelete(accepted, in: store) && !state.confirmDelete(accepted, in: store),
                    "H-20(note-delete): confirmed delete should succeed once writable", &problems)
             expect(!state.confirmsDelete,
                    "H-20(note-delete): confirmsDelete should reset after deletion", &problems)
@@ -779,6 +823,7 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
                 isInteractive: true,
                 prompt: { _ in
                     retryAttempts += 1
+                    guard retryAttempts <= 2 else { return .cancelQuit }
                     if retryAttempts == 2 { refuseNotes = false }
                     return .retrySave
                 })
@@ -1237,6 +1282,11 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
                     end: clock.value.addingTimeInterval(3_600)))
                 expect(beats.count >= 2,
                        "H-11(align): expected at least 2 closed beats, got \(beats.count)", &problems)
+                let firstSlices = beats.first?.slices ?? []
+                expect(firstSlices.map(\.app) == ["com.apple.dt.Xcode", "com.apple.Safari"]
+                       && firstSlices.map(\.seconds) == [10, 20],
+                       "H-11(align): first beat must transition immediately from 10s pre-return Xcode to 20s Safari, got \(firstSlices)",
+                       &problems)
                 let postReturnBeats = Array(beats.dropFirst())
                 expect(!postReturnBeats.isEmpty
                        && postReturnBeats.flatMap(\.slices).allSatisfy { $0.app == "com.apple.Safari" },
@@ -1694,6 +1744,7 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
                 isInteractive: true,
                 prompt: { _ in
                     usageRetryAttempts += 1
+                    guard usageRetryAttempts <= 2 else { return .cancelQuit }
                     if usageRetryAttempts == 2 { unblockUsageJournal() }
                     return .retrySave
                 })
@@ -1759,6 +1810,7 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
                 isInteractive: true,
                 prompt: { failure in
                     combinedFailures.append(failure)
+                    guard combinedFailures.count <= 2 else { return .cancelQuit }
                     if combinedFailures.count == 1 {
                         // First retry fixes notes only; usage is still blocked so quit must still wait.
                         refuseNotes = false
@@ -1822,6 +1874,21 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
                     prompt: { _ in noisePrompted = true; return .cancelQuit })
                 expect(roTracker.flush() && noiseReply == .terminateNow && !noisePrompted,
                        "H-20(usage-quit): < 5s unsaved noise on read-only archive must not falsely block quit", &problems)
+
+                // Switching away from a < 5s never-persisted stretch on a read-only archive
+                // must not queue a pending close that falsely blocks quit.
+                roTracker.appActivated(bundleID: "com.apple.Safari", name: "Safari")
+                clock.advance(2)
+                var switchNoisePrompted = false
+                let switchNoiseReply = store.prepareForTermination(
+                    quit: nil,
+                    tracker: roTracker,
+                    isInteractive: true,
+                    prompt: { _ in switchNoisePrompted = true; return .cancelQuit })
+                expect(!roTracker.hasPendingCloses && roTracker.flush()
+                       && switchNoiseReply == .terminateNow && !switchNoisePrompted,
+                       "H-20(usage-quit): switched-away < 5s stretch on read-only archive must not queue pending close or block quit",
+                       &problems)
 
                 clock.advance(10)
                 var roFailure: QuitNoteSaveFailure?
@@ -2004,5 +2071,802 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
             try? FileManager.default.removeItem(at: journalURL)
             return problems
         }
+    }
+
+    // MARK: - Correction Round 2 Regressions (Defects A, B, and Adjacent C-01)
+
+    private static func h13PostWithdrawalNilSiteNeverFoldsIntoEarlierSite() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let chrome = SiteSignalWiringChecks.chrome
+            let finder = "com.apple.finder"
+            let notes = "com.apple.Notes"
+            let xcode = "com.apple.dt.Xcode"
+
+            // 1. BeatRecorder Core: Chrome .video 0..26s -> Finder at 26s (openSite == nil) ->
+            //    clearOpenSite at 26s, 27s, and 29s -> zero post-withdrawal seconds fold into .video.
+            for (clearAt, expectedChrome, expectedFinder) in [
+                (26, 26, 4),
+                (27, 27, 3),
+                (29, 29, 1),
+            ] {
+                let rig = BeatRecorderChecks.Rig()
+                rig.activate(chrome)
+                rig.tick(1)
+                rig.recorder.site(.video, app: chrome, requestedAt: rig.at(0),
+                                  at: rig.clock.value, counters: rig.counts, idleSeconds: rig.idle)
+                rig.tick(25) // clock is +26s
+                rig.activate(finder)
+                expect(rig.recorder.openSite == nil,
+                       "H-13(nil-open @\(clearAt)s) setup: Finder activation must make openSite nil", &problems)
+                if clearAt > 26 { rig.tick(clearAt - 26) }
+                rig.recorder.clearOpenSite(at: rig.clock.value, counters: rig.counts, idleSeconds: rig.idle)
+                rig.tick(30 - clearAt + 1)
+                let slices = rig.beats.first?.slices ?? []
+                let expected = [
+                    BeatSlice(app: chrome, seconds: expectedChrome, keys: 0, clicks: 0, scrolls: 0, site: .video),
+                    BeatSlice(app: finder, seconds: expectedFinder, keys: 0, clicks: 0, scrolls: 0, site: nil),
+                ]
+                expect(slices == expected,
+                       "H-13(nil-open @\(clearAt)s): expected \(expected), got \(slices)", &problems)
+            }
+
+            // 2. BeatRecorder Core: clearOpenSite while openSite == nil immediately before stop(at:),
+            //    and 0s app switch right after clearOpenSite preserves the boundary.
+            do {
+                let stopRig = BeatRecorderChecks.Rig()
+                stopRig.activate(chrome)
+                stopRig.tick(1)
+                stopRig.recorder.site(.video, app: chrome, requestedAt: stopRig.at(0),
+                                      at: stopRig.clock.value, counters: stopRig.counts, idleSeconds: stopRig.idle)
+                stopRig.tick(19) // +20s
+                stopRig.activate(finder)
+                stopRig.tick(1) // +21s
+                stopRig.recorder.clearOpenSite(at: stopRig.clock.value, counters: stopRig.counts,
+                                               idleSeconds: stopRig.idle)
+                stopRig.tick(2) // +23s
+                let partial = stopRig.recorder.stop(at: stopRig.clock.value, counters: stopRig.counts,
+                                                    idleSeconds: stopRig.idle)
+                expect(partial?.slices == [
+                    BeatSlice(app: chrome, seconds: 21, keys: 0, clicks: 0, scrolls: 0, site: .video),
+                    BeatSlice(app: finder, seconds: 2, keys: 0, clicks: 0, scrolls: 0, site: nil),
+                ], "H-13(nil-open-stop): post-withdrawal seconds before stop must stay nil, got \(String(describing: partial?.slices))",
+                   &problems)
+
+                // Clearing at the exact stop instant must not emit a 0s BeatSlice.
+                let sameStopRig = BeatRecorderChecks.Rig()
+                sameStopRig.activate(chrome)
+                sameStopRig.tick(1)
+                sameStopRig.recorder.site(.video, app: chrome, requestedAt: sameStopRig.at(0),
+                                          at: sameStopRig.clock.value, counters: sameStopRig.counts,
+                                          idleSeconds: sameStopRig.idle)
+                sameStopRig.tick(19) // +20s
+                sameStopRig.activate(finder)
+                sameStopRig.tick(3) // +23s
+                sameStopRig.recorder.clearOpenSite(at: sameStopRig.clock.value, counters: sameStopRig.counts,
+                                                   idleSeconds: sameStopRig.idle)
+                let samePartial = sameStopRig.recorder.stop(at: sameStopRig.clock.value, counters: sameStopRig.counts,
+                                                            idleSeconds: sameStopRig.idle)
+                expect(samePartial?.slices == [
+                    BeatSlice(app: chrome, seconds: 23, keys: 0, clicks: 0, scrolls: 0, site: .video),
+                ], "H-13(nil-open-stop-0s): 0s post-clear trailing slice must not be emitted, got \(String(describing: samePartial?.slices))",
+                   &problems)
+
+                // 0s transition into Notes right at withdrawal timestamp carries preserveSiteBoundary.
+                let zeroSwitchRig = BeatRecorderChecks.Rig()
+                zeroSwitchRig.activate(chrome)
+                zeroSwitchRig.tick(1)
+                zeroSwitchRig.recorder.site(.video, app: chrome, requestedAt: zeroSwitchRig.at(0),
+                                            at: zeroSwitchRig.clock.value, counters: zeroSwitchRig.counts,
+                                            idleSeconds: zeroSwitchRig.idle)
+                zeroSwitchRig.tick(25) // +26s
+                zeroSwitchRig.activate(finder)
+                zeroSwitchRig.tick(1) // +27s
+                zeroSwitchRig.recorder.clearOpenSite(at: zeroSwitchRig.clock.value, counters: zeroSwitchRig.counts,
+                                                     idleSeconds: zeroSwitchRig.idle)
+                zeroSwitchRig.activate(notes) // same second +27s (0s post-clear Finder slice)
+                zeroSwitchRig.tick(4) // closes at +30s
+                expect(zeroSwitchRig.beats.first?.slices == [
+                    BeatSlice(app: chrome, seconds: 27, keys: 0, clicks: 0, scrolls: 0, site: .video),
+                    BeatSlice(app: notes, seconds: 3, keys: 0, clicks: 0, scrolls: 0, site: nil),
+                ], "H-13(nil-open-0s-switch): 0s switch at withdrawal must carry boundary to Notes, got \(String(describing: zeroSwitchRig.beats.first?.slices))",
+                   &problems)
+
+                // Ordinary <=4s flick WITHOUT withdrawal still folds into Chrome .video.
+                let ordinarySiteRig = BeatRecorderChecks.Rig()
+                ordinarySiteRig.activate(chrome)
+                ordinarySiteRig.tick(1)
+                ordinarySiteRig.recorder.site(.video, app: chrome, requestedAt: ordinarySiteRig.at(0),
+                                              at: ordinarySiteRig.clock.value, counters: ordinarySiteRig.counts,
+                                              idleSeconds: ordinarySiteRig.idle)
+                ordinarySiteRig.tick(25) // +26s
+                ordinarySiteRig.activate(finder)
+                ordinarySiteRig.tick(5) // closes at +30s with no withdrawal
+                expect(ordinarySiteRig.beats.first?.slices == [
+                    BeatSlice(app: chrome, seconds: 30, keys: 0, clicks: 0, scrolls: 0, site: .video),
+                ], "H-13(ordinary-tail-flick): <=4s Finder tail without withdrawal must still fold, got \(String(describing: ordinarySiteRig.beats.first?.slices))",
+                   &problems)
+
+                // Clear in a beat that never carried any site kind leaves ordinary <=4s flick folding untouched.
+                let noSiteRig = BeatRecorderChecks.Rig()
+                noSiteRig.activate(xcode)
+                noSiteRig.tick(26) // +26s
+                noSiteRig.activate(finder)
+                noSiteRig.tick(1) // +27s
+                noSiteRig.recorder.clearOpenSite(at: noSiteRig.clock.value, counters: noSiteRig.counts,
+                                                 idleSeconds: noSiteRig.idle)
+                noSiteRig.tick(4) // closes at +30s
+                expect(noSiteRig.beats.first?.slices == [
+                    BeatSlice(app: xcode, seconds: 30, keys: 0, clicks: 0, scrolls: 0, site: nil),
+                ], "H-13(no-site-beat): clearOpenSite in a site-free beat must not inhibit ordinary flick folding, got \(String(describing: noSiteRig.beats.first?.slices))",
+                   &problems)
+            }
+
+            // 3. End-to-end Store: consent withdrawal AND startBreak at 27s after Finder activated at 26s.
+            for mode in ["withdraw", "startBreak"] {
+                guard let rig = ActivityEvidenceStoreChecks.rig(session: true, sessionAge: 1_200) else {
+                    return problems + ["H-13(store-\(mode)): could not create isolated rig"]
+                }
+                let w = SiteSignalWiringChecks.Wiring(rig, consented: true)
+                defer { w.close() }
+                w.fake.answer = SiteSignalWiringChecks.video
+                w.r.run(3)
+                w.r.activate(chrome)
+                w.r.run(23) // clock is +26s
+                expect(w.r.evidence.recorder.openSite == .video,
+                       "H-13(store-\(mode)) setup: expected Chrome openSite == .video at 26s", &problems)
+
+                w.r.activate(finder)
+                expect(w.r.evidence.recorder.openSite == nil,
+                       "H-13(store-\(mode)) setup: Finder activation must clear openSite to nil", &problems)
+                w.r.run(1) // clock is +27s
+
+                if mode == "withdraw" {
+                    w.settings.turnOff()
+                    w.r.store.clearOpenSiteSignal(at: w.r.clock.value)
+                } else {
+                    w.r.store.startBreak(length: 300)
+                }
+
+                w.r.run(4) // ticks at +27, +28, +29, +30 -> closes beat 0
+                let slices = w.r.beats.first?.slices ?? []
+                expect(slices.map(\.app) == [chrome, finder]
+                       && slices.map(\.site) == [.video, nil]
+                       && slices.map(\.seconds) == [27, 3],
+                       "H-13(store-\(mode)): [27..30] post-withdrawal Finder seconds must stay site: nil, got \(slices)",
+                       &problems)
+            }
+
+            return problems
+        }
+    }
+
+    private static func h11SelfActivationPreservesResumeCandidate() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+
+            // 1. Idle-pause relaunch saved on Xcode with Safari frontmost -> Daybook self-activates
+            //    (and system processes / nil bundleID arrive) before human input -> on confirmation,
+            //    engine, tracker, and BeatRecorder ALL attribute to Safari (not Xcode).
+            do {
+                let suite = "fc-selftest-h11-self-act-\(UUID().uuidString)"
+                defer { MemoryDefaults.remove(named: suite) }
+                guard let defaults = MemoryDefaults.suite(named: suite) else {
+                    return problems + ["H-11(self-act): could not create isolated preferences"]
+                }
+                let dir = SelfTest.scratchDirectory()
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let clock = TestClock(Beat.gridStart(for: SelfTest.base))
+                let prefs = PersistenceStore(defaults: defaults)
+                prefs.removeAll()
+                prefs.idlePauseThreshold = 600
+                let firstEngine = SessionEngine(store: prefs,
+                                                archive: SessionArchive(directory: dir, now: { clock.value }),
+                                                ownBundleID: FocusConstants.bundleIdentifier,
+                                                schedulesDwell: false, now: { clock.value })
+                firstEngine.start(workType: .deepWork, intent: "Coding")
+                firstEngine.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
+                clock.advance(600)
+                firstEngine.transition(on: .idleObserved(seconds: 600))
+                expect(firstEngine.state == .paused(reason: .idle),
+                       "H-11(self-act) setup: expected idle pause, got \(firstEngine.state)", &problems)
+
+                // Cold relaunch 2m later with Safari frontmost.
+                clock.advance(120)
+                let restoredEngine = SessionEngine(store: prefs,
+                                                   archive: SessionArchive(directory: dir, now: { clock.value }),
+                                                   ownBundleID: FocusConstants.bundleIdentifier,
+                                                   schedulesDwell: false, now: { clock.value })
+                expect(AppCoordinator.restorePersistedEngine(restoredEngine, awayAtLaunch: false),
+                       "H-11(self-act): relaunch should restore idle pause", &problems)
+                let usage = AppUsageArchive(directory: dir, now: { clock.value })
+                let tracker = AppUsageTracker(archive: usage, ownBundleID: FocusConstants.bundleIdentifier,
+                                              idle: .disabled, now: { clock.value })
+                var rawIdle: TimeInterval = 120
+                var inputCount: UInt64 = 50
+                let evidence = ActivityEvidence(
+                    archive: BeatArchive(directory: dir.appendingPathComponent("beats")),
+                    counters: InputCounters(keys: { UInt32(truncatingIfNeeded: inputCount) },
+                                            clicks: { 0 }, scrolls: { 0 }))
+                let restoredStore = SessionStore(
+                    engine: restoredEngine,
+                    schedulesTicker: false,
+                    activityEvidence: evidence,
+                    now: { clock.value },
+                    idle: IdleMonitor(idleSeconds: { rawIdle }, inputCount: { inputCount }),
+                    readDisplayAwake: { true })
+                restoredStore.attach(tracker: tracker, usage: usage)
+
+                let seeded = AppCoordinator.seedInitialLaunchState(
+                    store: restoredStore,
+                    engine: restoredEngine,
+                    tracker: tracker,
+                    screenLocked: false,
+                    displayAsleep: false,
+                    onBreak: restoredStore.isOnBreak,
+                    isAway: restoredStore.isAway,
+                    frontmost: (bundleID: "com.apple.Safari", name: "Safari"))
+                expect(!seeded && restoredStore.isAwaitingPresence,
+                       "H-11(self-act) setup: idle-pause relaunch must await presence without seeding", &problems)
+
+                // Daybook itself, system processes, and nil bundleIDs activate/prepare before human input.
+                let selfDelivered = restoredStore.handleApplicationActivation(
+                    bundleID: FocusConstants.bundleIdentifier, name: "Daybook")
+                restoredStore.prepareTrackingResume(
+                    bundleID: FocusConstants.bundleIdentifier, name: "Daybook")
+                let lockDelivered = restoredStore.handleApplicationActivation(
+                    bundleID: "com.apple.loginwindow", name: "loginwindow")
+                restoredStore.prepareTrackingResume(bundleID: "com.apple.Spotlight", name: "Spotlight")
+                restoredStore.prepareTrackingResume(bundleID: nil, name: "")
+                expect(!selfDelivered && !lockDelivered,
+                       "H-11(self-act): self and system activations before input must stay deferred", &problems)
+                expect(restoredEngine.state == .paused(reason: .idle)
+                       && restoredEngine.currentAppBundleID == "com.apple.dt.Xcode"
+                       && tracker.currentBundleID == nil,
+                       "H-11(self-act): pre-input state must stay idle-paused with zero recording", &problems)
+
+                // Genuine human input arrives: engine, tracker, and BeatRecorder must ALL attribute to Safari.
+                for _ in 0..<35 {
+                    inputCount += 1
+                    rawIdle = 0.2
+                    restoredStore.runTick()
+                    clock.advance(1)
+                }
+                tracker.flush()
+
+                expect(!restoredStore.isAwaitingPresence && restoredEngine.state == .running,
+                       "H-11(self-act): genuine human input must confirm presence and resume, got \(restoredEngine.state)",
+                       &problems)
+                expect(restoredEngine.currentAppBundleID == "com.apple.Safari",
+                       "H-11(self-act): engine must attribute to Safari (not Xcode), got \(String(describing: restoredEngine.currentAppBundleID))",
+                       &problems)
+                expect(tracker.currentBundleID == "com.apple.Safari",
+                       "H-11(self-act): tracker must attribute to Safari, got \(String(describing: tracker.currentBundleID))",
+                       &problems)
+                expect(!usage.sessions.isEmpty && usage.sessions.allSatisfy { $0.bundleID == "com.apple.Safari" },
+                       "H-11(self-act): recorded usage must belong exclusively to Safari, got \(usage.sessions)",
+                       &problems)
+                let beats = evidence.archive.beats(in: DateInterval(
+                    start: clock.value.addingTimeInterval(-3_600),
+                    end: clock.value.addingTimeInterval(3_600)))
+                expect(!beats.isEmpty && beats.flatMap(\.slices).allSatisfy { $0.app == "com.apple.Safari" },
+                       "H-11(self-act): BeatRecorder beats must attribute to Safari (not Xcode), got \(beats.map(\.slices))",
+                       &problems)
+            }
+
+            // 2. A newer eligible external app still supersedes the candidate while Daybook self-activations do not.
+            do {
+                let suite = "fc-selftest-h11-self-ext-\(UUID().uuidString)"
+                defer { MemoryDefaults.remove(named: suite) }
+                guard let defaults = MemoryDefaults.suite(named: suite) else {
+                    return problems + ["H-11(self-ext): could not create isolated preferences"]
+                }
+                let dir = SelfTest.scratchDirectory()
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let clock = TestClock(Beat.gridStart(for: SelfTest.base))
+                let prefs = PersistenceStore(defaults: defaults)
+                prefs.removeAll()
+                let engine = SessionEngine(store: prefs,
+                                           archive: SessionArchive(directory: dir, now: { clock.value }),
+                                           ownBundleID: FocusConstants.bundleIdentifier,
+                                           schedulesDwell: false, now: { clock.value })
+                engine.start(workType: .deepWork, intent: "Work")
+                engine.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
+                let usage = AppUsageArchive(directory: dir, now: { clock.value })
+                let tracker = AppUsageTracker(archive: usage, ownBundleID: FocusConstants.bundleIdentifier,
+                                              idle: .disabled, now: { clock.value })
+                let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
+                store.attach(tracker: tracker, usage: usage)
+
+                store.noteMachineWake()
+                store.prepareTrackingResume(bundleID: "com.apple.Safari", name: "Safari")
+                _ = store.handleApplicationActivation(bundleID: FocusConstants.bundleIdentifier, name: "Daybook")
+                _ = store.handleApplicationActivation(bundleID: "com.microsoft.VSCode", name: "VS Code")
+                store.prepareTrackingResume(bundleID: FocusConstants.bundleIdentifier, name: "Daybook")
+                _ = store.confirmPresence(at: clock.value)
+
+                expect(engine.currentAppBundleID == "com.microsoft.VSCode"
+                       && tracker.currentBundleID == "com.microsoft.VSCode",
+                       "H-11(self-ext): external VS Code must supersede Safari while Daybook self-activations do not, got engine=\(String(describing: engine.currentAppBundleID)) tracker=\(String(describing: tracker.currentBundleID))",
+                       &problems)
+            }
+
+            return problems
+        }
+    }
+
+    private static func c01SessionEngineAutomaticSingleTimestampIsSafe() -> [String] {
+        var problems: [String] = []
+        let base = SelfTest.base
+        let codingRuleID = UUID(uuidString: "30000000-0000-0000-0000-000000000011")!
+        let docsRuleID = UUID(uuidString: "30000000-0000-0000-0000-000000000012")!
+
+        // 1. `startAutomatically(action:)` captures `now()` once so a backwards wall-clock step
+        //    between sequential clock reads cannot trap in `DateInterval(start:end:)`.
+        do {
+            let suite = "fc-selftest-c01-start-auto-\(UUID().uuidString)"
+            defer { MemoryDefaults.remove(named: suite) }
+            guard let defaults = MemoryDefaults.suite(named: suite) else {
+                return problems + ["C-01(startAuto): could not create isolated preferences"]
+            }
+            let dir = SelfTest.scratchDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let prefs = PersistenceStore(defaults: defaults)
+            prefs.removeAll()
+
+            // Arm the stepping readings only after SessionEngine.init finishes its own clock reads:
+            // Call 1 (+210s) passes evidence.end (+180s) <= moment;
+            // Call 2 (+200s) would produce positive totalPausedDuration on old code;
+            // Call 3 (+100s) rolls back before evidence.end (+180s), trapping unhardened DateInterval(start:end:).
+            let fallbackNow = base.addingTimeInterval(180)
+            var scripted: [Date] = []
+            var scriptedIndex = 0
+            let steppingNow: () -> Date = {
+                guard !scripted.isEmpty else { return fallbackNow }
+                let value = scripted[min(scriptedIndex, scripted.count - 1)]
+                scriptedIndex += 1
+                return value
+            }
+
+            let archive = SessionArchive(directory: dir, now: steppingNow)
+            let engine = SessionEngine(store: prefs, archive: archive, ownBundleID: "com.test.self",
+                                       schedulesDwell: false, now: steppingNow)
+            let evidence = DateInterval(start: base, end: base.addingTimeInterval(180))
+            let action = ActivityAutomaticAction(
+                ruleID: codingRuleID, ruleName: "Coding", workType: .deepWork,
+                evidence: evidence, reason: "Stepping clock check",
+                ruleVersion: 1, generation: 1, expectedRecordID: nil)
+
+            scripted = [
+                base.addingTimeInterval(210),
+                base.addingTimeInterval(200),
+                base.addingTimeInterval(100),
+            ]
+            scriptedIndex = 0
+            let started = engine.startAutomatically(action: action)
+            expect(started && engine.state == .running,
+                   "C-01(startAuto): startAutomatically must succeed safely despite clock rollback", &problems)
+            SelfTest.expectClose(engine.totalPausedDuration, 30,
+                                 "C-01(startAuto): totalPausedDuration must reflect single captured moment (+210s - +180s)",
+                                 &problems)
+            let savedSpans = prefs.loadState()?.pausedSpans ?? []
+            expect(savedSpans == [DateInterval(start: base.addingTimeInterval(180),
+                                               end: base.addingTimeInterval(210))],
+                   "C-01(startAuto): pausedSpans must match single captured moment, got \(savedSpans)", &problems)
+        }
+
+        // 2. `switchAutomatically(action:expectedRecordID:)` captures `now()` once so a backwards
+        //    wall-clock step across sequential clock reads cannot trap in `DateInterval(start:end:)`.
+        do {
+            let suite = "fc-selftest-c01-switch-auto-\(UUID().uuidString)"
+            defer { MemoryDefaults.remove(named: suite) }
+            guard let defaults = MemoryDefaults.suite(named: suite) else {
+                return problems + ["C-01(switchAuto): could not create isolated preferences"]
+            }
+            let dir = SelfTest.scratchDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let prefs = PersistenceStore(defaults: defaults)
+            prefs.removeAll()
+
+            let initialNow = base.addingTimeInterval(180)
+            var scripted: [Date] = []
+            var scriptedIndex = 0
+            let clockClosure: () -> Date = {
+                guard !scripted.isEmpty else { return initialNow }
+                let value = scripted[min(scriptedIndex, scripted.count - 1)]
+                scriptedIndex += 1
+                return value
+            }
+
+            let archive = SessionArchive(directory: dir, now: clockClosure)
+            let engine = SessionEngine(store: prefs, archive: archive, ownBundleID: "com.test.self",
+                                       schedulesDwell: false, now: clockClosure)
+            let firstAction = ActivityAutomaticAction(
+                ruleID: codingRuleID, ruleName: "Coding", workType: .deepWork,
+                evidence: DateInterval(start: base, end: base.addingTimeInterval(180)),
+                reason: "Initial auto stretch", ruleVersion: 1, generation: 1, expectedRecordID: nil)
+            expect(engine.startAutomatically(action: firstAction),
+                   "C-01(switchAuto) setup: initial automatic stretch should start", &problems)
+
+            // Switch at evidence [300s..480s] with a clock rolling back before 480s on subsequent reads:
+            // Call 1 (+510s) -> guard; Call 2 (+505s) -> before snapshot;
+            // Call 3 (+500s) -> would give positive totalPausedDuration on old code;
+            // Call 4 (+400s) -> rolls back before evidence.end (+480s), trapping old DateInterval(start:end:).
+            scripted = [
+                base.addingTimeInterval(510),
+                base.addingTimeInterval(505),
+                base.addingTimeInterval(500),
+                base.addingTimeInterval(400),
+            ]
+            scriptedIndex = 0
+            let expectedRecordID = engine.activeRecordID
+            let secondAction = ActivityAutomaticAction(
+                ruleID: docsRuleID, ruleName: "Docs", workType: .learning,
+                evidence: DateInterval(start: base.addingTimeInterval(300),
+                                       end: base.addingTimeInterval(480)),
+                reason: "Switched auto stretch", ruleVersion: 1, generation: 2,
+                expectedRecordID: expectedRecordID)
+
+            let switched = engine.switchAutomatically(action: secondAction, expectedRecordID: expectedRecordID)
+            expect(switched && engine.state == .running && engine.sessionName == "Docs",
+                   "C-01(switchAuto): switchAutomatically must succeed safely despite clock rollback", &problems)
+            SelfTest.expectClose(engine.totalPausedDuration, 30,
+                                 "C-01(switchAuto): totalPausedDuration must reflect single captured moment (+510s - +480s)",
+                                 &problems)
+            let savedSpans = prefs.loadState()?.pausedSpans ?? []
+            expect(savedSpans == [DateInterval(start: base.addingTimeInterval(480),
+                                               end: base.addingTimeInterval(510))],
+                   "C-01(switchAuto): pausedSpans must match single captured moment, got \(savedSpans)", &problems)
+            expect(archive.records.count == 1 && archive.records[0].end == base.addingTimeInterval(300),
+                   "C-01(switchAuto): previous stretch must be archived cleanly at evidence.start, got \(archive.records)",
+                   &problems)
+        }
+
+        return problems
+    }
+
+    // MARK: - H-20 Correction Round 2 (Defects C, D, and E)
+
+    private static func h20BlankSaveRoutesThroughDeleteConfirmation() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let suite = "fc-selftest-h20-blank-save-\(UUID().uuidString)"
+            defer { MemoryDefaults.remove(named: suite) }
+            guard let defaults = MemoryDefaults.suite(named: suite) else {
+                return ["H-20(blank-save): could not create isolated preferences"]
+            }
+            let dir = SelfTest.scratchDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let clock = TestClock(SelfTest.base)
+            let prefs = PersistenceStore(defaults: defaults)
+            prefs.removeAll()
+            let archive = SessionArchive(directory: dir, now: { clock.value })
+            let engine = SessionEngine(store: prefs, archive: archive, ownBundleID: "com.test.self",
+                                       schedulesDwell: false, now: { clock.value })
+            var refuseWrites = false
+            let metadata = SessionMetadataArchive(
+                directory: dir,
+                writeOverride: { _ in refuseWrites ? "Disk full." : nil })
+            let store = SessionStore(engine: engine, schedulesTicker: false,
+                                     metadataArchive: metadata, now: { clock.value })
+
+            // 1. Clearing an existing saved note and requesting Save routes to delete confirmation.
+            let clearedID = UUID()
+            _ = metadata.saveNote("Saved summary", for: clearedID)
+            store.beginNoteEditing(for: clearedID)
+            store.setNoteDraft("", for: clearedID)
+
+            let state = SessionNoteEditorState()
+            expect(!state.requestSave(for: clearedID, in: store),
+                   "H-20(blank-save): blank Save on saved note must return false instead of deleting immediately",
+                   &problems)
+            expect(state.confirmsDelete && !state.confirmsDiscard,
+                   "H-20(blank-save): blank Save on saved note must arm delete confirmation", &problems)
+            expect(metadata.metadata(for: clearedID)?.note == "Saved summary"
+                   && store.expandedNoteEditorIDs.contains(clearedID),
+                   "H-20(blank-save): blank Save must keep saved note intact and editor open until confirmed",
+                   &problems)
+
+            // Cancelling preserves both saved note and blank draft.
+            state.cancelDelete()
+            expect(!state.confirmsDelete && metadata.metadata(for: clearedID)?.note == "Saved summary"
+                   && store.noteDraft(for: clearedID).isEmpty,
+                   "H-20(blank-save): cancelling delete confirmation must preserve saved note", &problems)
+
+            // Confirming delete after re-requesting Save deletes cleanly (and restores draft on write refusal).
+            expect(!state.requestSave(for: clearedID, in: store) && state.confirmsDelete,
+                   "H-20(blank-save): repeated blank Save should re-arm delete confirmation", &problems)
+            refuseWrites = true
+            expect(!state.confirmDelete(state.pendingDelete, in: store)
+                   && metadata.metadata(for: clearedID)?.note == "Saved summary"
+                   && store.noteError(for: clearedID) != nil,
+                   "H-20(blank-save): refused confirmed delete must preserve saved note and surface error",
+                   &problems)
+            refuseWrites = false
+            expect(!state.requestSave(for: clearedID, in: store) && state.confirmsDelete,
+                   "H-20(blank-save): blank Save after write error should still arm delete confirmation",
+                   &problems)
+            let clearedRequest = state.pendingDelete
+            state.confirmsDelete = false
+            expect(state.confirmDelete(clearedRequest, in: store)
+                   && metadata.metadata(for: clearedID)?.note == nil
+                   && !store.expandedNoteEditorIDs.contains(clearedID),
+                   "H-20(blank-save): confirmed delete after blank Save must remove saved note and close editor",
+                   &problems)
+
+            // 2. Whitespace-only draft on an existing saved note also routes to delete confirmation.
+            let wsID = UUID()
+            _ = metadata.saveNote("Keep until confirmed", for: wsID)
+            store.beginNoteEditing(for: wsID)
+            store.setNoteDraft("  \n\t  ", for: wsID)
+            expect(!state.requestSave(for: wsID, in: store) && state.confirmsDelete,
+                   "H-20(blank-save): whitespace-only Save on saved note must arm delete confirmation",
+                   &problems)
+            expect(metadata.metadata(for: wsID)?.note == "Keep until confirmed"
+                   && store.noteDraft(for: wsID) == "  \n\t  ",
+                   "H-20(blank-save): whitespace-only Save must preserve saved note and draft before confirmation",
+                   &problems)
+            refuseWrites = true
+            expect(!state.confirmDelete(state.pendingDelete, in: store)
+                   && store.noteDraft(for: wsID) == "  \n\t  ",
+                   "H-20(blank-save): refused confirmed delete must restore whitespace draft", &problems)
+            refuseWrites = false
+            expect(!state.requestSave(for: wsID, in: store) && state.confirmDelete(state.pendingDelete, in: store)
+                   && metadata.metadata(for: wsID)?.note == nil,
+                   "H-20(blank-save): confirmed delete of whitespace-only draft must remove saved note",
+                   &problems)
+
+            // 3. Non-blank edit on an existing saved note saves normally without delete confirmation.
+            let editID = UUID()
+            _ = metadata.saveNote("Original text", for: editID)
+            store.beginNoteEditing(for: editID)
+            store.setNoteDraft("Revised text", for: editID)
+            expect(state.requestSave(for: editID, in: store) && !state.confirmsDelete,
+                   "H-20(blank-save): non-blank edit Save must succeed without delete confirmation",
+                   &problems)
+            expect(metadata.metadata(for: editID)?.note == "Revised text"
+                   && !store.expandedNoteEditorIDs.contains(editID),
+                   "H-20(blank-save): non-blank edit Save must persist updated note and close editor",
+                   &problems)
+
+            // 4. Brand-new empty or whitespace-only note (no saved note yet) saves normally without confirmation.
+            for draft in ["", "   \n\t "] {
+                let freshID = UUID()
+                store.beginNoteEditing(for: freshID)
+                store.setNoteDraft(draft, for: freshID)
+                expect(state.requestSave(for: freshID, in: store) && !state.confirmsDelete,
+                       "H-20(blank-save): empty Save on brand-new note must close cleanly without delete confirmation",
+                       &problems)
+                expect(metadata.metadata(for: freshID)?.note == nil
+                       && !store.expandedNoteEditorIDs.contains(freshID),
+                       "H-20(blank-save): brand-new empty Save must leave no note and close editor",
+                       &problems)
+            }
+
+            // 5. Two open editors stay isolated: blank focused save arms delete only on the focused editor.
+            let firstID = UUID()
+            let secondID = UUID()
+            _ = metadata.saveNote("First saved", for: firstID)
+            _ = metadata.saveNote("Second saved", for: secondID)
+            store.beginNoteEditing(for: firstID)
+            store.setNoteDraft("   ", for: firstID)
+            store.beginNoteEditing(for: secondID)
+            store.setNoteDraft("Second updated", for: secondID)
+            store.focusedNoteEditorID = firstID
+
+            let firstState = SessionNoteEditorState()
+            let secondState = SessionNoteEditorState()
+            expect(!firstState.requestSave(for: firstID, in: store)
+                   && firstState.confirmsDelete && !secondState.confirmsDelete,
+                   "H-20(blank-save): blank focused save must arm delete confirmation only on the focused editor",
+                   &problems)
+            expect(metadata.metadata(for: firstID)?.note == "First saved"
+                   && metadata.metadata(for: secondID)?.note == "Second saved",
+                   "H-20(blank-save): blank focused save must not alter either saved note", &problems)
+            expect(secondState.requestSave(for: secondID, in: store) && !secondState.confirmsDelete
+                   && metadata.metadata(for: secondID)?.note == "Second updated"
+                   && metadata.metadata(for: firstID)?.note == "First saved"
+                   && firstState.confirmsDelete,
+                   "H-20(blank-save): saving the second editor must not affect the first editor's pending confirmation",
+                   &problems)
+
+            return problems
+        }
+    }
+
+    private static func h20ReadOnlyShortAppSwitchDoesNotBlockQuit() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let suite = "fc-selftest-h20-ro-short-switch-\(UUID().uuidString)"
+            defer { MemoryDefaults.remove(named: suite) }
+            guard let defaults = MemoryDefaults.suite(named: suite) else {
+                return ["H-20(ro-short-switch): could not create isolated preferences"]
+            }
+            let dir = SelfTest.scratchDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let clock = TestClock(SelfTest.base)
+            let prefs = PersistenceStore(defaults: defaults)
+            prefs.removeAll()
+            let archive = SessionArchive(directory: dir, now: { clock.value })
+            let engine = SessionEngine(store: prefs, archive: archive, ownBundleID: "com.test.self",
+                                       schedulesDwell: false, now: { clock.value })
+            let metadata = SessionMetadataArchive(directory: dir)
+            let store = SessionStore(engine: engine, schedulesTicker: false,
+                                     metadataArchive: metadata, now: { clock.value })
+
+            // 1. Read-only archive: short (< 5s) app switches, suspend, and idle never queue pending closes or block quit.
+            do {
+                struct FutureEnvelope: Codable {
+                    let metadata: AppUsageMetadata
+                    let sessions: [AppUsageSession]
+                }
+                let roDir = SelfTest.scratchDirectory()
+                defer { try? FileManager.default.removeItem(at: roDir) }
+                try? FileManager.default.createDirectory(at: roDir, withIntermediateDirectories: true)
+                let roData = (try? JSONEncoder().encode(FutureEnvelope(
+                    metadata: AppUsageMetadata(schemaVersion: 99, accurateFrom: clock.value),
+                    sessions: []))) ?? Data()
+                try? roData.write(to: roDir.appendingPathComponent("app-usage.json"))
+
+                let roArchive = AppUsageArchive(directory: roDir, now: { clock.value })
+                let roTracker = AppUsageTracker(archive: roArchive, ownBundleID: "com.test.self",
+                                                idle: .disabled, now: { clock.value })
+                expect(roArchive.isReadOnly && roTracker.isArchiveReadOnly,
+                       "H-20(ro-short-switch) setup: archive must open read-only", &problems)
+
+                roTracker.appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode")
+                clock.advance(2)
+                roTracker.appActivated(bundleID: "com.apple.Safari", name: "Safari")
+                clock.advance(2)
+                roTracker.appActivated(bundleID: "com.apple.Notes", name: "Notes")
+                clock.advance(2)
+                var prompted = false
+                let reply = store.prepareForTermination(
+                    quit: nil,
+                    tracker: roTracker,
+                    isInteractive: true,
+                    prompt: { _ in prompted = true; return .cancelQuit })
+                expect(!roTracker.hasPendingCloses && roTracker.flush()
+                       && reply == .terminateNow && !prompted,
+                       "H-20(ro-short-switch): short app switches on read-only archive must not block quit",
+                       &problems)
+
+                // Short suspend clears without queuing pending closes.
+                roTracker.suspend()
+                expect(!roTracker.hasPendingCloses && roTracker.flush(),
+                       "H-20(ro-short-switch): < 5s suspend on read-only archive must not queue pending close",
+                       &problems)
+
+                // Short stretch trimmed by idle clears cleanly to waitingForPresence without blocking quit.
+                roTracker.appActivated(bundleID: "com.apple.mail", name: "Mail")
+                clock.advance(182)
+                roTracker.observeIdle(seconds: 180)
+                var idlePrompted = false
+                let idleReply = store.prepareForTermination(
+                    quit: nil,
+                    tracker: roTracker,
+                    isInteractive: true,
+                    prompt: { _ in idlePrompted = true; return .cancelQuit })
+                expect(!roTracker.hasPendingCloses && roTracker.flush()
+                       && idleReply == .terminateNow && !idlePrompted,
+                       "H-20(ro-short-switch): < 5s idle trim on read-only archive must not queue pending close or block quit",
+                       &problems)
+
+                // Genuine >= 5s stretch switched away on read-only archive MUST queue pending close and guard quit.
+                roTracker.appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode")
+                roTracker.confirmPresence(at: clock.value)
+                clock.advance(6)
+                roTracker.appActivated(bundleID: "com.apple.Safari", name: "Safari")
+                clock.advance(2)
+                var realFailure: QuitNoteSaveFailure?
+                let realReply = store.prepareForTermination(
+                    quit: nil,
+                    tracker: roTracker,
+                    isInteractive: true,
+                    prompt: { failure in
+                        realFailure = failure
+                        return .cancelQuit
+                    })
+                expect(roTracker.hasPendingCloses && !roTracker.flush() && realReply == .terminateCancel,
+                       "H-20(ro-short-switch): >= 5s switched-away stretch on read-only archive must block quit",
+                       &problems)
+                expect(realFailure?.usageSaveFailed == true
+                       && realFailure?.firstError?.contains("read-only") == true,
+                       "H-20(ro-short-switch): read-only pending-close quit alert must surface read-only error, got \(String(describing: realFailure))",
+                       &problems)
+
+                // While pending, switching away from a 2s continuation must not append sub-5s noise to pending closes.
+                roTracker.appActivated(bundleID: "com.apple.Notes", name: "Notes")
+                let overlayBundles = Set(roTracker.usageOverlaySessions().map(\.bundleID))
+                expect(overlayBundles.contains("com.apple.dt.Xcode")
+                       && !overlayBundles.contains("com.apple.Safari"),
+                       "H-20(ro-short-switch): sub-5s continuation switch while pending must not append noise close, got \(overlayBundles)",
+                       &problems)
+            }
+
+            // 2. Rollback of an already-persisted checkpoint below 5s MUST still queue pending close and retry.
+            do {
+                let rwDir = SelfTest.scratchDirectory()
+                defer { try? FileManager.default.removeItem(at: rwDir) }
+                let usage = AppUsageArchive(directory: rwDir, now: { clock.value })
+                let tracker = AppUsageTracker(archive: usage, ownBundleID: "com.test.self",
+                                              idle: .disabled, now: { clock.value })
+
+                tracker.appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode")
+                clock.advance(600)
+                expect(tracker.flush() && usage.sessions.count == 1,
+                       "H-20(ro-short-switch) setup: initial 10m checkpoint must persist", &problems)
+
+                let journalURL = rwDir.appendingPathComponent("app-usage-journal.jsonl")
+                try? FileManager.default.removeItem(at: journalURL)
+                try? FileManager.default.createDirectory(at: journalURL, withIntermediateDirectories: true)
+
+                // Idle trims the already-persisted stretch down to 2s (< minimumSegment): must still pend.
+                clock.advance(120)
+                tracker.observeIdle(seconds: 718)
+                var rollbackFailure: QuitNoteSaveFailure?
+                let rollbackCancel = store.prepareForTermination(
+                    quit: nil,
+                    tracker: tracker,
+                    isInteractive: true,
+                    prompt: { failure in
+                        rollbackFailure = failure
+                        return .cancelQuit
+                    })
+                expect(tracker.hasPendingCloses && !tracker.flush()
+                       && rollbackCancel == .terminateCancel
+                       && rollbackFailure?.usageSaveFailed == true,
+                       "H-20(ro-short-switch): sub-5s rollback of a persisted checkpoint must still pend and guard quit",
+                       &problems)
+
+                // Unblocking storage lets Retry persist the removal cleanly.
+                var retried = false
+                let retryReply = store.prepareForTermination(
+                    quit: nil,
+                    tracker: tracker,
+                    isInteractive: true,
+                    prompt: { _ in
+                        guard !retried else { return .cancelQuit }
+                        retried = true
+                        try? FileManager.default.removeItem(at: journalURL)
+                        return .retrySave
+                    })
+                expect(retried && retryReply == .terminateNow && !tracker.hasPendingCloses && usage.sessions.isEmpty,
+                       "H-20(ro-short-switch): unblocked Retry must durably remove rolled-back checkpoint",
+                       &problems)
+            }
+
+            return problems
+        }
+    }
+
+    private static func h20QuitVerificationExemptionGatedToVerificationBuilds() -> [String] {
+        var problems: [String] = []
+        let verificationFlags = ["--selftest", "--snapshot", "--gallery", "--fixture-window"]
+        #if DAYBOOK_VERIFICATION
+        for flag in verificationFlags {
+            expect(QuitTerminationGuard.suppressesInteractivePrompt(forArguments: ["Daybook", flag]),
+                   "H-20(quit-flags): DAYBOOK_VERIFICATION build must suppress quit prompts for \(flag)",
+                   &problems)
+        }
+        expect(!QuitTerminationGuard.suppressesInteractivePrompt(forArguments: []),
+               "H-20(quit-flags): empty arguments must not suppress interactive quit prompts", &problems)
+        expect(!QuitTerminationGuard.suppressesInteractivePrompt(
+            forArguments: ["/Applications/Daybook.app/Contents/MacOS/Daybook"]),
+               "H-20(quit-flags): ordinary desktop launch arguments must not suppress interactive quit prompts",
+               &problems)
+        expect(!QuitTerminationGuard.suppressesInteractivePrompt(forArguments: ["Daybook", "--other-flag"]),
+               "H-20(quit-flags): unrelated flags must not suppress interactive quit prompts", &problems)
+        expect(QuitTerminationGuard.suppressesInteractivePrompt(forArguments: CommandLine.arguments)
+               && !QuitTerminationGuard.isInteractiveSession,
+               "H-20(quit-flags): active --selftest run must remain non-interactive", &problems)
+        #else
+        for flag in verificationFlags {
+            expect(!QuitTerminationGuard.suppressesInteractivePrompt(forArguments: ["Daybook", flag]),
+                   "H-20(quit-flags): release build must not exempt \(flag) from interactive quit prompts",
+                   &problems)
+        }
+        #endif
+        return problems
     }
 }

@@ -75,13 +75,23 @@ extension SessionStore {
         deferredAutomationPending = true
     }
 
+    /// Whether `bundleID` names an external user application eligible to be
+    /// queued as the pending wake/resume candidate (matching
+    /// `AppUsageTracker.prepareToResume` and `noteBeatActivation`, which ignore
+    /// Daybook itself and macOS system processes).
+    private static func isEligibleResumeCandidate(_ bundleID: String?) -> Bool {
+        guard let bundleID, bundleID != FocusConstants.bundleIdentifier else { return false }
+        return !AppUsageArchive.systemProcesses.contains(bundleID)
+    }
+
     /// Captures the current frontmost app without delivering an activation. A
     /// later unlock may reveal a newer app than an earlier workspace notice, so
     /// both pending candidates are updated together before confirmation.
     func prepareTrackingResume(bundleID: String?, name: String) {
         withRefreshTransaction {
             tracker?.prepareToResume(bundleID: bundleID, name: name)
-            if presenceGate.isAwaitingConfirmation || screenLocked || !readDisplayAwake() {
+            if (presenceGate.isAwaitingConfirmation || screenLocked || !readDisplayAwake()),
+               Self.isEligibleResumeCandidate(bundleID) {
                 pendingWakeActivation = (bundleID, name)
             }
         }
@@ -172,7 +182,9 @@ extension SessionStore {
             let screenUnavailable = screenLocked || !readDisplayAwake()
             if presenceGate.isAwaitingConfirmation || screenUnavailable || unattended {
                 tracker?.prepareToResume(bundleID: bundleID, name: name)
-                pendingWakeActivation = (bundleID, name)
+                if Self.isEligibleResumeCandidate(bundleID) {
+                    pendingWakeActivation = (bundleID, name)
+                }
                 // Only a sample can deliver it, so the ticker runs while it waits,
                 // with app-use recording off and in a manual pause too.
                 updateTicker()

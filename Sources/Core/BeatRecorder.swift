@@ -253,11 +253,17 @@ extension BeatRecorder {
 
     /// Clears any open carried site kind immediately (for example on consent
     /// withdrawal or break start), even if `at` is at or past the current beat
-    /// edge or tick gap. Mid-beat clears split the open slice so subsequent
-    /// seconds carry no site; boundary/gap clears suppress carry-over into the
-    /// next beat without opening an out-of-bounds slice.
+    /// edge or tick gap, and establishes a protected nil-site boundary when an
+    /// earlier closed slice in the same beat carried a non-nil site kind so
+    /// short post-withdrawal intervals in another app never fold back into the
+    /// revoked site. Mid-beat clears split the open slice so subsequent seconds
+    /// carry no site; boundary/gap clears suppress carry-over into the next
+    /// beat without opening an out-of-bounds slice.
     mutating func clearOpenSite(at: Date, counters: CounterReading, idleSeconds: TimeInterval) {
-        guard var open = beat, open.slice.site != nil else { return }
+        guard var open = beat else { return }
+        guard open.slice.site != nil
+            || (!open.slice.preserveSiteBoundary
+                && open.closed.contains(where: { $0.slice.site != nil })) else { return }
         if open.slice.opened >= at {
             open.slice.site = nil
             open.slice.preserveSiteBoundary = true

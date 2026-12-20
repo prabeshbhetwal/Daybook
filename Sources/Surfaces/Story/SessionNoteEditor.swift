@@ -2,8 +2,18 @@ import SwiftUI
 import AppKit
 
 final class SessionNoteEditorState: ObservableObject {
+    /// The destructive action belongs to one request regardless of when
+    /// SwiftUI resets the dialog's presentation flag.
+    struct DeleteRequest {
+        fileprivate let id = UUID()
+        fileprivate let recordID: UUID
+        fileprivate let saved: String
+        fileprivate let draft: String
+    }
+
     @Published var confirmsDiscard = false
     @Published var confirmsDelete = false
+    private(set) var pendingDelete: DeleteRequest?
     /// The note as it stood when the first words arrived (not when the button
     /// was pressed: permission can take a while); the transcript is added
     /// after it, not typed over it, and a note typed into since is left alone.
@@ -12,33 +22,54 @@ final class SessionNoteEditorState: ObservableObject {
     /// First click on Delete asks for explicit confirmation rather than
     /// deleting a saved note on a single accidental click.
     func requestDelete(for recordID: UUID, in store: SessionStore) {
-        guard store.sessionMetadata(for: recordID)?.note != nil else {
-            confirmsDelete = false
+        guard let saved = store.sessionMetadata(for: recordID)?.note else {
+            cancelDelete()
             return
         }
         confirmsDiscard = false
+        pendingDelete = DeleteRequest(recordID: recordID, saved: saved, draft: store.noteDraft(for: recordID))
         confirmsDelete = true
+    }
+
+    /// Saves the note draft, routing a cleared or whitespace-only draft on an
+    /// existing saved note through the delete confirmation dialog so Save and
+    /// Command-Return cannot bypass explicit deletion confirmation.
+    @discardableResult
+    func requestSave(for recordID: UUID, in store: SessionStore) -> Bool {
+        let hasSavedNote = store.sessionMetadata(for: recordID)?.note != nil
+        let isBlankDraft = store.noteDraft(for: recordID)
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasSavedNote && isBlankDraft {
+            requestDelete(for: recordID, in: store)
+            return false
+        }
+        cancelDelete()
+        confirmsDiscard = false
+        return store.saveNote(for: recordID)
     }
 
     /// Cancels a pending delete confirmation, leaving both the saved note and
     /// any in-progress draft text untouched.
     func cancelDelete() {
+        pendingDelete = nil
         confirmsDelete = false
     }
 
-    /// Commits a confirmed note deletion. Requires a pending confirmation so a
-    /// stray call cannot bypass the guard; restores the draft if saving fails.
+    /// Consume the exact request once. A stale dialog cannot erase later edits.
     @discardableResult
-    func confirmDelete(for recordID: UUID, in store: SessionStore) -> Bool {
-        guard confirmsDelete else { return false }
-        confirmsDelete = false
-        let previous = store.noteDraft(for: recordID)
+    func confirmDelete(_ request: DeleteRequest?, in store: SessionStore) -> Bool {
+        guard let request, pendingDelete?.id == request.id else { return false }
+        cancelDelete()
+        let recordID = request.recordID
+        guard store.expandedNoteEditorIDs.contains(recordID),
+              store.sessionMetadata(for: recordID)?.note == request.saved,
+              store.noteDraft(for: recordID) == request.draft else { return false }
         store.setNoteDraft("", for: recordID)
         if store.saveNote(for: recordID) {
             Announcement.post("Note deleted")
             return true
         } else {
-            store.setNoteDraft(previous, for: recordID)
+            store.setNoteDraft(request.draft, for: recordID)
             return false
         }
     }
@@ -47,7 +78,7 @@ final class SessionNoteEditorState: ObservableObject {
     /// draft differs from the saved note.
     @discardableResult
     func requestCancel(for recordID: UUID, in store: SessionStore) -> Bool {
-        confirmsDelete = false
+        cancelDelete()
         if store.cancelNoteEditing(for: recordID) {
             confirmsDiscard = false
             return true
@@ -132,15 +163,14 @@ struct SessionNoteEditor: View {
                 dictateButton
             }
             .confirmationDialog("Delete this note?", isPresented: $state.confirmsDelete,
-                                titleVisibility: .visible) {
+                                titleVisibility: .visible, presenting: state.pendingDelete) { request in
                 Button("Delete Note", role: .destructive) {
-                    dictation.stop()
-                    _ = state.confirmDelete(for: recordID, in: store)
+                    _ = state.confirmDelete(request, in: store)
                 }
                 Button("Keep Note", role: .cancel) {
                     state.cancelDelete()
                 }
-            } message: {
+            } message: { _ in
                 Text("This removes the saved note from this session.")
             }
         }
@@ -223,13 +253,13 @@ struct SessionNoteEditor: View {
 
     @ViewBuilder private var saveButton: some View {
         if hasFocus {
-            Button("Save") { _ = store.saveFocusedNote() }
+            Button("Save", action: save)
                 .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
                 .focused($focus, equals: .save)
                 .help("Save note (⌘↩)")
         } else {
-            Button("Save") { _ = store.saveNote(for: recordID) }
+            Button("Save", action: save)
                 .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
                 .focused($focus, equals: .save)
                 .help("Save note (⌘↩)")
@@ -255,12 +285,19 @@ struct SessionNoteEditor: View {
 
     private var deleteButton: some View {
         Button("Delete", role: .destructive) {
+            dictation.stop()
             state.requestDelete(for: recordID, in: store)
         }
         .buttonStyle(StoryLinkStyle(tint: Tokens.Colour.danger))
         .focused($focus, equals: .delete)
         .help("Remove this note")
         .accessibilityLabel("Delete note")
+    }
+
+    private func save() {
+        if state.requestSave(for: recordID, in: store) || state.confirmsDelete {
+            dictation.stop()
+        }
     }
 
     private func cancel() {

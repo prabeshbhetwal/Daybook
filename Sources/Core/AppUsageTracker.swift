@@ -357,12 +357,26 @@ final class AppUsageTracker {
         }
     }
 
+    /// Whether a stretch has either crossed the archive noise floor or already
+    /// written a durable checkpoint that a terminal close or idle rollback must
+    /// update or remove. Never-persisted sub-`minimumSegment` stretches have
+    /// nothing to write on disk, even when the archive is read-only.
+    private static func hasPersistableUsage(session: AppUsageSession,
+                                            lastPersistedEnd: Date) -> Bool {
+        session.seconds >= AppUsageConstants.minimumSegment || lastPersistedEnd > session.start
+    }
+
     @discardableResult
     private func finaliseActiveSegment(reason: UsageEndReason,
                                        at moment: Date,
                                        continuation: PendingContinuation) -> Bool {
         guard case .active(let segment) = state else { return true }
         let session = terminalSession(for: segment, reason: reason, at: moment)
+        guard Self.hasPersistableUsage(session: session,
+                                       lastPersistedEnd: segment.lastPersistedEnd) else {
+            resolve(continuation)
+            return true
+        }
         guard archive.checkpoint(session) else {
             setState(.pendingPersistence(PendingPersistence(
                 closes: [PendingClose(session: session,
@@ -395,9 +409,13 @@ final class AppUsageTracker {
                                          at moment: Date,
                                          continuation: PendingContinuation) {
         guard case .pendingPersistence(var pending) = state else { return }
-        pending.closes.append(PendingClose(
-            session: terminalSession(for: segment, reason: reason, at: moment),
-            lastPersistedEnd: segment.lastPersistedEnd))
+        let session = terminalSession(for: segment, reason: reason, at: moment)
+        if Self.hasPersistableUsage(session: session,
+                                    lastPersistedEnd: segment.lastPersistedEnd) {
+            pending.closes.append(PendingClose(
+                session: session,
+                lastPersistedEnd: segment.lastPersistedEnd))
+        }
         pending.continuation = continuation
         setState(.pendingPersistence(pending))
         _ = retryPendingCloses()
@@ -413,7 +431,10 @@ final class AppUsageTracker {
     private func retryPendingCloses() -> Bool {
         guard case .pendingPersistence(var pending) = state else { return true }
         while let next = pending.closes.first {
-            guard archive.checkpoint(next.session) else { return false }
+            if Self.hasPersistableUsage(session: next.session,
+                                        lastPersistedEnd: next.lastPersistedEnd) {
+                guard archive.checkpoint(next.session) else { return false }
+            }
             pending.closes.removeFirst()
             setState(.pendingPersistence(pending))
         }
@@ -460,24 +481,23 @@ final class AppUsageTracker {
                                       start: segment.start,
                                       end: end,
                                       endReason: wasTrimmed ? .idle : .stillOpen)
-        let hasPersistedCheckpoint = segment.lastPersistedEnd > segment.start
-        let hasPersistableUsage = end.timeIntervalSince(segment.start) >= AppUsageConstants.minimumSegment
-            || hasPersistedCheckpoint
-        guard archive.checkpoint(session) else {
+        guard Self.hasPersistableUsage(session: session,
+                                       lastPersistedEnd: segment.lastPersistedEnd) else {
             if wasTrimmed {
-                if hasPersistableUsage {
-                    setState(.pendingPersistence(PendingPersistence(
-                        closes: [PendingClose(session: session,
-                                              lastPersistedEnd: segment.lastPersistedEnd)],
-                        continuation: .waitingForPresence(ResumeCandidate(
-                            bundleID: segment.bundleID, appName: segment.appName)))))
-                    return false
-                }
                 setState(.waitingForPresence(ResumeCandidate(
                     bundleID: segment.bundleID, appName: segment.appName)))
-                return true
             }
-            return !hasPersistableUsage
+            return true
+        }
+        guard archive.checkpoint(session) else {
+            if wasTrimmed {
+                setState(.pendingPersistence(PendingPersistence(
+                    closes: [PendingClose(session: session,
+                                          lastPersistedEnd: segment.lastPersistedEnd)],
+                    continuation: .waitingForPresence(ResumeCandidate(
+                        bundleID: segment.bundleID, appName: segment.appName)))))
+            }
+            return false
         }
         if wasTrimmed {
             setState(.waitingForPresence(ResumeCandidate(bundleID: segment.bundleID,
@@ -486,7 +506,7 @@ final class AppUsageTracker {
         }
         // A rejected sub-five-second checkpoint has not been saved, so retain
         // the old boundary and present the whole live tail as unpersisted.
-        if end.timeIntervalSince(segment.start) >= AppUsageConstants.minimumSegment {
+        if session.seconds >= AppUsageConstants.minimumSegment {
             segment.lastPersistedEnd = end
         }
         setState(.active(segment))
@@ -526,13 +546,21 @@ final class AppUsageTracker {
         let session = idleSession(for: segment, seconds: seconds, at: now())
         let candidate = ResumeCandidate(bundleID: segment.bundleID,
                                         appName: segment.appName)
+        let persistable = Self.hasPersistableUsage(
+            session: session, lastPersistedEnd: segment.lastPersistedEnd)
         if wasPending {
             guard case .pendingPersistence(var pending) = state else { return }
-            pending.closes.append(PendingClose(
-                session: session, lastPersistedEnd: segment.lastPersistedEnd))
+            if persistable {
+                pending.closes.append(PendingClose(
+                    session: session, lastPersistedEnd: segment.lastPersistedEnd))
+            }
             pending.continuation = .waitingForPresence(candidate)
             setState(.pendingPersistence(pending))
             _ = retryPendingCloses()
+            return
+        }
+        guard persistable else {
+            setState(.waitingForPresence(candidate))
             return
         }
         guard archive.checkpoint(session) else {

@@ -48,14 +48,26 @@ enum QuitTerminationGuard {
             MachineEventRecorder.exit(for: quit, powerOffAnnounced: powerOffAnnounced).kind)
     }
 
+    /// Whether launch arguments disable interactive quit prompts. Verification
+    /// launch modes (`--selftest`, `--snapshot`, `--gallery`, `--fixture-window`)
+    /// exist only in `DAYBOOK_VERIFICATION` builds (matching `Entry.main` in
+    /// `DaybookApp.swift`), so shipping release builds never recognise them as
+    /// an exemption.
+    static func suppressesInteractivePrompt(forArguments arguments: [String]) -> Bool {
+        #if DAYBOOK_VERIFICATION
+        return arguments.contains("--selftest") || arguments.contains("--snapshot")
+            || arguments.contains("--gallery") || arguments.contains("--fixture-window")
+        #else
+        return false
+        #endif
+    }
+
     /// True only when running as an interactive desktop app on the main thread
     /// (never during headless `--selftest`, `--snapshot`, `--gallery`, or
-    /// `--fixture-window` runs).
+    /// `--fixture-window` runs in verification builds).
     static var isInteractiveSession: Bool {
         guard Thread.isMainThread else { return false }
-        let args = CommandLine.arguments
-        if args.contains("--selftest") || args.contains("--snapshot")
-            || args.contains("--gallery") || args.contains("--fixture-window") {
+        if suppressesInteractivePrompt(forArguments: CommandLine.arguments) {
             return false
         }
         guard NSApp?.isRunning == true else { return false }
@@ -228,21 +240,6 @@ extension SessionStore {
             allSaved: failedCount == 0,
             failedCount: failedCount,
             firstError: firstError)
-    }
-
-    /// Summary of currently dirty, non-blank drafts that hold a write error.
-    var failedNoteDraftSummary: QuitNoteSaveFailure {
-        let failedIDs = sessionNoteDrafts.keys
-            .filter { recordID in
-                guard let draft = sessionNoteDrafts[recordID],
-                      sessionNoteErrors[recordID] != nil else { return false }
-                let saved = metadataArchive.metadata(for: recordID)?.note ?? ""
-                return draft != saved
-                    && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            }
-            .sorted { $0.uuidString < $1.uuidString }
-        let firstError = failedIDs.compactMap { sessionNoteErrors[$0] }.first
-        return QuitNoteSaveFailure(failedCount: failedIDs.count, firstError: firstError)
     }
 
     /// Flushes pending usage closes and checkpoints the live stretch before
