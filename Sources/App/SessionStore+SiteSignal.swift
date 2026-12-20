@@ -20,8 +20,14 @@ extension SessionStore {
     /// and that refusal leaves a pending read of the browser alone.
     func requestSiteRead(app: String?, at now: Date) {
         let evidence = activityEvidence
-        guard recordsBeats, evidence.recording, !isOnBreak,
-              let reader = evidence.siteReader, let app else { return }
+        guard recordsBeats, evidence.recording else { return }
+        if isOnBreak {
+            if evidence.recorder.openSite != nil {
+                evidence.recorder.clearOpenSite(at: now, counters: evidence.reading, idleSeconds: idle.idleSeconds())
+            }
+            return
+        }
+        guard let reader = evidence.siteReader, let app else { return }
         // Never poll Accessibility behind a locked screen, sleeping display,
         // or unconfirmed wake; drop any carried site kind when unavailable.
         let canReadNow = !screenLocked && readDisplayAwake() && !presenceGate.isAwaitingConfirmation
@@ -32,14 +38,16 @@ extension SessionStore {
         noteSiteReading(SiteReading(kind: nil, app: app, requestedAt: now), at: now)
     }
 
-    /// Immediately clears any open carried site kind when Site Signal is
-    /// switched off or disallowed, without waiting for the next 30s beat edge.
+    /// Immediately clears any open carried site kind and cancels pending or
+    /// in-flight reads when Site Signal is switched off/disallowed or when a
+    /// break starts, without waiting for the next 30s beat edge and even while
+    /// a break is active.
     func clearOpenSiteSignal(at moment: Date? = nil) {
         let evidence = activityEvidence
-        guard recordsBeats, evidence.recording, evidence.recorder.openSite != nil,
-              let app = evidence.recorder.currentApp ?? engine.currentAppBundleID else { return }
+        evidence.siteReader?.reset()
+        guard evidence.recording, evidence.recorder.openSite != nil else { return }
         let at = moment ?? now()
-        noteSiteReading(SiteReading(kind: nil, app: app, requestedAt: at), at: at)
+        evidence.recorder.clearOpenSite(at: at, counters: evidence.reading, idleSeconds: idle.idleSeconds())
     }
 
     /// An answer reaches the recorder only while recording goes on; the recorder drops one for another app.
