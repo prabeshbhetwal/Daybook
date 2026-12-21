@@ -575,6 +575,16 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
                                                          fileManager: manager, trash: nil)
                 expect(removed == [gap] && manager.trashed == [gap] && !removed.contains(later),
                        "a skipped hour displaced the later backup on \(day), moved \(removed)", &problems)
+
+                let aroundGap = folder()
+                let beforeGap = try seed(aroundGap, day + " 0145")
+                let earlierGap = try seed(aroundGap, day + " 0210")
+                let laterGap = try seed(aroundGap, day + " 0255")
+                manager.trashed = []
+                let gapPruned = DataBackup.pruneAutomatic(in: aroundGap, before: .distantFuture,
+                                                            fileManager: manager, trash: nil)
+                expect(gapPruned == [earlierGap, beforeGap] && !gapPruned.contains(laterGap),
+                       "backups sorted out of wall-time order across the gap on \(day)", &problems)
             }
             // Two Macs named folders in different zones. The earlier
             // local stamp is the later instant recorded in the manifests.
@@ -624,6 +634,11 @@ enum WaveA5BackupSafetyChecks: CheckSuite {
                 }
                 problems.append("a permission error incorrectly allowed ordinary rename")
             } catch let failure as POSIXError where failure.code == .EACCES {}
+            do {
+                try to.publish("stage", from: from.fd, as: String(repeating: "a", count: 1_024),
+                               exclusiveRename: unsupported)
+                problems.append("fallback published after a destination lookup failed")
+            } catch let failure as POSIXError where failure.code == .ENAMETOOLONG {}
             try to.publish("stage", from: from.fd, as: "published", exclusiveRename: unsupported)
             expect(!manager.fileExists(atPath: staged.path)
                    && (try? Data(contentsOf: target.appendingPathComponent("published"))) == payload,

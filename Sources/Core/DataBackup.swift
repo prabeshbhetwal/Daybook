@@ -314,8 +314,12 @@ enum DataBackup {
             let failure = errno
             guard failure == ENOTSUP else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
             var info = stat()
-            guard fstatat(fd, destination, &info, AT_SYMLINK_NOFOLLOW) != 0, errno == ENOENT else {
+            if fstatat(fd, destination, &info, AT_SYMLINK_NOFOLLOW) == 0 {
                 throw POSIXError(.EEXIST)
+            }
+            let lookupFailure = errno
+            guard lookupFailure == ENOENT else {
+                throw POSIXError(POSIXErrorCode(rawValue: lookupFailure) ?? .EIO)
             }
             guard renameat(sourceFD, source, fd, destination) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -625,14 +629,13 @@ enum DataBackup {
     /// the time it names. Anything else (a reader's annotation such as
     /// `... (automatic) - KEEP`, another app's folder, a name with the wrong
     /// stamp) is not one of ours.
-    static func backupFolderName(_ name: String) -> (made: Date, automatic: Bool, copy: Int)? {
+    static func backupFolderName(_ name: String) -> (made: Date?, automatic: Bool, copy: Int)? {
         guard name.count >= 15 else { return nil }
         let stamp = String(name.prefix(15))
         // Another Mac can write a minute skipped by our own DST change.
         // Validate in UTC, retaining local wall time for ordinary cutoffs.
         guard let valid = validStamp(stamp) else { return nil }
-        let made = stampFormatter.date(from: stamp)
-            ?? valid.addingTimeInterval(-TimeInterval(stampFormatter.timeZone.secondsFromGMT(for: valid)))
+        let made = localBackupTime(stamp, utcWallTime: valid)
         var rest = name.dropFirst(15)
         var automatic = false
         let marked = " " + automaticMark
@@ -671,6 +674,24 @@ enum DataBackup {
         return date
     }
 
+    private static func localBackupTime(_ stamp: String, utcWallTime: Date) -> Date? {
+        if let local = stampFormatter.date(from: stamp), stampFormatter.string(from: local) == stamp {
+            return local
+        }
+        guard let zone = stampFormatter.timeZone else { return nil }
+        let searchStart = utcWallTime.addingTimeInterval(-48 * 3_600)
+        if let transition = zone.nextDaylightSavingTimeTransition(after: searchStart) {
+            let before = zone.secondsFromGMT(for: transition.addingTimeInterval(-1))
+            let after = zone.secondsFromGMT(for: transition)
+            let gapStart = transition.addingTimeInterval(TimeInterval(before))
+            let gapEnd = transition.addingTimeInterval(TimeInterval(after))
+            // A skipped wall minute sorts between the real times on either side of the gap.
+            if utcWallTime >= gapStart, utcWallTime < gapEnd { return transition }
+        }
+        // Keep a recognized backup when its local time cannot be determined safely.
+        return nil
+    }
+
     /// Moves automatic backups in `<root>/Daybook Backups` made before
     /// `cutoff` to the Trash, and returns them. Only a folder named exactly
     /// as Daybook names an automatic backup, that is a real directory (not a
@@ -704,17 +725,19 @@ enum DataBackup {
         struct Candidate {
             let url: URL
             let made: Date
+            let stamp: String
             let copy: Int
             let info: stat
         }
         let candidates = names.compactMap { name -> Candidate? in
-            guard let parsed = backupFolderName(name), parsed.automatic else { return nil }
+            guard let parsed = backupFolderName(name), parsed.automatic, let made = parsed.made else { return nil }
             let url = parent.url.appendingPathComponent(name, isDirectory: true)
             var info = stat()
             guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
-            return Candidate(url: url, made: parsed.made, copy: parsed.copy, info: info)
+            return Candidate(url: url, made: made, stamp: String(name.prefix(15)),
+                             copy: parsed.copy, info: info)
         }.sorted {
-            ($0.made, $0.copy, $0.url.lastPathComponent) > ($1.made, $1.copy, $1.url.lastPathComponent)
+            ($0.made, $0.stamp, $0.copy) > ($1.made, $1.stamp, $1.copy)
         }
         guard let oldest = candidates.last, oldest.made < cutoff else { return [] }
 
