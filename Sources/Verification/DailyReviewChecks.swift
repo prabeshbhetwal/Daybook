@@ -35,6 +35,92 @@ enum DailyReviewChecks: CheckSuite {
         ("The fast path completes when a session is already running", fastPathCompletesRunningSession),
     ]
 
+    static let comparisonAndNamingTests: [(String, () -> [String])] = [
+        ("Today's review compares logged focus at the same local time, including late starts", byNow),
+        ("Review names only completed ten-minute stretches, even in a joined row", namingStretches),
+    ]
+
+    private static func byNow() -> [String] {
+        withStore { store, engine, clock, problems in
+            let calendar = store.periodCalendar
+            // In Sydney the first sample falls on a 23-hour day.
+            guard let morning = calendar.date(from: DateComponents(year: 2024, month: 10, day: 7,
+                                                                     hour: 9, minute: 13, second: 20)) else {
+                problems.append("missing fixture morning")
+                return
+            }
+            clock.value = morning
+            engine.start(workType: .deepWork, intent: "Today")
+            clock.advance(1_200)
+            store.refresh()
+            // No usage evidence. The three earlier days reach 10, 0 and 30
+            // logged minutes by this clock time, but 60 minutes each in total.
+            for (index, minutes) in [10, 0, 30].enumerated() {
+                guard let cutoff = calendar.date(byAdding: .day, value: -(index + 1), to: clock.value) else {
+                    problems.append("missing earlier day")
+                    return
+                }
+                let pause = index == 0 ? 300.0 : 0
+                let start = cutoff.addingTimeInterval(-Double(minutes * 60) - pause)
+                let record = SessionRecord(name: "Earlier", workType: .deepWork, start: start,
+                                           end: start.addingTimeInterval(3_600 + pause), workSeconds: 3_600,
+                                           pausedSpans: pause > 0 ? [DateInterval(start: start, duration: pause)] : [])
+                expect(engine.archive.append(record) == nil, "could not seed earlier focus", &problems)
+                if index < 2 {
+                    expect(store.dailyReviewSnapshot().recap?.delta == nil, "too few days supplied a comparison", &problems)
+                }
+            }
+            let place = store.notePlace(forDayContaining: clock.value)
+            let day = store.storyDayProjection(on: clock.value, calendar: calendar)
+            expect(day.focused == 1_200 && day.goalCredit == 0, "fixture did not separate log and credit", &problems)
+            let delta = store.dailyReviewSnapshot().recap?.delta
+            expect(delta?.text == "10m above your typical 10m by now" && delta?.isAbove == true,
+                   "expected logged focus by now, got \(String(describing: delta))", &problems)
+            expect(store.noteRecap(for: place)?.delta == delta, "recap and review differ", &problems)
+            engine.stop()
+            guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: clock.value) else { return }
+            clock.value = tomorrow
+            store.refresh()
+            let finished = store.dailyReviewSnapshot(on: place.start).recap?.delta
+            expect(finished?.text == "40m below your typical 1h",
+                   "finished day lost its full comparison: \(String(describing: finished))", &problems)
+        }
+    }
+
+    private static func namingStretches() -> [String] {
+        withStore { store, engine, clock, problems in
+            let thread = UUID()
+            func append(_ worked: TimeInterval) -> UUID {
+                let start = clock.value
+                clock.advance(900)
+                let record = SessionRecord(name: " ", workType: .deepWork, start: start,
+                                           end: clock.value, workSeconds: worked, threadID: thread)
+                engine.archive.append(record)
+                return record.id
+            }
+            _ = append(599)
+            _ = append(300)
+            store.refresh()
+            expect(!store.dailyReviewSnapshot().unanswered.contains { $0.kind == .unnamedSession },
+                   "two short stretches triggered a naming prompt", &problems)
+            let target = append(600)
+            store.refresh()
+            let prompts = store.dailyReviewSnapshot().unanswered.filter { $0.kind == .unnamedSession }
+            guard prompts.count == 1, case .rename(let stretch) = prompts.first?.link,
+                  stretch.recordIDs == [target] else {
+                problems.append("expected only the ten-minute record, got \(prompts.map(\.id))")
+                return
+            }
+            expect(store.renameSession(stretch, to: "Named"), "could not name the stretch", &problems)
+            expect(engine.archive.records.filter { $0.name == "Named" }.map(\.id) == [target],
+                   "naming changed a sibling stretch", &problems)
+            engine.start(workType: .deepWork, intent: "")
+            clock.advance(600)
+            store.refresh()
+            expect(!store.dailyReviewOffered, "short or running stretches offered Review", &problems)
+        }
+    }
+
     private static func emptyDayFinishes() -> [String] {
         withStore { store, _, _, problems in
             let review = store.dailyReviewSnapshot()

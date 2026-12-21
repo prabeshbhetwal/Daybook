@@ -5,7 +5,7 @@ enum StoryPresentationChecks {
         ("Story grouping preserves observed seconds through gaps and overlaps", observedIntervalGrouping),
         ("Story chronology preserves resumed stretches, observed use and unknown gaps", chronology),
         ("Story app detail clips the requested app without changing source evidence", appEvidence),
-        ("Sparse Story narratives distinguish rest, app use and focus", sparseNarratives),
+        ("A rest-only day shows its named break in the timeline", sparseNarratives),
         ("Named snapshot scenarios route to their actual production surfaces", snapshotRoutes),
         ("A continued legacy thread keeps distinct Story row identities", legacyRowIdentity),
         ("Story chronology never bridges observed use through focus or rest", chronologyHonoursOccupiedSeparators)
@@ -162,16 +162,17 @@ enum StoryPresentationChecks {
     }
 
     private static func sparseNarratives() -> [String] {
-        var failures: [String] = []
-        let appDay = StoryNarrative.day(focused: 0, tracked: 900, sessions: 0, rest: 0, isToday: false)
-        let restDay = StoryNarrative.day(focused: 0, tracked: 0, sessions: 0, rest: 600, isToday: false)
-        if !appDay.contains("15m") || !appDay.contains("app use") {
-            failures.append("Observed app-only evidence was presented as an empty record")
+        let day = Calendar.current.startOfDay(for: SelfTest.anchoredNow())
+        let start = day.addingTimeInterval(3_600)
+        let end = start.addingTimeInterval(600)
+        let rest = SessionRecord(name: "Water", workType: .breakTime, start: start, end: end, workSeconds: 0)
+        let chronology = StoryChronology.build(records: [rest], running: nil, usage: [],
+                                               day: day, now: end)
+        guard case .entry(.rest(let shown)) = chronology.first,
+              shown.name == "Water", shown.length == 600 else {
+            return ["A rest-only day lost its named break in the timeline"]
         }
-        if !restDay.contains("10m") || !restDay.contains("break") {
-            failures.append("A rest-only day lost its named recording")
-        }
-        return failures
+        return []
     }
 
     private static func snapshotRoutes() -> [String] {

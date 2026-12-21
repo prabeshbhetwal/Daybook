@@ -8,9 +8,12 @@ struct SettingsGroups: View {
     @State var choosingGoalApp = false
     @State var choosingRuleCoverage = false
     let section: SettingsSection
+    var sessionStore: SessionStore? = nil
+    @State var showingSharing = false
     @Environment(\.focusInterfaceDensity) private var density
     @Environment(\.permissions) var permissions
     @Environment(\.openSettingsSection) var openSettingsSection
+    @Environment(\.highlightedSettingsPanel) var highlightedPanel
     @Environment(\.recentAppCategoryApps) var recentAppCategoryApps
     /// What the last Try reached, shown under its button until the next one.
     @State var hapticTryResult: MouseLinkStatus?
