@@ -308,6 +308,7 @@ extension SelfTest {
             + WorkPatternsChecks.chartTests
             + WaveA2InstallerSafetyChecks.tests
             + WaveA3ClockAwaySiteDraftChecks.tests
+            + WaveA5BackupSafetyChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.
