@@ -78,6 +78,17 @@ enum GoalCreditAndPowerLogChecks: CheckSuite {
                    "discarding a live session must clear both the goal and its linked sessions", &problems)
             SelfTest.expectClose(store.storyRailDay(on: yesterday).goal.achieved, 0,
                                  "yesterday's rail goal once the running session is discarded", &problems)
+            let unreadable = SelfTest.scratchDirectory()
+            do {
+                try FileManager.default.createDirectory(at: unreadable.appendingPathComponent("app-usage.json"),
+                                                        withIntermediateDirectories: true)
+                store.usage = AppUsageArchive(directory: unreadable, now: { clock.value })
+                let unavailable = goalRead.reading(store: store, day: clock.value, target: dayGoal, includeSources: false)
+                expect(store.usage?.isReadOnly == true && unavailable?.detail.hasUsageArchive == false,
+                       "an unreadable usage archive must not imply verified zero focus", &problems)
+            } catch {
+                problems.append("could not make the unreadable usage fixture: \(error)")
+            }
             return problems
         }
     }

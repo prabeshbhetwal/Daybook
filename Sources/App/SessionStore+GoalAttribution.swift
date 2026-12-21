@@ -56,12 +56,13 @@ extension SessionStore {
         }
         let logged = records.reduce(0) { $0 + $1.workSeconds(in: bounds) }
             + (live?.workSeconds(in: bounds, now: moment) ?? 0)
-        let usage = snapshot?.sessions ?? []
-        let counted = credit(records, usage, true, rule)
-        let handsOn = rule.policy == .countAsWork ? credit(records, usage, true, .youOnly) : counted
+        let dayUsage = snapshot?.sessions ?? []
+        let hasUsageArchive = snapshot != nil && (usage?.isReadOnly != true || !dayUsage.isEmpty)
+        let counted = credit(records, dayUsage, true, rule)
+        let handsOn = rule.policy == .countAsWork ? credit(records, dayUsage, true, .youOnly) : counted
         return GoalReading(totals: GoalAttribution(logged: logged, credited: counted, handsOn: handsOn),
                            sources: sources,
                            hasOverlap: sources.count > 1 && sources.reduce(0, { $0 + $1.credited }) > counted + 1,
-                           hasUsageArchive: snapshot != nil)
+                           hasUsageArchive: hasUsageArchive)
     }
 }

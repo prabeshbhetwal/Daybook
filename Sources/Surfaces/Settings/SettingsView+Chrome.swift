@@ -152,6 +152,7 @@ extension SettingsView {
                     scrollableContainer(id: "search:\(trimmedQuery)", tracksHighlight: false) {
                         SettingsSearchResultsView(
                             model: model,
+                            sessionStore: navigation.store,
                             query: trimmedQuery,
                             hits: hits,
                             selectedHitIndex: selectedHitIndex,

@@ -7,6 +7,7 @@ struct SettingsSearchResultsView: View {
     static let initialHitLimit = 6
 
     @ObservedObject var model: SettingsModel
+    let sessionStore: SessionStore?
     let query: String
     let hits: [SettingsSearchHit]
     let selectedHitIndex: Int
@@ -15,6 +16,7 @@ struct SettingsSearchResultsView: View {
     let onClear: () -> Void
 
     init(model: SettingsModel,
+         sessionStore: SessionStore? = nil,
          query: String,
          hits: [SettingsSearchHit],
          selectedHitIndex: Int,
@@ -22,6 +24,7 @@ struct SettingsSearchResultsView: View {
          onJump: @escaping (SettingsSearchHit) -> Void,
          onClear: @escaping () -> Void) {
         self.model = model
+        self.sessionStore = sessionStore
         self.query = query
         self.hits = hits
         self.selectedHitIndex = selectedHitIndex
@@ -121,7 +124,7 @@ struct SettingsSearchResultsView: View {
                             }
                             .padding(.horizontal, Tokens.Space.xs)
 
-                            SettingsGroups(model: model, section: section)
+                            SettingsGroups(model: model, section: section, sessionStore: sessionStore)
                         }
                     }
                 }

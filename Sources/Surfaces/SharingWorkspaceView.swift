@@ -8,6 +8,11 @@ struct SharingWorkspaceView: View {
     @StateObject private var model: SharingWorkspaceModel
     @State private var confirmDisconnect = false
     @State private var confirmSetAside = false
+    @Environment(\.scrollSettingsToID) private var scrollToSetting
+
+    private enum Feedback: Hashable {
+        case status, recovery
+    }
 
     init(store: SessionStore) {
         self.store = store
@@ -21,6 +26,7 @@ struct SharingWorkspaceView: View {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(model.statusIsError ? Tokens.Colour.danger : StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
+                    .id(Feedback.status)
             }
             personalSection
             Divider()
@@ -28,6 +34,10 @@ struct SharingWorkspaceView: View {
         }
         .padding(.top, Tokens.Space.m)
         .onAppear { model.reloadSettings() }
+        .onChange(of: model.status) { _, status in
+            guard let status, model.statusIsError || model.activeConfirmation == nil else { return }
+            scrollToSetting?(status == model.recoveryIssue ? Feedback.recovery : Feedback.status)
+        }
         .announcesChanges(to: model.status ?? model.recoveryIssue)
         .accessibilityElement(children: .contain)
     }
@@ -43,7 +53,7 @@ struct SharingWorkspaceView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if let problem = model.recoveryIssue {
-                Text(problem).foregroundStyle(Tokens.Colour.danger)
+                Text(problem).foregroundStyle(Tokens.Colour.danger).id(Feedback.recovery)
                 Button("Set aside interrupted import…") { confirmSetAside = true }
                     .disabled(model.isBusy)
                     .confirmationDialog("Set aside this import and its undo receipt?", isPresented: $confirmSetAside) {
@@ -529,7 +539,7 @@ final class SharingWorkspaceModel: ObservableObject {
         let error = store.applyPersonalImport(preview)
         if error == nil { importPreview = nil }
         refreshImportState(after: error)
-        report(error, success: canUndo ? "Import applied. You can undo it from this sheet." : "Import applied.")
+        report(error, success: canUndo ? "Import applied. Undo last import is available under Copy Between Macs." : "Import applied.")
     }
 
     func cancelPreview() {
