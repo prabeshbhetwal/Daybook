@@ -18,6 +18,11 @@ enum T3AgentPresenceReader {
         private var connection: OpaquePointer?
         private var cancelled = false
 
+        #if DAYBOOK_VERIFICATION
+        var didOpenDatabaseForTesting: (() -> Void)?
+        var didReadRowForTesting: (() -> Void)?
+        #endif
+
         init() {}
 
         var isCancelled: Bool {
@@ -55,15 +60,17 @@ enum T3AgentPresenceReader {
         let startedAt: String
     }
 
-    private struct ProgressContext {
-        let deadline: UInt64
-        let handle: Unmanaged<ActiveReadHandle>?
-    }
-
     private static let maxRuntimeFileBytes = 16_384
     private static let vfsName = "daybook_t3_ro"
     private static let tokenPrefix = "/daybook-t3/"
-    private static let unixShmLockBase: Int64 = 120
+    // SQLite Unix byte ranges (lockingv3.html and walformat.html).
+    private static let pendingByte: off_t = 0x4000_0000
+    private static let reservedByte = pendingByte + 1
+    private static let sharedFirst = pendingByte + 2
+    private static let sharedSize: off_t = 510
+    private static let unixShmLockBase: off_t = 120
+    private static let deadManSwitch = unixShmLockBase + off_t(SQLITE_SHM_NLOCK)
+    private static let sqliteReadonlyCantInit: Int32 = SQLITE_READONLY | (5 << 8)
 
     // Extended SQLite I/O error codes (C shift macros not imported into Swift).
     private static let sqliteIOErrRead: Int32 = SQLITE_IOERR | (1 << 8)
@@ -81,19 +88,25 @@ enum T3AgentPresenceReader {
         let dirFD: Int32
         let mainFileName: String
         let handle: ActiveReadHandle?
-        let canonicalParent: String
+        let mainIdentity: JournalFile.FileIdentity
+        let deadline: UInt64
+
+        var interrupted: Bool {
+            DispatchTime.now().uptimeNanoseconds >= deadline || handle?.isCancelled == true
+        }
 
         init?(borrowingDirFD sourceFD: Int32,
               mainFileName: String,
               handle: ActiveReadHandle?,
-              canonicalParent: String) {
-            let duplicated = dup(sourceFD)
+              mainIdentity: JournalFile.FileIdentity,
+              deadline: UInt64) {
+            let duplicated = fcntl(sourceFD, F_DUPFD_CLOEXEC, 0)
             guard duplicated >= 0 else { return nil }
-            _ = fcntl(duplicated, F_SETFD, FD_CLOEXEC)
             self.dirFD = duplicated
             self.mainFileName = mainFileName
             self.handle = handle
-            self.canonicalParent = canonicalParent
+            self.mainIdentity = mainIdentity
+            self.deadline = deadline
         }
 
         deinit {
@@ -107,8 +120,11 @@ enum T3AgentPresenceReader {
                 || name == mainFileName + "-journal"
         }
 
-        func canonicalPath(for fileName: String) -> String {
-            canonicalParent == "/" ? "/\(fileName)" : "\(canonicalParent)/\(fileName)"
+        func matches(_ name: String, identity: JournalFile.FileIdentity) -> Bool {
+            var st = stat()
+            return fstatat(dirFD, name, &st, AT_SYMLINK_NOFOLLOW) == 0
+                && st.st_dev == identity.device && st.st_ino == identity.inode
+                && (st.st_mode & S_IFMT) == S_IFREG && st.st_nlink == 1 && st.st_uid == geteuid()
         }
     }
 
@@ -153,33 +169,92 @@ enum T3AgentPresenceReader {
         var statePtr: UnsafeMutableRawPointer?
     }
 
+    // Darwin open-file-description locks coordinate with SQLite's Unix byte
+    // locks, but each openat owns its own locks. Closing a cancelled lane cannot
+    // unlock another lane's DB or WAL. Never fall back to process-wide F_SETLK.
+    private static func setLock(_ fd: Int32, at start: off_t, length: off_t = 1,
+                                unlock: Bool = false, failure: Int32) -> Int32 {
+        var request = flock()
+        request.l_type = Int16(unlock ? F_UNLCK : F_RDLCK)
+        request.l_whence = Int16(SEEK_SET)
+        request.l_start = start
+        request.l_len = length
+        if fcntl(fd, F_OFD_SETLK, &request) == 0 { return SQLITE_OK }
+        if !unlock && (errno == EAGAIN || errno == EACCES) { return SQLITE_BUSY }
+        return failure
+    }
+
+    private static func conflictingLock(_ fd: Int32, at start: off_t) -> Int16? {
+        var request = flock()
+        request.l_type = Int16(F_WRLCK)
+        request.l_whence = Int16(SEEK_SET)
+        request.l_start = start
+        request.l_len = 1
+        guard fcntl(fd, F_OFD_GETLK, &request) == 0 else { return nil }
+        return request.l_type
+    }
+
     private final class ROFileState {
         let context: ReadSessionContext
         let fileName: String
         let fileIdentity: JournalFile.FileIdentity
-        var fd: Int32
-        var lockFile: UnsafeMutablePointer<sqlite3_file>?
-        var lockFileRaw: UnsafeMutableRawPointer?
+        let fd: Int32
+        var shared = false
         var shmFD: Int32 = -1
+        private var holdsDMS = false
         var shmRegions: [Int32: (ptr: UnsafeMutableRawPointer, length: Int)] = [:]
         private var barrierLock = os_unfair_lock()
 
-        init(context: ReadSessionContext,
-             fileName: String,
-             fileIdentity: JournalFile.FileIdentity,
-             fd: Int32,
-             lockFile: UnsafeMutablePointer<sqlite3_file>?,
-             lockFileRaw: UnsafeMutableRawPointer?) {
+        init(context: ReadSessionContext, fileName: String, fileIdentity: JournalFile.FileIdentity, fd: Int32) {
             self.context = context
             self.fileName = fileName
             self.fileIdentity = fileIdentity
             self.fd = fd
-            self.lockFile = lockFile
-            self.lockFileRaw = lockFileRaw
         }
 
         deinit {
-            closeAll()
+            unmapShm()
+            close(fd)
+        }
+
+        func lockShared() -> Int32 {
+            if shared { return SQLITE_OK }
+            // Honor a pending writer before locking the entire shared range.
+            let pending = setLock(fd, at: pendingByte, failure: sqliteIOErrLock)
+            guard pending == SQLITE_OK else { return pending }
+            let result = setLock(fd, at: sharedFirst, length: sharedSize, failure: sqliteIOErrLock)
+            let released = setLock(fd, at: pendingByte, unlock: true, failure: sqliteIOErrLock)
+            shared = result == SQLITE_OK
+            return released == SQLITE_OK ? result : released
+        }
+
+        func unlockShared() -> Int32 {
+            guard shared else { return SQLITE_OK }
+            let result = setLock(fd, at: sharedFirst, length: sharedSize, unlock: true, failure: sqliteIOErrLock)
+            if result == SQLITE_OK { shared = false }
+            return result
+        }
+
+        func prepareSharedMemory() -> Int32 {
+            if holdsDMS { return SQLITE_OK }
+            if shmFD < 0 {
+                let name = context.mainFileName + "-shm"
+                guard let opened = try? JournalFile.openRegularFile(
+                    inDirFD: context.dirFD, fileName: name, flags: O_RDONLY) else { return SQLITE_CANTOPEN }
+                shmFD = opened.fd
+                let identity = JournalFile.FileIdentity(device: opened.stat.st_dev, inode: opened.stat.st_ino)
+                guard context.matches(name, identity: identity) else { return SQLITE_CANTOPEN }
+            }
+
+            // Follow unixLockSharedMemory's read-only protocol. With no live
+            // shared holder the index may be stale. Let SQLite recover privately
+            // from the WAL and recheck the DMS on its next mapping request.
+            guard let existing = conflictingLock(shmFD, at: deadManSwitch) else { return sqliteIOErrShmLock }
+            if existing == F_UNLCK { return sqliteReadonlyCantInit }
+            guard existing == F_RDLCK else { return SQLITE_BUSY }
+            let result = setLock(shmFD, at: deadManSwitch, failure: sqliteIOErrShmLock)
+            holdsDMS = result == SQLITE_OK
+            return result
         }
 
         func shmBarrier() {
@@ -195,22 +270,7 @@ enum T3AgentPresenceReader {
             if shmFD >= 0 {
                 close(shmFD)
                 shmFD = -1
-            }
-        }
-
-        func closeAll() {
-            unmapShm()
-            if let lockFile {
-                _ = lockFile.pointee.pMethods?.pointee.xClose?(lockFile)
-                self.lockFile = nil
-            }
-            if let lockFileRaw {
-                free(lockFileRaw)
-                self.lockFileRaw = nil
-            }
-            if fd >= 0 {
-                close(fd)
-                fd = -1
+                holdsDMS = false
             }
         }
     }
@@ -225,8 +285,7 @@ enum T3AgentPresenceReader {
                 roFile.pointee.base.pMethods = nil
                 if let rawState = roFile.pointee.statePtr {
                     roFile.pointee.statePtr = nil
-                    let state = Unmanaged<ROFileState>.fromOpaque(rawState).takeRetainedValue()
-                    state.closeAll()
+                    Unmanaged<ROFileState>.fromOpaque(rawState).release()
                 }
                 return SQLITE_OK
             },
@@ -234,7 +293,7 @@ enum T3AgentPresenceReader {
                 guard let state = T3AgentPresenceReader.fileState(from: pFile) else {
                     return T3AgentPresenceReader.sqliteIOErrRead
                 }
-                if state.context.handle?.isCancelled == true {
+                if state.context.interrupted {
                     return T3AgentPresenceReader.sqliteIOErrRead
                 }
                 guard iAmt >= 0, iOfst >= 0, let zBuf else {
@@ -269,7 +328,7 @@ enum T3AgentPresenceReader {
                 guard let state = T3AgentPresenceReader.fileState(from: pFile) else {
                     return T3AgentPresenceReader.sqliteIOErrFstat
                 }
-                if state.context.handle?.isCancelled == true {
+                if state.context.interrupted {
                     return T3AgentPresenceReader.sqliteIOErrFstat
                 }
                 var st = stat()
@@ -283,40 +342,23 @@ enum T3AgentPresenceReader {
                 guard let state = T3AgentPresenceReader.fileState(from: pFile) else {
                     return T3AgentPresenceReader.sqliteIOErrLock
                 }
-                if state.context.handle?.isCancelled == true {
+                if state.context.interrupted {
                     return T3AgentPresenceReader.sqliteIOErrLock
                 }
-                if eLock > SQLITE_LOCK_SHARED {
-                    return SQLITE_READONLY
-                }
-                if let lockFile = state.lockFile,
-                   let lockFn = lockFile.pointee.pMethods?.pointee.xLock {
-                    return lockFn(lockFile, eLock)
-                }
-                return SQLITE_OK
+                guard eLock == SQLITE_LOCK_SHARED else { return SQLITE_READONLY }
+                return state.lockShared()
             },
             xUnlock: { pFile, eLock in
-                guard let state = T3AgentPresenceReader.fileState(from: pFile) else {
-                    return SQLITE_OK
-                }
-                if let lockFile = state.lockFile,
-                   let unlockFn = lockFile.pointee.pMethods?.pointee.xUnlock {
-                    return unlockFn(lockFile, eLock)
-                }
-                return SQLITE_OK
+                guard let state = T3AgentPresenceReader.fileState(from: pFile) else { return SQLITE_OK }
+                return eLock == SQLITE_LOCK_NONE ? state.unlockShared() : SQLITE_OK
             },
             xCheckReservedLock: { pFile, pResOut in
-                pResOut?.pointee = 0
-                guard let state = T3AgentPresenceReader.fileState(from: pFile) else {
+                guard let state = T3AgentPresenceReader.fileState(from: pFile), !state.context.interrupted,
+                      let conflict = T3AgentPresenceReader.conflictingLock(
+                        state.fd, at: T3AgentPresenceReader.reservedByte) else {
                     return T3AgentPresenceReader.sqliteIOErrCheckReservedLock
                 }
-                if state.context.handle?.isCancelled == true {
-                    return T3AgentPresenceReader.sqliteIOErrCheckReservedLock
-                }
-                if let lockFile = state.lockFile,
-                   let checkFn = lockFile.pointee.pMethods?.pointee.xCheckReservedLock {
-                    return checkFn(lockFile, pResOut)
-                }
+                pResOut?.pointee = conflict == F_UNLCK ? 0 : 1
                 return SQLITE_OK
             },
             xFileControl: { pFile, op, pArg in
@@ -332,26 +374,12 @@ enum T3AgentPresenceReader {
                     }
                     return SQLITE_OK
                 case SQLITE_FCNTL_HAS_MOVED:
-                    var curStat = stat()
-                    let moved: Int32
-                    if fstatat(state.context.dirFD, state.fileName, &curStat, AT_SYMLINK_NOFOLLOW) == 0,
-                       curStat.st_dev == state.fileIdentity.device,
-                       curStat.st_ino == state.fileIdentity.inode,
-                       (curStat.st_mode & S_IFMT) == S_IFREG,
-                       curStat.st_nlink == 1,
-                       curStat.st_uid == geteuid() {
-                        moved = 0
-                    } else {
-                        moved = 1
-                    }
-                    pArg?.assumingMemoryBound(to: Int32.self).pointee = moved
+                    let unchanged = state.context.matches(state.fileName, identity: state.fileIdentity)
+                    pArg?.assumingMemoryBound(to: Int32.self).pointee = unchanged ? 0 : 1
                     return SQLITE_OK
                 case SQLITE_FCNTL_LOCKSTATE:
-                    if let lockFile = state.lockFile,
-                       let fcntlFn = lockFile.pointee.pMethods?.pointee.xFileControl {
-                        return fcntlFn(lockFile, op, pArg)
-                    }
-                    return SQLITE_NOTFOUND
+                    pArg?.assumingMemoryBound(to: Int32.self).pointee = state.shared ? SQLITE_LOCK_SHARED : SQLITE_LOCK_NONE
+                    return SQLITE_OK
                 default:
                     return SQLITE_NOTFOUND
                 }
@@ -363,7 +391,7 @@ enum T3AgentPresenceReader {
                 guard let state = T3AgentPresenceReader.fileState(from: pFile) else {
                     return T3AgentPresenceReader.sqliteIOErrShmMap
                 }
-                if state.context.handle?.isCancelled == true {
+                if state.context.interrupted {
                     return T3AgentPresenceReader.sqliteIOErrShmMap
                 }
                 guard iPg >= 0, pgsz > 0 else {
@@ -373,35 +401,10 @@ enum T3AgentPresenceReader {
                     return SQLITE_READONLY
                 }
 
-                if state.shmFD < 0 {
-                    let shmName = state.context.mainFileName + "-shm"
-                    var fd: Int32 = -1
-                    while true {
-                        fd = openat(state.context.dirFD, shmName, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-                        if fd < 0 && errno == EINTR { continue }
-                        break
-                    }
-                    if fd < 0 {
-                        return errno == ENOENT ? SQLITE_OK : SQLITE_CANTOPEN
-                    }
-                    var st = stat()
-                    guard fstat(fd, &st) == 0,
-                          (st.st_mode & S_IFMT) == S_IFREG,
-                          st.st_nlink == 1,
-                          st.st_uid == geteuid() else {
-                        close(fd)
-                        return SQLITE_CANTOPEN
-                    }
-                    let currentFlags = fcntl(fd, F_GETFL)
-                    guard currentFlags >= 0,
-                          fcntl(fd, F_SETFL, currentFlags & ~O_NONBLOCK) >= 0 else {
-                        close(fd)
-                        return SQLITE_CANTOPEN
-                    }
-                    state.shmFD = fd
-                }
-
-                if let existing = state.shmRegions[iPg], existing.length == Int(pgsz) {
+                let ready = state.prepareSharedMemory()
+                guard ready == SQLITE_OK else { return ready }
+                if let existing = state.shmRegions[iPg] {
+                    guard existing.length == Int(pgsz) else { return T3AgentPresenceReader.sqliteIOErrShmMap }
                     pp?.pointee = existing.ptr
                     return SQLITE_READONLY
                 }
@@ -414,7 +417,7 @@ enum T3AgentPresenceReader {
                     return SQLITE_CANTOPEN
                 }
 
-                let requiredBytes = Int64(iPg + 1) * Int64(pgsz)
+                let requiredBytes = (Int64(iPg) + 1) * Int64(pgsz)
                 guard Int64(st.st_size) >= requiredBytes else {
                     return SQLITE_OK
                 }
@@ -424,9 +427,6 @@ enum T3AgentPresenceReader {
                 guard let mapped, mapped != MAP_FAILED else {
                     return T3AgentPresenceReader.sqliteIOErrShmMap
                 }
-                if let previous = state.shmRegions[iPg] {
-                    _ = munmap(previous.ptr, previous.length)
-                }
                 state.shmRegions[iPg] = (ptr: mapped, length: Int(pgsz))
                 pp?.pointee = mapped
                 return SQLITE_READONLY
@@ -435,40 +435,17 @@ enum T3AgentPresenceReader {
                 guard let state = T3AgentPresenceReader.fileState(from: pFile) else {
                     return T3AgentPresenceReader.sqliteIOErrShmLock
                 }
-                guard offset >= 0, n >= 1, offset + n <= SQLITE_SHM_NLOCK else {
-                    return T3AgentPresenceReader.sqliteIOErrShmLock
+                let failure = T3AgentPresenceReader.sqliteIOErrShmLock
+                guard state.shmFD >= 0, offset >= 0, n >= 1, n <= SQLITE_SHM_NLOCK,
+                      offset <= SQLITE_SHM_NLOCK - n else { return failure }
+                let unlocking = flags & SQLITE_SHM_UNLOCK != 0
+                if !unlocking {
+                    guard flags & SQLITE_SHM_LOCK != 0, !state.context.interrupted else { return failure }
+                    if flags & SQLITE_SHM_EXCLUSIVE != 0 { return SQLITE_BUSY }
                 }
-                if (flags & SQLITE_SHM_LOCK) != 0 {
-                    if state.context.handle?.isCancelled == true {
-                        return T3AgentPresenceReader.sqliteIOErrShmLock
-                    }
-                    if (flags & SQLITE_SHM_EXCLUSIVE) != 0 {
-                        return SQLITE_BUSY
-                    }
-                    guard state.shmFD >= 0 else { return T3AgentPresenceReader.sqliteIOErrShmLock }
-                    var fl = flock()
-                    fl.l_type = Int16(F_RDLCK)
-                    fl.l_whence = Int16(SEEK_SET)
-                    fl.l_start = off_t(T3AgentPresenceReader.unixShmLockBase + Int64(offset))
-                    fl.l_len = off_t(n)
-                    if fcntl(state.shmFD, F_SETLK, &fl) != 0 {
-                        let err = errno
-                        if err == EACCES || err == EAGAIN { return SQLITE_BUSY }
-                        return T3AgentPresenceReader.sqliteIOErrShmLock
-                    }
-                    return SQLITE_OK
-                } else if (flags & SQLITE_SHM_UNLOCK) != 0 {
-                    if state.shmFD >= 0 {
-                        var fl = flock()
-                        fl.l_type = Int16(F_UNLCK)
-                        fl.l_whence = Int16(SEEK_SET)
-                        fl.l_start = off_t(T3AgentPresenceReader.unixShmLockBase + Int64(offset))
-                        fl.l_len = off_t(n)
-                        _ = fcntl(state.shmFD, F_SETLK, &fl)
-                    }
-                    return SQLITE_OK
-                }
-                return T3AgentPresenceReader.sqliteIOErrShmLock
+                return T3AgentPresenceReader.setLock(
+                    state.shmFD, at: T3AgentPresenceReader.unixShmLockBase + off_t(offset),
+                    length: off_t(n), unlock: unlocking, failure: failure)
             },
             xShmBarrier: { pFile in
                 T3AgentPresenceReader.fileState(from: pFile)?.shmBarrier()
@@ -495,18 +472,13 @@ enum T3AgentPresenceReader {
             pNext: nil,
             zName: UnsafePointer(nameCopy),
             pAppData: UnsafeMutableRawPointer(baseVFS),
-            xOpen: { pVfs, zName, pFile, flags, pOutFlags in
+            xOpen: { _, zName, pFile, flags, pOutFlags in
                 guard let pFile else { return SQLITE_CANTOPEN }
                 let roFile = UnsafeMutableRawPointer(pFile).assumingMemoryBound(to: ROFile.self)
                 roFile.pointee.base.pMethods = nil
                 roFile.pointee.statePtr = nil
 
-                guard let pVfs,
-                      let basePtr = pVfs.pointee.pAppData?.assumingMemoryBound(to: sqlite3_vfs.self),
-                      let zName else {
-                    return SQLITE_CANTOPEN
-                }
-
+                guard let zName else { return SQLITE_CANTOPEN }
                 let path = String(cString: zName)
                 guard let match = SessionRegistry.shared.lookup(path: path) else {
                     return SQLITE_CANTOPEN
@@ -514,7 +486,7 @@ enum T3AgentPresenceReader {
                 let context = match.context
                 let requestedName = match.fileName
 
-                if context.handle?.isCancelled == true {
+                if context.interrupted {
                     return SQLITE_CANTOPEN
                 }
 
@@ -526,85 +498,22 @@ enum T3AgentPresenceReader {
                     return SQLITE_CANTOPEN
                 }
 
-                var fd: Int32 = -1
-                while true {
-                    fd = openat(context.dirFD, requestedName, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-                    if fd < 0 && errno == EINTR { continue }
-                    break
-                }
-                guard fd >= 0 else { return SQLITE_CANTOPEN }
-
-                var st = stat()
-                guard fstat(fd, &st) == 0,
-                      (st.st_mode & S_IFMT) == S_IFREG,
-                      st.st_nlink == 1,
-                      st.st_uid == geteuid() else {
-                    close(fd)
+                guard let opened = try? JournalFile.openRegularFile(
+                    inDirFD: context.dirFD, fileName: requestedName, flags: O_RDONLY) else {
                     return SQLITE_CANTOPEN
                 }
-
-                let currentFlags = fcntl(fd, F_GETFL)
-                guard currentFlags >= 0,
-                      fcntl(fd, F_SETFL, currentFlags & ~O_NONBLOCK) >= 0 else {
-                    close(fd)
-                    return SQLITE_CANTOPEN
+                let identity = JournalFile.FileIdentity(device: opened.stat.st_dev, inode: opened.stat.st_ino)
+                let state = ROFileState(context: context, fileName: requestedName,
+                                        fileIdentity: identity, fd: opened.fd)
+                if flags & SQLITE_OPEN_MAIN_DB != 0 {
+                    guard requestedName == context.mainFileName, identity == context.mainIdentity else {
+                        return SQLITE_CANTOPEN
+                    }
+                    #if DAYBOOK_VERIFICATION
+                    context.handle?.didOpenDatabaseForTesting?()
+                    #endif
                 }
-
-                var lockFilePtr: UnsafeMutablePointer<sqlite3_file>?
-                var lockFileRaw: UnsafeMutableRawPointer?
-                if (flags & SQLITE_OPEN_MAIN_DB) != 0 {
-                    let lockSize = Int(basePtr.pointee.szOsFile)
-                    guard lockSize >= MemoryLayout<sqlite3_file>.size,
-                          let baseOpen = basePtr.pointee.xOpen,
-                          let rawBuf = calloc(1, lockSize) else {
-                        close(fd)
-                        return SQLITE_CANTOPEN
-                    }
-                    let typedBuf = rawBuf.assumingMemoryBound(to: sqlite3_file.self)
-                    var lockOutFlags: Int32 = 0
-                    let canonicalPath = context.canonicalPath(for: requestedName)
-                    let openRC = canonicalPath.withCString { cPath in
-                        baseOpen(
-                            basePtr,
-                            cPath,
-                            typedBuf,
-                            SQLITE_OPEN_MAIN_DB | SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW,
-                            &lockOutFlags)
-                    }
-                    guard openRC == SQLITE_OK, typedBuf.pointee.pMethods != nil else {
-                        free(rawBuf)
-                        close(fd)
-                        return SQLITE_CANTOPEN
-                    }
-
-                    // Confirm the leaf inside dirFD and dirFD's canonical path still match
-                    // our verified openat descriptor (abort if anything moved or swapped).
-                    var postStat = stat()
-                    let currentParent = T3AgentPresenceReader.canonicalPath(forDirFD: context.dirFD)
-                    guard currentParent == context.canonicalParent,
-                          fstatat(context.dirFD, requestedName, &postStat, AT_SYMLINK_NOFOLLOW) == 0,
-                          postStat.st_dev == st.st_dev,
-                          postStat.st_ino == st.st_ino,
-                          (postStat.st_mode & S_IFMT) == S_IFREG,
-                          postStat.st_nlink == 1,
-                          postStat.st_uid == geteuid() else {
-                        _ = typedBuf.pointee.pMethods?.pointee.xClose?(typedBuf)
-                        free(rawBuf)
-                        close(fd)
-                        return SQLITE_CANTOPEN
-                    }
-
-                    lockFilePtr = typedBuf
-                    lockFileRaw = rawBuf
-                }
-
-                let state = ROFileState(
-                    context: context,
-                    fileName: requestedName,
-                    fileIdentity: JournalFile.FileIdentity(device: st.st_dev, inode: st.st_ino),
-                    fd: fd,
-                    lockFile: lockFilePtr,
-                    lockFileRaw: lockFileRaw)
+                guard context.matches(requestedName, identity: identity) else { return SQLITE_CANTOPEN }
                 roFile.pointee.statePtr = Unmanaged.passRetained(state).toOpaque()
                 roFile.pointee.base.pMethods = T3AgentPresenceReader.roIOMethodsPtr
                 pOutFlags?.pointee = (flags & ~forbiddenFlags) | SQLITE_OPEN_READONLY
@@ -618,7 +527,7 @@ enum T3AgentPresenceReader {
                 guard let match = SessionRegistry.shared.lookup(path: path) else {
                     return T3AgentPresenceReader.sqliteIOErrAccess
                 }
-                if match.context.handle?.isCancelled == true {
+                if match.context.interrupted {
                     return T3AgentPresenceReader.sqliteIOErrAccess
                 }
                 var st = stat()
@@ -703,13 +612,6 @@ enum T3AgentPresenceReader {
         return Unmanaged<ROFileState>.fromOpaque(rawState).takeUnretainedValue()
     }
 
-    private static func canonicalPath(forDirFD dirFD: Int32) -> String? {
-        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        guard fcntl(dirFD, F_GETPATH, &buffer) == 0 else { return nil }
-        let path = String(cString: buffer)
-        return path.isEmpty ? nil : path
-    }
-
     // MARK: - Public Readers
 
     static func read(in directory: URL, handle: ActiveReadHandle? = nil) -> Reading {
@@ -784,14 +686,14 @@ enum T3AgentPresenceReader {
             return .unavailable
         }
 
-        guard let canonicalParent = canonicalPath(forDirFD: dirFD) else {
-            return .unavailable
-        }
+        let (sum, overflow) = DispatchTime.now().uptimeNanoseconds.addingReportingOverflow(deadlineNanoseconds)
+        let deadline = overflow ? UInt64.max : sum
         guard let sessionContext = ReadSessionContext(
             borrowingDirFD: dirFD,
             mainFileName: fileName,
             handle: handle,
-            canonicalParent: canonicalParent) else {
+            mainIdentity: JournalFile.FileIdentity(device: preStat.st_dev, inode: preStat.st_ino),
+            deadline: deadline) else {
             return .unavailable
         }
 
@@ -820,7 +722,7 @@ enum T3AgentPresenceReader {
             return .unavailable
         }
 
-        sqlite3_busy_timeout(connection, 250)
+        sqlite3_busy_timeout(connection, Int32(min(250, deadlineNanoseconds / 1_000_000)))
 
         let sql = """
             SELECT 1
@@ -842,34 +744,34 @@ enum T3AgentPresenceReader {
             LIMIT 1
             """
 
-        let (sum, overflow) = DispatchTime.now().uptimeNanoseconds.addingReportingOverflow(deadlineNanoseconds)
-        let deadline = overflow ? UInt64.max : sum
-        return withExtendedLifetime(handle) {
-            var progressContext = ProgressContext(
-                deadline: deadline,
-                handle: handle.map(Unmanaged.passUnretained))
-            return withUnsafeMutablePointer(to: &progressContext) { contextPtr in
-                sqlite3_progress_handler(connection, 1_000, { rawContext -> Int32 in
-                    guard let rawContext else { return 0 }
-                    let ctx = rawContext.assumingMemoryBound(to: ProgressContext.self).pointee
-                    if DispatchTime.now().uptimeNanoseconds >= ctx.deadline { return 1 }
-                    if ctx.handle?.takeUnretainedValue().isCancelled == true { return 1 }
-                    return 0
-                }, contextPtr)
-                defer { sqlite3_progress_handler(connection, 0, nil, nil) }
+        // The session registry retains this context until after the handler
+        // is removed, the statement is finalized and the connection is closed.
+        sqlite3_progress_handler(connection, 1_000, { rawContext -> Int32 in
+            guard let rawContext else { return 1 }
+            let context = Unmanaged<ReadSessionContext>.fromOpaque(rawContext).takeUnretainedValue()
+            return context.interrupted ? 1 : 0
+        }, Unmanaged.passUnretained(sessionContext).toOpaque())
+        defer { sqlite3_progress_handler(connection, 0, nil, nil) }
 
-                if handle?.isCancelled == true { return .unavailable }
-                return AgentTimestampParser.format(serverStartedAt).withCString { threshold in
-                    var statement: OpaquePointer?
-                    guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else { return .unavailable }
-                    defer { sqlite3_finalize(statement) }
-                    guard sqlite3_bind_text(statement, 1, threshold, -1, nil) == SQLITE_OK else { return .unavailable }
-                    switch sqlite3_step(statement) {
-                    case SQLITE_ROW: return .working
-                    case SQLITE_DONE: return .idle
-                    default: return .unavailable
-                    }
-                }
+        guard !sessionContext.interrupted else { return .unavailable }
+        return AgentTimestampParser.format(serverStartedAt).withCString { threshold in
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK else { return .unavailable }
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_bind_text(statement, 1, threshold, -1, nil) == SQLITE_OK else { return .unavailable }
+            let result = sqlite3_step(statement)
+            guard !sessionContext.interrupted,
+                  sessionContext.matches(fileName, identity: sessionContext.mainIdentity) else {
+                return .unavailable
+            }
+            switch result {
+            case SQLITE_ROW:
+                #if DAYBOOK_VERIFICATION
+                handle?.didReadRowForTesting?()
+                #endif
+                return .working
+            case SQLITE_DONE: return .idle
+            default: return .unavailable
             }
         }
     }
@@ -900,40 +802,21 @@ enum T3AgentPresenceReader {
     }
 
     private static func readBoundedRegularFile(inDirFD dirFD: Int32, fileName: String, maxBytes: Int) -> Data? {
-        guard isValidLeafName(fileName) else { return nil }
-        var fd: Int32 = -1
-        while true {
-            fd = openat(dirFD, fileName, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            if fd < 0 && errno == EINTR { continue }
-            break
-        }
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
-
-        var st = stat()
-        guard fstat(fd, &st) == 0,
-              (st.st_mode & S_IFMT) == S_IFREG,
-              st.st_nlink == 1,
-              st.st_uid == geteuid(),
-              st.st_size >= 0,
-              st.st_size <= off_t(maxBytes) else {
-            return nil
-        }
-
-        let currentFlags = fcntl(fd, F_GETFL)
-        if currentFlags < 0 || fcntl(fd, F_SETFL, currentFlags & ~O_NONBLOCK) < 0 {
-            return nil
-        }
+        guard let opened = try? JournalFile.openRegularFile(
+            inDirFD: dirFD, fileName: fileName, flags: O_RDONLY) else { return nil }
+        defer { close(opened.fd) }
+        let size = opened.stat.st_size
+        guard size >= 0, size <= off_t(maxBytes) else { return nil }
 
         let limit = maxBytes + 1
         var data = Data()
-        data.reserveCapacity(min(Int(st.st_size), maxBytes))
+        data.reserveCapacity(Int(size))
         var buffer = [UInt8](repeating: 0, count: 4_096)
         while data.count < limit {
             let toRead = min(buffer.count, limit - data.count)
             let count = buffer.withUnsafeMutableBytes { ptr -> Int in
                 guard let base = ptr.baseAddress else { return -1 }
-                return Darwin.read(fd, base, toRead)
+                return Darwin.read(opened.fd, base, toRead)
             }
             if count > 0 {
                 data.append(buffer, count: count)

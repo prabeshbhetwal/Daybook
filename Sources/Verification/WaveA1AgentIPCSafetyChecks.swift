@@ -243,6 +243,52 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                && customSnap1?.state.isWaiting == true,
                "H-01: built-in-first session stays intact with authoritative caps and no link while custom session stays isolated", &problems)
 
+        // Delimiters are valid inside both source and session IDs. These
+        // waits previously shared an event fingerprint and a history row ID.
+        var firstWait = customSecond
+        firstWait.sourceInstance = "a|b"
+        firstWait.sessionID = "c"
+        var secondWait = firstWait
+        secondWait.sourceInstance = "a"
+        secondWait.sessionID = "b|c"
+        secondWait.sessionLink = AgentSessionLink(url: "https://second.example/session")
+        let keyedEngine = AgentActivityEngine(now: { at(3) })
+        expect(keyedEngine.ingest(firstWait) == .applied && keyedEngine.ingest(secondWait) == .applied
+               && keyedEngine.ingest(firstWait) == .duplicateIgnored,
+               "H-01: opaque identifiers stay isolated while exact duplicates are ignored", &problems)
+        let active = keyedEngine.attentionItems
+        let rows = AgentHistory.waitRows(intervals: [], outstanding: active, now: at(3),
+                                         in: DateInterval(start: at(0), end: at(4)))
+        expect(Set(rows.map(\.id)).count == 2 && Set(active.map(\.id)).count == 2,
+               "H-01: colliding delimiter pairs have distinct presentation IDs", &problems)
+        for wait in [firstWait, secondWait] {
+            guard let row = rows.first(where: { $0.sessionKey == wait.sessionKey }),
+                  let item = row.attentionItem(in: active),
+                  let link = AgentAttentionPresentation.verifiedSessionLink(for: item) else {
+                problems.append("H-01: failed to resolve a custom wait through its structured key")
+                continue
+            }
+            expect(link.confirmedURL(in: active)?.absoluteString == wait.sessionLink?.url
+                   && link.confirmedURL(in: active.filter { $0.sessionKey != wait.sessionKey }) == nil,
+                   "H-01: history resolves the matching link and rejects a stale confirmation", &problems)
+        }
+        if let item = active.first, let link = AgentAttentionPresentation.verifiedSessionLink(for: item) {
+            var updated = item.sessionKey == firstWait.sessionKey ? firstWait : secondWait
+            updated.sessionLink = AgentSessionLink(url: "https://changed.example/session")
+            let changed = AgentActivityEngine(now: { at(3) })
+            expect(changed.ingest(updated) == .applied && changed.attentionItems.count == 1
+                   && link.confirmedURL(in: changed.attentionItems) == nil,
+                   "H-01: a changed destination invalidates the pending link for the same session", &problems)
+        }
+        firstWait.eventID = nil
+        firstWait.turnID = "a|b"
+        firstWait.requestID = "c"
+        var otherRequest = firstWait
+        otherRequest.turnID = "a"
+        otherRequest.requestID = "b|c"
+        expect(firstWait.deduplicationFingerprint != otherRequest.deduplicationFingerprint,
+               "H-01: fallback dedup keeps opaque turn and request boundaries", &problems)
+
         // Reverse arrival order: custom arrives FIRST, built-in arrives SECOND with identical tuple & eventID.
         let isoEngineRev = AgentActivityEngine(now: { ts })
         let customFirst = AgentActivityEvent(
@@ -861,6 +907,51 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
 
     // MARK: - H-04
 
+    #if !MAS_BUILD
+    /// Keep a real read transaction open while a second reader completes. A
+    /// truncate checkpoint must wait for the first reader, even after the
+    /// second one finalizes and closes both of its descriptors.
+    private static func checkWALReaders(_ db: URL, writer: OpaquePointer, started: Date) -> [String] {
+        var problems: [String] = []
+        let handle = T3AgentPresenceReader.ActiveReadHandle()
+        var nested: T3AgentPresenceReader.Reading?
+        var checkpoint: Int32?
+        handle.didReadRowForTesting = {
+            nested = T3AgentPresenceReader.readTurn(in: db, serverStartedAt: started)
+            checkpoint = sqlite3_wal_checkpoint_v2(writer, nil, SQLITE_CHECKPOINT_TRUNCATE, nil, nil)
+        }
+        let first = T3AgentPresenceReader.readTurn(in: db, serverStartedAt: started, handle: handle)
+        expect(first == .working && nested == .working && checkpoint == SQLITE_BUSY,
+               "H-04: closing an overlapping WAL reader preserves the first reader's checkpoint protection", &problems)
+
+        // Save an older valid index alongside a newer WAL with no active owner.
+        // A read-only opener must recover from the WAL without trusting or
+        // modifying the orphaned shared-memory file.
+        let stale = db.deletingLastPathComponent().appendingPathComponent("orphan.sqlite")
+        let staleSHM = URL(fileURLWithPath: stale.path + "-shm")
+        do {
+            try FileManager.default.copyItem(at: db, to: stale)
+            let index = try Data(contentsOf: URL(fileURLWithPath: db.path + "-shm"))
+            try index.write(to: staleSHM)
+            guard sqlite3_exec(writer, "UPDATE orchestration_v2_projection_runs SET status='completed'",
+                               nil, nil, nil) == SQLITE_OK else {
+                return problems + ["H-04: unable to append a completed turn to the WAL fixture"]
+            }
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: db.path + "-wal"),
+                                             to: URL(fileURLWithPath: stale.path + "-wal"))
+            let recovered = T3AgentPresenceReader.readTurn(in: stale, serverStartedAt: started)
+            let unchanged = try Data(contentsOf: staleSHM) == index
+            expect(recovered == .idle && unchanged,
+                   "H-04: unowned SHM is ignored, the newer WAL is read and the stale index stays untouched", &problems)
+            expect(sqlite3_wal_checkpoint_v2(writer, nil, SQLITE_CHECKPOINT_TRUNCATE, nil, nil) == SQLITE_OK,
+                   "H-04: the checkpoint succeeds once both WAL readers close", &problems)
+        } catch {
+            problems.append("H-04: failed to prepare or read the orphan WAL fixture: \(error)")
+        }
+        return problems
+    }
+    #endif
+
     private static func h04SpecialFileRejectionAndT3SQLiteSafety() -> [String] {
         var problems: [String] = []
         let fm = FileManager.default
@@ -1041,7 +1132,11 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                            && unendedJournal.endLastLine(matching: freshUnended)
                            && (try? Data(contentsOf: unendedURL)) == Data("1\n2\n".utf8),
                            "H-04: endLastLine succeeds once refreshed Contents matches the new inode", &problems)
+                } else {
+                    problems.append("H-04: failed to read the replacement unended journal")
                 }
+            } else {
+                problems.append("H-04: failed to read the original unended journal")
             }
 
             // Replace with different valid content and confirm refused repair still leaves it untouched.
@@ -1100,6 +1195,8 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                        && metaEndReload.metadata(for: recID)?.note == "updated"
                        && (try? Data(contentsOf: metaJournalURL))?.last == 0x0A,
                        "H-04: SessionMetadataArchive repairs missing trailing newline via strict endLastLine(matching:)", &problems)
+            } else {
+                problems.append("H-04: metadata journal was missing or lacked the expected repaired newline")
             }
 
             // AppUsageArchive torn tail recovery
@@ -1417,6 +1514,24 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                && !fm.fileExists(atPath: missingDB.path),
                "H-04: T3AgentPresenceReader.readTurn returns unavailable without creating missing DB", &problems)
 
+        let movedDB = dbDir.appendingPathComponent("moved.sqlite")
+        let openedDB = dbDir.appendingPathComponent("opened.sqlite")
+        if seedLiveT3Database(at: movedDB) {
+            let handle = T3AgentPresenceReader.ActiveReadHandle()
+            var replaced = false
+            handle.didOpenDatabaseForTesting = {
+                replaced = rename(movedDB.path, openedDB.path) == 0 && mkfifo(movedDB.path, 0o600) == 0
+            }
+            let began = ProcessInfo.processInfo.systemUptime
+            let result = T3AgentPresenceReader.readTurn(in: movedDB, serverStartedAt: serverStarted, handle: handle)
+            expect(replaced && result == .unavailable && ProcessInfo.processInfo.systemUptime - began < 2,
+                   "H-04: a replaced leaf after descriptor open is rejected without reopening the pathname", &problems)
+            expect(T3AgentPresenceReader.readTurn(in: openedDB, serverStartedAt: serverStarted) == .working,
+                   "H-04: original projection remains intact after the rejected replacement", &problems)
+        } else {
+            problems.append("H-04: failed to seed the descriptor replacement fixture")
+        }
+
         // Expensive recursive CTE view interrupted by sqlite3_progress_handler deadline
         let slowDB = dbDir.appendingPathComponent("slow.sqlite")
         var slowConn: OpaquePointer?
@@ -1516,6 +1631,10 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                 if sqlite3_exec(walWriter, walSQL, nil, nil, nil) == SQLITE_OK {
                     expect(fm.fileExists(atPath: walDB.path + "-wal") && fm.fileExists(atPath: walDB.path + "-shm"),
                            "H-04: live WAL DB has -wal and -shm sidecars on disk", &problems)
+                    problems += checkWALReaders(walDB, writer: walWriter, started: serverStarted)
+                    expect(sqlite3_exec(walWriter, "UPDATE orchestration_v2_projection_runs SET status='running'",
+                                        nil, nil, nil) == SQLITE_OK,
+                           "H-04: failed to restore the active WAL fixture", &problems)
                     expect(T3AgentPresenceReader.readTurn(in: walDB, serverStartedAt: serverStarted) == .working,
                            "H-04: daybook_t3_ro VFS reads live uncheckpointed WAL DB and returns .working", &problems)
 
@@ -1723,7 +1842,7 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                        "H-04: t3InFlightReadCount must stay bounded <= 2 (got \(satModel.t3InFlightReadCount))",
                        &problems)
             }
-            expect(maxObservedInFlight >= 1 && maxObservedInFlight <= 2,
+            expect(maxObservedInFlight == 2,
                    "H-04: 2-lane T3 saturation probe observed bounded in-flight reads (peak=\(maxObservedInFlight))",
                    &problems)
         }
@@ -1837,6 +1956,8 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                        "H-14: partial clearAll retains only the surviving locked day in cache/queries", &problems)
 
                 _ = chflags(lockedURL.path, 0)
+            } else {
+                problems.append("H-14: failed to mark the partial deletion fixture immutable (errno=\(errno))")
             }
             do {
                 _ = try failArchive.clearAll()
@@ -1844,6 +1965,68 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                        "H-14: archive clears completely once permissions/flags are restored", &problems)
             } catch {
                 problems.append("H-14: final clearAll should succeed: \(error)")
+            }
+
+            // A warm cache is not evidence that a failed filename still holds the same data.
+            do {
+                let dir = scratch.appendingPathComponent("invalid-survivor", isDirectory: true)
+                let archive = AgentActivityArchive(directory: dir, calendar: cal)
+                try archive.append(makeInterval(start: old120Start))
+                try archive.append(makeInterval(start: todayStart))
+                let oldFile = dir.appendingPathComponent("\(old120Day).jsonl")
+                let currentFile = dir.appendingPathComponent("\(todayDay).jsonl")
+                try fm.removeItem(at: oldFile)
+                try fm.createDirectory(at: oldFile, withIntermediateDirectories: false)
+                let pruned = archive.prune(now: todayStart)
+                expect(pruned.failedDays == [old120Day] && archive.intervals(in: wideBounds).count == 1,
+                       "H-14: prune evicts cached contents when a day becomes a directory", &problems)
+                try fm.removeItem(at: oldFile)
+                try fm.removeItem(at: currentFile)
+                guard mkfifo(currentFile.path, 0o600) == 0 else {
+                    return problems + ["H-14: failed to prepare FIFO survivor fixture"]
+                }
+                do {
+                    try archive.clearAll(clearedAt: todayStart)
+                    problems.append("H-14: a FIFO must fail the clear")
+                } catch AgentActivityArchiveError.deletionFailed(let days, _) {
+                    expect(days == [todayDay] && archive.hasStoredDays && archive.intervals(in: wideBounds).isEmpty
+                           && archive.readClearedAt() == todayStart,
+                           "H-14: a refused entry stays retryable without exposing stale intervals", &problems)
+                }
+
+                try fm.removeItem(at: currentFile)
+                let added = makeInterval(start: todayStart, sid: "added-during-clear")
+                archive.afterDayDeletionForTesting = {
+                    try AgentActivityArchive(directory: dir, calendar: cal).append(added)
+                }
+                do {
+                    try archive.clearAll(clearedAt: todayStart)
+                    problems.append("H-14: a new day during deletion must keep clear retryable")
+                } catch AgentActivityArchiveError.deletionFailed(let days, _) {
+                    expect(days == [todayDay] && archive.intervals(in: wideBounds) == [added],
+                           "H-14: reload the actual surviving file instead of the former cached day", &problems)
+                }
+
+                let original = scratch.appendingPathComponent("clear-original", isDirectory: true)
+                let moved = scratch.appendingPathComponent("clear-moved", isDirectory: true)
+                let anchored = AgentActivityArchive(directory: original, calendar: cal)
+                try anchored.append(makeInterval(start: todayStart))
+                let replacement = makeInterval(start: todayStart, sid: "replacement")
+                anchored.afterDayDeletionForTesting = {
+                    try fm.moveItem(at: original, to: moved)
+                    try AgentActivityArchive(directory: original, calendar: cal).append(replacement)
+                }
+                do {
+                    try anchored.clearAll(clearedAt: todayStart)
+                    problems.append("H-14: a replaced archive directory cannot report clear success")
+                } catch AgentActivityArchiveError.invalidDirectory {
+                    let deleted = AgentActivityArchive(directory: moved, calendar: cal)
+                    expect(!deleted.hasStoredDays && deleted.readClearedAt() == todayStart
+                           && anchored.readClearedAt() == nil && anchored.intervals(in: wideBounds) == [replacement],
+                           "H-14: deletion and persistence stay on the original directory only", &problems)
+                }
+            } catch {
+                problems.append("H-14: failed survivor or directory replacement fixture: \(error)")
             }
 
             // 2. Engine clearRecordedIntervals(at:) & Model clearRecordedActivity():
@@ -1926,11 +2109,47 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                    "H-14: failed clear sets clearHistoryError and reloads surviving intervals honestly", &problems)
             _ = chmod(modelDir.path, 0o700)
             model.requestClearRecordedActivity()
-            expect(model.clearHistoryError == nil && model.pendingClearHistoryConfirmation,
-                   "H-14: requestClearRecordedActivity resets clearHistoryError and opens confirmation", &problems)
+            expect(model.clearHistoryError != nil && model.pendingClearHistoryConfirmation,
+                   "H-14: retry keeps the clear error while awaiting confirmation", &problems)
             model.confirmClearRecordedActivity()
             expect(model.clearHistoryError == nil && !model.hasStoredHistory,
                    "H-14: successful confirmClearRecordedActivity clears history and error", &problems)
+
+            // With adapters off and deletion complete, the error alone hosts the retry dialog.
+            do {
+                let dir = scratch.appendingPathComponent("boundary-failure", isDirectory: true)
+                let archive = AgentActivityArchive(directory: dir, calendar: cal)
+                try archive.append(makeInterval(start: todayStart))
+                let boundary = dir.appendingPathComponent(".clear-boundary.json")
+                try fm.createDirectory(at: boundary, withIntermediateDirectories: false)
+                let retrySuite = "fc-selftest-h14-retry-\(UUID().uuidString)"
+                defer { MemoryDefaults.remove(named: retrySuite) }
+                guard let retryDefaults = MemoryDefaults.suite(named: retrySuite) else {
+                    return problems + ["H-14: could not create isolated retry preferences"]
+                }
+                let retry = AgentActivityModel(
+                    preferences: AgentActivityPreferences(defaults: retryDefaults),
+                    archive: archive, socketURL: nil, startsReceiver: false, now: { at(10) })
+                defer { retry.shutdown() }
+                expect(!retry.clearRecordedActivity() && !retry.hasStoredHistory && !retry.isMasterEnabled,
+                       "H-14: boundary failure leaves no day files or enabled adapters", &problems)
+                retry.requestClearRecordedActivity()
+                expect(retry.pendingClearHistoryConfirmation && retry.clearHistoryError != nil
+                       && AgentAdaptersPanelVisibility.showsClearHistory(for: retry)
+                       && AgentAdaptersPanelVisibility.showsMASClearHistory(for: retry),
+                       "H-14: both error-only confirmation hosts stay mounted", &problems)
+                retry.cancelClearRecordedActivity()
+                expect(!retry.pendingClearHistoryConfirmation && retry.clearHistoryError != nil,
+                       "H-14: cancelling retry retains the failure", &problems)
+                try fm.removeItem(at: boundary)
+                retry.requestClearRecordedActivity()
+                retry.confirmClearRecordedActivity()
+                expect(retry.clearHistoryError == nil && !retry.pendingClearHistoryConfirmation
+                       && archive.readClearedAt() == at(10),
+                       "H-14: successful retry persists the boundary and dismisses the error", &problems)
+            } catch {
+                problems.append("H-14: failed to set up boundary retry fixture: \(error)")
+            }
 
             // Defect #5: Delayed pre-clear approval arriving in a NEW post-clear receiver batch
             // must never resurrect pre-clear wait or working time.
@@ -2432,6 +2651,10 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                        "H-14: mixed known + unknown stored sites report accurate storedSiteCount, unknownStoredSiteCount, and caption",
                        &problems)
 
+                mixedRig.model.forget("docs.swift.org")
+                expect(mixedRig.model.storedSiteCount == 1 && mixedRig.model.unknownStoredSiteCount == 1,
+                       "H-14: forgetting one known site preserves unknown kinds", &problems)
+                mixedRig.settings.remember("docs.swift.org", as: .documentation)
                 var bulk = SiteSignalBulkForgetConfirmation()
                 bulk.request(for: mixedRig.model)
                 expect(bulk.isPresented
@@ -2497,6 +2720,10 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                        && unknownOnlyRig.defaults.dictionary(forKey: SiteSignalSettings.sitesKey) == nil
                        && unknownOnlyRig.model.remembers,
                        "H-14: bulk forget clears unknown-kind-only dictionary while preserving Remember toggle",
+                       &problems)
+                expect(!SiteSignalPanelVisibility.showsForgetSitesAction(for: unknownOnlyRig.model)
+                       && SiteSignalPanelVisibility.showsRememberToggle(for: unknownOnlyRig.model),
+                       "H-14: with no remaining sites, Remember can still be turned off but bulk delete is hidden",
                        &problems)
                 unknownOnlyRig.settings.setRemembers(false)
                 expect(!SiteSignalPanelVisibility.showsPanel(for: unknownOnlyRig.model)

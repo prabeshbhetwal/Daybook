@@ -70,6 +70,7 @@ struct AgentHistoryAdapterTotals: Equatable {
 /// One wait Daybook can name. Duration is present only when the interval was proven.
 struct AgentHistoryWaitRow: Equatable, Identifiable {
     var id: String
+    let sessionKey: AgentSessionKey
     var toolName: String
     var workspaceName: String?
     var kindLabel: String
@@ -87,6 +88,11 @@ struct AgentHistoryWaitRow: Equatable, Identifiable {
     var adapterID: String = ""
 
     var isCustomAdapter: Bool { AgentAdapterRegistry.isCustomAdapterID(adapterID) }
+
+    func attentionItem(in items: [AgentAttentionItem]) -> AgentAttentionItem? {
+        guard outstanding else { return nil }
+        return items.first { $0.sessionKey == sessionKey && $0.adapterID == adapterID }
+    }
 }
 
 /// Per-tool wait totals. A tool with no proven wait is omitted, never shown as 0m.
@@ -248,6 +254,7 @@ enum AgentHistory {
             let live = max(0, now.timeIntervalSince(item.waitingSince))
             rows.append(AgentHistoryWaitRow(
                 id: "live|\(item.id)",
+                sessionKey: item.sessionKey,
                 toolName: item.providerDisplayName,
                 workspaceName: item.workspaceName,
                 kindLabel: item.primaryWaitKind.displayName,
@@ -265,6 +272,7 @@ enum AgentHistory {
             let proven = interval.certainty == .confirmed
             rows.append(AgentHistoryWaitRow(
                 id: interval.id.uuidString,
+                sessionKey: interval.sessionKey,
                 toolName: interval.providerDisplayName,
                 workspaceName: interval.workspace?.displayName,
                 kindLabel: kind?.displayName ?? "Waiting",

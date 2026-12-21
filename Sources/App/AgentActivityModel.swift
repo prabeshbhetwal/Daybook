@@ -599,7 +599,7 @@ final class AgentActivityModel: ObservableObject {
     #endif
 
     func requestClearRecordedActivity() {
-        clearHistoryError = nil
+        // A previous error may be the only reason the confirmation host is mounted.
         pendingClearHistoryConfirmation = true
     }
 
@@ -620,39 +620,24 @@ final class AgentActivityModel: ObservableObject {
         let effectiveClearMoment = max(engine.historyClearedAt ?? .distantPast, clearMoment)
         bumpClearGeneration()
 
-        let clearAllError: Error?
-        do {
-            _ = try archive.clearAll()
-            clearAllError = nil
-        } catch {
-            clearAllError = error
+        engine.clearRecordedIntervals(at: effectiveClearMoment)
+        defer {
+            objectWillChange.send()
+            publishState()
         }
 
-        if let clearAllError {
-            try? archive.persistClearedAt(effectiveClearMoment)
-            clearHistoryError = "Could not delete all recorded agent history. Some files remain on disk."
-            Diagnostics.log("failed to clear agent activity history: \(clearAllError)")
-            engine.clearRecordedIntervals(at: effectiveClearMoment)
-            if let bounds = SessionRecord.dayBounds(clearMoment, calendar: calendar()) {
-                let remainingToday = archive.intervals(in: DateInterval(start: bounds.start, end: bounds.end))
-                engine.loadRecordedIntervals(remainingToday)
+        do {
+            try archive.clearAll(clearedAt: effectiveClearMoment)
+        } catch {
+            Diagnostics.log("failed to clear agent activity history: \(error)")
+            if case AgentActivityArchiveError.deletionFailed = error {
+                clearHistoryError = "Could not delete all recorded agent history. Some files remain on disk."
+            } else {
+                clearHistoryError = "Could not finish clearing recorded agent history on disk."
             }
-            objectWillChange.send()
-            publishState()
-            return false
-        }
-
-        do {
-            try archive.persistClearedAt(effectiveClearMoment)
-        } catch {
-            clearHistoryError = "Could not finish clearing recorded agent history on disk."
-            Diagnostics.log("failed to persist agent activity clear boundary: \(error)")
-            lastPruneFailureDay = nil
-            consecutivePruneFailures = 0
-            nextPruneRetryMonotonic = nil
-            engine.clearRecordedIntervals(at: effectiveClearMoment)
-            objectWillChange.send()
-            publishState()
+            if let bounds = SessionRecord.dayBounds(clearMoment, calendar: calendar()) {
+                engine.loadRecordedIntervals(archive.intervals(in: DateInterval(start: bounds.start, end: bounds.end)))
+            }
             return false
         }
 
@@ -660,9 +645,6 @@ final class AgentActivityModel: ObservableObject {
         lastPruneFailureDay = nil
         consecutivePruneFailures = 0
         nextPruneRetryMonotonic = nil
-        engine.clearRecordedIntervals(at: effectiveClearMoment)
-        objectWillChange.send()
-        publishState()
         return true
     }
 

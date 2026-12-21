@@ -5,9 +5,16 @@ import SwiftUI
 /// Keeps formatting testable and guarantees zero hard-coded provider switches.
 enum AgentAttentionPresentation {
     struct VerifiedSessionLink: Equatable {
+        let sessionKey: AgentSessionKey
         let url: URL
         let label: String
         let destination: String
+
+        func confirmedURL(in items: [AgentAttentionItem]) -> URL? {
+            guard let current = items.first(where: { $0.sessionKey == sessionKey }),
+                  AgentAttentionPresentation.verifiedSessionLink(for: current) == self else { return nil }
+            return url
+        }
     }
 
     static func verifiedSessionLink(for item: AgentAttentionItem) -> VerifiedSessionLink? {
@@ -18,6 +25,7 @@ enum AgentAttentionPresentation {
             return nil
         }
         return VerifiedSessionLink(
+            sessionKey: item.sessionKey,
             url: url,
             label: validated.label ?? "Open",
             destination: validated.destinationSummary
@@ -165,9 +173,10 @@ struct AgentAttentionCard: View {
         ) {
             if let pending = pendingLinkConfirmation {
                 Button("Open \(pending.destination)") {
-                    let url = pending.url
                     pendingLinkConfirmation = nil
-                    NSWorkspace.shared.open(url)
+                    if let url = pending.confirmedURL(in: store.agentAttentionItems) {
+                        NSWorkspace.shared.open(url)
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {
@@ -311,9 +320,10 @@ struct AgentAttentionStrip: View {
         ) {
             if let pending = pendingLinkConfirmation {
                 Button("Open \(pending.destination)") {
-                    let url = pending.url
                     pendingLinkConfirmation = nil
-                    NSWorkspace.shared.open(url)
+                    if let url = pending.confirmedURL(in: store.agentAttentionItems) {
+                        NSWorkspace.shared.open(url)
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {

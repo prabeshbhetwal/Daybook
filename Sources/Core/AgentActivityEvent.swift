@@ -273,8 +273,16 @@ struct AgentSessionKey: Codable, Equatable, Hashable {
         return provider
     }
 
+    // Opaque identifiers can contain any separator. Frame each field by its
+    // byte count after normalization so equal Swift strings have the same ID.
+    fileprivate static func framed(_ value: String) -> String {
+        let normalized = value.precomposedStringWithCanonicalMapping
+        return "\(normalized.utf8.count):\(normalized)"
+    }
+
     var storageKey: String {
-        "\(effectiveAdapterNamespace)|\(provider)|\(mode.rawValue)|\(sourceInstance)|\(sessionID)"
+        [effectiveAdapterNamespace, provider, mode.rawValue, sourceInstance, sessionID]
+            .map(Self.framed).joined()
     }
 
     static func == (lhs: AgentSessionKey, rhs: AgentSessionKey) -> Bool {
@@ -361,8 +369,8 @@ struct AgentActivityEvent: Codable, Equatable {
             "fp",
             sessionKey.storageKey,
             eventType.rawValue,
-            turnID ?? "",
-            requestID ?? "",
+            AgentSessionKey.framed(turnID ?? ""),
+            AgentSessionKey.framed(requestID ?? ""),
             waitKind?.rawValue ?? "",
             resolution?.rawValue ?? "",
             endReason?.rawValue ?? "",

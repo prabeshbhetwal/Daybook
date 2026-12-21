@@ -43,9 +43,10 @@ struct AgentHistoryView: View {
         ) {
             if let pending = pendingLinkConfirmation {
                 Button("Open \(pending.destination)") {
-                    let url = pending.url
                     pendingLinkConfirmation = nil
-                    NSWorkspace.shared.open(url)
+                    if let url = pending.confirmedURL(in: store.agentAttentionItems) {
+                        NSWorkspace.shared.open(url)
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {
@@ -344,7 +345,7 @@ struct AgentHistoryView: View {
     }
 
     private func outstandingWaitRow(_ wait: AgentHistoryWaitRow) -> some View {
-        let item = store.agentAttentionItems.first(where: { "live|\($0.id)" == wait.id })
+        let item = wait.attentionItem(in: store.agentAttentionItems)
         let verifiedLink = item.flatMap { AgentAttentionPresentation.verifiedSessionLink(for: $0) }
         let spokenBadge = wait.isCustomAdapter ? ". Custom tool" : ""
         return HStack(alignment: .top, spacing: Tokens.Space.s) {

@@ -63,7 +63,7 @@ final class AgentActivityArchive {
         guard let opened = try? JournalFile.openVerifiedDirectoryWithIdentity(
             at: directory,
             createIfMissing: false) else {
-            invalidateCacheForMissingOrInvalidDirectory()
+            invalidateCache()
             return false
         }
         defer { close(opened.fd) }
@@ -77,7 +77,7 @@ final class AgentActivityArchive {
         guard let opened = try? JournalFile.openVerifiedDirectoryWithIdentity(
             at: directory,
             createIfMissing: false) else {
-            invalidateCacheForMissingOrInvalidDirectory()
+            invalidateCache()
             return nil
         }
         defer { close(opened.fd) }
@@ -88,45 +88,19 @@ final class AgentActivityArchive {
     /// Durably persists a monotonic clear boundary to `.clear-boundary.json` inside
     /// the verified private archive directory using descriptor-relative atomic write
     /// (`openat(O_CREAT|O_EXCL)` + `fsync` + `renameat`).
-    func persistClearedAt(_ date: Date) throws {
-        let opened: (fd: Int32, identity: JournalFile.DirectoryIdentity)
-        do {
-            let existingDir = try JournalFile.openVerifiedDirectoryWithIdentity(at: directory, createIfMissing: false)
-            var dirSt = stat()
-            if fstat(existingDir.fd, &dirSt) == 0, (dirSt.st_mode & 0o077) != 0 {
-                let tightened = dirSt.st_mode & 0o700
-                guard Self.retryOnEINTR({ fchmod(existingDir.fd, tightened) }) == 0 else {
-                    let err = errno
-                    close(existingDir.fd)
-                    throw JournalFile.POSIXFileError.systemError(
-                        operation: "fchmod",
-                        path: JournalFile.cleanPath(for: directory),
-                        code: err)
-                }
-            }
-            opened = existingDir
-        } catch JournalFile.POSIXFileError.systemError(_, _, let code) where code == ENOENT {
-            do {
-                opened = try JournalFile.ensurePrivateDirectoryWithIdentity(at: directory, mode: 0o700)
-            } catch JournalFile.POSIXFileError.invalidDirectory(let path) {
-                invalidateCacheForMissingOrInvalidDirectory()
-                throw AgentActivityArchiveError.invalidDirectory(path)
-            } catch {
-                invalidateCacheForMissingOrInvalidDirectory()
-                throw error
-            }
-        } catch JournalFile.POSIXFileError.invalidDirectory(let path) {
-            invalidateCacheForMissingOrInvalidDirectory()
-            throw AgentActivityArchiveError.invalidDirectory(path)
-        } catch {
-            invalidateCacheForMissingOrInvalidDirectory()
-            throw error
+    private func persistClearedAt(_ date: Date, inDirFD dirFD: Int32) throws {
+        var dirSt = stat()
+        guard fstat(dirFD, &dirSt) == 0 else {
+            throw JournalFile.POSIXFileError.systemError(operation: "fstat", path: Self.folderName, code: errno)
         }
-        defer { close(opened.fd) }
-        syncDirectoryIdentity(opened.identity)
+        // Never add owner permissions when the directory was made read-only.
+        if (dirSt.st_mode & 0o077) != 0,
+           Self.retryOnEINTR({ fchmod(dirFD, dirSt.st_mode & 0o700) }) != 0 {
+            throw JournalFile.POSIXFileError.systemError(operation: "fchmod", path: Self.folderName, code: errno)
+        }
 
         var existingSt = stat()
-        if fstatat(opened.fd, Self.clearBoundaryFileName, &existingSt, AT_SYMLINK_NOFOLLOW) == 0 {
+        if fstatat(dirFD, Self.clearBoundaryFileName, &existingSt, AT_SYMLINK_NOFOLLOW) == 0 {
             guard (existingSt.st_mode & S_IFMT) == S_IFREG,
                   existingSt.st_nlink == 1,
                   existingSt.st_uid == geteuid() else {
@@ -139,13 +113,13 @@ final class AgentActivityArchive {
                 code: errno)
         }
 
-        let existing = readClearedAt(inDirFD: opened.fd)
+        let existing = readClearedAt(inDirFD: dirFD)
         let effective = max(existing ?? .distantPast, date)
         let payload = try JSONEncoder().encode(ClearBoundaryDocument(clearedAt: effective.timeIntervalSince1970))
 
         let tmpName = ".clear-boundary.\(UUID().uuidString).tmp"
         let tmpFD = Self.retryOnEINTR {
-            openat(opened.fd, tmpName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            openat(dirFD, tmpName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         }
         guard tmpFD >= 0 else {
             throw JournalFile.POSIXFileError.systemError(operation: "openat", path: tmpName, code: errno)
@@ -156,7 +130,7 @@ final class AgentActivityArchive {
         defer {
             if tmpOpen { close(tmpFD) }
             if tmpUnrenamed {
-                _ = unlinkat(opened.fd, tmpName, 0)
+                _ = unlinkat(dirFD, tmpName, 0)
             }
         }
 
@@ -182,14 +156,16 @@ final class AgentActivityArchive {
             throw JournalFile.POSIXFileError.systemError(operation: "close", path: tmpName, code: errno)
         }
 
-        guard Self.retryOnEINTR({ renameat(opened.fd, tmpName, opened.fd, Self.clearBoundaryFileName) }) == 0 else {
+        guard Self.retryOnEINTR({ renameat(dirFD, tmpName, dirFD, Self.clearBoundaryFileName) }) == 0 else {
             throw JournalFile.POSIXFileError.systemError(
                 operation: "renameat",
                 path: Self.clearBoundaryFileName,
                 code: errno)
         }
         tmpUnrenamed = false
-        _ = Self.retryOnEINTR { fsync(opened.fd) }
+        guard Self.retryOnEINTR({ fsync(dirFD) }) == 0 else {
+            throw JournalFile.POSIXFileError.systemError(operation: "fsync", path: Self.folderName, code: errno)
+        }
     }
 
     /// Appends one sanitized interval to its local-day JSONL file (`0700` dir, `0600` file).
@@ -198,10 +174,10 @@ final class AgentActivityArchive {
         do {
             opened = try JournalFile.ensurePrivateDirectoryWithIdentity(at: directory, mode: 0o700)
         } catch JournalFile.POSIXFileError.invalidDirectory(let path) {
-            invalidateCacheForMissingOrInvalidDirectory()
+            invalidateCache()
             throw AgentActivityArchiveError.invalidDirectory(path)
         } catch {
-            invalidateCacheForMissingOrInvalidDirectory()
+            invalidateCache()
             throw error
         }
         defer { close(opened.fd) }
@@ -230,7 +206,7 @@ final class AgentActivityArchive {
         guard let opened = try? JournalFile.openVerifiedDirectoryWithIdentity(
             at: directory,
             createIfMissing: false) else {
-            invalidateCacheForMissingOrInvalidDirectory()
+            invalidateCache()
             return []
         }
         defer { close(opened.fd) }
@@ -255,16 +231,16 @@ final class AgentActivityArchive {
         do {
             opened = try JournalFile.openVerifiedDirectoryWithIdentity(at: directory, createIfMissing: false)
         } catch JournalFile.POSIXFileError.systemError(_, _, let code) where code == ENOENT {
-            invalidateCacheForMissingOrInvalidDirectory()
+            invalidateCache()
             lastPruneError = nil
             return PruneOutcome(removed: 0, failedDays: [], error: nil)
         } catch JournalFile.POSIXFileError.invalidDirectory(let path) {
-            invalidateCacheForMissingOrInvalidDirectory()
+            invalidateCache()
             let wrapped = AgentActivityArchiveError.invalidDirectory(path)
             lastPruneError = wrapped
             return PruneOutcome(removed: 0, failedDays: [], error: wrapped)
         } catch {
-            invalidateCacheForMissingOrInvalidDirectory()
+            invalidateCache()
             lastPruneError = error
             return PruneOutcome(removed: 0, failedDays: [], error: error)
         }
@@ -303,9 +279,10 @@ final class AgentActivityArchive {
             }
         }
 
-        let remainingSet = Set(remainingNames)
+        // Failed names remain retryable, but the entry may have been replaced.
+        let reusableDays = Set(remainingNames).subtracting(failedDays)
         let beforeFilterCount = cache.count
-        cache = cache.filter { remainingSet.contains($0.key) }
+        cache = cache.filter { reusableDays.contains($0.key) }
         cachedDayNames = remainingNames.sorted()
         if removed > 0 || cache.count != beforeFilterCount {
             revision += 1
@@ -319,63 +296,77 @@ final class AgentActivityArchive {
         return PruneOutcome(removed: removed, failedDays: [], error: nil)
     }
 
-    /// Deletes all recorded agent activity files immediately (honouring user reset/clear).
-    /// Retains any files whose deletion failed in `cachedDayNames` and `cache`
-    /// and throws `AgentActivityArchiveError.deletionFailed`.
+    #if DAYBOOK_VERIFICATION
+    var afterDayDeletionForTesting: (() throws -> Void)?
+    #endif
+
+    /// Delete and publish the optional clear boundary through one directory handle.
+    /// Even a partial deletion fences delayed events, but still reports failed days.
     @discardableResult
-    func clearAll() throws -> Int {
+    func clearAll(clearedAt: Date? = nil) throws -> Int {
+        // A filename alone cannot prove the cached contents survived a clear.
+        // Reload surviving intervals through JournalFile on the next query.
+        invalidateCache()
+        revision += 1
         let opened: (fd: Int32, identity: JournalFile.DirectoryIdentity)
         do {
-            opened = try JournalFile.openVerifiedDirectoryWithIdentity(at: directory, createIfMissing: false)
-        } catch JournalFile.POSIXFileError.systemError(_, _, let code) where code == ENOENT {
-            let hadCached = !cache.isEmpty || !(cachedDayNames ?? []).isEmpty
-            invalidateCacheForMissingOrInvalidDirectory()
-            if hadCached { revision += 1 }
+            opened = try JournalFile.openVerifiedDirectoryWithIdentity(
+                at: directory, createIfMissing: clearedAt != nil)
+        } catch JournalFile.POSIXFileError.systemError(_, _, let code) where code == ENOENT && clearedAt == nil {
             return 0
         } catch JournalFile.POSIXFileError.invalidDirectory(let path) {
-            invalidateCacheForMissingOrInvalidDirectory()
             throw AgentActivityArchiveError.invalidDirectory(path)
-        } catch {
-            invalidateCacheForMissingOrInvalidDirectory()
-            throw error
         }
         defer { close(opened.fd) }
         syncDirectoryIdentity(opened.identity)
 
-        let allNames = try readDayNames(fromDirFD: opened.fd)
         var removed = 0
-        var remainingNames: [String] = []
         var failedDays: [String] = []
         var firstError: Error?
-
-        for name in allNames {
+        for name in try readDayNames(fromDirFD: opened.fd) {
             switch unlinkVerifiedDayFile(named: "\(name).jsonl", inDirFD: opened.fd) {
             case .removed:
-                cache[name] = nil
                 removed += 1
             case .alreadyMissing:
-                cache[name] = nil
+                continue
             case .failed(let error):
-                remainingNames.append(name)
                 failedDays.append(name)
                 if firstError == nil { firstError = error }
             }
         }
-
-        let beforeEvictionCount = cache.count
-        if firstError == nil {
-            cache.removeAll()
-            cachedDayNames = []
-        } else {
-            let remainingSet = Set(remainingNames)
-            cache = cache.filter { remainingSet.contains($0.key) }
-            cachedDayNames = remainingNames.sorted()
+        cachedDayNames = failedDays
+        #if DAYBOOK_VERIFICATION
+        try afterDayDeletionForTesting?()
+        #endif
+        if let clearedAt {
+            do {
+                try persistClearedAt(clearedAt, inDirFD: opened.fd)
+            } catch {
+                // Preserve the more specific deletion failure if both operations failed.
+                if firstError == nil { throw error }
+            }
         }
-        if removed > 0 || cache.count != beforeEvictionCount {
-            revision += 1
+
+        // Re-walk the path only to verify the result, never to perform a write.
+        guard let current = try? JournalFile.openVerifiedDirectoryWithIdentity(at: directory) else {
+            invalidateCache()
+            throw AgentActivityArchiveError.invalidDirectory(JournalFile.cleanPath(for: directory))
+        }
+        defer { close(current.fd) }
+        guard current.identity == opened.identity else {
+            invalidateCache()
+            throw AgentActivityArchiveError.invalidDirectory(JournalFile.cleanPath(for: directory))
         }
         if let firstError {
             throw AgentActivityArchiveError.deletionFailed(failedDays: failedDays, underlying: firstError)
+        }
+        // The verification descriptor has a fresh enumeration offset. Catch
+        // days created during the clear before claiming the archive is empty.
+        let survivors = try readDayNames(fromDirFD: current.fd)
+        cachedDayNames = survivors
+        if let first = survivors.first {
+            throw AgentActivityArchiveError.deletionFailed(
+                failedDays: survivors, underlying: AgentActivityArchiveError.unexpectedEntry("\(first).jsonl"))
         }
         return removed
     }
@@ -390,7 +381,7 @@ final class AgentActivityArchive {
         }
     }
 
-    private func invalidateCacheForMissingOrInvalidDirectory() {
+    private func invalidateCache() {
         cache.removeAll()
         cachedDayNames = nil
         cachedDirectoryIdentity = nil
