@@ -69,7 +69,11 @@ struct StoryChromeBar: View {
                 backSlot
             }
             workspaceControls
-            insightsLink
+            if navigation.workspace == .history {
+                panelLink(.projects, symbol: "folder")
+                panelLink(.agents, symbol: "point.3.connected.trianglepath.dotted")
+            }
+            panelLink(.patterns, symbol: "chart.bar")
             if ChromeSessionControl.isShown(workspace: navigation.workspace) {
                 StorySessionControl(store: store,
                                     focus: $focusedControl,
@@ -226,16 +230,16 @@ struct StoryChromeBar: View {
         .accessibilityLabel("History")
     }
 
-    private var insightsLink: some View {
-        Button { navigation.openSheet(.patterns) } label: {
+    private func panelLink(_ panel: StorySheetKind, symbol: String) -> some View {
+        Button { navigation.openSheet(panel) } label: {
             ViewThatFits(in: .horizontal) {
-                toolbarActionLabel(title: "Insights", systemImage: "chart.bar", withWord: true)
-                toolbarActionLabel(title: "Insights", systemImage: "chart.bar", withWord: false)
+                toolbarActionLabel(title: panel.title, systemImage: symbol, withWord: true)
+                toolbarActionLabel(title: panel.title, systemImage: symbol, withWord: false)
             }
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
-        .help("Open Insights")
-        .accessibilityLabel("Insights")
+        .help("Open \(panel.title)")
+        .accessibilityLabel(panel.title)
     }
 
     @StateObject private var historyCalendarShown = BoolBox()

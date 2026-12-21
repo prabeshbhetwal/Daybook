@@ -334,6 +334,12 @@ struct StoryCanvas: View {
             // leading, and a jump settles in place.
             .id(readingKey)
             .transition(Tokens.Motion.transition(readingTransition, reduceMotion: reduceMotion))
+            if store.isToday {
+                Button("Review Today") { navigation.openSheet(.dailyReview) }
+                    .buttonStyle(StoryLinkStyle())
+                    .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                    .help("Review your sessions, notes and open decisions")
+            }
         }
         .padding(StoryStyle.columnInsets(for: density))
         .frame(maxWidth: .infinity, alignment: .topLeading)
