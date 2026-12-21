@@ -60,7 +60,20 @@ enum GoalCreditAndPowerLogChecks: CheckSuite {
             // must not keep that session's credit once it is gone.
             SelfTest.expectClose(store.storyRailDay(on: yesterday).goal.achieved, 50 * 60,
                                  "yesterday's rail goal while the session runs", &problems)
+            let goalRead = DailyProgressSnapshot()
+            let dayGoal: TimeInterval = 3_600
+            let summary = goalRead.reading(store: store, day: yesterday, target: dayGoal, includeSources: false)
+            let details = goalRead.reading(store: store, day: yesterday, target: dayGoal, includeSources: true)
+            expect(summary?.counted == 3_000 && details?.detail.totals == summary?.detail.totals,
+                   "the goal and its calculation must use the same past-day credit", &problems)
+            expect(summary?.detail.sources.isEmpty == true && details?.detail.sources.count == 1,
+                   "calculate session links only for the open goal calculation", &problems)
+            let today = goalRead.reading(store: store, day: clock.value, target: dayGoal, includeSources: false)
+            expect(today?.counted == 600, "the snapshot must reset when the selected day changes", &problems)
             engine.discard()
+            let afterDiscard = goalRead.reading(store: store, day: yesterday, target: dayGoal, includeSources: true)
+            expect(afterDiscard?.counted == 0 && afterDiscard?.detail.sources.isEmpty == true,
+                   "discarding a live session must clear both the goal and its linked sessions", &problems)
             SelfTest.expectClose(store.storyRailDay(on: yesterday).goal.achieved, 0,
                                  "yesterday's rail goal once the running session is discarded", &problems)
             return problems

@@ -67,27 +67,6 @@ extension View {
     }
 }
 
-/// A period's opening sentence, composed from figures the store already holds.
-/// Every clause is gated on its own evidence, so an empty period says it is
-/// empty rather than reading as a failure.
-enum StoryNarrative {
-    static func day(focused: TimeInterval, tracked: TimeInterval, sessions: Int,
-                    rest: TimeInterval, isToday: Bool) -> String {
-        if focused > 0 {
-            let count = sessions == 1 ? "one focus session" : "\(sessions) focus sessions"
-            return "\(isToday ? "You've logged" : "You logged") "
-                + "\(Tokens.preciseDuration(focused)) across \(count)."
-        }
-        if tracked > 0 {
-            return "You recorded \(Tokens.preciseDuration(tracked)) of app use, with no focus session."
-        }
-        if rest > 0 {
-            return "You recorded \(Tokens.preciseDuration(rest)) as a break, with no focus session."
-        }
-        return isToday ? "Nothing recorded yet today." : "No activity was recorded on this day."
-    }
-}
-
 /// The sentence a story opens with, and the plain figures under it. The
 /// headline is the day's own summary, never a generated claim.
 struct StoryHeadline: View {
@@ -138,12 +117,13 @@ struct StoryHeadline: View {
 
 struct DayStoryColumn: View {
     @ObservedObject var store: SessionStore
-    var openDestination: ((StorySheetKind) -> Void)? = nil
+    var nameSuggester: NameSuggester? = nil
+    var settings: SettingsModel? = nil
 
     var body: some View {
         ProjectedDayStoryColumn(store: store,
                                 projection: store.storyDayProjection(on: store.selectedDay),
-                                context: .main, openDestination: openDestination)
+                                context: .main, nameSuggester: nameSuggester, settings: settings)
     }
 }
 
@@ -161,7 +141,8 @@ struct ProjectedDayStoryColumn: View {
     let context: DayStoryContext
     /// History reads the day: no Start again, Remove, Pause or Stop.
     var isHistory = false
-    var openDestination: ((StorySheetKind) -> Void)? = nil
+    var nameSuggester: NameSuggester? = nil
+    var settings: SettingsModel? = nil
     @StateObject private var disclosure = StoryDisclosureState()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openWindow) private var openWindow
@@ -193,18 +174,7 @@ struct ProjectedDayStoryColumn: View {
                 }
             }
             if context == .main {
-                VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                    if projection.focused > 0 {
-                        GoalExplanation(store: store, day: projection.date, overview: projection, facts: facts)
-                            .id(projection.id)
-                    } else {
-                        StoryHeadline(eyebrow: isHistory ? "" : Tokens.longDate(projection.date),
-                                      sentence: sentence, facts: facts)
-                    }
-                    if !isHistory, projection.isCurrentDay, let openDestination {
-                        DaybookDestinations(open: openDestination)
-                    }
-                }
+                dayMasthead(expandable: expandable)
             } else if !facts.isEmpty {
                 Text(facts.joined(separator: "  ·  "))
                     .font(Tokens.Typography.body)
@@ -224,62 +194,40 @@ struct ProjectedDayStoryColumn: View {
                 }
             }
             StoryCorrectionNotice(store: store)
-            if !projection.summaryFacts.isEmpty {
-                let summaryOpen = disclosure.ids.contains(Self.summaryKey)
-                VStack(alignment: .leading, spacing: Tokens.Space.s) {
-                    HStack(alignment: .center, spacing: Tokens.Space.s) {
-                        Button {
-                            withAnimation(Tokens.Motion.animation(
-                                summaryOpen ? Tokens.Motion.dismiss : Tokens.Motion.reveal,
-                                reduceMotion: reduceMotion)) {
-                                if summaryOpen { disclosure.ids.remove(Self.summaryKey) }
-                                else { disclosure.ids.insert(Self.summaryKey) }
-                            }
-                        } label: {
-                            HStack(spacing: 6.zoomed) {
-                                Image(systemName: "chevron.right")
-                                    .font(Tokens.Typography.caption)
-                                    .rotationEffect(.degrees(summaryOpen ? 90 : 0))
-                                Text(Self.measurementTitle(isToday: projection.isCurrentDay))
-                                Spacer(minLength: 0)
-                            }
-                            .font(Tokens.Typography.label)
-                            .padding(.horizontal, Tokens.Space.s)
-                            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
-                        .padding(.horizontal, -Tokens.Space.s)
-                        .accessibilityValue(summaryOpen ? "Expanded" : "Collapsed")
-                        if !expandable.isEmpty {
-                            StoryExpandAllControl(disclosure: disclosure, ids: expandable)
-                                .frame(height: AccessibilityMetrics.minimumTargetSize)
-                        }
-                    }
-                    if summaryOpen {
-                        VStack(alignment: .leading, spacing: 6.zoomed) {
-                            ForEach(Array(projection.summaryFacts.enumerated()), id: \.offset) { _, fact in
-                                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
-                                    Text("•").accessibilityHidden(true)
-                                    Text(fact)
-                                        .font(Tokens.Typography.body)
-                                        .foregroundStyle(StoryStyle.supportingInk)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                        .transition(Tokens.Motion.transition(Tokens.Motion.unfold, reduceMotion: reduceMotion))
-                    }
+            if context == .underRow, !expandable.isEmpty {
+                HStack {
+                    if !projection.summaryFacts.isEmpty { measurementControl(showsTitle: false) }
+                    Spacer(minLength: 0)
+                    if !expandable.isEmpty { expandAll(expandable) }
                 }
                 .coachAnchor(.measured)
-            } else if !expandable.isEmpty {
-                HStack {
-                    Spacer(minLength: 0)
-                    StoryExpandAllControl(disclosure: disclosure, ids: expandable)
+            }
+            if disclosure.ids.contains(Self.summaryKey) {
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    ForEach(Array(projection.summaryFacts.enumerated()), id: \.offset) { _, fact in
+                        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                            Text("•").accessibilityHidden(true)
+                            Text(fact)
+                                .font(Tokens.Typography.body)
+                                .foregroundStyle(StoryStyle.supportingInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
+                .transition(Tokens.Motion.transition(Tokens.Motion.unfold, reduceMotion: reduceMotion))
             }
             DayStory(store: store, projection: projection, isHistory: isHistory, opened: disclosure)
                 .coachAnchor(.storyColumn)
+            if projection.isCurrentDay, !isHistory, let settings {
+                NameCategoryNotice(store: store, settings: settings)
+            }
+            if projection.isCurrentDay, !isHistory, let nameSuggester {
+                NameSuggestionNotice(suggester: nameSuggester, store: store, chronology: projection.chronology)
+                    .task(id: store.nameSuggestionKey) { nameSuggester.refresh() }
+                    .onChange(of: store.appleIntelligenceEnabled) { _, enabled in
+                        if enabled { nameSuggester.refresh() } else { nameSuggester.cancelAll() }
+                    }
+            }
         }
         // Said from the column, which is always there: the notice itself
         // exists only while it has something to say.
@@ -288,14 +236,64 @@ struct ProjectedDayStoryColumn: View {
         .storyRenderEvidence(.dayStory)
     }
 
-    /// A focus-led sentence; the longer evidence narrative remains available
-    /// below the chronology rather than overwhelming the headline.
-    private var sentence: String {
-        StoryNarrative.day(focused: projection.focused,
-                           tracked: projection.tracked,
-                           sessions: projection.focusSessionCount,
-                           rest: projection.recordedBreakSeconds,
-                           isToday: projection.isCurrentDay)
+    private func dayMasthead(expandable: [String]) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Tokens.Space.s) {
+                dateHeading.fixedSize()
+                Spacer(minLength: Tokens.Space.s)
+                mastheadActions(expandable, showsMeasurementTitle: true)
+            }
+            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                dateHeading
+                mastheadActions(expandable, showsMeasurementTitle: false)
+            }
+        }
+        .coachAnchor(.measured)
+    }
+
+    private var dateHeading: some View {
+        Text(Tokens.longDate(projection.date))
+            .font(Tokens.Typography.heading)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func mastheadActions(_ expandable: [String], showsMeasurementTitle: Bool) -> some View {
+        HStack(spacing: Tokens.Space.s) {
+            if !projection.summaryFacts.isEmpty { measurementControl(showsTitle: showsMeasurementTitle) }
+            if !expandable.isEmpty { expandAll(expandable) }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func expandAll(_ expandable: [String]) -> some View {
+        StoryExpandAllControl(disclosure: disclosure, ids: expandable)
+            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+    }
+
+    private func measurementControl(showsTitle: Bool) -> some View {
+        let isOpen = disclosure.ids.contains(Self.summaryKey)
+        let title = Self.measurementTitle(isToday: projection.isCurrentDay)
+        return Button {
+            withAnimation(Tokens.Motion.animation(isOpen ? Tokens.Motion.dismiss : Tokens.Motion.reveal,
+                                                  reduceMotion: reduceMotion)) {
+                if isOpen { disclosure.ids.remove(Self.summaryKey) }
+                else { disclosure.ids.insert(Self.summaryKey) }
+            }
+        } label: {
+            HStack(spacing: Tokens.Space.xs) {
+                Image(systemName: isOpen ? "info.circle.fill" : "info.circle")
+                    .font(Tokens.Typography.control)
+                if showsTitle { Text(title).font(Tokens.Typography.label) }
+            }
+            .padding(.horizontal, Tokens.Space.xs)
+            .frame(minWidth: AccessibilityMetrics.minimumTargetSize,
+                   minHeight: AccessibilityMetrics.minimumTargetSize)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
     }
 
     private var facts: [String] {

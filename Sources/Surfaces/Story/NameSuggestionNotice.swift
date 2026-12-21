@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Under the category tidy-up on today's tile: an unnamed session with a name
+/// At the end of Today’s timeline: an unnamed session with a name
 /// on offer, one of the person's earlier names or a fresh one the on-device
 /// model worded. Name it renames the session and says so here, with Undo,
 /// because the session may be yesterday's and its own card is not on this
@@ -11,14 +11,24 @@ struct NameSuggestionNotice: View {
     @ObservedObject var suggester: NameSuggester
     /// Only for Undo; not observed, so the 1 Hz ticker does not redraw this.
     let store: SessionStore
+    let chronology: [StoryTimelineItem]
+
+    private var confirmationOutsideTimeline: (name: String, correctionID: UUID)? {
+        guard let named else { return nil }
+        let isInTimeline = chronology.contains {
+            if case .correction(let id, _, _) = $0 { return id == named.correctionID }
+            return false
+        }
+        return isInTimeline ? nil : named
+    }
     /// The last name taken with Name it, and the correction Undo reverses. It
     /// stays under the next offer until that one is acted on, or Today is left.
     @State private var named: (name: String, correctionID: UUID)?
 
     var body: some View {
-        if named != nil || suggester.current != nil {
+        if confirmationOutsideTimeline != nil || suggester.current != nil {
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
-                if let named { confirmation(named) }
+                if let confirmationOutsideTimeline { confirmation(confirmationOutsideTimeline) }
                 if let offer = suggester.current { offered(offer) }
             }
             // The switch turned off: nothing is drawn, the confirmation included.
@@ -47,7 +57,7 @@ struct NameSuggestionNotice: View {
                 Button("Name It") { named = suggester.accept(offer) ?? named }
                     .buttonStyle(StoryActionStyle(tint: Tokens.Palette.workType(offer.session.workType)))
                     .fixedSize()
-                    .accessibilityHint("Names this session “\(offer.name)”. Undo appears above.")
+                    .accessibilityHint("Names this session “\(offer.name)”. Undo is available after saving.")
                 Button("Keep as Is") { named = nil; suggester.keep(offer) }
                     .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
                     .fixedSize()

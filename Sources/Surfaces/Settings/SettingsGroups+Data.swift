@@ -40,6 +40,21 @@ extension SettingsGroups {
 
             backups
 
+            if let sessionStore {
+                SurfacePanel(title: "Sync and Sharing", layout: layout) {
+                    Text("Copy completed sessions between your Macs or share an activity summary with your team.")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                    DisclosureGroup("Manage sync and sharing", isExpanded: $showingSharing) {
+                        if showingSharing { SharingWorkspaceView(store: sessionStore) }
+                    }
+                    .onChange(of: highlightedPanel, initial: true) { _, panel in
+                        if panel == "Sync and Sharing" { showingSharing = true }
+                    }
+                }
+            }
+
             SurfacePanel(title: "Data folder", layout: layout) {
                 readOnlyRow("Location", value: dataFolderDisplayLabel)
                     .help(model.dataDirectoryURL.path)

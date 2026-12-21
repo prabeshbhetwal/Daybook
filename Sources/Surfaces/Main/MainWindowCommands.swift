@@ -14,7 +14,7 @@ struct MainWindowCommands: Commands {
     var body: some Commands {
         CommandMenu("Navigate") {
             // The day's story and History are the two places to read.
-            Button("Story") {
+            Button("Today") {
                 navigation.returnToStory()
                 revealMainWindow()
             }
@@ -49,7 +49,7 @@ struct MainWindowCommands: Commands {
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .nextDay))
                 .disabled(navigation.historyDayTarget(by: 1) == nil)
             Divider()
-            ForEach(StorySheetKind.destinations) { destination in
+            ForEach(StorySheetKind.readingPanels) { destination in
                 Button(destination.title) {
                     navigation.openSheet(destination)
                     revealMainWindow()

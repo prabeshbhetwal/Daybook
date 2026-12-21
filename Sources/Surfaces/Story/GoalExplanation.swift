@@ -1,84 +1,51 @@
 import SwiftUI
 
+/// A single calculation, opened from the goal card.
 struct GoalExplanation: View {
     @ObservedObject var store: SessionStore
-    let day: Date
-    var overview: StoryDayProjection? = nil
-    var facts: [String] = []
+    let reading: GoalReading
+    let onSelectSession: () -> Void
     @Environment(\.openSessionReport) private var openReport
-    @State private var expanded = false
-    @StateObject private var cache = ReadingCache()
-
-    private struct Key: Equatable {
-        let revision: SessionStore.EvidenceRevision
-        let minute: Int
-        let live: SessionStore.LiveSessionKey
-        let name: String
-        let policy: AgentGoalRule
-        let zone: TimeZone
-    }
-
-    /// The parent identifies each disclosure by local day. Reading this
-    /// cache has no published side effects during SwiftUI layout.
-    @MainActor private final class ReadingCache: ObservableObject {
-        private var key: Key?
-        private var last: GoalReading?
-
-        func reading(store: SessionStore, day: Date) -> GoalReading? {
-            let next = Key(revision: store.evidenceRevision, minute: store.liveMinuteTick,
-                           live: store.liveSessionKey, name: store.engine.sessionName,
-                           policy: store.engine.store.agentGoalRule, zone: .current)
-            if key != next {
-                last = store.goalReading(on: day)
-                key = next
-            }
-            return last
-        }
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.m) {
-            if let overview {
-                Button {
-                    expanded.toggle()
-                } label: {
-                    FocusDayHeader(day: overview, facts: facts, expanded: expanded)
-                }
-                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: StoryStyle.tileRadius))
-                .help("Show or hide the focus calculation and individual sessions")
-                .accessibilityHint("Show or hide the calculation and individual sessions")
-            } else {
-                Button { expanded.toggle() } label: {
-                    Label("What counted?", systemImage: expanded ? "chevron.down" : "chevron.right")
-                        .font(Tokens.Typography.label)
-                        .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTargetSize, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
-                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-            }
-            if expanded, let reading = cache.reading(store: store, day: day) {
-                let totals = reading.totals
-                VStack(alignment: .leading, spacing: Tokens.Space.s) {
-                    amount("In focus sessions", totals.logged)
+        let totals = reading.totals
+        ScrollView {
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                Text("What counted?")
+                    .font(Tokens.Typography.heading)
+                    .accessibilityAddTraits(.isHeader)
+                amount("In focus sessions", totals.logged)
+                if reading.hasUsageArchive {
+                    if totals.logged > 0 {
+                        TimingBar(segments: [
+                            .init("Your active time", totals.personal, StoryStyle.focus),
+                            .init("Additional agent credit", totals.additionalAgent, StoryStyle.action),
+                            .init("Outside the goal", totals.excluded, StoryStyle.line)
+                        ], height: 6.zoomed)
+                        .accessibilityHidden(true)
+                    }
                     amount("Your active time", totals.personal)
                     if totals.additionalAgent > 0 { amount("Additional agent credit", totals.additionalAgent) }
-                    amount("Counted towards goal", totals.personal + totals.additionalAgent)
                     if totals.excluded > 0 { amount("Outside the goal", totals.excluded) }
-                    Text(reading.hasUsageArchive
-                         ? "Shared minutes count once. Missing app activity and agent time outside your chosen rule can reduce credit."
-                         : "App records are unavailable. Daybook cannot verify goal credit.")
-                        .fixedSize(horizontal: false, vertical: true)
+                    Divider()
+                    amount("Counted towards goal", totals.personal + totals.additionalAgent)
+                    Text("Shared minutes count once. Credit depends on recorded app use and your agent time rule.")
                         .foregroundStyle(StoryStyle.supportingInk)
                     if reading.hasOverlap {
                         Text("Sessions overlap. The goal counts each moment once.")
-                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(StoryStyle.supportingInk)
                     }
-                    ForEach(reading.sources) { source in sourceButton(source) }
+                } else {
+                    Text("App records are unavailable. Daybook cannot verify goal credit.")
+                        .foregroundStyle(StoryStyle.supportingInk)
                 }
+                ForEach(reading.sources) { source in sourceButton(source) }
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(Tokens.Space.l)
         }
         .font(Tokens.Typography.body)
+        .frame(width: 340.zoomed, height: 330.zoomed)
     }
 
     private func sourceButton(_ source: GoalSource) -> some View {
@@ -89,6 +56,7 @@ struct GoalExplanation: View {
         let value = GoalAttribution.duration(source.credited)
         return Button {
             if let current = store.liveReportSession(matching: session), current.id == session.id {
+                onSelectSession()
                 openReport?(current)
             }
         } label: {

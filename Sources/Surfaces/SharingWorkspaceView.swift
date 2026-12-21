@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Sheet content for opt-in personal sync and team summaries. The coordinator
-/// hosts this view; nothing is sent or imported until the person asks.
+/// Settings controls for opt-in personal sync and team summaries. Transfers
+/// require a preview and explicit confirmation.
 struct SharingWorkspaceView: View {
     @ObservedObject var store: SessionStore
     @StateObject private var model: SharingWorkspaceModel
@@ -15,49 +15,26 @@ struct SharingWorkspaceView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: Tokens.Space.xl) {
-                    personalSection
-                    Divider()
-                    teamSection
-                }
-                .padding(Tokens.Space.xl)
-            }
-        }
-        .frame(minWidth: 520.zoomed, minHeight: 480.zoomed)
-        .background(Tokens.Colour.ground)
-        .zoomRoot()
-        .onAppear { model.reloadSettings() }
-        .announcesChanges(to: model.status ?? model.recoveryIssue)
-        .accessibilityElement(children: .contain)
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Text("Sharing")
-                .font(Tokens.Typography.title)
-                .accessibilityAddTraits(.isHeader)
-            Text("Daybook never syncs on its own and never uses a Daybook server. You choose a folder, preview what would change, then confirm.")
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: Tokens.Space.l) {
             if let status = model.status, status != model.recoveryIssue {
                 Text(status)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(model.statusIsError ? Tokens.Colour.danger : StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            personalSection
+            Divider()
+            teamSection
         }
-        .padding(Tokens.Space.xl)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, Tokens.Space.m)
+        .onAppear { model.reloadSettings() }
+        .announcesChanges(to: model.status ?? model.recoveryIssue)
+        .accessibilityElement(children: .contain)
     }
 
     private var personalSection: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
-            Text("Personal sync")
+            Text("Copy Between Macs")
                 .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
             Text("Copies completed sessions between your own Macs through iCloud Drive or another folder you pick. Notes stay off unless you include them. App use stays on this Mac.")

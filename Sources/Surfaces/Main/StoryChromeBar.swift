@@ -21,8 +21,9 @@ import SwiftUI
 //
 // The part of a native toolbar worth having is a menu command behind every
 // item, and each chrome action has one:
-//   Back to Story ......... Navigate > Story (⌘1)
+//   Back to Today ......... Navigate > Today (⌘1)
 //   History ............... Navigate > History (⌘2)
+//   Insights .............. Navigate > Insights
 //   Activity field, Start Focus, session pill
 //                           Navigate > Session Controls (⌘7), and the
 //                           Session menu (⌥⌘N, P, A, B, S)
@@ -68,6 +69,7 @@ struct StoryChromeBar: View {
                 backSlot
             }
             workspaceControls
+            insightsLink
             if ChromeSessionControl.isShown(workspace: navigation.workspace) {
                 StorySessionControl(store: store,
                                     focus: $focusedControl,
@@ -156,8 +158,8 @@ struct StoryChromeBar: View {
         ZStack {
             if navigation.workspace != .story {
                 IconButton(systemImage: "chevron.left",
-                           help: shortcuts.tooltip("Back to Story", for: .showStory),
-                           label: "Back to Story") {
+                           help: shortcuts.tooltip("Back to Today", for: .showStory),
+                           label: "Back to Today") {
                     navigation.returnToStory()
                 }
                 .transition(Tokens.Motion.transition(
@@ -222,6 +224,18 @@ struct StoryChromeBar: View {
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
         .help(shortcuts.tooltip("History", for: .showHistory))
         .accessibilityLabel("History")
+    }
+
+    private var insightsLink: some View {
+        Button { navigation.openSheet(.patterns) } label: {
+            ViewThatFits(in: .horizontal) {
+                toolbarActionLabel(title: "Insights", systemImage: "chart.bar", withWord: true)
+                toolbarActionLabel(title: "Insights", systemImage: "chart.bar", withWord: false)
+            }
+        }
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
+        .help("Open Insights")
+        .accessibilityLabel("Insights")
     }
 
     @StateObject private var historyCalendarShown = BoolBox()

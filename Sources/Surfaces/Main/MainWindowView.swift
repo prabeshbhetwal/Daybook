@@ -269,8 +269,6 @@ struct MainWindowView: View {
                     ProjectHistoryView(store: store)
                 case .patterns:
                     WorkPatternsView(store: store, settings: settings)
-                case .sharing:
-                    SharingWorkspaceView(store: store)
                 case .agents:
                     AgentHistoryView(store: store)
                 case .ask:
@@ -330,7 +328,7 @@ struct StoryCanvas: View {
 
     private var column: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
-            DayStoryColumn(store: store, openDestination: navigation.openSheet)
+            DayStoryColumn(store: store, nameSuggester: navigation.nameSuggester, settings: settings)
             // A new day is a new reading, so it is a new view: stepping
             // forward nudges it in from the trailing edge, back from the
             // leading, and a jump settles in place.
