@@ -29,11 +29,12 @@ extension SessionStore {
         return DailyReviewSnapshot(
             day: day,
             figuresLine: hasFocus ? dailyReviewFiguresLine(projection) : "",
-            recap: hasFocus ? dailyReviewRecap(place: place, projection: projection) : nil,
+            recap: hasFocus ? noteRecap(for: place, projection: projection) : nil,
             sessionRunning: current && !pending && (sessions.contains(where: \.isRunning) || engine.state != .idle),
             pendingAway: pending,
             dayIsCurrent: current,
-            unanswered: dailyReviewUnanswered(on: day, sessions: sessions, calendar: calendar),
+            unanswered: dailyReviewUnanswered(on: day, sessions: sessions, naming: reviewNamingTargets(projection),
+                                              calendar: calendar),
             corrections: dailyReviewCorrections(on: day, sessions: sessions, calendar: calendar),
             recovery: dailyReviewRecovery(),
             notes: dailyReviewNotes(sessions: sessions),
@@ -87,23 +88,16 @@ extension SessionStore {
                               goal: engine.store.dailyGoal, goalCredit: projection.goalCredit)
     }
 
-    private func dailyReviewRecap(place: HistoryPlace, projection: StoryDayProjection) -> DayRecap? {
-        let sessions = projection.sessions.compactMap { entry -> DaySession? in
-            if case .session(let session) = entry,
-               session.workType.countsAsFocus, session.worked > 0 { return session }
-            return nil
+    /// A digest row can join short stretches or mix named and unnamed
+    /// records. Offer only the exact stretch the editor will change.
+    private func reviewNamingTargets(_ projection: StoryDayProjection) -> [DaySession] {
+        projection.chronology.compactMap { item in
+            guard case .moment(.entry(.session(let stretch))) = item,
+                  !stretch.isRunning, stretch.workType.countsAsFocus,
+                  stretch.worked >= Self.nameSuggestionMinimumWorked,
+                  stretch.name.allSatisfy(\.isWhitespace) else { return nil }
+            return stretch
         }
-        guard !sessions.isEmpty else { return nil }
-        let typical = NoteBaseline.typical(noteEarlierDays(before: place.start))
-        let longest = storyLongestFocusStretch(in: place.span)
-            .map { NoteStretch(name: $0.name, start: $0.start, worked: $0.seconds) }
-        return DayRecap(NoteDayInput(date: place.start, isCurrent: noteIsCurrent(place), sessions: sessions,
-                                     sessionCount: projection.focusSessionCount, apps: projection.apps,
-                                     focused: projection.focused, goal: engine.store.dailyGoal,
-                                     goalCredit: projection.goalCredit,
-                                     typicalFocused: typical.focused, typicalStretch: typical.stretch,
-                                     typicalDays: typical.days, longestStretch: longest,
-                                     focusByPart: noteFocusByPart(place.span)))
     }
 
     /// Unanswered items without building the full snapshot, for the offer.
@@ -114,20 +108,19 @@ extension SessionStore {
         if engine.awayDecisions.contains(where: { !$0.isResolved && dailyReviewDayOverlaps($0.range, day: day, calendar: calendar) }) {
             return true
         }
-        let sessions = storyDayProjection(on: day, calendar: calendar).sessions.compactMap { entry -> DaySession? in
+        let projection = storyDayProjection(on: day, calendar: calendar)
+        if !reviewNamingTargets(projection).isEmpty { return true }
+        let sessions = projection.sessions.compactMap { entry -> DaySession? in
             if case .session(let session) = entry { return session }
             return nil
         }
-        if sessions.contains(where: {
-            !$0.isRunning && $0.name.allSatisfy(\.isWhitespace) && $0.workType.countsAsFocus && $0.worked > 0
-        }) { return true }
         return sessions.contains { correctionSuggestion(for: $0) != nil }
     }
 
     // MARK: - Unanswered
 
     private func dailyReviewUnanswered(on day: Date, sessions: [DaySession],
-                                       calendar: Calendar) -> [DailyReviewUnanswered] {
+                                       naming: [DaySession], calendar: Calendar) -> [DailyReviewUnanswered] {
         var items: [DailyReviewUnanswered] = []
         if calendar.isDate(day, inSameDayAs: now()), hasUnresolvedAwayDecision {
             let range = engine.pendingAwayRange ?? pendingAwayRange
@@ -156,8 +149,7 @@ extension SessionStore {
                 detail: "\(Tokens.timeRange(receipt.range.start, receipt.range.end)) · \(DurationText.compact(receipt.range.duration))",
                 link: .story))
         }
-        for session in sessions where !session.isRunning && session.name.allSatisfy(\.isWhitespace)
-            && session.workType.countsAsFocus && session.worked > 0 {
+        for session in naming {
             items.append(DailyReviewUnanswered(
                 id: "unnamed-\(session.id.uuidString)",
                 kind: .unnamedSession,

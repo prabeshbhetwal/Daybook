@@ -30,17 +30,31 @@ struct DayRecap: Equatable {
     let moreApps: Int
     let peak: Peak?
 
-    init(_ input: NoteDayInput) {
-        let compact = DurationText.compact
-        let difference = input.focused - input.typicalFocused
-        if input.typicalFocused > 0, abs(difference) >= 60 {
-            delta = Delta(isAbove: difference > 0,
-                          text: "\(compact(abs(difference))) \(difference > 0 ? "above" : "below") your typical "
-                              + compact(input.typicalFocused),
-                          detail: "The median of \(input.typicalDays) days with focus in your last \(NoteBaseline.days).")
-        } else {
-            delta = nil
+    /// Both totals are logged focus over the same part of the local day.
+    struct Comparison {
+        let focused: TimeInterval
+        let typical: TimeInterval
+        let days: Int
+
+        func delta(byNow: Bool) -> Delta? {
+            let difference = focused - typical
+            guard typical > 0, abs(difference) >= 60 else { return nil }
+            let compact = DurationText.compact
+            let detail = byNow
+                ? "Median logged focus by this time across \(days) days with focus in your last \(NoteBaseline.days)."
+                : "The median of \(days) days with focus in your last \(NoteBaseline.days)."
+            return Delta(isAbove: difference > 0,
+                         text: "\(compact(abs(difference))) \(difference > 0 ? "above" : "below") your typical "
+                             + compact(typical) + (byNow ? " by now" : ""),
+                         detail: detail)
         }
+    }
+
+    init(_ input: NoteDayInput, byNow: Comparison? = nil) {
+        // Never fall back to a full-day note baseline for a partial day.
+        let comparison = input.isCurrent ? byNow : Comparison(focused: input.focused,
+                                                               typical: input.typicalFocused, days: input.typicalDays)
+        delta = comparison?.delta(byNow: input.isCurrent)
         var worked: [String: TimeInterval] = [:]
         for session in input.sessions where session.worked > 0 { worked[session.workType.sessionTitle(named: session.name), default: 0] += session.worked }
         let named = worked.map { Row(name: $0.key, worked: $0.value) }.sorted(by: Self.longestFirst)
