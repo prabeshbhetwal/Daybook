@@ -53,7 +53,8 @@ struct GoalExplanation: View {
         let title = session.workType.sessionTitle(named: session.name)
         let range = session.isRunning ? "\(Tokens.timeOfDay(session.start)) · In progress"
                                      : Tokens.timeRange(session.start, session.end)
-        let value = GoalAttribution.duration(source.credited)
+        let credit = reading.hasUsageArchive
+            ? "\(GoalAttribution.duration(source.credited)) credited" : "Credit unavailable"
         return Button {
             if let current = store.liveReportSession(matching: session), current.id == session.id {
                 onSelectSession()
@@ -62,7 +63,7 @@ struct GoalExplanation: View {
         } label: {
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                 Text(title).font(Tokens.Typography.label)
-                Text(durations: "\(range) · \(GoalAttribution.duration(session.worked)) logged · \(value) credited")
+                Text(durations: "\(range) · \(GoalAttribution.duration(session.worked)) logged · \(credit)")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                 if session.agent > 0 {
@@ -76,7 +77,7 @@ struct GoalExplanation: View {
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
         .disabled(openReport == nil)
-        .accessibilityLabel(DurationText.spoken(in: "\(title), \(range), \(GoalAttribution.duration(session.worked)) logged, \(value) credited. " + agentDetail(session)))
+        .accessibilityLabel(DurationText.spoken(in: "\(title), \(range), \(GoalAttribution.duration(session.worked)) logged, \(credit). " + agentDetail(session)))
         .accessibilityHint("Open the session report")
         .help("Open the session report for \(title)")
     }

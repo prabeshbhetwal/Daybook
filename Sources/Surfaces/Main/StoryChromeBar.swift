@@ -160,7 +160,7 @@ struct StoryChromeBar: View {
                 IconButton(systemImage: "chevron.left",
                            help: shortcuts.tooltip("Back to Today", for: .showStory),
                            label: "Back to Today") {
-                    navigation.returnToStory()
+                    navigation.open(tab: .today)
                 }
                 .transition(Tokens.Motion.transition(
                     .opacity.combined(with: .scale(scale: 0.9)), reduceMotion: reduceMotion))

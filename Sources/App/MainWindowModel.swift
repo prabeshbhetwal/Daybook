@@ -340,6 +340,7 @@ struct HistorySessionPick: Hashable {
     }
 
     func openToday(date: Date) {
+        consumeHistorySearchFocus()
         requestedDate = date
         animated(Tokens.Motion.swap) {
             reportSession = nil

@@ -196,7 +196,7 @@ struct ProjectedDayStoryColumn: View {
             StoryCorrectionNotice(store: store)
             if context == .underRow, !expandable.isEmpty {
                 HStack {
-                    if !projection.summaryFacts.isEmpty { measurementControl(showsTitle: false) }
+                    if !projection.summaryFacts.isEmpty { measurementControl(showsTitle: true) }
                     Spacer(minLength: 0)
                     if !expandable.isEmpty { expandAll(expandable) }
                 }

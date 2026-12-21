@@ -14,10 +14,7 @@ struct MainWindowCommands: Commands {
     var body: some Commands {
         CommandMenu("Navigate") {
             // The day's story and History are the two places to read.
-            Button("Today") {
-                navigation.returnToStory()
-                revealMainWindow()
-            }
+            Button("Today") { route(to: .today) }
             .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showStory))
             Button("History") { route(to: .review) }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showHistory))

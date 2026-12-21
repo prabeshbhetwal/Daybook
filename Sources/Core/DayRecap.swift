@@ -11,6 +11,7 @@ struct DayRecap: Equatable {
     /// How the day compares with the person's typical day.
     struct Delta: Equatable {
         let isAbove: Bool
+        let isPartialDay: Bool
         /// "53m above your typical 9h 26m".
         let text: String
         /// "The median of 13 days with focus in your last 14."
@@ -43,7 +44,7 @@ struct DayRecap: Equatable {
             let detail = byNow
                 ? "Median logged focus by this time across \(days) days with focus in your last \(NoteBaseline.days)."
                 : "The median of \(days) days with focus in your last \(NoteBaseline.days)."
-            return Delta(isAbove: difference > 0,
+            return Delta(isAbove: difference > 0, isPartialDay: byNow,
                          text: "\(compact(abs(difference))) \(difference > 0 ? "above" : "below") your typical "
                              + compact(typical) + (byNow ? " by now" : ""),
                          detail: detail)
