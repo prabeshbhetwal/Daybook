@@ -305,6 +305,7 @@ extension SelfTest {
             + LiveAgentPresenceChecks.tests
             + ActivityCategorisationChecks.coverageTests
             + WaveA2InstallerSafetyChecks.tests
+            + WaveA3ClockAwaySiteDraftChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

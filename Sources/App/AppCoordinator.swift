@@ -163,6 +163,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     private var screenLocked = false
     private var machineSleeping = false
     private var lastUnlockAt: Date?
+    private var powerOffAnnouncedAt: Date?
     private var foregroundGeneration: UInt64 = 0
     /// Puts the away question where the user is. Lazy for the same reason as
     /// the HUD: main-actor isolated, first touched on the main thread.
@@ -302,7 +303,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                                endOrdered: Bool = false) -> DateInterval? {
         let horizon = moment.addingTimeInterval(-24 * 3_600)
         func intervals(_ from: [AppUsageSession]) -> [DateInterval] {
-            from.map { DateInterval(start: $0.start, end: $0.end) }
+            from.compactMap { session in
+                guard session.end >= session.start,
+                      session.end.timeIntervalSince(session.start).isFinite else { return nil }
+                return DateInterval(start: session.start, end: session.end)
+            }
         }
         let recentSessions: [AppUsageSession]
         if endOrdered {
@@ -652,20 +657,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         wireMonitor()
         monitor.start()
 
-        // Restore still precedes frontmost activation: from idle, a work app
-        // could otherwise overwrite the snapshot with a fresh session.
-        // Launched behind a lock, nothing is in front of anyone: seeding the
-        // frontmost app would record usage nobody is producing.
-        if AppCoordinator.permitsInitialUsageSeed(screenLocked: screenLocked,
-                                                  displayAsleep: displayAsleep,
-                                                  onBreak: store.isOnBreak),
-           let frontmost = NSWorkspace.shared.frontmostApplication {
-            foregroundGeneration &+= 1
-            engine.transition(on: .appActivated(bundleID: frontmost.bundleIdentifier,
-                                                name: frontmost.localizedName ?? "Unknown"))
-            tracker.appActivated(bundleID: frontmost.bundleIdentifier,
-                                 name: frontmost.localizedName ?? "Unknown")
-        }
         store.readWatching = { [weak engine] in
             WatchDetector.read(overrides: engine?.store.purposeOverrides ?? [:])
         }
@@ -678,8 +669,27 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // about themselves.
         PurposeMap.declaredCategory = { AppCategoryReader.shared.category(for: $0) }
         store.attach(tracker: tracker, usage: usage)
-        // A break restored at launch is still a break: nothing records until it ends.
-        if store.isOnBreak { tracker.suspend() }
+
+        // Restore still precedes frontmost activation: from idle, a work app
+        // could otherwise overwrite the snapshot with a fresh session.
+        // Launched behind a lock, asleep, on a break, during Step Away, or in
+        // an idle pause, launch-time frontmost state is not proof of presence:
+        // never record usage during Step Away or bypass the unattended guard.
+        let frontmost = NSWorkspace.shared.frontmostApplication.map {
+            (bundleID: $0.bundleIdentifier, name: $0.localizedName ?? "Unknown")
+        }
+        if AppCoordinator.seedInitialLaunchState(store: store,
+                                                 engine: engine,
+                                                 tracker: tracker,
+                                                 screenLocked: screenLocked,
+                                                 displayAsleep: displayAsleep,
+                                                 onBreak: store.isOnBreak,
+                                                 isAway: store.isAway,
+                                                 frontmost: frontmost) {
+            foregroundGeneration &+= 1
+        }
+        // A break or Step Away restored at launch still records nothing until it ends.
+        if store.isOnBreak || store.isAway { tracker.suspend() }
         store.onDeferredAutomationReady = { [weak self] in
             self?.sampleInput()
             self?.scheduleAutomation()
@@ -932,11 +942,22 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
     #endif
 
-    /// Always quits. First it notes why, while the quit's Apple event is still
-    /// the current one: only that event says restart, shut down or log out,
-    /// and who asked.
+    /// Saves open note drafts and flushes pending usage before quitting. First
+    /// it reads the quit's Apple event while it is still current: only that
+    /// event says restart, shut down or log out, and who asked. If saving a
+    /// note or recorded usage fails during an interactive quit, the user can
+    /// cancel, retry or quit anyway; cancelling leaves the app running without
+    /// recording an exit.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        machineEvents.recordExit(MachineEventRecorder.currentQuit())
+        let quit = MachineEventRecorder.currentQuit()
+        let powerOffAnnounced = QuitTerminationGuard.isPowerOffAnnounced(
+            since: powerOffAnnouncedAt, at: Date())
+        let reply = store.prepareForTermination(
+            quit: quit,
+            powerOffAnnounced: powerOffAnnounced,
+            tracker: tracker)
+        guard reply == .terminateNow else { return reply }
+        machineEvents.recordExit(quit)
         return .terminateNow
     }
 
@@ -1042,13 +1063,96 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         return (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
     }
 
-    /// Pure launch policy kept at the lifecycle seam so sleep/lock combinations
-    /// can be verified without manipulating the real display in a headless run.
-    /// A break restored at launch seeds nothing either: no one is working.
+    /// Pure launch policy kept at the lifecycle seam so sleep/lock/break/away
+    /// combinations can be verified without manipulating the real display in a
+    /// headless run. A break or Step Away restored at launch seeds nothing
+    /// either: no one is working.
     static func permitsInitialUsageSeed(screenLocked: Bool,
                                         displayAsleep: Bool,
-                                        onBreak: Bool = false) -> Bool {
-        !screenLocked && !displayAsleep && !onBreak
+                                        onBreak: Bool = false,
+                                        isAway: Bool = false) -> Bool {
+        !screenLocked && !displayAsleep && !onBreak && !isAway
+    }
+
+    /// Whether cold launch may deliver an initial `.appActivated` transition to
+    /// the engine. During Step Away or an idle pause, a foreground work app on
+    /// relaunch must not bypass `SessionStore.handleApplicationActivation`'s
+    /// unattended guard and silently exit the pause.
+    static func permitsInitialEngineActivation(screenLocked: Bool,
+                                               displayAsleep: Bool,
+                                               onBreak: Bool = false,
+                                               state: SessionState) -> Bool {
+        let isAway: Bool
+        let isIdlePaused: Bool
+        if case .paused(let reason) = state {
+            isAway = reason == .away
+            isIdlePaused = reason == .idle
+        } else {
+            isAway = false
+            isIdlePaused = false
+        }
+        return permitsInitialUsageSeed(screenLocked: screenLocked,
+                                       displayAsleep: displayAsleep,
+                                       onBreak: onBreak,
+                                       isAway: isAway) && !isIdlePaused
+    }
+
+    /// Applies cold-launch frontmost-app seeding, initial tracker suspension,
+    /// and unattended-pause presence gating after engine restore. Kept static
+    /// so headless checks verify the exact launch seam used by
+    /// `applicationDidFinishLaunching`.
+    @discardableResult
+    static func seedInitialLaunchState(store: SessionStore? = nil,
+                                       engine: SessionEngine,
+                                       tracker: AppUsageTracker,
+                                       screenLocked: Bool,
+                                       displayAsleep: Bool,
+                                       onBreak: Bool,
+                                       isAway: Bool,
+                                       frontmost: (bundleID: String?, name: String)?) -> Bool {
+        let effectiveAway = isAway || engine.state == .paused(reason: .away)
+        let isIdlePaused = engine.state == .paused(reason: .idle)
+        if effectiveAway {
+            store?.prepareRestoredUnattendedPause(frontmost: nil)
+            if store?.tracker !== tracker { tracker.suspend() }
+            return false
+        }
+        if onBreak {
+            tracker.suspend()
+            return false
+        }
+        if isIdlePaused {
+            let candidate = permitsInitialUsageSeed(screenLocked: screenLocked,
+                                                    displayAsleep: displayAsleep,
+                                                    onBreak: onBreak,
+                                                    isAway: false) ? frontmost : nil
+            store?.prepareRestoredUnattendedPause(frontmost: candidate)
+            if let candidate, store?.tracker !== tracker {
+                tracker.prepareToResume(bundleID: candidate.bundleID,
+                                        name: candidate.name)
+            }
+            return false
+        }
+        guard permitsInitialUsageSeed(screenLocked: screenLocked,
+                                      displayAsleep: displayAsleep,
+                                      onBreak: onBreak,
+                                      isAway: false),
+              let frontmost else {
+            return false
+        }
+        if permitsInitialEngineActivation(screenLocked: screenLocked,
+                                          displayAsleep: displayAsleep,
+                                          onBreak: onBreak,
+                                          state: engine.state) {
+            engine.transition(on: .appActivated(bundleID: frontmost.bundleID,
+                                                name: frontmost.name))
+            tracker.appActivated(bundleID: frontmost.bundleID,
+                                 name: frontmost.name)
+            return true
+        }
+        tracker.prepareToResume(bundleID: frontmost.bundleID,
+                                name: frontmost.name)
+        return false
     }
 
     /// Whether a break reminder shown on this display would be seen. When it
@@ -1165,8 +1269,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         monitor.onAppActivated = { [weak self] app in
             guard let self else { return }
             if app.bundleIdentifier == FocusConstants.bundleIdentifier {
+                let moment = Date()
                 let frozen = self.activityAutomation.freezeChoiceForControls(
-                    at: Date(), input: self.activityRuleInput())
+                    at: moment, input: self.activityRuleInput(at: moment))
                 self.store.presentActivityChoice(frozen)
             } else {
                 self.foregroundGeneration &+= 1
@@ -1179,6 +1284,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         monitor.onMachineEvent = { [weak self] in self?.machineEvents.record($0) }
         monitor.onWillPowerOff = { [weak self] in
+            self?.powerOffAnnouncedAt = Date()
             self?.store.heartbeatPomodoro()
             self?.engine.persist()
             self?.tracker.suspend()
