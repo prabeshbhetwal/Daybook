@@ -70,6 +70,7 @@ struct AgentHistoryAdapterTotals: Equatable {
 /// One wait Daybook can name. Duration is present only when the interval was proven.
 struct AgentHistoryWaitRow: Equatable, Identifiable {
     var id: String
+    let sessionKey: AgentSessionKey
     var toolName: String
     var workspaceName: String?
     var kindLabel: String
@@ -84,15 +85,26 @@ struct AgentHistoryWaitRow: Equatable, Identifiable {
     /// Parallel pending requests in this waiting session. One outstanding row
     /// can stand for more than one wait.
     var pendingCount: Int
+    var adapterID: String = ""
+
+    var isCustomAdapter: Bool { AgentAdapterRegistry.isCustomAdapterID(adapterID) }
+
+    func attentionItem(in items: [AgentAttentionItem]) -> AgentAttentionItem? {
+        guard outstanding else { return nil }
+        return items.first { $0.sessionKey == sessionKey && $0.adapterID == adapterID }
+    }
 }
 
 /// Per-tool wait totals. A tool with no proven wait is omitted, never shown as 0m.
 struct AgentHistoryToolWaits: Equatable, Identifiable {
-    var id: String { toolName }
+    var id: String
     var toolName: String
+    var adapterID: String = ""
     var outstandingCount: Int
     var confirmedSeconds: TimeInterval
     var uncertainSeconds: TimeInterval
+
+    var isCustomAdapter: Bool { AgentAdapterRegistry.isCustomAdapterID(adapterID) }
 }
 
 /// One readable history row. No session IDs, request IDs, paths or payloads.
@@ -103,6 +115,7 @@ struct AgentHistoryRow: Equatable, Identifiable {
     var title: String
     var detail: String
     var evidence: AgentHistoryEvidence
+    var isCustomAdapter: Bool = false
 }
 
 /// What happened since the last away or lock, when that moment is known.
@@ -241,6 +254,7 @@ enum AgentHistory {
             let live = max(0, now.timeIntervalSince(item.waitingSince))
             rows.append(AgentHistoryWaitRow(
                 id: "live|\(item.id)",
+                sessionKey: item.sessionKey,
                 toolName: item.providerDisplayName,
                 workspaceName: item.workspaceName,
                 kindLabel: item.primaryWaitKind.displayName,
@@ -249,7 +263,8 @@ enum AgentHistory {
                 durationSeconds: live,
                 recordedSeconds: live,
                 since: item.waitingSince,
-                pendingCount: max(1, item.pendingCount)))
+                pendingCount: max(1, item.pendingCount),
+                adapterID: item.adapterID))
         }
         for interval in intervals where interval.kind.isWait {
             guard let clipped = interval.clipped(to: bounds) else { continue }
@@ -257,6 +272,7 @@ enum AgentHistory {
             let proven = interval.certainty == .confirmed
             rows.append(AgentHistoryWaitRow(
                 id: interval.id.uuidString,
+                sessionKey: interval.sessionKey,
                 toolName: interval.providerDisplayName,
                 workspaceName: interval.workspace?.displayName,
                 kindLabel: kind?.displayName ?? "Waiting",
@@ -265,7 +281,8 @@ enum AgentHistory {
                 durationSeconds: proven ? clipped.duration : nil,
                 recordedSeconds: clipped.duration,
                 since: clipped.start,
-                pendingCount: 1))
+                pendingCount: 1,
+                adapterID: interval.adapterID))
         }
         return rows.sorted { lhs, rhs in
             if lhs.outstanding != rhs.outstanding { return lhs.outstanding && !rhs.outstanding }
@@ -277,35 +294,45 @@ enum AgentHistory {
     static func waitsByTool(intervals: [AgentActivityInterval],
                             outstanding: [AgentAttentionItem],
                             in bounds: DateInterval) -> [AgentHistoryToolWaits] {
-        var order: [String] = []
-        var confirmed: [String: [DateInterval]] = [:]
-        var uncertain: [String: [DateInterval]] = [:]
-        var live: [String: Int] = [:]
-        func remember(_ name: String) {
-            if confirmed[name] == nil && uncertain[name] == nil && live[name] == nil {
-                order.append(name)
+        struct ToolKey: Hashable {
+            let adapterID: String
+            let toolName: String
+            var id: String { "\(adapterID)|\(toolName)" }
+        }
+        var order: [ToolKey] = []
+        var seen: Set<ToolKey> = []
+        var confirmed: [ToolKey: [DateInterval]] = [:]
+        var uncertain: [ToolKey: [DateInterval]] = [:]
+        var live: [ToolKey: Int] = [:]
+        func remember(_ key: ToolKey) {
+            if seen.insert(key).inserted {
+                order.append(key)
             }
         }
         for item in outstanding where item.waitingSince < bounds.end {
-            remember(item.providerDisplayName)
-            live[item.providerDisplayName, default: 0] += max(1, item.pendingCount)
+            let key = ToolKey(adapterID: item.adapterID, toolName: item.providerDisplayName)
+            remember(key)
+            live[key, default: 0] += max(1, item.pendingCount)
         }
         for interval in intervals where interval.kind.isWait {
             guard let clipped = interval.clipped(to: bounds) else { continue }
-            remember(clipped.providerDisplayName)
+            let key = ToolKey(adapterID: clipped.adapterID, toolName: clipped.providerDisplayName)
+            remember(key)
             let span = DateInterval(start: clipped.start, end: clipped.end)
             if clipped.certainty == .confirmed {
-                confirmed[clipped.providerDisplayName, default: []].append(span)
+                confirmed[key, default: []].append(span)
             } else {
-                uncertain[clipped.providerDisplayName, default: []].append(span)
+                uncertain[key, default: []].append(span)
             }
         }
-        return order.map { name in
+        return order.map { key in
             AgentHistoryToolWaits(
-                toolName: name,
-                outstandingCount: live[name] ?? 0,
-                confirmedSeconds: mergedSeconds(confirmed[name] ?? []),
-                uncertainSeconds: mergedSeconds(uncertain[name] ?? []))
+                id: key.id,
+                toolName: key.toolName,
+                adapterID: key.adapterID,
+                outstandingCount: live[key] ?? 0,
+                confirmedSeconds: mergedSeconds(confirmed[key] ?? []),
+                uncertainSeconds: mergedSeconds(uncertain[key] ?? []))
         }
         .filter { $0.outstandingCount > 0 || $0.confirmedSeconds > 0 || $0.uncertainSeconds > 0 }
     }
@@ -349,7 +376,8 @@ enum AgentHistory {
             rows.append(AgentHistoryRow(
                 id: "adapter|\(clipped.id.uuidString)",
                 start: clipped.start, end: clipped.end,
-                title: title, detail: detail, evidence: evidence))
+                title: title, detail: detail, evidence: evidence,
+                isCustomAdapter: AgentAdapterRegistry.isCustomAdapterID(clipped.adapterID)))
         }
         return rows.sorted { lhs, rhs in
             if lhs.start != rhs.start { return lhs.start > rhs.start }

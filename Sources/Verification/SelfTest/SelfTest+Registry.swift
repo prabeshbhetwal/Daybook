@@ -306,6 +306,7 @@ extension SelfTest {
             + ActivityCategorisationChecks.coverageTests
             + DailyReviewChecks.comparisonAndNamingTests
             + WorkPatternsChecks.chartTests
+            + WaveA1AgentIPCSafetyChecks.tests
             + WaveA2InstallerSafetyChecks.tests
             + WaveA3ClockAwaySiteDraftChecks.tests
             + WaveA4RecoveryReadOnlyLockChecks.tests

@@ -60,6 +60,9 @@ final class SiteSignalSettings {
         storedSites.compactMapValues { ($0 as? String).flatMap(SiteKind.init(rawValue:)) }
     }
 
+    /// Raw count of all stored entries in `fc.siteSignal.sites`, including kinds saved by newer builds.
+    var storedSiteCount: Int { storedSites.count }
+
     /// The list as stored, kinds this build cannot decode included, so a write never erases what a newer build saved.
     private var storedSites: [String: Any] { defaults.dictionary(forKey: Self.sitesKey) ?? [:] }
 
@@ -97,6 +100,12 @@ final class SiteSignalSettings {
         var sites = storedSites
         guard sites.removeValue(forKey: siteName) != nil else { return }
         defaults.set(sites, forKey: Self.sitesKey)
+    }
+
+    /// Clears every stored site entry (including kinds saved by newer builds)
+    /// while preserving `fc.siteSignal.remember`.
+    func forgetAllStoredSites() {
+        defaults.removeObject(forKey: Self.sitesKey)
     }
 
     static func state(consented: Bool, gateOn: Bool, trusted: Bool) -> SiteSignalState {
