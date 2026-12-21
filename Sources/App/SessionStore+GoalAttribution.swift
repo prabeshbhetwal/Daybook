@@ -57,7 +57,11 @@ extension SessionStore {
         let logged = records.reduce(0) { $0 + $1.workSeconds(in: bounds) }
             + (live?.workSeconds(in: bounds, now: moment) ?? 0)
         let dayUsage = snapshot?.sessions ?? []
-        let hasUsageArchive = snapshot != nil && (usage?.isReadOnly != true || !dayUsage.isEmpty)
+        let hasUsageArchive = usage.map { archive in
+            !archive.snapshotWasUnreadable && (!archive.isReadOnly || archive.sessions.contains {
+                $0.start < range.end && $0.end > range.start
+            })
+        } ?? false
         let counted = credit(records, dayUsage, true, rule)
         let handsOn = rule.policy == .countAsWork ? credit(records, dayUsage, true, .youOnly) : counted
         return GoalReading(totals: GoalAttribution(logged: logged, credited: counted, handsOn: handsOn),

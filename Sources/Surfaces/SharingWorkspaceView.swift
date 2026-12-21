@@ -34,8 +34,9 @@ struct SharingWorkspaceView: View {
         }
         .padding(.top, Tokens.Space.m)
         .onAppear { model.reloadSettings() }
-        .onChange(of: model.status) { _, status in
-            guard let status, model.statusIsError || model.activeConfirmation == nil else { return }
+        .onChange(of: model.feedbackRevision) {
+            guard let status = model.status,
+                  model.statusIsError || model.activeConfirmation == nil else { return }
             scrollToSetting?(status == model.recoveryIssue ? Feedback.recovery : Feedback.status)
         }
         .announcesChanges(to: model.status ?? model.recoveryIssue)
@@ -383,7 +384,10 @@ final class SharingWorkspaceModel: ObservableObject {
     @Published var importPreview: SharingWorkspace.ImportPreview?
     @Published var teamPreview: SharingWorkspace.TeamSharePreview?
     @Published var contributions: [(file: String, payload: SharingWorkspace.TeamPayload)] = []
-    @Published var status: String?
+    @Published var status: String? {
+        didSet { feedbackRevision &+= 1 }
+    }
+    @Published private(set) var feedbackRevision = 0
     @Published var statusIsError = false
     @Published var isBusy = false
     @Published private var importState: SessionStore.PersonalImportState = .idle

@@ -86,6 +86,13 @@ enum GoalCreditAndPowerLogChecks: CheckSuite {
                 let unavailable = goalRead.reading(store: store, day: clock.value, target: dayGoal, includeSources: false)
                 expect(store.usage?.isReadOnly == true && unavailable?.detail.hasUsageArchive == false,
                        "an unreadable usage archive must not imply verified zero focus", &problems)
+                let corrupt = SelfTest.scratchDirectory()
+                try FileManager.default.createDirectory(at: corrupt, withIntermediateDirectories: true)
+                try Data("corrupt app timing".utf8).write(to: corrupt.appendingPathComponent("app-usage.json"))
+                store.usage = AppUsageArchive(directory: corrupt, now: { clock.value })
+                let setAside = goalRead.reading(store: store, day: clock.value, target: dayGoal, includeSources: false)
+                expect(store.usage?.isReadOnly == false && setAside?.detail.hasUsageArchive == false,
+                       "setting corrupt app data aside must not imply verified zero focus", &problems)
             } catch {
                 problems.append("could not make the unreadable usage fixture: \(error)")
             }
