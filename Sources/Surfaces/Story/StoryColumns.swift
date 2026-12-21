@@ -154,6 +154,10 @@ struct ProjectedDayStoryColumn: View {
         isToday ? "How Daybook measures today" : "How this day was measured"
     }
 
+    private var offersNameSuggestions: Bool {
+        projection.isCurrentDay && !isHistory && nameSuggester != nil
+    }
+
     var body: some View {
         // Expand all includes the measurement disclosure.
         let expandable = (projection.summaryFacts.isEmpty ? [] : [Self.summaryKey])
@@ -221,13 +225,17 @@ struct ProjectedDayStoryColumn: View {
             if projection.isCurrentDay, !isHistory, let settings {
                 NameCategoryNotice(store: store, settings: settings)
             }
-            if projection.isCurrentDay, !isHistory, let nameSuggester {
+            if offersNameSuggestions, let nameSuggester {
                 NameSuggestionNotice(suggester: nameSuggester, store: store, chronology: projection.chronology)
-                    .task(id: store.nameSuggestionKey) { nameSuggester.refresh() }
-                    .onChange(of: store.appleIntelligenceEnabled) { _, enabled in
-                        if enabled { nameSuggester.refresh() } else { nameSuggester.cancelAll() }
-                    }
             }
+        }
+        // The column is mounted before the first offer, when the notice has no content.
+        .task(id: offersNameSuggestions ? store.nameSuggestionKey : nil) {
+            if offersNameSuggestions { nameSuggester?.refresh() }
+        }
+        .onChange(of: store.appleIntelligenceEnabled) { _, enabled in
+            if !enabled { nameSuggester?.cancelAll() }
+            else if offersNameSuggestions { nameSuggester?.refresh() }
         }
         // Said from the column, which is always there: the notice itself
         // exists only while it has something to say.
