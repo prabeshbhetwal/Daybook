@@ -350,6 +350,9 @@ final class AppUsageArchive {
     /// display-only view for this process. Existing bytes are never downgraded
     /// or overwritten after either condition.
     private(set) var isReadOnly = false
+    /// The stored snapshot could not be read or decoded on launch. An open
+    /// tracker segment is not enough to reconstruct that day's history.
+    private(set) var snapshotWasUnreadable = false
     /// Tracks whether `app-usage.json` exists on disk so fresh installs write
     /// their initial snapshot (preserving Day 1 `metadata.accurateFrom`) right
     /// away instead of waiting for 500 journal lines.
@@ -491,6 +494,7 @@ final class AppUsageArchive {
         } catch {
             // Transient file-read I/O error (not corrupt JSON): stay read-only
             // without moving an intact file aside.
+            snapshotWasUnreadable = true
             isReadOnly = true
             Diagnostics.log("app usage file could not be read; kept read-only: \(error)")
             return []
@@ -540,6 +544,7 @@ final class AppUsageArchive {
     }
 
     private func preserveCorruptFile(after decodeError: Any) -> [AppUsageSession] {
+        snapshotWasUnreadable = true
         if let aside = UnreadableFile.setAside(fileURL, prefix: "app-usage-corrupt-",
                                                pathExtension: "json", at: now()) {
             Diagnostics.log("app usage unreadable, moved to \(aside.lastPathComponent): \(decodeError)")

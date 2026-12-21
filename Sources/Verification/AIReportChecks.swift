@@ -97,7 +97,7 @@ enum AIReportChecks: CheckSuite {
                 let session = rig.session()
                 return SessionCardSignature(
                     session: session, apps: [], shape: nil, shapeCaption: nil, activity: nil,
-                    canContinue: false, canStartNewSession: false, isOpen: false, clock: nil, liveStatus: nil,
+                    canContinue: false, canStartNewSession: false, isOpen: false, liveStatus: nil,
                     power: nil, recordIDs: session.recordIDs, notes: [], editorsOpen: [], metadataError: nil,
                     isHistory: false, canRemove: true, removeBlockReason: nil, pauseTitle: "Pause", canControl: false,
                     minimumRecorded: 30, aiMark: rig.f.store.rowMarks(for: session).aiMark)

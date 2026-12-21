@@ -152,6 +152,7 @@ extension SettingsView {
                     scrollableContainer(id: "search:\(trimmedQuery)", tracksHighlight: false) {
                         SettingsSearchResultsView(
                             model: model,
+                            sessionStore: navigation.store,
                             query: trimmedQuery,
                             hits: hits,
                             selectedHitIndex: selectedHitIndex,
@@ -247,7 +248,7 @@ extension SettingsView {
                 // shadows a single-panel section's `SurfacePanel.id(title)` in
                 // `ScrollViewReader` (e.g. Diagnostics, Hand off to agent).
                 VStack(alignment: .leading, spacing: 0) {
-                    SettingsGroups(model: model, section: section)
+                    SettingsGroups(model: model, section: section, sessionStore: navigation.store)
                 }
             }
 
