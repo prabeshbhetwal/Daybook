@@ -200,7 +200,7 @@ enum OriginMarkChecks: CheckSuite {
                                          spans: [], isRunning: false)
                 let signature = SessionCardSignature(
                     session: session, apps: [], shape: nil, shapeCaption: nil, activity: nil,
-                    canContinue: false, canStartNewSession: false, isOpen: false, clock: nil, liveStatus: nil,
+                    canContinue: false, canStartNewSession: false, isOpen: false, liveStatus: nil,
                     power: nil, recordIDs: [], notes: [], editorsOpen: [], metadataError: nil, isHistory: false,
                     canRemove: true, removeBlockReason: nil, pauseTitle: "Pause", canControl: false,
                     minimumRecorded: 30, origin: origin)

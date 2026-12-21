@@ -304,6 +304,10 @@ extension SelfTest {
             + UxPolishChecks.tests
             + LiveAgentPresenceChecks.tests
             + ActivityCategorisationChecks.coverageTests
+            + DailyReviewChecks.comparisonAndNamingTests
+            + WorkPatternsChecks.chartTests
+            + WaveA2InstallerSafetyChecks.tests
+            + WaveA3ClockAwaySiteDraftChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

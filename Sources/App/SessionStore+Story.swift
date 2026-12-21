@@ -296,8 +296,8 @@ extension SessionStore {
         return engine.runningSpan
     }
 
-    private func storyFocusedSeconds(in interval: DateInterval) -> TimeInterval {
-        let archived = engine.archive.records.reduce(0) { total, record in
+    func storyFocusedSeconds(in interval: DateInterval, records: [SessionRecord]? = nil) -> TimeInterval {
+        let archived = (records ?? engine.archive.records).reduce(0) { total, record in
             guard record.end >= interval.start, record.start < interval.end, record.workType.countsAsFocus else { return total }
             return total + record.workSeconds(in: (start: interval.start, end: interval.end))
         }

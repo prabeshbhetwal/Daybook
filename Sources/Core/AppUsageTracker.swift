@@ -116,6 +116,18 @@ final class AppUsageTracker {
         }
     }
 
+    /// Whether one or more finalised stretches or idle corrections are still
+    /// queued in memory waiting for durable archive writes to succeed.
+    var hasPendingCloses: Bool {
+        if case .pendingPersistence(let pending) = state {
+            return !pending.closes.isEmpty
+        }
+        return false
+    }
+
+    /// Whether the underlying usage archive is currently read-only.
+    var isArchiveReadOnly: Bool { archive.isReadOnly }
+
     /// How long the in-flight stretch has run, idle-trimmed exactly as a real
     /// close would trim it. Lets the menu bar show a live "at the Mac" figure
     /// without writing a record every second: the archive only learns about an
@@ -345,12 +357,26 @@ final class AppUsageTracker {
         }
     }
 
+    /// Whether a stretch has either crossed the archive noise floor or already
+    /// written a durable checkpoint that a terminal close or idle rollback must
+    /// update or remove. Never-persisted sub-`minimumSegment` stretches have
+    /// nothing to write on disk, even when the archive is read-only.
+    private static func hasPersistableUsage(session: AppUsageSession,
+                                            lastPersistedEnd: Date) -> Bool {
+        session.seconds >= AppUsageConstants.minimumSegment || lastPersistedEnd > session.start
+    }
+
     @discardableResult
     private func finaliseActiveSegment(reason: UsageEndReason,
                                        at moment: Date,
                                        continuation: PendingContinuation) -> Bool {
         guard case .active(let segment) = state else { return true }
         let session = terminalSession(for: segment, reason: reason, at: moment)
+        guard Self.hasPersistableUsage(session: session,
+                                       lastPersistedEnd: segment.lastPersistedEnd) else {
+            resolve(continuation)
+            return true
+        }
         guard archive.checkpoint(session) else {
             setState(.pendingPersistence(PendingPersistence(
                 closes: [PendingClose(session: session,
@@ -383,9 +409,13 @@ final class AppUsageTracker {
                                          at moment: Date,
                                          continuation: PendingContinuation) {
         guard case .pendingPersistence(var pending) = state else { return }
-        pending.closes.append(PendingClose(
-            session: terminalSession(for: segment, reason: reason, at: moment),
-            lastPersistedEnd: segment.lastPersistedEnd))
+        let session = terminalSession(for: segment, reason: reason, at: moment)
+        if Self.hasPersistableUsage(session: session,
+                                    lastPersistedEnd: segment.lastPersistedEnd) {
+            pending.closes.append(PendingClose(
+                session: session,
+                lastPersistedEnd: segment.lastPersistedEnd))
+        }
         pending.continuation = continuation
         setState(.pendingPersistence(pending))
         _ = retryPendingCloses()
@@ -401,7 +431,10 @@ final class AppUsageTracker {
     private func retryPendingCloses() -> Bool {
         guard case .pendingPersistence(var pending) = state else { return true }
         while let next = pending.closes.first {
-            guard archive.checkpoint(next.session) else { return false }
+            if Self.hasPersistableUsage(session: next.session,
+                                        lastPersistedEnd: next.lastPersistedEnd) {
+                guard archive.checkpoint(next.session) else { return false }
+            }
             pending.closes.removeFirst()
             setState(.pendingPersistence(pending))
         }
@@ -424,18 +457,21 @@ final class AppUsageTracker {
         }
     }
 
-    /// Flushes the in-flight stretch so queries include it. Called before the
-    /// menu bar reads its data, and on terminate.
-    func flush() {
+    /// Flushes pending usage closes and the in-flight stretch so queries and
+    /// quit pre-flight include them. Returns `true` when there is nothing to
+    /// persist or durable persistence succeeded, and `false` when persistence
+    /// failed for pending closes or real usage.
+    @discardableResult
+    func flush() -> Bool {
         withTransition { flushNow() }
     }
 
-    private func flushNow() {
+    private func flushNow() -> Bool {
         if case .pendingPersistence = state {
-            _ = retryPendingCloses()
-            return
+            guard retryPendingCloses() else { return false }
+            guard case .active = state else { return true }
         }
-        guard case .active(var segment) = state else { return }
+        guard case .active(var segment) = state else { return true }
         let (candidate, wasTrimmed) = effectiveEnd()
         let end = safeEnd(for: segment, candidate: candidate,
                           permitsRollback: wasTrimmed)
@@ -445,6 +481,14 @@ final class AppUsageTracker {
                                       start: segment.start,
                                       end: end,
                                       endReason: wasTrimmed ? .idle : .stillOpen)
+        guard Self.hasPersistableUsage(session: session,
+                                       lastPersistedEnd: segment.lastPersistedEnd) else {
+            if wasTrimmed {
+                setState(.waitingForPresence(ResumeCandidate(
+                    bundleID: segment.bundleID, appName: segment.appName)))
+            }
+            return true
+        }
         guard archive.checkpoint(session) else {
             if wasTrimmed {
                 setState(.pendingPersistence(PendingPersistence(
@@ -453,19 +497,20 @@ final class AppUsageTracker {
                     continuation: .waitingForPresence(ResumeCandidate(
                         bundleID: segment.bundleID, appName: segment.appName)))))
             }
-            return
+            return false
         }
         if wasTrimmed {
             setState(.waitingForPresence(ResumeCandidate(bundleID: segment.bundleID,
                                                          appName: segment.appName)))
-            return
+            return true
         }
         // A rejected sub-five-second checkpoint has not been saved, so retain
         // the old boundary and present the whole live tail as unpersisted.
-        if end.timeIntervalSince(segment.start) >= AppUsageConstants.minimumSegment {
+        if session.seconds >= AppUsageConstants.minimumSegment {
             segment.lastPersistedEnd = end
         }
         setState(.active(segment))
+        return true
     }
 
     /// Drives the existing persistence cadence. A failed frozen mutation is
@@ -501,13 +546,21 @@ final class AppUsageTracker {
         let session = idleSession(for: segment, seconds: seconds, at: now())
         let candidate = ResumeCandidate(bundleID: segment.bundleID,
                                         appName: segment.appName)
+        let persistable = Self.hasPersistableUsage(
+            session: session, lastPersistedEnd: segment.lastPersistedEnd)
         if wasPending {
             guard case .pendingPersistence(var pending) = state else { return }
-            pending.closes.append(PendingClose(
-                session: session, lastPersistedEnd: segment.lastPersistedEnd))
+            if persistable {
+                pending.closes.append(PendingClose(
+                    session: session, lastPersistedEnd: segment.lastPersistedEnd))
+            }
             pending.continuation = .waitingForPresence(candidate)
             setState(.pendingPersistence(pending))
             _ = retryPendingCloses()
+            return
+        }
+        guard persistable else {
+            setState(.waitingForPresence(candidate))
             return
         }
         guard archive.checkpoint(session) else {
@@ -636,17 +689,18 @@ final class AppUsageTracker {
         return permitsRollback ? bounded : max(segment.lastPersistedEnd, bounded)
     }
 
-    private func withTransition(_ body: () -> Void) {
+    private func withTransition<T>(_ body: () -> T) -> T {
         let outermost = !isTransitioning
         if outermost {
             isTransitioning = true
             transitionChanged = false
         }
-        body()
-        guard outermost else { return }
+        let result = body()
+        guard outermost else { return result }
         let shouldPublish = transitionChanged
         transitionChanged = false
         isTransitioning = false
         if shouldPublish { onDidTransition?() }
+        return result
     }
 }

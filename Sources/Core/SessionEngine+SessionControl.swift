@@ -8,8 +8,9 @@ extension SessionEngine {
     func switchAutomatically(action: ActivityAutomaticAction,
                              expectedRecordID: UUID) -> Bool {
         let evidence = action.evidence
+        let moment = now()
         guard state == .running, activeIsAuto, activeRecordID == expectedRecordID,
-              evidence.start >= sessionStartDate, evidence.end <= now(),
+              evidence.start >= sessionStartDate, evidence.end <= moment,
               evidence.start <= evidence.end else { return false }
         guard prepareCorrection() else { onStateChanged?(state); return false }
         let before = snapshot()
@@ -34,8 +35,8 @@ extension SessionEngine {
         activeProvenance = .rule(action)
         store.sessionName = action.ruleName
         sessionStartDate = evidence.start
-        totalPausedDuration = max(0, now().timeIntervalSince(evidence.end))
-        pausedSpans = totalPausedDuration > 0 ? [DateInterval(start: evidence.end, end: now())] : []
+        totalPausedDuration = max(0, moment.timeIntervalSince(evidence.end))
+        pausedSpans = totalPausedDuration > 0 ? [DateInterval(start: evidence.end, end: moment)] : []
         agentSpans = []
         lastAgentAppSeenAt = nil
         pauseStartDate = nil

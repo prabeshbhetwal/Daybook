@@ -47,7 +47,6 @@ struct StoryExpandAllControl: View {
 /// The live fields supplied to one session card. Kept as a value so the
 /// explicit projected date and the visible controls cannot drift apart.
 struct DayStorySessionPresentation: Equatable {
-    let clock: String?
     let liveStatus: String?
     /// The day's total for the running activity across its stretches. Here
     /// rather than in the one-line toolbar, where a narrow window cut it off.
@@ -65,7 +64,6 @@ struct DayStorySessionPresentation: Equatable {
             && isActiveThread
             && !store.hasUnresolvedAwayDecision
         return DayStorySessionPresentation(
-            clock: showsLiveState ? Tokens.clock(session.worked) : nil,
             liveStatus: showsLiveState
                 ? (store.pendingAway != nil ? "awaiting your decision"
                     : store.isPaused ? "paused" : "running now") : nil,
@@ -463,14 +461,14 @@ struct DayStory: View {
             let canContinueSession = store.canContinue(session)
             let (origin, aiMark) = store.rowMarks(for: session)
             let isAnalysing = SessionEntryCard.isAnalysing(
-                session: session, isRunningLive: live.clock != nil, phases: detail?.phases,
+                session: session, isRunningLive: live.liveStatus != nil, phases: detail?.phases,
                 isPaused: store.isPaused, hasPendingAway: store.pendingAway != nil)
             let signature = SessionCardSignature(
                 session: session, apps: detail?.apps ?? [], shape: detail?.text,
                 shapeCaption: detail?.caption, activity: detail?.activity, phases: detail?.phases,
                 pomodoroSummary: detail?.pomodoroSummary,
                 canContinue: canContinueSession, canStartNewSession: canStartNew, isOpen: isOpen,
-                clock: live.clock, liveStatus: live.liveStatus, isAnalysing: isAnalysing,
+                liveStatus: live.liveStatus, isAnalysing: isAnalysing,
                 threadSummary: live.threadSummary,
                 power: power, recordIDs: recordIDs,
                 notes: noteFacts.notes,
@@ -497,8 +495,7 @@ struct DayStory: View {
                          dotSize: session.isRunning ? 13.zoomed : 11.zoomed,
                          isFirst: isFirst, isLast: isLast,
                          bottomPadding: hasBranches ? 2.zoomed : Tokens.Space.m) {
-                    // Rebuilt only when its signature changes, so the 1 Hz ticker
-                    // redraws the running card and no other.
+                    // Only rebuild a card when its visible facts change.
                     StableSessionCard(signature: signature, card: {
                         SessionEntryCard(session: session,
                                          apps: detail?.apps ?? [],
@@ -512,7 +509,6 @@ struct DayStory: View {
                                          // nor started again: it is already going.
                                          canStartNewSession: canStartNew,
                                          isOpen: isOpen,
-                                         clock: live.clock,
                                          liveStatus: live.liveStatus,
                                          isAnalysing: isAnalysing,
                                          threadSummary: live.threadSummary,
@@ -655,7 +651,7 @@ struct DayStory: View {
 
 /// One focus session in the story. Closed it is a title, a type and a duration;
 /// opened it shows the apps that made it up and what the app can say about its
-/// shape. A running session carries the live clock instead of a total.
+/// shape. A running session carries its current status.
 struct SessionEntryCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var unfold: AnyTransition {
@@ -675,7 +671,6 @@ struct SessionEntryCard: View {
     var canContinue = false
     var canStartNewSession = false
     let isOpen: Bool
-    let clock: String?
     var liveStatus: String?
     var isAnalysing = false
     var threadSummary: String?
@@ -760,11 +755,7 @@ struct SessionEntryCard: View {
                         }
                     }
                     Spacer(minLength: Tokens.Space.s)
-                    // Live, the clock is ClockText: its seconds change every
-                    // second and, under the numeric transition, each change
-                    // kept its glyphs (see ClockText). A finished total changes
-                    // rarely and rolls. Hidden from VoiceOver here so the
-                    // header is spoken once without per-second announcements.
+                    // The toolbar owns the live clock. Ended sessions keep their duration.
                     VStack(alignment: .trailing, spacing: Tokens.Space.xs) {
                         duration
                         if let powerSummary, let reading = powerSummary.lastReading {
@@ -826,8 +817,8 @@ struct SessionEntryCard: View {
         .background(StoryStyle.card,
                     in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous)
-            .strokeBorder(clock != nil ? tint.opacity(0.30) : Tokens.Colour.line,
-                          lineWidth: clock != nil ? 1.5.zoomed : 1))
+            .strokeBorder(liveStatus != nil ? tint.opacity(0.30) : Tokens.Colour.line,
+                          lineWidth: liveStatus != nil ? 1.5.zoomed : 1))
         .overlay(alignment: .leading) {
             Capsule()
                 .fill(tint)
@@ -907,26 +898,12 @@ struct SessionEntryCard: View {
 
     private var duration: some View {
         HStack(alignment: .center, spacing: Tokens.Space.s) {
-            Group {
-                if clock != nil {
-                    if let liveStore = metadataStore,
-                       liveStore.state != .idle,
-                       session.recordIDs.contains(liveStore.engine.activeRecordID) {
-                        LiveSessionCardClockText(clock: liveStore.clock,
-                                                 isMergedThread: session.stretches > 1,
-                                                 fallback: session.worked)
-                    } else {
-                        ClockText(seconds: session.worked)
-                    }
-                } else {
-                    Text(Tokens.preciseDuration(session.worked))
-                        .contentTransition(.numericText())
-                }
+            if liveStatus == nil {
+                Text(Tokens.preciseDuration(session.worked))
+                    .contentTransition(.numericText())
+                    .font(Tokens.Typography.body.monospacedDigit())
+                    .foregroundStyle(StoryStyle.supportingInk)
             }
-            .font(Tokens.Typography.body.weight(clock == nil ? .regular : .semibold)
-                .monospacedDigit())
-            .foregroundStyle(clock == nil ? AnyShapeStyle(StoryStyle.supportingInk)
-                                          : AnyShapeStyle(StoryStyle.workTypeInk(session.workType)))
             // One glyph turned, as History's rows do: the two
             // glyphs differ in width and moved the time beside them.
             Image(systemName: "chevron.right")
@@ -945,7 +922,7 @@ struct SessionEntryCard: View {
                      ? "\(liveStatus ?? "running"), started \(Tokens.timeOfDayOnly(session.start))"
                      : Tokens.timeRange(session.start, session.end))
         if let threadSummary { parts.append(threadSummary) }
-        parts.append(Tokens.spent(session.worked))
+        if liveStatus == nil { parts.append(Tokens.spent(session.worked)) }
         if session.stretches > 1 { parts.append("\(session.stretches) stretches") }
         if let pomodoroSummary { parts.append(pomodoroSummary) }
         if let powerSummary { parts.append(powerSummary.spokenSummary) }
@@ -976,7 +953,7 @@ struct SessionEntryCard: View {
             } else if apps.isEmpty {
                 // With detail loaded and nothing to add (recording off: the
                 // day's banner says so), keep a quiet line on a fresh live card.
-                if let message = shapeCaption ?? (clock != nil && activity == nil
+                if let message = shapeCaption ?? (liveStatus != nil && activity == nil
                                                   ? "Recording will appear here as the session continues." : nil) {
                     Text(message)
                         .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
@@ -1011,7 +988,7 @@ struct SessionEntryCard: View {
     private var appsDetail: some View {
         VStack(alignment: .leading, spacing: 6.zoomed) {
             if !apps.isEmpty {
-                sectionLabel(clock != nil ? "Apps so far" : "Apps in this stretch")
+                sectionLabel(liveStatus != nil ? "Apps so far" : "Apps in this stretch")
                 if let appGroups, let metadataStore {
                     StoryAppGroups(groups: appGroups, store: metadataStore,
                                    onManageAppCategory: onManageAppCategory)
@@ -1349,18 +1326,5 @@ private struct LiveAnalysingMark: View {
             }
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// Isolated 1 Hz clock leaf for the single running session card in `DayStory`,
-/// so ticking seconds never invalidate ended cards or the surrounding timeline.
-private struct LiveSessionCardClockText: View {
-    @ObservedObject var clock: SessionClockModel
-    let isMergedThread: Bool
-    let fallback: TimeInterval
-
-    var body: some View {
-        let live = isMergedThread ? clock.threadElapsed : clock.stretchToday
-        ClockText(seconds: live > 0 ? live : fallback)
     }
 }

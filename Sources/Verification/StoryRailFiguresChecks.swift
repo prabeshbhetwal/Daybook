@@ -1,10 +1,9 @@
 import Foundation
 
-/// The rail's printed figures add up: the goal's line joins it to the
-/// headline, and the Mac tile's rows make its total.
+/// Goal attribution and the Mac tile's printed figures account for all their parts.
 enum StoryRailFiguresChecks {
     static let tests: [(String, () -> [String])] = [
-        ("The goal tile shows how its figure comes from the headline's, and the Mac tile's rows add up to its total",
+        ("The focus calculation and Mac tile each account for every part of their totals",
          figuresAddUp)
     ]
 
@@ -13,7 +12,6 @@ enum StoryRailFiguresChecks {
         // Today's case: 5h 16m logged, 4h 43m counted, seconds that rounded apart.
         let logged: TimeInterval = 5 * 3_600 + 16 * 60 + 40
         let counted: TimeInterval = 4 * 3_600 + 43 * 60 + 50
-        let equation = StoryRailFigures.goalEquation(logged: logged, counted: counted)
         let rounded = GoalAttribution(logged: logged, credited: counted, handsOn: counted)
         if rounded.excluded != 32 * 60 + 50 || rounded.personal + rounded.excluded != rounded.logged {
             problems.append("the disclosure lost time when preserving seconds")
@@ -36,12 +34,6 @@ enum StoryRailFiguresChecks {
         if personal.additionalAgent != 0 || personal.excluded != 1200 ||
             combined.personal != 2400 || combined.additionalAgent != 900 || combined.excluded != 300 {
             problems.append("the split double-counted shared time or lost unconfirmed time")
-        }
-        if equation != "5h 16m in sessions − 33m outside the goal" {
-            problems.append("the goal line read \(equation ?? "nothing")")
-        }
-        if StoryRailFigures.goalEquation(logged: 3_600, counted: 3_600 + 30) != nil {
-            problems.append("a goal with nothing taken away still drew a line")
         }
         let rows = StoryRailFigures.macRows(tracked: 4 * 3_600 + 59 * 60 + 40,
                                             insideSessions: 4 * 3_600 + 44 * 60 + 30,

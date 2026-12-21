@@ -1,13 +1,45 @@
-import Foundation
+import AppKit
+import SwiftUI
 
 /// What starts the name suggestion notice: a key a body can read every tick
 /// that moves only when what could be offered has moved.
 enum NameSuggestionNoticeChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
+        ("Today starts its first name suggestion before the notice has content", startsWhileEmpty),
         ("The suggestion key holds through the day's ticks and moves on Keep as is, a rename and midnight", keyMoves),
     ]
 
     private typealias Checks = NameSuggestionStoreChecks
+
+    private static func startsWhileEmpty() -> [String] {
+        NameSuggesterChecks.pair { f, newest, _, problems in
+            let calls = NameSuggesterChecks.Calls()
+            let suggester = NameSuggesterChecks.make(f, calls)
+            expect(suggester.current == nil, "the fixture started with a visible offer", &problems)
+
+            _ = NSApplication.shared
+            let host = NSHostingView(rootView: DayStoryColumn(store: f.store, nameSuggester: suggester))
+            host.frame = NSRect(x: 0, y: 0, width: 720, height: 650)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+            window.contentView = host
+            window.orderFront(nil)
+            defer { window.orderOut(nil); window.close() }
+            host.layoutSubtreeIfNeeded()
+
+            let offered = InstalledAppCatalog.turnRunLoop(until: { suggester.current != nil }, timeout: 5)
+            expect(offered && suggester.current?.session.threadID == newest && calls.facts.count == 1,
+                   "mounting Today did not ask for and offer the newest eligible session", &problems)
+
+            f.persistence.useAppleIntelligence = false
+            f.store.refresh()
+            let cleared = InstalledAppCatalog.turnRunLoop(until: { suggester.current == nil }, timeout: 5)
+            expect(cleared && calls.facts.count == 1,
+                   "turning off Apple Intelligence did not clear the offer", &problems)
+        }
+    }
 
     private static func keyMoves() -> [String] {
         let (kept, named) = (UUID(), UUID())

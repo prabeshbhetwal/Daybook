@@ -21,7 +21,7 @@ extension Snapshotter {
         let view = VStack(alignment: .leading, spacing: Tokens.Space.xl) {
             VStack(alignment: .leading, spacing: Tokens.Space.l) {
                 ForEach(Array(shown.enumerated()), id: \.offset) { index, session in
-                    SessionEntryCard(session: session, apps: [], isOpen: false, clock: nil, onToggle: {},
+                    SessionEntryCard(session: session, apps: [], isOpen: false, onToggle: {},
                                      origin: fixture.store.originText(for: session), aiMark: reports[index].showsMark)
                 }
             }

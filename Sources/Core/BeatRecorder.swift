@@ -27,18 +27,32 @@ struct BeatRecorder {
         let baseline: CounterReading
         /// What a read said the browser showed; set by `site(_:app:requestedAt:at:counters:idleSeconds:)`.
         var site: SiteKind? = nil
+        /// True when this `site == nil` slice was opened by clearing/revoking a
+        /// non-nil site kind (consent withdrawal, break start, or refused read).
+        /// Short post-withdrawal slices must never fold back into a non-nil site.
+        var preserveSiteBoundary = false
+    }
+
+    /// Internal closed slice before folding; keeps `BeatSlice`'s Codable schema untouched.
+    private struct RecordedSlice {
+        var slice: BeatSlice
+        var preserveSiteBoundary: Bool
     }
 
     /// A beat in progress always has a slice open.
     private struct OpenBeat {
         let start: Date
         let offset: Int
-        var closed: [BeatSlice] = []
+        var closed: [RecordedSlice] = []
         var slice: OpenSlice
         var ticks: [BeatPresence: Int] = [:]
         /// The last non-empty holder set seen, and whether holders were read at all.
         var holders: Set<String>?
         var holdersRead = false
+        /// Set when an open site kind is cleared at or past a beat boundary/gap
+        /// where opening a new slice would cross the edge; prevents the cleared
+        /// kind from carrying into the next beat.
+        var suppressCarrySite = false
     }
 
     private var beat: OpenBeat?
@@ -58,9 +72,13 @@ struct BeatRecorder {
         guard var open = beat, let last = lastTick, at.timeIntervalSince(last) <= Self.tickGap,
               at < Self.edge(of: open) else { return }
         let cut = max(at, open.slice.opened)
-        open.closed.append(Self.close(open.slice, in: open.start, at: cut, readAt: at, reading: counters,
-                                      idle: idleSeconds, unseen: 0))
-        open.slice = OpenSlice(app: name, opened: cut, baselineAt: at, baseline: counters)
+        let closed = Self.close(open.slice, in: open.start, at: cut, readAt: at, reading: counters,
+                                idle: idleSeconds, unseen: 0)
+        open.closed.append(closed)
+        let carryBoundary = closed.preserveSiteBoundary && closed.slice.seconds == 0
+        open.slice = OpenSlice(app: name, opened: cut, baselineAt: at, baseline: counters,
+                               preserveSiteBoundary: carryBoundary)
+        open.suppressCarrySite = false
         beat = open
     }
 
@@ -80,7 +98,7 @@ struct BeatRecorder {
                 finished = Self.finish(open, cut: lost ? last : edge, readAt: at, reading: now,
                                        idle: idleSeconds(), unseen: Self.unseen(at, since: last))
                 reading = now
-                if !lost, open.slice.app == frontApp { carried = open.slice.site }
+                if !lost, !open.suppressCarrySite, open.slice.app == frontApp { carried = open.slice.site }
                 beat = nil
                 if let end = finished?.end { recordedThrough = end }
                 // The next beat begins where this one ended, not when the late tick arrived.
@@ -149,14 +167,15 @@ struct BeatRecorder {
     /// `unseen` is the long silence before the reading; input newer than that came in the gap,
     /// not the slice, so its counts go (real typing just before the stall too).
     private static func close(_ slice: OpenSlice, in start: Date, at cut: Date, readAt: Date,
-                              reading: CounterReading, idle: TimeInterval, unseen: TimeInterval) -> BeatSlice {
+                              reading: CounterReading, idle: TimeInterval, unseen: TimeInterval) -> RecordedSlice {
         let real = idle < readAt.timeIntervalSince(slice.baselineAt) && idle >= unseen
         func delta(_ now: UInt32, _ before: UInt32) -> Int { real ? Int(now &- before) : 0 }
-        return BeatSlice(app: slice.app,
-                         seconds: max(second(cut, in: start) - second(slice.opened, in: start), 0),
-                         keys: delta(reading.keys, slice.baseline.keys),
-                         clicks: delta(reading.clicks, slice.baseline.clicks),
-                         scrolls: delta(reading.scrolls, slice.baseline.scrolls), site: slice.site)
+        let beatSlice = BeatSlice(app: slice.app,
+                                  seconds: max(second(cut, in: start) - second(slice.opened, in: start), 0),
+                                  keys: delta(reading.keys, slice.baseline.keys),
+                                  clicks: delta(reading.clicks, slice.baseline.clicks),
+                                  scrolls: delta(reading.scrolls, slice.baseline.scrolls), site: slice.site)
+        return RecordedSlice(slice: beatSlice, preserveSiteBoundary: slice.preserveSiteBoundary)
     }
 
     /// The beat as stored; nil when it held no seconds.
@@ -172,12 +191,21 @@ struct BeatRecorder {
     }
 
     /// Left to right, a slice under `flickFold` joins the one before it, or the one after it when
-    /// it comes first (so it takes that neighbour's site); a beat's only slice stays. Then
-    /// neighbours in one app and site merge.
-    private static func fold(_ slices: [BeatSlice]) -> [BeatSlice] {
+    /// it comes first (so it takes that neighbour's site); a beat's only slice stays. Slices marked
+    /// `preserveSiteBoundary` (opened by revoking/clearing a non-nil site) with `seconds > 0` are
+    /// kept un-absorbed so short post-withdrawal intervals never fold back into a revoked site kind.
+    /// Then neighbours in one app and site merge, dropping any empty 0s slices.
+    private static func fold(_ slices: [RecordedSlice]) -> [BeatSlice] {
         var kept: [BeatSlice] = []
         var carried: BeatSlice?
-        for var slice in slices {
+        for item in slices {
+            var slice = item.slice
+            if item.preserveSiteBoundary {
+                guard slice.seconds > 0 else { continue }
+                if let before = carried { slice.absorb(before); carried = nil }
+                kept.append(slice)
+                continue
+            }
             if let before = carried { slice.absorb(before); carried = nil }
             if Double(slice.seconds) >= ActivityConstants.flickFold {
                 kept.append(slice)
@@ -187,9 +215,9 @@ struct BeatRecorder {
                 kept[kept.count - 1].absorb(slice)
             }
         }
-        if let only = carried { kept.append(only) }
+        if let only = carried, only.seconds > 0 { kept.append(only) }
         var merged: [BeatSlice] = []
-        for slice in kept {
+        for slice in kept where slice.seconds > 0 {
             if let previous = merged.last, previous.app == slice.app, previous.site == slice.site {
                 merged[merged.count - 1].absorb(slice)
             } else {
@@ -213,12 +241,45 @@ struct BeatRecorder {
 
 extension BeatRecorder {
     /// The kind of site the open slice carries, if any: what a refused read must clear.
-    var openSite: SiteKind? { beat?.slice.site }
+    var openSite: SiteKind? {
+        beat.flatMap { $0.suppressCarrySite ? nil : $0.slice.site }
+    }
 
     /// The bundle identifier of the currently open beat slice (or active front app).
     var currentApp: String? {
         let app = beat?.slice.app ?? frontApp
         return app.isEmpty ? nil : app
+    }
+
+    /// Clears any open carried site kind immediately (for example on consent
+    /// withdrawal or break start), even if `at` is at or past the current beat
+    /// edge or tick gap, and establishes a protected nil-site boundary when an
+    /// earlier closed slice in the same beat carried a non-nil site kind so
+    /// short post-withdrawal intervals in another app never fold back into the
+    /// revoked site. Mid-beat clears split the open slice so subsequent seconds
+    /// carry no site; boundary/gap clears suppress carry-over into the next
+    /// beat without opening an out-of-bounds slice.
+    mutating func clearOpenSite(at: Date, counters: CounterReading, idleSeconds: TimeInterval) {
+        guard var open = beat else { return }
+        guard open.slice.site != nil
+            || (!open.slice.preserveSiteBoundary
+                && open.closed.contains(where: { $0.slice.site != nil })) else { return }
+        if open.slice.opened >= at {
+            open.slice.site = nil
+            open.slice.preserveSiteBoundary = true
+            open.suppressCarrySite = false
+        } else if let last = lastTick, at.timeIntervalSince(last) <= Self.tickGap,
+                  at < Self.edge(of: open) {
+            let cut = max(at, open.slice.opened)
+            open.closed.append(Self.close(open.slice, in: open.start, at: cut, readAt: at, reading: counters,
+                                          idle: idleSeconds, unseen: 0))
+            open.slice = OpenSlice(app: open.slice.app, opened: cut, baselineAt: at, baseline: counters,
+                                   site: nil, preserveSiteBoundary: true)
+            open.suppressCarrySite = false
+        } else {
+            open.suppressCarrySite = true
+        }
+        beat = open
     }
 
     /// A read of the browser tab. `kind` is what it showed at `requestedAt`; `app` is the bundle
@@ -229,15 +290,28 @@ extension BeatRecorder {
                        counters: CounterReading, idleSeconds: TimeInterval) {
         guard var open = beat, open.slice.app == app else { return }
         if open.slice.opened >= requestedAt {
+            let cleared = open.slice.site != nil && kind == nil
             open.slice.site = kind
+            if cleared { open.slice.preserveSiteBoundary = true }
+            else if kind != nil { open.slice.preserveSiteBoundary = false }
+            open.suppressCarrySite = false
         } else if kind != open.slice.site {
             // The same bounds as `activate`: no slice opens across a gap or past the edge.
             guard let last = lastTick, at.timeIntervalSince(last) <= Self.tickGap,
-                  at < Self.edge(of: open) else { return }
+                  at < Self.edge(of: open) else {
+                if kind == nil {
+                    open.suppressCarrySite = true
+                    beat = open
+                }
+                return
+            }
+            let cleared = open.slice.site != nil && kind == nil
             let cut = max(at, open.slice.opened)
             open.closed.append(Self.close(open.slice, in: open.start, at: cut, readAt: at, reading: counters,
                                           idle: idleSeconds, unseen: 0))
-            open.slice = OpenSlice(app: app, opened: cut, baselineAt: at, baseline: counters, site: kind)
+            open.slice = OpenSlice(app: app, opened: cut, baselineAt: at, baseline: counters,
+                                   site: kind, preserveSiteBoundary: cleared)
+            open.suppressCarrySite = false
         }
         beat = open
     }

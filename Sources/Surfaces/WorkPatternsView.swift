@@ -72,7 +72,7 @@ struct WorkPatternsView: View {
 
     private func windowsSection(_ snapshot: WorkPatterns.Snapshot) -> some View {
         section(title: "Strongest focus windows") {
-            hourBars(snapshot.windows.hourFocusSeconds)
+            Self.hourBars(snapshot.windows.hourFocusSeconds)
             if let window = snapshot.windows.strongest {
                 Text(window.sentence)
                     .font(Tokens.Typography.heading)
@@ -205,27 +205,31 @@ struct WorkPatternsView: View {
         .accessibilityLabel(DurationText.spoken(in: "\(title). \(rate.sentence)"))
     }
 
-    private func hourBars(_ hours: [TimeInterval]) -> some View {
+    static func hourBars(_ hours: [TimeInterval]) -> some View {
         let peak = max(hours.max() ?? 0, 1)
-        return HStack(alignment: .bottom, spacing: Tokens.Space.xs) {
-            ForEach(0..<24, id: \.self) { hour in
-                let seconds = hours.indices.contains(hour) ? hours[hour] : 0
-                VStack(spacing: Tokens.Space.xs) {
+        return VStack(spacing: Tokens.Space.xs) {
+            HStack(alignment: .bottom, spacing: Tokens.Space.xs) {
+                ForEach(0..<24, id: \.self) { hour in
+                    let seconds = hours.indices.contains(hour) ? hours[hour] : 0
                     RoundedRectangle(cornerRadius: Tokens.Radius.well)
                         .fill(StoryStyle.focus.opacity(seconds > 0 ? 1 : 0.18))
                         .frame(height: max(2.zoomed, 48.zoomed * CGFloat(seconds / peak)))
-                    if hour % 6 == 0 {
-                        Text(WorkPatterns.clockHourLabel(hour))
-                            .font(Tokens.Typography.caption)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                    }
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(WorkPatterns.clockHourLabel(hour)), \(DurationText.spoken(in: Tokens.duration(seconds))) focus")
                 }
-                .frame(maxWidth: .infinity)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(WorkPatterns.clockHourLabel(hour)), \(DurationText.spoken(in: Tokens.duration(seconds))) focus")
             }
+            .frame(height: 48.zoomed, alignment: .bottom)
+            HStack(spacing: Tokens.Space.xs) {
+                ForEach(0..<4, id: \.self) { quarter in
+                    Text(WorkPatterns.clockHourLabel(quarter * 6))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .font(Tokens.Typography.caption)
+            .foregroundStyle(StoryStyle.supportingInk)
+            .accessibilityHidden(true)
         }
-        .frame(height: 72.zoomed, alignment: .bottom)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Focus by clock hour")
     }
