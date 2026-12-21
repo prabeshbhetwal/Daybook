@@ -4,7 +4,7 @@ import Foundation
 /// yesterday are offered, what the on-device model reads about one, and what
 /// Name it and Keep as is leave behind. Days are `periodCalendar`'s.
 extension SessionStore {
-    private static let nameSuggestionMinimumWorked: TimeInterval = 600
+    static let nameSuggestionMinimumWorked: TimeInterval = 600
     private static let nameHistoryDays = 60
 
     /// Today's then yesterday's ended, unnamed focus sessions with worked ≥ 600, not kept, newest first.
