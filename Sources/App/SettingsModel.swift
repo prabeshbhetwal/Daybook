@@ -185,6 +185,11 @@ struct SettingsDiagnostics {
     let recoverySummary: String
     let version: String
     let build: String
+    var goalClosureNotice: String? = nil
+
+    var recoveryDescription: String {
+        [recoverySummary, goalClosureNotice].compactMap { $0 }.joined(separator: " ")
+    }
 
     static let cleanRecoverySummary = "Nothing needed recovering."
 
@@ -210,7 +215,7 @@ struct SettingsDiagnostics {
             "Daybook \(versionSubtitle)",
             "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
             "Data folder: \(dataFolderName)",
-            "Recovery: \(recoverySummary)"
+            "Recovery: \(recoveryDescription)"
         ]
         if let epoch = usageAccuracyEpoch {
             lines.append("App use measured precisely since: \(Self.accuracyEpochLabel(epoch))")
@@ -227,6 +232,7 @@ struct SettingsDiagnostics {
         let backup = usage.legacyBackupURL
             ?? latestLegacyBackup(in: dataDirectory, fileManager: fileManager)
         var notes: [String] = []
+        var goalClosureNotice: String?
         // Session history first: when it is missing, it is what the reader
         // notices, and the only explanation is here.
         let reveal = "Reveal Data Folder in Settings › Privacy & Data finds it."
@@ -251,9 +257,41 @@ struct SettingsDiagnostics {
             notes.append("Session history that couldn't be read was kept as "
                 + "\(aside.lastPathComponent) and isn't shown. " + reveal)
         }
+        if sessions?.isHistoryIncomplete == true {
+            if notes.isEmpty {
+                notes.append("Session history has unresolved set-aside copies or couldn't be verified whole, "
+                    + "so closing past goal days and pending recovery wait until it is resolved. " + reveal)
+            } else if !usage.isHistoryIncomplete {
+                goalClosureNotice = "Closing past goal days is paused until session history can be verified."
+            }
+        }
         if usage.isReadOnly {
             notes.append("App use is read-only because its saved history couldn't be read "
-                + "or safely rewritten. " + reveal)
+                + "or safely rewritten. Closing past goal days is paused until it is resolved. " + reveal)
+        } else if usage.recoveryFailure == .compaction {
+            notes.append("Daybook couldn't save older app use to the current history. The original copy was kept. "
+                + "Closing past goal days is paused until recovery succeeds. " + reveal)
+        } else if usage.recoveryFailure == .rename {
+            notes.append("App use recovered older history, but couldn't finish renaming a set-aside copy, "
+                + "so closing past goal days is paused until it is resolved. " + reveal)
+        } else if usage.isDegraded || usage.hasSetAsideCopies {
+            let corruptJournalName = ((try? fileManager.contentsOfDirectory(
+                at: dataDirectory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
+                .map(\.lastPathComponent)
+                .filter { $0.hasPrefix(AppUsageArchive.corruptJournalPrefix) && $0.hasSuffix(".jsonl") }
+                .sorted()
+                .last
+            if let aside = latestSetAside(prefix: AppUsageArchive.corruptSnapshotPrefix, in: dataDirectory,
+                                          fileManager: fileManager) {
+                notes.append("App use history had unreadable data that was kept as \(aside.lastPathComponent), "
+                    + "so closing past goal days is paused until it is resolved. " + reveal)
+            } else if let corruptJournalName {
+                notes.append("App use history had unreadable journal data that was kept as \(corruptJournalName), "
+                    + "so closing past goal days is paused until it is resolved. " + reveal)
+            } else {
+                notes.append("App use history had unreadable or set-aside data, "
+                    + "so closing past goal days is paused until it is resolved. " + reveal)
+            }
         } else if backup != nil {
             notes.append("Older app use was upgraded only after a copy of the original file was kept.")
         }
@@ -265,7 +303,8 @@ struct SettingsDiagnostics {
             version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString")
                 as? String ?? "",
             build: bundle.object(forInfoDictionaryKey: "CFBundleVersion")
-                as? String ?? "")
+                as? String ?? "",
+            goalClosureNotice: goalClosureNotice)
     }
 
     /// Migration backups intentionally remain ordinary files beside the live

@@ -136,6 +136,10 @@ extension SessionStore {
             return
         }
         let moment = now()
+        if engine.isActiveBreakProtectedByIncompleteHistory {
+            breakRemaining = brk.remaining(at: moment)
+            return
+        }
         let mayEnd = breakEndRetryAfter.map { moment >= $0 } ?? true
         if mayEnd, moment >= brk.capEnd(longAwayCap: engine.store.longAwayCap) {
             if engine.expireBreakIfOutgrown() != nil { publishBreakChange() }

@@ -152,6 +152,17 @@ extension SessionStore {
         return StoryPowerTrace(interval: interval, observations: observations, events: machineEventLog?.events(in: reach) ?? [])
     }
 
+    /// Queue a previous active stretch provisionally, including one restored
+    /// from a snapshot. Only retention can authorize a transfer, after it has
+    /// validated both live history and every set-aside copy.
+    private func canQueueAmbientPowerRecovery(for recordID: UUID) -> Bool {
+        guard !engine.archive.records.contains(where: { $0.id == recordID }) else { return false }
+        if engine.archive.hasSetAsideCopies, case .ids(let setAsideIDs) = engine.archive.setAsideRecordIDs {
+            return !setAsideIDs.contains(recordID)
+        }
+        return true
+    }
+
     func reconcilePowerBoundaries() {
         // Recovery must precede ownership transfers and retention. Otherwise a
         // queued predecessor sample could be appended after its transfer ran.
@@ -159,7 +170,7 @@ extension SessionStore {
         // A blocked queue can outlive the process, but lastPowerRecordID
         // cannot. Remember a dropped owner before replay can return early.
         if !pendingPowerObservations.isEmpty, let previous = lastPowerRecordID, previous != currentID,
-           !engine.archive.isReadOnly, !engine.archive.records.contains(where: { $0.id == previous }) {
+           canQueueAmbientPowerRecovery(for: previous) {
             engine.store.pendingAmbientPowerOwners.insert(previous)
         }
         guard replayPendingPowerObservations() else { return }
@@ -210,7 +221,8 @@ extension SessionStore {
                 if abs(sampleTime.timeIntervalSince(record.end)) <= Self.powerBoundaryTolerance {
                     capturePowerObservation(for: previousID, boundary: .stretchEnded)
                 }
-            } else if !engine.archive.isReadOnly, let power = metadataArchive.metadata(for: previousID)?.power,
+            } else if canQueueAmbientPowerRecovery(for: previousID),
+                      let power = metadataArchive.metadata(for: previousID)?.power,
                       power.contains(where: { $0.boundary != .stretchStarted }) {
                 // The minimum-duration rule may discard a short predecessor
                 // after a long absence. Retention is about to drop its sidecar.
@@ -323,11 +335,19 @@ extension SessionStore {
     }
 
     func refreshSessionMetadataRetention() {
-        // Never prune sidecar metadata when history or the correction journal
-        // could not be read — a transient I/O error leaves `archive.records`
-        // empty and pruning would permanently delete notes/power/splits.
-        guard !engine.archive.isReadOnly, !metadataArchive.isReadOnly, engine.decisionHistory.error == nil else { return }
+        // Never prune sidecar metadata or drop ambient-power owners when
+        // history or the correction journal could not be read — a transient
+        // I/O error leaves `archive.records` empty and pruning would
+        // permanently delete notes/power/splits. The same holds for a launch
+        // that read only part of the history, or a later launch whose
+        // set-aside copy could not be safely validated (`.holdAll`): those
+        // records' notes, next steps, split links, summaries and readings wait
+        // until history is whole.
+        guard !engine.archive.isDegraded, !metadataArchive.isReadOnly, engine.decisionHistory.error == nil else { return }
+        guard case .ids(let setAsideIDs) = engine.archive.setAsideRecordIDs else { return }
         var retained = Set(engine.archive.records.map(\.id))
+        // On later launches too, while intact set-aside copies are still there.
+        retained.formUnion(setAsideIDs)
         retained.formUnion(engine.retainedCorrectionRecordIDs)
         retained.formUnion(engine.decisionHistory.owedRecordIDs)
         retained.formUnion(sessionNoteDrafts.keys)
