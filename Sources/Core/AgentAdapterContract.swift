@@ -155,11 +155,20 @@ struct AgentAdapterRawEnvelope {
         guard let rawObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return .failure(.invalidJSON)
         }
-        // Path 1: Already a normalized schema v1 event.
+        // Path 1: Already a normalized schema v1 event (custom adapter only).
         if rawObject["schemaVersion"] != nil {
-            switch AgentEventValidator.decodeAndValidate(data, fallbackTimestamp: fallbackTimestamp) {
-            case .success(let event): return .success([event])
-            case .failure(let error): return .failure(error)
+            switch AgentEventValidator.decodeAndValidate(
+                data,
+                fallbackTimestamp: fallbackTimestamp,
+                requireExplicitCustomAdapter: true
+            ) {
+            case .success(let event):
+                guard event.effectiveAdapterID == AgentAdapterRegistry.customAdapterID else {
+                    return .failure(.invalidField("adapterID"))
+                }
+                return .success([event])
+            case .failure(let error):
+                return .failure(error)
             }
         }
         // Path 2: Provider-shaped raw envelope `{ "adapter": "...", "sourceInstance": "...", "payload": { ... } }`.
@@ -201,8 +210,7 @@ struct AgentAdapterRawEnvelope {
         var clean: [String: Any] = [:]
         for (key, value) in dict {
             let lower = key.lowercased()
-            if AgentEventValidator.forbiddenSensitiveKeys.contains(key)
-                || AgentEventValidator.forbiddenSensitiveKeys.contains(lower) {
+            if AgentEventValidator.forbiddenSensitiveKeys.contains(lower) {
                 continue
             }
             if let nested = value as? [String: Any] {
@@ -1050,6 +1058,41 @@ enum AgentAdapterNormalizer {
 enum AgentAdapterRegistry {
     static let socketFileName = "agent-events.sock"
     static let t3CodeID = "t3-code"
+    static let customAdapterID = "custom"
+
+    static let reservedBuiltInAdapterIDs: Set<String> = [
+        "t3", "t3-code", "claude", "claude-code", "codex", "codex-cli",
+        "codex-app-server", "cursor", "gemini", "gemini-cli", "copilot",
+        "vscode", "opencode", "antigravity", "pi"
+    ]
+
+    static func isCustomAdapterID(_ adapterID: String) -> Bool {
+        adapterID == customAdapterID
+    }
+
+    /// Authoritative capabilities for built-in adapters, strictly derived from
+    /// `AgentAdapterRegistry` (and mode constraints). Returns `nil` ONLY for
+    /// `"custom"`, whose capabilities come from validated schema v1 frames.
+    static func authoritativeCapabilities(forAdapterID adapterID: String, mode: AgentMode) -> AgentCapabilities? {
+        switch adapterID {
+        case customAdapterID:
+            return nil
+        case "codex-app-server":
+            return descriptor(for: "codex-app-server")?.capabilities ?? .lifecycleOnly
+        case "opencode":
+            return descriptor(for: "opencode")?.capabilities ?? .lifecycleOnly
+        case "claude-code":
+            return mode == .cliHeadless ? .lifecycleOnly : (descriptor(for: "claude-code")?.capabilities ?? .lifecycleOnly)
+        case "gemini-cli":
+            return mode == .cliHeadless ? .lifecycleOnly : (descriptor(for: "gemini-cli")?.capabilities ?? .lifecycleOnly)
+        case "pi":
+            return mode == .rpc ? (descriptor(for: "pi")?.capabilities ?? .lifecycleOnly) : .lifecycleOnly
+        case "copilot":
+            return mode == .cliInteractive ? (descriptor(for: "copilot")?.capabilities ?? .lifecycleOnly) : .lifecycleOnly
+        default:
+            return .lifecycleOnly
+        }
+    }
 
     static var defaultSocketPath: String {
         SessionArchive.defaultDirectory.appendingPathComponent(socketFileName).path

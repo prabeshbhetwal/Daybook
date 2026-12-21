@@ -51,6 +51,15 @@ if [ "${RELEASE}" -eq 1 ]; then
 fi
 SPARKLE_DIR=""
 if [ "${MAS}" -eq 0 ]; then
+  # Fail before compilation if the direct-download bundle would be incomplete.
+  ADAPTER_HELPERS=(scripts/daybook-agent-hook.py scripts/daybook-codex-bridge.py
+                   adapters/opencode/package.json adapters/opencode/server.mjs)
+  for helper in "${ADAPTER_HELPERS[@]}"; do
+    if [ ! -f "${helper}" ] || [ ! -s "${helper}" ] || [ -L "${helper}" ]; then
+      echo "error: missing or unsafe required AgentAdapters helper: ${helper}" >&2
+      exit 1
+    fi
+  done
   SPARKLE_DIR="$("${PROJECT_DIR}/scripts/fetch-sparkle.sh")"
 fi
 
@@ -59,12 +68,19 @@ fi
 STAGE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/${APP_NAME}.XXXXXX")"
 APP_DIR="${STAGE_ROOT}/${APP_NAME}.app"
 LOCK_HELD=0
+SIGN_KEYCHAIN_UNLOCKED=0
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 # Whatever stops the build, the previous local app is back in place and this
 # run's leftovers are gone.
 cleanup() {
   status=$?
+  if [ "${SIGN_KEYCHAIN_UNLOCKED}" -eq 1 ]; then
+    if ! /usr/bin/security lock-keychain "${DAYBOOK_SIGN_KEYCHAIN}"; then
+      echo "error: could not re-lock the Daybook signing keychain. Lock it in Keychain Access." >&2
+      if [ "${status}" -eq 0 ]; then status=1; fi
+    fi
+  fi
   if [ -n "${CORE_CHECK:-}" ]; then
     kill "${CORE_CHECK}" 2>/dev/null || true
     wait "${CORE_CHECK}" 2>/dev/null || true
@@ -480,16 +496,9 @@ fi
 if [ "${MAS}" -eq 0 ]; then
   ADAPTER_RES_DIR="${RESOURCES_DIR}/AgentAdapters"
   mkdir -p "${ADAPTER_RES_DIR}/opencode"
-  if [ -f "scripts/daybook-agent-hook.py" ]; then
-    install -m 0644 "scripts/daybook-agent-hook.py" "${ADAPTER_RES_DIR}/daybook-agent-hook.py"
-  fi
-  if [ -f "scripts/daybook-codex-bridge.py" ]; then
-    install -m 0644 "scripts/daybook-codex-bridge.py" "${ADAPTER_RES_DIR}/daybook-codex-bridge.py"
-  fi
-  if [ -f "adapters/opencode/package.json" ] && [ -f "adapters/opencode/server.mjs" ]; then
-    install -m 0644 "adapters/opencode/package.json" "${ADAPTER_RES_DIR}/opencode/package.json"
-    install -m 0644 "adapters/opencode/server.mjs" "${ADAPTER_RES_DIR}/opencode/server.mjs"
-  fi
+  for helper in "${ADAPTER_HELPERS[@]}"; do
+    install -m 0644 "${helper}" "${ADAPTER_RES_DIR}/${helper#*/}"
+  done
 fi
 
 # Filesystem metadata can be re-applied by a file provider. Clear it both
@@ -506,7 +515,11 @@ SIGN_LABEL=""
 SIGN_KEYCHAIN=""
 SIGN_IS_DEVELOPER_ID=0
 DAYBOOK_SIGN_KEYCHAIN="${HOME}/Library/Keychains/daybook-signing.keychain-db"
-if [ -n "${DAYBOOK_SIGN_IDENTITY:-}" ]; then
+# Verification bundles are never promoted. Keep checks out of user keychains.
+if [ "${CHECK}" -eq 1 ]; then
+  SIGN_IDENTITY="-"
+  SIGN_LABEL="ad-hoc (-)"
+elif [ -n "${DAYBOOK_SIGN_IDENTITY:-}" ]; then
   SIGN_IDENTITY="${DAYBOOK_SIGN_IDENTITY}"
   SIGN_LABEL="${DAYBOOK_SIGN_IDENTITY}"
   case "${DAYBOOK_SIGN_IDENTITY}" in
@@ -522,19 +535,43 @@ else
   else
     LOCAL_CERT_NAME="${DAYBOOK_LOCAL_CERT_NAME:-Daybook Local Signing}"
     LOCAL_ID_LINE=""
-    if [ -f "${DAYBOOK_SIGN_KEYCHAIN}" ]; then
-      if kc_pass="$(security find-generic-password -a Daybook -s daybook-signing-keychain -w "${HOME}/Library/Keychains/login.keychain-db" 2>/dev/null)"; then
-        security unlock-keychain -p "${kc_pass}" "${DAYBOOK_SIGN_KEYCHAIN}" >/dev/null 2>&1 || true
+    if [ -L "${DAYBOOK_SIGN_KEYCHAIN}" ]; then
+      echo "error: refusing to unlock a symlinked signing keychain." >&2
+      exit 1
+    elif [ -f "${DAYBOOK_SIGN_KEYCHAIN}" ]; then
+      # The login item can require approval. Headless builders can instead
+      # supply the same hex secret on a dedicated descriptor (see setup).
+      set +x
+      unset kc_pass
+      if [ -n "${DAYBOOK_SIGN_PASSWORD_FD:-}" ]; then
+        [[ "${DAYBOOK_SIGN_PASSWORD_FD}" =~ ^[0-9]+$ ]] &&
+          IFS= read -r kc_pass <&"${DAYBOOK_SIGN_PASSWORD_FD}" || {
+            echo "error: could not read the signing password descriptor." >&2
+            exit 1
+          }
+      elif ! kc_pass="$(/usr/bin/security find-generic-password -a Daybook -s daybook-signing-keychain -w "${HOME}/Library/Keychains/login.keychain-db")"; then
+        echo "error: approve access to the Daybook signing password or supply DAYBOOK_SIGN_PASSWORD_FD." >&2
+        exit 1
       fi
-      LOCAL_ID_LINE="$(security find-identity -p codesigning "${DAYBOOK_SIGN_KEYCHAIN}" 2>/dev/null \
-        | grep "\"${LOCAL_CERT_NAME}\"" | head -1 || true)"
-      if [ -n "${LOCAL_ID_LINE}" ]; then
-        SIGN_KEYCHAIN="${DAYBOOK_SIGN_KEYCHAIN}"
+      # One command on stdin keeps the secret out of process arguments.
+      # Refuse syntax that could inject another security command.
+      if ! [[ "${kc_pass}" =~ ^[0-9a-fA-F]{48}$ ]] ||
+         [[ "${DAYBOOK_SIGN_KEYCHAIN}" == *[\"\\$'\n'$'\r']* ]] ||
+         ! printf 'unlock-keychain -p %s "%s"\n' "${kc_pass}" "${DAYBOOK_SIGN_KEYCHAIN}" | /usr/bin/security -i; then
+        echo "error: failed to unlock the Daybook signing keychain. Check its password in Keychain Access." >&2
+        exit 1
       fi
-    fi
-    if [ -z "${LOCAL_ID_LINE}" ]; then
+      SIGN_KEYCHAIN_UNLOCKED=1
+      unset kc_pass
+      SIGN_KEYCHAIN="${DAYBOOK_SIGN_KEYCHAIN}"
+      identities="$(/usr/bin/security find-identity -p codesigning "${SIGN_KEYCHAIN}")"
+      LOCAL_ID_LINE="$(printf '%s\n' "${identities}" | grep -F "\"${LOCAL_CERT_NAME}\"" | head -1)" || {
+        echo "error: expected local signing identity missing. Inspect the signing keychain in Keychain Access." >&2
+        exit 1
+      }
+    else
       LOCAL_ID_LINE="$(security find-identity -p codesigning 2>/dev/null \
-        | grep "\"${LOCAL_CERT_NAME}\"" | head -1 || true)"
+        | grep -F "\"${LOCAL_CERT_NAME}\"" | head -1 || true)"
     fi
     if [ -n "${LOCAL_ID_LINE}" ]; then
       SIGN_IDENTITY="$(echo "${LOCAL_ID_LINE}" | sed -n 's/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([0-9A-Fa-f]\{40\}\)[[:space:]]*".*/\1/p')"

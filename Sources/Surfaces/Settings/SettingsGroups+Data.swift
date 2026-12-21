@@ -34,11 +34,24 @@ extension SettingsGroups {
                     Spacer(minLength: 0)
                 }
             }
-            #if !MAS_BUILD
             SiteSignalSection(groups: self, onDeviceAI: ModelGate.modelAvailable && model.useAppleIntelligence)
-            #endif
 
             backups
+
+            if let sessionStore {
+                SurfacePanel(title: "Sync and Sharing", layout: layout) {
+                    Text("Copy completed sessions between your Macs or share an activity summary with your team.")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                    DisclosureGroup("Manage sync and sharing", isExpanded: $showingSharing) {
+                        if showingSharing { SharingWorkspaceView(store: sessionStore) }
+                    }
+                    .onChange(of: highlightedPanel, initial: true) { _, panel in
+                        if panel == "Sync and Sharing" { showingSharing = true }
+                    }
+                }
+            }
 
             SurfacePanel(title: "Data folder", layout: layout) {
                 readOnlyRow("Location", value: dataFolderDisplayLabel)
@@ -213,7 +226,7 @@ private struct DiagnosticsDisclosurePanel: View {
         SurfacePanel(title: "Diagnostics", layout: groups.layout) {
             DisclosureGroup(isExpanded: $isExpanded) {
                 VStack(alignment: .leading, spacing: groups.layout.sectionSpacing) {
-                    groups.readOnlyRow("Recovery", value: model.diagnostics.recoverySummary,
+                    groups.readOnlyRow("Recovery", value: model.diagnostics.recoveryDescription,
                                        detail: "Unreadable files are set aside, never overwritten.",
                                        valueLayout: .statusBlock)
                     groups.rowDivider

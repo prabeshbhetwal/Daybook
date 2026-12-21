@@ -49,6 +49,10 @@ extension SessionStore {
             return
         }
         let moment = now()
+        // Break beats continue every 30s with `.paused` presence while browser
+        // reads are suppressed; clear any carried site kind and cancel in-flight
+        // reads so break beats never keep stamping a stale or revoked site kind.
+        clearOpenSiteSignal(at: moment)
         sustained.reset()
         breakEndRetryAfter = nil
         if let prompt { breakLog.setOutcome(.started, for: prompt.id, at: moment) }
@@ -132,6 +136,10 @@ extension SessionStore {
             return
         }
         let moment = now()
+        if engine.isActiveBreakProtectedByIncompleteHistory {
+            breakRemaining = brk.remaining(at: moment)
+            return
+        }
         let mayEnd = breakEndRetryAfter.map { moment >= $0 } ?? true
         if mayEnd, moment >= brk.capEnd(longAwayCap: engine.store.longAwayCap) {
             if engine.expireBreakIfOutgrown() != nil { publishBreakChange() }

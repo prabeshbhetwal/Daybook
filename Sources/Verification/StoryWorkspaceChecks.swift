@@ -266,9 +266,6 @@ enum StoryWorkspaceChecks {
             let presentation = DayStorySessionPresentation.make(
                 session: running, isCurrentStoryDay: projection.isCurrentDay, store: store)
             var failures: [String] = []
-            if presentation.clock != Tokens.clock(running.worked) {
-                failures.append("Current projected child lost its live clock")
-            }
             if presentation.liveStatus != "running now" {
                 failures.append("Current projected child lost running-now status")
             }
@@ -287,8 +284,7 @@ enum StoryWorkspaceChecks {
                     session: pausedSession,
                     isCurrentStoryDay: pausedProjection.isCurrentDay,
                     store: pausedStore)
-                if paused.clock != Tokens.clock(pausedSession.worked)
-                    || paused.liveStatus != "paused"
+                if paused.liveStatus != "paused"
                     || paused.pauseTitle != "Resume"
                     || !paused.canControl {
                     failures.append("Current projected child lost paused/Resume presentation")

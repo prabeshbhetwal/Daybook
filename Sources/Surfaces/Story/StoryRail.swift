@@ -112,38 +112,27 @@ struct StoryRail: View {
         // The model's availability costs about 215 µs a read: once per redraw.
         let notesUsable = navigation.notes?.isUsable == true
         VStack(alignment: .leading, spacing: StoryStyle.railSpacing(for: density)) {
-            if day == nil {
-                if store.isToday {
-                    TodayBriefing(store: store, open: navigation.openSheet)
-                    TodayNotes(store: store, writer: navigation.notes, usable: notesUsable, offers: $noteOffers)
-                }
-                BackupOfferNotice(settings: settings)
-            }
+            if day == nil { BackupOfferNotice(settings: settings) }
             // Hairlines, not cards: the rail is one inspector column.
             ForEach(shownTiles, id: \.self) { kind in
                 if kind != shownTiles.first { Divider() }
                 arrangedTile(kind, shownTiles: shownTiles, evidence: evidence)
             }
             // Cards are arranged on the dashboard; History shows them in that order.
-            if day == nil { droppable(footer(shownTiles), before: nil) }
+            if day == nil {
+                droppable(footer(shownTiles), before: nil)
+                if store.isToday {
+                    TodayBriefing(store: store, open: navigation.openSheet)
+                    TodayNotes(store: store, writer: navigation.notes, usable: notesUsable, offers: $noteOffers)
+                }
+            }
         }
         .padding(StoryStyle.railInsets(for: density))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onChange(of: store.dayOffset) { selectedApp.text = "" }
-        .onChange(of: day) { selectedApp.text = "" }
+        .onChange(of: Calendar.current.startOfDay(for: shownDay)) { selectedApp.text = "" }
         .onChange(of: settings.storyTileOrder) { _, order in arrangement.synchronise(order) }
         .onChange(of: day == nil ? TodayNoteOffers.cause(store: store, usable: notesUsable) : nil, initial: true) {
             if day == nil { noteOffers = TodayNoteOffers(store: store, usable: notesUsable) }
-        }
-        // Asking is the rail's to start, not the notice's: the notice draws
-        // nothing until there is an offer, and a view with nothing in it runs
-        // no task. The key moves with the session archive, notes, corrections,
-        // Keep as is and the day; not with the clock or with app use.
-        .task(id: isShowingToday ? store.nameSuggestionKey : nil) {
-            if isShowingToday { navigation.nameSuggester?.refresh() }
-        }
-        .onChange(of: store.appleIntelligenceEnabled) { _, enabled in
-            if !enabled { navigation.nameSuggester?.cancelAll() } else if isShowingToday { navigation.nameSuggester?.refresh() }
         }
         .onAppear { arrangement.synchronise(settings.storyTileOrder) }
         .onChange(of: shownTiles.count) { _, count in
@@ -318,7 +307,7 @@ struct StoryRail: View {
     @ViewBuilder private func tile(_ kind: StoryTileKind,
                                    evidence: StoryUsageBreakdown) -> some View {
         switch kind {
-        case .focus: focusTile(evidence)
+        case .focus: focusTile
         case .pomodoro: pomodoroTile
         case .mac: macTile(evidence)
         case .apps: appsTile
@@ -419,47 +408,18 @@ struct StoryRail: View {
         }
     }
 
-    /// The day's focus total is the headline's; this card is the goal's.
-    private func focusTile(_ evidence: StoryUsageBreakdown) -> some View {
-        let goal = railGoal
+    private var focusTile: some View {
+        let target = railGoal.goal
         let trailingLabel = day.map { Tokens.dayLabel($0) } ?? (store.isToday ? nil : store.dayLabel)
         return StoryTile(title: Self.goalsTileTitle(isToday: isShowingToday),
-                         trailing: trailingLabel,
-                         info: goalsHelp(logged: evidence.focused, counted: goal.achieved)) {
-            HStack(alignment: .bottom, spacing: Tokens.Space.m) {
-                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                    if goal.goal > 0 {
-                        // Keyed on the printed text, not the seconds behind it: keyed
-                        // on the seconds, the roll restarted every tick and drew the
-                        // same figure again each time.
-                        Text(durations: Tokens.preciseDuration(goal.achieved))
-                            .font(Tokens.Typography.figure)
-                            .rollingDigits(Tokens.preciseDuration(goal.achieved))
-                        Text(durations: "of \(Tokens.duration(goal.goal)) focus"
-                             + (goal.isMet ? " · goal met" : ""))
-                            .font(Tokens.Typography.body)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text("No daily goal set")
-                            .font(Tokens.Typography.body)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                        Button("Set a Goal") { navigation.openSettings(section: .focus) }
-                            .buttonStyle(StoryLinkStyle())
-                            .help("Open Settings to set a daily focus goal")
-                    }
-                }
-                Spacer(minLength: 0)
-                if let share = goalShare {
-                    GoalRing(progress: share, diameter: 63.zoomed, lineWidth: 7.zoomed,
-                             label: DurationText.percent(share),
-                             isMet: share >= 1,
-                             accessibilityTitle: "Share of goal")
-                }
-            }
-            if goal.goal > 0 && evidence.focused > 0 {
-                GoalExplanation(store: store, day: shownDay)
-                    .id(Calendar.current.startOfDay(for: shownDay))
+                         trailing: trailingLabel) {
+            if target > 0 {
+                FocusGoalControl(store: store, day: shownDay, target: target,
+                                 dayLabel: Self.goalsEquationHeading(for: shownDay, isToday: isShowingToday))
+            } else {
+                Button("Set a Focus Goal") { navigation.openSettings(section: .focus) }
+                    .buttonStyle(StoryLinkStyle())
+                    .help("Open Settings to set a daily focus goal")
             }
             let cats = categoryGoals
             let targets = activityTargets
@@ -480,17 +440,10 @@ struct StoryRail: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Yesterday was a perfect day: every goal met or kept")
             }
-            // Today's tile only: the tidy-up is about the record as it is now.
-            if isShowingToday {
-                NameCategoryNotice(store: store, settings: settings)
-                if let suggester = navigation.nameSuggester {
-                    NameSuggestionNotice(suggester: suggester, store: store)
-                }
-                if day == nil && store.streak == 0 {
-                    Button("Awards") { navigation.openSheet(.awards) }
-                        .buttonStyle(StoryLinkStyle())
-                        .coachAnchor(.awards)
-                }
+            if isShowingToday, day == nil, store.streak == 0 {
+                Button("Awards") { navigation.openSheet(.awards) }
+                    .buttonStyle(StoryLinkStyle())
+                    .coachAnchor(.awards)
             }
         }
     }
@@ -498,23 +451,6 @@ struct StoryRail: View {
     /// Category goals from the goal list, each against the day's focus with
     /// app use recorded: the ring's own accounting, so a row never outruns it.
     private var categoryGoals: [CategoryGoalStatus] { store.categoryGoals(on: shownDay) }
-
-    /// What the card means, behind its info mark. The line joining the ring's
-    /// figure to the logged focus (sessions less time with no app use) lives
-    /// here rather than under the ring.
-    private func goalsHelp(logged: TimeInterval, counted: TimeInterval) -> [HelpEntry] {
-        var entries = [HelpEntry("The ring", "Your focus for the day against your daily goal. Only focus time "
-                                 + "with recorded app use or eligible agent time counts."),
-                       HelpEntry("Goals", "Each goal row with a bar is a target, counted the same way, so "
-                                 + "it never adds up to more than the ring."),
-                       HelpEntry("Limits", "A row marked as a limit is an app you want to keep under a time. "
-                                 + "It counts all the time the app was in front, in a session or not.")]
-        if let equation = StoryRailFigures.goalEquation(logged: logged, counted: counted) {
-            entries.append(HelpEntry(Self.goalsEquationHeading(for: shownDay, isToday: isShowingToday),
-                                     equation + "."))
-        }
-        return entries
-    }
 
     /// One quiet line per category goal: mark, name, figure, a thin bar. The
     /// ring above stays the day's; these are its slices.
@@ -611,11 +547,6 @@ struct StoryRail: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(DurationText.spoken(in: spoken))
         .help(help ?? "Counts all the time \(item.name) was in front \(isShowingToday ? "today" : "that day"), in a session or not")
-    }
-
-    private var goalShare: Double? {
-        guard railGoal.goal > 0 else { return nil }
-        return railGoal.share
     }
 
     // MARK: - The day shown

@@ -350,6 +350,46 @@ final class AppUsageArchive {
     /// display-only view for this process. Existing bytes are never downgraded
     /// or overwritten after either condition.
     private(set) var isReadOnly = false
+    /// True for the rest of this launch when `app-usage.json` or
+    /// `app-usage-journal.jsonl` held unreadable data that had to be set aside
+    /// or left behind.
+    private(set) var hadUnreadableRecords = false
+    enum RecoveryFailure: Equatable {
+        case compaction
+        case rename
+    }
+    /// A failed save takes precedence over any earlier rename failure.
+    private(set) var recoveryFailure: RecoveryFailure?
+    /// Whether this launch may be missing app usage it could not read or
+    /// finish recovering.
+    var isDegraded: Bool { isReadOnly || hadUnreadableRecords || recoveryFailure != nil }
+    /// True when an unresolved corrupt snapshot or journal copy remains in the
+    /// data folder, or when the folder could not be safely inspected.
+    private(set) var hasSetAsideCopies = false
+    /// Whether app usage may be missing history from this launch or an earlier one.
+    var isHistoryIncomplete: Bool { isDegraded || hasSetAsideCopies }
+
+    static let corruptSnapshotPrefix = "app-usage-corrupt-"
+    static let corruptJournalPrefix = "app-usage-journal-corrupt-"
+
+    private static let corruptSnapshotPrefixBytes = Array(corruptSnapshotPrefix.utf8)
+    private static let corruptJournalPrefixBytes = Array(corruptJournalPrefix.utf8)
+    private static let jsonSuffixBytes = Array(".json".utf8)
+    private static let jsonlSuffixBytes = Array(".jsonl".utf8)
+
+    private static func isSetAsideCopyName(_ name: [UInt8]) -> Bool {
+        SafeSetAsideScanner.matches(name, prefix: corruptSnapshotPrefixBytes, suffix: jsonSuffixBytes)
+            || SafeSetAsideScanner.matches(name, prefix: corruptJournalPrefixBytes, suffix: jsonlSuffixBytes)
+    }
+
+    /// True when any unresolved `app-usage-corrupt-*.json` or
+    /// `app-usage-journal-corrupt-*.jsonl` file exists in `directory`, or when
+    /// the directory cannot be safely opened and read (failing closed on any
+    /// error other than `ENOENT`).
+    static func hasSetAsideCopies(in directory: URL) -> Bool {
+        SafeSetAsideScanner.hasMatchingEntry(in: directory, matching: isSetAsideCopyName(_:))
+    }
+
     /// Tracks whether `app-usage.json` exists on disk so fresh installs write
     /// their initial snapshot (preserving Day 1 `metadata.accurateFrom`) right
     /// away instead of waiting for 500 journal lines.
@@ -367,10 +407,13 @@ final class AppUsageArchive {
         self.cache = []
         self.metadata = AppUsageMetadata(accurateFrom: now())
         self.cache = load()
-        guard !isReadOnly else { return }
-        replayJournal()
-        guard !isReadOnly else { return }
-        recoverSetAsideFiles()
+        if !isReadOnly {
+            replayJournal()
+        }
+        if !isReadOnly {
+            recoverSetAsideFiles()
+        }
+        self.hasSetAsideCopies = Self.hasSetAsideCopies(in: directory)
     }
 
     /// Processes that are the system talking to itself, never work the user
@@ -491,6 +534,7 @@ final class AppUsageArchive {
         } catch {
             // Transient file-read I/O error (not corrupt JSON): stay read-only
             // without moving an intact file aside.
+            hadUnreadableRecords = true
             isReadOnly = true
             Diagnostics.log("app usage file could not be read; kept read-only: \(error)")
             return []
@@ -540,7 +584,8 @@ final class AppUsageArchive {
     }
 
     private func preserveCorruptFile(after decodeError: Any) -> [AppUsageSession] {
-        if let aside = UnreadableFile.setAside(fileURL, prefix: "app-usage-corrupt-",
+        hadUnreadableRecords = true
+        if let aside = UnreadableFile.setAside(fileURL, prefix: Self.corruptSnapshotPrefix,
                                                pathExtension: "json", at: now()) {
             Diagnostics.log("app usage unreadable, moved to \(aside.lastPathComponent): \(decodeError)")
         } else {
@@ -647,6 +692,7 @@ final class AppUsageArchive {
     private func replayJournal() {
         guard let contents = journal.read() else {
             if FileManager.default.fileExists(atPath: journal.url.path) {
+                hadUnreadableRecords = true
                 isReadOnly = true
                 Diagnostics.log("app usage journal exists but could not be read; kept in place read-only")
             }
@@ -691,8 +737,9 @@ final class AppUsageArchive {
             metadata = AppUsageMetadata(schemaVersion: metadata.schemaVersion, accurateFrom: earliest)
         }
         if let unreadableLine = replay.unreadableLine {
+            hadUnreadableRecords = true
             guard !changed || save(sessions: sessions),
-                  let aside = UnreadableFile.setAside(journal.url, prefix: "app-usage-journal-corrupt-",
+                  let aside = UnreadableFile.setAside(journal.url, prefix: Self.corruptJournalPrefix,
                                                       pathExtension: "jsonl", at: now()) else {
                 isReadOnly = true
                 Diagnostics.log("app usage journal unreadable at line \(unreadableLine); kept in place read-only, since its readable lines could not be saved to a snapshot or it could not be set aside")
@@ -710,13 +757,13 @@ final class AppUsageArchive {
         // bury that record too.
         guard contents.lastWriteCut, FileManager.default.fileExists(atPath: journal.url.path) else { return }
         if replay.skippedTornLine {
-            guard journal.dropTornLine(from: contents.data) else {
+            guard journal.dropTornLine(from: contents) else {
                 isReadOnly = true
                 Diagnostics.log("app usage journal ends in a torn line that could not be removed; kept read-only")
                 return
             }
             Diagnostics.log("app usage journal ended in a torn line; cut it off", level: .info)
-        } else if !journal.endLastLine() {
+        } else if !journal.endLastLine(matching: contents) {
             isReadOnly = true
             Diagnostics.log("app usage journal's last line has no end and could not be given one; kept read-only")
         }
@@ -731,11 +778,35 @@ final class AppUsageArchive {
     /// The accuracy epoch is left alone: recovered records may predate it and
     /// are then shown as less certain, which is the honest reading.
     private func recoverSetAsideFiles() {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for name in names.sorted()
-        where name.hasPrefix("app-usage-corrupt-") && name.hasSuffix(".json") {
-            let url = directory.appendingPathComponent(name)
-            guard let data = try? Data(contentsOf: url) else { continue }
+        guard case .opened(let dirFD) = SafeSetAsideScanner.openDirectory(at: directory) else { return }
+        defer { close(dirFD) }
+        guard case .entries(let rawNames) = SafeSetAsideScanner.listEntryNames(
+            inDirectoryFD: dirFD,
+            maxMatches: 256,
+            matching: { SafeSetAsideScanner.matches($0, prefix: Self.corruptSnapshotPrefixBytes, suffix: Self.jsonSuffixBytes) }
+        ) else {
+            return
+        }
+        let sortedCandidates = rawNames
+            .compactMap { bytes -> (name: String, bytes: [UInt8])? in
+                guard let name = String(bytes: bytes, encoding: .utf8) else { return nil }
+                return (name, bytes)
+            }
+            .sorted { $0.name < $1.name }
+            .prefix(SafeSetAsideScanner.maxCandidateFiles)
+
+        var remainingBudget = SafeSetAsideScanner.maxTotalBytes
+        for candidate in sortedCandidates {
+            guard remainingBudget > 0 else { break }
+            let limit = min(SafeSetAsideScanner.maxSingleFileBytes, remainingBudget)
+            guard case .data(let data) = SafeSetAsideScanner.readSafeRegularFile(
+                inDirectoryFD: dirFD,
+                nameBytes: candidate.bytes,
+                maxBytes: limit
+            ) else {
+                continue
+            }
+            remainingBudget -= data.count
             let recovered: [AppUsageSession]
             if let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
                envelope.metadata.schemaVersion == 2 {
@@ -751,15 +822,75 @@ final class AppUsageArchive {
                 let merged = (cache + missing).sorted {
                     ($0.start, $0.end) < ($1.start, $1.end)
                 }
-                guard compact(to: merged) else { return }
+                guard compact(to: merged) else {
+                    recoveryFailure = .compaction
+                    Diagnostics.log("could not save recovered app usage records from \(candidate.name)")
+                    return
+                }
                 cache = merged
                 revision += 1
                 noteChange(from: missing.map(\.start).min())
-                Diagnostics.log("recovered \(missing.count) app usage records from \(name)", level: .info)
+                Diagnostics.log("recovered \(missing.count) app usage records from \(candidate.name)", level: .info)
             }
-            let restored = directory.appendingPathComponent(
-                name.replacingOccurrences(of: "app-usage-corrupt-", with: "app-usage-recovered-"))
-            try? FileManager.default.moveItem(at: url, to: restored)
+            let suffix = ".json"
+            let withoutPrefix = candidate.name.dropFirst(Self.corruptSnapshotPrefix.count)
+            let stem = withoutPrefix.hasSuffix(suffix)
+                ? String(withoutPrefix.dropLast(suffix.count))
+                : String(withoutPrefix)
+            let renameResult = Self.renameRecoveredSetAsideFile(
+                inDirectoryFD: dirFD,
+                from: candidate.name,
+                toStem: stem
+            )
+            if let error = renameResult.error {
+                recoveryFailure = .rename
+                Diagnostics.log(error)
+            }
         }
+    }
+
+    /// Renames a recovered `app-usage-corrupt-<stem>.json` file inside `dirFD`
+    /// to a collision-free `app-usage-recovered-<stem>[-N].json` destination
+    /// without overwriting an existing recovered copy. If the filesystem cannot
+    /// guarantee exclusivity, leave the original in place for the next launch.
+    static func renameRecoveredSetAsideFile(
+        inDirectoryFD dirFD: Int32,
+        from oldName: String,
+        toStem stem: String,
+        maxAttempts: Int = 100,
+        renameExclusive: (Int32, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>, UInt32) -> Int32 = renameatx_np
+    ) -> (renamedTo: String?, error: String?) {
+        let attempts = max(1, maxAttempts)
+        enum StepOutcome {
+            case succeeded
+            case collision
+            case failed(Int32)
+        }
+        for attempt in 1...attempts {
+            let candidateName = attempt == 1
+                ? "app-usage-recovered-\(stem).json"
+                : "app-usage-recovered-\(stem)-\(attempt).json"
+            let outcome: StepOutcome = oldName.withCString { oldCStr in
+                candidateName.withCString { newCStr in
+                    let rc = SafeSetAsideScanner.retryEINTR {
+                        renameExclusive(dirFD, oldCStr, dirFD, newCStr, UInt32(RENAME_EXCL))
+                    }
+                    if rc == 0 { return .succeeded }
+                    let err = errno
+                    if err == EEXIST { return .collision }
+                    return .failed(err)
+                }
+            }
+            switch outcome {
+            case .succeeded:
+                return (candidateName, nil)
+            case .collision:
+                continue
+            case .failed(let err):
+                let reason = String(cString: strerror(err))
+                return (nil, "could not rename recovered app usage file \(oldName) (errno \(err): \(reason))")
+            }
+        }
+        return (nil, "could not rename recovered app usage file \(oldName): all \(attempts) recovered names already exist")
     }
 }
