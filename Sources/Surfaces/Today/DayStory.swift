@@ -651,7 +651,7 @@ struct DayStory: View {
 
 /// One focus session in the story. Closed it is a title, a type and a duration;
 /// opened it shows the apps that made it up and what the app can say about its
-/// shape. A running session carries the live clock instead of a total.
+/// shape. A running session carries its current status.
 struct SessionEntryCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var unfold: AnyTransition {
@@ -817,8 +817,8 @@ struct SessionEntryCard: View {
         .background(StoryStyle.card,
                     in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous)
-            .strokeBorder(clock != nil ? tint.opacity(0.30) : Tokens.Colour.line,
-                          lineWidth: clock != nil ? 1.5.zoomed : 1))
+            .strokeBorder(liveStatus != nil ? tint.opacity(0.30) : Tokens.Colour.line,
+                          lineWidth: liveStatus != nil ? 1.5.zoomed : 1))
         .overlay(alignment: .leading) {
             Capsule()
                 .fill(tint)
@@ -953,7 +953,7 @@ struct SessionEntryCard: View {
             } else if apps.isEmpty {
                 // With detail loaded and nothing to add (recording off: the
                 // day's banner says so), keep a quiet line on a fresh live card.
-                if let message = shapeCaption ?? (clock != nil && activity == nil
+                if let message = shapeCaption ?? (liveStatus != nil && activity == nil
                                                   ? "Recording will appear here as the session continues." : nil) {
                     Text(message)
                         .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
@@ -988,7 +988,7 @@ struct SessionEntryCard: View {
     private var appsDetail: some View {
         VStack(alignment: .leading, spacing: 6.zoomed) {
             if !apps.isEmpty {
-                sectionLabel(clock != nil ? "Apps so far" : "Apps in this stretch")
+                sectionLabel(liveStatus != nil ? "Apps so far" : "Apps in this stretch")
                 if let appGroups, let metadataStore {
                     StoryAppGroups(groups: appGroups, store: metadataStore,
                                    onManageAppCategory: onManageAppCategory)
