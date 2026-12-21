@@ -1120,71 +1120,56 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
     }
 
     private static func readOnlyStandaloneBreakRefusesClearing() -> [String] {
-        withDefaults("h16-ro-standalone-break") { persistence -> [String] in
-            var found: [String] = []
-            let directory = SelfTest.scratchDirectory()
-            defer { try? FileManager.default.removeItem(at: directory) }
-            damage(directory, .readOnly)
+        func scenario(_ name: String, delay: (PersistenceStore, ActiveBreak) -> TimeInterval,
+                      attempt: (SessionEngine, Date) -> Date?) -> [String] {
+            withDefaults("h16-ro-standalone-break-\(name)") { persistence in
+                var found: [String] = []
+                let directory = SelfTest.scratchDirectory()
+                defer { try? FileManager.default.removeItem(at: directory) }
+                damage(directory, .readOnly)
 
-            let clock = TestClock(base)
-            let archive = SessionArchive(directory: directory, now: { clock.value })
-            expect(archive.isReadOnly, "setup archive must be read-only", &found)
+                let clock = TestClock(base)
+                let archive = SessionArchive(directory: directory, now: { clock.value })
+                expect(archive.isReadOnly, "\(name): setup archive must be read-only", &found)
+                let engine = SessionEngine(store: persistence, archive: archive, ownBundleID: "fc.wavea4",
+                                           schedulesDwell: false, now: { clock.value })
+                expect(engine.startBreak(length: 300, label: "Walk") && engine.state == .idle,
+                       "\(name): setup started a standalone break", &found)
+                guard let brk = engine.activeBreak else {
+                    return found + ["\(name): setup did not set activeBreak"]
+                }
 
-            let engine = SessionEngine(store: persistence, archive: archive, ownBundleID: "fc.wavea4",
-                                       schedulesDwell: false, now: { clock.value })
-            expect(engine.startBreak(length: 300, label: "Walk") && engine.state == .idle,
-                   "setup started standalone break", &found)
-            guard let brk = engine.activeBreak else {
-                return found + ["setup did not set activeBreak"]
-            }
+                clock.advance(delay(persistence, brk))
+                expect(engine.awayDecisionError == nil, "\(name): setup did not report an error", &found)
+                expect(attempt(engine, clock.value) == nil && engine.awayDecisionError != nil,
+                       "\(name): ending a break in read-only history must report a refusal", &found)
+                expect(engine.activeBreak?.id == brk.id,
+                       "\(name): the refused save left the break active", &found)
+                guard let saved = persistence.loadState() else {
+                    return found + ["\(name): preferences snapshot missing after the refused save"]
+                }
+                expect(saved.activeBreak?.id == brk.id && saved.pendingRests == nil,
+                       "\(name): preferences retained the break without pending rests", &found)
 
-            // Closing even immediately would clear the persisted break.
-            expect(engine.endBreak(at: clock.value) == nil && engine.awayDecisionError != nil
-                   && engine.activeBreak?.id == brk.id && persistence.loadState()?.activeBreak?.id == brk.id,
-                   "read-only standalone break below the minimum must stay active", &found)
-            engine.awayDecisionError = nil
-            // Duration >= minimumRecordedSession: endBreak(at:) must refuse cleanly.
-            clock.advance(400)
-            expect(engine.endBreak(at: clock.value) == nil,
-                   "read-only standalone endBreak(at:) must return nil", &found)
-            expect(engine.awayDecisionError != nil,
-                   "read-only standalone endBreak(at:) must set awayDecisionError", &found)
-            expect(engine.activeBreak?.id == brk.id,
-                   "read-only standalone endBreak(at:) must keep activeBreak intact", &found)
-            expect(persistence.loadState()?.activeBreak?.id == brk.id
-                   && persistence.loadState()?.pendingRests == nil,
-                   "read-only standalone endBreak(at:) must keep activeBreak in UserDefaults without pendingRests", &found)
-
-            // Past capEnd: expireBreakIfOutgrown() must also refuse cleanly.
-            engine.awayDecisionError = nil
-            clock.advance(persistence.longAwayCap + 60)
-            expect(engine.expireBreakIfOutgrown() == nil,
-                   "read-only standalone expireBreakIfOutgrown() must return nil", &found)
-            expect(engine.awayDecisionError != nil,
-                   "read-only standalone expireBreakIfOutgrown() must set awayDecisionError", &found)
-            expect(engine.activeBreak?.id == brk.id,
-                   "read-only standalone expireBreakIfOutgrown() must keep activeBreak intact", &found)
-            expect(persistence.loadState()?.activeBreak?.id == brk.id
-                   && persistence.loadState()?.pendingRests == nil,
-                   "read-only standalone expireBreakIfOutgrown() must keep activeBreak without pendingRests", &found)
-
-            // Cold relaunch preserves activeBreak intact without pendingRests.
-            if let saved = persistence.loadState() {
                 let reloadedArchive = SessionArchive(directory: directory, now: { clock.value })
                 let reloadedEngine = SessionEngine(store: persistence, archive: reloadedArchive,
                                                    ownBundleID: "fc.wavea4", schedulesDwell: false,
                                                    now: { clock.value })
                 reloadedEngine.restore(from: saved)
                 expect(reloadedEngine.state == .idle && reloadedEngine.activeBreak?.id == brk.id,
-                       "cold relaunch preserved read-only standalone activeBreak", &found)
+                       "\(name): relaunch restored the same break", &found)
                 expect(persistence.loadState()?.activeBreak?.id == brk.id
                        && persistence.loadState()?.pendingRests == nil,
-                       "UserDefaults preserved read-only standalone activeBreak across cold relaunch", &found)
-            } else {
-                found.append("preferences snapshot missing before read-only standalone cold relaunch")
+                       "\(name): relaunch retained the break without pending rests", &found)
+                return found
             }
-            return found
         }
+
+        return scenario("immediate end", delay: { _, _ in 0 }, attempt: { $0.endBreak(at: $1) })
+            + scenario("end after the recording minimum", delay: { _, _ in 400 },
+                       attempt: { $0.endBreak(at: $1) })
+            + scenario("expiry", delay: { $1.plannedLength + $0.longAwayCap + 60 },
+                       attempt: { engine, _ in engine.expireBreakIfOutgrown() })
     }
 
     private static func incompleteHistoryDefersLeisureAndAssistant() -> [String] {
