@@ -7,6 +7,8 @@ enum GoalCreditAndPowerLogChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
         ("A session still running past midnight fills the goal of the day it began",
          runningSessionCreditsTheDayItBegan),
+        ("The goal card advances when the live session meets its goal between minute ticks",
+         goalSnapshotUpdatesWithinMinute),
         ("The power log never writes over a file it could not read", powerLogKeepsUnreadableFile),
         ("A power log that cannot save says why in whole sentences", powerLogSaveFailureReadsAsSentences),
     ]
@@ -76,6 +78,41 @@ enum GoalCreditAndPowerLogChecks: CheckSuite {
                    "discarding a live session must clear both the goal and its linked sessions", &problems)
             SelfTest.expectClose(store.storyRailDay(on: yesterday).goal.achieved, 0,
                                  "yesterday's rail goal once the running session is discarded", &problems)
+            return problems
+        }
+    }
+
+    private static func goalSnapshotUpdatesWithinMinute() -> [String] {
+        MainActor.assumeIsolated {
+            let anchor = SelfTest.anchoredNow()
+            let minute = Calendar.current.dateInterval(of: .minute, for: anchor)?.start ?? anchor
+            let beforeGoal = minute.addingTimeInterval(20)
+            let start = beforeGoal.addingTimeInterval(-599)
+            let clock = TestClock(start)
+            let engine = SelfTest.makeEngine(clock)
+            engine.store.dailyGoal = 600
+            let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
+            store.usage = SelfTest.makeUsageArchive(clock, sessions: [
+                AppUsageSession(bundleID: "example.editor", appName: "Editor",
+                                start: start, end: beforeGoal.addingTimeInterval(30), endReason: .appSwitch)
+            ])
+            engine.start(workType: .deepWork, intent: "Mid-minute goal")
+            clock.advance(599)
+            store.updateTimeDrivenFigures()
+            let snapshot = DailyProgressSnapshot()
+            let firstTick = store.liveMinuteTick
+            let first = snapshot.reading(store: store, day: clock.value, target: 600, includeSources: false)
+            clock.advance(2)
+            store.updateTimeDrivenFigures()
+            let next = snapshot.reading(store: store, day: clock.value, target: 600, includeSources: false)
+
+            var problems: [String] = []
+            expect(first?.counted == 599 && first?.isMet == false,
+                   "the card should show a goal just short of completion", &problems)
+            expect(firstTick == store.liveMinuteTick && store.goal.isMet,
+                   "the fixture should cross its goal before the minute changes", &problems)
+            expect(next?.counted == 601 && next?.isMet == true,
+                   "the card should mark the goal met without waiting for the minute tick", &problems)
             return problems
         }
     }

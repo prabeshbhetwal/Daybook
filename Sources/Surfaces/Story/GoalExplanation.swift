@@ -1,5 +1,85 @@
 import SwiftUI
 
+/// Observes the live clock locally so goal completion can update during the
+/// minute without asking the rest of the rail to redraw on its behalf.
+struct FocusGoalControl: View {
+    @ObservedObject var store: SessionStore
+    @ObservedObject private var clock: SessionClockModel
+    @StateObject private var snapshot = DailyProgressSnapshot()
+    @State private var goalDetailsOpen = false
+    let day: Date
+    let target: TimeInterval
+    let dayLabel: String
+
+    init(store: SessionStore, day: Date, target: TimeInterval, dayLabel: String) {
+        self.store = store
+        self.clock = store.clock
+        self.day = day
+        self.target = target
+        self.dayLabel = dayLabel
+    }
+
+    var body: some View {
+        if let progress = snapshot.reading(store: store, day: day, target: target,
+                                           includeSources: goalDetailsOpen) {
+            goalProgressButton(progress)
+                .onChange(of: Calendar.current.startOfDay(for: day)) { goalDetailsOpen = false }
+        }
+    }
+
+    private func goalProgressButton(_ progress: DailyProgressSnapshot.Reading) -> some View {
+        let hasEvidence = progress.detail.hasUsageArchive
+        let counted = progress.counted > 0 && progress.counted < 60
+            ? "<1m" : Tokens.duration(progress.counted)
+        let visibleAmount = hasEvidence ? counted : "Progress unavailable"
+        let target = "of \(Tokens.duration(progress.target)) focus"
+        let spokenCounted = progress.counted > 0 && progress.counted < 60
+            ? "Less than one minute" : Tokens.spent(progress.counted)
+        return Button { goalDetailsOpen.toggle() } label: {
+            HStack(spacing: Tokens.Space.m) {
+                if hasEvidence {
+                    GoalRing(progress: progress.share, diameter: 54.zoomed,
+                             lineWidth: 5.zoomed, isMet: progress.isMet)
+                        .accessibilityHidden(true)
+                } else {
+                    Circle()
+                        .strokeBorder(StoryStyle.line,
+                                      style: StrokeStyle(lineWidth: 3.zoomed, dash: [4.zoomed, 4.zoomed]))
+                        .frame(width: 54.zoomed, height: 54.zoomed)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    Text(visibleAmount)
+                        .font(hasEvidence ? Tokens.Typography.figure : Tokens.Typography.label)
+                        .monospacedDigit()
+                    Text(durations: progress.isMet ? target + " · goal met" : target)
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "info.circle")
+                    .font(Tokens.Typography.control)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+            .padding(Tokens.Space.xs)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+        .help("See what counted towards your goal")
+        .accessibilityLabel("Focus goal")
+        .accessibilityValue(hasEvidence
+            ? spokenCounted + " of " + Tokens.spent(progress.target) + (progress.isMet ? ", goal met" : "")
+            : "Progress unavailable, goal " + Tokens.spent(progress.target))
+        .accessibilityHint("Open the calculation and individual sessions")
+        .popover(isPresented: $goalDetailsOpen, arrowEdge: .leading) {
+            GoalExplanation(store: store, reading: progress.detail) { goalDetailsOpen = false }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Focus calculation · " + dayLabel)
+        }
+    }
+}
+
 /// A single calculation, opened from the goal card.
 struct GoalExplanation: View {
     @ObservedObject var store: SessionStore

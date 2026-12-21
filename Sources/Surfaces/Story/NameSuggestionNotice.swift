@@ -9,12 +9,11 @@ import SwiftUI
 /// draws nothing while there is none.
 struct NameSuggestionNotice: View {
     @ObservedObject var suggester: NameSuggester
-    /// Only for Undo; not observed, so the 1 Hz ticker does not redraw this.
-    let store: SessionStore
+    @ObservedObject var store: SessionStore
     let chronology: [StoryTimelineItem]
 
     private var confirmationOutsideTimeline: (name: String, correctionID: UUID)? {
-        guard let named else { return nil }
+        guard let named, store.corrections.contains(where: { $0.id == named.correctionID }) else { return nil }
         let isInTimeline = chronology.contains {
             if case .correction(let id, _, _) = $0 { return id == named.correctionID }
             return false
