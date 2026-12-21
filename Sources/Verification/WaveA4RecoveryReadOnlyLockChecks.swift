@@ -20,10 +20,14 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
              unreadableHistoryKeepsMetadata),
             ("H-15: Launch 2 selective retention preserves newly discarded short-session ambient power",
              launch2SelectiveRetentionPreservesNewShortSessionPower),
+            ("H-15: A restored short session keeps its power through degraded history and a refused idle write",
+             restoredShortSessionPowerSurvivesRelaunch),
             ("H-15: A refused write-back of the readable sessions leaves history read-only",
              refusedWriteBackIsReadOnly),
             ("H-15: Oversized damaged sessions.json deduplicates set-aside copies via streaming SHA-256",
              oversizedDamagedArchiveDeduplicatesViaStreamingHash),
+            ("H-15: Interrupted reads still count against the set-aside hash budget",
+             interruptedReadsConsumeHashBudget),
             ("H-15: Set-aside scan enforces POSIX safety, bounds, and non-blocking reads",
              setAsideScanEnforcesSecurityBounds),
             ("H-15: Beat pruning defers under degraded history, set-aside copies, or read-only metadata",
@@ -42,7 +46,7 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
              incompleteHistoryDefersLeisureAndAssistant),
             ("H-17: Unreadable sessions or app use never freeze a past day as missed, and it closes once both read",
              unreadableEvidenceLeavesPastDayOpen),
-            ("H-17: App use recovery handles rename collisions, ENOTSUP fallback, and exhausted names",
+            ("H-17: App use recovery preserves both files on collisions and unsupported exclusive renames",
              appUsageRecoveryHandlesRenameCollisionsAndFallbacks),
             ("H-17: Settings diagnostics report recovery warnings whenever goals are paused",
              settingsDiagnosticsWarnWheneverGoalsPaused),
@@ -393,6 +397,83 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
         }
     }
 
+    private static func restoredShortSessionPowerSurvivesRelaunch() -> [String] {
+        MainActor.assumeIsolated {
+            withDefaults("restored-short-power") { persistence in
+                var problems: [String] = []
+                let directory = SelfTest.scratchDirectory()
+                defer { try? FileManager.default.removeItem(at: directory) }
+                let clock = TestClock(base)
+                func makeEngine() -> SessionEngine {
+                    SessionEngine(store: persistence, archive: SessionArchive(directory: directory, now: { clock.value }),
+                                  ownBundleID: "fc.wavea4", schedulesDwell: false, now: { clock.value })
+                }
+                let original = makeEngine()
+                original.start(workType: .deepWork, intent: "Short")
+                original.transition(on: .manualPause)
+                let id = original.activeRecordID
+                guard let saved = persistence.loadState(), saved.kind == .paused, saved.activeRecordID == id else {
+                    return ["could not persist a paused short session"]
+                }
+
+                let damaged = record("Other session", at: -3_600)
+                let metadata = SessionMetadataArchive(directory: directory)
+                _ = metadata.saveNote("Keep", for: damaged.id)
+                _ = metadata.appendPower(reading(at: -3_500), for: damaged.id)
+                guard let data = try? JSONEncoder().encode([damaged]),
+                      var rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
+                    return ["could not encode set-aside history"]
+                }
+                rows[0]["workSeconds"] = "unreadable"
+                try? JSONSerialization.data(withJSONObject: rows)
+                    .write(to: directory.appendingPathComponent("sessions.json"))
+                clock.advance(10)
+                let restored = makeEngine()
+                restored.restore(from: saved)
+                guard restored.state.isPaused, restored.activeRecordID == id, restored.archive.isDegraded,
+                      !restored.archive.isReadOnly, restored.archive.setAsideRecordIDs == .ids([damaged.id]) else {
+                    return ["expected a restored pause alongside identifiable damaged history"]
+                }
+                let monitor = SessionMetadataChecks.FakePowerMonitor(sample: reading(at: 10))
+                let store = SessionStore(engine: restored, schedulesTicker: false, metadataArchive: metadata,
+                                         ambientPower: AmbientPowerLog(directory: directory),
+                                         powerMonitor: monitor, now: { clock.value })
+                clock.advance(60)
+                let change = PowerObservation(timestamp: clock.value, source: .external, percentage: 80,
+                                              charging: .charging, boundary: .sourceChanged)
+                monitor.sample = change
+                monitor.handler?(change)
+                expect(restored.stop(endingAt: base) && restored.archive.records.isEmpty,
+                       "the restored stretch should stop below the minimum", &problems)
+                store.refresh()
+                expect(persistence.pendingAmbientPowerOwners.contains(id)
+                       && SessionMetadataArchive(directory: directory).metadata(for: id)?.power.contains(change) == true
+                       && !AmbientPowerLog(directory: directory).observations.contains(change),
+                       "degraded launch must retain the sidecar with provisional ownership", &problems)
+
+                let retry = SessionStore(engine: makeEngine(), schedulesTicker: false,
+                                         metadataArchive: SessionMetadataArchive(directory: directory),
+                                         ambientPower: AmbientPowerLog(directory: directory, writeOverride: { _ in "Disk full" }),
+                                         now: { clock.value })
+                retry.refresh()
+                expect(!retry.engine.archive.isDegraded && retry.ambientPower.lastError != nil
+                       && persistence.pendingAmbientPowerOwners.contains(id)
+                       && SessionMetadataArchive(directory: directory).metadata(for: id)?.power.contains(change) == true,
+                       "a refused ambient save must leave the owner and original reading on disk", &problems)
+                let reopened = SessionStore(engine: makeEngine(), schedulesTicker: false,
+                                            metadataArchive: SessionMetadataArchive(directory: directory),
+                                            ambientPower: AmbientPowerLog(directory: directory), now: { clock.value })
+                reopened.refresh()
+                let final = SessionMetadataArchive(directory: directory)
+                expect(!persistence.pendingAmbientPowerOwners.contains(id) && final.metadata(for: id) == nil
+                       && AmbientPowerLog(directory: directory).observations.filter { $0.id == change.id }.count == 1
+                       && final.metadata(for: damaged.id)?.note == "Keep" && final.metadata(for: damaged.id)?.power.count == 1,
+                       "successful retry must move the sample once and preserve the other session's metadata", &problems)
+                return problems
+            }
+        }
+    }
+
     private static func refusedWriteBackIsReadOnly() -> [String] {
         var problems: [String] = []
         let directory = SelfTest.scratchDirectory()
@@ -472,6 +553,39 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                "different-size >16 MiB file must create a distinct set-aside copy, got \(afterDiffSize.count)",
                &problems)
 
+        return problems
+    }
+
+    private static func interruptedReadsConsumeHashBudget() -> [String] {
+        let directory = SelfTest.scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let name = "\(SessionArchive.setAsidePrefix)123.json"
+        let size = SafeSetAsideScanner.streamChunkBytes + 1
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? Data(repeating: 1, count: size).write(to: directory.appendingPathComponent(name))
+        guard case .opened(let fd) = SafeSetAsideScanner.openDirectory(at: directory) else {
+            return ["could not open the interrupted-read fixture"]
+        }
+        defer { close(fd) }
+        var problems: [String] = []
+        for earlyEOF in [false, true] {
+            var budget = size
+            var calls = 0
+            let result = SafeSetAsideScanner.sha256SafeRegularFile(
+                inDirectoryFD: fd, nameBytes: Array(name.utf8), expectedSize: size, remainingBudget: &budget
+            ) { file, buffer, count in
+                calls += 1
+                if calls == 1 { return read(file, buffer, count) }
+                if earlyEOF { return 0 }
+                errno = EIO
+                return -1
+            }
+            expect(result == (earlyEOF ? .rejected : .unreadable) && calls == 2 && budget == 1,
+                   "interrupted hash must charge the first chunk, remaining \(budget)", &problems)
+            let retry = SafeSetAsideScanner.sha256SafeRegularFile(
+                inDirectoryFD: fd, nameBytes: Array(name.utf8), expectedSize: size, remainingBudget: &budget)
+            expect(retry == .tooLarge && budget == 1, "a failed read cannot fund another full attempt", &problems)
+        }
         return problems
     }
 
@@ -936,7 +1050,7 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                         breakSnap.activeBreak = brk
                         persistence.saveState(breakSnap)
 
-                        let tickClock = TestClock(later)
+                        let tickClock = TestClock(brk.plannedEnd.addingTimeInterval(1))
                         let breakArchive = SessionArchive(directory: breakDir, now: { tickClock.value })
                         let breakEngine = SessionEngine(store: persistence, archive: breakArchive,
                                                         ownBundleID: "fc.wavea4", schedulesDwell: false,
@@ -944,19 +1058,28 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                         breakEngine.restore(from: breakSnap)
                         expect(breakEngine.activeBreak?.id == brk.id && breakEngine.isActiveBreakProtectedByIncompleteHistory,
                                "\(mode) onBreak=\(onBreak): restore preserved and protected activeBreak", &found)
-                        expect(breakEngine.expireBreakIfOutgrown() == nil && breakEngine.activeBreak?.id == brk.id,
-                               "\(mode) onBreak=\(onBreak): direct expireBreakIfOutgrown() defers while protected", &found)
                         expect(breakArchive.records.isEmpty,
                                "\(mode) onBreak=\(onBreak): restore fabricated no break record", &found)
                         expect(persistence.loadState()?.activeBreak?.id == brk.id,
                                "\(mode) onBreak=\(onBreak): UserDefaults preserved activeBreak", &found)
 
-                        // Drive SessionStore timer ticks with active input past both plannedEnd and capEnd.
+                        // Exercise sustained input before the separate expiry path becomes due.
                         let breakStore = SessionStore(engine: breakEngine, schedulesTicker: false,
                                                       metadataArchive: SessionMetadataArchive(directory: breakDir),
                                                       now: { tickClock.value },
                                                       idle: IdleMonitor(idleSeconds: { 0 }),
                                                       readDisplayAwake: { true })
+                        for _ in 0...SustainedActivity.required {
+                            breakStore.runTick()
+                            tickClock.advance(1)
+                        }
+                        expect(tickClock.value < brk.capEnd(longAwayCap: persistence.longAwayCap)
+                               && breakEngine.activeBreak?.id == brk.id && breakArchive.records.isEmpty
+                               && breakStore.correctionError == nil,
+                               "\(mode) onBreak=\(onBreak): sustained input before the cap must leave the break alone", &found)
+                        tickClock.value = later
+                        expect(breakEngine.expireBreakIfOutgrown() == nil && breakEngine.activeBreak?.id == brk.id,
+                               "\(mode) onBreak=\(onBreak): direct expireBreakIfOutgrown() defers while protected", &found)
                         for _ in 0..<65 {
                             breakStore.runTick()
                             tickClock.advance(1)
@@ -1015,6 +1138,11 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                 return found + ["setup did not set activeBreak"]
             }
 
+            // Closing even immediately would clear the persisted break.
+            expect(engine.endBreak(at: clock.value) == nil && engine.awayDecisionError != nil
+                   && engine.activeBreak?.id == brk.id && persistence.loadState()?.activeBreak?.id == brk.id,
+                   "read-only standalone break below the minimum must stay active", &found)
+            engine.awayDecisionError = nil
             // Duration >= minimumRecordedSession: endBreak(at:) must refuse cleanly.
             clock.advance(400)
             expect(engine.endBreak(at: clock.value) == nil,
@@ -1028,6 +1156,7 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                    "read-only standalone endBreak(at:) must keep activeBreak in UserDefaults without pendingRests", &found)
 
             // Past capEnd: expireBreakIfOutgrown() must also refuse cleanly.
+            engine.awayDecisionError = nil
             clock.advance(persistence.longAwayCap + 60)
             expect(engine.expireBreakIfOutgrown() == nil,
                    "read-only standalone expireBreakIfOutgrown() must return nil", &found)
@@ -1425,7 +1554,7 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                "collision recovery leaves archive healthy and unblocks goals", &problems)
 
         // 2. Exhausted maxAttempts: 1 returns an error without overwriting existing target.
-        // 3. Injected ENOTSUP falls back safely to fstatat(AT_SYMLINK_NOFOLLOW) + renameat -> -2.json.
+        // 3. No exclusive rename support: keep the source and any existing target.
         let fallbackDir = SelfTest.scratchDirectory()
         defer { try? manager.removeItem(at: fallbackDir) }
         try? manager.createDirectory(at: fallbackDir, withIntermediateDirectories: true)
@@ -1454,24 +1583,18 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                && (try? Data(contentsOf: fbSource)) == fbSourceBytes,
                "exhausted maxAttempts must leave both existing and source files untouched", &problems)
 
-        let enotsup = AppUsageArchive.renameRecoveredSetAsideFile(
-            inDirectoryFD: dirFD,
-            from: fbSource.lastPathComponent,
-            toStem: fbStem,
-            maxAttempts: 5,
-            renameExclusive: { _, _, _, _, _ in
-                errno = ENOTSUP
-                return -1
-            }
-        )
-        expect(enotsup.renamedTo == "app-usage-recovered-\(fbStem)-2.json" && enotsup.error == nil,
-               "ENOTSUP fallback must rename safely to -2.json, got \(String(describing: enotsup))", &problems)
-        expect((try? Data(contentsOf: fbExisting)) == fbExistingBytes,
-               "ENOTSUP fallback must not overwrite existing target", &problems)
-        let fbSuffixed = fallbackDir.appendingPathComponent("app-usage-recovered-\(fbStem)-2.json")
-        expect(!manager.fileExists(atPath: fbSource.path)
-               && (try? Data(contentsOf: fbSuffixed)) == fbSourceBytes,
-               "ENOTSUP fallback moved source bytes to -2.json", &problems)
+        for unsupported in [ENOTSUP, ENOSYS] {
+            let result = AppUsageArchive.renameRecoveredSetAsideFile(
+                inDirectoryFD: dirFD, from: fbSource.lastPathComponent, toStem: fbStem,
+                renameExclusive: { _, _, _, _, _ in
+                    errno = unsupported
+                    return -1
+                })
+            expect(result.renamedTo == nil && result.error != nil
+                   && (try? Data(contentsOf: fbSource)) == fbSourceBytes
+                   && (try? Data(contentsOf: fbExisting)) == fbExistingBytes,
+                   "unsupported exclusive rename (\(unsupported)) must report failure and preserve both files", &problems)
+        }
 
         return problems
     }
@@ -1493,11 +1616,9 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
             expect(diag.recoverySummary.contains(revealPhrase),
                    "\(label): diagnostics must direct user to Privacy & Data folder, got \(diag.recoverySummary)",
                    &problems)
-            let mentionsPause = diag.recoverySummary.localizedCaseInsensitiveContains("goal")
-                || diag.recoverySummary.localizedCaseInsensitiveContains("wait")
-                || diag.recoverySummary.localizedCaseInsensitiveContains("paused")
-            expect(mentionsPause,
-                   "\(label): diagnostics must explain that goal closing or recovery is paused, got \(diag.recoverySummary)",
+            expect(diag.recoveryDescription.localizedCaseInsensitiveContains("goal")
+                   && diag.copyReport(dataFolderName: "Fixture").contains(diag.recoveryDescription),
+                   "\(label): visible and copied diagnostics must explain the goal pause, got \(diag.recoveryDescription)",
                    &problems)
         }
 
@@ -1554,10 +1675,45 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
         }
         try? manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: renameFailDir.path)
         let renameFailUsage = AppUsageArchive(directory: renameFailDir, now: { base })
-        expect(renameFailUsage.recoveryFailure != nil && renameFailUsage.isDegraded && renameFailUsage.hasSetAsideCopies,
+        expect(renameFailUsage.recoveryFailure == .rename && renameFailUsage.isDegraded && renameFailUsage.hasSetAsideCopies,
                "read-only directory rename failure must set recoveryFailure, isDegraded, and hasSetAsideCopies", &problems)
-        checkPausedWarning(SettingsDiagnostics.live(usage: renameFailUsage, sessions: nil, dataDirectory: renameFailDir),
-                           label: "AppUsageArchive recoveryFailure")
+        let renameDiag = SettingsDiagnostics.live(usage: renameFailUsage, sessions: nil, dataDirectory: renameFailDir)
+        checkPausedWarning(renameDiag, label: "AppUsageArchive rename failure")
+        expect(renameDiag.recoverySummary.contains("renaming"), "rename failure must identify its stage", &problems)
+
+        // A missing record requires a snapshot write before rename. Neither file
+        // may change if the snapshot cannot be committed.
+        let saveDir = SelfTest.scratchDirectory()
+        defer {
+            try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: saveDir.path)
+            try? manager.removeItem(at: saveDir)
+        }
+        try? manager.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        let snapshot = saveDir.appendingPathComponent("app-usage.json")
+        let aside = saveDir.appendingPathComponent("\(AppUsageArchive.corruptSnapshotPrefix)1788016625.json")
+        let older = AppUsageSession(bundleID: "test.wavea4.older", appName: "Older",
+                                    start: base.addingTimeInterval(-1_800), end: base.addingTimeInterval(-900))
+        guard let snapshotBytes = try? JSONEncoder().encode(UsageEnvelope(
+            metadata: AppUsageMetadata(accurateFrom: base), sessions: [sharedUse])),
+              let asideBytes = try? JSONEncoder().encode([older]) else {
+            return problems + ["could not encode the compaction fixture"]
+        }
+        try? snapshotBytes.write(to: snapshot)
+        try? asideBytes.write(to: aside)
+        try? manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: saveDir.path)
+        let refused = AppUsageArchive(directory: saveDir, now: { base })
+        let saveDiag = SettingsDiagnostics.live(usage: refused, dataDirectory: saveDir)
+        checkPausedWarning(saveDiag, label: "AppUsageArchive compaction failure")
+        expect(refused.recoveryFailure == .compaction && refused.isHistoryIncomplete
+               && refused.sessions.map(\.id) == [sharedUse.id]
+               && (try? Data(contentsOf: snapshot)) == snapshotBytes && (try? Data(contentsOf: aside)) == asideBytes
+               && saveDiag.recoverySummary.contains("couldn't save") && !saveDiag.recoverySummary.contains("renaming"),
+               "failed compaction must preserve both sources without announcing a successful merge", &problems)
+        try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: saveDir.path)
+        let retried = AppUsageArchive(directory: saveDir, now: { base })
+        expect(!retried.isHistoryIncomplete && retried.sessions.map(\.id) == [older.id, sharedUse.id]
+               && AppUsageArchive(directory: saveDir, now: { base }).sessions.map(\.id) == [older.id, sharedUse.id],
+               "retry must preserve both records exactly once through another launch", &problems)
 
         // 5. SessionArchive with isHistoryIncomplete == true when no timestamped filename is listable
         //    (both non-timestamp name and symlinked directory).
@@ -1576,6 +1732,17 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
         defer { try? manager.removeItem(at: cleanDir) }
         try? manager.createDirectory(at: cleanDir, withIntermediateDirectories: true)
         let cleanUsage = AppUsageArchive(directory: cleanDir, now: { base })
+
+        for kind in Damage.allCases {
+            let sessionDir = SelfTest.scratchDirectory()
+            defer { try? manager.removeItem(at: sessionDir) }
+            damage(sessionDir, kind)
+            let sessions = SessionArchive(directory: sessionDir, now: { base })
+            let diag = SettingsDiagnostics.live(usage: cleanUsage, sessions: sessions, dataDirectory: sessionDir)
+            checkPausedWarning(diag, label: "session recovery \(kind)")
+            expect(diag.goalClosureNotice != nil && !diag.recoverySummary.contains("goal"),
+                   "session goal notice must be separate from the existing diagnostic", &problems)
+        }
 
         let symRoot = SelfTest.scratchDirectory()
         defer { try? manager.removeItem(at: symRoot) }
@@ -1878,15 +2045,17 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                                          legacyAppIsRunning: true) == .proceedWithLock(42),
                "acquired proceeds over simultaneous contenders and legacyApp", &problems)
 
-        // - .acquiredFallback proceeds for lowest PID and hands off for higher PID.
+        // Either PID can win the verified fallback. The loser is already handing off.
         expect(InstanceLock.decideLaunch(outcome: .acquiredFallback(42), ownPID: 100, selfStartTime: now,
                                          livePeers: [simultaneousLow, simultaneousHigh],
                                          legacyAppIsRunning: false) == .proceedWithLock(42),
                "acquiredFallback proceeds for the lowest simultaneous PID", &problems)
-        expect(InstanceLock.decideLaunch(outcome: .acquiredFallback(42), ownPID: 200, selfStartTime: now,
-                                         livePeers: [simultaneousLow, simultaneousHigh],
-                                         legacyAppIsRunning: false) == .handOff(targetPID: 100),
-               "acquiredFallback hands off to a lower-PID simultaneous contender", &problems)
+        let winner = InstanceLock.decideLaunch(outcome: .acquiredFallback(42), ownPID: 200,
+                                               selfStartTime: now, livePeers: [simultaneousLow])
+        let loser = InstanceLock.decideLaunch(outcome: .heldElsewhere, ownPID: 100,
+                                              selfStartTime: now, livePeers: [simultaneousHigh])
+        expect(winner == .proceedWithLock(42) && loser == .handOff(targetPID: nil),
+               "a higher-PID fallback winner must keep running when the lower PID lost the lock", &problems)
 
         // - .unavailable hands off for higher PID and FAILS CLOSED (.refuseUnavailable) for lone/lowest PID.
         expect(InstanceLock.decideLaunch(outcome: .unavailable, ownPID: 200, selfStartTime: now,
@@ -2137,6 +2306,50 @@ enum WaveA4RecoveryReadOnlyLockChecks: CheckSuite {
                     try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: legacy.path)
                 }
             }
+            for fallback in [false, true] {
+                let target = folders()
+                try? manager.createDirectory(at: target.legacy, withIntermediateDirectories: true)
+                try? history.write(to: target.legacy.appendingPathComponent("sessions.json"))
+                try? manager.createDirectory(at: target.named, withIntermediateDirectories: true)
+                if fallback {
+                    try? manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: target.named.path)
+                }
+                defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.named.path) }
+                let outcome = InstanceLock.acquireAuthoritative(in: target.named)
+                guard let fd = outcome.acquiredDescriptor else {
+                    problems.append("could not lock the migration destination, got \(outcome)")
+                    continue
+                }
+                defer { close(fd) }
+                expect(outcome == (fallback ? .acquiredFallback(fd) : .acquired(fd)),
+                       "fixture must hold the expected destination lock, got \(outcome)", &problems)
+                let domain = "\(migrateSuite)-held-destination-\(fallback)"
+                defer { defaults.removePersistentDomain(forName: domain) }
+                let result = NameMigration.migrate(defaults: defaults, domain: domain, support: target.support,
+                                                   named: target.named, legacyDomain: "\(domain)-old", log: { _ in })
+                expect(!result.canLaunch && !result.preferencesCarried
+                       && defaults.persistentDomain(forName: domain)?[NameMigration.carriedKey] == nil
+                       && (try? Data(contentsOf: target.legacy.appendingPathComponent("sessions.json"))) == history
+                       && manager.fileExists(atPath: target.named.path)
+                       && !manager.fileExists(atPath: target.named.appendingPathComponent("sessions.json").path),
+                       "a locked destination must remain in place with preferences untouched, fallback=\(fallback)", &problems)
+            }
+            // Model a reported success whose destination is a different folder.
+            // Only the inspected identity can authorize preferences or startup.
+            let changed = folders()
+            try? manager.createDirectory(at: changed.legacy, withIntermediateDirectories: true)
+            try? history.write(to: changed.legacy.appendingPathComponent("sessions.json"))
+            let changedDomain = "\(migrateSuite)-unverified"
+            defer { defaults.removePersistentDomain(forName: changedDomain) }
+            let unverified = NameMigration.migrate(
+                defaults: defaults, domain: changedDomain, support: changed.support, named: changed.named,
+                legacyDomain: "\(changedDomain)-old",
+                renameExclusive: { _, _, parent, name, _ in mkdirat(parent, name, 0o700) }, log: { _ in })
+            expect(!unverified.canLaunch && !unverified.preferencesCarried
+                   && defaults.persistentDomain(forName: changedDomain)?[NameMigration.carriedKey] == nil
+                   && manager.fileExists(atPath: changed.named.path)
+                   && (try? Data(contentsOf: changed.legacy.appendingPathComponent("sessions.json"))) == history,
+                   "a mismatched destination must stop launch before carrying preferences", &problems)
             verifyAbortedMigrate("stray-file") { _, legacy, named in
                 try? manager.createDirectory(at: legacy, withIntermediateDirectories: true)
                 try? history.write(to: legacy.appendingPathComponent("sessions.json"))

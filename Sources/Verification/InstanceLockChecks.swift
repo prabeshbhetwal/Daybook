@@ -116,6 +116,12 @@ enum InstanceLockChecks: CheckSuite {
         expect(!InstanceLock.isFallbackHeld(for: writablePrimary, fallbackRoot: fallbackRoot2),
                "fallback lock descriptor must be closed when primary cross-check refuses launch", &problems)
 
+        try? manager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: lockFile.path)
+        let unverified = InstanceLock.acquireAuthoritative(in: writablePrimary, fallbackRoot: fallbackRoot2)
+        expect(unverified == .unavailable && !InstanceLock.isFallbackHeld(for: writablePrimary, fallbackRoot: fallbackRoot2),
+               "an unreadable held primary must refuse ownership and release the fallback, got \(unverified)", &problems)
+        if let fd = unverified.acquiredDescriptor { close(fd) }
+
         // 3. Non-private (0o755) fallback lock directory fails closed as .unsafe.
         let looseFallbackRoot = SelfTest.scratchDirectory()
         let looseFallbackDir = InstanceLock.fallbackLockDirectory(under: looseFallbackRoot)

@@ -148,9 +148,10 @@ extension SessionEngine {
             activeThreadID = thread
             sessionStartDate = moment
         } else {
-            if archive.isReadOnly, let rest = startedBreakRecord(brk, endingAt: moment) {
-                awayDecisionError = archive.validateEdit(adding: [rest])
-                    ?? "Session history is read-only right now. Nothing was changed. Reopen Daybook to try again."
+            // Even a break below the recording minimum would lose its saved
+            // active state on close. Keep it until history is writable again.
+            if archive.isReadOnly {
+                awayDecisionError = archive.validateEdit()
                 return nil
             }
             awayDecisionError = nil
@@ -174,9 +175,8 @@ extension SessionEngine {
         if case .paused(.onBreak) = state {
             awayDecisionError = nil
             guard endAbsentSession(alongside: startedBreakRecord(brk, endingAt: capEnd)).applied else { return nil }
-        } else if archive.isReadOnly, let rest = startedBreakRecord(brk, endingAt: capEnd) {
-            awayDecisionError = archive.validateEdit(adding: [rest])
-                ?? "Session history is read-only right now. Nothing was changed. Reopen Daybook to try again."
+        } else if archive.isReadOnly {
+            awayDecisionError = archive.validateEdit()
             return nil
         }
         closeBreak(brk, at: capEnd, byPerson: false)

@@ -152,17 +152,15 @@ extension SessionStore {
         return StoryPowerTrace(interval: interval, observations: observations, events: machineEventLog?.events(in: reach) ?? [])
     }
 
-    /// Whether `recordID`, absent from `engine.archive.records`, is known to be
-    /// a discarded session whose power sidecar should transfer to `ambientPower`
-    /// rather than a historical record hidden by unreadable or set-aside history.
+    /// Queue a previous active stretch provisionally, including one restored
+    /// from a snapshot. Only retention can authorize a transfer, after it has
+    /// validated both live history and every set-aside copy.
     private func canQueueAmbientPowerRecovery(for recordID: UUID) -> Bool {
         guard !engine.archive.records.contains(where: { $0.id == recordID }) else { return false }
-        if !engine.archive.isHistoryIncomplete { return true }
-        if case .ids(let setAsideIDs) = engine.archive.setAsideRecordIDs {
-            if setAsideIDs.contains(recordID) { return false }
-            if !engine.archive.isDegraded { return true }
+        if engine.archive.hasSetAsideCopies, case .ids(let setAsideIDs) = engine.archive.setAsideRecordIDs {
+            return !setAsideIDs.contains(recordID)
         }
-        return engine.isCurrentProcessRecordID(recordID)
+        return true
     }
 
     func reconcilePowerBoundaries() {

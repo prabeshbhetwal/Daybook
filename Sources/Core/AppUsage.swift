@@ -354,9 +354,12 @@ final class AppUsageArchive {
     /// `app-usage-journal.jsonl` held unreadable data that had to be set aside
     /// or left behind.
     private(set) var hadUnreadableRecords = false
-    /// Non-nil when a recovered set-aside file could not be persisted or
-    /// renamed out of the corrupt prefix, leaving set-aside recovery incomplete.
-    private(set) var recoveryFailure: String?
+    enum RecoveryFailure: Equatable {
+        case compaction
+        case rename
+    }
+    /// A failed save takes precedence over any earlier rename failure.
+    private(set) var recoveryFailure: RecoveryFailure?
     /// Whether this launch may be missing app usage it could not read or
     /// finish recovering.
     var isDegraded: Bool { isReadOnly || hadUnreadableRecords || recoveryFailure != nil }
@@ -818,9 +821,8 @@ final class AppUsageArchive {
                     ($0.start, $0.end) < ($1.start, $1.end)
                 }
                 guard compact(to: merged) else {
-                    let message = "could not save recovered app usage records from \(candidate.name)"
-                    if recoveryFailure == nil { recoveryFailure = message }
-                    Diagnostics.log(message)
+                    recoveryFailure = .compaction
+                    Diagnostics.log("could not save recovered app usage records from \(candidate.name)")
                     return
                 }
                 cache = merged
@@ -839,7 +841,7 @@ final class AppUsageArchive {
                 toStem: stem
             )
             if let error = renameResult.error {
-                if recoveryFailure == nil { recoveryFailure = error }
+                recoveryFailure = .rename
                 Diagnostics.log(error)
             }
         }
@@ -847,8 +849,8 @@ final class AppUsageArchive {
 
     /// Renames a recovered `app-usage-corrupt-<stem>.json` file inside `dirFD`
     /// to a collision-free `app-usage-recovered-<stem>[-N].json` destination
-    /// without overwriting an existing recovered copy. Falls back cleanly on
-    /// filesystems that do not support `renameatx_np(..., RENAME_EXCL)`.
+    /// without overwriting an existing recovered copy. If the filesystem cannot
+    /// guarantee exclusivity, leave the original in place for the next launch.
     static func renameRecoveredSetAsideFile(
         inDirectoryFD dirFD: Int32,
         from oldName: String,
@@ -874,21 +876,6 @@ final class AppUsageArchive {
                     if rc == 0 { return .succeeded }
                     let err = errno
                     if err == EEXIST { return .collision }
-                    if err == ENOTSUP || err == ENOSYS {
-                        var st = stat()
-                        let statRC = SafeSetAsideScanner.retryEINTR {
-                            fstatat(dirFD, newCStr, &st, AT_SYMLINK_NOFOLLOW)
-                        }
-                        if statRC == 0 { return .collision }
-                        let statErr = errno
-                        guard statErr == ENOENT else { return .failed(statErr) }
-                        let fallbackRC = SafeSetAsideScanner.retryEINTR {
-                            renameat(dirFD, oldCStr, dirFD, newCStr)
-                        }
-                        if fallbackRC == 0 { return .succeeded }
-                        let fallbackErr = errno
-                        return fallbackErr == EEXIST ? .collision : .failed(fallbackErr)
-                    }
                     return .failed(err)
                 }
             }

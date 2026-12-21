@@ -195,32 +195,8 @@ final class SessionEngine {
     /// The thread the running session belongs to. A fresh session gets a fresh
     /// thread; continuing adopts an existing one.
     var activeThreadID = UUID()
-    /// Record identities loaded from a persisted snapshot during `restore(from:)`,
-    /// never minted fresh in this process.
-    var restoredRecordIDs: Set<UUID> = []
-    /// Record identities freshly minted for live sessions during this process.
-    var liveCreatedRecordIDs: Set<UUID> = []
-    /// Set around `activeRecordID` assignment in `restore(from:)` so restored
-    /// identities are never misclassified as created in this process.
-    var isRestoringSnapshot = false
     /// The identity under which this exact stretch will be archived.
-    var activeRecordID = UUID() {
-        didSet {
-            if isRestoringSnapshot {
-                restoredRecordIDs.insert(activeRecordID)
-                liveCreatedRecordIDs.remove(activeRecordID)
-            } else if !restoredRecordIDs.contains(activeRecordID),
-                      activeRecordID != decisionHistory.document.checkpoint?.activeRecordID {
-                liveCreatedRecordIDs.insert(activeRecordID)
-            }
-        }
-    }
-
-    /// True when `id` was freshly minted for a live session during this launch
-    /// rather than restored from persisted preferences or a correction checkpoint.
-    func isCurrentProcessRecordID(_ id: UUID) -> Bool {
-        liveCreatedRecordIDs.contains(id) && !restoredRecordIDs.contains(id)
-    }
+    var activeRecordID = UUID()
     /// Whether the running session was started by the detector rather than the
     /// user. Only the app's own guesses may be undone automatically.
     var activeIsAuto = false

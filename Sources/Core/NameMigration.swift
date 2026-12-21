@@ -27,8 +27,7 @@ enum NameMigration {
 
     /// Result of running migration against explicit directories and defaults.
     struct MigrationResult: Equatable {
-        /// False only when the app under the old name is still running and
-        /// startup must abort rather than open a second writer.
+        /// False when a running copy or an unverified move prevents safe startup.
         let canLaunch: Bool
         /// Non-nil when the old folder must stay in use instead of `named`.
         let keptLegacyDirectory: URL?
@@ -38,10 +37,8 @@ enum NameMigration {
     }
 
     /// Runs once, at launch, before the app's stores exist, and while this
-    /// process holds the launch lock (`InstanceLock.launchFileName`). False,
-    /// with nothing moved or carried, when the app under the old name is still
-    /// running: it writes the same history, so moving its folder from under it
-    /// would leave two writers on two copies. The caller does not start then.
+    /// process holds the launch lock (`InstanceLock.launchFileName`). A live
+    /// writer or a folder that changed during the move can block launch.
     ///
     /// Preferences are only carried when folder migration completes cleanly;
     /// any refusal/abort (symlink, unexpected entry, parent verification
@@ -70,13 +67,17 @@ enum NameMigration {
                         legacyDomain: String = NameMigration.legacyDomain,
                         fileManager: FileManager = .default,
                         legacyAppIsRunning: () -> Bool = { false },
+                        renameExclusive: ExclusiveRename = renameatx_np,
                         log: (String) -> Void = { Diagnostics.log($0) }) -> MigrationResult {
         guard !legacyAppIsRunning() else {
             log("\(legacyFolderName) is still running, so its history was not moved")
             return MigrationResult(canLaunch: false, keptLegacyDirectory: nil, preferencesCarried: false)
         }
         let legacy = support.appendingPathComponent(legacyFolderName, isDirectory: true)
-        let folderOutcome = carryFolderOutcome(from: legacy, to: named, fileManager: fileManager, log: log)
+        guard let folderOutcome = carryFolderOutcome(from: legacy, to: named, fileManager: fileManager,
+                                                     renameExclusive: renameExclusive, log: log) else {
+            return MigrationResult(canLaunch: false, keptLegacyDirectory: nil, preferencesCarried: false)
+        }
         let kept = folderOutcome.directory.standardizedFileURL == named.standardizedFileURL
             ? nil
             : folderOutcome.directory
@@ -121,7 +122,7 @@ enum NameMigration {
     static func carryFolder(from legacy: URL, to current: URL,
                             fileManager: FileManager = .default,
                             log: (String) -> Void = { Diagnostics.log($0) }) -> URL {
-        carryFolderOutcome(from: legacy, to: current, fileManager: fileManager, log: log).directory
+        carryFolderOutcome(from: legacy, to: current, fileManager: fileManager, log: log)?.directory ?? legacy
     }
 
     /// Copies the old preferences under the new domain, once. Keys the new
@@ -150,12 +151,16 @@ enum NameMigration {
         case keepLegacy(String)
     }
 
+    typealias ExclusiveRename = (Int32, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>, UInt32) -> Int32
+
+    /// Nil means neither path can be selected safely for launch.
     private static func carryFolderOutcome(
         from legacy: URL,
         to current: URL,
         fileManager: FileManager,
+        renameExclusive: ExclusiveRename = renameatx_np,
         log: (String) -> Void
-    ) -> (directory: URL, completed: Bool) {
+    ) -> (directory: URL, completed: Bool)? {
         _ = fileManager
 
         guard let legacyComponents = TrustedDirectoryWalk.validatedComponents(for: legacy),
@@ -275,6 +280,11 @@ enum NameMigration {
             return (legacy, false)
         }
 
+        // A fallback owner can be using even an empty or missing folder.
+        guard !InstanceLock.isFallbackHeld(for: current) else {
+            log("could not establish exclusive access to \(currentName), so migration stopped")
+            return nil
+        }
         switch entryState(inParentFD: currentParentFD, name: currentName) {
         case .missing:
             break
@@ -283,6 +293,11 @@ enum NameMigration {
             log("\(currentName) is a link, so it is not replaced and \(legacyName) stays in use")
             return (legacy, false)
         case .present(let mode, let currentIdentity) where mode == S_IFDIR:
+            guard !InstanceLock.isHeld(inParentFD: currentParentFD, directoryName: currentName,
+                                       expectedIdentity: currentIdentity) else {
+                log("could not establish exclusive access to \(currentName), so migration stopped")
+                return nil
+            }
             switch inspectAndClearCurrentDirectory(
                 parentFD: currentParentFD,
                 name: currentName,
@@ -328,44 +343,28 @@ enum NameMigration {
                 entryState(inParentFD: legacyParentFD, name: legacyName),
               verifiedLegacyMode == S_IFDIR,
               verifiedLegacyIdentity == legacyIdentity else {
-            log("\(legacyName) changed during migration, so it stays in use where it is")
+            log("\(legacyName) changed during migration, so launch stopped")
+            return nil
+        }
+
+        // A separate existence check cannot make a plain rename exclusive.
+        let result = legacyName.withCString { source in
+            currentName.withCString { destination in
+                TrustedDirectoryWalk.retryOnInterrupt {
+                    renameExclusive(legacyParentFD, source, currentParentFD, destination, UInt32(RENAME_EXCL))
+                }
+            }
+        }
+        guard result == 0 else {
+            let renameErr = errno
+            log("could not rename \(legacyName) to \(currentName), so it stays in use where it is: errno \(renameErr)")
             return (legacy, false)
         }
-
-        if TrustedDirectoryWalk.retryOnInterrupt({
-            renameatx_np(legacyParentFD, legacyName, currentParentFD, currentName, UInt32(RENAME_EXCL))
-        }) == 0 {
-            return (current, true)
+        guard entryState(inParentFD: currentParentFD, name: currentName) == .present(mode_t(S_IFDIR), legacyIdentity) else {
+            log("could not verify the moved \(currentName) folder, so launch stopped")
+            return nil
         }
-
-        let renameErr = errno
-        if renameErr == ENOTSUP || renameErr == ENOSYS {
-            var destCheck = stat()
-            if TrustedDirectoryWalk.retryOnInterrupt({
-                fstatat(currentParentFD, currentName, &destCheck, AT_SYMLINK_NOFOLLOW)
-            }) == 0 {
-                log("could not rename \(legacyName) to \(currentName), because \(currentName) appeared")
-                return (legacy, false)
-            }
-            let checkErr = errno
-            guard checkErr == ENOENT else {
-                log("could not check \(currentName) before rename (errno \(checkErr)), "
-                    + "so \(legacyName) stays in use")
-                return (legacy, false)
-            }
-            if TrustedDirectoryWalk.retryOnInterrupt({
-                renameat(legacyParentFD, legacyName, currentParentFD, currentName)
-            }) == 0 {
-                return (current, true)
-            }
-            let fallbackErr = errno
-            log("could not rename \(legacyName) to \(currentName), so it stays in use where it is: "
-                + "errno \(fallbackErr)")
-            return (legacy, false)
-        }
-
-        log("could not rename \(legacyName) to \(currentName), so it stays in use where it is: errno \(renameErr)")
-        return (legacy, false)
+        return (current, true)
     }
 
     private static func validateWhenLegacyMissing(

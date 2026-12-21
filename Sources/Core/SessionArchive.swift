@@ -458,16 +458,14 @@ final class SessionArchive {
         var remainingBudget = dedupTotalLimit
         for nameBytes in matchingNames {
             guard remainingBudget >= original.count else { break }
-            let limit = min(dedupSingleFileLimit, remainingBudget)
-            guard case .digest(let candidateDigest, let bytesRead) = SafeSetAsideScanner.sha256SafeRegularFile(
+            guard case .digest(let candidateDigest) = SafeSetAsideScanner.sha256SafeRegularFile(
                 inDirectoryFD: dirFD,
                 nameBytes: nameBytes,
-                maxBytes: limit,
-                expectedSize: original.count
+                expectedSize: original.count,
+                remainingBudget: &remainingBudget
             ) else {
                 continue
             }
-            remainingBudget -= bytesRead
             if candidateDigest == originalDigest, let name = String(bytes: nameBytes, encoding: .utf8) {
                 return directory.appendingPathComponent(name)
             }
@@ -780,7 +778,7 @@ enum SafeSetAsideScanner {
     }
 
     enum FileHashResult: Equatable {
-        case digest(SHA256Digest, bytesRead: Int)
+        case digest(SHA256Digest)
         case rejected
         case tooLarge
         case unreadable
@@ -933,9 +931,11 @@ enum SafeSetAsideScanner {
 
     static func sha256SafeRegularFile(inDirectoryFD dirFD: Int32,
                                       nameBytes: [UInt8],
-                                      maxBytes: Int,
-                                      expectedSize: Int? = nil) -> FileHashResult {
-        guard maxBytes >= 0, !nameBytes.isEmpty, !nameBytes.contains(0) else { return .rejected }
+                                      expectedSize: Int,
+                                      remainingBudget: inout Int,
+                                      readChunk: (Int32, UnsafeMutableRawPointer, Int) -> Int = read) -> FileHashResult {
+        guard expectedSize >= 0, !nameBytes.isEmpty, !nameBytes.contains(0) else { return .rejected }
+        guard expectedSize <= remainingBudget else { return .tooLarge }
         var cName = nameBytes.map { CChar(bitPattern: $0) }
         cName.append(0)
         let fd = cName.withUnsafeBufferPointer { buf -> Int32 in
@@ -955,39 +955,29 @@ enum SafeSetAsideScanner {
               info.st_nlink == 1 else {
             return .rejected
         }
-        guard info.st_size >= 0 else { return .unreadable }
-        let fileSize = UInt64(info.st_size)
-        if fileSize > UInt64(maxBytes) { return .tooLarge }
-        if let expectedSize, expectedSize < 0 || fileSize != UInt64(expectedSize) { return .rejected }
+        guard info.st_size == expectedSize else { return .rejected }
 
-        let readLimit = expectedSize.map { min(maxBytes, $0) } ?? maxBytes
         var hasher = SHA256()
         var totalRead = 0
         var chunk = [UInt8](repeating: 0, count: streamChunkBytes)
-        while true {
-            let remaining = readLimit == Int.max ? chunk.count : (readLimit - totalRead) + 1
-            guard remaining > 0 else {
-                return expectedSize != nil ? .rejected : .tooLarge
-            }
-            let request = min(chunk.count, remaining)
+        while totalRead < expectedSize {
+            let request = min(chunk.count, expectedSize - totalRead)
             let count: Int = chunk.withUnsafeMutableBytes { rawBuf in
                 guard let base = rawBuf.baseAddress else { return -1 }
-                return retryEINTR { read(fd, base, request) }
+                return retryEINTR { readChunk(fd, base, request) }
             }
-            if count > 0 {
-                totalRead += count
-                if totalRead > maxBytes { return .tooLarge }
-                if let expectedSize, totalRead > expectedSize { return .rejected }
-                chunk.withUnsafeBytes { rawBuf in
-                    hasher.update(bufferPointer: UnsafeRawBufferPointer(start: rawBuf.baseAddress, count: count))
-                }
-            } else if count == 0 {
-                if let expectedSize, totalRead != expectedSize { return .rejected }
-                return .digest(hasher.finalize(), bytesRead: totalRead)
-            } else {
-                return .unreadable
+            guard count > 0 else { return count == 0 ? .rejected : .unreadable }
+            // Charge each read immediately, even if the next one fails.
+            remainingBudget -= count
+            totalRead += count
+            chunk.withUnsafeBytes { rawBuf in
+                hasher.update(bufferPointer: UnsafeRawBufferPointer(start: rawBuf.baseAddress, count: count))
             }
         }
+        // Catch growth without an extra byte beyond the aggregate budget.
+        guard retryEINTR({ fstat(fd, &info) }) == 0 else { return .unreadable }
+        guard info.st_size == expectedSize, info.st_nlink == 1, info.st_uid == geteuid() else { return .rejected }
+        return .digest(hasher.finalize())
     }
 
     private static func entryNameBytes(_ entry: dirent) -> [UInt8] {

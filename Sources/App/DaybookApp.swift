@@ -37,7 +37,7 @@ enum Entry {
         guard holdLaunchLock() else { return }
         quitLegacyApp()
         guard NameMigration.run(legacyAppIsRunning: { legacyAppIsRunning() }) else {
-            reportLegacyAppStillRunning()
+            reportMigrationBlocked(legacyRunning: legacyAppIsRunning())
             return
         }
         #endif
@@ -88,7 +88,7 @@ enum Entry {
             return false
         case .deferToLegacyApp:
             closeIfAcquired(outcome)
-            reportLegacyAppStillRunning()
+            reportMigrationBlocked(legacyRunning: true)
             return false
         case .refuseUnsafe:
             closeIfAcquired(outcome)
@@ -139,7 +139,7 @@ enum Entry {
         case .deferToLegacyApp:
             closeIfAcquired(outcome)
             #if !MAS_BUILD
-            reportLegacyAppStillRunning()
+            reportMigrationBlocked(legacyRunning: true)
             #endif
             return false
         case .refuseUnsafe:
@@ -263,14 +263,15 @@ enum Entry {
     }
 
     /// Said once, before quitting, rather than starting a second writer.
-    private static func reportLegacyAppStillRunning() {
+    private static func reportMigrationBlocked(legacyRunning: Bool) {
         releaseLaunchLock()
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = NameMigration.legacyStillRunningTitle
-        alert.informativeText = NameMigration.legacyStillRunningDetail
+        alert.messageText = legacyRunning ? NameMigration.legacyStillRunningTitle : "Daybook couldn't verify the history folder"
+        alert.informativeText = legacyRunning ? NameMigration.legacyStillRunningDetail
+            : "The folder may be in use or may have changed during migration. Quit any other copy and reopen Daybook."
         alert.window.level = .floating
         app.activate(ignoringOtherApps: true)
         alert.runModal()

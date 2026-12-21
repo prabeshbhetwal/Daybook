@@ -475,12 +475,9 @@ enum InstanceLock {
     /// `selfStartTime - simultaneousWindow` count as **established incumbents**.
     /// Remaining peers are **simultaneous startup contenders**.
     ///
-    /// - On `.acquired(fd)`: an established incumbent forces `.handOff` (the
-    ///   caller must close `fd`) so a recovered lock never admits a second
-    ///   writer beside a running incumbent; simultaneous contenders do not
-    ///   override a kernel-acquired primary exclusive lock.
-    /// - On `.acquiredFallback(fd)`: both established incumbents and lower-PID
-    ///   simultaneous contenders force `.handOff` (the caller must close `fd`).
+    /// - On either verified exclusive lock, defer to an established incumbent
+    ///   (the caller closes the descriptor). A simultaneous contender may have
+    ///   already lost that lock and be exiting, regardless of PID.
     /// - On `.unavailable`: never allows unguarded startup; defers to a running
     ///   legacy app, hands off to an incumbent or lower-PID contender, or fails
     ///   closed with `.refuseUnavailable`.
@@ -530,18 +527,9 @@ enum InstanceLock {
             .min { $0.pid < $1.pid }
 
         switch outcome {
-        case .acquired(let descriptor):
+        case .acquired(let descriptor), .acquiredFallback(let descriptor):
             if let incumbent = earliestIncumbent {
                 return .handOff(targetPID: incumbent.pid)
-            }
-            return .proceedWithLock(descriptor)
-
-        case .acquiredFallback(let descriptor):
-            if let incumbent = earliestIncumbent {
-                return .handOff(targetPID: incumbent.pid)
-            }
-            if let lowerContender = lowerSimultaneousPeer {
-                return .handOff(targetPID: lowerContender.pid)
             }
             return .proceedWithLock(descriptor)
 
@@ -652,8 +640,13 @@ enum InstanceLock {
             switch fallbackOutcome {
             case .acquired(let fallbackFD), .acquiredFallback(let fallbackFD):
                 switch probeLock(in: primaryDirectory, fileName: fileName, requirePrivateModeOnFinal: false) {
-                case .free, .unavailable:
+                case .free:
                     return .acquiredFallback(fallbackFD)
+                case .unavailable:
+                    // Unable to open the primary even for reading. A writer
+                    // may still have it open from before permissions changed.
+                    close(fallbackFD)
+                    return .unavailable
                 case .held:
                     close(fallbackFD)
                     return .heldElsewhere

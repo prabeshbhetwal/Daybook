@@ -72,10 +72,8 @@ extension SessionEngine {
         currentAppBundleID = snapshot.lastAppBundleID
         decisionStartDate = snapshot.decisionStarted
         activeThreadID = snapshot.threadID ?? UUID()
-        isRestoringSnapshot = true
         activeRecordID = snapshot.activeRecordID ?? legacyActiveRecordID(for: snapshot,
             pendingDecisionID: original.pendingDecisionID)
-        isRestoringSnapshot = false
         activeWorkType = snapshot.activeWorkType ?? .deepWork
         activeDetectedApp = snapshot.activeDetectedApp
         activeIsAuto = snapshot.isAuto ?? false
