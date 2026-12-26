@@ -3,7 +3,7 @@
 All notable user-facing changes to Daybook are documented here.
 This file drives both GitHub Release notes and in-app update descriptions.
 
-## [1.16.0] - 2026-12-22
+## [1.16.0] - 2026-12-27
 
 ### Today
 - Open straight to your timeline. The toolbar keeps one live session clock and shows Pomodoro progress. Click the Pomodoro indicator to see the countdown.
