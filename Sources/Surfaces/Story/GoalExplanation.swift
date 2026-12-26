@@ -1,84 +1,131 @@
 import SwiftUI
 
-struct GoalExplanation: View {
+/// Observes the live clock locally so goal completion can update during the
+/// minute without asking the rest of the rail to redraw on its behalf.
+struct FocusGoalControl: View {
     @ObservedObject var store: SessionStore
+    @ObservedObject private var clock: SessionClockModel
+    @StateObject private var snapshot = DailyProgressSnapshot()
+    @State private var goalDetailsOpen = false
     let day: Date
-    var overview: StoryDayProjection? = nil
-    var facts: [String] = []
-    @Environment(\.openSessionReport) private var openReport
-    @State private var expanded = false
-    @StateObject private var cache = ReadingCache()
+    let target: TimeInterval
+    let dayLabel: String
 
-    private struct Key: Equatable {
-        let revision: SessionStore.EvidenceRevision
-        let minute: Int
-        let live: SessionStore.LiveSessionKey
-        let name: String
-        let policy: AgentGoalRule
-        let zone: TimeZone
-    }
-
-    /// The parent identifies each disclosure by local day. Reading this
-    /// cache has no published side effects during SwiftUI layout.
-    @MainActor private final class ReadingCache: ObservableObject {
-        private var key: Key?
-        private var last: GoalReading?
-
-        func reading(store: SessionStore, day: Date) -> GoalReading? {
-            let next = Key(revision: store.evidenceRevision, minute: store.liveMinuteTick,
-                           live: store.liveSessionKey, name: store.engine.sessionName,
-                           policy: store.engine.store.agentGoalRule, zone: .current)
-            if key != next {
-                last = store.goalReading(on: day)
-                key = next
-            }
-            return last
-        }
+    init(store: SessionStore, day: Date, target: TimeInterval, dayLabel: String) {
+        self.store = store
+        self.clock = store.clock
+        self.day = day
+        self.target = target
+        self.dayLabel = dayLabel
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.m) {
-            if let overview {
-                Button {
-                    expanded.toggle()
-                } label: {
-                    FocusDayHeader(day: overview, facts: facts, expanded: expanded)
+        if let progress = snapshot.reading(store: store, day: day, target: target,
+                                           includeSources: goalDetailsOpen) {
+            goalProgressButton(progress)
+                .onChange(of: Calendar.current.startOfDay(for: day)) { goalDetailsOpen = false }
+        }
+    }
+
+    private func goalProgressButton(_ progress: DailyProgressSnapshot.Reading) -> some View {
+        let hasEvidence = progress.detail.hasUsageArchive
+        let counted = progress.counted > 0 && progress.counted < 60
+            ? "<1m" : Tokens.duration(progress.counted)
+        let visibleAmount = hasEvidence ? counted : "Progress unavailable"
+        let target = "of \(Tokens.duration(progress.target)) focus"
+        let spokenCounted = progress.counted > 0 && progress.counted < 60
+            ? "Less than one minute" : Tokens.spent(progress.counted)
+        return Button { goalDetailsOpen.toggle() } label: {
+            HStack(spacing: Tokens.Space.m) {
+                if hasEvidence {
+                    GoalRing(progress: progress.share, diameter: 54.zoomed,
+                             lineWidth: 5.zoomed, isMet: progress.isMet)
+                        .accessibilityHidden(true)
+                } else {
+                    Circle()
+                        .strokeBorder(StoryStyle.line,
+                                      style: StrokeStyle(lineWidth: 3.zoomed, dash: [4.zoomed, 4.zoomed]))
+                        .frame(width: 54.zoomed, height: 54.zoomed)
+                        .accessibilityHidden(true)
                 }
-                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: StoryStyle.tileRadius))
-                .help("Show or hide the focus calculation and individual sessions")
-                .accessibilityHint("Show or hide the calculation and individual sessions")
-            } else {
-                Button { expanded.toggle() } label: {
-                    Label("What counted?", systemImage: expanded ? "chevron.down" : "chevron.right")
-                        .font(Tokens.Typography.label)
-                        .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTargetSize, alignment: .leading)
-                        .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    Text(visibleAmount)
+                        .font(hasEvidence ? Tokens.Typography.figure : Tokens.Typography.label)
+                        .monospacedDigit()
+                    Text(durations: progress.isMet ? target + " · goal met" : target)
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
-                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                Spacer(minLength: 0)
+                Image(systemName: "info.circle")
+                    .font(Tokens.Typography.control)
+                    .foregroundStyle(StoryStyle.supportingInk)
             }
-            if expanded, let reading = cache.reading(store: store, day: day) {
-                let totals = reading.totals
-                VStack(alignment: .leading, spacing: Tokens.Space.s) {
-                    amount("In focus sessions", totals.logged)
+            .padding(Tokens.Space.xs)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+        .help("See what counted towards your goal")
+        .accessibilityLabel("Focus goal")
+        .accessibilityValue(hasEvidence
+            ? spokenCounted + " of " + Tokens.spent(progress.target) + (progress.isMet ? ", goal met" : "")
+            : "Progress unavailable, goal " + Tokens.spent(progress.target))
+        .accessibilityHint("Open the calculation and individual sessions")
+        .popover(isPresented: $goalDetailsOpen, arrowEdge: .leading) {
+            GoalExplanation(store: store, reading: progress.detail) { goalDetailsOpen = false }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Focus calculation · " + dayLabel)
+        }
+    }
+}
+
+/// A single calculation, opened from the goal card.
+struct GoalExplanation: View {
+    @ObservedObject var store: SessionStore
+    let reading: GoalReading
+    let onSelectSession: () -> Void
+    @Environment(\.openSessionReport) private var openReport
+
+    var body: some View {
+        let totals = reading.totals
+        ScrollView {
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                Text("What counted?")
+                    .font(Tokens.Typography.heading)
+                    .accessibilityAddTraits(.isHeader)
+                amount("In focus sessions", totals.logged)
+                if reading.hasUsageArchive {
+                    if totals.logged > 0 {
+                        TimingBar(segments: [
+                            .init("Your active time", totals.personal, StoryStyle.focus),
+                            .init("Additional agent credit", totals.additionalAgent, StoryStyle.action),
+                            .init("Outside the goal", totals.excluded, StoryStyle.line)
+                        ], height: 6.zoomed)
+                        .accessibilityHidden(true)
+                    }
                     amount("Your active time", totals.personal)
                     if totals.additionalAgent > 0 { amount("Additional agent credit", totals.additionalAgent) }
-                    amount("Counted towards goal", totals.personal + totals.additionalAgent)
                     if totals.excluded > 0 { amount("Outside the goal", totals.excluded) }
-                    Text(reading.hasUsageArchive
-                         ? "Shared minutes count once. Missing app activity and agent time outside your chosen rule can reduce credit."
-                         : "App records are unavailable. Daybook cannot verify goal credit.")
-                        .fixedSize(horizontal: false, vertical: true)
+                    Divider()
+                    amount("Counted towards goal", totals.personal + totals.additionalAgent)
+                    Text("Shared minutes count once. Credit depends on recorded app use and your agent time rule.")
                         .foregroundStyle(StoryStyle.supportingInk)
                     if reading.hasOverlap {
                         Text("Sessions overlap. The goal counts each moment once.")
-                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(StoryStyle.supportingInk)
                     }
-                    ForEach(reading.sources) { source in sourceButton(source) }
+                } else {
+                    Text("App records are unavailable. Daybook cannot verify goal credit.")
+                        .foregroundStyle(StoryStyle.supportingInk)
                 }
+                ForEach(reading.sources) { source in sourceButton(source) }
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(Tokens.Space.l)
         }
         .font(Tokens.Typography.body)
+        .frame(width: 340.zoomed, height: 330.zoomed)
     }
 
     private func sourceButton(_ source: GoalSource) -> some View {
@@ -86,15 +133,17 @@ struct GoalExplanation: View {
         let title = session.workType.sessionTitle(named: session.name)
         let range = session.isRunning ? "\(Tokens.timeOfDay(session.start)) · In progress"
                                      : Tokens.timeRange(session.start, session.end)
-        let value = GoalAttribution.duration(source.credited)
+        let credit = reading.hasUsageArchive
+            ? "\(GoalAttribution.duration(source.credited)) credited" : "Credit unavailable"
         return Button {
             if let current = store.liveReportSession(matching: session), current.id == session.id {
+                onSelectSession()
                 openReport?(current)
             }
         } label: {
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                 Text(title).font(Tokens.Typography.label)
-                Text(durations: "\(range) · \(GoalAttribution.duration(session.worked)) logged · \(value) credited")
+                Text(durations: "\(range) · \(GoalAttribution.duration(session.worked)) logged · \(credit)")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                 if session.agent > 0 {
@@ -108,7 +157,7 @@ struct GoalExplanation: View {
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
         .disabled(openReport == nil)
-        .accessibilityLabel(DurationText.spoken(in: "\(title), \(range), \(GoalAttribution.duration(session.worked)) logged, \(value) credited. " + agentDetail(session)))
+        .accessibilityLabel(DurationText.spoken(in: "\(title), \(range), \(GoalAttribution.duration(session.worked)) logged, \(credit). " + agentDetail(session)))
         .accessibilityHint("Open the session report")
         .help("Open the session report for \(title)")
     }

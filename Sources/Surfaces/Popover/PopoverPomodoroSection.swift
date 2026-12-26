@@ -485,7 +485,7 @@ struct PomodoroChromeControl: View {
         let _ = shortcuts
         ZStack {
             if let pomo = store.activePomodoro {
-                LivePomodoroChromePillButton(store: store, pomo: pomo, isOpen: popoverOpen) {
+                LivePomodoroChromeButton(clock: store.clock, pomo: pomo, isOpen: popoverOpen) {
                     popoverOpen.toggle()
                 }
             } else {
@@ -525,37 +525,11 @@ struct PomodoroChromeControl: View {
     }
 }
 
-private struct LivePomodoroChromePillButton: View {
-    @ObservedObject var store: SessionStore
-    @ObservedObject private var clock: SessionClockModel
+private struct LivePomodoroChromeButton: View {
+    @ObservedObject var clock: SessionClockModel
     let pomo: ActivePomodoro
     let isOpen: Bool
     let action: () -> Void
-
-    init(store: SessionStore, pomo: ActivePomodoro, isOpen: Bool, action: @escaping () -> Void) {
-        self.store = store
-        self.clock = store.clock
-        self.pomo = pomo
-        self.isOpen = isOpen
-        self.action = action
-    }
-
-    private var pillText: String {
-        switch pomo.phase {
-        case .working:
-            return PomodoroCountdown.workText(remaining: clock.pomodoroRemaining,
-                                              format: store.pomodoroMenuBarFormat)
-        case .workOvertime:
-            return PomodoroCountdown.overtimeText(overtime: clock.pomodoroOvertime,
-                                                  display: store.pomodoroOvertimeDisplay,
-                                                  format: store.pomodoroMenuBarFormat)
-        case .onBreak:
-            return PomodoroCountdown.breakText(remaining: clock.breakRemaining,
-                                               format: store.pomodoroMenuBarFormat)
-        case .awaitingNextRound:
-            return "Next"
-        }
-    }
 
     private var spokenValue: String {
         let phaseText: String
@@ -569,55 +543,44 @@ private struct LivePomodoroChromePillButton: View {
         case .awaitingNextRound:
             phaseText = "Ready for next round"
         }
-        let pausedSuffix = pomo.isPaused ? ", paused" : ""
-        return "\(phaseText), \(pomo.roundBadge)\(pausedSuffix)"
+        return "\(phaseText), \(pomo.roundBadge)" + (pomo.isPaused ? ", paused" : "")
     }
 
-    private var foregroundStyle: AnyShapeStyle {
-        if pomo.phase == .workOvertime { return AnyShapeStyle(StoryStyle.attentionInk) }
-        if pomo.isPaused { return AnyShapeStyle(StoryStyle.supportingInk) }
-        return AnyShapeStyle(.primary)
+    private var symbol: String {
+        switch pomo.phase {
+        case .working: return pomo.isPaused ? "pause.fill" : "timer"
+        case .workOvertime: return "plus"
+        case .onBreak: return "cup.and.saucer.fill"
+        case .awaitingNextRound: return "forward.end.fill"
+        }
     }
 
     var body: some View {
         Button(action: action) {
-            ViewThatFits(in: .horizontal) {
-                pillLabel(showsRound: true)
-                pillLabel(showsRound: false)
+            ZStack {
+                Circle().strokeBorder(StoryStyle.line, lineWidth: 2.zoomed)
+                if pomo.phase == .working {
+                    Circle()
+                        .trim(from: 0, to: clock.pomodoroRemainingShare)
+                        .stroke(StoryStyle.action, style: StrokeStyle(lineWidth: 2.zoomed, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .padding(1.zoomed)
+                }
+                Image(systemName: symbol)
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(pomo.phase == .workOvertime ? StoryStyle.attentionInk : StoryStyle.supportingInk)
             }
+            .frame(width: 26.zoomed, height: 26.zoomed)
+            .frame(width: AccessibilityMetrics.minimumTargetSize,
+                   height: AccessibilityMetrics.minimumTargetSize)
+            .background(isOpen ? StoryStyle.well : Color.clear, in: Circle())
+            .contentShape(Circle())
+            .contentShape(.focusEffect, Circle())
         }
         .buttonStyle(PressableStyle())
         .accessibilityLabel("Pomodoro controls")
         .accessibilityValue(spokenValue)
+        .accessibilityHint("Open the countdown and round controls")
         .accessibilityAddTraits(.updatesFrequently)
-    }
-
-    private var pillSymbol: String {
-        if case .onBreak = pomo.phase { return "cup.and.saucer.fill" }
-        return "timer"
-    }
-
-    private func pillLabel(showsRound: Bool) -> some View {
-        HStack(spacing: Tokens.Space.xs) {
-            Image(systemName: pillSymbol)
-                .font(Tokens.Typography.pill)
-                .accessibilityHidden(true)
-            Text(pillText)
-                .font(Tokens.Typography.label.monospacedDigit())
-            if showsRound {
-                Text(pomo.compactRoundBadge)
-                    .font(Tokens.Typography.pill.monospacedDigit())
-                    .foregroundStyle(StoryStyle.supportingInk)
-            }
-        }
-        .lineLimit(1)
-        .fixedSize()
-        .padding(.horizontal, showsRound ? 10.zoomed : Tokens.Space.s)
-        .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-        .background(Tokens.Colour.elevated, in: Capsule())
-        .overlay(Capsule().strokeBorder(isOpen ? StoryStyle.action : Color.clear, lineWidth: 1.5.zoomed))
-        .foregroundStyle(foregroundStyle)
-        .contentShape(Capsule())
-        .contentShape(.focusEffect, Capsule())
     }
 }

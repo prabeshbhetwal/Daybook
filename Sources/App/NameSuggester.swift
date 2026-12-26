@@ -41,7 +41,7 @@ struct NameSuggestion: Equatable {
 /// skipped until one pulls ahead, and one with no evidence is never asked.
 /// Publishes the first answer that survives `NameAudit` for a session that is
 /// still unnamed. Answers live in memory for this run, and the words leave
-/// the Mac nowhere. Only the notice starts it, through `refresh()`: the
+/// the Mac nowhere. The Today column starts it through `refresh()`: the
 /// targets and facts are rebuilt from the archive on every call, so nothing
 /// here runs on the 1 Hz ticker.
 @MainActor final class NameSuggester: ObservableObject {

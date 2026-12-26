@@ -161,9 +161,7 @@ struct DailyReviewView: View {
     private func commitRename(_ session: DaySession) {
         guard let original = renaming, original.threadID == session.threadID,
               original.recordIDs == session.recordIDs,
-              let current = store.dailyReviewSnapshot().sessions.first(where: { $0.id == original.id }),
-              current.threadID == original.threadID, current.recordIDs == original.recordIDs,
-              current.name == original.name else {
+              store.dailyReviewSnapshot().unanswered.contains(where: { $0.link == .rename(original) }) else {
             renameError = "The session changed while you were editing. Check its stretches before renaming it."
             return
         }
@@ -172,7 +170,7 @@ struct DailyReviewView: View {
             renameError = "Enter a name for the session."
             return
         }
-        if store.renameSession(current, to: name) {
+        if store.renameSession(original, to: name) {
             renaming = nil
             renameError = ""
         } else {

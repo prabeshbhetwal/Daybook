@@ -187,6 +187,11 @@ extension SettingsSearchEngine {
             panelTitle: "Backups", section: .data,
             keywords: ["back up automatically", "back up to", "icloud drive", "folder", "external disk", "keep automatic backups", "back up now", "show backups", "export"]),
         SettingsSearchEntry(
+            id: "privacy.sharing", title: "Sync and Sharing",
+            subtitle: "Copy sessions between Macs or share an activity summary with your team.",
+            panelTitle: "Sync and Sharing", section: .data,
+            keywords: ["personal sync", "share team summary", "icloud drive", "import", "export", "folder"]),
+        SettingsSearchEntry(
             id: "privacy.folder", title: "Data folder",
             subtitle: "Open Daybook's local data folder in Finder.",
             panelTitle: "Data folder", section: .data,

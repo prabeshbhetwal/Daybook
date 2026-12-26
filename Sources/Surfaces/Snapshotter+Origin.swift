@@ -27,7 +27,7 @@ extension Snapshotter {
         let view = HStack(alignment: .top, spacing: Tokens.Space.xl) {
             VStack(alignment: .leading, spacing: Tokens.Space.l) {
                 ForEach(fixture.sessions) { session in
-                    SessionEntryCard(session: session, apps: [], isOpen: false, clock: nil, onToggle: {},
+                    SessionEntryCard(session: session, apps: [], isOpen: false, onToggle: {},
                                      origin: fixture.store.originText(for: session))
                 }
             }

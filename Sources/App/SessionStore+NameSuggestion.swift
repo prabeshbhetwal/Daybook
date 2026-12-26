@@ -4,7 +4,7 @@ import Foundation
 /// yesterday are offered, what the on-device model reads about one, and what
 /// Name it and Keep as is leave behind. Days are `periodCalendar`'s.
 extension SessionStore {
-    private static let nameSuggestionMinimumWorked: TimeInterval = 600
+    static let nameSuggestionMinimumWorked: TimeInterval = 600
     private static let nameHistoryDays = 60
 
     /// Today's then yesterday's ended, unnamed focus sessions with worked ≥ 600, not kept, newest first.
@@ -32,7 +32,7 @@ extension SessionStore {
         }.sorted { $0.start > $1.start }
     }
 
-    /// What the rail asks again on: the session archive and the notes
+    /// What the Today column asks again on: the session archive and the notes
     /// (`evidenceRevision`'s sessions, metadata and day), the corrections (a
     /// rename on a card), Keep as is, and the day. Cheap, because a body reads
     /// it on every tick. Not app use: the tracker checkpoints the usage

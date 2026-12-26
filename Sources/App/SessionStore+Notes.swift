@@ -203,17 +203,46 @@ extension SessionStore {
     private func dayNoteFacts(_ place: HistoryPlace) -> NoteFacts? {
         dayNoteInput(place).flatMap { NoteFacts.day($0, calendar: periodCalendar) }
     }
-    /// What Yesterday's card shows beside its figures line, from the facts' own
-    /// input. Built from the day's projection, so the recap is available when
-    /// on-device AI is off or the Mac cannot run the model.
-    func noteRecap(for place: HistoryPlace) -> DayRecap? {
-        place.level == .day ? dayNoteInput(place).map(DayRecap.init) : nil
+    /// Daily Review and the standalone recap use the same projection and comparison.
+    func noteRecap(for place: HistoryPlace, projection: StoryDayProjection? = nil) -> DayRecap? {
+        guard place.level == .day else { return nil }
+        let current = now()
+        let today = place.span.holds(current)
+        guard let input = dayNoteInput(place, projection: projection, includeTypical: !today) else { return nil }
+        return DayRecap(input, byNow: today ? recapByNow(current) : nil)
     }
-    private func dayNoteInput(_ place: HistoryPlace, projection: StoryDayProjection? = nil) -> NoteDayInput? {
+
+    /// A later start counts as zero by now if the full day had focus.
+    /// DailyGoal uses app-backed credit. Here both sides use Story's logged
+    /// work, including exact pauses and any live stretch crossing midnight.
+    private func recapByNow(_ current: Date) -> DayRecap.Comparison? {
+        let calendar = periodCalendar
+        let today = calendar.startOfDay(for: current)
+        guard let floor = calendar.date(byAdding: .day, value: -NoteBaseline.days, to: today) else { return nil }
+        let records = engine.archive.records.filter { $0.end >= floor && $0.start < current && $0.workType.countsAsFocus }
+        // Skip a missing spring-forward time and use the first occurrence of a repeated time.
+        let clock = calendar.dateComponents([.hour, .minute, .second], from: current)
+        var samples: [TimeInterval] = []
+        for offset in 1...NoteBaseline.days {
+            guard let date = calendar.date(byAdding: .day, value: -offset, to: today),
+                  let day = calendar.dateInterval(of: .day, for: date),
+                  storyFocusedSeconds(in: day, records: records) > 0,
+                  let cutoff = calendar.nextDate(after: day.start.addingTimeInterval(-1), matching: clock,
+                                                 matchingPolicy: .strict, repeatedTimePolicy: .first),
+                  cutoff < day.end else { continue }
+            samples.append(storyFocusedSeconds(in: DateInterval(start: day.start, end: cutoff), records: records))
+        }
+        guard samples.count >= FocusConstants.goalMedianMinimumDays else { return nil }
+        let elapsed = storyFocusedSeconds(in: DateInterval(start: today, end: current), records: records)
+        return DayRecap.Comparison(focused: elapsed, typical: samples.median, days: samples.count)
+    }
+
+    private func dayNoteInput(_ place: HistoryPlace, projection: StoryDayProjection? = nil,
+                              includeTypical: Bool = true) -> NoteDayInput? {
         let day = projection ?? storyDayProjection(on: place.start, calendar: periodCalendar)
         let sessions = day.focusSessions
         guard !sessions.isEmpty else { return nil }
-        let typical = NoteBaseline.typical(noteEarlierDays(before: place.start))
+        let typical = NoteBaseline.typical(includeTypical ? noteEarlierDays(before: place.start) : [])
         // The Story's own longest stretch: a session's span counts its pauses, its work does not.
         let longest = storyLongestFocusStretch(in: place.span)
             .map { NoteStretch(name: $0.name, start: $0.start, worked: $0.seconds) }

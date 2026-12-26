@@ -24,7 +24,9 @@ struct DayRecapView: View {
     }
 
     private func deltaChip(_ delta: DayRecap.Delta) -> some View {
-        let ink = delta.isAbove ? StoryStyle.successInk : StoryStyle.attentionInk
+        let ink = delta.isPartialDay
+            ? StoryStyle.supportingInk
+            : (delta.isAbove ? StoryStyle.successInk : StoryStyle.attentionInk)
         return Label(delta.text, systemImage: delta.isAbove ? "arrow.up.right" : "arrow.down.right")
             .font(Tokens.Typography.label.monospacedDigit())
             .foregroundStyle(ink)

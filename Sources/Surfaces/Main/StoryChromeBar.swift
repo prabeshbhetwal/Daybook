@@ -21,8 +21,9 @@ import SwiftUI
 //
 // The part of a native toolbar worth having is a menu command behind every
 // item, and each chrome action has one:
-//   Back to Story ......... Navigate > Story (⌘1)
+//   Back to Today ......... Navigate > Today (⌘1)
 //   History ............... Navigate > History (⌘2)
+//   Insights .............. Navigate > Insights
 //   Activity field, Start Focus, session pill
 //                           Navigate > Session Controls (⌘7), and the
 //                           Session menu (⌥⌘N, P, A, B, S)
@@ -68,6 +69,11 @@ struct StoryChromeBar: View {
                 backSlot
             }
             workspaceControls
+            if navigation.workspace == .history {
+                panelLink(.projects, symbol: "folder")
+                panelLink(.agents, symbol: "point.3.connected.trianglepath.dotted")
+            }
+            panelLink(.patterns, symbol: "chart.bar")
             if ChromeSessionControl.isShown(workspace: navigation.workspace) {
                 StorySessionControl(store: store,
                                     focus: $focusedControl,
@@ -156,9 +162,9 @@ struct StoryChromeBar: View {
         ZStack {
             if navigation.workspace != .story {
                 IconButton(systemImage: "chevron.left",
-                           help: shortcuts.tooltip("Back to Story", for: .showStory),
-                           label: "Back to Story") {
-                    navigation.returnToStory()
+                           help: shortcuts.tooltip("Back to Today", for: .showStory),
+                           label: "Back to Today") {
+                    navigation.open(tab: .today)
                 }
                 .transition(Tokens.Motion.transition(
                     .opacity.combined(with: .scale(scale: 0.9)), reduceMotion: reduceMotion))
@@ -222,6 +228,18 @@ struct StoryChromeBar: View {
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
         .help(shortcuts.tooltip("History", for: .showHistory))
         .accessibilityLabel("History")
+    }
+
+    private func panelLink(_ panel: StorySheetKind, symbol: String) -> some View {
+        Button { navigation.openSheet(panel) } label: {
+            ViewThatFits(in: .horizontal) {
+                toolbarActionLabel(title: panel.title, systemImage: symbol, withWord: true)
+                toolbarActionLabel(title: panel.title, systemImage: symbol, withWord: false)
+            }
+        }
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
+        .help("Open \(panel.title)")
+        .accessibilityLabel(panel.title)
     }
 
     @StateObject private var historyCalendarShown = BoolBox()

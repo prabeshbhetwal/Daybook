@@ -34,6 +34,34 @@ enum WorkPatternsChecks: CheckSuite {
          currentRhythmFollowsEffectivePlan),
     ]
 
+    static let chartTests: [(String, () -> [String])] = [
+        ("All 24 hourly bars share one baseline above the labels", sharedBaseline),
+    ]
+
+    private static func sharedBaseline() -> [String] {
+        MainActor.assumeIsolated {
+            let hours = (0..<24).map { $0.isMultiple(of: 2) ? 600.0 : 300.0 }
+            let chart = WorkPatternsView.hourBars(hours).frame(width: 720.zoomed)
+            let renderer = ImageRenderer(content: chart)
+            renderer.scale = 1
+            guard let image = renderer.cgImage else { return ["could not draw hourly chart"] }
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            // At each column centre, find the lower edge of the bar before
+            // the label row. Half-height bars and labelled bars must agree.
+            var problems: [String] = []
+            let pitch = (CGFloat(image.width) + Tokens.Space.xs) / 24
+            for hour in 0..<24 {
+                let x = Int((CGFloat(hour) + 0.5) * pitch - Tokens.Space.xs / 2)
+                let bottom = (0..<min(image.height, Int(51.zoomed))).last { y in
+                    (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5
+                }
+                expect(abs((bottom ?? -1) + 1 - Int(48.zoomed)) <= 1,
+                       "hour \(hour) ended at \(String(describing: bottom)), expected the common baseline", &problems)
+            }
+            return problems
+        }
+    }
+
     private static let calendar: Calendar = {
         var calendar = SelfTest.gregorian
         calendar.timeZone = TimeZone(identifier: "Australia/Sydney") ?? .current

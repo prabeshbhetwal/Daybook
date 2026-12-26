@@ -21,7 +21,6 @@ struct SessionCardSignature: Equatable {
     var canContinue: Bool
     var canStartNewSession: Bool
     var isOpen: Bool
-    var clock: String?
     var liveStatus: String?
     var isAnalysing = false
     var threadSummary: String? = nil
