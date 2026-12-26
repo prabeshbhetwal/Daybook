@@ -19,6 +19,8 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
              h04SpecialFileRejectionAndT3SQLiteSafety),
             ("H-14: Agent history deletion integrity, unconditional retention pruning and Settings visibility",
              h14HistoryDeletionRetentionAndSettingsVisibility),
+            ("Agent history remains readable while a journal tail cannot be repaired",
+             unreadableTailKeepsReadableAgentHistory),
         ]
     }
 
@@ -31,6 +33,62 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
         gregorian.timeZone = calendar.timeZone
         let parts = gregorian.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    private static func unreadableTailKeepsReadableAgentHistory() -> [String] {
+        var problems: [String] = []
+        let calendar = Calendar.current
+        let range = DateInterval(start: at(0), end: at(30))
+        let key = AgentSessionKey(provider: "codex", mode: .appServer, sourceInstance: "fixture", sessionID: "fixture")
+        func interval(from start: Double, to end: Double) -> AgentActivityInterval {
+            AgentActivityInterval(
+                sessionKey: key, providerDisplayName: "Codex", adapterID: "codex-app-server",
+                kind: .working, certainty: .confirmed, start: at(start), end: at(end), workspace: nil)
+        }
+        let first = interval(from: 0, to: 5)
+        let tail = interval(from: 5, to: 10)
+        let next = interval(from: 10, to: 15)
+        for completeTail in [false, true] {
+            let directory = SelfTest.scratchDirectory()
+            let dayFile = directory.appendingPathComponent("\(dayString(for: first.start, calendar: calendar)).jsonl")
+            defer {
+                _ = chmod(dayFile.path, 0o600)
+                try? FileManager.default.removeItem(at: directory)
+            }
+            do {
+                let seeder = AgentActivityArchive(directory: directory, calendar: calendar)
+                try seeder.append(first)
+                var bytes = try Data(contentsOf: dayFile)
+                bytes.append(completeTail ? try JSONEncoder().encode(tail) : Data("{".utf8))
+                try bytes.write(to: dayFile)
+                guard chmod(dayFile.path, 0o400) == 0 else {
+                    problems.append("could not make the journal read-only")
+                    continue
+                }
+
+                let archive = AgentActivityArchive(directory: directory, calendar: calendar)
+                let expected = completeTail ? [first, tail] : [first]
+                expect(archive.intervals(in: range) == expected, "readable agent history disappeared", &problems)
+                do {
+                    try archive.append(next)
+                    problems.append("appended without repairing the journal tail")
+                } catch {}
+                let unchanged = try Data(contentsOf: dayFile)
+                expect(unchanged == bytes, "a refused repair changed the journal", &problems)
+
+                guard chmod(dayFile.path, 0o600) == 0 else {
+                    problems.append("could not restore the journal's write access")
+                    continue
+                }
+                try archive.append(next)
+                let reloaded = AgentActivityArchive(directory: directory, calendar: calendar)
+                expect(reloaded.intervals(in: range) == expected + [next],
+                       "retry did not preserve the earlier agent history", &problems)
+            } catch {
+                problems.append("agent history tail fixture failed: \(error)")
+            }
+        }
+        return problems
     }
 
     private static func drainMainQueue() {

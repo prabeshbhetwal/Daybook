@@ -185,7 +185,10 @@ final class AgentActivityArchive {
 
         let name = dayName(for: interval.start)
         let fileName = "\(name).jsonl"
-        var day = loadDay(name, inDirFD: opened.fd) ?? []
+        guard let loaded = loadDay(name, inDirFD: opened.fd, requireCleanTail: true) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        var day = loaded
         if day.contains(where: { $0.id == interval.id }) { return }
 
         let encoded = try JSONEncoder().encode(interval)
@@ -216,7 +219,8 @@ final class AgentActivityArchive {
         let last = dayName(for: shifted(bounds.end, byDays: 2))
         var byID: [UUID: AgentActivityInterval] = [:]
         for name in dayNames(inDirFD: opened.fd) where name >= first && name <= last {
-            for item in loadDay(name, inDirFD: opened.fd) ?? [] where item.start < bounds.end && item.end > bounds.start {
+            let day = loadDay(name, inDirFD: opened.fd, requireCleanTail: false) ?? []
+            for item in day where item.start < bounds.end && item.end > bounds.start {
                 byID[item.id] = item
             }
         }
@@ -524,7 +528,7 @@ final class AgentActivityArchive {
         calendar.date(byAdding: .day, value: days, to: date) ?? date
     }
 
-    private func loadDay(_ name: String, inDirFD dirFD: Int32) -> [AgentActivityInterval]? {
+    private func loadDay(_ name: String, inDirFD dirFD: Int32, requireCleanTail: Bool) -> [AgentActivityInterval]? {
         if let cached = cache[name] { return cached }
 
         let fileName = "\(name).jsonl"
@@ -534,7 +538,8 @@ final class AgentActivityArchive {
             inDirFD: dirFD,
             fileName: fileName) {
             if outcome.contents.lastWriteCut && !outcome.repaired {
-                return nil
+                // Readable records still count, but retry repair before any write.
+                return requireCleanTail ? nil : outcome.replay.changes
             }
             items = outcome.replay.changes
         } else {
