@@ -162,6 +162,9 @@ final class RewardHUD {
     private let hostingView: FirstMouseHostingView<RewardHUDView>
     private let model = RewardHUDContentModel()
     private var dismissWorkItem: DispatchWorkItem?
+    /// Whether the card on screen still offers Undo. A celebration waits for
+    /// it to go rather than take the Undo away with it.
+    var offersUndo: Bool { model.undo != nil && !answered && !panel.ignoresMouseEvents && panel.isVisible }
     /// Bumped on every `show`/`dismiss`. A fade-out's completion handler is
     /// scheduled up to 0.3s in the future; checking this before it acts on the
     /// panel is what stops a stale fade-out from hiding a panel that a later

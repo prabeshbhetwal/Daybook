@@ -400,7 +400,7 @@ enum SharingWorkspace {
                                       sessions: sessions,
                                       notes: includeNotes ? exportedNotes : [])
         let lines = sessions.map { session in
-            "\(session.name) · \(session.workType)"
+            "\(session.name) · \(categoryName(session.workType))"
         }
         return PersonalExportPreview(destinationPath: destinationPath,
                                      destinationIdentity: destinationIdentity,
@@ -411,6 +411,10 @@ enum SharingWorkspace {
                                      excluded: excluded,
                                      warnings: warnings)
     }
+
+    /// A category's name as people read it. The file carries the stored
+    /// value, which for a category someone made is a string of digits.
+    static func categoryName(_ stored: String) -> String { WorkType(rawValue: stored).displayName }
 
     static func teamPayload(records: [SessionRecord],
                             displayName: String,

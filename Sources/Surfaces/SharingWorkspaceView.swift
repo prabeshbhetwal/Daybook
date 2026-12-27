@@ -193,8 +193,8 @@ struct SharingWorkspaceView: View {
                     .foregroundStyle(StoryStyle.supportingInk)
             }
             if item.kind == .conflict, let local = item.local, let incoming = item.incoming {
-                Text("This Mac · \(local.name) · \(Tokens.dayLabel(local.start)) · \(Tokens.timeRange(local.start, local.end)) · \(Tokens.preciseDuration(local.workSeconds)) · \(local.workType)")
-                Text("Folder · \(incoming.name) · \(Tokens.preciseDuration(incoming.workSeconds)) · \(incoming.workType)")
+                Text("This Mac · \(local.name) · \(Tokens.dayLabel(local.start)) · \(Tokens.timeRange(local.start, local.end)) · \(Tokens.preciseDuration(local.workSeconds)) · \(SharingWorkspace.categoryName(local.workType))")
+                Text("Folder · \(incoming.name) · \(Tokens.preciseDuration(incoming.workSeconds)) · \(SharingWorkspace.categoryName(incoming.workType))")
             }
             if item.kind == .conflict {
                 Picker("Conflict", selection: model.choiceBinding(for: item.sessionID)) {
@@ -634,8 +634,10 @@ final class SharingWorkspaceModel: ObservableObject {
 
     func withdrawShares() {
         let error = store.withdrawTeamShare()
-        if error == nil { contributions = [] }
         report(error, success: "This Mac’s team summary files were removed from the folder.")
+        // Only this Mac's files went, so read the folder again: everyone
+        // else's summaries are still there.
+        if error == nil { refreshTeam() }
     }
 
     private var importGeneration: UInt64 = 0

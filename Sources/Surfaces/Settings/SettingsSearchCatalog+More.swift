@@ -64,7 +64,7 @@ extension SettingsSearchEngine {
             id: "away.ask", title: "Ask me after",
             subtitle: "Minimum time away before Daybook asks how to file it.",
             panelTitle: "Stepping away", section: .away,
-            keywords: ["absence", "away prompt", "question", "break threshold"]),
+            keywords: ["absence", "away prompt", "question", "break threshold", "notifications"]),
         SettingsSearchEntry(
             id: "away.stop", title: "Stop session after",
             subtitle: "End a session automatically after a long absence.",
@@ -74,14 +74,14 @@ extension SettingsSearchEngine {
             id: "away.fullscreen", title: "Full-screen prompt after",
             subtitle: "Show the away question over the full screen after long absences.",
             panelTitle: "Stepping away", section: .away,
-            keywords: ["full screen", "overlay", "prompt", "blur"]),
+            keywords: ["full screen", "overlay", "prompt", "blur", "popup", "notifications"]),
 
         // Breaks
         SettingsSearchEntry(
             id: "breaks.reminders", title: "Remind me to take breaks",
             subtitle: "Turn break, eye and long-stretch reminders on or off.",
             panelTitle: "Reminders", section: .breaks,
-            keywords: ["break reminders", "rest", "pomodoro", "rhythm", "steady", "flow", "deep work", "custom", "long break"]),
+            keywords: ["break reminders", "notifications", "alerts", "popup", "mute", "rest", "pomodoro", "rhythm", "steady", "flow", "deep work", "custom", "long break"]),
         SettingsSearchEntry(
             id: "breaks.weekday", title: "Weekday plan",
             subtitle: "Pick a different break rhythm for each day of the week.",
@@ -101,12 +101,12 @@ extension SettingsSearchEngine {
             id: "breaks.eyes", title: "Eyes and long stretches",
             subtitle: "20-minute eye glance reminders and long-stretch break guard.",
             panelTitle: "Eyes and long stretches", section: .breaks,
-            keywords: ["eyes", "20-20-20", "eye strain", "long-stretch guard", "guard comes after"]),
+            keywords: ["eyes", "notifications", "alerts", "20-20-20", "eye strain", "long-stretch guard", "guard comes after"]),
         SettingsSearchEntry(
             id: "breaks.ends", title: "When a break ends",
             subtitle: "Play a chime when break time is up and show countdown in menu bar.",
             panelTitle: "When a break ends", section: .breaks,
-            keywords: ["sound", "chime", "audio", "tink", "play a sound", "countdown", "menu bar"]),
+            keywords: ["sound", "alerts", "chime", "audio", "tink", "play a sound", "countdown", "menu bar"]),
 
         // AI & Agents
         ] + aiToolsEntries + [
@@ -217,7 +217,7 @@ extension SettingsSearchEngine {
             id: "pomodoro.breaks", title: "Pomodoro breaks and alerts",
             subtitle: "Auto-start breaks, auto-start next round, round-end sound and break reminder muting.",
             panelTitle: "Pomodoro breaks and alerts", section: .pomodoro,
-            keywords: ["pomodoro", "auto-start", "autostart", "sound", "chime", "mute break reminders", "alerts"]),
+            keywords: ["pomodoro", "auto-start", "autostart", "sound", "chime", "mute break reminders", "alerts", "notifications"]),
 
         // About / Updates
         ] + aboutEntries + [

@@ -47,7 +47,7 @@ extension SessionStore {
         var recordsByDay: [Date: [SessionRecord]] = [:]
         var longest: (seconds: TimeInterval, day: Date)?
         for record in engine.archive.records where record.workType.countsAsFocus {
-            if record.workSeconds > (longest?.seconds ?? 0) {
+            if record.hasPossibleWork, record.workSeconds > (longest?.seconds ?? 0) {
                 longest = (record.workSeconds, calendar.startOfDay(for: record.start))
             }
             var cursor = calendar.startOfDay(for: record.start)

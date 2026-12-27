@@ -219,7 +219,12 @@ struct AskChatView: View {
             .focused($fieldFocused)
             .onKeyPress(.return, phases: .down) { press in
                 if press.modifiers.contains(.shift) {
-                    model.draftText += "\n"
+                    // The field editor puts the line at the insertion point,
+                    // over any selection; the string alone knows neither.
+                    if !NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
+                                         to: nil, from: nil) {
+                        model.draftText += "\n"
+                    }
                     return .handled
                 }
                 return .ignored
