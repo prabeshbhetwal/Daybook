@@ -14,6 +14,7 @@ extension SessionEngine {
         guard state == .running, store.offersHandOff, handOffSince == nil, agentSpans != nil else { return }
         cancelDwell()
         let moment = now()
+        leaveOutTripUnderWay(until: moment)
         handOffSince = moment
         handOffScreenLocked = false
         handOffUnlockedAt = nil

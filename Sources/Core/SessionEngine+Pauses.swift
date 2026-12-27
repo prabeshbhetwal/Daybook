@@ -75,6 +75,21 @@ extension SessionEngine {
         onStateChanged?(state)
     }
 
+    /// Leaves a longer trip to another app out of a session the app started,
+    /// up to `moment`. The detector looks every half minute; whatever saves
+    /// the session or stops its clock in between asks here first. The session
+    /// stays running, with the trip a pause that is over, so what comes next
+    /// goes on as it would have. A session the person started is never asked about.
+    func leaveOutTripUnderWay(until moment: Date? = nil) {
+        guard state == .running, activeIsAuto, !isHandedOff, awayInterval == nil, let tripUnderWay else { return }
+        let end = min(moment ?? now(), now())
+        guard let left = tripUnderWay(end) else { return }
+        let start = max(left, pauseFloor)
+        guard end > start else { return }
+        totalPausedDuration += end.timeIntervalSince(start)
+        addPausedSpan(start, end)
+    }
+
     /// Resumes a session the app paused from when work began again, not from
     /// when that became clear. A pause that is also an absence ends as an
     /// ordinary resume ends it.

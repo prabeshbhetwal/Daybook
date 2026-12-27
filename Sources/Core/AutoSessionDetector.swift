@@ -226,11 +226,8 @@ struct AutoSessionDetector {
         // Time in another app is not this session's work, however much work
         // the window still holds: judged by the score alone, eight minutes of
         // mail between twenty of coding counted every time.
-        if let left = score.signals.leftWorkAt {
-            let since = max(left, startedAt, agentWorkedAt ?? .distantPast)
-            if moment.timeIntervalSince(since) > FocusConstants.autoWorkInterruption {
-                return pause(from: since, at: moment, because: score.explanation)
-            }
+        if let since = tripUnderWay(score: score, at: moment) {
+            return pause(from: since, at: moment, because: score.explanation)
         }
         // Rule 4: one trip to Slack must not undo a session that only just
         // started.
@@ -247,6 +244,15 @@ struct AutoSessionDetector {
         if score.signals.workBegan != nil, score.signals.activity != .absent { return .none }
         let stopped = min(moment, max(score.signals.lastWorkEnd ?? moment, agentWorkedAt ?? .distantPast))
         return pause(from: stopped, at: moment, because: score.explanation)
+    }
+
+    /// When the trip to another app now under way began, once it has gone on
+    /// for longer than a short one. Changes nothing, so a session about to be
+    /// saved asks the same question between two evaluations.
+    func tripUnderWay(score: FocusScore, at moment: Date) -> Date? {
+        guard !isPaused, let startedAt = autoStartedAt, let left = score.signals.leftWorkAt else { return nil }
+        let since = max(left, startedAt, agentWorkedAt ?? .distantPast)
+        return moment.timeIntervalSince(since) > FocusConstants.autoWorkInterruption ? since : nil
     }
 
     private mutating func pause(from stopped: Date, at moment: Date, because: String) -> AutoDecision {

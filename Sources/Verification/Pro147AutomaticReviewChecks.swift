@@ -10,6 +10,7 @@ enum Pro147AutomaticReviewChecks: CheckSuite {
         ("Work taken up again in a browser counts from its first minute", browserWorkCountsWhole),
         ("Reading in a work app keeps the hold after Stop; ten minutes away end it", readingKeepsTheHold),
         ("An automatic Pomodoro break waits for a call to end", pomodoroBreakWaitsForCall),
+        ("A trip to Mail is left out however an automatic session is saved", tripIsLeftOutAtEverySave),
     ]
 
     private static let xcode = "com.apple.dt.Xcode"
@@ -52,6 +53,81 @@ enum Pro147AutomaticReviewChecks: CheckSuite {
             short.use(mail, minutes: 1.5)
             expect(short.f.engine.state == .running, "ninety seconds pause nothing, got \(short.f.engine.state)",
                    &problems)
+            return problems
+        }
+    }
+
+    /// Two minutes and ten seconds into Mail, with the detector's last look at
+    /// one minute fifty-five: whatever comes next must not wait for the next one.
+    private static func tripIsLeftOutAtEverySave() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            @MainActor func inMail(_ body: (BreakStoreChecks.Fixture) -> Void) {
+                guard let desk = Pro147AutomaticChecks.Desk() else {
+                    problems.append("could not create isolated preferences")
+                    return
+                }
+                defer { desk.f.close() }
+                desk.use(xcode, minutes: 20)
+                desk.use(mail, minutes: 115.0 / 60)
+                desk.use(mail, minutes: 15.0 / 60, looking: false)
+                expect(desk.f.engine.state == .running && desk.f.engine.activeIsAuto,
+                       "nothing has looked yet, got \(desk.f.engine.state)", &problems)
+                body(desk.f)
+            }
+            @MainActor func saved(_ f: BreakStoreChecks.Fixture, _ how: String, seconds: Double = 1_200) {
+                let work = f.engine.archive.records.filter { $0.workType != .breakTime }
+                expect(work.count == 1 && abs((work.first?.workSeconds ?? 0) - seconds) < 1,
+                       "\(how) saves \(seconds) seconds, got \(work.map(\.workSeconds))", &problems)
+            }
+            @MainActor func counted(_ f: BreakStoreChecks.Fixture, _ how: String) {
+                expect(abs(f.engine.elapsed - 1_200) < 1, "\(how) counts the work alone, got \(f.engine.elapsed)",
+                       &problems)
+            }
+            inMail { f in
+                f.store.stop()
+                saved(f, "Stop")
+            }
+            inMail { f in
+                expect(f.store.replaceSession(workType: .deepWork, intent: "Next"), "a new session starts", &problems)
+                saved(f, "a new session")
+            }
+            inMail { f in
+                f.engine.transition(on: .awayBegan(trigger: .systemSleep))
+                f.clock.advance(60)
+                counted(f, "a sleep")
+            }
+            inMail { f in
+                f.engine.transition(on: .manualPause)
+                counted(f, "Pause")
+                f.store.stop()
+                saved(f, "Stop after Pause")
+            }
+            inMail { f in
+                expect(f.engine.startBreak(length: 300), "a break starts", &problems)
+                counted(f, "a break")
+            }
+            inMail { f in
+                f.engine.leaveOutTripUnderWay()
+                f.engine.leaveOutTripUnderWay()
+                counted(f, "a quit")
+            }
+            // One the person made their own is theirs to the last second.
+            inMail { f in
+                f.engine.claim()
+                f.store.stop()
+                saved(f, "Stop in a claimed session", seconds: 1_330)
+            }
+
+            // A short trip is still part of the work around it.
+            guard let short = Pro147AutomaticChecks.Desk() else {
+                return problems + ["could not create isolated preferences"]
+            }
+            defer { short.f.close() }
+            short.use(xcode, minutes: 20)
+            short.use(mail, minutes: 1.5)
+            short.f.store.stop()
+            saved(short.f, "Stop after ninety seconds", seconds: 1_290)
             return problems
         }
     }

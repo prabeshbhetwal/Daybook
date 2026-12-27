@@ -95,6 +95,7 @@ extension SessionEngine {
                                   threadID: state == .running ? activeThreadID : nil)
         if state == .running {
             if handOffSince != nil { endHandOff(at: began) }
+            leaveOutTripUnderWay(until: began)
             enterPause(reason: .onBreak)
         }
         persist()

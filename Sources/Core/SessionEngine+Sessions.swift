@@ -8,6 +8,7 @@ extension SessionEngine {
     /// that restore could not tell from one too short to be written.
     func archiveCurrentSession(endingAt endMoment: Date? = nil, alongside rest: SessionRecord? = nil) -> Bool {
         guard state != .idle else { return true }
+        leaveOutTripUnderWay(until: endMoment)
         // A start immediately followed by a stop is a misclick, not a session.
         // Nine such records sit in the shipped archive inflating the day's
         // session count and the quick-start tallies.

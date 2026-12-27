@@ -21,6 +21,10 @@ final class SessionEngine {
     /// a different app than they left in. Nil keeps the thread, which is what
     /// every caller without usage data should get.
     var threadContextMatcher: ((String?) -> Bool)?
+    /// When the trip to another app under way at a moment began, once it is
+    /// too long to belong to a session the app started. Supplied by whoever
+    /// runs the detector, whose rule it is; nil counts everything.
+    var tripUnderWay: ((Date) -> Date?)?
 
     // MARK: - Collaborators
 
