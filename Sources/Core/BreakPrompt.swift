@@ -139,6 +139,9 @@ extension BreakReminder {
            !(afterLater && last.at < (clock.snooze?.until ?? .distantPast)) {
             let since = now.timeIntervalSince(last.at)
             if since < minimumSpacing { return nil }
+            // A step up from Eyes comes at once. Two cards that ask for a real
+            // break do not come minutes apart.
+            if tier > .micro, last.tier > .micro, since < largeSpacing { return nil }
             let lastWork = plan.workLength(last.tier)
                 ?? (last.tier == .cognitive ? plan.rhythm?.work : nil)
                 ?? last.tier.workThreshold
