@@ -70,6 +70,25 @@ struct ThresholdControl: View {
                     .foregroundStyle(Tokens.Colour.danger)
             }
         }
+        // Restore Defaults and other windows change the value too, and the
+        // field must not go on showing, or later write, the old number.
+        .onChange(of: selection) { old, new in
+            guard let text = Self.redraft(draft.text, from: old, to: new, isNever: isNever,
+                                          focused: fieldFocused) else { return }
+            draft.text = text
+            if !fieldFocused { custom.value = false }
+        }
+    }
+
+    /// What the custom field shows after the value changed under it, or nil to
+    /// leave it: it already says this, or the person is part way through a
+    /// number of their own.
+    static func redraft(_ typed: String, from old: TimeInterval, to new: TimeInterval,
+                        isNever: Bool, focused: Bool) -> String? {
+        let held = minutes(from: typed).map { TimeInterval($0 * 60) }
+        if held == new { return nil }
+        if focused, held != old, !typed.isEmpty { return nil }
+        return isNever ? "" : String(Int((new / 60).rounded()))
     }
 
     /// Minutes, applied on Return or when the field loses focus.

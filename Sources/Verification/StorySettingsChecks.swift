@@ -35,7 +35,7 @@ enum StorySettingsChecks {
         let aboutTitle = "About & Updates"
         #endif
         if SettingsPage.allCases.map(\.title) != [
-            "General", "Appearance", "Story & History", "Keyboard", "Haptics",
+            "General", "Appearance", "Today & History", "Keyboard", "Haptics",
             "Sessions & Goals", "Session Categories", "App Categories", "Automation", "Away", "Breaks", "Pomodoro",
             "AI & Agents",
             "Permissions", "Privacy & Data", aboutTitle
@@ -65,7 +65,7 @@ enum StorySettingsChecks {
         }
         #endif
         if SettingsPage.matching("Story timestamps") != [.story] {
-            failures.append("Searching Story timestamps did not land on Story & History")
+            failures.append("Searching Story timestamps did not land on Today & History")
         }
         if SettingsPage.matching("recovery") != [.about] {
             failures.append("Searching recovery did not land on About & Updates")

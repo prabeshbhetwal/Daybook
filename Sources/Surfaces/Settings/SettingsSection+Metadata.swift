@@ -18,7 +18,7 @@ extension SettingsSection {
         case .aiAgents: return "AI & Agents"
         case .tracking: return "Recording"
         case .appearance: return "Appearance"
-        case .story: return "Story & History"
+        case .story: return "Today & History"
         case .data: return "Privacy and data"
         case .updates: return "Updates"
         case .advanced: return "About"
@@ -93,7 +93,7 @@ extension SettingsSection {
         case .appearance:
             return ["Appearance", "Interface density", "Zoom"]
         case .story:
-            return ["Show Story timestamps", "Expand entry details by default",
+            return ["Show timestamps", "Expand entry details by default",
                     "Fold quiet stretches after", "Group loose app use across pauses",
                     "Apps shown in a card", "Recent app visits"]
         case .data:

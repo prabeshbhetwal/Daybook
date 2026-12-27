@@ -19,7 +19,7 @@ struct TimeOfDayChart: View {
                     column(block)
                         .timingTip(Self.range(block), Self.readout(block))
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Self.detail(block))
+                        .accessibilityLabel(DurationText.spoken(in: Self.detail(block)))
                 }
             }
             .frame(height: height, alignment: .bottom)

@@ -108,7 +108,7 @@ extension SettingsGroups {
     var tracking: some View {
         SurfacePanel(title: "App use", layout: layout) {
             toggleRow("Record app use",
-                      detail: "Off, Story shows sessions only. Daily goals, break reminders, activity rules and automatic sessions need recorded app use.",
+                      detail: "Off, Today shows sessions only. Daily goals, break reminders, activity rules and automatic sessions need recorded app use.",
                       isOn: $model.isTrackingEnabled)
         }
     }

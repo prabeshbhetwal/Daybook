@@ -5,6 +5,11 @@ import SwiftUI
 // `SessionStore+Dashboard.swift` for size only — same object, same rules.
 extension SessionStore {
 
+    // MARK: - Offers
+
+    /// Whether any session has been finished and recorded here.
+    var hasRecordedASession: Bool { !engine.archive.records.isEmpty }
+
     // MARK: - Timeline inspection
 
     /// `fraction` is the pointer's position across the band, 0...1. Nil clears.
@@ -558,12 +563,24 @@ extension SessionStore {
         return nil
     }
 
-    /// How many days hold stretches of the session, all of which Remove takes.
-    func recordedDayCount(of session: DaySession) -> Int {
-        let calendar = periodCalendar
-        return Set(engine.archive.records.lazy.filter { $0.threadID == session.threadID }
-            .flatMap { [calendar.startOfDay(for: $0.start), calendar.startOfDay(for: max($0.start, $0.end.addingTimeInterval(-1)))] })
-            .count
+    /// What Remove would take, counted from every stretch in the archive, on
+    /// whichever day it ran.
+    func removalScope(for session: DaySession, calendar: Calendar = .current) -> SessionRemovalScope {
+        let records = engine.archive.records.filter { $0.threadID == session.threadID }
+        var days = Set<Date>()
+        for record in records {
+            var day = calendar.startOfDay(for: record.start)
+            repeat {
+                days.insert(day)
+                guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                day = next
+            } while day < record.end && days.count < 400
+        }
+        return SessionRemovalScope(stretches: records.count,
+                                   seconds: records.reduce(0) { $0 + $1.workSeconds },
+                                   days: days.sorted(),
+                                   shownDay: calendar.startOfDay(for: session.start),
+                                   calendar: calendar)
     }
 
     /// Takes every stretch of the session out of the archive. The span then

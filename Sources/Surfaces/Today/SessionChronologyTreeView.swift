@@ -260,7 +260,7 @@ struct SessionSpineTreeView: View {
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
         .timingTip(chapter.title, "\(Self.formatSpan(chapter.start, chapter.end)) · \(chapter.summary)")
-        .accessibilityLabel("\(chapter.title), \(Self.formatSpan(chapter.start, chapter.end)), \(chapter.summary), \(Tokens.spent(chapter.activeSeconds))")
+        .accessibilityLabel(DurationText.spoken(in: "\(chapter.title), \(Self.formatSpan(chapter.start, chapter.end)), \(chapter.summary), \(Tokens.spent(chapter.activeSeconds))"))
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
         .accessibilityHint(isOpen ? "Collapse chapter" : "Expand chapter")
 
@@ -369,7 +369,7 @@ struct SessionSpineTreeView: View {
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
         .timingTip(block.purpose.displayName, [spanLabel, Self.formatBriefSwitchPreview(block.apps)]
             .filter { !$0.isEmpty }.joined(separator: "\n"))
-        .accessibilityLabel("\(block.purpose.displayName), \(leadApps.isEmpty ? "" : "\(leadApps), ")\(spanLabel), \(Tokens.spent(block.activeSeconds))")
+        .accessibilityLabel(DurationText.spoken(in: "\(block.purpose.displayName), \(leadApps.isEmpty ? "" : "\(leadApps), ")\(spanLabel), \(Tokens.spent(block.activeSeconds))"))
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
         .accessibilityHint(isOpen ? "Hide apps in this block" : "Show apps in this block")
     }
@@ -429,7 +429,7 @@ struct SessionSpineTreeView: View {
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
         .timingTip(detailText, Self.formatSpan(block.start, block.end))
-        .accessibilityLabel("\(detailText), \(Self.formatSpan(block.start, block.end)), \(Tokens.spent(block.activeSeconds))")
+        .accessibilityLabel(DurationText.spoken(in: "\(detailText), \(Self.formatSpan(block.start, block.end)), \(Tokens.spent(block.activeSeconds))"))
         .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
         .accessibilityHint(isOpen ? "Hide apps in this brief check" : "Show apps in this brief check")
     }
@@ -536,7 +536,7 @@ struct SessionSpineTreeView: View {
                 }
                 .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
                 .timingTip(headerTitle, preview.isEmpty ? Tokens.preciseDuration(block.briefSwitchSeconds) : preview)
-                .accessibilityLabel("\(headerTitle), \(Tokens.spent(block.briefSwitchSeconds)), \(preview)")
+                .accessibilityLabel(DurationText.spoken(in: "\(headerTitle), \(Tokens.spent(block.briefSwitchSeconds)), \(preview)"))
                 .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
                 .accessibilityHint(isOpen ? "Hide quick glances" : "Show quick glances")
 

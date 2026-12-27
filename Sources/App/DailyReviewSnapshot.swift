@@ -88,6 +88,15 @@ enum DailyReviewNextAction: Equatable, Identifiable {
         }
     }
 
+    /// The button says what pressing it does: it starts a session at once.
+    var buttonTitle: String {
+        switch self {
+        case .continueThread: return "Continue \(title)"
+        case .quickStart: return "Start \(title)"
+        case .startSession: return title
+        }
+    }
+
     /// Distinguishes same-named activities in different categories, and
     /// names the time a continuation last ran.
     var accessibilityTitle: String {

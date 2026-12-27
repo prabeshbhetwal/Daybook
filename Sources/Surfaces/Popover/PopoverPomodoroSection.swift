@@ -47,7 +47,7 @@ struct PopoverPomodoroSection: View {
                         .font(Tokens.Typography.label)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text("\(workMinutes)m · \(config.cycleMode.shortTitle)")
+                    Text(durations: "\(workMinutes)m · \(config.cycleMode.shortTitle)")
                         .font(Tokens.Typography.meta.monospacedDigit())
                         .foregroundStyle(StoryStyle.supportingInk)
                         .lineLimit(1)

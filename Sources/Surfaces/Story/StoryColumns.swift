@@ -89,7 +89,7 @@ struct StoryHeadline: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: StoryStyle.headlineMeasure, alignment: .leading)
             if !facts.isEmpty {
-                Text(facts.joined(separator: "  ·  "))
+                Text(durations: facts.joined(separator: "  ·  "))
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
@@ -190,7 +190,7 @@ struct ProjectedDayStoryColumn: View {
             if context == .main {
                 dayMasthead(expandable: expandable)
             } else if !facts.isEmpty {
-                Text(facts.joined(separator: "  ·  "))
+                Text(durations: facts.joined(separator: "  ·  "))
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)

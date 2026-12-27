@@ -770,6 +770,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             hasUsageHistory: usage.hasSessions,
             forced: false)
         engine.store.settleBackupSchedule(isExistingInstall: isExistingInstall)
+        engine.store.settleLoginOffer()
         engine.store.settleAgentQuietPolicy(isExistingInstall: isExistingInstall)
         backups.start { [weak self] in self?.settings.backUpIfDue() }
         secondLaunchObserver = DistributedNotificationCenter.default().addObserver(
@@ -798,6 +799,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self?.toggleSessionFromHotKey()
         }
         settings.applyGlobalShortcut = { [weak self] chord in self?.hotKey.apply(chord) ?? false }
+        ShortcutRecordingCoordinator.shared.onRecordingChanged = { [weak self] recording in
+            self?.hotKey.setSuspended(recording)
+        }
         hotKey.$status
             .receive(on: DispatchQueue.main)
             .assign(to: &settings.$globalShortcutStatus)

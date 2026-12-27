@@ -65,11 +65,18 @@ enum StoryStyle {
     static var macInUse: Color {
         OLEDAppearanceModel.shared.isOLED ? Color.white.opacity(0.14) : Color(lightHex: 0xFFFFFF, darkHex: 0x434347)
     }
-    static var line: Color {
-        OLEDAppearanceModel.shared.isOLED
-            ? Color.white.opacity(0.065)
-            : Color(light: NSColor.black.withAlphaComponent(0.07),
-                    dark: NSColor.white.withAlphaComponent(0.09))
+    static var line: Color { Color(nsColor: nsLine(oled: OLEDAppearanceModel.shared.isOLED)) }
+
+    static func nsLine(oled: Bool) -> NSColor {
+        let strong = NSColor.white.withAlphaComponent(0.50)
+        if oled {
+            let everyday = NSColor.white.withAlphaComponent(0.065)
+            return .paired(light: everyday, dark: everyday, strongLight: strong, strongDark: strong)
+        }
+        return .paired(light: NSColor.black.withAlphaComponent(0.07),
+                       dark: NSColor.white.withAlphaComponent(0.09),
+                       strongLight: NSColor.black.withAlphaComponent(0.45),
+                       strongDark: strong)
     }
     static var columnInsets: EdgeInsets {
         EdgeInsets(top: 26.zoomed, leading: 30.zoomed, bottom: 34.zoomed, trailing: 30.zoomed)

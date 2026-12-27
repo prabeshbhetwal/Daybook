@@ -28,10 +28,11 @@ struct HistorySessionRow: View {
             Button(action: onSelect) { card }
                 .buttonStyle(StoryPressStyle(hovers: false, cornerRadius: StoryStyle.entryRadius))
                 .padding(.bottom, Tokens.Space.s)
-                .accessibilityElement(children: .ignore)
+                // The label replaces what the button shows; ignoring its
+                // children as well took the button's press with them.
                 .accessibilityLabel(Self.spokenLabel(session))
                 .accessibilityValue(DurationText.spoken(in: spokenDetail))
-                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .contextMenu {
                     Button(isSelected ? "Hide Session Details" : "Inspect Session") { onSelect() }
                     if let onOpenDay {
@@ -221,7 +222,9 @@ struct HistorySessionRow: View {
         if !session.name.isEmpty { parts.append(session.name) }
         parts.append(session.workType.displayName)
         parts.append(session.isRunning ? "in progress" : Tokens.spent(session.worked))
-        if let lanes = Tokens.laneSplit(worked: session.worked, agent: session.agent, together: session.together) { parts.append(lanes) }
+        if let lanes = Tokens.laneSplit(worked: session.worked, agent: session.agent, together: session.together) {
+            parts.append(DurationText.spoken(in: lanes.replacingOccurrences(of: "<", with: "less than ")))
+        }
         return parts.joined(separator: ", ")
     }
 

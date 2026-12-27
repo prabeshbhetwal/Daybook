@@ -105,9 +105,11 @@ struct HistorySearchRail: View {
                 GeometryReader { geometry in
                     let usable = max(0, geometry.size.width - gap * CGFloat(max(0, rows.count - 1)))
                     HStack(spacing: gap) {
-                        ForEach(rows, id: \.key) { entry in
+                        ForEach(Array(rows.enumerated()), id: \.element.key) { index, entry in
                             let share = entry.value / lens.inSession
                             Rectangle().fill(Tokens.Palette.workType(entry.key))
+                                .partPattern(index)
+                                .clipped()
                                 .frame(width: max(gap, usable * share))
                                 .help("\(entry.key.displayName) · \(HistorySearchText.lensFigure(entry.value, in: lens)) (\(DurationText.percent(share)))")
                         }
@@ -116,11 +118,12 @@ struct HistorySearchRail: View {
                 .frame(height: 7.zoomed)
                 .clipShape(Capsule())
                 .accessibilityHidden(true)
-                ForEach(rows, id: \.key) { entry in
+                ForEach(Array(rows.enumerated()), id: \.element.key) { index, entry in
                     let count = counts[entry.key] ?? 0
                     legendRow(Tokens.Palette.workType(entry.key), entry.key.displayName,
                               HistorySearchText.lensFigure(entry.value, in: lens) + " · "
-                                + (count == 0 ? "in passing" : count == 1 ? "1 session" : "\(count) sessions"))
+                                + (count == 0 ? "in passing" : count == 1 ? "1 session" : "\(count) sessions"),
+                              pattern: index)
                 }
             }
         }
@@ -184,9 +187,12 @@ struct HistorySearchRail: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func legendRow(_ colour: Color, _ label: String, _ value: String) -> some View {
+    private func legendRow(_ colour: Color, _ label: String, _ value: String, pattern: Int = 0) -> some View {
         HStack(spacing: Tokens.Space.s) {
-            RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous).fill(colour).frame(width: 10.zoomed, height: 10.zoomed)
+            RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous).fill(colour)
+                .partPattern(pattern)
+                .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous))
+                .frame(width: 10.zoomed, height: 10.zoomed)
             Text(label).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
             Spacer(minLength: Tokens.Space.xs)
             Text(durations: value)

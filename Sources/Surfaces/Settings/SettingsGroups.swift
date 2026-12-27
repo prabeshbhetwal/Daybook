@@ -107,7 +107,7 @@ struct SettingsGroups: View {
                             model.replayWelcome()
                         }
                         .buttonStyle(.bordered)
-                        .accessibilityHint("Brings the main window forward and runs the introduction over the story")
+                        .accessibilityHint("Brings the main window forward and runs the introduction over Today")
                     }
                 }
             }

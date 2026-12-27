@@ -121,7 +121,7 @@ struct AgentHistoryView: View {
                         customAdapterBadge(badge)
                     }
                 }
-                Text(detail)
+                Text(durations: detail)
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.attentionInk)
                 if item.pendingCount > 1 {
@@ -397,7 +397,7 @@ struct AgentHistoryView: View {
                         customAdapterBadge("Custom tool")
                     }
                 }
-                Text(outstandingWaitDetail(wait))
+                Text(durations: outstandingWaitDetail(wait))
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.attentionInk)
                 if let verified = verifiedLink {

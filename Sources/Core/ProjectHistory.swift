@@ -83,6 +83,30 @@ struct ProjectHistorySuggestion: Equatable, Identifiable {
     let sessionStart: Date
 }
 
+/// Offers that file sessions of one name under one project, so a long history
+/// is one card rather than a card for every session.
+struct ProjectHistorySuggestionGroup: Equatable, Identifiable {
+    var id: UUID { projectID }
+    let projectID: UUID
+    let sessionName: String
+    var suggestions: [ProjectHistorySuggestion]
+
+    /// In the order each project's first offer appears.
+    static func grouped(_ suggestions: [ProjectHistorySuggestion]) -> [ProjectHistorySuggestionGroup] {
+        var groups: [ProjectHistorySuggestionGroup] = []
+        for suggestion in suggestions {
+            if let index = groups.firstIndex(where: { $0.projectID == suggestion.projectID }) {
+                groups[index].suggestions.append(suggestion)
+            } else {
+                groups.append(ProjectHistorySuggestionGroup(projectID: suggestion.projectID,
+                                                            sessionName: suggestion.sessionName,
+                                                            suggestions: [suggestion]))
+            }
+        }
+        return groups
+    }
+}
+
 struct ProjectHistorySuggestionKey: Codable, Equatable, Hashable {
     var projectID: UUID
     var threadID: UUID
@@ -96,6 +120,9 @@ struct ProjectHistoryTotals: Equatable {
     var shared: TimeInterval
     var sessionCount: Int
     var missingCount: Int
+    /// All the time worked, focus or not. A project of meetings has no focus
+    /// time and still took hours.
+    var worked: TimeInterval = 0
 
     static let empty = ProjectHistoryTotals(personalFocus: 0, agent: 0, shared: 0,
                                             sessionCount: 0, missingCount: 0)
@@ -143,6 +170,41 @@ struct ProjectHistorySessionList {
         shown = Array(matches.prefix(max(0, limit)))
         hidden = matches.count - shown.count
     }
+}
+
+/// Offers accepted or dismissed together, so one Undo takes them all back.
+/// `last` repeats the document's `lastUndo`: an earlier version of Daybook
+/// reads only that, and takes back the last of them.
+struct ProjectHistoryUndoBatch: Codable, Equatable {
+    var last: ProjectHistoryUndo
+    var earlier: [ProjectHistoryUndo]
+}
+
+/// A saved entry being edited. Only the fields the person changed are written,
+/// so a save does not put back what else has changed since it was opened.
+struct ProjectHistoryEdit: Equatable {
+    let id: UUID
+    var date: Date
+    var title: String
+    var detail: String
+    private let openedDate: Date
+    private let openedTitle: String
+    private let openedDetail: String
+
+    init(id: UUID, date: Date, title: String, detail: String = "") {
+        self.id = id
+        self.date = date
+        self.title = title
+        self.detail = detail
+        openedDate = date
+        openedTitle = title
+        openedDetail = detail
+    }
+
+    var changedDate: Date? { date == openedDate ? nil : date }
+    var changedTitle: String? { title == openedTitle ? nil : title }
+    var changedDetail: String? { detail == openedDetail ? nil : detail }
+    var isChanged: Bool { changedDate != nil || changedTitle != nil || changedDetail != nil }
 }
 
 /// Last reversible suggestion (or assignment) so Undo survives a redraw.
@@ -222,6 +284,9 @@ struct ProjectHistoryDraft: Equatable {
     var noteDate = Date.distantPast
     var accomplishment = ""
     var accomplishmentDate = Date.distantPast
+    var workEdit: ProjectHistoryEdit?
+    var noteEdit: ProjectHistoryEdit?
+    var accomplishmentEdit: ProjectHistoryEdit?
 }
 
 struct ProjectHistoryDraftBag: Equatable {
@@ -347,6 +412,7 @@ enum ProjectHistoryAccounting {
         var personal: TimeInterval = 0
         var agent: TimeInterval = 0
         var shared: TimeInterval = 0
+        var worked: TimeInterval = 0
         var live = 0
         var missing = 0
         for fact in facts {
@@ -358,9 +424,10 @@ enum ProjectHistoryAccounting {
             personal += fact.personalFocus
             agent += fact.agent
             shared += fact.together
+            worked += fact.worked
         }
         return ProjectHistoryTotals(personalFocus: personal, agent: agent, shared: shared,
-                                    sessionCount: live, missingCount: missing)
+                                    sessionCount: live, missingCount: missing, worked: worked)
     }
 
     /// Live record IDs this assignment still owns. Continuations join only

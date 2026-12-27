@@ -207,18 +207,14 @@ extension Pro147SearchSpeedChecks {
                 }.first
             }
             guard let session = thesis() else { problems.append("the past session is not in its story"); return }
-            expect(store.recordedDayCount(of: session) == 1, "one day counts as \(store.recordedDayCount(of: session))", &problems)
+            expect(store.removalScope(for: session, calendar: f.calendar).days.count == 1, "one day is not counted as one", &problems)
             // Carried on the next day: Remove takes both, and says so.
             let next = session.start.addingTimeInterval(86_400)
             expect(f.engine.archive.append(SessionRecord(name: "Thesis", workType: .deepWork, start: next,
                                                          end: next.addingTimeInterval(1_800), workSeconds: 1_800,
                                                          threadID: session.threadID)) == nil,
                    "the second day was not saved", &problems)
-            expect(store.recordedDayCount(of: session) == 2, "two days count as \(store.recordedDayCount(of: session))", &problems)
-            let two = SessionEntryCard.removalMessage(title: "Thesis", days: 2)
-            let one = SessionEntryCard.removalMessage(title: "Thesis", days: 1)
-            expect(two.contains("all 2 days") && !one.contains("days"), "Remove asks \"\(two)\" and \"\(one)\"", &problems)
-
+            expect(store.removalScope(for: session, calendar: f.calendar).reachesAnotherDay, "Remove does not see the second day", &problems)
             let before = f.engine.archive.records
             expect(store.canRemoveSession(session) && store.removeSession(session), "it was not removed", &problems)
             expect(f.engine.archive.records.count == before.count - 2 && thesis() == nil,

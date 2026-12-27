@@ -111,7 +111,7 @@ enum AskDaybookGuide {
                 + "working hours are \(workHours); 20-minute eye reminders are \(eyes); "
                 + "long-stretch guard is \(guardText); break-over sound is \(sound); menu bar countdown is \(menuCountdown). "
                 + "Reminders wait while you are in a call. "
-                + "Recorded breaks do not count as focus and can be renamed or reclassified from the Today story."
+                + "Recorded breaks do not count as focus and can be renamed or reclassified from Today."
             return AskLookupResult(
                 text: AskFacts.capped(text),
                 links: [settingsLink(.breaks, "Settings · Breaks", names: ["Breaks"])])
@@ -183,7 +183,7 @@ enum AskDaybookGuide {
             let askBtn = prefs.showsAskButton ? "shown" : "hidden"
             let askPlace = prefs.askPlacement == .panel ? "Side panel" : "Sheet"
             let text = "Appearance & General settings right now: Appearance is \(appearance); density is \(density); zoom is \(zoom); "
-                + "Story timestamps are \(labels); expand entry details by default is \(expand); fold quiet stretches \(quiet). "
+                + "Timestamps are \(labels); expand entry details by default is \(expand); fold quiet stretches \(quiet). "
                 + "Menu bar icon is \(menuIcon) (show time: \(menuTime)); Dock icon is \(dock); "
                 + "Ask toolbar button is \(askBtn) and opens as \(askPlace)."
             return AskLookupResult(

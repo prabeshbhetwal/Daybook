@@ -148,7 +148,7 @@ struct StoryShapeChart: View {
                 if inside { hovered.run = run } else if hovered.run?.id == run.id { hovered.run = nil }
             }
             .help(help)
-            .accessibilityLabel(label)
+            .accessibilityLabel(DurationText.spoken(in: label))
     }
 
     /// What the strip says while a run is under the pointer: the app, when,

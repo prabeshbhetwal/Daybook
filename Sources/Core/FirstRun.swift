@@ -336,7 +336,7 @@ enum FirstRunScript {
                  note: "“It Was a Break” is written down as rest. “I Was Working” adds "
                      + "the gap to the session. “I Was Away” leaves it out. “Start "
                      + "Fresh” begins a new session. Every answer can be changed later "
-                     + "from the day's story, and gaps of a few minutes are folded in "
+                     + "from that day's page, and gaps of a few minutes are folded in "
                      + "without asking. Settings › Away sets when it asks.",
                  effect: .previewAwayCard),
             Card(sentence: "It can start sessions for you.",
@@ -376,7 +376,7 @@ enum FirstRunScript {
         ]),
 
         Chapter(id: .lookingBack, cards: [
-            Card(sentence: "The story is today. History is one timeline that unfolds.",
+            Card(sentence: "Today is the day in front of you. History is one timeline that unfolds.",
                  body: "Years open into months, months into weeks, weeks into days, and a "
                      + "day into its sessions. Click a row to open it, or press Return; "
                      + "Escape folds the deepest open row.",
@@ -460,7 +460,7 @@ enum FirstRunScript {
             Card(sentence: "A few keys.",
                  body: "Control-Option-Space, from inside any app, starts a session, "
                      + "ends the running one, or brings up an away card that is waiting "
-                     + "for you. In this window: ⌘1 for the day's story, ⌘2 for History, "
+                     + "for you. In this window: ⌘1 for Today, ⌘2 for History, "
                      + "⌘6 for Awards, ⌘7 for the session controls and ⌘, for Settings.",
                  note: "⌥⌘N starts a session, ⌥⌘P pauses or resumes it, ⌥⌘A steps away, "
                      + "⌥⌘S stops it, ⌥⌘B takes a break and ⌥⌘T starts or ends a Pomodoro. "

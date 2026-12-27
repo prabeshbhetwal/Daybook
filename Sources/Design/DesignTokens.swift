@@ -55,6 +55,18 @@ enum Tokens {
                 }
             }
 
+            /// What Increase Contrast strengthens: the hairlines, the hover
+            /// wash and the bar tracks. Nil keeps the everyday value.
+            fileprivate var strong: (light: (hex: UInt32, alpha: CGFloat),
+                                     dark: (hex: UInt32, alpha: CGFloat))? {
+                switch self {
+                case .line: return ((0x000000, 0.45), (0xFFFFFF, 0.50))
+                case .hover: return ((0x000000, 0.12), (0xFFFFFF, 0.18))
+                case .elevated: return ((0xD3D2CE, 1), (0x56565A, 1))
+                default: return nil
+                }
+            }
+
             /// Refined pure-black OLED swatches: true `#000000` pixel-off
             /// ground and canvas, whisper-quiet hairlines (`8.5%`), velvety
             /// obsidian elevation, and soft achromatic platinum accents that
@@ -79,17 +91,30 @@ enum Tokens {
 
         static func resolved(_ token: Name, dark: Bool,
                              oled: Bool = OLEDAppearanceModel.shared.isOLED) -> Resolved {
+            let colour = Color(nsColor: nsColour(token, oled: oled))
+            if oled { return Resolved(color: colour, hex: token.oledSwatch.hex) }
+            let pair = token.swatch
+            return Resolved(color: colour, hex: dark ? pair.dark : pair.light)
+        }
+
+        /// The colour as drawn: it follows the appearance, including the two
+        /// Increase Contrast ones.
+        static func nsColour(_ token: Name, oled: Bool) -> NSColor {
+            let strong = token.strong
             if oled {
                 let spec = token.oledSwatch
-                return Resolved(color: Color(nsColor: NSColor(hex: spec.hex, alpha: spec.alpha)),
-                                hex: spec.hex)
+                let everyday = NSColor(hex: spec.hex, alpha: spec.alpha)
+                // OLED draws dark in every appearance, so both take the dark value.
+                guard let dark = strong?.dark, token != .elevated else { return everyday }
+                let stronger = NSColor(hex: dark.hex, alpha: dark.alpha)
+                return .paired(light: everyday, dark: everyday, strongLight: stronger, strongDark: stronger)
             }
             let pair = token.swatch
             let alpha = token.alpha
-            let light = NSColor(hex: pair.light, alpha: alpha.light)
-            let darkColour = NSColor(hex: pair.dark, alpha: alpha.dark)
-            return Resolved(color: Color(light: light, dark: darkColour),
-                            hex: dark ? pair.dark : pair.light)
+            return .paired(light: NSColor(hex: pair.light, alpha: alpha.light),
+                           dark: NSColor(hex: pair.dark, alpha: alpha.dark),
+                           strongLight: strong.map { NSColor(hex: $0.light.hex, alpha: $0.light.alpha) },
+                           strongDark: strong.map { NSColor(hex: $0.dark.hex, alpha: $0.dark.alpha) })
         }
 
         static var ground: Color { resolved(.ground, dark: false).color }
@@ -261,15 +286,11 @@ enum Tokens {
         }
 
         /// The neutral grey of an aggregated "Other" bucket, never of one app.
-        static var untracked: Color {
-            OLEDAppearanceModel.shared.isOLED
-                ? Color.white.opacity(0.50)
-                : Color(lightHex: 0x8E8E93, darkHex: 0x98989D)
-        }
+        static var untracked: Color { warmGrey }
         static var warmGrey: Color {
             OLEDAppearanceModel.shared.isOLED
                 ? Color.white.opacity(0.50)
-                : Color(lightHex: 0x8E8E93, darkHex: 0x98989D)
+                : Color(nsColor: nsHue(.grey))
         }
         /// Every app mark: bar, strip, swatch and dot. Apps are told apart by
         /// icon and name, never by colour, so no two collide.
@@ -289,8 +310,29 @@ enum Tokens {
             if OLEDAppearanceModel.shared.isOLED {
                 return hue == .grey ? Color.white.opacity(0.54) : Color(white: 0.88)
             }
+            return Color(nsColor: nsHue(hue))
+        }
+
+        /// With Increase Contrast, the light hues take the deeper values: the
+        /// system yellows, teals and greens are pale against white.
+        static func nsHue(_ hue: WorkTypeHue) -> NSColor {
             let colours = pair(hue)
-            return Color(lightHex: colours.light, darkHex: colours.dark)
+            let deep: UInt32
+            switch hue {
+            case .blue: deep = 0x0059B3
+            case .teal: deep = 0x126C7C
+            case .orange: deep = 0x9B5A00
+            case .indigo: deep = 0x3634A3
+            case .pink: deep = 0xB12650
+            case .purple: deep = 0x7A2FB5
+            case .green: deep = 0x1E7A3A
+            case .yellow: deep = 0x8A6D00
+            case .red: deep = 0xB3261E
+            case .brown: deep = 0x6B5236
+            case .grey: deep = 0x5A5A5E
+            }
+            return .paired(light: NSColor(hex: colours.light), dark: NSColor(hex: colours.dark),
+                           strongLight: NSColor(hex: deep))
         }
 
         /// The true chromatic colour of a hue for colour pickers, unaffected by
@@ -437,14 +479,29 @@ extension NSColor {
     }
 }
 
+extension NSColor {
+    /// Resolves by appearance. The two Increase Contrast appearances take the
+    /// strong values where there are any.
+    static func paired(light: NSColor, dark: NSColor,
+                       strongLight: NSColor? = nil, strongDark: NSColor? = nil) -> NSColor {
+        NSColor(name: nil) { appearance in
+            switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua,
+                                               .accessibilityHighContrastDarkAqua]) {
+            case .accessibilityHighContrastAqua: return strongLight ?? light
+            case .accessibilityHighContrastDarkAqua: return strongDark ?? dark
+            case .darkAqua: return dark
+            default: return light
+            }
+        }
+    }
+}
+
 extension Color {
     /// A light/dark pair without an asset catalog. `NSColor(name:dynamicProvider:)`
     /// resolves per appearance, so the pair flips with the system and with the
     /// harness's `.environment(\.colorScheme, ...)`.
     init(light: NSColor, dark: NSColor) {
-        self.init(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-        })
+        self.init(nsColor: .paired(light: light, dark: dark))
     }
 
     init(lightHex: UInt32, darkHex: UInt32) {
