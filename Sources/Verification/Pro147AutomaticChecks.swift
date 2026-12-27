@@ -443,10 +443,8 @@ enum Pro147AutomaticChecks: CheckSuite {
                 expect(f.store.pendingBreakPrompt == nil && dismissed == 1,
                        "\(action) answers it once, got \(dismissed)", &problems)
             }
-            let keys = AppShortcutAction.allCases.compactMap(\.defaultShortcut)
+            let keys = AppShortcutAction.allCases.map(\.defaultShortcut)
             expect(Set(keys.map(\.glyphs)).count == keys.count, "every default shortcut is its own", &problems)
-            expect(AppShortcutAction.laterBreak.defaultShortcut != nil && AppShortcutAction.skipBreak.defaultShortcut != nil,
-                   "both answers have one", &problems)
             return problems
         }
     }
