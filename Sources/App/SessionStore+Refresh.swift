@@ -287,7 +287,7 @@ extension SessionStore {
             // so this decides which one a checkpoint gets.
             if reviewEvidenceRevision?.sameArchive(as: revision) != true {
                 reviewRefreshPending = true
-            } else if reviewEvidenceRevision != revision {
+            } else if reviewEvidenceRevision?.withoutBeats != revision.withoutBeats {
                 reviewLiveTailRefreshPending = true
             }
             // Open tails genuinely advance each second; an idle archive does
@@ -295,7 +295,9 @@ extension SessionStore {
             // Dashboard/History read models at rest.
             let hasLiveTail = engine.state != .idle || tracker?.currentBundleID != nil
             if hasLiveTail && dashboardVisible { dashboardLiveTailRefreshPending = true }
-            if hasLiveTail && reviewVisible {
+            // History prints whole minutes over a long record, so its open day
+            // moves with the minute, not the second.
+            if hasLiveTail && reviewVisible && minuteChanged {
                 reviewLiveTailRefreshPending = true
             }
             if minuteChanged && hasLiveTail { liveMinuteTick &+= 1 }

@@ -182,7 +182,7 @@ extension SessionStore {
     }
 
     /// Stable all-history indexing is rebuilt on evidence/navigation changes.
-    /// A one-second live tail replaces its current-day row only, preserving the
+    /// The live tail, once a minute, replaces its current-day row only, preserving the
     /// open History sheet without repeatedly walking every archived day.
     private func refreshHistory(snapshot: AppUsageSnapshot, calendar: Calendar,
                                 fully: Bool, within interval: DateInterval? = nil) {

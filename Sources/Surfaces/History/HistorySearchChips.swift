@@ -34,8 +34,19 @@ struct HistorySearchChips: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        } else if search.isName {
+            Text(Self.nameNote)
+                .font(Tokens.Typography.label)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    /// In the chips' place when the text is a session's name.
+    static let nameNote = "A session has this name, so it is searched as words."
+    /// How a chip's words are searched instead, for its tooltip.
+    static let quotesHint = "Put the words in quotes to search for them instead."
 
     private static var height: CGFloat { AccessibilityMetrics.minimumTargetSize }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous) }
@@ -50,7 +61,7 @@ struct HistorySearchChips: View {
                     .accessibilityHidden(true)
             }
             .padding(.leading, Tokens.Space.s)
-            .help(fromModel ? "\(phrase.label) — suggested by on-device AI" : phrase.label)
+            .help((fromModel ? "\(phrase.label) — suggested by on-device AI" : phrase.label) + ". " + Self.quotesHint)
             Button { store.removeHistoryPhrase(phrase) } label: {
                 Image(systemName: "xmark")
                     .font(Tokens.Typography.caption)
@@ -88,7 +99,12 @@ extension HistorySearchChips {
     /// rule out every session whatever the words; otherwise, with chips and
     /// unread words, it names the words, which may be a phrase the box could
     /// not read rather than words a session should hold.
-    static func emptyDetail(_ search: ParsedSearch) -> String {
+    /// A running session the search would list is said first: it is what was
+    /// looked for, and is saved when it ends.
+    static func emptyDetail(_ search: ParsedSearch, runningMatches: Bool = false) -> String {
+        if runningMatches {
+            return "The session running now matches. It is listed here once it ends."
+        }
         if search.noOverlap {
             return "These dates do not overlap. Remove one."
         }
@@ -96,7 +112,8 @@ extension HistorySearchChips {
             return "Try fewer words, or search a name, note, app, category or date."
         }
         let one = search.leftover.split(whereSeparator: \.isWhitespace).count == 1
-        return "No session matching the chips has “\(search.leftover)”. Remove \(one ? "it" : "them") or reword."
+        return "No session matching the chips has “\(search.leftover)”. Remove \(one ? "it" : "them") or reword. "
+            + "To search a chip's words instead, type them in quotes."
     }
 }
 

@@ -460,8 +460,8 @@ struct DayStory: View {
             let recordIDs = session.recordIDs.isEmpty ? [session.id] : session.recordIDs
             let sessionSpan = DateInterval(start: session.start, end: max(session.start, session.end))
             let power = store.powerSummary(for: recordIDs, interval: sessionSpan, spans: session.spans)
-            let canRemove = !isHistory && store.canRemoveSession(session)
-            let removeBlockReason = isHistory ? nil : store.removalBlockReason(for: session)
+            let canRemove = store.canRemoveSession(session)
+            let removeBlockReason = store.removalBlockReason(for: session)
             let noteFacts = SessionCardSignature.noteFacts(of: recordIDs, in: store)
             let canStartNew = store.canStartNewSession(session)
             let canContinueSession = store.canContinue(session)
@@ -844,12 +844,19 @@ struct SessionEntryCard: View {
             }
             Button("Keep", role: .cancel) {}
         } message: {
-            Text("Every stretch of “\(session.workType.sessionTitle(named: session.name))” "
-                 + "leaves the record and its time reads as outside sessions. "
-                 + "App use stays. The story offers Undo for 7 days, then Daybook erases the session and its note.")
+            Text(Self.removalMessage(title: session.workType.sessionTitle(named: session.name),
+                                     days: metadataStore?.recordedDayCount(of: session) ?? 1))
         }
         .dialogSuppressionToggle("Don't ask again",
                                  isSuppressed: dontAskRemoval.tick(confirmations))
+    }
+
+    /// What Remove takes, said before it does: a session carried on over
+    /// several days goes from all of them, whichever day it is removed on.
+    static func removalMessage(title: String, days: Int) -> String {
+        "Every stretch of “\(title)” leaves the record\(days > 1 ? ", on all \(days) days it has," : "") "
+            + "and its time reads as outside sessions. App use stays. "
+            + "Undo is offered in the story and in the Edit menu for 7 days, then Daybook erases the session and its note."
     }
 
     // MARK: Right-click menu

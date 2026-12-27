@@ -64,6 +64,8 @@ struct StoryDayProjectionCacheKey: Hashable {
     let day: Date
     let archiveRevision: Int
     let usageIdentity: ObjectIdentifier?
+    /// The newest change to app use that reached the day or the one after, so
+    /// that new use today leaves a finished day's story as it was.
     let usageRevision: Int
     let overlayRevision: Int
     let decisionHistoryRevision: Int
@@ -115,7 +117,8 @@ extension SessionStore {
             day: day,
             archiveRevision: revision.sessions,
             usageIdentity: revision.usageID,
-            usageRevision: revision.usage,
+            usageRevision: usage?.revision(
+                reaching: (dayBounds?.end ?? .distantFuture).addingTimeInterval(86_400)) ?? -1,
             overlayRevision: -1,
             decisionHistoryRevision: engine.decisionHistoryRevision,
             metadataRevision: revision.metadata,

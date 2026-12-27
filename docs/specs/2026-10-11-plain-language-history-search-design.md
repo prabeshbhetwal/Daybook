@@ -1,7 +1,7 @@
 # Plain-language History search
 
 Date: 2026-10-11
-Status: built; hand checks pending (2026-10-12). Weekday days added 2026-10-12 (§7).
+Status: built; hand checks pending (2026-10-12). Weekday days added 2026-10-12 (§7). Ranges, quarters, hours and session names added 2026-12-28 (§8), which replaces what §2, §3 and §7 say about them.
 
 ## Why
 
@@ -303,8 +303,43 @@ lone weekday that ignored the date beside it would fail.
 and a single weekday stay words") lost its two rows that pinned a lone
 weekday as a word.
 
+## 8. Ranges, quarters, hours and session names
+
+Added 2026-12-28. "October and November" read as two months that do not
+overlap, "since March" and "Q3" were words no session holds, "9am" and
+"12/10/26" found nothing, and a session called "October planning" could not
+be found by its own name.
+
+| Phrase | Reads as |
+|---|---|
+| "October and November", "3 and 5 October", "Monday or Tuesday", "May, June and July" | Any of them. The days between are not listed. A comma alone joins only periods of one kind, so "Monday, 5 October" stays one day. Chip `October 2023, November 2023`. |
+| "1 to 5 October", "1–5 October", "from March to May", "between March and May", "Monday to Friday" | From the start of the first to the end of the second. |
+| "since", "after", "before", "until" or "till" a period | Everything on that side. "Since" and "until" include the period; "after" and "before" do not. Chip `Since Sun 1 Oct`. |
+| "Q3", "Q3 2025", "this quarter", "last quarter" | A quarter of the calendar year; without a year, the latest one begun. |
+| "9am", "9 am", "at 9am" | Sessions under way at any time in that hour. A time with minutes ("9:13am") stays a word, which finds the session that began then. |
+| "12/10/2026", "12/10/26", "12/10" | A day, in the order the region writes dates. Where the month comes first, a date that only reads day first is read that way. Without a year it is the latest there was. With dots or dashes the year is needed, so "1.5" and "3-4" stay words. |
+| "the day before yesterday" | That day. |
+
+A month, day or quarter typed without its year beside one that has it takes
+the year that keeps the two together: "December and January 2026" is
+December 2025 and January 2026.
+
+Session names: when the whole text is a session's name, when words beside a
+phrase make part of a name ("October planning"), or when the phrases leave
+nothing to list and a session's name holds every word, the text is searched as
+words and a line in the chips' place says so. An app or category typed on its
+own stays a filter. A chip's tooltip says that quotes search for its words.
+
+Running session: it is still not listed, since a search reads saved sessions.
+When it matches, the empty list or the results' facts say it joins once it
+ends.
+
+Not done: "after 3pm" and ranges of hours; future periods.
+
+Checks: `Pro147SearchSpeedChecks`.
+
 ## Out of scope
 
 - Phrases for notes, power or automatic sessions beyond today's word match.
-- Future periods ("next week") and open ranges ("since March").
+- Future periods ("next week").
 - Saving searches.

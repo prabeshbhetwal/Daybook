@@ -142,7 +142,7 @@ struct ProjectedDayStoryColumn: View {
     @ObservedObject var store: SessionStore
     let projection: StoryDayProjection
     let context: DayStoryContext
-    /// History reads the day: no Start again, Remove, Pause or Stop.
+    /// History reads the day: no Start again, Pause or Stop.
     var isHistory = false
     var nameSuggester: NameSuggester? = nil
     var settings: SettingsModel? = nil

@@ -414,6 +414,16 @@ final class SessionStore: ObservableObject {
                       appPurposeGeneration: UInt64, historyAppNamesCount: Int,
                       minute: Int, live: LiveSessionKey,
                       facts: AwardFacts, goalAwards: [Award])?
+    /// A day's holes before its away answers split them, from the last time
+    /// its story was built: a piece of one is named by the whole hole.
+    var storyHoles: [Date: [DateInterval]] = [:]
+    /// How many times a hole had to be found by building the day again.
+    /// Verification reads it to prove a redraw does not.
+    var storyHoleSearchCount = 0
+    /// The awards' finished days, held apart so new app use today works out
+    /// today alone, and how many times they were worked out.
+    var awardPastCache: AwardPast?
+    var awardPastComputeCount = 0
     /// How many times the reading was actually built. Verification reads it to
     /// prove a ticking clock no longer rebuilds an unchanged page.
     var insightReadingComputeCount = 0
@@ -479,6 +489,19 @@ final class SessionStore: ObservableObject {
     var historyAppLensCache: (key: HistoryLensKey, lens: HistoryAppLens)?
     /// The apps in a search's matched sessions, held as the journal is.
     var historySearchAppsCache: (key: SearchJournalKey, apps: [AppRank])?
+    /// Every session-day a search looks through, prepared once and held until
+    /// the record changes, so a letter typed only looks for words.
+    var historySearchIndex: HistorySearchIndex?
+    /// The names in the record, so typed words that are one are searched as words.
+    var historySearchNames: (revision: Int, names: Set<String>)?
+    var historySearchMatchesCache: (key: SearchJournalKey, matches: [HistorySearchMatch])?
+    /// How many times the session-days were gathered, how many had their words
+    /// and their apps read, and how many times a search looked through them.
+    /// Verification reads these to prove typing and a ticking clock repeat none of it.
+    var historySearchIndexBuildCount = 0
+    var historySearchTextBuildCount = 0
+    var historySearchAppReadCount = 0
+    var historySearchMatchCount = 0
     var reviewEvidenceRevision: EvidenceRevision?
     /// Explicit-date Story projections are immutable read models. Historical
     /// values survive ticker frames; current or running dates deliberately

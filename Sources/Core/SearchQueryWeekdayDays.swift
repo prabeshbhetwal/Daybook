@@ -2,8 +2,13 @@ import Foundation
 
 extension SearchPeriod {
     var isLoneWeekday: Bool {
-        if case .weekday = self { return true }
-        return false
+        switch self {
+        case .weekday: return true
+        case .relative, .named, .yearless, .quarter: return false
+        case let .anyOf(parts): return parts.contains(where: \.isLoneWeekday)
+        case let .range(first, second): return first.isLoneWeekday || second.isLoneWeekday
+        case let .open(_, period): return period.isLoneWeekday
+        }
     }
 }
 
@@ -53,6 +58,12 @@ extension SearchGrammar {
             }
         }
         return (chosen, "\(Self.title(day)) · \(datesLabel(chosen))")
+    }
+
+    /// The first such weekday from `start`'s day on, for the far end of "Monday to Friday".
+    func settle(weekday day: Int, onOrAfter start: Date) -> SettledPeriod? {
+        let ahead = (day - calendar.component(.weekday, from: start) + 7) % 7
+        return wholeDay(ahead, from: start).map { SettledPeriod($0, "\(Self.title(day)) · \(datesLabel($0))") }
     }
 
     /// The weekday a word names, 1 = Sunday: its whole name, or with
