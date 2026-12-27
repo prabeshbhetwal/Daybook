@@ -21,7 +21,10 @@ enum Pro147StorageChecks: CheckSuite {
         ("A sync folder still copying shows what has arrived and says more is coming", partialSync),
         ("A long send that fails or does not fit leaves the last one whole", failedSendKeepsLast),
         ("A session removed on one Mac stays removed, and is offered for removal on the other", removalTravels),
+        ("Removing the last session can be sent, and takes its name out of the folder", lastRemovalIsSent),
+        ("A removal from another Mac names the note it takes, and spares a session that is running again", removalAsksAboutNote),
         ("A synced category keeps its name and stays out of focus", categoryTravels),
+        ("A category's dated focus rule travels, and a different one here is asked about", focusRulesTravel),
         ("A settled sync conflict does not return, and keeping both makes one copy", conflictsSettle),
         ("A preview made again after history changed keeps every choice", choicesSurvive),
         ("One bad sync file or link does not hide the good ones", badFileIsSkipped),
@@ -677,6 +680,64 @@ enum Pro147StorageChecks: CheckSuite {
         return problems
     }
 
+    private static func lastRemovalIsSent() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let only = session("Zebra interview", hour: 5)
+            let a = makeMac([only], notes: [only.id: "Private zebra remark"]), b = makeMac([only])
+            defer { a.cleanup(); b.cleanup() }
+            let shared = folder()
+            expect(!SharingWorkspace.PersonalExportPreview(destinationPath: "", destinationIdentity: "", includeNotes: false, payload: payload([]),
+                                                           sessionLines: [], noteCount: 0, excluded: [], warnings: []).canSend,
+                   "a history with nothing in it can be sent", &problems)
+            if let failure = send(a, to: shared) { return ["the first send failed: \(failure)"] }
+            expect(a.store.removeSession(ActivitySnapshotChecks.daySession([only])), "not removed: \(a.store.correctionError ?? "")", &problems)
+            if let failure = send(a, to: shared) { problems.append("removing the last session could not be sent: \(failure)") }
+            for text in ["Zebra interview", "Private zebra remark"] {
+                expect(files(under: shared, holding: text).isEmpty, "“\(text)” is still in the folder", &problems)
+            }
+            let rows = look(b, in: shared)?.items.map(\.kind)
+            expect(rows == [.removeLocal], "the other Mac was offered \(String(describing: rows))", &problems)
+            return problems
+        }
+    }
+
+    private static func removalAsksAboutNote() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let gone = session("Zebra interview", hour: 0.75), kept = session("Kept", hour: 5)
+            let a = makeMac([gone, kept]), b = makeMac([gone, kept])
+            defer { a.cleanup(); b.cleanup() }
+            let shared = folder()
+            expect(a.store.removeSession(ActivitySnapshotChecks.daySession([gone])), "not removed: \(a.store.correctionError ?? "")", &problems)
+            if let failure = send(a, to: shared) { return ["the send failed: \(failure)"] }
+            guard var ticked = look(b, in: shared), let index = ticked.items.firstIndex(where: { $0.kind == .removeLocal }) else {
+                return problems + ["the removal was not offered"]
+            }
+            expect(ticked.items[index].alsoRemoves == nil, "a note nobody wrote was named", &problems)
+            ticked.items[index].choice = .keepBoth
+
+            // A note written here since is named, and has to be agreed to.
+            _ = b.store.metadataArchive.saveNote("Written on B later", for: gone.id)
+            expect(b.store.whyStale(ticked) != nil, "a note added since left the preview as it was", &problems)
+            guard let fresh = look(b, in: shared) else { return problems + ["B could not look again"] }
+            var asked = SharingWorkspace.carryingChoices(from: ticked, to: fresh)
+            guard let row = asked.items.firstIndex(where: { $0.kind == .removeLocal }) else { return problems + ["the removal went away"] }
+            expect(asked.items[row].choice == .skip && asked.items[row].alsoRemoves == "its note" && asked.items[row].reason.contains("the note it has on this Mac"),
+                   "a removal that takes a note reads “\(asked.items[row].reason)”, \(asked.items[row].choice)", &problems)
+
+            // Continued since the preview: the session is one again with the stretch being removed.
+            asked.items[row].choice = .keepBoth
+            expect(b.store.whyStale(asked) == nil, "the preview was stale before anything changed", &problems)
+            b.store.continueSession(ActivitySnapshotChecks.daySession([gone]))
+            expect(b.store.engine.state != .idle && b.store.engine.activeThreadID == gone.threadID, "the fixture could not continue the session", &problems)
+            expect(b.store.applyPersonalImport(asked) != nil && b.store.engine.archive.records.contains(gone),
+                   "an open preview removed a stretch of the running session", &problems)
+            expect(look(b, in: shared)?.items.contains { $0.kind == .removeLocal } == false, "a running session was offered for removal", &problems)
+            return problems
+        }
+    }
+
     private static func removalTravels() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
@@ -764,6 +825,64 @@ enum Pro147StorageChecks: CheckSuite {
                    && definitions.contains(own), "the category arrived as \(String(describing: arrived))", &problems)
             let focused = b.store.engine.archive.records.filter(\.workType.countsAsFocus)
             expect(focused.map(\.name) == ["Design"], "counted as focus: \(focused.map(\.name))", &problems)
+            return problems
+        }
+    }
+
+    private static func focusRulesTravel() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            defer { WorkTypeCatalog.shared.apply(customisations: []) }
+            // Both stopped counting this morning, so what was done yesterday still counts.
+            let today = Calendar.current.startOfDay(for: clockStart)
+            let change = [FocusRuleChange(from: today, countedBefore: true)]
+            var errands = WorkTypeDefinition(id: "custom-\(UUID().uuidString)", name: "Errands", symbolName: "cart", hue: .teal,
+                                             countsTowardFocus: false)
+            errands.focusRuleChanges = change
+            guard var learning = WorkTypeCatalog.builtInDefinitions.first(where: { $0.id == WorkType.learning.rawValue }) else { return ["no Learning"] }
+            learning.countsTowardFocus = false
+            learning.focusRuleChanges = change
+            let type = WorkType(rawValue: errands.id)
+            let a = makeMac([session("Yesterday", hour: 30, type: type), session("Course", hour: 3, type: .learning),
+                             session("Today", hour: 1, type: type)])
+            let b = makeMac()
+            defer { a.cleanup(); b.cleanup() }
+            @MainActor func focused() -> [String] { b.store.engine.archive.records.filter(\.countsAsFocus).map(\.name).sorted() }
+            let shared = folder()
+            a.store.engine.store.workTypeDefinitions = [errands, learning]
+            if let failure = send(a, to: shared) { return ["the send failed: \(failure)"] }
+
+            // The catalogue is one for the process: each Mac's own goes in before that Mac is asked.
+            b.store.engine.store.workTypeDefinitions = []
+            guard let preview = look(b, in: shared) else { return problems + ["B could not look"] }
+            expect(preview.newCategories.map(\.name) == ["Errands"] && preview.focusRules.map(\.name) == ["Learning"]
+                   && !preview.focusRules.contains(where: \.isAccepted),
+                   "the first import asks about \(preview.focusRules.map(\.name)), adds \(preview.newCategories.map(\.name))", &problems)
+            if let failure = b.store.applyPersonalImport(preview) { problems.append("the import failed: \(failure)") }
+            expect(focused() == ["Course", "Yesterday"], "after the first import these count: \(focused())", &problems)
+
+            // Errands counts every day again on the first Mac; the other one knows it by now.
+            let mine = b.store.engine.store.workTypeDefinitions
+            errands.countsTowardFocus = true
+            errands.focusRuleChanges = nil
+            a.clock.advance(60)
+            a.store.engine.store.workTypeDefinitions = [errands, learning]
+            if let failure = send(a, to: shared) { problems.append("the second send failed: \(failure)") }
+            b.store.engine.store.workTypeDefinitions = mine
+            guard var second = look(b, in: shared) else { return problems + ["B could not look again"] }
+            expect(Set(second.focusRules.map(\.name)) == ["Errands", "Learning"] && !second.canApply,
+                   "the second import asks about \(second.focusRules.map(\.name))", &problems)
+            for index in second.focusRules.indices { second.focusRules[index].isAccepted = true }
+            expect(SharingWorkspace.carryingChoices(from: second, to: second).focusRules == second.focusRules && second.canApply,
+                   "an accepted rule was not kept", &problems)
+            if let failure = b.store.applyPersonalImport(second) { problems.append("the rules were not taken: \(failure)") }
+            expect(focused() == ["Today", "Yesterday"], "after taking the rules these count: \(focused())", &problems)
+            expect(look(b, in: shared)?.focusRules.isEmpty == true, "a rule both Macs have was asked about again", &problems)
+
+            // A category changed after the preview is not sent as it was.
+            guard let out = b.store.previewPersonalExport(includeNotes: false).0 else { return problems + ["B has no export preview"] }
+            b.store.engine.store.workTypeDefinitions = mine
+            expect(b.store.sendPersonalSync(out)?.contains("category changed") == true, "an old category rule was sent", &problems)
             return problems
         }
     }

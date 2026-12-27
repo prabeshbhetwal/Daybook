@@ -34,6 +34,8 @@ extension SharingWorkspace {
         var countsWhileWatching: Bool
         var remindsBreaks: Bool
         var isRetired: Bool
+        /// Earlier settings of `countsTowardFocus`, oldest first, so a day counts the same on both Macs.
+        var focusRuleChanges: [FocusRuleChange]? = nil
 
         init(_ definition: WorkTypeDefinition) {
             id = definition.id
@@ -44,6 +46,34 @@ extension SharingWorkspace {
             countsWhileWatching = definition.countsWhileWatching
             remindsBreaks = definition.remindsBreaks
             isRetired = definition.isRetired
+            focusRuleChanges = PersonalCategory.rules(definition.focusRuleChanges, now: definition.countsTowardFocus)
+        }
+
+        /// The changes that make a difference, oldest first and to the second; nil when there are none.
+        private static func rules(_ changes: [FocusRuleChange]?, now countsNow: Bool) -> [FocusRuleChange]? {
+            var counts = countsNow
+            var kept: [FocusRuleChange] = []
+            for change in (changes ?? []).sorted(by: { $0.from > $1.from }) where change.countedBefore != counts {
+                let from = Date(timeIntervalSince1970: change.from.timeIntervalSince1970.rounded())
+                kept.append(FocusRuleChange(from: from, countedBefore: change.countedBefore))
+                counts = change.countedBefore
+            }
+            return kept.isEmpty ? nil : Array(kept.reversed())
+        }
+
+        /// Whether every day counts, or does not, as it does under `definition`.
+        func countsLike(_ definition: WorkTypeDefinition) -> Bool {
+            countsTowardFocus == definition.countsTowardFocus
+                && PersonalCategory.rules(focusRuleChanges, now: countsTowardFocus)
+                    == PersonalCategory.rules(definition.focusRuleChanges, now: definition.countsTowardFocus)
+        }
+
+        /// `definition` with this category's focus rule, for earlier days too, and everything else its own.
+        func givingFocusRule(to definition: WorkTypeDefinition) -> WorkTypeDefinition {
+            var next = definition
+            next.countsTowardFocus = countsTowardFocus
+            next.focusRuleChanges = PersonalCategory.rules(focusRuleChanges, now: countsTowardFocus)
+            return next
         }
 
         /// The category as this Mac keeps it: under the same identifier, with a name none of `existing` has.
@@ -58,12 +88,21 @@ extension SharingWorkspace {
                 number += 1
             }
             let symbols = Set(WorkTypeSymbols.groups.flatMap(\.symbols))
-            return WorkTypeDefinition(id: id, name: free,
-                                      symbolName: symbols.contains(symbolName) ? symbolName : WorkTypeSymbols.fallback,
-                                      hue: WorkTypeHue(rawValue: hue) ?? .blue,
-                                      countsWhileWatching: countsWhileWatching, isRetired: isRetired,
-                                      remindsBreaks: remindsBreaks, countsTowardFocus: countsTowardFocus)
+            return givingFocusRule(to: WorkTypeDefinition(
+                id: id, name: free, symbolName: symbols.contains(symbolName) ? symbolName : WorkTypeSymbols.fallback,
+                hue: WorkTypeHue(rawValue: hue) ?? .blue, countsWhileWatching: countsWhileWatching, isRetired: isRetired,
+                remindsBreaks: remindsBreaks, countsTowardFocus: countsTowardFocus))
         }
+    }
+
+    /// A category both Macs have and count toward focus differently. This Mac's rule stays unless it is accepted.
+    struct FocusRuleOffer: Equatable, Identifiable {
+        var category: PersonalCategory
+        /// What this Mac calls it, and whether it counts here now.
+        var name: String
+        var countsHere: Bool
+        var isAccepted = false
+        var id: String { category.id }
     }
 
     // MARK: - Categories
@@ -72,9 +111,10 @@ extension SharingWorkspace {
         Set(WorkTypeCatalog.builtInDefinitions.map(\.id) + [WorkType.unsorted.rawValue])
     }
 
-    /// The person's own categories among the ones these sessions carry.
+    /// The categories these sessions carry, but for the two that are the same everywhere. The built-in ones go
+    /// too: what they are called stays with each Mac, and whether they count toward focus is compared.
     static func categories(usedBy sessions: [PersonalSession]) -> [PersonalCategory] {
-        let used = Set(sessions.map(\.workType)).subtracting(categoriesOfThisVersion)
+        let used = Set(sessions.map(\.workType)).subtracting([WorkType.breakTime.rawValue, WorkType.unsorted.rawValue])
         return WorkTypeCatalog.shared.allDefinitions.filter { used.contains($0.id) }
             .prefix(maxCategories).map(PersonalCategory.init)
     }
@@ -89,6 +129,18 @@ extension SharingWorkspace {
                 && !WorkTypeCatalog.shared.definition(for: WorkType(rawValue: category.id)).isUnkeptAILabel
                 && seen.insert(category.id).inserted
         }
+    }
+
+    /// The categories in `payloads` this Mac has too and counts by another rule, as the latest send has them.
+    static func focusRuleOffers(in payloads: [PersonalPayload]) -> [FocusRuleOffer] {
+        let known = Dictionary(WorkTypeCatalog.shared.allDefinitions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        return payloads.sorted { $0.exportedAt > $1.exportedAt }.flatMap { $0.categories ?? [] }
+            .compactMap { category -> FocusRuleOffer? in
+                guard seen.insert(category.id).inserted, let here = known[category.id],
+                      !here.isHidden, !here.workType.isBreak, !category.countsLike(here) else { return nil }
+                return FocusRuleOffer(category: category, name: here.name, countsHere: here.countsTowardFocus)
+            }
     }
 
     // MARK: - Fingerprints

@@ -28,6 +28,8 @@ enum SharingWorkspace {
     /// The most sessions one Mac sends, over all its files.
     static let maxSessionsInAll = 200_000
     static let maxCategories = 500
+    /// Changes to one category's focus rule: at most one a day, over many years.
+    static let maxFocusRuleChanges = 10_000
     static let maxTeamDays = 800
     static let maxFilesInFolder = 400
     static let maxNameLength = 200
@@ -99,8 +101,9 @@ enum SharingWorkspace {
         var noteCount: Int
         var excluded: [String]
         var warnings: [String]
-        /// What is excluded is named in the preview and stays on this Mac; the rest can go.
-        var canSend: Bool { warnings.isEmpty && !payload.sessions.isEmpty }
+        /// What is excluded is named in the preview and stays on this Mac; the rest can go. With every session
+        /// removed there is still that to tell the other Macs, and the last send to replace.
+        var canSend: Bool { warnings.isEmpty && !(payload.sessions.isEmpty && (payload.removed ?? []).isEmpty) }
     }
 
     // MARK: - Team summaries
@@ -234,6 +237,8 @@ enum SharingWorkspace {
         var local: PersonalSession?
         var reason: String
         var choice: ConflictChoice
+        /// What the person wrote on this Mac that a removal would take with the session: "its note".
+        var alsoRemoves: String? = nil
         var id: String { "\(kind.rawValue)|\(sessionID.uuidString)|\(reason)" }
     }
 
@@ -256,6 +261,8 @@ enum SharingWorkspace {
         var localNotes: [UUID: String]
         /// Categories the sessions carry that this Mac does not have yet.
         var newCategories: [PersonalCategory] = []
+        /// Categories this Mac has too, counted toward focus by another rule on the other one.
+        var focusRules: [FocusRuleOffer] = []
         /// What could not be read, or has not arrived. The rest can still be imported.
         var notices: [String] = []
 
@@ -281,7 +288,8 @@ enum SharingWorkspace {
                 case .duplicate, .rejected: return false
                 }
             }
-            return sessionChange || !newCategories.isEmpty || (includeNotes && !selectedNotes().isEmpty)
+            return sessionChange || !newCategories.isEmpty || focusRules.contains(where: \.isAccepted)
+                || (includeNotes && !selectedNotes().isEmpty)
         }
 
         func selectedNotes() -> [PersonalNote] {
@@ -604,7 +612,8 @@ enum SharingWorkspace {
         guard (1...maxFilesInFolder).contains(parts), (1...parts).contains(payload.part ?? 1) else {
             return "This personal sync file is not a readable part of a history."
         }
-        if (payload.removed?.count ?? 0) > SharingMemory.limit || (payload.categories?.count ?? 0) > maxCategories {
+        if (payload.removed?.count ?? 0) > SharingMemory.limit || (payload.categories?.count ?? 0) > maxCategories
+            || (payload.categories ?? []).contains(where: { ($0.focusRuleChanges?.count ?? 0) > maxFocusRuleChanges }) {
             return "This personal sync file has too many entries."
         }
         var seen = Set<UUID>()
@@ -695,6 +704,7 @@ enum SharingWorkspace {
                                       removedHere: [UUID: RemovedSession] = [:],
                                       settled: Set<String> = [],
                                       runningThread: UUID? = nil,
+                                      nextSteps: Set<UUID> = [],
                                       skippedFiles: [String] = []) -> ImportPreview {
         let resolved = resolvingParts(payloads)
         let payloads = resolved.files
@@ -856,8 +866,13 @@ enum SharingWorkspace {
                 guard items[known].kind == .duplicate || items[known].kind == .addNote else { continue }
                 items.remove(at: known)
             }
+            // The other Mac may never have had these, so taking them along is asked for by name.
+            let written = [localNotes[id]?.isEmpty == false ? "note" : nil, nextSteps.contains(id) ? "next step" : nil]
+                .compactMap { $0 }.joined(separator: " and ")
             items.append(ImportItem(sessionID: id, kind: .removeLocal, incoming: nil, alternates: [], local: local,
-                                    reason: "You removed this session on another Mac.", choice: .skip))
+                                    reason: "You removed this session on another Mac."
+                                        + (written.isEmpty ? "" : " Removing it here also removes the \(written) it has on this Mac."),
+                                    choice: .skip, alsoRemoves: written.isEmpty ? nil : "its \(written)"))
         }
         let used = Set(incomingByID.values.map(\.session.workType)).union(localRecords.map(\.workType.rawValue))
 
@@ -872,6 +887,7 @@ enum SharingWorkspace {
                              localRecords: localRecords,
                              localNotes: localNotes,
                              newCategories: unknownCategories(in: payloads.map(\.payload), usedBy: used),
+                             focusRules: focusRuleOffers(in: payloads.map(\.payload)),
                              notices: skippedFiles + resolved.notices)
     }
 
@@ -888,8 +904,17 @@ enum SharingWorkspace {
         for index in result.items.indices {
             let item = result.items[index]
             guard let before = earlier[item.sessionID], before.kind == item.kind,
-                  before.incoming == item.incoming, before.local == item.local else { continue }
+                  before.incoming == item.incoming, before.local == item.local,
+                  // A removal was agreed to with the note as it was then.
+                  item.kind != .removeLocal || (before.alsoRemoves == item.alsoRemoves
+                      && old.localNotes[item.sessionID] == fresh.localNotes[item.sessionID]) else { continue }
             result.items[index].choice = before.choice
+        }
+        for index in result.focusRules.indices {
+            let offer = result.focusRules[index]
+            result.focusRules[index].isAccepted = old.focusRules.contains {
+                $0.isAccepted && $0.category == offer.category && $0.countsHere == offer.countsHere
+            }
         }
         return result
     }
@@ -991,7 +1016,8 @@ enum SharingWorkspace {
             }
         }
 
-        if adding.isEmpty && removing.isEmpty && notes.isEmpty && preview.newCategories.isEmpty {
+        if adding.isEmpty && removing.isEmpty && notes.isEmpty && preview.newCategories.isEmpty
+            && !preview.focusRules.contains(where: \.isAccepted) {
             return .failure(.invalid("Nothing in this preview is selected to import."))
         }
 
