@@ -373,7 +373,7 @@ struct WorkPatternsView: View {
                     Text(experiment.startNote
                          ?? "Day \(experiment.workingDaysElapsed) of \(experiment.workingDaysRequired)")
                         .font(Tokens.Typography.rowTitle)
-                        .accessibilityHidden(true)
+                        .accessibilityHidden(experiment.startNote == nil)
                     Spacer(minLength: 0)
                     cancelExperiment("Cancel")
                 }
