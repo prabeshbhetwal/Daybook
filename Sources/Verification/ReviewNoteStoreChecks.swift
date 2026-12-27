@@ -224,11 +224,11 @@ enum ReviewNoteStoreChecks: CheckSuite {
         AskLookupChecks.withFixture { f, problems in
             let tuesday = f.store.notePlace(forDayContaining: moment(f, back: 1, 12))
             let line = f.store.noteFiguresLine(for: tuesday)
-            expect(line.hasPrefix("1h 30m focus") && line.hasSuffix("1 session"), "the line says “\(line)”", &problems)
+            // The goal has a line of its own under the figures.
+            expect(line == "1h 30m focus · 1 session\n1h towards 4h goal", "the line says “\(line)”", &problems)
             f.store.setReviewVisible(true)
             let summary = f.store.historySummary(for: tuesday)
-            expect(line.hasPrefix("\(DurationText.compact(summary.focused)) focus")
-                    && line.hasSuffix(" · \(summary.sessions) session"),
+            expect(line.hasPrefix("\(DurationText.compact(summary.focused)) focus · \(summary.sessions) session\n"),
                    "the line “\(line)” differs from History's \(summary.focused)s over \(summary.sessions)", &problems)
         }
     }
