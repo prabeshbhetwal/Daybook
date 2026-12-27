@@ -157,6 +157,12 @@ when its Settings switch is off.
   follows.
 - A sentence is never the caption role: it is body, regular, in the supporting
   ink (meta in the menu bar panel and the small away card).
+- A Settings row that cannot change dims its title and explanation with its
+  control, and help under a switch that is on starts "When off, …". Rows are
+  8 points from their dividers in both densities. A bordered button uses
+  `zoomedBordered`, so its words follow the zoom.
+- Something that did not save looks one way everywhere (`failureNotice`): a
+  label title in danger on a 10% danger fill with a 28% border, radius 9.
 - Text actions inside the app — the chrome's links, "Show all visits",
   "Undo", "Retry" — share one link style: the label role in the action
   colour with a hover tint. Native bordered buttons remain in native sheets.

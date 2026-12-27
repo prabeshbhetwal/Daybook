@@ -285,7 +285,7 @@ enum FirstRunScript {
                  body: "One is what you decided to work on. The other is what your Mac "
                      + "actually did.",
                  note: "Chapters, in the corner of this card, jumps to any part. Skip "
-                     + "Tour ends it for good; Settings › General can start it again.",
+                     + "Tour ends it; replay it any time in Settings › General.",
                  forward: "Show Me")
         ]),
 
