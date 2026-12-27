@@ -207,8 +207,10 @@ extension SessionStore {
                 // Delivered now, so it replaces any that was waiting: the
                 // first input must not replay an older app over this one.
                 let wasAway = isAway
+                let wasPausedByApp = engine.activeIsAuto && engine.state == .paused(reason: .manual)
                 pendingWakeActivation = nil
                 engine.transition(on: .appActivated(bundleID: bundleID, name: name))
+                if wasPausedByApp, engine.state == .running { onAnnounce?("Session resumed.") }
                 _ = applyLongAwayResult()
                 // Deliver to tracker/beats AFTER engine.transition so activating
                 // a neutral/break app during Step Away (keeping `isAway == true`)

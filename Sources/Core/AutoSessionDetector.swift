@@ -116,6 +116,10 @@ struct AutoSessionDetector {
             isPaused = false
             pauseStartedAt = nil
             workStoppedAt = nil
+            // Opening a work app is how most pauses end, with the time away
+            // still filling the window. The stretch gets its minimum again,
+            // or it would be paused in the second it went on.
+            autoStartedAt = moment
         }
 
         // Never override, re-pause, resume, or time out a pause this detector

@@ -162,18 +162,23 @@ enum Pro147AutomaticChecks: CheckSuite {
             expect(record.map { $0.end == at(20) } == true,
                    "and ends where the work did, got \(minute(record?.end))", &problems)
 
-            // Back within the pause: the session goes on, without the mail.
+            // Back within the pause: a work app takes the session up again,
+            // and the mail is left out of it.
             guard let back = Desk() else { return problems + ["could not create isolated preferences"] }
             defer { back.f.close() }
             back.use(xcode, minutes: 20)
             back.use(mail, minutes: 12)
             expect(back.f.engine.state == .paused(reason: .manual),
                    "twelve minutes of mail pause it, got \(back.f.engine.state)", &problems)
-            back.use(xcode, minutes: 1)
-            expect(back.f.engine.state.isPaused, "a look back does not resume it", &problems)
-            back.use(xcode, minutes: 4)
-            expect(back.f.engine.state == .running && back.began == at(0),
-                   "work does, got \(back.f.engine.state)", &problems)
+            back.use(xcode, minutes: 2.0 / 60)
+            back.use(mail, minutes: 8)
+            expect(back.f.engine.state == .paused(reason: .manual) && abs(back.f.engine.elapsed - 1_201) < 1.5,
+                   "a two-second look back adds no more than itself, got \(back.f.engine.elapsed), \(back.f.engine.state)",
+                   &problems)
+            back.use(xcode, minutes: 5)
+            expect(back.f.engine.state == .running && back.began == at(0) && abs(back.f.engine.elapsed - 1_501) < 1.5,
+                   "and work goes on in the same session, got \(back.f.engine.elapsed), \(back.f.engine.state)",
+                   &problems)
             return problems
         }
     }
