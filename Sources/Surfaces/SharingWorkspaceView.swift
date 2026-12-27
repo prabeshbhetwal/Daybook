@@ -32,6 +32,7 @@ struct SharingWorkspaceView: View {
             Divider()
             teamSection
         }
+        .buttonStyle(.zoomedBordered)
         .padding(.top, Tokens.Space.m)
         .onAppear { model.reloadSettings() }
         .onChange(of: model.feedbackRevision) {
@@ -46,7 +47,7 @@ struct SharingWorkspaceView: View {
     private var personalSection: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
             Text("Copy Between Macs")
-                .font(Tokens.Typography.heading)
+                .font(Tokens.Typography.settingsHeading)
                 .accessibilityAddTraits(.isHeader)
             Text("Copies completed sessions between your own Macs through iCloud Drive or another folder you pick. Notes stay off unless you include them. App use stays on this Mac.")
                 .font(Tokens.Typography.body)
@@ -55,10 +56,10 @@ struct SharingWorkspaceView: View {
 
             if let problem = model.recoveryIssue {
                 Text(problem).foregroundStyle(Tokens.Colour.danger).id(Feedback.recovery)
-                Button("Set aside interrupted import…") { confirmSetAside = true }
+                Button("Set Aside Interrupted Import…") { confirmSetAside = true }
                     .disabled(model.isBusy)
                     .confirmationDialog("Set aside this import and its undo receipt?", isPresented: $confirmSetAside) {
-                        Button("Set aside receipts", role: .destructive) { model.setAsideImport() }
+                        Button("Set Aside Receipts", role: .destructive) { model.setAsideImport() }
                         Button("Cancel", role: .cancel) {}
                     } message: {
                         Text("Your current sessions and notes stay in place. Daybook keeps the receipts separately and stops retrying. Review your history before importing again. You will lose Undo for this import.")
@@ -75,11 +76,13 @@ struct SharingWorkspaceView: View {
                 .accessibilityHint("Notes are left out unless this is ticked")
 
             HStack(spacing: Tokens.Space.s) {
-                Button("Preview export", action: model.previewPersonalExport)
+                Button("Preview Export", action: model.previewPersonalExport)
                     .disabled(model.personalFolderPath == nil || model.isBusy)
+                    .help(model.personalFolderPath == nil ? "Choose a folder first." : "")
                     .accessibilityHint("Shows what would be written. Nothing is sent yet")
-                Button("Look for updates", action: model.lookForPersonalUpdates)
+                Button("Look for Updates", action: model.lookForPersonalUpdates)
                     .disabled(model.personalFolderPath == nil || model.isBusy)
+                    .help(model.personalFolderPath == nil ? "Choose a folder first." : "")
                     .accessibilityHint("Reads other Macs’ files and shows a preview. Nothing is imported yet")
             }
 
@@ -91,7 +94,7 @@ struct SharingWorkspaceView: View {
             }
 
             if model.canUndo {
-                Button("Undo last import", action: model.undoImport)
+                Button("Undo Last Import", action: model.undoImport)
                     .disabled(model.isBusy)
                     .accessibilityHint("Restores sessions and notes only if nothing later would be lost")
             }
@@ -119,10 +122,10 @@ struct SharingWorkspaceView: View {
                 Text(line).font(Tokens.Typography.body).foregroundStyle(Tokens.Colour.danger)
             }
             HStack(spacing: Tokens.Space.s) {
-                Button("Confirm send", action: model.confirmExport)
+                Button("Confirm Send", action: model.confirmExport)
                     .disabled(!preview.canSend)
                     .accessibilityHint("Writes the previewed sessions to the personal folder")
-                Button("Cancel preview", action: model.cancelExport)
+                Button("Cancel Preview", action: model.cancelExport)
                     .keyboardShortcut(.cancelAction)
             }
         }
@@ -168,10 +171,10 @@ struct SharingWorkspaceView: View {
             }
 
             HStack(spacing: Tokens.Space.s) {
-                Button("Confirm import", action: model.confirmImport)
+                Button("Confirm Import", action: model.confirmImport)
                     .disabled(!preview.canApply)
                     .accessibilityHint(preview.canApply ? "Applies the previewed changes" : "Select at least one change first")
-                Button("Cancel preview", action: model.cancelPreview)
+                Button("Cancel Preview", action: model.cancelPreview)
                     .keyboardShortcut(.cancelAction)
             }
         }
@@ -221,7 +224,7 @@ struct SharingWorkspaceView: View {
     private var teamSection: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
             Text("Team sharing")
-                .font(Tokens.Typography.heading)
+                .font(Tokens.Typography.settingsHeading)
                 .accessibilityAddTraits(.isHeader)
             Text("Shares daily totals only. Notes, app use, session names and identifiers stay off the team file. Category names stay off unless you include them.")
                 .font(Tokens.Typography.body)
@@ -249,11 +252,13 @@ struct SharingWorkspaceView: View {
                 .accessibilityHint("Category names can identify clients or projects. They stay off unless you tick this")
 
             HStack(spacing: Tokens.Space.s) {
-                Button("Preview summary", action: model.previewTeam)
+                Button("Preview Summary", action: model.previewTeam)
                     .disabled(model.teamFolderPath == nil || model.isBusy)
+                    .help(model.teamFolderPath == nil ? "Choose a folder first." : "")
                     .accessibilityHint("Shows the complete summary that would be shared. Nothing is written yet")
-                Button("Refresh contributions", action: model.refreshTeam)
+                Button("Refresh Contributions", action: model.refreshTeam)
                     .disabled(model.teamFolderPath == nil || model.isBusy)
+                    .help(model.teamFolderPath == nil ? "Choose a folder first." : "")
             }
 
             if let preview = model.teamPreview {
@@ -269,15 +274,16 @@ struct SharingWorkspaceView: View {
                 }
             }
 
-            Button("Withdraw my shares", action: model.withdrawShares)
+            Button("Withdraw My Shares", action: model.withdrawShares)
                 .disabled(model.teamFolderPath == nil || model.isBusy)
+                .help(model.teamFolderPath == nil ? "Choose a folder first." : "")
                 .accessibilityHint("Removes the summary files this Mac wrote")
 
             if model.teamFolderPath != nil {
-                Button("Disconnect team folder…") { confirmDisconnect = true }
+                Button("Disconnect Team Folder…") { confirmDisconnect = true }
                     .disabled(model.isBusy)
                     .confirmationDialog("Disconnect without withdrawing your summary?", isPresented: $confirmDisconnect) {
-                        Button("Disconnect folder", role: .destructive) { model.disconnectTeam() }
+                        Button("Disconnect Folder", role: .destructive) { model.disconnectTeam() }
                         Button("Cancel", role: .cancel) {}
                     } message: {
                         Text("Use this when the folder is unavailable. Your old file may still be readable there. Daybook will forget this destination and will no longer be able to withdraw the old file.")
@@ -314,9 +320,9 @@ struct SharingWorkspaceView: View {
                 }
             }
             HStack(spacing: Tokens.Space.s) {
-                Button("Share this summary", action: model.confirmTeamShare)
+                Button("Share This Summary", action: model.confirmTeamShare)
                     .accessibilityHint("Writes the previewed daily totals into the team folder")
-                Button("Cancel preview", action: model.cancelTeamPreview)
+                Button("Cancel Preview", action: model.cancelTeamPreview)
                     .keyboardShortcut(.cancelAction)
             }
         }
@@ -346,7 +352,7 @@ struct SharingWorkspaceView: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .textSelection(.enabled)
             HStack(spacing: Tokens.Space.s) {
-                Button("Choose folder…", action: choose)
+                Button("Choose Folder…", action: choose)
                     .disabled(model.isBusy)
                     .accessibilityHint("Opens a folder picker. macOS asks for access to the folder you choose")
                 Button("Use iCloud Drive", action: iCloud)
@@ -543,7 +549,7 @@ final class SharingWorkspaceModel: ObservableObject {
         let error = store.applyPersonalImport(preview)
         if error == nil { importPreview = nil }
         refreshImportState(after: error)
-        report(error, success: canUndo ? "Import applied. Undo last import is available under Copy Between Macs." : "Import applied.")
+        report(error, success: canUndo ? "Import applied. Undo Last Import is available under Copy Between Macs." : "Import applied.")
     }
 
     func cancelPreview() {

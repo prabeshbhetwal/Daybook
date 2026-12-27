@@ -341,7 +341,7 @@ struct ActivityEditorPanelView: View {
             HStack(spacing: Tokens.Space.s) {
                 ZStack {
                     Button(isNew ? "Pin" : "Save", action: save)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.zoomedBorderedProminent)
                         .keyboardShortcut(.defaultAction)
                         .disabled(isNew && !store.canPinActivity)
                 }

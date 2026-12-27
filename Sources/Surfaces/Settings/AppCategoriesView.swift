@@ -96,7 +96,7 @@ struct AppCategoriesView: View {
                     editor.beginNew()
                     editor.requestFocus()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
             }
 
             categoryPaletteRow
@@ -323,7 +323,7 @@ struct AppCategoriesView: View {
                            detail: "Try part of the app's name.",
                            icon: "magnifyingglass")
                 Button("Clear Search") { query = "" }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
             }
             .frame(maxWidth: .infinity)
         } else {

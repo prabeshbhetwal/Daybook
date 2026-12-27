@@ -400,8 +400,8 @@ struct DaybookApp: App {
             CommandGroup(replacing: .help) {
                 Button("Show Welcome Tour") { onShowWelcomeTour() }
                 Divider()
-                Button("Daybook Support…") { NSWorkspace.shared.open(DaybookLinks.supportURL) }
-                Button("Privacy Policy…") { NSWorkspace.shared.open(DaybookLinks.privacyPolicyURL) }
+                Button("Daybook Support") { NSWorkspace.shared.open(DaybookLinks.supportURL) }
+                Button("Privacy Policy") { NSWorkspace.shared.open(DaybookLinks.privacyPolicyURL) }
             }
         }
     }

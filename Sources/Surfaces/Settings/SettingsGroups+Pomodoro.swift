@@ -241,7 +241,7 @@ extension SettingsGroups {
                     } label: {
                         Label("Play", systemImage: "play.fill")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityLabel("Play the Pomodoro round-end sound")
                     Toggle("Play a sound when a round ends", isOn: $model.pomodoroWorkEndSound)
                         .labelsHidden()

@@ -146,7 +146,7 @@ private struct MASAgentHistoryCleanupPanel: View {
                             Button("Clear Agent History…") {
                                 agentActivity.requestClearRecordedActivity()
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.zoomedBordered)
                             .disabled(!canClear)
                             .accessibilityHint("Asks before deleting locally recorded agent work and wait intervals without affecting your focus sessions")
                         }
@@ -237,7 +237,7 @@ private struct AgentAdaptersPanel: View {
                     Button("Choose Tools…") {
                         agentActivity.beginSetup(purpose: .chooseTools, from: .settings)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityHint("Choose which AI coding tools Daybook connects to automatically")
                 }
 
@@ -294,7 +294,7 @@ private struct AgentAdaptersPanel: View {
                             Button("Clear Agent History…") {
                                 agentActivity.requestClearRecordedActivity()
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.zoomedBordered)
                             .disabled(!canClear)
                             .accessibilityHint("Asks before deleting locally recorded AI tool work and wait intervals without affecting your coding history")
                         }
@@ -423,7 +423,7 @@ private struct AgentAdaptersPanel: View {
                     agentActivity.copyManualCommand(for: descriptor.id)
                     copiedAdapterID = descriptor.id
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
                 .task(id: copiedAdapterID) {
                     guard copiedAdapterID == descriptor.id else { return }
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -467,7 +467,7 @@ struct OnboardingAgentSetupCard: View {
                     agentActivity.beginSetup(purpose: agentActivity.isMasterEnabled ? .chooseTools : .turnOn,
                                              from: .mainWindow)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
                 .accessibilityHint("Choose which AI coding tools on this Mac Daybook connects to automatically")
                 Spacer(minLength: 0)
             }

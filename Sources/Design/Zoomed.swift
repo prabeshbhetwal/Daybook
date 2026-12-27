@@ -29,9 +29,10 @@ extension Tokens {
     /// bars) are drawn at fixed control sizes, not at a font size, so the zoom
     /// moves them along the size scale: one smaller below 100%, one larger
     /// above 110%. Read these while a view draws, like a length. The bezel
-    /// grows; the title of a pop-up or bordered button does not, since AppKit
-    /// draws it at its own size whatever the font (`.extraLarge` keeps it
-    /// too, so the band stops at one step).
+    /// grows, but the title does not by itself: a bordered button takes its
+    /// size from the font its label sets (`ZoomedBorderedButtonStyle`, and
+    /// `RowMenu` for a pop-up), not from the root's (`.extraLarge` keeps the
+    /// system size too, so the band stops at one step).
     enum Zoom {
         private static let sizes: [ControlSize] = [.mini, .small, .regular, .large, .extraLarge]
 

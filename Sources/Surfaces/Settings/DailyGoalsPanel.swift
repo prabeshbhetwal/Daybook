@@ -21,7 +21,7 @@ private enum AddChoice: Hashable {
 /// column of controls; Today's goals shows how each is going.
 extension SettingsGroups {
     var dailyGoalsPanel: some View {
-        SurfacePanel(title: "Daily goals", layout: layout) {
+        SurfacePanel(title: "Category and app goals", layout: layout) {
             let items = model.dailyGoalItems
             ForEach(items) { item in
                 goalRow(item)

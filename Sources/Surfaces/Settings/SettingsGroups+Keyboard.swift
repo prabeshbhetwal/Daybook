@@ -28,12 +28,12 @@ extension SettingsGroups {
                                      onClear: { model.setGlobalShortcut(nil) })
                     if model.globalShortcut != .standard {
                         Button("Reset") { model.setGlobalShortcut(.standard) }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.zoomedBordered)
                             .accessibilityLabel("Reset the shortcut to Control-Option-Space")
                     }
                     if model.globalShortcut != nil {
                         Button("Turn Off") { model.setGlobalShortcut(nil) }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.zoomedBordered)
                             .accessibilityLabel("Turn Off")
                             .accessibilityHint("Turns the global shortcut off")
                     }
@@ -113,7 +113,7 @@ private struct WindowShortcutsSection: View {
                     Button("Reset All…") {
                         confirmingResetAll = true
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityLabel("Reset all window shortcuts to defaults")
                 }
             }

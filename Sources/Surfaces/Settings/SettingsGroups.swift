@@ -98,7 +98,7 @@ struct SettingsGroups: View {
                     HStack(spacing: Tokens.Space.s) {
                         if let chapter = model.interruptedWelcomeChapter {
                             Button("Continue the Tour") { model.resumeWelcome() }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.zoomedBorderedProminent)
                                 .accessibilityHint("Brings the main window forward and picks the introduction up at chapter "
                                                    + "\(chapter.number), \(chapter.title)")
                         }
@@ -106,7 +106,7 @@ struct SettingsGroups: View {
                                                                       : "Start From the Beginning") {
                             model.replayWelcome()
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.zoomedBordered)
                         .accessibilityHint("Brings the main window forward and runs the introduction over the story")
                     }
                 }

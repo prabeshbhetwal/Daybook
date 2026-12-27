@@ -21,7 +21,7 @@ enum SettingsHelpText {
             "Pomodoro in the menu bar": pomodoroMenuBar,
             "Pomodoro sessions and pauses": pomodoroSessions,
             "Pomodoro breaks and alerts": pomodoroBreaks,
-            "App use": appUse, "Daily goals": dailyGoals, "Privacy": privacy, "Backups": backups
+            "App use": appUse, "Category and app goals": dailyGoals, "Privacy": privacy, "Backups": backups
         ]
         #if !MAS_BUILD
         map["AI coding tools"] = aiCodingTools
@@ -213,7 +213,7 @@ enum SettingsHelpText {
             """)
     ]
     static let goal: [HelpEntry] = [
-        HelpEntry("Daily goal", """
+        HelpEntry("Daily focus goal", """
             How much focus you aim for each day. Focus is time in focus sessions, the stretches of work \
             you time, and it counts only while you are using the Mac. If you set 4 hours, the goal is met \
             at 4 hours.

@@ -410,13 +410,13 @@ extension InterfaceDensity {
             Layout(rowHeight: Tokens.Density.comfortableRowHeight,
                    panelSpacing: Tokens.Space.xl,
                    insetPadding: Tokens.Space.l,
-                   sectionSpacing: Tokens.Space.l)
+                   sectionSpacing: Tokens.Space.s)
         }
         static var compact: Layout {
             Layout(rowHeight: Tokens.Density.compactRowHeight,
                    panelSpacing: Tokens.Space.l,
                    insetPadding: Tokens.Space.m,
-                   sectionSpacing: Tokens.Space.m)
+                   sectionSpacing: Tokens.Space.s)
         }
     }
 

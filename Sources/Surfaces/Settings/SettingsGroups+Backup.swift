@@ -16,10 +16,10 @@ extension SettingsGroups {
                 HStack(spacing: Tokens.Space.s) {
                     if model.backupDestination != .iCloudDrive {
                         Button("Use iCloud Drive") { model.backupDestination = .iCloudDrive }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.zoomedBordered)
                     }
                     Button("Choose Folder…") { model.chooseBackupFolder() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.zoomedBordered)
                         .accessibilityHint("Picks another disk or folder for backups")
                 }
             }
@@ -60,13 +60,13 @@ extension SettingsGroups {
 
     @ViewBuilder private var backupActionButtons: some View {
         Button("Back Up Now") { model.backUp() }
-            .buttonStyle(.bordered)
+            .buttonStyle(.zoomedBordered)
             .accessibilityHint("Copies your Daybook data and preferences to \(model.backupDestination.name)")
         Button("Show Backups") { model.revealBackups() }
-            .buttonStyle(.bordered)
+            .buttonStyle(.zoomedBordered)
             .accessibilityHint("Opens the backups folder in Finder")
         Button("Export Current Data…") { model.chooseCurrentDataExportDestination() }
-            .buttonStyle(.bordered)
+            .buttonStyle(.zoomedBordered)
             .disabled(model.backupIntegrityBusy)
             .accessibilityHint("Writes a portable copy of current data to a folder you choose. Nothing is uploaded.")
     }
@@ -89,7 +89,7 @@ extension SettingsGroups {
                 }
             }
             Button("Check Local Data") { model.refreshLocalDataHealth(announce: true) }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
                 .disabled(model.backupIntegrityBusy)
                 .accessibilityHint("Reads the local data folder without changing it")
         }
@@ -133,15 +133,15 @@ extension SettingsGroups {
 
     @ViewBuilder private var previewActionButtons: some View {
         Button("Preview Backup…") { model.chooseBackupToPreview() }
-            .buttonStyle(.bordered)
+            .buttonStyle(.zoomedBordered)
             .disabled(model.backupIntegrityBusy)
             .accessibilityHint("Reads a backup folder and shows whether its hashes match. Does not apply it.")
         Button("Recover to Empty Folder…") { model.chooseRecoveryDestination() }
-            .buttonStyle(.bordered)
+            .buttonStyle(.zoomedBordered)
             .disabled(model.backupIntegrityBusy || model.backupPreview?.canRecover != true)
             .accessibilityHint("Copies an intact backup into an empty folder. Current data is not replaced.")
         Button("Export Backup…") { model.chooseExportDestination() }
-            .buttonStyle(.bordered)
+            .buttonStyle(.zoomedBordered)
             .disabled(model.backupIntegrityBusy || model.backupPreview?.canExport != true)
             .accessibilityHint("Writes a portable copy of the previewed backup. Nothing is uploaded.")
     }

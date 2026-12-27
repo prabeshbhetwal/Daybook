@@ -10,13 +10,13 @@ extension CategoryEditorForm {
     var behaviourRows: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if Self.offersFocusSetting(for: editor.selectedID) {
-                Toggle("Counts towards focus goals", isOn: $editor.countsTowardFocus)
-                    .toggleStyle(.switch)
-                    .controlSize(Tokens.Zoom.controlSize(.mini))
-                Text("Off, its sessions are still recorded but add nothing to focus time or goals.")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
+                PreferenceRow(title: "Counts towards focus goals",
+                              detail: "When off, its sessions are still recorded but add nothing to focus time or goals.") {
+                    Toggle("Counts towards focus goals", isOn: $editor.countsTowardFocus)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(Tokens.Zoom.controlSize(.mini))
+                }
             }
             HStack(spacing: Tokens.Space.s) {
                 Text("Daily goal")
@@ -45,14 +45,14 @@ extension CategoryEditorForm {
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Toggle("Remind me to take breaks during this category", isOn: $editor.remindsBreaks)
-                .toggleStyle(.switch)
-                .controlSize(Tokens.Zoom.controlSize(.mini))
-            Text("Off, break reminders wait while a session of this category runs. "
-                 + "Meetings starts off: nobody wants to be told to stand up mid-call.")
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
+            PreferenceRow(title: "Remind me to take breaks during this category",
+                          detail: "When off, break reminders wait while a session of this category runs. "
+                              + "Meetings starts off: nobody wants to be told to stand up mid-call.") {
+                Toggle("Remind me to take breaks during this category", isOn: $editor.remindsBreaks)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(Tokens.Zoom.controlSize(.mini))
+            }
         }
     }
 }

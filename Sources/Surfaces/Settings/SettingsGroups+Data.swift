@@ -21,15 +21,15 @@ extension SettingsGroups {
                 }
                 rowDivider
                 HStack(spacing: Tokens.Space.s) {
-                    Button("Privacy Policy…") {
+                    Button("Privacy Policy") {
                         NSWorkspace.shared.open(DaybookLinks.privacyPolicyURL)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityHint("Opens Daybook's privacy policy in your browser")
-                    Button("Support…") {
+                    Button("Support") {
                         NSWorkspace.shared.open(DaybookLinks.supportURL)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityHint("Opens Daybook's support page in your browser")
                     Spacer(minLength: 0)
                 }
@@ -40,10 +40,13 @@ extension SettingsGroups {
 
             if let sessionStore {
                 SurfacePanel(title: "Sync and Sharing", layout: layout) {
-                    Text("Copy completed sessions between your Macs or share an activity summary with your team.")
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .fixedSize(horizontal: false, vertical: true)
+                    // Open, each part has its own explanation; one at a time.
+                    if !showingSharing {
+                        Text("Copy completed sessions between your Macs or share an activity summary with your team.")
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     DisclosureGroup("Manage sync and sharing", isExpanded: $showingSharing) {
                         if showingSharing { SharingWorkspaceView(store: sessionStore) }
                     }
@@ -57,7 +60,7 @@ extension SettingsGroups {
                 readOnlyRow("Location", value: dataFolderDisplayLabel)
                     .help(model.dataDirectoryURL.path)
                 Button("Reveal Data Folder") { model.revealDataFolder() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityHint("Opens the local Daybook data folder in Finder")
             }
         }
@@ -100,10 +103,10 @@ extension SettingsGroups {
                             .foregroundStyle(StoryStyle.supportingInk)
                     }
                     Spacer(minLength: Tokens.Space.s)
-                    Button("What's New…") {
+                    Button("What's New") {
                         NSWorkspace.shared.open(releaseNotesURL)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityHint("Opens Daybook's release notes in your browser")
                 }
                 rowDivider
@@ -116,7 +119,7 @@ extension SettingsGroups {
                     HStack {
                         Group {
                             Button(checking ? "Checking…" : "Check Now") { model.updater?.checkForUpdates() }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.zoomedBordered)
                                 .disabled(checking)
                         }
                         .help(checking ? "Checking for updates or another update window is open." : "Checks for a newer version of Daybook now.")
@@ -125,15 +128,15 @@ extension SettingsGroups {
                 }
                 rowDivider
                 HStack(spacing: Tokens.Space.s) {
-                    Button("Privacy Policy…") {
+                    Button("Privacy Policy") {
                         NSWorkspace.shared.open(DaybookLinks.privacyPolicyURL)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityHint("Opens Daybook's privacy policy in your browser")
-                    Button("Support…") {
+                    Button("Support") {
                         NSWorkspace.shared.open(DaybookLinks.supportURL)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityHint("Opens Daybook's support page in your browser")
                     Spacer(minLength: 0)
                 }
@@ -251,7 +254,7 @@ private struct DiagnosticsDisclosurePanel: View {
                                 forType: .string)
                             copiedDiagnostics = true
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.zoomedBordered)
                         .accessibilityHint("Copies Daybook version and local recovery details to the clipboard")
                         .task(id: copiedDiagnostics) {
                             guard copiedDiagnostics else { return }
@@ -361,23 +364,23 @@ private struct MASAboutPanel: View {
                         .foregroundStyle(StoryStyle.supportingInk)
                 }
                 Spacer(minLength: Tokens.Space.s)
-                Button("What's New…") { showingReleaseNotes = true }
-                    .buttonStyle(.bordered)
+                Button("What's New") { showingReleaseNotes = true }
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityHint("Shows Daybook's release notes inside the app")
             }
             groups.rowDivider
             groups.explanation("Updates are delivered through the Mac App Store.")
             groups.rowDivider
             HStack(spacing: Tokens.Space.s) {
-                Button("Privacy Policy…") {
+                Button("Privacy Policy") {
                     NSWorkspace.shared.open(DaybookLinks.privacyPolicyURL)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
                 .accessibilityHint("Opens Daybook's privacy policy in your browser")
-                Button("Support…") {
+                Button("Support") {
                     NSWorkspace.shared.open(DaybookLinks.supportURL)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
                 .accessibilityHint("Opens Daybook's support page in your browser")
                 Spacer(minLength: 0)
             }
