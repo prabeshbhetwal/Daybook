@@ -25,6 +25,7 @@ enum Pro147AutomaticChecks: CheckSuite {
         ("A session handed to an agent says so and offers no Step Away", handOffIsNamed),
         ("Only editors and design tools count as focus, not every productivity app", productivityIsNotFocus),
         ("The setting's help states the rule for Stop and Undo", helpStatesTheHold),
+        ("Automatic sessions still go to a category that was renamed", renamedCategoryIsFiled),
     ]
 
     private static let xcode = "com.apple.dt.Xcode"
@@ -143,6 +144,22 @@ enum Pro147AutomaticChecks: CheckSuite {
             other.use(xcode, minutes: 2)
             expect(other.f.engine.state == .running && other.began == at(0),
                    "half a minute in Mail does not begin the wait again, got \(minute(other.began))", &problems)
+            return problems
+        }
+    }
+
+    private static func renamedCategoryIsFiled() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            guard let desk = Desk() else { return ["could not create isolated preferences"] }
+            defer { desk.f.close(); WorkTypeCatalog.shared.apply(customisations: []) }
+            let coding = WorkTypeDefinition(id: "custom.coding", name: "Coding", symbolName: "hammer", hue: .blue)
+            var renamed = coding
+            renamed.name = "Programming"
+            WorkTypeCatalog.shared.apply(customisations: [renamed.keepingLinkedPurpose(of: coding)])
+            desk.use(xcode, minutes: 6)
+            expect(desk.f.engine.activeWorkType.rawValue == coding.id,
+                   "work in Xcode was filed under \(desk.f.engine.activeWorkType.displayName)", &problems)
             return problems
         }
     }

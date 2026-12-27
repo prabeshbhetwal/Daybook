@@ -238,7 +238,7 @@ extension SessionEngine {
         if isSelf(bundleID) { return }
         if let agentApp = activeDetectedApp,
            currentAppBundleID == agentApp || bundleID == agentApp {
-            noteInAgentApp(at: now())
+            noteInAgentApp(agentApp, at: now())
         }
         currentAppBundleID = bundleID
         currentAppName = name.isEmpty ? "—" : name

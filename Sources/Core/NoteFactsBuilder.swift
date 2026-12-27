@@ -15,8 +15,9 @@ private func longDate(_ date: Date, _ calendar: Calendar) -> String {
     DateFormats.australian("EEEE d MMMM yyyy", in: calendar.timeZone).string(from: date)
 }
 
+/// `1 session`, `12 sessions`, `1,052 sessions`: grouped as hours are.
 private func counted(_ count: Int, _ noun: String, plural: String? = nil) -> String {
-    "\(count) \(count == 1 ? noun : plural ?? noun + "s")"
+    "\(DurationText.hoursText(count)) \(count == 1 ? noun : plural ?? noun + "s")"
 }
 
 /// "1h more focus than the week before", or nil with nothing to compare with

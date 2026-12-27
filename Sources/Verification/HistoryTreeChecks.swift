@@ -463,12 +463,12 @@ enum HistoryTreeChecks {
         var failures: [String] = []
         let month = HistoryTreeBuilder.top(days: september, today: today, calendar: calendar)
         let monthLine = HistoryRowText.headline(top: month, summary: HistoryTreeBuilder.summary(top: month, days: september, calendar: calendar), calendar: calendar)
-        if monthLine.eyebrow != "September 2026" || monthLine.sentence != "You focused \(Tokens.duration(6_300)) across 3 days." {
+        if monthLine.eyebrow != "September 2026" || monthLine.sentence != "\(Tokens.duration(2_100)) per focused day · 13 days since you started" {
             failures.append("the month headline read \(monthLine.eyebrow) / \(monthLine.sentence)")
         }
         // Installed 17 September, today the 29th: 13 days, 3 of them focused.
         // The best day is the rail's, not the headline's.
-        if !monthLine.facts.contains("focus on 3 of the 13 days since you started")
+        if !monthLine.facts.contains("focus on 3 of them")
             || monthLine.facts.contains(where: { $0.hasPrefix("best") }) {
             failures.append("the month's facts were \(monthLine.facts)")
         }
@@ -477,12 +477,12 @@ enum HistoryTreeChecks {
         let recordLine = HistoryRowText.headline(top: record, summary: HistoryTreeBuilder.summary(top: record, days: recordDays, calendar: calendar), calendar: calendar)
         if recordLine.eyebrow != "On record since 3 July 2025" { failures.append("the record's eyebrow read \(recordLine.eyebrow)") }
         if recordLine.facts.contains(where: { $0.hasPrefix("best") })
-            || !recordLine.facts.contains(where: { $0.hasSuffix("days since you started") }) {
-            failures.append("the record's facts were \(recordLine.facts)")
+            || !recordLine.sentence.hasSuffix("days since you started") {
+            failures.append("the record's headline was \(recordLine.sentence), \(recordLine.facts)")
         }
         let oneDay = HistoryTreeBuilder.top(days: [row(9, 28, focused: 60, sessions: 1)], today: today, calendar: calendar)
         let weekLine = HistoryRowText.headline(top: oneDay, summary: HistoryTreeBuilder.summary(top: oneDay, days: [row(9, 28, focused: 60, sessions: 1)], calendar: calendar), calendar: calendar)
-        if weekLine.sentence != "You focused \(Tokens.duration(60)) across 1 day." { failures.append("one focused day read \(weekLine.sentence)") }
+        if weekLine.sentence != "\(Tokens.duration(60)) on 1 focused day · 2 days since you started" { failures.append("one focused day read \(weekLine.sentence)") }
         // A record of one day, today: its week is that one day, and says so.
         let oneToday = HistoryTreeBuilder.top(days: [row(9, 29, focused: 60, sessions: 1)], today: today, calendar: calendar)
         let todayLine = HistoryRowText.headline(top: oneToday, summary: HistoryTreeBuilder.summary(top: oneToday, days: [row(9, 29, focused: 60, sessions: 1)], calendar: calendar), calendar: calendar)

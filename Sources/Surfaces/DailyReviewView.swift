@@ -142,7 +142,7 @@ struct DailyReviewView: View {
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Button("Name this session") {
+                Button("Name This Session") {
                     beginRename(session)
                 }
                 .buttonStyle(StoryLinkStyle())
@@ -154,6 +154,7 @@ struct DailyReviewView: View {
         .padding(Tokens.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(StoryStyle.card, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+        .overlay(cardEdge)
         .accessibilityElement(children: .contain)
     }
 
@@ -180,7 +181,9 @@ struct DailyReviewView: View {
     // MARK: - Accomplishment
 
     private func accomplishment(_ review: DailyReviewSnapshot) -> some View {
-        section("Today") {
+        // The date above already names the day; the figures lead the page.
+        // VoiceOver still hears whose they are.
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if review.figuresLine.isEmpty {
                 Text("No focus session is recorded for this day.")
                     .font(Tokens.Typography.body)
@@ -196,6 +199,8 @@ struct DailyReviewView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Today")
     }
 
     // MARK: - Summary
@@ -205,10 +210,10 @@ struct DailyReviewView: View {
     @ViewBuilder private func summary(_ review: DailyReviewSnapshot) -> some View {
         if review.dayIsCurrent, store.wrapUpOffered, let writer = navigation.notes, writer.isUsable {
             PeriodNote(writer: writer, place: store.notePlace(forDayContaining: review.day),
-                       evidence: store.noteEvidence, trigger: .onRequest(label: "Summarise Today"))
-                .padding(Tokens.Space.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(StoryStyle.card, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+                       evidence: store.noteEvidence, trigger: .onRequest(label: "Summarise Today"),
+                       insets: EdgeInsets(top: Tokens.Space.m, leading: Tokens.Space.m,
+                                          bottom: Tokens.Space.m, trailing: Tokens.Space.m),
+                       onCard: true)
         }
     }
 
@@ -231,7 +236,7 @@ struct DailyReviewView: View {
                     }
                     HStack(spacing: Tokens.Space.m) {
                         if let session = correction.session {
-                            Button("Open session") { follow(.session(session)) }
+                            Button("Open Session") { follow(.session(session)) }
                                 .buttonStyle(StoryLinkStyle())
                                 .help("Open this session's report")
                                 .accessibilityHint("Opens the session report, where corrections already live")
@@ -248,6 +253,7 @@ struct DailyReviewView: View {
                 .padding(Tokens.Space.m)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(StoryStyle.card, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+                .overlay(cardEdge)
                 .accessibilityElement(children: .contain)
             }
         }
@@ -290,7 +296,7 @@ struct DailyReviewView: View {
     private func notes(_ review: DailyReviewSnapshot) -> some View {
         section("Session notes") {
             ForEach(review.notes) { note in
-                reviewRow(title: note.sessionTitle, detail: note.text, action: "Open session") {
+                reviewRow(title: note.sessionTitle, detail: note.text, action: "Open Session") {
                     follow(.session(note.session))
                 }
             }
@@ -313,7 +319,7 @@ struct DailyReviewView: View {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Session controls") { follow(.sessionControls) }
+                Button("Session Controls") { follow(.sessionControls) }
                     .buttonStyle(StoryActionStyle())
                     .help("Show session controls")
             } else if review.nextActions.isEmpty {
@@ -348,6 +354,11 @@ struct DailyReviewView: View {
 
     // MARK: - Pieces
 
+    private var cardEdge: some View {
+        RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+            .strokeBorder(StoryStyle.line, lineWidth: 1)
+    }
+
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             Text(title)
@@ -376,6 +387,7 @@ struct DailyReviewView: View {
         .padding(Tokens.Space.m)
         .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTargetSize, alignment: .leading)
         .background(StoryStyle.card, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+        .overlay(cardEdge)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(title). \(detail)")
     }
@@ -383,9 +395,9 @@ struct DailyReviewView: View {
     private func actionTitle(_ link: DailyReviewLink) -> String {
         switch link {
         case .story: return "Open Today"
-        case .sessionControls: return "Session controls"
-        case .session: return "Open session"
-        case .rename: return "Name this session"
+        case .sessionControls: return "Session Controls"
+        case .session: return "Open Session"
+        case .rename: return "Name This Session"
         }
     }
 

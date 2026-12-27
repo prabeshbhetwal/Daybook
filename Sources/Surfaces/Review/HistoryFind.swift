@@ -35,6 +35,15 @@ struct HistoryFindBar: View {
     }
     private static let generalPrompt = "Search names, notes, apps, dates"
     static let exampleSeconds: TimeInterval = 3.5
+    /// When the field first waited; the examples run once from here.
+    @State private var promptStart = Date()
+
+    /// Which prompt to show: the general one, each example once, then the
+    /// general one for good. The hundredth keeps a step's own time in its step.
+    static func promptIndex(after elapsed: TimeInterval, of count: Int) -> Int {
+        let index = Int((max(0, elapsed) + 0.01) / exampleSeconds)
+        return index < count ? index : 0
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
@@ -141,15 +150,16 @@ struct HistoryFindBar: View {
     }
 
     /// While the field waits, it offers things worth typing, taken from the
-    /// reader's own record. Typing, it says the general rule; with Reduce
+    /// reader's own record, each once. Typing, it says the general rule; with Reduce
     /// Motion, or in a still image, it says only that.
     @ViewBuilder private var placeholder: some View {
         let lines = [Self.generalPrompt] + examples.map { "Try “\($0)”" }
         if fieldFocused || reduceMotion || rendersStill || lines.count == 1 {
             promptText(Self.generalPrompt)
         } else {
-            TimelineView(.periodic(from: .now, by: Self.exampleSeconds)) { context in
-                let index = Int(context.date.timeIntervalSinceReferenceDate / Self.exampleSeconds) % lines.count
+            let steps = (0...lines.count).map { promptStart.addingTimeInterval(Double($0) * Self.exampleSeconds) }
+            TimelineView(.explicit(steps)) { context in
+                let index = Self.promptIndex(after: context.date.timeIntervalSince(promptStart), of: lines.count)
                 promptText(lines[index])
                     .id(index)
                     .transition(.opacity)
@@ -224,7 +234,7 @@ struct HistoryFindBar: View {
             if let picked {
                 AppIcon(bundleID: picked, size: 16.zoomed, appName: store.historyAppName(for: picked))
             } else {
-                Image(systemName: "app")
+                Image(systemName: "macwindow")
             }
         } items: {
             HistoryAppPicker(apps: store.historyAppBundleIDs.map {
