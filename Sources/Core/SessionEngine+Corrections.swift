@@ -235,6 +235,8 @@ extension SessionEngine {
             result.pauseReason = "distractionApp"
             result.pauseBundleID = currentAppBundleID
         }
+        // The reason stays, which is what the pause goes by. The app does not.
+        if !store.isUsageTrackingEnabled { result.pauseBundleID = nil }
         result.awayDecision = lastAwayDecision
         result.shadowAwaySpans = shadowAwaySpans.isEmpty ? nil : shadowAwaySpans
         result.awayDecisions = awayDecisions
