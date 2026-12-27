@@ -331,6 +331,16 @@ enum Pro147StorageChecks: CheckSuite {
             expect(back.append(session("New", hour: 2)) == nil && back.records.count == 2
                    && (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil,
                    "a save with the disk back replaced the link", &problems)
+
+            let whole = (try? JSONEncoder().encode([there, session("Cut", hour: 1)])) ?? Data()
+            let damaged = whole.dropLast(20)
+            try? Data(damaged).write(to: target)
+            let read = SessionArchive(directory: linked, now: { clockStart })
+            let copies = names(in: linked).filter { $0.hasPrefix(SessionArchive.setAsidePrefix) }
+            expect(read.records.map(\.id) == [there.id] && copies.count == 1,
+                   "a damaged file behind a link gave \(read.records.map(\.name)) and \(copies)", &problems)
+            expect(copies.first.flatMap { try? Data(contentsOf: linked.appendingPathComponent($0)) } == Data(damaged),
+                   "the copy set aside from behind a link is not the damaged file", &problems)
             return problems
         }
     }

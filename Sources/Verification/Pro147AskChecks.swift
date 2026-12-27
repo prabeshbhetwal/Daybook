@@ -69,7 +69,8 @@ enum Pro147AskChecks: CheckSuite {
                 == want.interval(now: SelfTest.base, firstDay: SelfTest.base, calendar: calendar)
             expect(same && got?.level == want.level, "“\(text)” was read as \(String(describing: got))", &problems)
         }
-        for text in ["mondays", "nonsense", "31 february", "last tuesday thesis", "", "letzte woche"] {
+        for text in ["mondays", "nonsense", "31 february", "last tuesday thesis", "", "letzte woche",
+                     "august and october", "september and december 2022"] {
             let got = AskRange.asked(text, now: SelfTest.base, calendar: calendar)
             expect(got == nil, "“\(text)” was read as \(String(describing: got))", &problems)
         }
@@ -252,6 +253,18 @@ enum Pro147AskChecks: CheckSuite {
             }
             let found = f.store.askLookup(.focusTotals(.allTime, words: "thes"))
             expect(found.hasPrefix("Sessions matching “thes” in all your history: 3h"), "“thes” says “\(found)”", &problems)
+            let day = f.calendar.date(byAdding: .day, value: -5, to: f.calendar.startOfDay(for: f.clock.value))!
+            let start = f.calendar.date(bySettingHour: 10, minute: 0, second: 0, of: day)!
+            let byItself = SessionRecord(name: "Reading", workType: .deepWork, start: start, end: start.addingTimeInterval(3_600),
+                                         workSeconds: 3_600, isAuto: true)
+            expect(f.engine.archive.append(byItself) == nil, "could not save a session", &problems)
+            for words in ["automatic", "auto-started"] {
+                let got = f.store.askLookup(.focusTotals(.allTime, words: words))
+                expect(got.hasPrefix("Sessions matching “\(words)” in all your history: 1h over 1 session"),
+                       "“\(words)” says “\(got)”", &problems)
+            }
+            let started = f.store.askLookup(.focusTotals(.allTime, words: "started"))
+            expect(started.hasPrefix("No sessions match “started”"), "“started” finds “\(started)”", &problems)
         }
     }
 

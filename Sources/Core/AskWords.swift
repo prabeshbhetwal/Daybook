@@ -48,6 +48,9 @@ enum AskWords {
         return false
     }
 
+    /// The words for a session the app started, as History's search knows them.
+    static let startedByItself: Set<String> = ["auto", "automatic", "auto-started"]
+
     private static let editor = "vscode"
     private static let editorNames = ["visual studio code", "vs code", "vs-code"]
 

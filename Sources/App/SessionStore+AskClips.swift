@@ -178,7 +178,9 @@ extension SessionStore {
         parts += stretches.map(\.name) + (formerNames[hit.threadID] ?? []) + notes
         parts += stretches.map { Self.timeOfDay(max($0.start, hit.day), calendar: calendar) }
         let apps = used + stretches.compactMap(\.detectedApp).map(historyAppName(for:))
-        guard AskWords.all(terms, in: AskWords.text(parts, apps: apps)) else { return nil }
+        // Asked for by how it started, which is no word of the session's own: "started" alone finds no session by it.
+        let named = stretches.contains(where: \.isAuto) ? terms.filter { !AskWords.startedByItself.contains($0) } : terms
+        guard AskWords.all(named, in: AskWords.text(parts, apps: apps)) else { return nil }
         let lines = notes.flatMap { $0.split(whereSeparator: \.isNewline) }
             .map { $0.trimmingCharacters(in: .whitespaces) }
         let line = lines.first { line in

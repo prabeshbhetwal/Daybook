@@ -326,7 +326,8 @@ final class SessionArchive {
             var aside = data.flatMap { Self.existingSetAsideCopy(in: directory, matching: $0) }
             let staging = directory.appendingPathComponent(".sessions-unreadable.partial")
             try? manager.removeItem(at: staging)
-            if aside == nil, (try? manager.copyItem(at: fileURL, to: staging)) != nil {
+            // The bytes, not the file: a copy of a link would point at the file about to be written over.
+            if aside == nil, let data, (try? data.write(to: staging)) != nil {
                 aside = UnreadableFile.setAside(staging, prefix: Self.setAsidePrefix,
                                                 pathExtension: "json", at: now())
             }

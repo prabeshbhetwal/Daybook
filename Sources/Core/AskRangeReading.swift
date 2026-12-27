@@ -57,7 +57,8 @@ extension AskRange {
 
         let parsed = SearchQuery.parse(text, now: now, calendar: calendar, apps: [:], categories: [],
                                        dayFirst: DateFormats.dayComesFirst())
-        guard let interval = parsed.span, parsed.leftover.isEmpty, parsed.weekdays == nil,
+        // Two periods with a gap between them, such as October and December, are no one range.
+        guard let interval = parsed.span, parsed.pieces == nil, parsed.leftover.isEmpty, parsed.weekdays == nil,
               parsed.phrases.allSatisfy({ $0.kind == .period }) else { return nil }
         if text == "last fortnight" {
             return covering(interval, name: "last 14 days", rolling: true, now: now, calendar: calendar)
