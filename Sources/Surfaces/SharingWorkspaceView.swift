@@ -441,6 +441,8 @@ final class SharingWorkspaceModel: ObservableObject {
     }
     /// What the import preview was made from, to make it again when history changes under it.
     private var importSources: SharingWorkspaceFiles.Found<SharingWorkspace.PersonalPayload>?
+    /// The sends already shown, while the folder holds more than one look takes.
+    private var seenSends: Set<String> = []
     @Published var teamPreview: SharingWorkspace.TeamSharePreview?
     @Published var contributions: [(file: String, payload: SharingWorkspace.TeamPayload)] = []
     @Published var status: String? {
@@ -537,10 +539,18 @@ final class SharingWorkspaceModel: ObservableObject {
 
     func confirmExport() {
         guard let preview = exportPreview else { return }
-        let error = store.sendPersonalSync(preview)
+        var left: [String] = []
+        let error = store.sendPersonalSync(preview, leaving: &left)
         if error == nil { exportPreview = nil }
         refreshImportState(after: error)
-        report(error, success: "Completed sessions were written to the personal folder.")
+        report(error ?? Self.leftBehind(left), success: "Completed sessions were written to the personal folder.")
+    }
+
+    /// The send went out, and something of an earlier one is still there to be read; nil when nothing is.
+    static func leftBehind(_ names: [String]) -> String? {
+        guard !names.isEmpty else { return nil }
+        let one = names.count == 1
+        return "Completed sessions were sent, but \(one ? "an older file" : "\(names.count) older files") could not be removed and may still hold sessions or notes you have since changed or removed: \(names.joined(separator: ", ")). Unlock and delete \(one ? "it" : "them") in Finder, in “\(SharingWorkspace.personalFolderName)”, or send again to retry."
     }
 
     func cancelExport() {
@@ -572,11 +582,11 @@ final class SharingWorkspaceModel: ObservableObject {
             report(failure, success: "")
             return
         }
-        let writerID = settings.personalWriterID
+        let writerID = settings.personalWriterID, seenSends = self.seenSends
         DispatchQueue.global(qos: .userInitiated).async {
             let result: (SharingWorkspaceFiles.Found<SharingWorkspace.PersonalPayload>?, String?)
             do {
-                let files = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: folder, excludingWriter: writerID)
+                let files = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: folder, excludingWriter: writerID, skipping: seenSends)
                 result = files.files.isEmpty
                     ? (nil, "No other Mac’s personal sync file is in that folder yet.")
                     : (files, nil)
@@ -586,6 +596,7 @@ final class SharingWorkspaceModel: ObservableObject {
             DispatchQueue.main.async {
                 self.isBusy = false
                 guard self.importGeneration == request, self.includeNotes == includeNotes else { return }
+                self.seenSends = result.0?.next ?? []
                 if let found = result.0 {
                     self.importSources = found
                     self.importPreview = self.store.previewPersonalImport(payloads: found.files, includeNotes: includeNotes,
@@ -605,7 +616,7 @@ final class SharingWorkspaceModel: ObservableObject {
             let fresh = store.previewPersonalImport(payloads: found.files, includeNotes: preview.includeNotes,
                                                     skippedFiles: found.skipped)
             importPreview = SharingWorkspace.carryingChoices(from: preview, to: fresh)
-            report(nil, success: "Your history changed while this preview was open, so it was made again with your choices kept. Check it, then confirm.")
+            report(nil, success: "Something here changed while this preview was open, so it was made again. Your choices are kept, except about what changed. Check it, then confirm.")
             return
         }
         if !preview.canApply, preview.settlesConflict {
@@ -791,8 +802,8 @@ final class SharingWorkspaceModel: ObservableObject {
     static func focusRuleLine(_ offer: SharingWorkspace.FocusRuleOffer) -> String {
         let counts = offer.category.countsTowardFocus
         let other = counts ? "counts as focus" : "does not count as focus"
-        let here = offer.countsHere == counts ? "This Mac agrees now, but not for every earlier day."
-            : offer.countsHere ? "Here it counts." : "Here it does not."
+        let here = offer.here.counts == counts ? "This Mac agrees now, but not for every earlier day."
+            : offer.here.counts ? "Here it counts." : "Here it does not."
         return "On your other Mac, \(offer.name) \(other)\(since(offer.category)). \(here) Using that rule here changes earlier days’ totals too, and Undo Last Import does not bring this Mac’s rule back."
     }
 

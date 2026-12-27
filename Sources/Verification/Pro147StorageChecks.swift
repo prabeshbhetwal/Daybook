@@ -20,6 +20,7 @@ enum Pro147StorageChecks: CheckSuite {
         ("A history past two megabytes goes to the other Mac whole, in files earlier versions can open", largeSync),
         ("A sync folder still copying shows what has arrived and says more is coming", partialSync),
         ("A long send that fails or does not fit leaves the last one whole", failedSendKeepsLast),
+        ("Sends that are too much to read at once are read whole, one after another", sendsReadInTurn),
         ("A session removed on one Mac stays removed, and is offered for removal on the other", removalTravels),
         ("Removing the last session can be sent, and takes its name out of the folder", lastRemovalIsSent),
         ("A removal from another Mac names the note it takes, and spares a session that is running again", removalAsksAboutNote),
@@ -580,8 +581,21 @@ enum Pro147StorageChecks: CheckSuite {
                    "sessions or notes were lost on the way", &problems)
             expect(b.store.undoPersonalImport() == nil && b.store.engine.archive.records.isEmpty, "a long import cannot be undone", &problems)
 
-            // A shorter history later leaves none of the old parts behind.
+            // An old part that cannot be removed is named beside the send that went out, and goes with a later one.
             _ = a.store.engine.archive.edit(removing: Array(records.dropFirst(10)))
+            let locked = files.first(where: { $0.hasPrefix(SharingWorkspace.extraFilePrefix) }) ?? ""
+            let lockedPath = root.appendingPathComponent(locked).path
+            try? FileManager.default.setAttributes([.immutable: true], ofItemAtPath: lockedPath)
+            defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: lockedPath) }
+            guard let out = a.store.previewPersonalExport(includeNotes: true).0 else { return problems + ["no preview of the shorter history"] }
+            var left: [String] = []
+            let refused = a.store.sendPersonalSync(out, leaving: &left)
+            expect(refused == nil && left == [locked] && SharingWorkspaceModel.leftBehind(left)?.contains(locked) == true
+                   && SharingWorkspaceModel.leftBehind([]) == nil,
+                   "a part that stayed was reported as \(left), the send as \(refused ?? "sent")", &problems)
+            try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: lockedPath)
+
+            // A shorter history later leaves none of the old parts behind.
             expect(send(a, to: shared) == nil && names(in: root).count == 1, "old parts stayed: \(names(in: root))", &problems)
             return problems
         }
@@ -610,8 +624,23 @@ enum Pro147StorageChecks: CheckSuite {
                     payloads: try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil).files,
                     archiveRevision: 0, metadataRevision: 0, includeNotes: false)
             }
-            // The next send has got as far as its second file: the send before still counts, whole.
             let next = try SharingWorkspace.files(for: full(clockStart.addingTimeInterval(60)))
+            // A Mac's first send whose first file is not there yet: it may still fail, so nothing of it is offered.
+            let early = folder(), earlyRoot = SharingWorkspaceFiles.personalRoot(in: early)
+            try FileManager.default.createDirectory(at: earlyRoot, withIntermediateDirectories: true)
+            for file in next.dropFirst() { try file.data.write(to: earlyRoot.appendingPathComponent(file.name)) }
+            do {
+                let found = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: early, excludingWriter: nil)
+                problems.append("\(found.files.count) files of a send without its first were read")
+            } catch {
+                expect(error.localizedDescription.contains("still arriving"), "a send on its way reads “\(error.localizedDescription)”", &problems)
+            }
+            let loose = try next.dropFirst().map { (file: $0.name, payload: try SharingWorkspace.decodePersonal($0.data).get()) }
+            let offered = SharingWorkspace.previewPersonalImport(localRecords: [], localNotes: [:], payloads: loose, archiveRevision: 0,
+                                                                 metadataRevision: 0, includeNotes: true)
+            expect(offered.items.isEmpty && !offered.canApply && offered.notices.count == 1,
+                   "a send without its first file offered \(offered.items.count) sessions, \(offered.notices)", &problems)
+            // The next send has got as far as its second file: the send before still counts, whole.
             try next[1].data.write(to: root.appendingPathComponent(next[1].name))
             let before = try look()
             expect(before.items.count == records.count && before.problems.isEmpty && before.notices.isEmpty,
@@ -644,7 +673,6 @@ enum Pro147StorageChecks: CheckSuite {
         do {
             try SharingWorkspaceFiles.writePersonal(first, chosenFolder: shared)
             let sent = state()
-            let size = sent.values.reduce(0) { $0 + $1.count }
             guard sent.count > 2 else { return ["the fixture takes \(sent.count) files"] }
 
             // A second name for the first file makes the last write of the next send refuse.
@@ -660,7 +688,7 @@ enum Pro147StorageChecks: CheckSuite {
             expect(preview.items.count == records.count && preview.notes.count == records.count && preview.notices.isEmpty,
                    "after a failed send \(preview.items.count) sessions and \(preview.notes.count) notes read, \(preview.notices)", &problems)
 
-            // More than another Mac reads at once is refused before a file is touched, other Macs' files counted.
+            // More than another Mac reads at once is refused before a file is touched.
             do {
                 try SharingWorkspaceFiles.writePersonal(second, chosenFolder: shared, budget: 2_500_000)
                 problems.append("a send past the limit went out")
@@ -668,14 +696,46 @@ enum Pro147StorageChecks: CheckSuite {
                 expect(error.localizedDescription.contains("Nothing was sent") && error.localizedDescription.contains("without notes"),
                        "the refusal reads “\(error.localizedDescription)”", &problems)
             }
-            let other = payload([sessions[0]])
-            expect((try? SharingWorkspaceFiles.writePersonal(other, chosenFolder: shared, budget: size)) == nil,
-                   "another Mac's send took the folder past the limit", &problems)
             expect(state() == sent, "a refused send changed the folder: \(names(in: root))", &problems)
 
             try SharingWorkspaceFiles.writePersonal(second, chosenFolder: shared)
             let left = Set(names(in: root)).intersection(sent.keys)
             expect(left == [lead.lastPathComponent], "files of the send before stayed: \(left)", &problems)
+        } catch { problems.append("the fixture failed: \(error)") }
+        return problems
+    }
+
+    private static func sendsReadInTurn() -> [String] {
+        var problems: [String] = []
+        let (records, notes) = longHistory()
+        let shared = folder()
+        // Two Macs that had not seen each other's files: each send fits a reading, and both together do not.
+        do {
+            for half in [records.prefix(3_000), records.suffix(3_000)] {
+                try SharingWorkspaceFiles.writePersonal(
+                    payload(half.map(SharingWorkspace.portable), notes: half.map { .init(recordID: $0.id, text: notes[$0.id] ?? "") }),
+                    chosenFolder: shared, budget: 3_000_000)
+            }
+            expect(names(in: SharingWorkspaceFiles.personalRoot(in: shared)).count == 4, "the fixture is not two sends of two files", &problems)
+            var skipping: Set<String> = []
+            var read = Set<UUID>()
+            for turn in 1...2 {
+                let found = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil, skipping: skipping,
+                                                                        budget: 3_000_000)
+                let preview = SharingWorkspace.previewPersonalImport(
+                    localRecords: [], localNotes: [:], payloads: found.files, archiveRevision: 0, metadataRevision: 0,
+                    includeNotes: true, skippedFiles: found.skipped)
+                expect(preview.items.count == 3_000 && preview.notes.count == 3_000 && preview.canApply,
+                       "reading \(turn) gave \(preview.items.count) sessions and \(preview.notes.count) notes", &problems)
+                expect(found.next.isEmpty == (turn == 2) && preview.notices.count == (turn == 1 ? 1 : 0)
+                       && preview.notices.allSatisfy { $0.contains("Look for Updates again") },
+                       "reading \(turn) says \(preview.notices), \(found.next.count) to pass over", &problems)
+                read.formUnion(preview.items.map(\.sessionID))
+                skipping = found.next
+            }
+            expect(read == Set(records.map(\.id)), "\(read.count) of \(records.count) sessions were ever offered", &problems)
+            let whole = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil)
+            expect(whole.files.count == 4 && whole.next.isEmpty && whole.skipped.isEmpty, "a folder that fits was read in turns", &problems)
         } catch { problems.append("the fixture failed: \(error)") }
         return problems
     }
@@ -875,6 +935,19 @@ enum Pro147StorageChecks: CheckSuite {
             for index in second.focusRules.indices { second.focusRules[index].isAccepted = true }
             expect(SharingWorkspace.carryingChoices(from: second, to: second).focusRules == second.focusRules && second.canApply,
                    "an accepted rule was not kept", &problems)
+            // Learning is changed here after that was accepted: it counts now as it did, and yesterday's days do not.
+            var edited = learning
+            edited.countsTowardFocus = true
+            edited.focusRuleChanges = [FocusRuleChange(from: today, countedBefore: false)]
+            b.store.engine.store.workTypeDefinitions = mine.filter { $0.id != learning.id } + [edited]
+            expect(b.store.applyPersonalImport(second)?.contains("Learning") == true
+                   && b.store.engine.store.workTypeDefinitions.contains(edited),
+                   "an old acceptance replaced a newer rule on this Mac", &problems)
+            if let fresh = look(b, in: shared) {
+                let kept = SharingWorkspace.carryingChoices(from: second, to: fresh).focusRules.filter(\.isAccepted).map(\.name)
+                expect(kept == ["Errands"], "accepted rules carried on: \(kept)", &problems)
+            }
+            b.store.engine.store.workTypeDefinitions = mine
             if let failure = b.store.applyPersonalImport(second) { problems.append("the rules were not taken: \(failure)") }
             expect(focused() == ["Today", "Yesterday"], "after taking the rules these count: \(focused())", &problems)
             expect(look(b, in: shared)?.focusRules.isEmpty == true, "a rule both Macs have was asked about again", &problems)

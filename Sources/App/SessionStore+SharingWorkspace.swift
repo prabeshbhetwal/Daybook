@@ -121,6 +121,12 @@ extension SessionStore {
     }
 
     func sendPersonalSync(_ preview: SharingWorkspace.PersonalExportPreview) -> String? {
+        var left: [String] = []
+        return sendPersonalSync(preview, leaving: &left)
+    }
+
+    /// The same. `left` names the files of earlier sends that could not be removed after this one went out.
+    func sendPersonalSync(_ preview: SharingWorkspace.PersonalExportPreview, leaving left: inout [String]) -> String? {
         if let failure = recoverSharingIfNeeded() { return failure }
         let loaded = sharingSettings()
         guard let settings = loaded.0 else { return loaded.1 }
@@ -154,7 +160,7 @@ extension SessionStore {
             return "A category changed after this preview. Preview the export again."
         }
         do {
-            try SharingWorkspaceFiles.writePersonal(preview.payload, chosenFolder: folder, expectedIdentity: preview.destinationIdentity)
+            left = try SharingWorkspaceFiles.writePersonal(preview.payload, chosenFolder: folder, expectedIdentity: preview.destinationIdentity)
             return nil
         } catch {
             return error.localizedDescription
@@ -214,6 +220,12 @@ extension SessionStore {
             $0.kind == .removeLocal && $0.choice != .skip && $0.local?.threadID == engine.activeThreadID
         }) {
             return "“\(continued.local?.name ?? "")” is running again, so it stays. Look for updates again."
+        }
+        // An accepted rule replaces the one it was shown against, and no other.
+        if let changed = preview.focusRules.first(where: {
+            $0.isAccepted && SharingWorkspace.FocusRule(WorkTypeCatalog.shared.definition(for: WorkType(rawValue: $0.id))) != $0.here
+        }) {
+            return "Whether \(changed.name) counts as focus changed after this preview. Look for updates again."
         }
         return SharingWorkspace.previewStillCurrent(preview,
                                              records: engine.archive.records,
