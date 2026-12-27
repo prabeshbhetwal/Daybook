@@ -1,9 +1,9 @@
 import CryptoKit
 import Foundation
 
-/// What personal sync carries beside the sessions, and how a long history is cut into files. Each file is a
-/// whole version 1 file: Daybook 1.17 and earlier read the sessions in it and pass over the keys added
-/// since, up to the size they allow, past which they say so.
+/// What personal sync carries beside the sessions, and how a long history is cut into files. The first file is
+/// a whole version 1 file under the name every version has used: Daybook 1.17 and earlier read the newest
+/// sessions in it and pass over the keys added since. The others have names those versions pass over.
 extension SharingWorkspace {
     /// A session taken out of one Mac's history. The fingerprint says which version was taken out, so a copy
     /// that was edited since is never treated as the removed one.
@@ -133,6 +133,8 @@ extension SharingWorkspace {
     /// The files `payload` is written as: one when it fits, as every version has written it, and otherwise
     /// as many as it takes, each small enough for every version to open. The first holds everything that is
     /// not a session or its note.
+    ///
+    /// The others are named for this send alone, so writing them touches nothing of the send before.
     static func files(for payload: PersonalPayload) throws -> [(name: String, data: Data)] {
         let encoder = encoder()
         if payload.sessions.count <= maxSessions, payload.notes.count <= maxNotes {
@@ -141,15 +143,18 @@ extension SharingWorkspace {
                 return [(personalFileName(writerID: payload.writerID), whole)]
             }
         }
+        let send = String(UUID().uuidString.lowercased().filter { $0 != "-" }.prefix(16))
         var head = payload
         head.sessions = []
         head.notes = []
+        head.send = send
         head.part = maxFilesInFolder
         head.parts = maxFilesInFolder
         let notes = Dictionary(payload.notes.map { ($0.recordID, $0) }, uniquingKeysWith: { first, _ in first })
         var groups: [(sessions: [PersonalSession], notes: [PersonalNote])] = [([], [])]
         var size = try encoder.encode(head).count
-        for session in payload.sessions {
+        // Newest first, so a version that reads only the first file has the days people look at.
+        for session in payload.sessions.sorted(by: { $0.start > $1.start }) {
             let note = notes[session.id]
             var cost = try encoder.encode(session).count + 1
             if let note { cost += try encoder.encode(note).count + 1 }
@@ -162,12 +167,13 @@ extension SharingWorkspace {
             groups[groups.count - 1].sessions.append(session)
             if let note { groups[groups.count - 1].notes.append(note) }
         }
-        guard groups.count <= maxFilesInFolder else { throw SharingWorkspaceError.tooLarge }
+        guard groups.count <= maxFilesInFolder else { throw tooMuchForOneFolder(hasNotes: !payload.notes.isEmpty) }
         return try groups.enumerated().map { index, group in
             var part = PersonalPayload(format: payload.format, version: payload.version, writerID: payload.writerID,
                                        exportedAt: payload.exportedAt, sessions: group.sessions, notes: group.notes)
             part.part = index + 1
             part.parts = groups.count
+            part.send = send
             part.machine = payload.machine
             if index == 0 {
                 part.categories = payload.categories
@@ -176,57 +182,50 @@ extension SharingWorkspace {
             if let problem = validatePersonal(part) { throw SharingWorkspaceError.invalid(problem) }
             let data = try encoder.encode(part)
             guard data.count <= maxFileBytes else { throw SharingWorkspaceError.tooLarge }
-            return (personalFileName(writerID: payload.writerID, part: index + 1), data)
+            let name = index == 0 ? personalFileName(writerID: payload.writerID)
+                : partPrefix(writerID: payload.writerID, send: send) + "\(index + 1)" + fileSuffix
+            return (name, data)
         }
     }
 
-    /// One history per Mac out of the files found. A folder still copying can hold parts of two sends: when
-    /// the newest is all there the rest is passed over, and until then the newest version of each session
-    /// counts and the notice says that more is coming.
+    static func tooMuchForOneFolder(hasNotes: Bool) -> SharingWorkspaceError {
+        .invalid("With this send the folder would hold more than another Mac can read (\(maxAggregateReadBytes / 1_000_000) MB). Nothing was sent, and the last send is still there."
+                 + (hasNotes ? " Try again without notes." : ""))
+    }
+
+    /// One send per Mac out of the files found: the one its first file names. While some of that send's files
+    /// are missing, the notice says that more is coming.
     static func resolvingParts(_ files: [(file: String, payload: PersonalPayload)])
         -> (files: [(file: String, payload: PersonalPayload)], notices: [String]) {
-        var result: [Int: PersonalPayload] = [:]
+        var used = Set<Int>()
         var isArriving = false
         for (_, indices) in Dictionary(grouping: files.indices, by: { files[$0].payload.writerID }) {
-            let latest = indices.map { files[$0].payload.exportedAt }.max()
-            let current = indices.filter { files[$0].payload.exportedAt == latest }
-            let count = files[current[0]].payload.parts ?? 1
+            let firsts = indices.filter { (files[$0].payload.part ?? 1) == 1 }
+            guard let lead = (firsts.isEmpty ? indices : firsts)
+                .max(by: { files[$0].payload.exportedAt < files[$1].payload.exportedAt }) else { continue }
+            let head = files[lead].payload
+            let current = indices.filter {
+                files[$0].payload.exportedAt == head.exportedAt && files[$0].payload.send == head.send
+            }
+            let count = head.parts ?? 1
             let found = Set(current.map { files[$0].payload.part ?? 1 })
-            if (1...maxFilesInFolder).contains(count), found.isSuperset(of: 1...count) {
-                for index in current { result[index] = files[index].payload }
-                continue
-            }
-            isArriving = true
-            var seen = Set<UUID>()
-            let newestFirst = indices.sorted {
-                (files[$0].payload.exportedAt, files[$1].file) > (files[$1].payload.exportedAt, files[$0].file)
-            }
-            for index in newestFirst {
-                var payload = files[index].payload
-                payload.sessions = payload.sessions.filter { seen.insert($0.id).inserted }
-                let kept = Set(payload.sessions.map(\.id))
-                payload.notes = payload.notes.filter { kept.contains($0.recordID) }
-                if payload.exportedAt != latest { payload.removed = nil }
-                result[index] = payload
-            }
+            if !(1...maxFilesInFolder).contains(count) || !found.isSuperset(of: 1...count) { isArriving = true }
+            used.formUnion(current)
         }
         let notices = isArriving
             ? ["Another Mac’s history is still arriving in this folder, so some of its sessions aren’t listed yet. Look for updates again later."]
             : []
-        return (files.indices.compactMap { index in result[index].map { (files[index].file, $0) } }, notices)
+        return (files.indices.filter(used.contains).map { files[$0] }, notices)
     }
 
-    static func personalFileName(writerID: UUID, part: Int) -> String {
-        part == 1 ? personalFileName(writerID: writerID)
-            : personalFilePrefix + writerID.uuidString.lowercased() + "-\(part)" + fileSuffix
+    /// What the names of `writerID`'s files after the first start with. Not `personal-`: Daybook 1.17 and
+    /// earlier read every file named so, and would take one of their own Mac's for another's.
+    static func partPrefix(writerID: UUID, send: String? = nil) -> String {
+        extraFilePrefix + writerID.uuidString.lowercased() + "-" + (send.map { $0 + "-" } ?? "")
     }
 
-    /// Which part of `writerID`'s history a file name is for; nil for another Mac's file.
-    static func part(named name: String, writerID: UUID) -> Int? {
-        if name == personalFileName(writerID: writerID) { return 1 }
-        let stem = personalFilePrefix + writerID.uuidString.lowercased() + "-"
-        guard name.hasPrefix(stem), name.hasSuffix(fileSuffix),
-              let part = Int(name.dropFirst(stem.count).dropLast(fileSuffix.count)), part > 1 else { return nil }
-        return part
+    /// Whether a file name is one of `writerID`'s.
+    static func isPersonalFile(_ name: String, of writerID: UUID) -> Bool {
+        name == personalFileName(writerID: writerID) || name.hasPrefix(partPrefix(writerID: writerID))
     }
 }

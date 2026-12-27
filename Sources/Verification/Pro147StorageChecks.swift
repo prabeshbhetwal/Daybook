@@ -19,6 +19,7 @@ enum Pro147StorageChecks: CheckSuite {
         ("Backup clean-up leaves another Mac's backups alone", pruneKeepsOtherMacs),
         ("A history past two megabytes goes to the other Mac whole, in files earlier versions can open", largeSync),
         ("A sync folder still copying shows what has arrived and says more is coming", partialSync),
+        ("A long send that fails or does not fit leaves the last one whole", failedSendKeepsLast),
         ("A session removed on one Mac stays removed, and is offered for removal on the other", removalTravels),
         ("A synced category keeps its name and stays out of focus", categoryTravels),
         ("A settled sync conflict does not return, and keeping both makes one copy", conflictsSettle),
@@ -596,21 +597,82 @@ enum Pro147StorageChecks: CheckSuite {
             try SharingWorkspaceFiles.writePersonal(full(clockStart), chosenFolder: shared)
             let parts = names(in: root)
             guard parts.count > 2 else { return ["the fixture takes \(parts.count) files"] }
-            // The next send has got as far as its second part, and another part has not arrived.
+            // Daybook 1.17 reads what this filter lets through as other Macs' history, all but its own first file.
+            let read = parts.filter { $0.hasPrefix("personal-") && $0.hasSuffix(".json") }
+            expect(read == [SharingWorkspace.personalFileName(writerID: writer)] && parts.count <= 40,
+                   "an earlier version would read \(read) of \(parts.count) files", &problems)
+            func look() throws -> SharingWorkspace.ImportPreview {
+                SharingWorkspace.previewPersonalImport(
+                    localRecords: [], localNotes: [:],
+                    payloads: try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil).files,
+                    archiveRevision: 0, metadataRevision: 0, includeNotes: false)
+            }
+            // The next send has got as far as its second file: the send before still counts, whole.
             let next = try SharingWorkspace.files(for: full(clockStart.addingTimeInterval(60)))
             try next[1].data.write(to: root.appendingPathComponent(next[1].name))
-            let mixed = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil)
-            let both = SharingWorkspace.previewPersonalImport(localRecords: [], localNotes: [:], payloads: mixed.files,
-                                                              archiveRevision: 0, metadataRevision: 0, includeNotes: false)
-            expect(both.items.count == records.count && both.problems.isEmpty && both.notices.count == 1,
-                   "half of a send gave \(both.items.count) sessions, \(both.problems), \(both.notices)", &problems)
-            try FileManager.default.removeItem(at: root.appendingPathComponent(next[2].name))
-            let short = SharingWorkspace.previewPersonalImport(
-                localRecords: [], localNotes: [:],
-                payloads: try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil).files,
-                archiveRevision: 0, metadataRevision: 0, includeNotes: false)
+            let before = try look()
+            expect(before.items.count == records.count && before.problems.isEmpty && before.notices.isEmpty,
+                   "a send not finished gave \(before.items.count) sessions, \(before.problems), \(before.notices)", &problems)
+            // Its first file is here, and its last is not.
+            try next[0].data.write(to: root.appendingPathComponent(next[0].name))
+            let short = try look()
             expect(!short.items.isEmpty && short.items.count < records.count && short.problems.isEmpty && short.notices.count == 1,
                    "a missing part gave \(short.items.count) sessions, \(short.problems), \(short.notices)", &problems)
+            for file in next.dropFirst(2) { try file.data.write(to: root.appendingPathComponent(file.name)) }
+            let after = try look()
+            expect(after.items.count == records.count && after.problems.isEmpty && after.notices.isEmpty,
+                   "a finished send gave \(after.items.count) sessions, \(after.problems), \(after.notices)", &problems)
+        } catch { problems.append("the fixture failed: \(error)") }
+        return problems
+    }
+
+    private static func failedSendKeepsLast() -> [String] {
+        var problems: [String] = []
+        let (records, notes) = longHistory()
+        let writer = UUID(), shared = folder()
+        let root = SharingWorkspaceFiles.personalRoot(in: shared)
+        let sessions = records.map(SharingWorkspace.portable)
+        let first = payload(sessions, notes: records.map { .init(recordID: $0.id, text: notes[$0.id] ?? "") }, writer: writer)
+        // Without the newest half of its notes the next send moves sessions from one file to another.
+        let second = payload(sessions, notes: Array(first.notes.suffix(3_000)), writer: writer, at: clockStart.addingTimeInterval(60))
+        func state() -> [String: Data] {
+            Dictionary(uniqueKeysWithValues: names(in: root).map { ($0, (try? Data(contentsOf: root.appendingPathComponent($0))) ?? Data()) })
+        }
+        do {
+            try SharingWorkspaceFiles.writePersonal(first, chosenFolder: shared)
+            let sent = state()
+            let size = sent.values.reduce(0) { $0 + $1.count }
+            guard sent.count > 2 else { return ["the fixture takes \(sent.count) files"] }
+
+            // A second name for the first file makes the last write of the next send refuse.
+            let lead = root.appendingPathComponent(SharingWorkspace.personalFileName(writerID: writer))
+            let link = folder().appendingPathComponent("held.json")
+            try FileManager.default.linkItem(at: lead, to: link)
+            let failed = (try? SharingWorkspaceFiles.writePersonal(second, chosenFolder: shared)) == nil
+            try FileManager.default.removeItem(at: link)
+            expect(failed && state() == sent, "a send that failed changed the folder: \(names(in: root))", &problems)
+            let found = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil)
+            let preview = SharingWorkspace.previewPersonalImport(localRecords: [], localNotes: [:], payloads: found.files,
+                                                                 archiveRevision: 0, metadataRevision: 0, includeNotes: true)
+            expect(preview.items.count == records.count && preview.notes.count == records.count && preview.notices.isEmpty,
+                   "after a failed send \(preview.items.count) sessions and \(preview.notes.count) notes read, \(preview.notices)", &problems)
+
+            // More than another Mac reads at once is refused before a file is touched, other Macs' files counted.
+            do {
+                try SharingWorkspaceFiles.writePersonal(second, chosenFolder: shared, budget: 2_500_000)
+                problems.append("a send past the limit went out")
+            } catch {
+                expect(error.localizedDescription.contains("Nothing was sent") && error.localizedDescription.contains("without notes"),
+                       "the refusal reads “\(error.localizedDescription)”", &problems)
+            }
+            let other = payload([sessions[0]])
+            expect((try? SharingWorkspaceFiles.writePersonal(other, chosenFolder: shared, budget: size)) == nil,
+                   "another Mac's send took the folder past the limit", &problems)
+            expect(state() == sent, "a refused send changed the folder: \(names(in: root))", &problems)
+
+            try SharingWorkspaceFiles.writePersonal(second, chosenFolder: shared)
+            let left = Set(names(in: root)).intersection(sent.keys)
+            expect(left == [lead.lastPathComponent], "files of the send before stayed: \(left)", &problems)
         } catch { problems.append("the fixture failed: \(error)") }
         return problems
     }

@@ -12,6 +12,8 @@ enum SharingWorkspace {
     static let undoFileName = "sharing-undo.json"
     static let pendingFileName = "sharing-pending.json"
     static let personalFilePrefix = "personal-"
+    /// The second file of a long history and those after it (`partPrefix(writerID:send:)`).
+    static let extraFilePrefix = "history-"
     static let teamFilePrefix = "share-"
     static let fileSuffix = ".json"
 
@@ -80,6 +82,8 @@ enum SharingWorkspace {
         /// Where this file stands when a history takes several. Nil when it is all in one.
         var part: Int? = nil
         var parts: Int? = nil
+        /// Which send this file belongs to when it takes several, as in the names of the others.
+        var send: String? = nil
         /// A one-way tag of the Mac that wrote it, so two that started from one copied folder are told apart.
         var machine: String? = nil
         var categories: [PersonalCategory]? = nil
@@ -1067,7 +1071,8 @@ enum SharingWorkspace {
     }
 
     static func isPersonalFileName(_ name: String) -> Bool {
-        name.hasPrefix(personalFilePrefix) && name.hasSuffix(fileSuffix) && isSafeFileName(name)
+        (name.hasPrefix(personalFilePrefix) || name.hasPrefix(extraFilePrefix)) && name.hasSuffix(fileSuffix)
+            && isSafeFileName(name)
     }
 
     static func isTeamFileName(_ name: String) -> Bool {
