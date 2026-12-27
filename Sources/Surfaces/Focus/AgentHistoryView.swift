@@ -63,13 +63,8 @@ struct AgentHistoryView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Text("Agent history")
-                .font(Tokens.Typography.title)
-                .accessibilityAddTraits(.isHeader)
-            Text("Observed, declared and unknown agent time, kept apart from your coding.")
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
+            // The sheet's own bar says Agent History; a second title under it
+            // was the same words twice.
             Picker("Period", selection: $scope) {
                 ForEach(AgentHistoryScope.allCases, id: \.self) { item in
                     Text(item.title).tag(item)
@@ -171,12 +166,8 @@ struct AgentHistoryView: View {
                     Text(outstandingPhrase(summary.outstandingWaitCount))
                         .font(Tokens.Typography.body)
                 }
-            } else {
-                Text("Daybook does not know when you last left or locked this Mac.")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
             }
+            // With no departure recorded the notes say so, once.
             ForEach(summary.unknownNotes, id: \.self) { note in
                 Text(note)
                     .font(Tokens.Typography.caption)

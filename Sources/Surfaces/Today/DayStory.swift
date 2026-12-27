@@ -131,7 +131,8 @@ struct DayStory: View {
     /// folded quiet runs, and the app use inside those runs, so Expand all
     /// leaves nothing closed.
     static func expandableIDs(in entries: [StoryTimelineItem], fold: Int = FocusConstants.defaultQuietFold,
-                              hasMacAccount: Bool = false) -> [String] {
+                              hasMacAccount: Bool = false,
+                              isExplained: (DateInterval) -> Bool = { _ in false }) -> [String] {
         // "What the Mac did" sits under the story and opens with it.
         var ids: [String] = hasMacAccount ? [macAccountKey] : []
         for row in entries.groupingQuietRuns(minimumRun: fold == 0 ? Int.max : max(2, fold)) {
@@ -139,7 +140,8 @@ struct DayStory: View {
             case .item(let item):
                 if case .moment(.entry(.session)) = item { ids.append(item.id) }
                 if case .moment(.appUse) = item { ids.append(item.id) }
-                if case .moment(.unrecorded(_, let reason)) = item, StoryGapCard.unfolds(reason) {
+                if case .moment(.unrecorded(let span, let reason)) = item,
+                   StoryGapCard.unfolds(reason, isExplained: isExplained(span)) {
                     ids.append(item.id)
                 }
             case .machineRun(let run):
@@ -148,7 +150,8 @@ struct DayStory: View {
                 ids.append("quiet-" + run.id)
                 for moment in run.moments {
                     if case .appUse = moment { ids.append(StoryTimelineItem.moment(moment).id) }
-                    if case .unrecorded(_, let reason) = moment, StoryGapCard.unfolds(reason) {
+                    if case .unrecorded(let span, let reason) = moment,
+                       StoryGapCard.unfolds(reason, isExplained: isExplained(span)) {
                         ids.append(StoryTimelineItem.moment(moment).id)
                     }
                 }
@@ -309,7 +312,9 @@ struct DayStory: View {
         let key = "quiet-" + run.id
         let isOpen = opened.ids.contains(key)
         let power = run.span.flatMap { store.ambientPowerSummary(within: $0, trace: trace) }
-        storyRow(time: run.moments.first?.start ?? store.selectedDay,
+        // The run's own start, as every other row shows: the newest stretch
+        // comes first, and its start read hours too late.
+        storyRow(time: run.span?.start ?? store.selectedDay,
                  tint: .secondary, dotSize: 5.zoomed, isFirst: isFirst, isLast: isLast) { // ink: quiet, a dot on the story's rule
             Button { toggle(key) } label: {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {

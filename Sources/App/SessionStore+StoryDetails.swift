@@ -274,6 +274,10 @@ extension SessionStore {
                 default: return false
                 }
             }), case .entry(let entry) = match {
+                // A renamed break keeps its own row, which now reads its name
+                // and offers the Undo; a notice in its place hid the name, the
+                // length and the menu, and took it out of its session.
+                if case .rest = entry, case .rename = correction.correction { continue }
                 let end: Date
                 switch entry {
                 case .session(let session): end = session.end
@@ -311,5 +315,15 @@ extension SessionStore {
             if lhs.isLive != rhs.isLive { return lhs.isLive }
             return lhs.start == rhs.start ? lhs.id < rhs.id : lhs.start > rhs.start
         }
+    }
+
+    /// The rename a break's own row can undo: the last change made to the
+    /// break, when that change named it. Nil once something else changed it.
+    func breakRenameCorrectionID(recordID: UUID) -> UUID? {
+        guard !corrections.isEmpty, let record = legacyBreakRecord(id: recordID),
+              let latest = corrections.last(where: { $0.threadID == record.threadID }),
+              case .rename = latest.correction,
+              latest.targetRecordIDs.map({ $0.contains(recordID) }) ?? true else { return nil }
+        return latest.id
     }
 }

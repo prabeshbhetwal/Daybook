@@ -119,11 +119,14 @@ struct DayStoryColumn: View {
     @ObservedObject var store: SessionStore
     var nameSuggester: NameSuggester? = nil
     var settings: SettingsModel? = nil
+    /// Opens the review of today.
+    var onReview: (() -> Void)? = nil
 
     var body: some View {
         ProjectedDayStoryColumn(store: store,
                                 projection: store.storyDayProjection(on: store.selectedDay),
-                                context: .main, nameSuggester: nameSuggester, settings: settings)
+                                context: .main, nameSuggester: nameSuggester, settings: settings,
+                                onReview: store.isToday ? onReview : nil)
     }
 }
 
@@ -143,6 +146,9 @@ struct ProjectedDayStoryColumn: View {
     var isHistory = false
     var nameSuggester: NameSuggester? = nil
     var settings: SettingsModel? = nil
+    /// Offered beside the date: under the timeline it moved further away with
+    /// every session.
+    var onReview: (() -> Void)? = nil
     @StateObject private var disclosure = StoryDisclosureState()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openWindow) private var openWindow
@@ -159,10 +165,11 @@ struct ProjectedDayStoryColumn: View {
     }
 
     var body: some View {
-        // Expand all includes the measurement disclosure.
-        let expandable = (projection.summaryFacts.isEmpty ? [] : [Self.summaryKey])
-            + DayStory.expandableIDs(in: projection.chronology, fold: store.engine.store.quietFold,
-                                     hasMacAccount: store.macAccount(on: projection.date) != nil)
+        // Expand All opens the day's own cards. How it was measured is help
+        // text, and opens only from its own button.
+        let expandable = DayStory.expandableIDs(in: projection.chronology, fold: store.engine.store.quietFold,
+                                                hasMacAccount: store.macAccount(on: projection.date) != nil,
+                                                isExplained: { store.gapAnatomy(of: $0).isExplained })
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
             if let note = projection.integrityNote { IntegrityNotice(note) }
             if !store.isTrackingEnabled, Calendar.current.isDateInToday(projection.date) {
@@ -172,7 +179,10 @@ struct ProjectedDayStoryColumn: View {
                 VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                     IntegrityNotice("Record app use is off, so today's sessions have no app use. "
                                     + "Turn it on in Settings › Privacy & Data.")
-                    Button("Open Settings") { SettingsWindow.open(openWindow) }
+                    Button("Open Settings") {
+                        if let openSettingsSection { openSettingsSection(.tracking) }
+                        else { SettingsWindow.open(openWindow) }
+                    }
                         .buttonStyle(StoryLinkStyle())
                         .help("Open Settings › Privacy & Data to turn on Record app use")
                 }
@@ -198,7 +208,7 @@ struct ProjectedDayStoryColumn: View {
                 }
             }
             StoryCorrectionNotice(store: store)
-            if context == .underRow, !expandable.isEmpty {
+            if context == .underRow, !expandable.isEmpty || !projection.summaryFacts.isEmpty {
                 HStack {
                     if !projection.summaryFacts.isEmpty { measurementControl(showsTitle: true) }
                     Spacer(minLength: 0)
@@ -249,11 +259,11 @@ struct ProjectedDayStoryColumn: View {
             HStack(spacing: Tokens.Space.s) {
                 dateHeading.fixedSize()
                 Spacer(minLength: Tokens.Space.s)
-                mastheadActions(expandable, showsMeasurementTitle: true)
+                mastheadActions(expandable)
             }
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                 dateHeading
-                mastheadActions(expandable, showsMeasurementTitle: false)
+                mastheadActions(expandable)
             }
         }
         .coachAnchor(.measured)
@@ -265,10 +275,18 @@ struct ProjectedDayStoryColumn: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func mastheadActions(_ expandable: [String], showsMeasurementTitle: Bool) -> some View {
+    /// The one action has the button; the method is a mark with its question
+    /// in the tooltip, not a sentence beside the date.
+    private func mastheadActions(_ expandable: [String]) -> some View {
         HStack(spacing: Tokens.Space.s) {
-            if !projection.summaryFacts.isEmpty { measurementControl(showsTitle: showsMeasurementTitle) }
+            if !projection.summaryFacts.isEmpty { measurementControl(showsTitle: false) }
             if !expandable.isEmpty { expandAll(expandable) }
+            if let onReview {
+                Button("Review Today", action: onReview)
+                    .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                    .help("Review your sessions, notes and open decisions")
+                    .padding(.leading, Tokens.Space.xs)
+            }
         }
         .fixedSize(horizontal: true, vertical: false)
     }

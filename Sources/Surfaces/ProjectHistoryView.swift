@@ -1,158 +1,5 @@
 import SwiftUI
 
-/// Owns the unsaved text drafts of `ProjectHistoryView` and registers with
-/// `SessionStore.openForms`, so automatic updates wait rather than relaunch
-/// and drop unsaved project write-ups.
-final class ProjectHistoryFormDraft: ObservableObject, FormDraft {
-    @Published var selectedProjectID: UUID?
-    @Published var newProjectName = ""
-    @Published private(set) var drafts = ProjectHistoryDraftBag()
-
-    private weak var store: SessionStore?
-    private var trackedProjectIDs: Set<UUID> = []
-    private var savedProjectNames: [UUID: String] = [:]
-    private var isActive = true
-
-    var draft: ProjectHistoryDraft {
-        drafts.draft(for: selectedProjectID)
-    }
-
-    /// True while this sheet is active and any field holds unsaved text:
-    /// `newProjectName`, or a dirty rename, dated work, note or accomplishment
-    /// on any project in `drafts`.
-    var isOpen: Bool {
-        isActive && hasUnsavedEdits
-    }
-
-    var hasUnsavedEdits: Bool {
-        if Self.hasText(newProjectName) { return true }
-        for id in trackedProjectIDs where isDirty(projectID: id) {
-            return true
-        }
-        return false
-    }
-
-    func draft(for projectID: UUID?) -> ProjectHistoryDraft {
-        drafts.draft(for: projectID)
-    }
-
-    func isDirty(projectID: UUID) -> Bool {
-        let entry = drafts.draft(for: projectID)
-        if Self.hasText(entry.workTitle) || Self.hasText(entry.workDetail)
-            || Self.hasText(entry.note) || Self.hasText(entry.accomplishment) {
-            return true
-        }
-        let trimmedRename = entry.rename.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedRename.isEmpty else { return false }
-        guard let saved = savedName(for: projectID) else { return true }
-        return trimmedRename != saved
-    }
-
-    func attach(to store: SessionStore) {
-        self.store = store
-        isActive = true
-        store.openForms.track(self)
-        syncProjects(store.projectHistoryArchive.projects,
-                     pruneRemoved: !store.projectHistoryArchive.isReadOnly)
-    }
-
-    func syncProjects(_ projects: [ProjectHistoryProject], pruneRemoved: Bool = true) {
-        let previousNames = savedProjectNames
-        var names: [UUID: String] = [:]
-        names.reserveCapacity(projects.count)
-        for project in projects {
-            names[project.id] = project.name
-        }
-        savedProjectNames = names
-        for (id, newName) in names where trackedProjectIDs.contains(id) {
-            if let oldName = previousNames[id], oldName != newName {
-                let current = drafts.draft(for: id).rename
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if current.isEmpty || current == oldName {
-                    drafts.update(id) { $0.rename = newName }
-                }
-            }
-        }
-        guard pruneRemoved else { return }
-        let liveIDs = Set(names.keys)
-        let stale = trackedProjectIDs.subtracting(liveIDs)
-        for id in stale {
-            drafts.remove(id)
-            trackedProjectIDs.remove(id)
-        }
-        if let selected = selectedProjectID, !liveIDs.contains(selected) {
-            selectedProjectID = nil
-        }
-    }
-
-    func select(_ id: UUID?, projects: [ProjectHistoryProject], now: Date) {
-        syncProjects(projects, pruneRemoved: false)
-        selectedProjectID = id
-        let name = projects.first { $0.id == id }?.name ?? ""
-        drafts.select(id, seed: ProjectHistoryDraft(
-            rename: name, workDate: now, noteDate: now, accomplishmentDate: now))
-        if let id {
-            trackedProjectIDs.insert(id)
-            if drafts.draft(for: id).rename.isEmpty {
-                drafts.update(id) { $0.rename = name }
-            }
-        }
-    }
-
-    func updateDraft(for projectID: UUID? = nil, _ change: (inout ProjectHistoryDraft) -> Void) {
-        guard let id = projectID ?? selectedProjectID else { return }
-        trackedProjectIDs.insert(id)
-        drafts.update(id, change)
-    }
-
-    func remove(_ id: UUID) {
-        drafts.remove(id)
-        trackedProjectIDs.remove(id)
-        savedProjectNames.removeValue(forKey: id)
-        if selectedProjectID == id { selectedProjectID = nil }
-    }
-
-    /// Aligns the draft and saved name after a rename succeeds so the saved
-    /// rename no longer counts as unsaved work.
-    func markRenamed(projectID: UUID, to savedName: String) {
-        savedProjectNames[projectID] = savedName
-        if trackedProjectIDs.contains(projectID) {
-            drafts.update(projectID) { $0.rename = savedName }
-        }
-    }
-
-    /// Clears every unsaved draft across `newProjectName` and all projects.
-    func clear() {
-        newProjectName = ""
-        drafts = ProjectHistoryDraftBag()
-        trackedProjectIDs.removeAll()
-        if let id = selectedProjectID, let saved = savedName(for: id) {
-            let now = store?.now() ?? Date()
-            drafts.select(id, seed: ProjectHistoryDraft(
-                rename: saved, workDate: now, noteDate: now, accomplishmentDate: now))
-            trackedProjectIDs.insert(id)
-        }
-    }
-
-    /// Marks the surface closed and deregisters from `SessionStore.openForms`.
-    func disappear() {
-        isActive = false
-        store?.openForms.untrack(self)
-        store = nil
-    }
-
-    private func savedName(for id: UUID) -> String? {
-        if let project = store?.projectHistoryArchive.project(id: id) {
-            return project.name
-        }
-        return savedProjectNames[id]
-    }
-
-    private static func hasText(_ value: String) -> Bool {
-        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-}
-
 /// Standalone scrollable project history. The coordinator wires this into a
 /// sheet; this view owns no surrounding chrome and no navigation of its own.
 struct ProjectHistoryView: View {
@@ -161,8 +8,13 @@ struct ProjectHistoryView: View {
     }
 
     @ObservedObject var store: SessionStore
-    @StateObject private var form = ProjectHistoryFormDraft()
+    @ObservedObject private var form: ProjectHistoryFormDraft
     @State private var confirmingDelete = false
+    /// Projects opened on text left unsaved last time.
+    @State private var openedOnDraft = false
+    @State private var confirmingDiscard = false
+    @State private var sessionQuery = ""
+    @State private var sessionLimit = ProjectHistorySessionList.pageSize
     @State private var pendingRemoval: PendingRemoval?
     @State private var model = ProjectHistorySnapshot(
         projects: [], selectedProjectID: nil, assigned: [], unassigned: [], suggestions: [],
@@ -179,6 +31,7 @@ struct ProjectHistoryView: View {
 
     init(store: SessionStore) {
         self.store = store
+        form = store.projectHistoryForm
     }
 
     private func refresh() {
@@ -222,17 +75,21 @@ struct ProjectHistoryView: View {
         .onAppear {
             form.attach(to: store)
             refresh()
-            if form.selectedProjectID == nil {
-                select(model.projects.first(where: { !$0.archived })?.id ?? model.projects.first?.id,
-                       projects: model.projects)
-            }
+            openedOnDraft = form.hasUnsavedEdits
+            select(form.selectedProjectID ?? model.projects.first(where: { !$0.archived })?.id
+                       ?? model.projects.first?.id,
+                   projects: model.projects)
         }
         .onDisappear {
             form.disappear()
         }
         .onChange(of: [store.projectHistoryArchive.lastWriteError,
                        store.projectHistoryArchive.integrityFailure]) { _, _ in refresh() }
-        .onChange(of: form.selectedProjectID) { _, _ in refresh() }
+        .onChange(of: form.selectedProjectID) { _, _ in
+            sessionQuery = ""
+            sessionLimit = ProjectHistorySessionList.pageSize
+            refresh()
+        }
         .onChange(of: [store.engine.archive.revision, store.metadataArchive.revision,
                        store.projectHistoryArchive.revision]) { _, _ in refresh() }
         .onExitCommand {
@@ -279,13 +136,11 @@ struct ProjectHistoryView: View {
 
     private func header(_ model: ProjectHistorySnapshot) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Text("Projects")
-                .font(Tokens.Typography.title)
-                .accessibilityAddTraits(.isHeader)
-            Text("Optional. Assign recorded sessions by the stretch identity that survives a rename. Personal focus, agent time and shared time stay apart.")
+            Text("Keep a project's sessions, notes and finished work together.")
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
+            if openedOnDraft, form.hasUnsavedEdits { keptDraftNote }
             HStack(spacing: Tokens.Space.s) {
                 TextField("New project name", text: $form.newProjectName)
                     .textFieldStyle(.roundedBorder)
@@ -306,6 +161,24 @@ struct ProjectHistoryView: View {
             if ProjectHistoryText.exceeds(form.newProjectName, limit: ProjectHistoryLimits.name) {
                 errorText("A project name can be at most \(ProjectHistoryLimits.name) characters.")
             }
+        }
+    }
+
+    private var keptDraftNote: some View {
+        HStack(spacing: Tokens.Space.s) {
+            Label("Unsaved text kept from last time: \(form.unsavedPlaces.joined(separator: ", "))",
+                  systemImage: "pencil.line")
+                .font(Tokens.Typography.body)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Tokens.Space.s)
+            Button("Discard…") { confirmingDiscard = true }
+        }
+        .padding(Tokens.Space.m)
+        .background(Tokens.Colour.elevated,
+                    in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+        .confirmationDialog("Discard your unsaved project text?", isPresented: $confirmingDiscard) {
+            Button("Discard", role: .destructive) { form.clear() }
+            Button("Keep", role: .cancel) {}
         }
     }
 
@@ -360,27 +233,30 @@ struct ProjectHistoryView: View {
 
     private func projectDetail(_ project: ProjectHistoryProject, model: ProjectHistorySnapshot) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.l) {
+            // What the project holds comes first. Every session ever
+            // recorded used to sit above the notes.
             totalsCard(model.totals)
-            renameRow(project, readOnly: model.isReadOnly)
-            suggestions(model)
-            assignedSessions(model)
-            unassignedSessions(model)
+            if !model.suggestions.isEmpty { suggestions(model) }
             datedWork(model)
             notes(model)
             accomplishments(model)
+            assignedSessions(model)
+            unassignedSessions(model)
+            renameRow(project, readOnly: model.isReadOnly)
             projectActions(project, readOnly: model.isReadOnly)
         }
     }
 
     private func totalsCard(_ totals: ProjectHistoryTotals) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Text("Totals")
-                .font(Tokens.Typography.heading)
-                .accessibilityAddTraits(.isHeader)
-            Text(totalsLine(totals))
-                .font(Tokens.Typography.body)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel(totalsSpoken(totals))
+            HStack(alignment: .top, spacing: Tokens.Space.xl) {
+                figure("\(totals.sessionCount)", totals.sessionCount == 1 ? "session" : "sessions")
+                figure(DurationText.compact(totals.personalFocus), "personal focus")
+                if totals.agent > 0 { figure(DurationText.compact(totals.agent), "agent") }
+                if totals.shared > 0 { figure(DurationText.compact(totals.shared), "shared") }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(totalsSpoken(totals))
             if totals.missingCount > 0 {
                 Text(totals.missingCount == 1
                      ? "1 assigned session is no longer in history and is left out of the totals."
@@ -417,34 +293,27 @@ struct ProjectHistoryView: View {
             Text("Suggestions")
                 .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
-            if model.suggestions.isEmpty {
-                Text("No name matches waiting. Suggestions never assign a session on their own.")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                ForEach(model.suggestions) { suggestion in
-                    VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                        Text("\(suggestion.sessionName) matches \(suggestion.projectName)")
-                            .font(Tokens.Typography.rowTitle)
-                        Text("\(Tokens.dayLabel(suggestion.sessionStart)) · \(Tokens.timeOfDayOnly(suggestion.sessionStart))")
-                            .font(Tokens.Typography.body)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                        HStack(spacing: Tokens.Space.s) {
-                            Button("Accept") { _ = store.acceptProjectSuggestion(suggestion) }
-                                .disabled(model.isReadOnly || model.selectedProjectArchived)
-                                .accessibilityLabel(suggestionSpoken(suggestion, action: "Accept"))
-                            Button("Dismiss") { _ = store.dismissProjectSuggestion(suggestion) }
-                                .disabled(model.isReadOnly)
-                                .accessibilityLabel(suggestionSpoken(suggestion, action: "Dismiss"))
-                        }
+            ForEach(model.suggestions) { suggestion in
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    Text("\(suggestion.sessionName) matches \(suggestion.projectName)")
+                        .font(Tokens.Typography.rowTitle)
+                    Text("\(Tokens.dayLabel(suggestion.sessionStart)) · \(Tokens.timeOfDayOnly(suggestion.sessionStart))")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                    HStack(spacing: Tokens.Space.s) {
+                        Button("Accept") { _ = store.acceptProjectSuggestion(suggestion) }
+                            .disabled(model.isReadOnly || model.selectedProjectArchived)
+                            .accessibilityLabel(suggestionSpoken(suggestion, action: "Accept"))
+                        Button("Dismiss") { _ = store.dismissProjectSuggestion(suggestion) }
+                            .disabled(model.isReadOnly)
+                            .accessibilityLabel(suggestionSpoken(suggestion, action: "Dismiss"))
                     }
-                    .padding(Tokens.Space.m)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Tokens.Colour.surface,
-                                in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
-                    .accessibilityElement(children: .contain)
                 }
+                .padding(Tokens.Space.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Tokens.Colour.surface,
+                            in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+                .accessibilityElement(children: .contain)
             }
         }
     }
@@ -468,7 +337,7 @@ struct ProjectHistoryView: View {
 
     private func unassignedSessions(_ model: ProjectHistorySnapshot) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Text("Unassigned sessions")
+            Text("Add sessions")
                 .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
             if model.selectedProjectArchived {
@@ -483,8 +352,25 @@ struct ProjectHistoryView: View {
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                ForEach(model.unassigned) { fact in
+                let list = ProjectHistorySessionList(model.unassigned, matching: sessionQuery, limit: sessionLimit)
+                TextField("Search by session or category", text: $sessionQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .font(Tokens.Typography.control)
+                    .accessibilityLabel("Search sessions to add")
+                if list.shown.isEmpty {
+                    Text("No session matches “\(sessionQuery)”.")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(list.shown) { fact in
                     sessionRow(fact, assigned: false, model: model)
+                }
+                if list.hidden > 0 {
+                    Button("Show \(min(list.hidden, ProjectHistorySessionList.pageSize)) more of \(list.hidden)") {
+                        sessionLimit += ProjectHistorySessionList.pageSize
+                    }
+                    .buttonStyle(StoryLinkStyle())
                 }
             }
         }
@@ -503,10 +389,12 @@ struct ProjectHistoryView: View {
                 Text("\(Tokens.dayLabel(fact.start)) · \(Tokens.timeOfDayOnly(fact.start)) · \(DurationText.compact(fact.worked))")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
-                Text(laneLine(fact))
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .accessibilityLabel(DurationText.spoken(in: laneLine(fact)))
+                if fact.splitsWorkedTime {
+                    Text(laneLine(fact))
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .accessibilityLabel(DurationText.spoken(in: laneLine(fact)))
+                }
                 ForEach(fact.recordIDs, id: \.self) { id in
                     if let step = store.sessionMetadata(for: id)?.nextStep, !step.dismissed {
                         Label(step.text, systemImage: "arrow.turn.down.right")
@@ -787,16 +675,14 @@ struct ProjectHistoryView: View {
             .accessibilityLabel(text)
     }
 
-    private func totalsLine(_ totals: ProjectHistoryTotals) -> String {
-        let sessions = totals.sessionCount == 1 ? "1 session" : "\(totals.sessionCount) sessions"
-        var line = "\(sessions) · Personal focus \(DurationText.compact(totals.personalFocus))"
-        if totals.agent > 0 {
-            line += " · Agent \(DurationText.compact(totals.agent))"
+    private func figure(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(durations: value)
+                .font(Tokens.Typography.heading.monospacedDigit())
+            Text(label)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
         }
-        if totals.shared > 0 {
-            line += " · Shared \(DurationText.compact(totals.shared))"
-        }
-        return line
     }
 
     private func totalsSpoken(_ totals: ProjectHistoryTotals) -> String {
@@ -832,7 +718,7 @@ struct ProjectHistoryView: View {
             return "\(fact.name), no longer in history, \(assigned ? "assigned" : "unassigned")"
         }
         var line = "\(fact.name), \(Tokens.dayLabel(fact.start)), \(Tokens.timeOfDayOnly(fact.start)), \(DurationText.compact(fact.worked))"
-        line += ", \(laneLine(fact))"
+        if fact.splitsWorkedTime { line += ", \(laneLine(fact))" }
         return DurationText.spoken(in: line)
     }
 

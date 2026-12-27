@@ -15,8 +15,8 @@ DEPLOYMENT_TARGET="14.0"
 TARGET_TRIPLE="$(uname -m)-apple-macos${DEPLOYMENT_TARGET}"
 # Raised by scripts/release.sh for each release. The build number must grow:
 # it is what the updater compares.
-APP_VERSION="1.16.0"
-APP_BUILD="44"
+APP_VERSION="1.17.0"
+APP_BUILD="45"
 # The updater checks this feed; the key verifies what it downloads. The
 # matching private key lives in the Keychain (account Daybook).
 UPDATE_FEED_URL="https://github.com/prabeshbhetwal/Daybook/releases/latest/download/appcast.xml"
@@ -48,6 +48,19 @@ for arg in "$@"; do
 done
 if [ "${RELEASE}" -eq 1 ]; then
   TEST=0
+fi
+# A release bundle GitHub already compiled (scripts/release.sh --prebuilt):
+# this run compiles nothing, and only signs, verifies and promotes it.
+PREBUILT_APP="${DAYBOOK_PREBUILT_APP:-}"
+if [ -n "${PREBUILT_APP}" ]; then
+  if [ "${RELEASE}" -ne 1 ] || [ "${CHECK}" -eq 1 ] || [ "${MAS}" -eq 1 ] || [ "${RUN}" -eq 1 ]; then
+    echo "error: DAYBOOK_PREBUILT_APP works only with --release on its own" >&2
+    exit 2
+  fi
+  if [ ! -x "${PREBUILT_APP}/Contents/MacOS/${APP_NAME}" ]; then
+    echo "error: no app at ${PREBUILT_APP}" >&2
+    exit 1
+  fi
 fi
 SPARKLE_DIR=""
 if [ "${MAS}" -eq 0 ]; then
@@ -261,6 +274,11 @@ if real_preference_suites; then
   exit 1
 fi
 
+if [ -n "${PREBUILT_APP}" ]; then
+  echo "Using the app already built at ${PREBUILT_APP}…"
+  rm -rf "${APP_DIR}"
+  ditto --noextattr --noqtn "${PREBUILT_APP}" "${APP_DIR}"
+else # Compile and assemble the bundle; closed just before signing.
 echo "Compiling for ${TARGET_TRIPLE}$([ "${MAS}" -eq 1 ] && echo ' (Mac App Store)' || true)…"
 SOURCE_FILES=()
 SWIFTC_DEFINE_FLAGS=()
@@ -500,6 +518,7 @@ if [ "${MAS}" -eq 0 ]; then
     install -m 0644 "${helper}" "${ADAPTER_RES_DIR}/${helper#*/}"
   done
 fi
+fi # PREBUILT_APP
 
 # Filesystem metadata can be re-applied by a file provider. Clear it both
 # immediately before signing and immediately before strict verification.

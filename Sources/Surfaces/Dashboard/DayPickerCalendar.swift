@@ -10,6 +10,21 @@ struct DayFacts: Equatable {
     /// Nil lets gallery fixtures retain their declared focused tint; live store
     /// facts provide the stricter focused-active goal credit explicitly.
     var goalAchieved: TimeInterval? = nil
+
+    /// Anything at all on record. A session logged with app recording off,
+    /// or added by hand, has focus and no tracked time.
+    var isActive: Bool { tracked > 0 || focused > 0 || sessions > 0 }
+
+    /// What the day holds, in the order it is read. `length` words a duration
+    /// for the eye or for the ear.
+    func recorded(_ length: (TimeInterval) -> String) -> [String] {
+        guard isActive else { return ["nothing recorded"] }
+        var parts: [String] = []
+        if focused > 0 { parts.append("\(length(focused)) focused") }
+        parts.append(tracked > 0 ? "\(length(tracked)) at the Mac" : "app use not recorded")
+        if sessions > 0 { parts.append(sessions == 1 ? "1 session" : "\(sessions) sessions") }
+        return parts
+    }
 }
 
 /// The month that is showing, its keyboard-focused day, and its facts.
@@ -156,7 +171,7 @@ struct DayPickerCalendar: View {
     /// `11 active days · 38h 56m focused · goal met 4×`, or a plain empty line.
     private var monthSummary: String {
         let days = shown.facts.values
-        let active = days.filter { $0.tracked > 0 }.count
+        let active = days.filter(\.isActive).count
         guard active > 0 else { return "Nothing recorded this month" }
         let focused = days.reduce(0) { $0 + $1.focused }
         let met = days.filter(metGoal).count
@@ -362,13 +377,8 @@ struct DayPickerCalendar: View {
             }
             return "\(Tokens.dayLabel(day)) · unavailable"
         }
-        var parts = [Tokens.dayLabel(day)]
-        if facts.tracked == 0 { parts.append("nothing recorded"); return parts.joined(separator: " · ") }
-        if facts.focused > 0 { parts.append("\(Tokens.duration(facts.focused)) focused") }
-        parts.append("\(Tokens.duration(facts.tracked)) at the Mac")
-        if facts.sessions > 0 {
-            parts.append(facts.sessions == 1 ? "1 session" : "\(facts.sessions) sessions")
-        }
+        var parts = [Tokens.dayLabel(day)] + facts.recorded { Tokens.duration($0) }
+        guard facts.isActive else { return parts.joined(separator: " · ") }
         if let credit = goalCredit(facts) {
             parts.append("\(Tokens.duration(credit)) towards the goal")
         }
@@ -390,14 +400,8 @@ struct DayPickerCalendar: View {
         // The selected trait says "selected"; saying it twice was noise.
         var parts = [Tokens.longDate(day)]
         if isToday { parts.append("today") }
-        if facts.tracked == 0 {
-            parts.append("nothing recorded")
-        } else {
-            if facts.focused > 0 { parts.append("\(Tokens.spent(facts.focused)) focused") }
-            parts.append("\(Tokens.spent(facts.tracked)) at the Mac")
-            if facts.sessions > 0 {
-                parts.append(facts.sessions == 1 ? "1 session" : "\(facts.sessions) sessions")
-            }
+        parts += facts.recorded { Tokens.spent($0) }
+        if facts.isActive {
             if let credit = goalCredit(facts) {
                 parts.append("\(Tokens.spent(credit)) counted towards the goal")
             }

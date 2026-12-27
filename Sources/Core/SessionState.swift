@@ -367,6 +367,11 @@ extension SessionRecord {
     /// Wall-clock length, which is the work plus whatever was paused inside it.
     var span: TimeInterval { max(0, end.timeIntervalSince(start)) }
 
+    /// Whether the worked time could have happened inside the span. The
+    /// archive keeps a damaged record rather than lose it, so a figure that
+    /// singles one record out has to ask. A second allows for rounding.
+    var hasPossibleWork: Bool { workSeconds.isFinite && workSeconds > 0 && workSeconds <= span + 1 }
+
     /// The work this record contributes to a window, spread evenly across its
     /// span.
     ///

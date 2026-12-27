@@ -118,6 +118,31 @@ struct ProjectHistorySessionFact: Equatable, Identifiable {
     /// Counting stretches only, each `max(0, worked - agent + shared)`.
     let personalFocus: TimeInterval
     let missing: Bool
+
+    /// Whether the time divides between the person and an agent, or counts for
+    /// less than was worked. Otherwise personal focus is the length again.
+    var splitsWorkedTime: Bool { agent > 0 || together > 0 || abs(personalFocus - worked) >= 1 }
+}
+
+/// The sessions a project can still take: the newest few, and whatever a
+/// search finds, so a long history never fills the page.
+struct ProjectHistorySessionList {
+    static let pageSize = 5
+    let shown: [ProjectHistorySessionFact]
+    /// How many more match and are not shown.
+    let hidden: Int
+
+    /// `facts` are newest first. Every word typed must be in the session's
+    /// name or its category, whatever its case or accents.
+    init(_ facts: [ProjectHistorySessionFact], matching query: String, limit: Int) {
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        let matches = words.isEmpty ? facts : facts.filter { fact in
+            let text = fact.name + " " + fact.workType.displayName
+            return words.allSatisfy { text.localizedStandardContains($0) }
+        }
+        shown = Array(matches.prefix(max(0, limit)))
+        hidden = matches.count - shown.count
+    }
 }
 
 /// Last reversible suggestion (or assignment) so Undo survives a redraw.

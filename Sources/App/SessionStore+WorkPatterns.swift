@@ -206,6 +206,19 @@ extension SessionStore {
 
     // MARK: - Live session, sidecar, cache
 
+    /// Changes when the best focus hours could have: new evidence, or another
+    /// quarter hour of the session in progress.
+    struct BestHoursCause: Equatable {
+        let evidence: EvidenceRevision
+        let quarterHour: Int?
+    }
+
+    var bestHoursCause: BestHoursCause {
+        BestHoursCause(evidence: evidenceRevision,
+                       quarterHour: liveWorkPatternsFocus() == nil
+                           ? nil : Int(now().timeIntervalSinceReferenceDate / 900))
+    }
+
     private func liveWorkPatternsFocus() -> WorkPatterns.LiveFocus? {
         guard engine.state != .idle, engine.activeWorkType.countsAsFocus else { return nil }
         return WorkPatterns.LiveFocus(start: engine.sessionStartDate,

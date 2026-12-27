@@ -160,8 +160,8 @@ enum InterfaceZoomChecks: CheckSuite {
         }
         // Per density: the column, rail, entry and tile insets as top, leading, bottom, trailing.
         let storyBases: [(InterfaceDensity, [[CGFloat]])] = [
-            (.comfortable, [[26, 30, 34, 30], [22, 20, 30, 20], [13, 15, 13, 15], [15, 16, 15, 16]]),
-            (.compact, [[20, 24, 26, 24], [16, 16, 24, 16], [10, 12, 10, 12], [12, 14, 12, 14]]),
+            (.comfortable, [[26, 30, 34, 30], [22, 14, 30, 14], [13, 15, 13, 15], [15, 16, 15, 16]]),
+            (.compact, [[20, 24, 26, 24], [16, 12, 24, 12], [10, 12, 10, 12], [12, 14, 12, 14]]),
         ]
         for (density, base) in storyBases {
             let found = [StoryStyle.columnInsets(for: density), StoryStyle.railInsets(for: density),

@@ -8,13 +8,35 @@ enum StoryTileKind: String, CaseIterable, Codable {
 
     var title: String {
         switch self {
-        case .focus: return "Today's goals"
+        case .focus: return "Today’s goals"
         case .pomodoro: return "Pomodoro"
         case .mac: return "On this Mac"
         case .apps: return "Top apps"
         case .rhythm: return "Time of day"
         case .streak: return "Focus streak"
         }
+    }
+
+    /// The mark beside the name while the cards are being arranged.
+    var symbolName: String {
+        switch self {
+        case .focus: return "target"
+        case .pomodoro: return "timer"
+        case .mac: return "laptopcomputer"
+        case .apps: return "square.grid.2x2"
+        case .rhythm: return "clock"
+        case .streak: return "flame"
+        }
+    }
+
+    /// The place a card picked up at `start` would take if it were let go
+    /// `offset` further down a list whose places are `stride` apart. A card
+    /// changes places once it covers more than half of its neighbour.
+    static func landing(from start: Int, offset: Double, stride: Double, count: Int) -> Int {
+        guard count > 0, stride > 0, offset.isFinite else { return start }
+        let reach = Double(count)
+        let moved = Int(min(reach, max(-reach, offset / stride)).rounded())
+        return min(count - 1, max(0, start + moved))
     }
 
     /// Repairs a stored order into a complete, duplicate-free one. A stored
@@ -37,17 +59,18 @@ enum StoryTileKind: String, CaseIterable, Codable {
         order.map(\.rawValue).joined(separator: ",")
     }
 
-    /// Moves one tile to sit before `target`, or to the end when target is nil.
-    static func moving(_ kind: StoryTileKind,
-                       before target: StoryTileKind?,
-                       in order: [StoryTileKind]) -> [StoryTileKind] {
-        guard kind != target else { return order }
-        var result = order.filter { $0 != kind }
-        if let target, let index = result.firstIndex(of: target) {
-            result.insert(kind, at: index)
-        } else {
-            result.append(kind)
-        }
-        return result
+    /// Gives `kind` place `index` among the `visible` cards. Cards that are
+    /// hidden just now keep their own places in `order`: the reader could not
+    /// see them, so a move must not carry them along, and putting the visible
+    /// cards back must give the first order back exactly.
+    static func placing(_ kind: StoryTileKind, at index: Int,
+                        among visible: [StoryTileKind],
+                        in order: [StoryTileKind]) -> [StoryTileKind] {
+        let shown = order.filter(visible.contains)
+        guard shown.contains(kind) else { return order }
+        var arranged = shown.filter { $0 != kind }
+        arranged.insert(kind, at: min(arranged.count, max(0, index)))
+        var next = arranged.makeIterator()
+        return order.map { shown.contains($0) ? next.next() ?? $0 : $0 }
     }
 }

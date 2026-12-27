@@ -3,6 +3,17 @@ import AppKit
 /// What the coordinator decides about a break reminder, apart from the
 /// panels, so each decision is checked without a screen.
 extension AppCoordinator {
+    /// Shows a due reminder and says whether it was shown. The eyes reminder
+    /// uses the card that may be offering Undo for an automatic session, so it
+    /// is refused while that is up: the store then asks again on a later pass,
+    /// and only if the reminder is still due.
+    @MainActor static func deliverBreakReminder(_ prompt: BreakPrompt, reachesScreen: Bool,
+                                                hud: RewardHUD, show: () -> Void) -> Bool {
+        guard reachesScreen, !(prompt.tier == .micro && hud.offersUndo) else { return false }
+        show()
+        return true
+    }
+
     /// Whether a reminder shown now would be seen by the person: the three
     /// states of the machine, and the store's own word on whether they are
     /// away or have yet to show they are back after a wake.

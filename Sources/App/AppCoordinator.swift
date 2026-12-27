@@ -436,6 +436,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // real CPU in a menu-bar app that is supposed to be invisible.
         let rewards = RewardEngine(log: engine.store.rewardLog)
         guard !rewards.isRateLimited else { return }
+        // An automatic session's card is the one with Undo on it, and this
+        // can run in the same pass that showed it. The moment is not spent:
+        // it is offered again on a later pass.
+        guard !hud.offersUndo else { return }
         // Enumerating every process on the machine is the most expensive thing
         // here, so it happens after the gate, not before it.
         updateMusicPairing(score: score, at: moment)
@@ -804,12 +808,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // shown and the store asks again: the log keeps what reached it, and
         // a reminder that waited is not stale when the person is back.
         store.onBreakDue = { [weak self] prompt in
-            guard let self, self.breakReachesScreen else { return false }
-            MainActor.assumeIsolated {
-                self.showingPomodoroHUD = false
-                self.showBreakReminder(prompt)
+            guard let self else { return false }
+            return MainActor.assumeIsolated {
+                AppCoordinator.deliverBreakReminder(
+                    prompt, reachesScreen: self.breakReachesScreen, hud: self.hud) {
+                    self.showingPomodoroHUD = false
+                    self.showBreakReminder(prompt)
+                }
             }
-            return true
         }
         // The person must also be back at the keys: a break is over while they
         // may be across the room, and a prompt nobody saw is not delivered.

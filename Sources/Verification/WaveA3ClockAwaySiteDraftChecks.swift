@@ -602,14 +602,28 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
             expect(!store.holdsUnsavedWork,
                    "H-20(projects): deleting a project must clear its dirty draft hold", &problems)
 
-            // 5. onDisappear deregisters cleanly even while dirty text exists
+            // 5. Closing the sheet keeps unsaved text, and it still holds an
+            // update; a form with nothing left to save lets go.
             form.select(alpha.id, projects: store.projectHistoryArchive.projects, now: clock.value)
             form.updateDraft { $0.note = "Leaving sheet with text" }
             expect(store.holdsUnsavedWork && wouldLoseWork(),
                    "H-20(projects): dirty note before disappear must hold updates", &problems)
             form.disappear()
+            expect(store.holdsUnsavedWork && wouldLoseWork(),
+                   "H-20(projects): a draft kept after closing must still hold updates", &problems)
+            clock.advance(3 * 86_400)
+            form.attach(to: store)
+            form.select(form.selectedProjectID, projects: store.projectHistoryArchive.projects, now: clock.value)
+            expect(form.unsavedPlaces == ["Alpha Revised"],
+                   "H-20(projects): the kept draft must be named, got \(form.unsavedPlaces)", &problems)
+            expect(form.draft.workDate == clock.value && form.draft.noteDate < clock.value,
+                   "H-20(projects): an empty section starts today and the kept note keeps its day", &problems)
+            expect(form.draft.note == "Leaving sheet with text",
+                   "H-20(projects): reopening must bring the draft back, got \(form.draft.note)", &problems)
+            form.updateDraft { $0.note = "" }
+            form.disappear()
             expect(!store.holdsUnsavedWork && !wouldLoseWork(),
-                   "H-20(projects): disappear() must deregister form and clear holdsUnsavedWork", &problems)
+                   "H-20(projects): closing with nothing unsaved must release the hold", &problems)
 
             return problems
         }

@@ -38,6 +38,228 @@ enum WorkPatternsChecks: CheckSuite {
         ("All 24 hourly bars share one baseline above the labels", sharedBaseline),
     ]
 
+    static let visualTests: [(String, () -> [String])] = [
+        ("Every Insights chart adds up to the focus total beside it", chartsAddUp),
+        ("Today is drawn but never averaged", averageLeavesTodayOut),
+        ("Each focus stretch is counted in one column", stretchColumns),
+        ("Hours are named in the reader’s own clock", hoursFollowTheClock),
+        ("The Insights page lays out wide, narrow and empty", pageLaysOut),
+        ("One long evening is not named as the best hours", oneEveningIsNotAHabit),
+        ("A continued session counts once, as History counts it", threadsCountOnce),
+        ("A break length needs several chosen breaks", breakLengthNeedsBreaks),
+        ("A stretch or break over midnight counts once", midnightSplitsNothing),
+        ("An experiment leaves out the same sessions as the pause rate", experimentUsesTheRateRule),
+    ]
+
+    private static func oneEveningIsNotAHabit() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        let days = recentWorkingDays(count: 6, now: harness.clock.value)
+        func add(_ day: Date, hour: Int, minutes: Double) {
+            let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
+            _ = harness.archive.append(SessionRecord(name: "", workType: .deepWork, start: start,
+                                                     end: start.addingTimeInterval(minutes * 60),
+                                                     workSeconds: minutes * 60, pausedSpans: []))
+        }
+        add(days[0], hour: 19, minutes: 118)
+        for day in days[1..<5] { add(day, hour: 10, minutes: 20) }
+        let window = harness.store.workPatternsSnapshot(calendar: calendar).windows.strongest
+        expect(window.map { ($0.startHour..<$0.endHour).contains(10) } == true,
+               "20 minutes on four mornings should win over one evening, got \(window?.sentence ?? "none")", &problems)
+        return problems
+    }
+
+    private static func threadsCountOnce() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        let day = recentWorkingDays(count: 2, now: harness.clock.value)[0]
+        let thread = UUID()
+        for hour in 9..<12 {
+            let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
+            _ = harness.archive.append(SessionRecord(name: "", workType: .deepWork,
+                                                     start: start, end: start.addingTimeInterval(1_800),
+                                                     workSeconds: 1_800, threadID: thread, pausedSpans: []))
+        }
+        let snapshot = harness.store.workPatternsSnapshot(calendar: calendar)
+        expect(snapshot.coverage.focusSessionCount == 1,
+               "three records of one session should count once, got \(snapshot.coverage.focusSessionCount)", &problems)
+        expect(snapshot.interruptions.recentWorkingDays.perFocusHour == nil,
+               "one session is not enough for a rate", &problems)
+
+        // Two stretches of another session, one with unknown pauses.
+        let mixed = UUID()
+        for (hour, spans) in [(13, nil), (14, nil), (15, [])] as [(Int, [DateInterval]?)] {
+            let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
+            _ = harness.archive.append(SessionRecord(name: "", workType: .deepWork,
+                                                     start: start, end: start.addingTimeInterval(1_800),
+                                                     workSeconds: spans == nil ? 1_200 : 1_800, threadID: mixed, pausedSpans: spans))
+        }
+        let second = harness.store.workPatternsSnapshot(calendar: calendar)
+        let rate = second.interruptions.recentWorkingDays
+        expect(second.coverage.trustedPauseSessionCount == 1 && second.coverage.untrustedPauseSessionCount == 1
+               && rate.trustedSessionCount == 1 && rate.sessionCount == 2 && rate.focusSeconds == 5_400,
+               "coverage and rate disagree on a session with one unknown stretch: \(second.coverage), \(rate)", &problems)
+        expect(second.suggestions.excludedUnknownPauseSessions == 1,
+               "one session left out, got \(second.suggestions.excludedUnknownPauseSessions)", &problems)
+        return problems
+    }
+
+    private static func breakLengthNeedsBreaks() -> [String] {
+        var problems: [String] = []
+        for (origin, count, suggests) in [(BreakOrigin.started, 1, false), (.away, 5, false), (.started, 5, true)] {
+            guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+            defer { harness.cleanUp() }
+            let days = recentWorkingDays(count: 5, now: harness.clock.value)
+            seedMorningFocus(harness, days: days)
+            for day in days.prefix(count) {
+                let start = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: day)!
+                _ = harness.archive.append(SessionRecord(name: "Break", workType: .breakTime, start: start,
+                                                         end: start.addingTimeInterval(600), workSeconds: 0,
+                                                         breakOrigin: origin))
+            }
+            let suggestion = harness.store.workPatternsSnapshot(calendar: calendar).suggestions
+            expect((suggestion.breakMinutes != nil) == suggests,
+                   "\(count) \(origin) breaks suggested \(String(describing: suggestion.breakMinutes))", &problems)
+        }
+        return problems
+    }
+
+    private static func midnightSplitsNothing() -> [String] {
+        var problems: [String] = []
+        let days = recentWorkingDays(count: 3, now: calendar.date(from: DateComponents(
+            year: 2023, month: 11, day: 15, hour: 16))!)
+        let bounds = WorkPatterns.dayBounds(for: days, calendar: calendar)
+        let start = days[1].addingTimeInterval(-20 * 60), end = days[1].addingTimeInterval(20 * 60)
+        let focus = SessionRecord(name: "", workType: .deepWork, start: start, end: end,
+                                  workSeconds: 2_400, pausedSpans: [])
+        let rest = SessionRecord(name: "Break", workType: .breakTime, start: start, end: end,
+                                 workSeconds: 0, breakOrigin: .started)
+        let stretches = WorkPatterns.uninterruptedStretches(focus, days: Set(days), bounds: bounds, calendar: calendar)
+        expect(stretches == [2_400], "one 40-minute stretch, got \(stretches)", &problems)
+        let suggestion = WorkPatterns.suggestions(records: [focus, rest], days: Set(days), bounds: bounds, calendar: calendar)
+        expect(suggestion.recordedBreakCount == 1 && suggestion.medianBreakSeconds == 2_400,
+               "one 40-minute break, got \(suggestion.recordedBreakCount) of \(String(describing: suggestion.medianBreakSeconds))", &problems)
+        let clipped = WorkPatterns.uninterruptedStretches(focus, days: Set([days[0]]), bounds: bounds, calendar: calendar)
+        expect(clipped == [1_200], "a day outside the span is left out, got \(clipped)", &problems)
+        return problems
+    }
+
+    private static func experimentUsesTheRateRule() -> [String] {
+        var problems: [String] = []
+        let days = recentWorkingDays(count: 2, now: calendar.date(from: DateComponents(
+            year: 2023, month: 11, day: 15, hour: 16))!)
+        let bounds = WorkPatterns.dayBounds(for: days, calendar: calendar)
+        let mixed = UUID()
+        func record(_ hour: Int, thread: UUID, known: Bool) -> SessionRecord {
+            let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: days[0])!
+            return SessionRecord(name: "", workType: .deepWork, start: start, end: start.addingTimeInterval(1_800),
+                                 workSeconds: known ? 1_800 : 1_200, threadID: thread, pausedSpans: known ? [] : nil)
+        }
+        let records = [record(9, thread: mixed, known: true), record(10, thread: mixed, known: false),
+                       record(11, thread: UUID(), known: true)]
+        let rate = WorkPatterns.rate(records: records, days: days, bounds: bounds, hourRange: nil, calendar: calendar)
+        let metrics = WorkPatterns.metrics(records: records, days: days, calendar: calendar)
+        expect(rate.focusSeconds == 1_800, "only the wholly known session counts, got \(rate.focusSeconds)", &problems)
+        expect(metrics.trustedFocusSeconds == rate.focusSeconds,
+               "the experiment counts \(metrics.trustedFocusSeconds), the rate \(rate.focusSeconds)", &problems)
+        expect(metrics.trustedThreads == rate.trustedSessionCount,
+               "the experiment counts \(String(describing: metrics.trustedThreads)) sessions, the rate \(rate.trustedSessionCount)", &problems)
+        expect(metrics.trustedPauseCount == rate.interruptionCount,
+               "the experiment counts \(String(describing: metrics.trustedPauseCount)) pauses, the rate \(rate.interruptionCount)", &problems)
+        return problems
+    }
+
+    private static func chartsAddUp() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        seedSuggestionFixtures(harness)
+        let snapshot = harness.store.workPatternsSnapshot(calendar: calendar)
+        let charts = snapshot.charts
+        let total = snapshot.coverage.focusSeconds
+        expect(total > 0, "the fixture should hold focus", &problems)
+        // One typed list at a time: as a single expression this took a slow
+        // machine's compiler too long to work out.
+        let days: [TimeInterval] = charts.days.map(\.seconds)
+        let categories: [TimeInterval] = charts.categories.map(\.seconds)
+        let weekdayHours: [TimeInterval] = charts.weekdayHours.flatMap { $0 }
+        let parts: [(String, [TimeInterval])] = [
+            ("days", days), ("categories", categories),
+            ("hours", snapshot.windows.hourFocusSeconds), ("weekday hours", weekdayHours)
+        ]
+        for (name, values) in parts {
+            let sum: TimeInterval = values.reduce(0, +)
+            expect(abs(sum - total) < 1, "\(name) add up to \(sum), not \(total)", &problems)
+        }
+        expect(charts.days.count == WorkPatterns.lookbackWorkingDays, "got \(charts.days.count) days", &problems)
+        expect(charts.days.filter(\.isToday).count == 1, "exactly one day is today", &problems)
+        expect(charts.stretches.map(\.count).reduce(0, +) == snapshot.suggestions.stretchCount,
+               "the columns should hold every stretch, got \(charts.stretches.map(\.count)) of \(snapshot.suggestions.stretchCount)",
+               &problems)
+        return problems
+    }
+
+    private static func averageLeavesTodayOut() -> [String] {
+        var problems: [String] = []
+        func day(_ index: Int, _ hours: Double, today: Bool = false) -> WorkPatterns.Charts.Day {
+            .init(date: SelfTest.base.addingTimeInterval(TimeInterval(index) * 86_400),
+                  seconds: hours * 3_600, isToday: today)
+        }
+        func charts(_ days: [WorkPatterns.Charts.Day]) -> WorkPatterns.Charts {
+            .init(days: days, categories: [], weekdayHours: [], stretches: [])
+        }
+        let before = (0..<5).map { day($0, 2) }, recent = (5..<10).map { day($0, 3) }
+        let whole = charts(before + recent + [day(10, 0.1, today: true)])
+        expect(whole.focusPerDay == 2.5 * 3_600, "got \(String(describing: whole.focusPerDay))", &problems)
+        expect(whole.focusPerDayChange == 3_600, "got \(String(describing: whole.focusPerDayChange))", &problems)
+        let idle = charts([day(0, 4), day(1, 0), day(2, 1, today: true)])
+        expect(idle.focusPerDay == 4 * 3_600, "a day without focus is not averaged in, got \(String(describing: idle.focusPerDay))", &problems)
+        expect(idle.focusPerDayChange == nil, "two days are not a trend", &problems)
+        expect(charts([day(0, 1, today: true)]).focusPerDay == nil, "part of a day is not an average", &problems)
+        expect(charts([day(0, 0)]).focusPerDay == nil, "no focus has no average", &problems)
+        return problems
+    }
+
+    private static func stretchColumns() -> [String] {
+        var problems: [String] = []
+        let minutes: [Double] = [0.5, 14.9, 15, 29, 30, 45, 60, 89, 90, 300]
+        let counts = WorkPatterns.stretchBins(minutes.map { $0 * 60 }).map(\.count)
+        expect(counts == [2, 2, 1, 1, 2, 2], "got \(counts)", &problems)
+        return problems
+    }
+
+    /// Insights wrote "1 pm" for a reader whose Mac says 13:00.
+    private static func hoursFollowTheClock() -> [String] {
+        var problems: [String] = []
+        let german = WorkPatterns.clockHourLabel(13, locale: Locale(identifier: "de_DE"))
+        expect(german.contains("13"), "a 24-hour clock should say 13, got \(german)", &problems)
+        let australian = WorkPatterns.clockHourLabel(13, locale: Locale(identifier: "en_AU"))
+        expect(australian.contains("1") && !australian.contains("13"), "a 12-hour clock should say 1 pm, got \(australian)", &problems)
+        return problems
+    }
+
+    private static func pageLaysOut() -> [String] {
+        var problems: [String] = []
+        for seeded in [true, false] {
+            guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+            defer { harness.cleanUp() }
+            if seeded { seedSuggestionFixtures(harness) }
+            MainActor.assumeIsolated {
+                for width in [880.0, 600.0] {
+                    let host = NSHostingView(rootView: WorkPatternsView(store: harness.store, settings: harness.settings)
+                        .frame(width: width))
+                    host.frame = NSRect(x: 0, y: 0, width: width, height: 650)
+                    host.layoutSubtreeIfNeeded()
+                    expect(host.fittingSize.width <= width + 1,
+                           "the page should fit \(width), it wants \(host.fittingSize.width), seeded \(seeded)", &problems)
+                }
+            }
+        }
+        return problems
+    }
+
     private static func sharedBaseline() -> [String] {
         MainActor.assumeIsolated {
             let hours = (0..<24).map { $0.isMultiple(of: 2) ? 600.0 : 300.0 }

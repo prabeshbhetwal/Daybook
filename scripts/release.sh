@@ -5,6 +5,13 @@
 #                                        tag, merge through a PR and upload to GitHub Releases
 #   scripts/release.sh 1.1.0 --dry-run   everything up to the upload, then puts
 #                                        build.sh back and publishes nothing
+#   scripts/release.sh 1.1.0 --prebuilt  sign and publish the app GitHub built from
+#                                        this main commit; compiles nothing here
+#
+# --prebuilt is for a Mac without the room or power to build. The version is
+# raised in a pull request first; merging it runs .github/workflows/release-build.yml.
+# Only signing needs this Mac, because the keys never leave its Keychain.
+# --dry-run works with it too.
 #
 # The update is signed with the EdDSA key in the login Keychain (account
 # Daybook); installed copies accept only updates signed by it. The
@@ -23,15 +30,19 @@ APP_NAME="Daybook"
 
 VERSION="${1:-}"
 DRY_RUN=0
-case "${2:-}" in
-  "") ;;
-  --dry-run) DRY_RUN=1 ;;
-  # Anything else is a mistake, never a quiet real release: "--dryrun"
-  # once fell through to commit, tag, push and publish.
-  *) echo "usage: $0 <major.minor.patch> [--dry-run]" >&2; exit 2 ;;
-esac
-if ! [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$#" -gt 2 ]; then
-  echo "usage: $0 <major.minor.patch> [--dry-run]" >&2
+PREBUILT=0
+if [ "$#" -gt 0 ]; then shift; fi
+for option in "$@"; do
+  case "${option}" in
+    --dry-run) DRY_RUN=1 ;;
+    --prebuilt) PREBUILT=1 ;;
+    # Anything else is a mistake, never a quiet real release: "--dryrun"
+    # once fell through to commit, tag, push and publish.
+    *) echo "usage: $0 <major.minor.patch> [--prebuilt] [--dry-run]" >&2; exit 2 ;;
+  esac
+done
+if ! [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "usage: $0 <major.minor.patch> [--prebuilt] [--dry-run]" >&2
   exit 2
 fi
 
@@ -56,12 +67,19 @@ fi
 CURRENT_VERSION="$(sed -n 's/^APP_VERSION="\(.*\)"$/\1/p' build.sh)"
 CURRENT_BUILD="$(sed -n 's/^APP_BUILD="\(.*\)"$/\1/p' build.sh)"
 [ -n "${CURRENT_VERSION}" ] && [ -n "${CURRENT_BUILD}" ] || fail "build.sh has no APP_VERSION/APP_BUILD"
-if [ "$(printf '%s\n%s\n' "${CURRENT_VERSION}" "${VERSION}" | sort -V | tail -1)" != "${VERSION}" ] \
+if [ "${PREBUILT}" -eq 1 ]; then
+  [ "${CURRENT_VERSION}" = "${VERSION}" ] \
+    || fail "build.sh says ${CURRENT_VERSION}; raise it to ${VERSION} in a pull request first"
+  LAST_TAG="$(git describe --tags --abbrev=0 --match 'v*')"
+  LAST_BUILD="$(git show "${LAST_TAG}:build.sh" | sed -n 's/^APP_BUILD="\(.*\)"$/\1/p')"
+  [ "${CURRENT_BUILD}" -gt "${LAST_BUILD}" ] \
+    || fail "build ${CURRENT_BUILD} is not newer than ${LAST_TAG}'s ${LAST_BUILD}"
+elif [ "$(printf '%s\n%s\n' "${CURRENT_VERSION}" "${VERSION}" | sort -V | tail -1)" != "${VERSION}" ] \
    || [ "${CURRENT_VERSION}" = "${VERSION}" ]; then
   fail "${VERSION} is not newer than ${CURRENT_VERSION}"
 fi
 # The updater compares build numbers: each release's must be larger.
-NEW_BUILD=$((CURRENT_BUILD + 1))
+NEW_BUILD=$((CURRENT_BUILD + 1 - PREBUILT))
 
 SPARKLE="$(scripts/fetch-sparkle.sh)"
 PUBLIC_KEY="$(sed -n 's/^UPDATE_PUBLIC_KEY="\(.*\)"$/\1/p' build.sh)"
@@ -110,7 +128,7 @@ restore_build_script() {
     cp "${STAGE}/build.sh.before" build.sh
   elif [ "${PUBLISHED:-0}" -ne 1 ]; then
     echo "error: the release commit and tag exist, but publishing did not finish." >&2
-    echo "Kept: ${KEEP}. To finish, once release/v${VERSION} has merged into main:" >&2
+    echo "Kept: ${KEEP}. To finish, once the version commit is on main:" >&2
     echo "  git push origin v${VERSION}" >&2
     echo "  gh release create v${VERSION} ${KEEP}/${ZIP_NAME} ${KEEP}/${DMG_NAME} ${KEEP}/appcast.xml --repo ${REPO} --title \"${APP_NAME} ${VERSION}\" --notes-file ${KEEP}/notes.md" >&2
   fi
@@ -121,6 +139,18 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
+if [ "${PREBUILT}" -eq 1 ]; then
+  # Built by a push to main, from exactly this commit: a pull request's build,
+  # which anyone could propose, is never signed.
+  COMMIT="$(git rev-parse HEAD)"
+  RUN_ID="$(gh run list --repo "${REPO}" --workflow release-build.yml --event push --branch main \
+    --commit "${COMMIT}" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+  [ -n "${RUN_ID}" ] || fail "GitHub has no finished release build of ${COMMIT}"
+  echo "Releasing ${VERSION} (build ${NEW_BUILD}) from GitHub's build ${RUN_ID}…"
+  gh run download "${RUN_ID}" --repo "${REPO}" --name "${APP_NAME}-release" --dir "${STAGE}/github"
+  ditto -x -k "${STAGE}/github/${APP_NAME}.zip" "${STAGE}/github"
+  DAYBOOK_PREBUILT_APP="${STAGE}/github/${APP_NAME}.app" ./build.sh --release
+else
 echo "Releasing ${VERSION} (build ${NEW_BUILD}) after ${CURRENT_VERSION} (build ${CURRENT_BUILD})…"
 sed -i '' -e "s/^APP_VERSION=\".*\"$/APP_VERSION=\"${VERSION}\"/" \
           -e "s/^APP_BUILD=\".*\"$/APP_BUILD=\"${NEW_BUILD}\"/" build.sh
@@ -129,6 +159,7 @@ sed -i '' -e "s/^APP_VERSION=\".*\"$/APP_VERSION=\"${VERSION}\"/" \
 # verification, snapshot, gallery, or fixture code.
 ./build.sh --check
 ./build.sh --release
+fi
 
 # Signed and checked in a plain folder: a synced checkout tags files with
 # attributes that strict verification rejects.
@@ -217,10 +248,13 @@ KEEP="${ROOT}/.build/release-${VERSION}"
 rm -rf "${KEEP}" && mkdir -p "${KEEP}"
 cp "${ZIP}" "${DMG}" "${STAGE}/appcast.xml" "${NOTES}" "${KEEP}/"
 
-git add build.sh
-git commit -q -m "Version ${VERSION}"
+if [ "${PREBUILT}" -eq 0 ]; then
+  git add build.sh
+  git commit -q -m "Version ${VERSION}"
+fi
 git tag -a "v${VERSION}" -m "${APP_NAME} ${VERSION}"
 COMMITTED=1
+if [ "${PREBUILT}" -eq 0 ]; then
 # main takes changes only through a pull request that passes the required
 # check, so the version commit goes the same way, and nothing is published
 # until it has merged.
@@ -240,6 +274,7 @@ done
 gh pr checks "${PR_URL}" --required --watch --fail-fast >/dev/null \
   || fail "the required check did not pass on ${PR_URL}"
 gh pr merge "${PR_URL}" --merge --delete-branch
+fi
 git push origin "v${VERSION}"
 gh release create "v${VERSION}" "${KEEP}/${ZIP_NAME}" "${KEEP}/${DMG_NAME}" "${KEEP}/appcast.xml" \
   --repo "${REPO}" --title "${APP_NAME} ${VERSION}" --notes-file "${KEEP}/notes.md"

@@ -508,7 +508,7 @@ enum SessionChronologyTreeChecks: CheckSuite {
         }
 
         // Sidebar goals heading: "Today's goals" only for today, "Daily goals" for past dates.
-        expect(StoryRail.goalsTileTitle(isToday: true) == "Today's goals",
+        expect(StoryRail.goalsTileTitle(isToday: true) == "Today’s goals",
                "today should keep 'Today's goals' heading", &problems)
         expect(StoryRail.goalsTileTitle(isToday: false) == "Daily goals",
                "past days in History should show 'Daily goals', not 'Today's goals'", &problems)

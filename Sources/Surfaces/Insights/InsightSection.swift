@@ -63,8 +63,7 @@ struct InsightSection: View {
                 }
             }
         }
-        .padding(.vertical, Tokens.Space.xs)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .railCard()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(presentation.title)
     }

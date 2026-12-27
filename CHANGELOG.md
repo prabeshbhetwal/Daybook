@@ -3,6 +3,29 @@
 All notable user-facing changes to Daybook are documented here.
 This file drives both GitHub Release notes and in-app update descriptions.
 
+## [1.17.0] - 2026-12-27
+
+### Insights
+- See your work patterns as charts: focus by day and by category, your hours, a map of your week, the length of your focus stretches and how often you pause. Point at a bar for its figure, or choose the circled i for how it was worked out.
+- Compare the five days before an experiment with the five days during it, side by side.
+
+### Today
+- Pick up a card in the side panel and put it where you want it. The other cards move aside to show where it will land, and any place works, including one step down and last.
+- **Review Today** is now beside the date. **Today’s briefing** is at the top of the side panel, with yesterday’s recap and your best focus hours.
+- Every card in the side panel now has its own surface.
+- A break you rename keeps its row, its length and its menu, and offers Undo there.
+- **Expand All** opens every card that can open and leaves the measurement notes closed. A folded run of quiet stretches shows when it began.
+
+### Projects
+- What you type in Projects is still there when you close and reopen it.
+- A project opens on its totals, work, notes and accomplishments. Add sessions from the newest few, or search for one.
+
+### Fixes
+- **Open Daybook** in the menu bar leaves an open sheet as it was.
+- The calendar no longer says nothing was recorded on a day with logged focus.
+- The longest stretch award ignores damaged records, and a report no longer calls uncounted time focused.
+- Withdrawing your team summary keeps everyone else’s on screen.
+
 ## [1.16.0] - 2026-12-27
 
 ### Today
