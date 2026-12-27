@@ -94,7 +94,7 @@ extension SelfTest {
         expect(goalRun.isEarned, "seven days at goal earns the run award", &problems)
         expect(stretch.isEarned && stretch.detail.contains("1h 35m"),
                "the longest stretch states its own duration, got “\(stretch.detail)”", &problems)
-        expect(!active.isEarned && active.detail == "22 so far",
+        expect(!active.isEarned && active.detail == "22 of 30 days",
                "an unearned award states real progress, got “\(active.detail)”", &problems)
         expect(!hours.isEarned && hours.detail.contains("62h 40m"),
                "progress toward hours is the exact recorded total, got “\(hours.detail)”", &problems)

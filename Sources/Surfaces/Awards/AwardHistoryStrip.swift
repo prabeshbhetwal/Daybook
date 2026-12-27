@@ -11,9 +11,14 @@ struct AwardHistoryStrip: View {
         let credit: TimeInterval?
 
         var description: String {
-            let amount = credit.map { DurationText.spoken(in: Tokens.preciseDuration($0)) } ?? "No record"
-            return "\(DateFormats.shortDay(id)), \(amount)"
+            let amount = credit.map(Tokens.preciseDuration) ?? "No record"
+            return "\(DateFormats.shortDay(id)) · \(amount)"
         }
+    }
+
+    /// `7 of 14 days recorded · best day 1h 20m`.
+    static func summary(recorded: Int, peak: TimeInterval) -> String {
+        "\(recorded) of 14 days recorded · best day \(HistorySessionRow.figure(peak))"
     }
 
     var body: some View {
@@ -41,16 +46,16 @@ struct AwardHistoryStrip: View {
                     ForEach(days) { day in
                         let height = CGFloat((day.credit ?? 0) / peak) * 48.zoomed
                         RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous)
-                            .fill((day.credit ?? 0) > 0 ? Tokens.Colour.focus : Tokens.Colour.line)
+                            .fill((day.credit ?? 0) > 0 ? Tokens.Colour.focus : StoryStyle.emptyMark)
                             .frame(height: max(2.zoomed, height))
                             .frame(maxWidth: .infinity, minHeight: 48.zoomed, alignment: .bottom)
                             .contentShape(Rectangle())
                             .help(day.description)
                             .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(day.description)
+                            .accessibilityLabel(DurationText.spoken(in: day.description))
                     }
                 }
-                Text("Daily goal credit · \(recorded.count) of 14 days recorded · Peak \(Tokens.preciseDuration(peak))")
+                Text(durations: Self.summary(recorded: recorded.count, peak: peak))
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
@@ -68,7 +73,7 @@ struct AwardHistoryStrip: View {
     }
 
     private func period(_ start: Date, _ end: Date) -> some View {
-        Text("\(DateFormats.dayMonth(start)) – \(DateFormats.dayMonth(end))")
+        Text(DateFormats.dateRange(start, end, now: today))
             .font(Tokens.Typography.label)
             .foregroundStyle(StoryStyle.supportingInk)
     }

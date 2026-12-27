@@ -20,7 +20,7 @@ struct AwardCard: View {
                     // only difference someone who cannot tell the colours
                     // apart would otherwise have.
                     Text(award.isEarned ? "Earned" : "Not yet")
-                        .font(Tokens.Typography.label)
+                        .font(award.isEarned ? Tokens.Typography.label : Tokens.Typography.body)
                         .foregroundStyle(award.isEarned ? AnyShapeStyle(StoryStyle.successInk)
                                                         : AnyShapeStyle(StoryStyle.supportingInk))
                         // The card's own label already says it.
@@ -35,7 +35,8 @@ struct AwardCard: View {
             // Cards in a row share its height, and their disclosures its foot.
             .frame(maxHeight: .infinity, alignment: .top)
             StoryDisclosure(title: "How this is measured",
-                            isExpanded: Binding(get: { expanded.value }, set: { expanded.value = $0 })) {
+                            isExpanded: Binding(get: { expanded.value }, set: { expanded.value = $0 }),
+                            isQuiet: true) {
                 Text(award.method)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
@@ -46,8 +47,8 @@ struct AwardCard: View {
         .padding(Tokens.Space.l)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Tokens.Colour.surface,
-                    in: RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: StoryStyle.tileRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: StoryStyle.tileRadius, style: .continuous)
             .strokeBorder(Tokens.Colour.line))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(award.title), "
@@ -130,7 +131,7 @@ struct AwardsView: View {
             }
             streakPanel
         }
-        .padding(Tokens.Space.xxl)
+        .padding(Tokens.Space.xl)
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
@@ -172,7 +173,7 @@ struct AwardsView: View {
                         let isToday = index == days.count - 1
                         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous)
                         shape
-                            .fill(entry.met ? Tokens.Colour.focus : Tokens.Palette.warmGrey.opacity(0.32))
+                            .fill(entry.met ? Tokens.Colour.focus : StoryStyle.emptyMark)
                             .overlay(
                                 shape.strokeBorder(
                                     isToday ? (entry.met ? Color.primary : Tokens.Colour.focus) : Tokens.Colour.line,
@@ -206,8 +207,8 @@ struct AwardsView: View {
         .padding(Tokens.Space.l)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Tokens.Colour.surface,
-                    in: RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: StoryStyle.tileRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: StoryStyle.tileRadius, style: .continuous)
             .strokeBorder(Tokens.Colour.line))
     }
 
