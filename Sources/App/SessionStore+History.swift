@@ -565,6 +565,14 @@ extension SessionStore {
         return nil
     }
 
+    /// How many days hold stretches of the session, all of which Remove takes.
+    func recordedDayCount(of session: DaySession) -> Int {
+        let calendar = periodCalendar
+        return Set(engine.archive.records.lazy.filter { $0.threadID == session.threadID }
+            .flatMap { [calendar.startOfDay(for: $0.start), calendar.startOfDay(for: max($0.start, $0.end.addingTimeInterval(-1)))] })
+            .count
+    }
+
     /// Takes every stretch of the session out of the archive. The span then
     /// reads as time outside sessions — the app use stays, the claim that it
     /// was focus goes — and the story offers Undo, which restores the very
