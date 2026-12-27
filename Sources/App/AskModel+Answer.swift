@@ -88,27 +88,36 @@ extension AskModel {
     private static let lookItUp = "Look this up with the tools before you answer, even if it was asked before."
 
     /// Shows a finished answer only as far as its lookups bear it out. One with
-    /// a figure they did not return is replaced by their own wording. One that
-    /// looked nothing up but gives a figure, or that answers from memory a
-    /// question answered with lookups before, is asked again once and then
-    /// refused: History may have moved on since.
+    /// a figure they did not return, or a figure beside the wrong name, is
+    /// replaced by their own wording. One that looked nothing up but gives a
+    /// figure, or that answers from memory a question answered with lookups
+    /// before, is asked again once and then refused: History may have moved on
+    /// since. Asked again, a question about what was recorded needs a lookup of
+    /// that, not the guide, and when none is one it rested on before, what the
+    /// lookups say is shown, which names what they read.
     @available(macOS 26, *)
     private func settle(_ answer: String, turn id: UUID, question: String, gate: AskGate, retrying: Bool) {
         let supported = gate.evidence.unheld(in: answer).isEmpty
-        if gate.evidence.isEmpty, !supported || wasAnswered(question, before: id) {
+        let earlier = earlierLookups(for: question, before: id)
+        let before = Set((earlier ?? []).filter(AskRequest.readsRecord))
+        let now = gate.provenance.filter(AskRequest.readsRecord)
+        let fromMemory = gate.evidence.isEmpty && (!supported || earlier != nil)
+        if fromMemory || (!before.isEmpty && now.isEmpty) {
             if retrying { end(.failed(Self.notLookedUp)) } else { retry(id, question: question, nudged: true) }
             return
         }
-        update(id) { $0.answer = supported ? answer : gate.evidence.wording }
+        let related = before.isEmpty || !before.isDisjoint(with: now)
+        update(id) { $0.answer = supported && related ? answer : gate.evidence.wording }
         complete(id, gate: gate)
     }
 
-    /// Whether today's chat already answered the same question from lookups.
-    private func wasAnswered(_ question: String, before id: UUID) -> Bool {
+    /// What today's earlier answers to the same question looked up; nil when none looked anything up.
+    private func earlierLookups(for question: String, before id: UUID) -> [String]? {
         let asked = SearchWords.words(in: question)
-        return turns.dropFirst(firstTurnToday).contains {
+        let same = turns.dropFirst(firstTurnToday).filter {
             $0.id != id && $0.state == .answered && !$0.provenance.isEmpty && SearchWords.words(in: $0.question) == asked
         }
+        return same.isEmpty ? nil : same.flatMap(\.provenance)
     }
 
     // MARK: - Ending

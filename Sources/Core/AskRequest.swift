@@ -37,6 +37,11 @@ enum AskRequest: Equatable, Sendable {
         }
     }
 
+    /// Whether a lookup of this provenance read what was recorded, and not the guide or a setting.
+    static func readsRecord(_ provenance: String) -> Bool {
+        !provenance.hasPrefix("Daybook guide (") && !provenance.hasPrefix("setting “")
+    }
+
     private static func matching(_ words: String?) -> String { words.map { " matching “\($0)”" } ?? "" }
 }
 

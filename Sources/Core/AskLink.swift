@@ -41,6 +41,8 @@ struct AskLookupResult: Equatable {
     let text: String
     let links: [AskLink]
     var offers: [AskSettingOffer] = []
+    /// Whose the times in the text are, so an answer cannot swap them: see `AskEvidence`.
+    var named: [AskNamedTime] = []
 }
 
 /// One line of an answer's sources. `mention` is where the answer first names

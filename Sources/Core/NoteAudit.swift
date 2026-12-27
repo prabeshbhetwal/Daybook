@@ -33,9 +33,9 @@ enum NoteAudit {
     }
 
     /// Whether a sentence gives a session another session's time. Only a
-    /// sentence with as many names as durations is judged, each name with the
-    /// duration in the same place; a duration the facts also hold apart from
-    /// the names, such as the day's total, may stand beside any.
+    /// duration that touches a name is judged (`NamedFigures`); one the facts
+    /// also hold apart from the names, such as the day's total, may stand
+    /// beside any.
     static func misnames(_ note: WrittenNote, facts: NoteFacts) -> Bool {
         var held: [String: Set<Double>] = [:]
         var general = Set<Double>()
@@ -51,16 +51,13 @@ enum NoteAudit {
         for line in facts.lines + facts.observations where !line.hasPrefix(mostTime) {
             let values = amounts(in: line)
             // "Longest stretch: 50m in Thesis" is Thesis's; any other line's figure is no session's.
-            let named = places(of: Array(held.keys), in: line.lowercased())
+            let named = NamedFigures.places(of: Array(held.keys), in: line.lowercased())
             if named.count == 1 { held[named[0].name, default: []].formUnion(values) } else { general.formUnion(values) }
         }
         return sentences(note).contains { sentence in
-            let names = places(of: Array(held.keys), in: sentence.lowercased())
-            let times = amounts(in: sentence)
-            guard !names.isEmpty, names.count == times.count else { return false }
-            return zip(names, times).contains { name, time in
-                !general.contains(time) && held[name.name]?.contains(time) != true
-                    && held.contains { $0.key != name.name && $0.value.contains(time) }
+            NamedFigures.pairs(of: Array(held.keys), in: sentence).contains { name, time in
+                !general.contains(time) && held[name]?.contains(time) != true
+                    && held.contains { $0.key != name && $0.value.contains(time) }
             }
         }
     }
@@ -87,10 +84,7 @@ enum NoteAudit {
     private static let mostTime = "Most time went to: "
 
     private static func sentences(_ note: WrittenNote) -> [String] {
-        [note.story, note.pattern].flatMap {
-            $0.replacingOccurrences(of: #"([.!?])\s+"#, with: "$1\n", options: .regularExpression)
-                .components(separatedBy: "\n")
-        }
+        [note.story, note.pattern].flatMap(NamedFigures.sentences)
     }
 
     /// Every duration the text states, in order, in digits or in words.
@@ -110,20 +104,5 @@ enum NoteAudit {
             from = hit.upperBound
         }
         return found
-    }
-
-    /// Where each name stands as whole words in the lower-cased text, in
-    /// order; a name inside a longer one ("Thesis" in "Thesis review") is not named.
-    private static func places(of names: [String], in text: String) -> [(name: String, range: Range<String.Index>)] {
-        var found: [(name: String, range: Range<String.Index>)] = []
-        for name in names.sorted(by: { ($0.count, $0) > ($1.count, $1) }) where !name.isEmpty {
-            let pattern = #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: name) + #"(?![\p{L}\p{N}])"#
-            var from = text.startIndex
-            while let hit = text.range(of: pattern, options: .regularExpression, range: from..<text.endIndex), !hit.isEmpty {
-                if !found.contains(where: { $0.range.overlaps(hit) }) { found.append((name: name, range: hit)) }
-                from = hit.upperBound
-            }
-        }
-        return found.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
 }

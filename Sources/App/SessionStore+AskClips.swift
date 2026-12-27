@@ -30,6 +30,7 @@ extension SessionStore {
     /// needs no word to search for. One day asked about whole lists all it holds.
     func askSessions(_ range: AskRange, words: String) -> AskLookupResult {
         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let project = words.isEmpty ? nil : askProject(words)?.name
         let found = words.isEmpty ? askHits(matching: nil, in: range) : askMatches(words, in: range)
         // Asked what a note said about something, with no period named, the
         // model searched today alone and said there was nothing (probe,
@@ -45,17 +46,18 @@ extension SessionStore {
                                                sessionRunning: running)
             return AskLookupResult(
                 text: AskFacts.sessions(range, words: words, lines: listed.lines, matched: found.count,
-                                        sessionRunning: running),
-                links: [anchor] + listed.links.prefix(shown))
+                                        sessionRunning: running, project: project),
+                links: [anchor] + listed.links.prefix(shown), named: listed.named)
         }
         let listed = askListing(everywhere, limit: 10)
         let running = askSessionIsMissed(.allTime)
         let shown = AskFacts.sessionsShown(.allTime, words: words, lines: listed.lines, matched: everywhere.count,
-                                           sessionRunning: running, lead: AskFacts.elsewhereLead(range, words: words))
+                                           sessionRunning: running,
+                                           lead: AskFacts.elsewhereLead(range, words: words, project: project))
         return AskLookupResult(
             text: AskFacts.sessionsElsewhere(range, words: words, lines: listed.lines, matched: everywhere.count,
-                                             sessionRunning: running),
-            links: [anchor] + listed.links.prefix(shown))
+                                             sessionRunning: running, project: project),
+            links: [anchor] + listed.links.prefix(shown), named: listed.named)
     }
 
     /// The newest `limit`, each dated by the first day of the range it has work
@@ -63,7 +65,8 @@ extension SessionStore {
     /// for today, and timed from where it enters that day: one begun at 11pm
     /// and paused until midnight reads 12:00am on the day it has work.
     /// Each line has its place beside it, under the day it is dated by.
-    private func askListing(_ found: [AskClip], limit: Int) -> (lines: [AskSessionLine], links: [AskLink]) {
+    private func askListing(_ found: [AskClip], limit: Int)
+        -> (lines: [AskSessionLine], links: [AskLink], named: [AskNamedTime]) {
         var lines: [AskSessionLine] = []
         var links: [AskLink] = []
         for clip in found.prefix(limit) {
@@ -75,7 +78,10 @@ extension SessionStore {
                                         name: clip.hit.name, worked: clip.worked, note: askNote(for: clip.hit)))
             links.append(askSessionLink(thread: clip.hit.threadID, name: clip.hit.name, day: day, role: .session))
         }
-        return (lines, links)
+        let named = lines.flatMap { line -> [AskNamedTime] in
+            [AskNamedTime(name: line.name, seconds: [line.worked]), .period(line.day, [line.worked])]
+        }
+        return (lines, links, named)
     }
 
     /// The note line a listed session shows: the line that matched the

@@ -185,10 +185,11 @@ enum AskFacts {
     /// newest of them. Empty words list every session in the range. Only whole
     /// lines are listed, and the text says how many of the sessions they are.
     static func sessions(_ range: AskRange, words: String, lines: [AskSessionLine],
-                         matched: Int? = nil, sessionRunning: Bool = false, lead: String = "") -> String {
+                         matched: Int? = nil, sessionRunning: Bool = false, lead: String = "",
+                         project: String? = nil) -> String {
         let total = max(matched ?? 0, lines.count)
         guard !lines.isEmpty else {
-            let none = words.isEmpty ? "No sessions recorded" : "No sessions match “\(words)”"
+            let none = words.isEmpty ? "No sessions recorded" : noMatch(words, project: project)
             return capped("\(none) \(range.inPhrase).", keeping: sessionTail(0, 0, sessionRunning))
         }
         let shown = fittedSessions(range, words: words, lines: lines, total: total, sessionRunning: sessionRunning,
@@ -321,13 +322,18 @@ enum AskFacts {
     /// matches, cut as one list so "Newest 10 of N." and the running-session
     /// note are kept whole and said once.
     static func sessionsElsewhere(_ range: AskRange, words: String, lines: [AskSessionLine],
-                                  matched: Int? = nil, sessionRunning: Bool = false) -> String {
+                                  matched: Int? = nil, sessionRunning: Bool = false, project: String? = nil) -> String {
         sessions(.allTime, words: words, lines: lines, matched: matched, sessionRunning: sessionRunning,
-                 lead: elsewhereLead(range, words: words))
+                 lead: elsewhereLead(range, words: words, project: project))
     }
 
-    static func elsewhereLead(_ range: AskRange, words: String) -> String {
-        "No sessions match “\(words)” \(range.inPhrase). In all your history:\n"
+    static func elsewhereLead(_ range: AskRange, words: String, project: String? = nil) -> String {
+        "\(noMatch(words, project: project)) \(range.inPhrase). In all your history:\n"
+    }
+
+    /// What a list says when the words, or the project they name, have no session.
+    static func noMatch(_ words: String, project: String?) -> String {
+        project.map { "No sessions assigned to the project “\($0)”" } ?? "No sessions match “\(words)”"
     }
 
     /// How a sentence places a range, with the dates a relative one covers:

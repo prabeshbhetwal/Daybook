@@ -29,7 +29,8 @@ extension SessionStore {
         return AskLookupResult(
             text: AskFacts.goals(goals),
             links: [askPeriodLink(range ?? .today, role: .dailyGoal),
-                    AskLink(target: .awards, label: "Awards", role: .streakAndAwards, names: names)])
+                    AskLink(target: .awards, label: "Awards", role: .streakAndAwards, names: names)],
+            named: goals.named)
     }
 
     /// The day the range is when it is one before today; nil for any other range.
@@ -40,8 +41,36 @@ extension SessionStore {
 
     /// The day's goals on categories, activities and apps, as the Story rail lists them.
     private func askOtherGoals(on day: Date) -> [AskGoalLine] {
-        unifiedGoalRows(on: day).map {
-            AskGoalLine(name: $0.name, achieved: $0.achieved, goal: $0.goal, isTarget: $0.isTarget, isMet: $0.isMet)
+        let rows = unifiedGoalRows(on: day).map { row -> AskGoalLine in
+            var line = AskGoalLine(name: row.name, achieved: row.achieved, goal: row.goal, isTarget: row.isTarget, isMet: row.isMet)
+            if case .activityLimit(_, let unjudged) = row.kind { line.isUnjudged = unjudged }
+            return line
+        }
+        return rows + askPastLimits(on: day)
+    }
+
+    /// The limits a day before today closed with, which the rows above list for today only.
+    private func askPastLimits(on day: Date) -> [AskGoalLine] {
+        guard let past = pastGoals(on: day) else { return [] }
+        let judged = past.results.filter { $0.kind == .limit && $0.paused != true }.map {
+            AskGoalLine(name: askLimitName($0.target), achieved: $0.counted, goal: $0.amount, isTarget: false,
+                        isMet: $0.met, isUnjudged: $0.unjudged == true)
+        }
+        let waiting = past.waiting.filter { $0.kind == .limit }.map {
+            AskGoalLine(name: askLimitName($0.target), achieved: 0, goal: $0.seconds, isTarget: false, isMet: false,
+                        isWaiting: true)
+        }
+        return judged + waiting
+    }
+
+    private func askLimitName(_ target: DailyGoalTarget) -> String {
+        switch target {
+        case .app(let bundleID):
+            let key = DailyGoalList.appKey(bundleID)
+            let known = historyAppNames.filter { DailyGoalList.appKey($0.key) == key && $0.value != $0.key }
+            return known.values.min() ?? DailyGoalList.fallbackAppName(bundleID)
+        case .activity(let raw): return AppPurpose(rawValue: raw)?.displayName ?? raw
+        case .category(let raw), .site(let raw), .unknown(_, let raw): return raw
         }
     }
 

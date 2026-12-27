@@ -24,12 +24,9 @@ extension SessionStore {
         case let .findSessions(words, range):
             return askStillToCome(range) ?? askSessions(range, words: words)
         case let .appTime(range, app):
-            return askStillToCome(range) ?? AskLookupResult(
-                text: askAppTime(range, app: app), links: [askPeriodLink(range, role: .appTime)])
+            return askStillToCome(range) ?? askAppTime(range, app: app)
         case let .compare(first, second, words):
-            return askStillToCome(first) ?? askStillToCome(second) ?? AskLookupResult(
-                text: askCompare(first, second, words: words),
-                links: [askPeriodLink(first, role: .compared), askPeriodLink(second, role: .compared)])
+            return askStillToCome(first) ?? askStillToCome(second) ?? askCompare(first, second, words: words)
         case let .dayEvents(range):
             return askStillToCome(range) ?? askDayEvents(range)
         case let .sessionDetail(range, words):
@@ -127,7 +124,8 @@ extension SessionStore {
         // With no session in the range the text says only that no focus was recorded.
         return AskLookupResult(text: AskFacts.focusTotals(range, words: nil, totals),
                                links: [askPeriodLink(range, role: .totals)] + (totals.sessions > 0 ? bests : [])
-                                   + longest)
+                                   + longest,
+                               named: totals.named(range))
     }
 
     private func askMatchingTotals(_ range: AskRange, words: String) -> AskLookupResult {
@@ -152,10 +150,12 @@ extension SessionStore {
         let app = askApp(words, among: historySortedUsage().uniqueUse(within: [interval]))
         totals.app = app.map { (name: $0.name, total: $0.total) }
         totals.appHours = app.flatMap { AskFacts.hoursPhrase(askAppHours(bundleID: $0.id, in: interval)) }
-        totals.noteLine = found.compactMap(\.hit.noteSnippet).first
+        totals.noteLine = found.first { clip in
+            clip.hit.noteSnippet != nil && project.map { !$0.recordIDs.isDisjoint(with: clip.hit.recordIDs) } ?? true
+        }?.hit.noteSnippet
         return AskLookupResult(
             text: AskFacts.focusTotals(range, words: words, totals, sessionRunning: askSessionIsMissed(range)),
-            links: [askPeriodLink(range, role: .totals)] + longest)
+            links: [askPeriodLink(range, role: .totals)] + longest, named: totals.named(range))
     }
 
     /// When the first session of a day began: a saved one, or the one
@@ -193,7 +193,7 @@ extension SessionStore {
 
     // MARK: - Comparison
 
-    private func askCompare(_ first: AskRange, _ second: AskRange, words: String?) -> String {
+    private func askCompare(_ first: AskRange, _ second: AskRange, words: String?) -> AskLookupResult {
         let today = periodCalendar.startOfDay(for: now())
         let project = words.flatMap(askProject)
         let sorted = historySortedUsage()
@@ -221,10 +221,21 @@ extension SessionStore {
                            moment: "\(askDay(stretch.end)), \(askTime(stretch.end))", current: now,
                            earlier: app == nil ? focus(stretch) : appTime(stretch))
         }
-        return AskFacts.comparison(
-            sides.first, sides.second, words: words, project: project?.name,
-            app: app.map { (name: $0.name, first: appTime(askInterval(first)), second: appTime(askInterval(second))) },
+        let use = app.map { (name: $0.name, first: appTime(askInterval(first)), second: appTime(askInterval(second))) }
+        let text = AskFacts.comparison(
+            sides.first, sides.second, words: words, project: project?.name, app: use,
             pace: pace, sessionRunning: askSessionIsMissed(first) || askSessionIsMissed(second))
+        func named(_ side: AskSide, _ appTime: TimeInterval?) -> [AskNamedTime] {
+            var times = [side.focused]
+            if let appTime { times.append(appTime) }
+            if let pace { times.append(pace.currentTitle == side.range.title ? pace.current : pace.earlier) }
+            let title = AskNamedTime.period(side.range.title, times)
+            guard let dates = side.dates else { return [title] }
+            return [title, .period(dates, times)]
+        }
+        return AskLookupResult(
+            text: text, links: [askPeriodLink(first, role: .compared), askPeriodLink(second, role: .compared)],
+            named: named(sides.first, use?.first) + named(sides.second, use?.second))
     }
 
     /// Of two periods of one kind, this week and last week say, the one still
@@ -285,7 +296,10 @@ extension SessionStore {
 
     // MARK: - App time
 
-    private func askAppTime(_ range: AskRange, app: String?) -> String {
+    private func askAppTime(_ range: AskRange, app: String?) -> AskLookupResult {
+        func result(_ text: String, _ named: [AskNamedTime]) -> AskLookupResult {
+            AskLookupResult(text: text, links: [askPeriodLink(range, role: .appTime)], named: named)
+        }
         let sorted = historySortedUsage()
         let use = sorted.uniqueUse(within: [askInterval(range)])
         // AskFacts keeps the top five.
@@ -296,13 +310,17 @@ extension SessionStore {
         guard let query = app else {
             // A day also says its busiest hours, as the Story rail draws them.
             let day = askInterval(range).start
-            return AskFacts.appTime(range, app: nil, top: ranked(), hours: range.isOneDay ? askRailHours(on: day) : nil)
+            let top = ranked()
+            return result(AskFacts.appTime(range, app: nil, top: top, hours: range.isOneDay ? askRailHours(on: day) : nil),
+                          top.prefix(5).map { AskNamedTime(name: $0.name, seconds: [$0.total]) })
         }
         guard let match = askApp(query, among: use, loosely: true) else {
             let recorded = historyAppNames.mapValues { (name: $0, total: TimeInterval(0), longest: TimeInterval(0)) }
             let known = askApp(query, among: recorded, loosely: true)
-            return AskFacts.appTime(range, app: (query: query, name: nil, total: 0, sessions: 0), top: ranked(),
-                                    isKnown: known != nil)
+            let top = ranked()
+            return result(AskFacts.appTime(range, app: (query: query, name: nil, total: 0, sessions: 0), top: top,
+                                           isKnown: known != nil),
+                          top.prefix(5).map { AskNamedTime(name: $0.name, seconds: [$0.total]) })
         }
         let interval = askInterval(range)
         // A focus session counts when the app was in front for `minimumUse` inside
@@ -327,13 +345,12 @@ extension SessionStore {
         let outsideSessions = max(0, match.total - duringFocus)
         let visits = range.isOneDay ? askAppVisits(bundleID: match.id, in: interval, sorted: sorted) : []
         let includesLive = interval.start <= now() && now() < interval.end
-        return AskFacts.appTime(range, app: (query: query, name: match.name, total: match.total, sessions: sessionThreads.count),
-                                top: [],
-                                hours: askAppHours(bundleID: match.id, in: interval),
-                                visits: visits,
-                                duringFocus: duringFocus,
-                                outsideSessions: outsideSessions,
-                                includesLive: includesLive)
+        let text = AskFacts.appTime(
+            range, app: (query: query, name: match.name, total: match.total, sessions: sessionThreads.count), top: [],
+            hours: askAppHours(bundleID: match.id, in: interval), visits: visits, duringFocus: duringFocus,
+            outsideSessions: outsideSessions, includesLive: includesLive)
+        return result(text, [AskNamedTime(name: match.name, seconds: [match.total, duringFocus, outsideSessions]
+                                          + visits.map { $0.duration })])
     }
 
     /// Focus-session threads touching `interval` where `bundleID` met `HistoryAppLens.minimumUse`

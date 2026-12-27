@@ -49,19 +49,16 @@ extension SessionStore {
         return names
     }
 
-    /// The sessions the words find: those that match them, and when the words
-    /// name a project, those assigned to it whatever they are called. Newest first.
+    /// The sessions the words find: those assigned to the project they name,
+    /// as its totals count them, or else those that match them. Newest first.
     func askMatches(_ words: String, in range: AskRange) -> [AskClip] {
         let interval = askInterval(range)
-        let found = askHits(matching: HistoryFilter(query: words), within: interval)
-        guard let project = askProject(words) else { return found }
-        struct Row: Hashable {
-            let thread: UUID
-            let day: Date
-        }
-        let rows = Set(found.map { Row(thread: $0.hit.threadID, day: $0.hit.day) })
-        let assigned = askHits(ownedBy: project.recordIDs, within: interval)
-            .filter { !rows.contains(Row(thread: $0.hit.threadID, day: $0.hit.day)) }
-        return (found + assigned).sorted { ($0.hit.day, $0.hit.start) > ($1.hit.day, $1.hit.start) }
+        return askProject(words).map { askHits(ownedBy: $0.recordIDs, within: interval) }
+            ?? askHits(matching: HistoryFilter(query: words), within: interval)
+    }
+
+    /// Whether the session running now carries on one assigned to the project.
+    func askRunningIsIn(_ project: AskProject) -> Bool {
+        engine.archive.records.contains { $0.threadID == engine.activeThreadID && project.recordIDs.contains($0.id) }
     }
 }
