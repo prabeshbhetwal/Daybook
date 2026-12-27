@@ -27,6 +27,14 @@ struct HistorySearchMatch {
     let hit: HistorySearchHit
 }
 
+/// A search's matches, with what they were found from.
+struct HistorySearchMatchesCache {
+    let key: SearchJournalKey
+    let indexBuild: Int
+    let mark: HistorySearchUsageMark
+    let matches: [HistorySearchMatch]
+}
+
 extension SessionStore {
     /// Sessions and breaks holding every word of the query, newest first.
     /// A session is known by its name and any name it had before a rename,
@@ -52,27 +60,48 @@ extension SessionStore {
 
     /// What History is showing the matches of, found once while the search and
     /// the evidence behind it stay the same: the days, their count and the
-    /// apps beside them are all read from the one list.
+    /// apps beside them are all read from the one list. When only app use has
+    /// moved, the days it reached are looked through again and the rest stand.
     func historySearchMatches() -> [HistorySearchMatch] {
         let key = searchJournalKey
         if let cached = historySearchMatchesCache, cached.key == key { return cached.matches }
         historySearchMatchCount &+= 1
-        let matches = historySearchMatches(historyFilter, limit: .max, listingAll: false)
-        historySearchMatchesCache = (key, matches)
+        // Gathered first, so the count below names the entries the matches hold.
+        _ = historySearchEntries(Self.historySearchShape(historyFilter, listingAll: false))
+        let indexBuild = historySearchIndexBuildCount
+        let usage = historySearchUsage()
+        let matches: [HistorySearchMatch]
+        if let held = historySearchMatchesCache, held.indexBuild == indexBuild,
+           held.key.withoutAppUse == key.withoutAppUse {
+            let mark = held.mark
+            let changed = historySearchMatches(historyFilter, limit: .max, listingAll: false,
+                                               while: { usage.hasChanged(since: mark, for: $0.bounds) })
+            let standing = held.matches.drop(while: { usage.hasChanged(since: mark, for: $0.entry.bounds) })
+            matches = changed + Array(standing)
+        } else {
+            matches = historySearchMatches(historyFilter, limit: .max, listingAll: false)
+        }
+        historySearchMatchesCache = HistorySearchMatchesCache(key: key, indexBuild: indexBuild, mark: usage.mark,
+                                                              matches: matches)
         return matches
     }
 
+    /// The entries a filter looks through.
+    private static func historySearchShape(_ filter: HistoryFilter, listingAll: Bool) -> HistorySearchIndex.Shape {
+        HistorySearchIndex.Shape(workType: filter.workType, everyStretch: filter.appBundleID != nil || listingAll)
+    }
+
     /// The same list with the prepared session-day each result was found in.
-    func historySearchMatches(_ filter: HistoryFilter, limit: Int,
-                              listingAll: Bool) -> [HistorySearchMatch] {
+    /// With `isWanted`, it stops at the first session-day that is not.
+    func historySearchMatches(_ filter: HistoryFilter, limit: Int, listingAll: Bool,
+                              while isWanted: ((HistorySearchEntry) -> Bool)? = nil) -> [HistorySearchMatch] {
         let calendar = periodCalendar
         let words = SearchWords.words(in: filter.query)
         guard !filter.noOverlap else { return [] }
         guard listingAll || !words.isEmpty || filter.appBundleID != nil || filter.workType != nil
                 || filter.hasPhrases else { return [] }
         let needles = words.map(SearchNeedle.init)
-        let entries = historySearchEntries(.init(workType: filter.workType,
-                                                 everyStretch: filter.appBundleID != nil || listingAll))
+        let entries = historySearchEntries(Self.historySearchShape(filter, listingAll: listingAll))
         let today = calendar.startOfDay(for: now())
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
         var relativeDays: [(day: Date, text: SearchText)] = [(today, SearchText("today"))]
@@ -84,10 +113,12 @@ extension SessionStore {
 
         var matches: [HistorySearchMatch] = []
         for entry in entries {
+            if let isWanted, !isWanted(entry) { break }
+            historySearchLookCount &+= 1
             let first = entry.records[0]
             let day = entry.day
             guard filter.holds(day: day, in: calendar) else { continue }
-            if let hours = filter.hours, !Self.isUnderWay(entry.spans, in: hours, calendar: calendar) { continue }
+            if let hours = filter.hours, !Self.isUnderWay(entry.active, in: hours, calendar: calendar) { continue }
             if filter.minLength != nil || filter.maxLength != nil {
                 if entry.isBreak || entry.worked < filter.minLength ?? 0
                     || entry.worked > filter.maxLength ?? .infinity { continue }

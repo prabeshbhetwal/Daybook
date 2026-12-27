@@ -490,13 +490,13 @@ final class SessionStore: ObservableObject {
     /// evidence changes.
     var historyAppLensCache: (key: HistoryLensKey, lens: HistoryAppLens)?
     /// The apps in a search's matched sessions, held as the journal is.
-    var historySearchAppsCache: (key: SearchJournalKey, apps: [AppRank])?
+    var historySearchAppsCache: HistorySearchAppsCache?
     /// Every session-day a search looks through, prepared once and held until
     /// the record changes, so a letter typed only looks for words.
     var historySearchIndex: HistorySearchIndex?
     /// The names in the record, so typed words that are one are searched as words.
     var historySearchNames: (revision: Int, names: Set<String>)?
-    var historySearchMatchesCache: (key: SearchJournalKey, matches: [HistorySearchMatch])?
+    var historySearchMatchesCache: HistorySearchMatchesCache?
     /// How many times the session-days were gathered, how many had their words
     /// and their apps read, and how many times a search looked through them.
     /// Verification reads these to prove typing and a ticking clock repeat none of it.
@@ -504,6 +504,11 @@ final class SessionStore: ObservableObject {
     var historySearchTextBuildCount = 0
     var historySearchAppReadCount = 0
     var historySearchMatchCount = 0
+    /// How many session-days those searches looked at, and how many days' apps were added up.
+    var historySearchLookCount = 0
+    var historySearchDayUseCount = 0
+    /// The newest run of `warmHistorySearch`; an older one stops when it sees another.
+    var historySearchWarmPass = 0
     var reviewEvidenceRevision: EvidenceRevision?
     /// Explicit-date Story projections are immutable read models. Historical
     /// values survive ticker frames; current or running dates deliberately

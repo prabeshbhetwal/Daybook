@@ -38,6 +38,7 @@ extension SessionStore {
         if visible && (reviewRefreshPending || reviewLiveTailRefreshPending) {
             refreshReview(rebuildingHistory: reviewRefreshPending)
         }
+        if visible { warmHistorySearch() }
     }
 
     /// Rebuilds period Review and canonical History from one authoritative usage
@@ -87,6 +88,9 @@ extension SessionStore {
             names[session.bundleID] = session.appName
         }
         if historyAppNames != names { historyAppNames = names }
+        // Typed text is read against the record's names and what it would list.
+        refoldHistorySearch()
+        if reviewVisible { warmHistorySearch() }
 
         let periodStats = PeriodStats(sessions: engine.archive, usage: usage,
                                       usageSnapshot: snapshot,

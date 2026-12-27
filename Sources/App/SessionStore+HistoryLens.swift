@@ -22,6 +22,17 @@ struct HistoryLensKey: Equatable {
     let timeZone: TimeZone
 }
 
+/// The apps in front during a search's matches, with each day's own use kept
+/// so that only the days new app use reached are read again.
+struct HistorySearchAppsCache {
+    typealias DayUse = [[String: (name: String, total: TimeInterval, longest: TimeInterval)]]
+    let key: SearchJournalKey
+    let indexBuild: Int
+    let mark: HistorySearchUsageMark
+    let days: [Date: DayUse]
+    let apps: [AppRank]
+}
+
 extension SessionStore {
     /// The minute the tracker's newest open or pending stretch reaches, nil
     /// with none. An app that stays in front grows its stretch with the
@@ -93,20 +104,30 @@ extension SessionStore {
     func historySearchApps() -> [AppRank] {
         let key = searchJournalKey
         if let cached = historySearchAppsCache, cached.key == key { return cached.apps }
-        let apps = searchApps()
-        historySearchAppsCache = (key, apps)
-        return apps
-    }
-
-    private func searchApps() -> [AppRank] {
+        // The matches first: finding them may gather the sessions again.
+        let matches = historySearchMatches()
+        let indexBuild = historySearchIndexBuildCount
         var usage = historySearchUsage()
+        let mark = usage.mark
+        var held: HistorySearchAppsCache?
+        if let cached = historySearchAppsCache, cached.indexBuild == indexBuild,
+           cached.key.withoutAppUse == key.withoutAppUse { held = cached }
+        var days: [Date: HistorySearchAppsCache.DayUse] = [:]
         var totals: [String: (name: String, total: TimeInterval, longest: TimeInterval)] = [:]
         // Newest day first, each day's sessions together.
-        var rest = historySearchMatches().map(\.entry)[...]
-        while let day = rest.first?.day {
-            let entries = rest.prefix { $0.day == day }
+        var rest = matches.map(\.entry)[...]
+        while let newest = rest.first {
+            let entries = rest.prefix { $0.day == newest.day }
             rest = rest.dropFirst(entries.count)
-            for use in appUse(in: entries, from: &usage) {
+            let dayUse: HistorySearchAppsCache.DayUse
+            if let held, let kept = held.days[newest.day], !usage.hasChanged(since: held.mark, for: newest.bounds) {
+                dayUse = kept
+            } else {
+                historySearchDayUseCount &+= 1
+                dayUse = appUse(in: entries, from: &usage)
+            }
+            days[newest.day] = dayUse
+            for use in dayUse {
                 for (bundleID, app) in use {
                     let sum = totals[bundleID]
                     totals[bundleID] = (app.name, (sum?.total ?? 0) + app.total, max(sum?.longest ?? 0, app.longest))
@@ -119,14 +140,17 @@ extension SessionStore {
             ranks.append(AppRank(bundleID: bundleID, appName: entry.name, total: entry.total,
                                  share: overall > 0 ? entry.total / overall : 0, longest: entry.longest))
         }
-        return ranks.sorted { $0.total == $1.total ? $0.bundleID < $1.bundleID : $0.total > $1.total }
+        ranks.sort { $0.total == $1.total ? $0.bundleID < $1.bundleID : $0.total > $1.total }
+        historySearchAppsCache = HistorySearchAppsCache(key: key, indexBuild: indexBuild, mark: mark,
+                                                        days: days, apps: ranks)
+        return ranks
     }
 
     /// The apps in front during one day's matched focus, each second once, as
     /// the app's own story counts it. Sessions that ran apart are added up from
     /// what the search already holds; ones that overlap are read together.
     private func appUse(in entries: ArraySlice<HistorySearchEntry>, from usage: inout HistorySearchUsage)
-        -> [[String: (name: String, total: TimeInterval, longest: TimeInterval)]] {
+        -> HistorySearchAppsCache.DayUse {
         guard let bounds = entries.first?.bounds else { return [] }
         let spans: [[DateInterval]] = entries.map { entry in
             zip(entry.records, entry.spans).filter { $0.0.countsAsFocus && $0.1.duration > 0 }.map { $0.1 }

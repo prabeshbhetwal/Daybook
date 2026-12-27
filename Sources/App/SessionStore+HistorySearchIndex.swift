@@ -13,6 +13,10 @@ final class HistorySearchEntry {
     let worked: TimeInterval
     /// The work in stretches whose category counts toward focus, or nil when none does.
     let focusWorked: TimeInterval?
+    /// `spans` less the pauses known to the second, for what asks when work happened.
+    private(set) lazy var active: [DateInterval] = zip(records, spans).flatMap { record, span -> [DateInterval] in
+        HistorySearchEntry.active(span, paused: record.exactPausedSpans)
+    }
 
     /// Its names, category, dates and times.
     fileprivate var words: SearchText?
@@ -34,6 +38,13 @@ final class HistorySearchEntry {
     }
 
     var isBreak: Bool { records[0].workType.isBreak }
+
+    /// The parts of a stretch that were worked. One with no length, or with
+    /// pauses not known exactly, is taken whole.
+    static func active(_ span: DateInterval, paused: [DateInterval]?) -> [DateInterval] {
+        guard span.duration > 0, let paused, !paused.isEmpty else { return [span] }
+        return AgentLane.subtracting(paused, from: [span])
+    }
 }
 
 /// The apps in front during one session on one day.
@@ -52,6 +63,14 @@ struct HistorySearchAppUse {
 struct HistorySearchUsageStamp: Equatable {
     let reach: Int
     let overlay: Int
+    let minute: Int?
+}
+
+/// How far app use had come when something was worked out from it.
+struct HistorySearchUsageMark {
+    let revision: Int
+    let overlay: Int
+    let overlayStart: Date?
     let minute: Int?
 }
 
@@ -98,6 +117,19 @@ struct HistorySearchUsage {
         return HistorySearchUsageStamp(reach: archive?.revision(reaching: bounds.end) ?? -1,
                                        overlay: isOpen ? overlayRevision : -1,
                                        minute: isOpen ? liveMinute : nil)
+    }
+
+    var mark: HistorySearchUsageMark {
+        HistorySearchUsageMark(revision: archive?.revision ?? -1, overlay: overlayRevision,
+                               overlayStart: overlayStart, minute: liveMinute)
+    }
+
+    /// Whether the day's app use may have moved since `mark`. When one day's
+    /// has not, neither has any earlier day's.
+    func hasChanged(since mark: HistorySearchUsageMark, for bounds: (start: Date, end: Date)) -> Bool {
+        if (archive?.revision(reaching: bounds.end) ?? -1) > mark.revision { return true }
+        guard overlayRevision != mark.overlay || liveMinute != mark.minute else { return false }
+        return [overlayStart, mark.overlayStart].contains { $0.map { $0 < bounds.end } ?? false }
     }
 
     mutating func day(_ bounds: (start: Date, end: Date)) -> SortedUsage {
