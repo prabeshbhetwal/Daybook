@@ -3,6 +3,22 @@
 All notable user-facing changes to Daybook are documented here.
 This file drives both GitHub Release notes and in-app update descriptions.
 
+## [1.16.0] - 2026-12-27
+
+### Today
+- Open straight to your timeline. The toolbar keeps one live session clock and shows Pomodoro progress. Click the Pomodoro indicator to see the countdown.
+- See daily focus progress in one ring. Open the calculation to see how Daybook counted the time.
+
+### Review and Insights
+- Open **Review Today** at the end of the timeline. It compares your logged focus with the same local time on earlier days.
+- Daybook only suggests names for completed focus stretches of at least ten minutes. The hourly bars in Insights share a baseline.
+- Open **Projects** and **Agent History** from History. Find **Sync and Sharing** under **Settings > Privacy & Data**.
+
+### Recovery and backups
+- Daybook preserves pending work and recorded power readings when history is temporarily unreadable, and explains when focus progress cannot be verified.
+- Automatic backups keep the newest usable copy around daylight-saving changes. Backup errors report why the destination could not be used.
+- Interrupted OpenCode updates can recover. Clearing Agent History gives you a way to retry if some entries could not be removed.
+
 ## [1.15.1] - 2026-12-20
 
 ### Automatic focus
