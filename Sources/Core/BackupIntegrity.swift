@@ -198,6 +198,17 @@ enum BackupIntegrity {
         return JSONArrayScan(data)?.elements.count
     }
 
+    /// The count the manifest gives, or the sessions file's own when the manifest gives none or one that file
+    /// is too small to hold: a manifest's hashes do not cover the count.
+    static func sessionCount(in folder: URL, claimed: Int?) -> Int {
+        // No session is written in fewer bytes than this: its identifiers alone take 72.
+        let smallestSession = 100
+        let file = folder.appendingPathComponent("sessions.json")
+        if let claimed, let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+           claimed >= 0, claimed <= size / smallestSession { return claimed }
+        return sessionCount(in: folder) ?? 0
+    }
+
     /// Inspects `folder` without writing it. Safe to call off the main thread.
     static func inspect(_ folder: URL, fileManager: FileManager = .default) -> Preview {
         let name = folder.lastPathComponent

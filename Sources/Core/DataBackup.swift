@@ -767,7 +767,7 @@ enum DataBackup {
         }
 
         func sessions(in url: URL) -> Int {
-            manifests[url]?.sessionCount ?? BackupIntegrity.sessionCount(in: url) ?? 0
+            BackupIntegrity.sessionCount(in: url, claimed: manifests[url]?.sessionCount)
         }
         // The fullest expired backup that is whole, found when one is first about to go.
         var fullestExpired: (url: URL, sessions: Int)?
@@ -785,7 +785,7 @@ enum DataBackup {
             }
             guard let fullest = fullestExpired, fullest.url == url else { return false }
             // A few fewer is a person tidying up; a fifth fewer is not.
-            return sessions(in: keeper) * 5 < fullest.sessions * 4
+            return Double(sessions(in: keeper)) < Double(fullest.sessions) * 0.8
         }
 
         // Walk newest first. Once an intact or legacy keeper is pinned,
