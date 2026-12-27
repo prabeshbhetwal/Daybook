@@ -46,13 +46,13 @@ enum AskChatChecks: CheckSuite {
 
     private static func followUpAppends() -> [String] {
         with { _, model, problems in
-            model.responder = { question, show in show(question == "A" ? "One." : "Two.") }
+            model.responder = { question, show in show(question == "A" ? "First words." : "More words.") }
             ask(model, "A")
             let first = model.turns.first
             ask(model, "B")
             expect(model.turns.count == 2 && model.turns.first == first,
                    "the follow-up left the turns as \(model.turns)", &problems)
-            expect(model.turns.map(\.question) == ["A", "B"] && model.turns.map(\.answer) == ["One.", "Two."],
+            expect(model.turns.map(\.question) == ["A", "B"] && model.turns.map(\.answer) == ["First words.", "More words."],
                    "the turns read \(model.turns.map { ($0.question, $0.answer) })", &problems)
             expect(model.turns.allSatisfy { $0.state == .answered },
                    "the turns are \(model.turns.map(\.state))", &problems)

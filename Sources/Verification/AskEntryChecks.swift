@@ -96,8 +96,9 @@ enum AskEntryChecks: CheckSuite {
         guard #available(macOS 26, *) else { return problems }
         problems += AskThreadChecks.withModel { _, model, problems in
             var asked: [String] = []
-            model.responder = { question, show in
+            model.responder = { [unowned model] question, show in
                 asked.append(question)
+                _ = model.lookup(name: "focusTotals", arguments: ["range": "all time"], generation: model.generation)
                 show("The most focused day was Tue 17 Oct.")
             }
             model.ask(examples[0])

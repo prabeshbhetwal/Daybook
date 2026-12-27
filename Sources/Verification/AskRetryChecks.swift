@@ -17,10 +17,11 @@ enum AskRetryChecks: CheckSuite {
             var asked: [String] = []
             var failNext = true
             var hang = false
-            model.responder = { question, show in
+            model.responder = { [unowned model] question, show in
                 asked.append(question)
                 if hang { try await Task.sleep(nanoseconds: 60_000_000_000) }
                 if failNext { failNext = false; throw CocoaError(.fileReadNoSuchFile) }
+                _ = model.lookup(name: "focusTotals", arguments: ["range": "monday"], generation: model.generation)
                 show("You focused for 1h.")
             }
             @MainActor func settle() { InstalledAppCatalog.turnRunLoop(until: { !model.isAnswering }, timeout: 5) }
