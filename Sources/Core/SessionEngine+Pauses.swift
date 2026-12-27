@@ -27,10 +27,11 @@ extension SessionEngine {
         if state == .idle || (!carryingOn && activeWorkType == .unsorted) {
             activeWorkType = activeWorkType.startableOrFallback
         }
-        // Fresh starts are not managed by the score detector.
-        activeIsAuto = false
-        activeAutomaticAction = nil
+        // Fresh starts are not managed by the score detector. A stretch that
+        // carries on keeps whoever managed it, as it keeps how it began.
         if !carryingOn {
+            activeIsAuto = false
+            activeAutomaticAction = nil
             activeProvenance = .manual
             if !keepingIdentity {
                 activeThreadID = UUID()
