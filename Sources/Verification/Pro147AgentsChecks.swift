@@ -28,6 +28,7 @@ enum Pro147AgentsChecks: CheckSuite {
             ("A failed disconnect says so and can be tried again", failedDisconnect),
             ("A hook whose helper is gone answers quietly and succeeds", missingHelper),
             ("Hooks from an earlier version are renewed in place", earlierHooks),
+            ("Renewing a hook keeps an edited matcher and the hooks beside it", narrowedHooks),
         ]
         #endif
         return checks
@@ -611,6 +612,47 @@ enum Pro147AgentsChecks: CheckSuite {
             expect(hooks["Interrupt"] != nil, "and the new event is added", &problems)
             try installer.uninstall(adapterID: "claude-code").get()
             expect(!installer.mentionsHelper("claude-code"), "disconnecting then removes every entry", &problems)
+        }
+    }
+
+    /// Every tool whose hooks sit in groups. Codex is renewed only when the
+    /// person connects it again.
+    private static func narrowedHooks() -> [String] {
+        installed { installer, _, problems in
+            let own = AgentAdapterInstaller.antigravityHookKey
+            for (tool, event) in [("claude-code", "PreToolUse"), ("codex-cli", "PreToolUse"),
+                                  ("gemini-cli", "BeforeTool"), ("antigravity", "PreToolUse")] {
+                guard let config = installer.configURL(for: tool) else {
+                    problems.append("\(tool) has no settings file")
+                    continue
+                }
+                let named: String? = tool == "antigravity" ? event : nil
+                let command = installer.hookCommand(for: tool) + (named.map { " --event \($0)" } ?? "")
+                var handler: [String: Any] = ["type": "command", "command": command, "timeout": 5]
+                if tool == "gemini-cli" {
+                    handler["timeout"] = 5_000
+                    handler["name"] = own
+                }
+                let before: [String: Any] = ["type": "command", "command": "echo before"]
+                let after: [String: Any] = ["type": "command", "command": "echo after"]
+                let group: [String: Any] = ["matcher": "only_this_tool", "note": "mine", "hooks": [before, handler, after]]
+                let key = tool == "antigravity" ? own : "hooks"
+                try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONSerialization.data(withJSONObject: [key: [event: [group]]]).write(to: config)
+                if tool == "codex-cli" {
+                    try installer.install(adapterID: tool).get()
+                } else {
+                    try installer.upgradeEarlierHooks(adapterID: tool).get()
+                }
+                let root = try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any]
+                let groups = (root?[key] as? [String: Any])?[event] as? [[String: Any]] ?? []
+                expect(groups.count == 1, "\(tool): no second group is added, got \(groups.count)", &problems)
+                expect(groups.first?["matcher"] as? String == "only_this_tool" && groups.first?["note"] as? String == "mine",
+                       "\(tool): the group keeps its matcher and other fields", &problems)
+                let commands = (groups.first?["hooks"] as? [[String: Any]] ?? []).compactMap { $0["command"] as? String }
+                expect(commands == ["echo before", installer.guardedHookCommand(for: tool, event: named), "echo after"],
+                       "\(tool): only Daybook's hook changes, in its place, got \(commands)", &problems)
+            }
         }
     }
     #endif
