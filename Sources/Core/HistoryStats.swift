@@ -31,6 +31,28 @@ struct HistoryBuildResult: Equatable {
     let droppedRestSpans: Int
     /// Focus, rest and app-usage records left out for starting before 2001.
     var droppedBeforeFirstDay = 0
+    /// How many times the calendar was asked for a day's bounds. Verification
+    /// reads it: the cost of a build is mostly this.
+    var calendarLookups = 0
+}
+
+/// A local day's bounds, asked of the calendar once per run of dates in the
+/// same day. Stored visits and sessions arrive in time order, so nearly every
+/// one falls in the day of the one before it.
+struct DayBoundsMemo {
+    let calendar: Calendar
+    private var last: (start: Date, end: Date)?
+    private(set) var lookups = 0
+
+    init(calendar: Calendar) { self.calendar = calendar }
+
+    /// The day holding `date`, exactly as `SessionRecord.dayBounds` gives it.
+    mutating func day(holding date: Date) -> (start: Date, end: Date)? {
+        if let last, date >= last.start, date < last.end { return last }
+        lookups += 1
+        last = SessionRecord.dayBounds(date, calendar: calendar)
+        return last
+    }
 }
 
 /// How History reads a query: each word must turn up somewhere in what a
@@ -172,6 +194,7 @@ enum HistoryStats {
         var droppedRestSpans = 0
         var droppedBeforeFirstDay = 0
         let earliest = firstDay(calendar: calendar)
+        var bounds = DayBoundsMemo(calendar: calendar)
 
         // Split each usage stretch only across the calendar days it touches.
         // This is linear in the archive plus cross-midnight spans, rather than
@@ -182,7 +205,7 @@ enum HistoryStats {
                 continue
             }
             let span: (first: Date, last: Date)
-            switch boundedSpan(start: session.start, end: session.end, calendar: calendar) {
+            switch boundedSpan(start: session.start, end: session.end, days: &bounds) {
             case .accepted(let first, let last): span = (first, last)
             case .exceedsBound:
                 droppedUsageSpans += 1
@@ -193,15 +216,15 @@ enum HistoryStats {
             var cursor = span.first
             let finalDay = span.last
             while cursor <= finalDay {
-                guard let bounds = SessionRecord.dayBounds(cursor, calendar: calendar) else { break }
-                let start = max(session.start, bounds.start)
-                let end = min(session.end, bounds.end)
+                guard let day = bounds.day(holding: cursor) else { break }
+                let start = max(session.start, day.start)
+                let end = min(session.end, day.end)
                 if end > start {
-                    var bucket = buckets[cursor] ?? DayAccumulator()
-                    bucket.tracked += end.timeIntervalSince(start)
-                    bucket.appBundleIDs.insert(session.bundleID)
-                    buckets[cursor] = bucket
+                    // In place: a copy of the bucket would copy its sets too.
+                    buckets[cursor, default: DayAccumulator()].tracked += end.timeIntervalSince(start)
+                    buckets[cursor, default: DayAccumulator()].appBundleIDs.insert(session.bundleID)
                 }
+                if cursor == finalDay { break }
                 guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
                 cursor = calendar.startOfDay(for: next)
             }
@@ -215,7 +238,7 @@ enum HistoryStats {
                 continue
             }
             let span: (first: Date, last: Date)
-            switch boundedSpan(start: record.start, end: record.end, calendar: calendar) {
+            switch boundedSpan(start: record.start, end: record.end, days: &bounds) {
             case .accepted(let first, let last): span = (first, last)
             case .exceedsBound:
                 if !record.workType.isBreak { droppedFocusSpans += 1 }
@@ -227,7 +250,7 @@ enum HistoryStats {
             var cursor = span.first
             let finalDay = span.last
             while cursor <= finalDay {
-                let worked = record.workSeconds(on: cursor, calendar: calendar)
+                let worked = bounds.day(holding: cursor).map { record.workSeconds(in: $0) } ?? 0
                 if worked > 0 {
                     var bucket = buckets[cursor] ?? DayAccumulator()
                     bucket.workTypes.insert(record.workType)
@@ -238,6 +261,7 @@ enum HistoryStats {
                     }
                     buckets[cursor] = bucket
                 }
+                if cursor == finalDay { break }
                 guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
                 cursor = calendar.startOfDay(for: next)
             }
@@ -256,7 +280,8 @@ enum HistoryStats {
                                   droppedUsageSpans: droppedUsageSpans,
                                   droppedFocusSpans: droppedFocusSpans,
                                   droppedRestSpans: droppedRestSpans,
-                                  droppedBeforeFirstDay: droppedBeforeFirstDay)
+                                  droppedBeforeFirstDay: droppedBeforeFirstDay,
+                                  calendarLookups: bounds.lookups)
     }
 
     /// The first day History shows: 1 January 2001, where stored dates count
@@ -268,17 +293,19 @@ enum HistoryStats {
     }
 
     private static func boundedSpan(start: Date, end: Date,
-                                    calendar: Calendar) -> SpanResolution {
+                                    days: inout DayBoundsMemo) -> SpanResolution {
         guard end >= start else { return .invalid }
-        let first = calendar.startOfDay(for: start)
+        guard let firstDay = days.day(holding: start) else { return .invalid }
+        let first = firstDay.start
         // An exclusive midnight end did not touch the following day. Pull the
         // probe just inside any positive interval before counting local days.
         let duration = end.timeIntervalSince(start)
         let probe = duration > 0
             ? end.addingTimeInterval(-min(0.001, duration / 2))
             : end
-        let last = calendar.startOfDay(for: probe)
-        guard let distance = calendar.dateComponents([.day], from: first, to: last).day,
+        if probe < firstDay.end { return .accepted(first: first, last: first) }
+        let last = days.calendar.startOfDay(for: probe)
+        guard let distance = days.calendar.dateComponents([.day], from: first, to: last).day,
               distance >= 0 else { return .invalid }
         guard distance < maximumCalendarDaysPerRecord else { return .exceedsBound }
         return .accepted(first: first, last: last)
