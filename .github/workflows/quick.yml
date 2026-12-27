@@ -33,11 +33,11 @@ jobs:
           MESSAGE: ${{ github.event.head_commit.message }}
           NUMBER: ${{ github.run_number }}
         run: |
-          pools=(macos-26 xcode-27 macos-15)
+          pools=(macos-26-intel macos-15-intel macos-26 xcode-27)
           runner="$(sed -n 's/^Runner: *//p' <<<"$MESSAGE" | tail -1)"
           case "$runner" in
-            macos-26|xcode-27|macos-15) ;;
-            *) runner="${pools[$((NUMBER % 3))]}" ;;
+            macos-26-intel|macos-15-intel|macos-26|xcode-27|macos-15) ;;
+            *) runner="${pools[$((NUMBER % 4))]}" ;;
           esac
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
 
