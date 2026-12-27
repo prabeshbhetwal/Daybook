@@ -134,6 +134,8 @@ final class SessionEngine {
         awayDecisions.filter(\.isResolved).max { ($0.sequence ?? 0) < ($1.sequence ?? 0) }
     }
     let decisionHistory: DecisionHistory
+    /// When erasing removed sessions was last refused (`SessionEngine+Erase`).
+    var lastEraseFailure: Date?
     var correctionGeneration = 0
     var liveCorrectionGeneration = 0
     var transitionRevision: UInt64 = 0
@@ -191,7 +193,23 @@ final class SessionEngine {
     /// What kind of work the running session is.
     var activeWorkType: WorkType = .deepWork
     /// Frontmost bundle id captured when the session started, informational only.
+    /// Nil while "Record app use" is off: a session then saves no app.
     var activeDetectedApp: String?
+    /// The app in front, as far as a session may save it.
+    var recordableApp: String? { store.isUsageTrackingEnabled ? currentAppBundleID : nil }
+
+    /// "Record app use" was turned off: the running session drops the apps it
+    /// had noted, so neither its record nor the saved state names one.
+    func forgetApps() {
+        activeDetectedApp = nil
+        lastAgentAppSeenAt = nil
+        agentSpans = agentSpans?.map { span in
+            var span = span
+            span.app = nil
+            return span
+        }
+        persist()
+    }
     /// The thread the running session belongs to. A fresh session gets a fresh
     /// thread; continuing adopts an existing one.
     var activeThreadID = UUID()

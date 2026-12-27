@@ -391,7 +391,10 @@ extension SessionStore {
         engine.store.isUsageTrackingEnabled = enabled
         tracker?.setEnabled(enabled)
         isTrackingEnabled = enabled
-        if !enabled { endBeatRecording(at: now()) }
+        if !enabled {
+            engine.forgetApps()
+            endBeatRecording(at: now())
+        }
         refresh()
         onAutomationStateChanged?()
     }
@@ -587,6 +590,7 @@ extension SessionStore {
             originalFields: .init(name: first.name, workType: first.workType),
             archiveRecordIDs: Set(removed.map(\.id)))
         receipt.removedRecords = removed
+        receipt.removedAt = now()
         guard engine.commitCorrection(before: before, removing: removed, adding: [],
                                       fields: corrections + [receipt]) else {
             publishCorrectionError(engine.awayDecisionError)
@@ -623,6 +627,7 @@ extension SessionStore {
             originalFields: .init(name: first.name, workType: first.workType),
             archiveRecordIDs: Set(removed.map(\.id)))
         receipt.removedRecords = removed
+        receipt.removedAt = now()
         guard engine.commitCorrection(before: before, removing: removed, adding: [],
                                       fields: corrections + [receipt]) else {
             publishCorrectionError(engine.awayDecisionError)
@@ -1041,7 +1046,7 @@ extension SessionStore {
             start: first.start,
             end: last.end,
             workSeconds: observedSeconds,
-            detectedApp: dominantApp,
+            detectedApp: engine.store.isUsageTrackingEnabled ? dominantApp : nil,
             threadID: threadID,
             isAuto: false,
             pausedSpans: internalPauses.isEmpty ? nil : internalPauses,

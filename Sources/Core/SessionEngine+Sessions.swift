@@ -155,7 +155,7 @@ extension SessionEngine {
                isAuto: Bool = false, nameByApp: Bool = false) -> Bool {
         if state != .idle, !stop() { return false }
         activeWorkType = workType
-        activeDetectedApp = currentAppBundleID
+        activeDetectedApp = recordableApp
         activeThreadID = threadID
         activeIsAuto = isAuto
         activeAutomaticAction = nil
@@ -202,7 +202,7 @@ extension SessionEngine {
             return false
         }
         activeWorkType = action.workType
-        activeDetectedApp = currentAppBundleID
+        activeDetectedApp = recordableApp
         let continued = continuedThread(for: action, at: evidence.start)
         activeThreadID = continued ?? UUID()
         activeThreadWasContinued = continued != nil

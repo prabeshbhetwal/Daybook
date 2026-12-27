@@ -179,7 +179,7 @@ extension SessionEngine {
         activeThreadID = saved.threadID ?? activeThreadID
         activeRecordID = saved.activeRecordID ?? legacyActiveRecordID(for: saved)
         activeWorkType = saved.activeWorkType ?? .deepWork
-        activeDetectedApp = saved.activeDetectedApp
+        activeDetectedApp = store.isUsageTrackingEnabled ? saved.activeDetectedApp : nil
         activeIsAuto = saved.isAuto ?? false
         activeAutomaticAction = saved.automaticActivityAction
         activeProvenance = saved.provenance ?? .legacy(isAuto: activeIsAuto, action: activeAutomaticAction)
@@ -197,8 +197,8 @@ extension SessionEngine {
                        pausedSpans: pausedSpans.isEmpty ? nil : pausedSpans,
                        pauseStart: pauseStartDate,
                        away: awayInterval,
-                       lastApp: currentAppName,
-                       lastAppBundleID: currentAppBundleID,
+                       lastApp: store.isUsageTrackingEnabled ? currentAppName : "—",
+                       lastAppBundleID: recordableApp,
                        decisionStarted: decisionStartDate,
                        savedAt: now(),
                        threadID: activeThreadID,

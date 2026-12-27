@@ -17,7 +17,8 @@ extension SessionEngine {
         handOffSince = moment
         handOffScreenLocked = false
         handOffUnlockedAt = nil
-        agentSpans?.append(AgentSpan(start: moment, end: moment, since: moment, app: app, declared: true))
+        agentSpans?.append(AgentSpan(start: moment, end: moment, since: moment,
+                                     app: store.isUsageTrackingEnabled ? app : nil, declared: true))
         persist()
         onStateChanged?(state)
     }
@@ -149,7 +150,7 @@ extension SessionEngine {
         }
         handOffSince = since
         handOffScreenLocked = survivingLock
-        let app = declaredApp ?? agentSpans?.last(where: \.isDeclared)?.app
+        let app = store.isUsageTrackingEnabled ? declaredApp ?? agentSpans?.last(where: \.isDeclared)?.app : nil
         agentSpans?.append(AgentSpan(start: moment, end: moment, since: since, app: app, declared: true))
     }
 }

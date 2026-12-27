@@ -8,7 +8,7 @@ extension SessionEngine {
     func beginWorkAppSession() {
         beginFreshSession()
         activeProvenance = .automatic(nameByApp: false)
-        activeDetectedApp = currentAppBundleID
+        activeDetectedApp = recordableApp
     }
 
     /// `carryingOn`: the stretch is the same session to the person (a break or
