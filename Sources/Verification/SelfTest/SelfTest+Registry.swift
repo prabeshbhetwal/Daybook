@@ -314,6 +314,7 @@ extension SelfTest {
             + RailArrangeChecks.tests
             + WorkPatternsChecks.visualTests
             + KeptDraftAndRowChecks.tests
+            + Pro147P1TodayChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

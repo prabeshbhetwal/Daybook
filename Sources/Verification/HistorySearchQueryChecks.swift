@@ -23,37 +23,37 @@ enum HistorySearchQueryChecks: CheckSuite {
         let periodRows: [(String, Row)] = [
             ("today", Row(span: span(11, 15, 11, 16), labels: ["Today · Wed 15 Nov"])),
             ("yesterday", Row(span: span(11, 14, 11, 15), labels: ["Yesterday · Tue 14 Nov"])),
-            ("this week", Row(span: span(11, 13, 11, 20), labels: ["This week · 13–19 Nov"])),
-            ("Last Week", Row(span: span(11, 6, 11, 13), labels: ["Last week · 6–12 Nov"])),
-            ("this month", Row(span: span(11, 1, 12, 1), labels: ["This month · 1–30 Nov"])),
-            ("last month", Row(span: span(10, 1, 11, 1), labels: ["Last month · 1–31 Oct"])),
+            ("this week", Row(span: span(11, 13, 11, 20), labels: ["This week · 13 – 19 Nov"])),
+            ("Last Week", Row(span: span(11, 6, 11, 13), labels: ["Last week · 6 – 12 Nov"])),
+            ("this month", Row(span: span(11, 1, 12, 1), labels: ["This month · 1 – 30 Nov"])),
+            ("last month", Row(span: span(10, 1, 11, 1), labels: ["Last month · 1 – 31 Oct"])),
             ("this year", Row(span: span(1, 1, 1, 1, y2: 2024), labels: ["This year · 1 Jan – 31 Dec"])),
             ("last year", Row(span: span(1, 1, 1, 1, y1: 2022, y2: 2023), labels: ["Last year · 1 Jan – 31 Dec 2022"])),
             ("the week before last", Row(span: span(10, 30, 11, 6), labels: ["Week before last · 30 Oct – 5 Nov"])),
-            ("the month before last", Row(span: span(9, 1, 10, 1), labels: ["Month before last · 1–30 Sep"])),
+            ("the month before last", Row(span: span(9, 1, 10, 1), labels: ["Month before last · 1 – 30 Sep"])),
             ("3 days ago", Row(span: span(11, 12, 11, 13), labels: ["3 days ago · Sun 12 Nov"])),
             ("2 weeks ago", Row(span: span(10, 30, 11, 6), labels: ["2 weeks ago · 30 Oct – 5 Nov"])),
-            ("3 months ago", Row(span: span(8, 1, 9, 1), labels: ["3 months ago · 1–31 Aug"])),
-            ("last 7 days", Row(span: span(11, 9, 11, 16), labels: ["Last 7 days · 9–15 Nov"])),
-            ("last 2 weeks", Row(span: span(11, 2, 11, 16), labels: ["Last 2 weeks · 2–15 Nov"])),
-            ("last fortnight", Row(span: span(11, 2, 11, 16), labels: ["Last fortnight · 2–15 Nov"])),
-            ("past fortnight", Row(span: span(11, 2, 11, 16), labels: ["Past fortnight · 2–15 Nov"])),
-            ("the past fortnight", Row(span: span(11, 2, 11, 16), labels: ["Past fortnight · 2–15 Nov"])),
+            ("3 months ago", Row(span: span(8, 1, 9, 1), labels: ["3 months ago · 1 – 31 Aug"])),
+            ("last 7 days", Row(span: span(11, 9, 11, 16), labels: ["Last 7 days · 9 – 15 Nov"])),
+            ("last 2 weeks", Row(span: span(11, 2, 11, 16), labels: ["Last 2 weeks · 2 – 15 Nov"])),
+            ("last fortnight", Row(span: span(11, 2, 11, 16), labels: ["Last fortnight · 2 – 15 Nov"])),
+            ("past fortnight", Row(span: span(11, 2, 11, 16), labels: ["Past fortnight · 2 – 15 Nov"])),
+            ("the past fortnight", Row(span: span(11, 2, 11, 16), labels: ["Past fortnight · 2 – 15 Nov"])),
             ("the fortnight before last", Row(span: span(10, 19, 11, 2), labels: ["Fortnight before last · 19 Oct – 1 Nov"])),
             ("fortnight before last", Row(span: span(10, 19, 11, 2), labels: ["Fortnight before last · 19 Oct – 1 Nov"])),
             ("a fortnight ago", Row(span: span(10, 30, 11, 6), labels: ["A fortnight ago · 30 Oct – 5 Nov"])),
-            ("2 fortnights ago", Row(span: span(10, 16, 10, 23), labels: ["2 fortnights ago · 16–22 Oct"])),
+            ("2 fortnights ago", Row(span: span(10, 16, 10, 23), labels: ["2 fortnights ago · 16 – 22 Oct"])),
             ("3 days back", Row(span: span(11, 12, 11, 13), labels: ["3 days back · Sun 12 Nov"])),
-            ("a week back", Row(span: span(11, 6, 11, 13), labels: ["A week back · 6–12 Nov"])),
+            ("a week back", Row(span: span(11, 6, 11, 13), labels: ["A week back · 6 – 12 Nov"])),
             ("a fortnight back", Row(span: span(10, 30, 11, 6), labels: ["A fortnight back · 30 Oct – 5 Nov"])),
-            ("a month back", Row(span: span(10, 1, 11, 1), labels: ["A month back · 1–31 Oct"])),
-            ("three weeks back", Row(span: span(10, 23, 10, 30), labels: ["Three weeks back · 23–29 Oct"])),
-            ("two months back", Row(span: span(9, 1, 10, 1), labels: ["Two months back · 1–30 Sep"])),
-            ("last weekend", Row(span: span(11, 11, 11, 13), labels: ["Last weekend · 11–12 Nov"])),
-            ("this past weekend", Row(span: span(11, 11, 11, 13), labels: ["This past weekend · 11–12 Nov"])),
-            ("the past weekend", Row(span: span(11, 11, 11, 13), labels: ["Past weekend · 11–12 Nov"])),
-            ("the weekend before last", Row(span: span(11, 4, 11, 6), labels: ["Weekend before last · 4–5 Nov"])),
-            ("weekend before last", Row(span: span(11, 4, 11, 6), labels: ["Weekend before last · 4–5 Nov"])),
+            ("a month back", Row(span: span(10, 1, 11, 1), labels: ["A month back · 1 – 31 Oct"])),
+            ("three weeks back", Row(span: span(10, 23, 10, 30), labels: ["Three weeks back · 23 – 29 Oct"])),
+            ("two months back", Row(span: span(9, 1, 10, 1), labels: ["Two months back · 1 – 30 Sep"])),
+            ("last weekend", Row(span: span(11, 11, 11, 13), labels: ["Last weekend · 11 – 12 Nov"])),
+            ("this past weekend", Row(span: span(11, 11, 11, 13), labels: ["This past weekend · 11 – 12 Nov"])),
+            ("the past weekend", Row(span: span(11, 11, 11, 13), labels: ["Past weekend · 11 – 12 Nov"])),
+            ("the weekend before last", Row(span: span(11, 4, 11, 6), labels: ["Weekend before last · 4 – 5 Nov"])),
+            ("weekend before last", Row(span: span(11, 4, 11, 6), labels: ["Weekend before last · 4 – 5 Nov"])),
             ("September", Row(span: span(9, 1, 10, 1), labels: ["September 2023"])),
             ("Sept 2022", Row(span: span(9, 1, 10, 1, y1: 2022, y2: 2022), labels: ["September 2022"])),
             ("3 October", Row(span: span(10, 3, 10, 4), labels: ["Tue 3 Oct 2023"])),
@@ -112,7 +112,7 @@ enum HistorySearchQueryChecks: CheckSuite {
 
         verify("Thesis last week on Mondays over 1h",
                Row(span: span(11, 6, 11, 13), weekdays: [2], min: 3_600, leftover: "Thesis",
-                   labels: ["Last week · 6–12 Nov", "Mondays", "Over 1h"]), &problems)
+                   labels: ["Last week · 6 – 12 Nov", "Mondays", "Over 1h"]), &problems)
         let text = "Thesis last week on Mondays over 1h"
         let parsed = SearchQuery.parse(text, now: SelfTest.base, calendar: periods, apps: apps, categories: [])
         expect(parsed.phrases.map { String(text[$0.range]) } == ["last week", "on Mondays", "over 1h"],
@@ -139,15 +139,15 @@ enum HistorySearchQueryChecks: CheckSuite {
         let tomorrow = periods.date(byAdding: .day, value: 1, to: periods.startOfDay(for: SelfTest.base))!
         func daysBefore(_ days: Int) -> Date { periods.date(byAdding: .day, value: -days, to: tomorrow)! }
         let last14 = DateInterval(start: daysBefore(14), end: tomorrow)
-        verify("past fortnight", Row(span: last14, labels: ["Past fortnight · 2–15 Nov"]), &problems)
+        verify("past fortnight", Row(span: last14, labels: ["Past fortnight · 2 – 15 Nov"]), &problems)
         verify("the fortnight before last", Row(span: DateInterval(start: daysBefore(28), end: daysBefore(14)),
                                                labels: ["Fortnight before last · 19 Oct – 1 Nov"]), &problems)
         verify("parser stuff from last fortnight", Row(span: last14, leftover: "parser stuff from",
-                                                       labels: ["Last fortnight · 2–15 Nov"]), &problems)
+                                                       labels: ["Last fortnight · 2 – 15 Nov"]), &problems)
         // The plural "weekends" is still the weekday set, and a weekend phrase is a period.
         verify("last weekends", Row(weekdays: [1, 7], leftover: "last", labels: ["Weekends"]), &problems)
         verify("weekends last weekend", Row(span: span(11, 11, 11, 13), weekdays: [1, 7],
-                                            labels: ["Weekends", "Last weekend · 11–12 Nov"]), &problems)
+                                            labels: ["Weekends", "Last weekend · 11 – 12 Nov"]), &problems)
         verify("weekend", Row(leftover: "weekend"), &problems)
         verify("this weekend", Row(leftover: "this weekend"), &problems)
         verify("a fortnight", Row(leftover: "a fortnight"), &problems)
@@ -198,18 +198,18 @@ enum HistorySearchQueryChecks: CheckSuite {
         verify("last year September", Row(span: sep22, labels: [lastYear, "September 2022"]), &problems)
         verify("3 October last year", Row(span: span(10, 3, 10, 4, y1: 2022, y2: 2022),
                                           labels: ["Mon 3 Oct 2022", lastYear]), &problems)
-        verify("October last month", Row(span: span(10, 1, 11, 1), labels: ["October 2023", "Last month · 1–31 Oct"]),
+        verify("October last month", Row(span: span(10, 1, 11, 1), labels: ["October 2023", "Last month · 1 – 31 Oct"]),
                &problems)
-        verify("November last week", Row(span: span(11, 6, 11, 13), labels: ["November 2023", "Last week · 6–12 Nov"]),
+        verify("November last week", Row(span: span(11, 6, 11, 13), labels: ["November 2023", "Last week · 6 – 12 Nov"]),
                &problems)
         verify("this week today", Row(span: span(11, 15, 11, 16),
-                                      labels: ["This week · 13–19 Nov", "Today · Wed 15 Nov"]), &problems)
-        verify("today last week", Row(labels: ["Today · Wed 15 Nov", "Last week · 6–12 Nov"], noOverlap: true), &problems)
-        verify("last week this week", Row(labels: ["Last week · 6–12 Nov", "This week · 13–19 Nov"], noOverlap: true),
+                                      labels: ["This week · 13 – 19 Nov", "Today · Wed 15 Nov"]), &problems)
+        verify("today last week", Row(labels: ["Today · Wed 15 Nov", "Last week · 6 – 12 Nov"], noOverlap: true), &problems)
+        verify("last week this week", Row(labels: ["Last week · 6 – 12 Nov", "This week · 13 – 19 Nov"], noOverlap: true),
                &problems)
         verify("yesterday today", Row(labels: ["Yesterday · Tue 14 Nov", "Today · Wed 15 Nov"], noOverlap: true),
                &problems)
-        verify("December last week", Row(labels: ["December 2022", "Last week · 6–12 Nov"], noOverlap: true), &problems)
+        verify("December last week", Row(labels: ["December 2022", "Last week · 6 – 12 Nov"], noOverlap: true), &problems)
         verify("over 30m under 2h", Row(min: 1_800, max: 7_200, labels: ["Over 30m", "Under 2h"]), &problems)
         verify("Mondays Fridays", Row(weekdays: [2, 6], labels: ["Mondays", "Fridays"]), &problems)
         return problems
@@ -226,7 +226,7 @@ enum HistorySearchQueryChecks: CheckSuite {
             let now = calendar.date(from: DateComponents(year: 2023, month: 11, day: 13, hour: 0, minute: 30))!
             let last = SearchQuery.parse("last week", now: now, calendar: calendar, apps: [:], categories: [])
             expect(last.span == span(11, 6, 11, 13, in: calendar), "\(zone): last week at 00:30 on Monday is \(String(describing: last.span))", &problems)
-            expect(last.phrases.map(\.label) == ["Last week · 6–12 Nov"], "\(zone): chips \(last.phrases.map(\.label))", &problems)
+            expect(last.phrases.map(\.label) == ["Last week · 6 – 12 Nov"], "\(zone): chips \(last.phrases.map(\.label))", &problems)
             let this = SearchQuery.parse("this week", now: now, calendar: calendar, apps: [:], categories: [])
             expect(this.span == span(11, 13, 11, 20, in: calendar), "\(zone): this week at 00:30 on Monday is \(String(describing: this.span))", &problems)
         }
@@ -240,11 +240,11 @@ enum HistorySearchQueryChecks: CheckSuite {
             ("Australia/Sydney", [9, 27], "this week", [9, 25], [10, 2], 167, "This week · 25 Sep – 1 Oct"),
             ("Australia/Sydney", [10, 3], "last week", [9, 25], [10, 2], 167, "Last week · 25 Sep – 1 Oct"),
             ("Australia/Sydney", [10, 3], "last 7 days", [9, 27], [10, 4], 167, "Last 7 days · 27 Sep – 3 Oct"),
-            ("Europe/Berlin", [10, 25], "this week", [10, 23], [10, 30], 169, "This week · 23–29 Oct"),
-            ("Europe/Berlin", [10, 31], "last week", [10, 23], [10, 30], 169, "Last week · 23–29 Oct"),
-            ("Europe/Berlin", [10, 31], "last 7 days", [10, 25], [11, 1], 169, "Last 7 days · 25–31 Oct"),
-            ("Europe/Berlin", [10, 31], "last weekend", [10, 28], [10, 30], 49, "Last weekend · 28–29 Oct"),
-            ("Europe/Berlin", [10, 31], "last fortnight", [10, 18], [11, 1], 337, "Last fortnight · 18–31 Oct"),
+            ("Europe/Berlin", [10, 25], "this week", [10, 23], [10, 30], 169, "This week · 23 – 29 Oct"),
+            ("Europe/Berlin", [10, 31], "last week", [10, 23], [10, 30], 169, "Last week · 23 – 29 Oct"),
+            ("Europe/Berlin", [10, 31], "last 7 days", [10, 25], [11, 1], 169, "Last 7 days · 25 – 31 Oct"),
+            ("Europe/Berlin", [10, 31], "last weekend", [10, 28], [10, 30], 49, "Last weekend · 28 – 29 Oct"),
+            ("Europe/Berlin", [10, 31], "last fortnight", [10, 18], [11, 1], 337, "Last fortnight · 18 – 31 Oct"),
             ("Australia/Sydney", [10, 3], "last weekend", [9, 30], [10, 2], 47, "Last weekend · 30 Sep – 1 Oct"),
         ]
         for item in cases {
@@ -263,7 +263,7 @@ enum HistorySearchQueryChecks: CheckSuite {
         var calendar = periods
         calendar.timeZone = SelfTest.gregorian.timeZone
         let january = calendar.date(from: DateComponents(year: 2024, month: 1, day: 2, hour: 9))!
-        let years: [(String, String)] = [("last week", "Last week · 25–31 Dec 2023"),
+        let years: [(String, String)] = [("last week", "Last week · 25 – 31 Dec 2023"),
                                          ("last 7 days", "Last 7 days · 27 Dec 2023 – 2 Jan 2024"),
                                          ("yesterday", "Yesterday · Mon 1 Jan")]
         for (text, label) in years {
@@ -277,9 +277,9 @@ enum HistorySearchQueryChecks: CheckSuite {
         var problems: [String] = []
         verify("two weeks ago", Row(span: span(10, 30, 11, 6), labels: ["Two weeks ago · 30 Oct – 5 Nov"]), &problems)
         verify("twenty one days ago", Row(span: span(10, 25, 10, 26), labels: ["Twenty one days ago · Wed 25 Oct"]), &problems)
-        verify("a week ago", Row(span: span(11, 6, 11, 13), labels: ["A week ago · 6–12 Nov"]), &problems)
-        verify("last three days", Row(span: span(11, 13, 11, 16), labels: ["Last three days · 13–15 Nov"]), &problems)
-        verify("two fortnights ago", Row(span: span(10, 16, 10, 23), labels: ["Two fortnights ago · 16–22 Oct"]), &problems)
+        verify("a week ago", Row(span: span(11, 6, 11, 13), labels: ["A week ago · 6 – 12 Nov"]), &problems)
+        verify("last three days", Row(span: span(11, 13, 11, 16), labels: ["Last three days · 13 – 15 Nov"]), &problems)
+        verify("two fortnights ago", Row(span: span(10, 16, 10, 23), labels: ["Two fortnights ago · 16 – 22 Oct"]), &problems)
         verify("twenty one days back", Row(span: span(10, 25, 10, 26), labels: ["Twenty one days back · Wed 25 Oct"]), &problems)
         verify("over two and a half hours", Row(min: 9_000, labels: ["Over 2h 30m"]), &problems)
         verify("over an hour", Row(min: 3_600, labels: ["Over 1h"]), &problems)

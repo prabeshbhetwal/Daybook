@@ -141,7 +141,7 @@ extension SearchGrammar {
         }
     }
 
-    /// `Sat 10 Oct`, `6–12 Oct`, `28 Sep – 4 Oct`; the year follows when the
+    /// `Sat 10 Oct`, `6 – 12 Oct`, `28 Sep – 4 Oct`; the year follows when the
     /// span is not in this year, on both ends when it crosses New Year.
     func datesLabel(_ interval: DateInterval) -> String {
         let last = calendar.date(byAdding: .second, value: -1, to: interval.end) ?? interval.start
@@ -153,7 +153,7 @@ extension SearchGrammar {
         if from.month == to.month, from.day == to.day {
             dates = text("EEE d MMM", interval.start)
         } else if from.month == to.month {
-            dates = "\(text("d", interval.start))–\(text("d MMM", last))"
+            dates = "\(text("d", interval.start)) – \(text("d MMM", last))"
         } else {
             dates = "\(text("d MMM", interval.start)) – \(text("d MMM", last))"
         }

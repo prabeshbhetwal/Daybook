@@ -46,7 +46,10 @@ Values use monospaced digits. Prose wraps; diagnostics never truncate silently.
 Focus and action share one blue, `#0068D1` in the light appearance and
 `#75B5FF` in the dark (`StoryStyle.focus` is `StoryStyle.action`, which is
 `Tokens.Colour.focus`), so a focus figure and a link read as one accent. Indigo
-is the Deep work category's colour, not the focus colour. History's day grid
+is the Deep work category's colour, not the focus colour; as text it has its own
+ink, `#4B48C8` light and `#B0AEFF` dark. Text and small marks in a category's
+colour use `StoryStyle.ink(hue)`; a neighbour that repeats the hue before it is
+drawn at 55%, in a bar and in its key. History's day grid
 shades a day by its focus in five steps (`FocusRamp`): none, then the focus
 colour at strengths light 0.46, 0.64, 0.82, 1.0 and dark 0.35, 0.55, 0.76, 1.0,
 the lightest step at least 2:1 on canvas and card and neighbouring steps at
@@ -70,8 +73,19 @@ disabled control (a day the calendar cannot pick), display-size type and the
 menu bar item. Each such line says `// ink: quiet` and why; `build.sh` fails
 any other.
 
+A mark that stands for nothing (an hour with nothing recorded, a day missed or
+still to come) is `StoryStyle.emptyMark`, the supporting ink at 35%.
+
+Every timeline row that is not a session is filled with `StoryStyle.quietCard`:
+the well at 60% in light and OLED, 30% in dark, one step from a session card.
+
 ## Components
 
+- Timeline rows: the dot, the time and the title's first line share one centre,
+  21 points down (19 compact). A row without a card has 13.5 points above and
+  below (11.5 compact). Every row ends in `StoryRowDuration`: the figure in body
+  12 (primary for a session, supporting ink for everything else), 8 points, and
+  an 8-point chevron slot kept empty when the row does not open.
 - History journal: a headline; a calendar of month blocks, one cell per day
   shaded by focus in five steps, with a legend and a one-line readout; then the
   periods newest first on a spine, each named in a gutter and saying its focus
@@ -129,7 +143,13 @@ when its Settings switch is off.
 - Corners: bar 3, mark 4, swatch 5, control 7, well 9, nested 12, panel 16;
   entry cards 13 and rail tiles 14 keep the reference's own radii.
 - Icon actions are 28-point circles everywhere: the chrome's back, period
-  and Settings buttons, the strip's pin and close.
+  and Settings buttons, the strip's pin and close. One that ends a title line
+  is `heldInTitleLine()`: its glyph sits on the edge the figures below end on.
+- Buttons, links and menu commands are in Title Case; card titles and row
+  labels in sentence case. An ellipsis means more input or a confirmation
+  follows.
+- A sentence is never the caption role: it is body, regular, in the supporting
+  ink (meta in the menu bar panel and the small away card).
 - Text actions inside the app — the chrome's links, "Show all visits",
   "Undo", "Retry" — share one link style: the label role in the action
   colour with a hover tint. Native bordered buttons remain in native sheets.
@@ -137,7 +157,9 @@ when its Settings switch is off.
   style or a reweighted role. Section headers are headings; labels inside a
   card are labels, in sentence case; a page names itself with the title role.
 - Errors and refusals use the danger token, never a raw red.
-- The chrome's period reads the same in Story and Insights: `Today`,
+- A window of hours reads `9 am – 11 am` or `5 am – noon`
+  (`DateFormats.wholeHourRange`), and a day `Mon 14 Dec`, everywhere; `9am`
+  is for a chart's axis only. The chrome's period reads the same in Story and Insights: `Today`,
   `Yesterday`, `Mon 31 Aug`; `31 Aug – 6 Sep`, with the year only when it
   is not this year; `September 2026`. The session control is a dot and a
   clock; it carries a word only when that word names a different act

@@ -484,13 +484,8 @@ enum CategoryChecks {
         guard let insight = InsightSurface.categoryInsight(byHour: hours, days: 5, calendar: calendar) else {
             return ["No insight for two categories with evidence"]
         }
-        // Hours in the region's own clock: "9am" in Australia, "09" in Britain.
-        func hour(_ hour: Int) -> String {
-            let date = calendar.date(from: DateComponents(year: 2001, month: 1, day: 15, hour: hour))!
-            return DateFormats.hourLabel(date, in: calendar.timeZone)
-        }
-        if !insight.headline.hasPrefix("Deep work \(hour(9))–\(hour(11))")
-            || !insight.headline.contains("Meetings \(hour(14))–\(hour(16))") {
+        if !insight.headline.hasPrefix("Deep work \(DateFormats.wholeHourRange(9, 11))")
+            || !insight.headline.contains("Meetings \(DateFormats.wholeHourRange(14, 16))") {
             failures.append("The headline did not place the leaders in their windows: \(insight.headline)")
         }
         if insight.headline.contains("Admin") || insight.detail.contains("Admin") {

@@ -471,7 +471,7 @@ struct WorkPatternsView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: height, alignment: .bottom)
                         .contentShape(Rectangle())
-                        .timingTip("\(WorkPatterns.clockHourLabel(hour))–\(WorkPatterns.clockHourLabel(hour + 1))",
+                        .timingTip(DateFormats.wholeHourRange(hour, hour + 1),
                                    seconds > 0 ? "\(DurationText.compact(seconds)) focus" : "No focus recorded")
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(WorkPatterns.clockHourLabel(hour)), \(DurationText.spoken(in: Tokens.duration(seconds))) focus")

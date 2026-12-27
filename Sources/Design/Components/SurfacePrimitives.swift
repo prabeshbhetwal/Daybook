@@ -58,7 +58,7 @@ struct SurfacePanel<Content: View>: View {
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: Tokens.Space.s)
                     if let entries = help[title] {
-                        InfoMark(title: title, entries: entries)
+                        InfoMark(title: title, entries: entries).heldInTitleLine()
                     }
                 }
                 .padding(.horizontal, Tokens.Space.xs)

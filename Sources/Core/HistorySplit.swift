@@ -30,10 +30,8 @@ enum HistorySplit {
             }
         }
         var parts: [HistorySplitPart] = []
-        for share in kept {
-            let previous = parts.last
-            let muted = previous.map { $0.workType?.hue == share.workType.hue && !$0.isMuted } ?? false
-            parts.append(HistorySplitPart(workType: share.workType, share: share.share, isMuted: muted))
+        for (share, isMuted) in zip(kept, muted(kept.map(\.workType.hue))) {
+            parts.append(HistorySplitPart(workType: share.workType, share: share.share, isMuted: isMuted))
         }
         // Other needs a share that rounds to at least 1%, so it never reads "0%" either.
         let other = folded.filter { $0.share.isFinite }.reduce(0) { $0 + $1.share }
@@ -41,5 +39,15 @@ enum HistorySplit {
             parts.append(HistorySplitPart(workType: nil, share: other, isMuted: false))
         }
         return parts
+    }
+
+    /// Which of a row of hues repeat the one before them, itself not muted:
+    /// the ones a bar and its key draw paler.
+    static func muted(_ hues: [WorkTypeHue]) -> [Bool] {
+        var muted: [Bool] = []
+        for (index, hue) in hues.enumerated() {
+            muted.append(index > 0 && hues[index - 1] == hue && !muted[index - 1])
+        }
+        return muted
     }
 }
