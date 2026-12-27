@@ -51,9 +51,9 @@ final class SessionEngine {
     var handOffScreenLocked = false
     /// HID samples immediately after unlock may still describe input on the lock screen.
     var handOffUnlockedAt: Date?
-    /// When the person was last seen working directly in the session's agent app,
-    /// so an `alongside` span never stretches across time spent in that app.
-    var lastAgentAppSeenAt: Date?
+    /// When the person was last seen working directly in each agent's own app, so an
+    /// `alongside` span for an agent never stretches across time spent in its app.
+    var agentAppsSeenAt: [String: Date] = [:]
     /// Earliest instant an idle pause or long-away cut may back-date to without
     /// erasing banked pauses or declared hand-off work.
     var pauseFloor: Date {
@@ -195,7 +195,7 @@ final class SessionEngine {
     /// had noted, so neither its record nor the saved state names one.
     func forgetApps() {
         activeDetectedApp = nil
-        lastAgentAppSeenAt = nil
+        agentAppsSeenAt = [:]
         agentSpans = agentSpans?.map { span in
             var span = span
             span.app = nil
