@@ -61,7 +61,7 @@ struct SettingsSearchResultsView: View {
                 }
                 Spacer(minLength: Tokens.Space.s)
                 Button("Clear Search", action: onClear)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
             }
 
             Divider()

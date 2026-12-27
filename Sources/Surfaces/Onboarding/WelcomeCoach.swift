@@ -455,14 +455,14 @@ struct WelcomeCoachCard: View {
             if progress.isFirstCard || canFinishEarly {
                 HStack(spacing: Tokens.Space.s) {
                     if progress.isFirstCard {
-                        Button("Start a session", action: onStartFirstSession)
+                        Button("Start a Session", action: onStartFirstSession)
                             .buttonStyle(StoryActionStyle(tint: StoryStyle.focus))
                             .focused($focus, equals: .startSession)
                             .help("Go straight to starting a session")
                             .accessibilityHint("Opens the first session step. Show Me still walks the full tour.")
                     }
                     if canFinishEarly {
-                        Button("Start using Daybook", action: onFinishEarly)
+                        Button("Start Using Daybook", action: onFinishEarly)
                             .buttonStyle(StoryActionStyle())
                             .help("End the tour and keep working")
                             .accessibilityHint("Ends the tour. Settings › General can replay it.")
@@ -474,8 +474,8 @@ struct WelcomeCoachCard: View {
                 if !isFinalCard {
                     Button("Skip Tour", action: onSkip)
                         .buttonStyle(StoryLinkStyle())
-                        .help("Ends the tour; replay any time in Settings › General")
-                        .accessibilityHint("Ends the tour for good; Settings › General can start it again")
+                        .help("Ends the tour; replay it any time in Settings › General")
+                        .accessibilityHint("Ends the tour; replay it any time in Settings › General")
                 }
                 Spacer(minLength: Tokens.Space.s)
                 if !progress.isFirstCard {
@@ -485,7 +485,10 @@ struct WelcomeCoachCard: View {
                         .help("Back (⌘[)")
                 }
                 Button(forwardTitle, action: onForward)
-                    .buttonStyle(StoryActionStyle(tint: progress.isFirstCard ? nil : StoryStyle.focus))
+                    // No tint while the card waits for the reader to try the
+                    // step: the strongest button must not invite a skip.
+                    .buttonStyle(StoryActionStyle(tint: progress.isFirstCard || progress.isWaiting
+                                                  ? nil : StoryStyle.focus))
                     .keyboardShortcut("]", modifiers: .command)
                     .focused($focus, equals: .forward)
                     .help(progress.isWaiting

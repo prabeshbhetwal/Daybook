@@ -347,6 +347,7 @@ struct AppCategoryEditorForm: View {
                             .accessibilityLabel("System icon name")
                         Group {
                             Button("Use") { editor.acceptTypedSymbol() }
+                                .buttonStyle(.zoomedBordered)
                                 .disabled(!canUseSymbol)
                                 .accessibilityLabel("Use system icon")
                         }
@@ -383,7 +384,7 @@ struct AppCategoryEditorForm: View {
                 .labelStyle(.titleAndIcon)
         }
         .menuStyle(.button)
-        .buttonStyle(.bordered)
+        .buttonStyle(.zoomedBordered)
         .fixedSize()
         .help("Choose an Icon by Name")
         .accessibilityLabel("Browse icons")
@@ -425,6 +426,7 @@ struct AppCategoryEditorForm: View {
                     .accessibilityLabel("Letter or number")
                 Group {
                     Button("Use") { editor.acceptGlyph() }
+                        .buttonStyle(.zoomedBordered)
                         .disabled(!canUseGlyph)
                         .accessibilityLabel("Use letter or number")
                 }
@@ -621,13 +623,15 @@ struct AppCategoryEditorForm: View {
     private var actionRow: some View {
         HStack(spacing: Tokens.Space.s) {
             Button(isNew ? "Add App Category" : "Save", action: save)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.zoomedBorderedProminent)
             Button("Cancel", action: onFinished)
+                .buttonStyle(.zoomedBordered)
             Spacer(minLength: Tokens.Space.s)
             if let definition = selectedDefinition {
                 if editor.isBuiltIn,
                    model.appPurposeDefinitions.contains(where: { $0.id == definition.id }) {
                     Button("Reset to Default") { confirmingReset.value = true }
+                        .buttonStyle(.zoomedBordered)
                         .confirmationDialog("Reset “\(definition.name)” to default?",
                                             isPresented: $confirmingReset.value,
                                             titleVisibility: .visible) {
@@ -643,6 +647,7 @@ struct AppCategoryEditorForm: View {
                 } else if !editor.isBuiltIn {
                     let count = model.assignedBundleIDs(for: definition.appPurpose).count
                     Button("Delete", role: .destructive) { confirmingDelete.value = true }
+                        .buttonStyle(.zoomedBordered)
                         .confirmationDialog("Delete “\(definition.name)”?",
                                             isPresented: $confirmingDelete.value,
                                             titleVisibility: .visible) {

@@ -1,6 +1,11 @@
 import SwiftUI
 import AppKit
 
+/// The full-screen card's own words.
+enum AwayFullPromptCopy {
+    static let title = "What happened while you were away?"
+}
+
 private final class FullPromptModel: ObservableObject {
     @Published var away: TimeInterval = 0
     @Published var range: (start: Date, end: Date)?
@@ -25,13 +30,18 @@ private struct FullPromptView: View {
                 // The Later button below is the same action, for everyone else.
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Tokens.Space.l) {
+                Text(AwayFullPromptCopy.title)
+                    .font(Tokens.Typography.heading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
                 AwayAnswerGrid(away: model.away, range: model.range, showsCaptions: true,
                                note: model.note, error: model.error, onRetry: onRetry,
                                onAnswer: onAnswer, onReason: onReason)
                 HStack {
                     Spacer()
                     Button("Later", action: onLater)
-                        .buttonStyle(StoryLinkStyle())
+                        // Grey: putting it off is not one of the answers.
+                        .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
                         .keyboardShortcut(.cancelAction)
                         .help("Keep this question available in the menu bar and main window for later (Esc)")
                         .accessibilityHint("Keeps the question available for later")

@@ -71,14 +71,19 @@ jobs:
           scenes="$(sed -n 's/^Snapshots: *//p' <<<"$MESSAGE" | tail -1)"
           [ -n "$scenes" ] && [ -d .build/quick-app ] || exit 0
           binary=.build/quick-app/Daybook.app/Contents/MacOS/Daybook
-          if [ "$scenes" = all ]; then
-            "$binary" --snapshot .build/quick/snapshots
-          else
+          # A line "Zooms: 0.8 1.4" draws them at those interface zooms too.
+          for zoom in 1 $(sed -n 's/^Zooms: *//p' <<<"$MESSAGE" | tail -1); do
+            [[ "$zoom" =~ ^[0-9.]+$ ]] || { echo "bad zoom"; exit 1; }
+            folder=.build/quick/snapshots; [ "$zoom" = 1 ] || folder="$folder-$zoom"
+            if [ "$scenes" = all ]; then
+              FC_SNAPSHOT_ZOOM="$zoom" "$binary" --snapshot "$folder"
+              continue
+            fi
             for scene in $scenes; do
               [[ "$scene" =~ ^[A-Za-z0-9]+$ ]] || { echo "bad scene name"; exit 1; }
-              FC_SNAPSHOT_ONLY="$scene" "$binary" --snapshot .build/quick/snapshots
+              FC_SNAPSHOT_ZOOM="$zoom" FC_SNAPSHOT_ONLY="$scene" "$binary" --snapshot "$folder"
             done
-          fi
+          done
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

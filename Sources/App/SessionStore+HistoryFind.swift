@@ -62,8 +62,9 @@ extension SessionStore {
         return matches
     }
 
-    private func historySearchMatches(_ filter: HistoryFilter, limit: Int,
-                                      listingAll: Bool) -> [HistorySearchMatch] {
+    /// The same list with the prepared session-day each result was found in.
+    func historySearchMatches(_ filter: HistoryFilter, limit: Int,
+                              listingAll: Bool) -> [HistorySearchMatch] {
         let calendar = periodCalendar
         let words = SearchWords.words(in: filter.query)
         guard !filter.noOverlap else { return [] }

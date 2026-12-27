@@ -141,7 +141,7 @@ extension SettingsSearchEngine {
 
         // Sessions & Goals
         SettingsSearchEntry(
-            id: "focus.goal", title: "Daily goal",
+            id: "focus.goal", title: "Daily focus goal",
             subtitle: "Set how much focus time you aim for each day.",
             panelTitle: "Goal", section: .focus,
             keywords: ["target", "hours", "ring", "focus goal"]),
@@ -161,9 +161,9 @@ extension SettingsSearchEngine {
             panelTitle: "Goal", section: .focus,
             keywords: ["rewards", "awards", "confetti", "badges", "music", "video"]),
         SettingsSearchEntry(
-            id: "focus.dailygoals", title: "Daily goals",
+            id: "focus.dailygoals", title: "Category and app goals",
             subtitle: "Add category goals and app time limits.",
-            panelTitle: "Daily goals", section: .focus,
+            panelTitle: "Category and app goals", section: .focus,
             keywords: ["add goal", "app limit", "category goal", "coding goal", "screen time"]),
         SettingsSearchEntry(
             id: "focus.startas", title: "New sessions start as",

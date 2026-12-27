@@ -151,7 +151,7 @@ extension SettingsView {
                                    detail: emptyHint,
                                    icon: "magnifyingglass")
                         Button("Clear Search") { navigation.settingsQuery = "" }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.zoomedBordered)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -270,7 +270,7 @@ extension SettingsView {
             Button("Restore Defaults…") {
                 confirmingRestore = true
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.zoomedBordered)
             .accessibilityHint("Resets settings on \(page.title) back to Daybook's defaults")
         }
         .padding(.top, Tokens.Space.xs)

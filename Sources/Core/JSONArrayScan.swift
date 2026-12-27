@@ -178,8 +178,9 @@ struct SalvagedList<Record: Decodable> {
 
     /// An object without `key`, or not an object at all, gives an empty list.
     init(_ key: String, in data: Data, decoder: JSONDecoder = JSONDecoder()) {
-        guard let start = JSONArrayScan.valueStart(of: key, in: data) else { unreadable = 1; return }
-        self.init(list: data.subdata(in: (data.startIndex + start)..<data.endIndex), decoder: decoder)
+        // No data is not a list either, so a missing key also counts one unreadable.
+        let list = JSONArrayScan.valueStart(of: key, in: data).map { data.subdata(in: (data.startIndex + $0)..<data.endIndex) }
+        self.init(list: list ?? Data(), decoder: decoder)
     }
 
     /// The list itself, with or without the rest of its file after it.

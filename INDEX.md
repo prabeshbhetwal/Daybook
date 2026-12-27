@@ -6,8 +6,9 @@
 
 ## Current Snapshot
 
-- **Latest released version:** **v1.17.0** (27 December 2026): Insights as charts, side panel cards that pick up and drop, Review Today beside the date (PRO-136)
-- **Open work:** [UI and UX audit, 27 December 2026](docs/reviews/2026-12-27-ui-ux-audit.md) lists every finding, what is fixed and which Linear issue holds the rest (PRO-137 to PRO-143)
+- **Latest released version:** **v1.18.0** (28 December 2026): whole-app review fixes for recorded time, time away, automatic sessions, Ask, agents, saved data, sync, search and accessibility (PRO-147)
+- **Open work:** the [UI and UX audit, 27 December 2026](docs/reviews/2026-12-27-ui-ux-audit.md) (PRO-137 to PRO-143) and what PRO-147 left undone. Backups of the update and signing keys: [docs/release-keys.md](docs/release-keys.md)
+- **Fast check while working:** push a `wip/**` branch; `quick.yml` builds without optimisation, runs every self-check in parallel and draws the scenes a `Snapshots:` commit line names (about 7 minutes)
 - **Check results:** each pull request records its own `./build.sh --check` run; CI runs the same suite
 
 Entries below stop at 30 November 2026. For anything later, read [CHANGELOG.md](CHANGELOG.md).

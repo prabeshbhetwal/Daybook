@@ -152,7 +152,7 @@ struct ActivityRulesView: View {
                     } label: {
                         Label("New Rule", systemImage: "plus")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityLabel("New Rule")
                 }
             }
@@ -419,12 +419,14 @@ struct ActivityRuleForm: View {
             // Return in a field saves; Escape inside the form cancels it.
             HStack(spacing: Tokens.Space.m) {
                 Button(editor.isNew ? "Add Rule" : "Save Rule", action: save)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.zoomedBorderedProminent)
                 Button("Cancel") { editor.close() }
+                    .buttonStyle(.zoomedBordered)
                 Spacer(minLength: 0)
                 if !editor.isNew, let id = editor.selectedID,
                    let rule = model.activityRules.first(where: { $0.id == id }) {
                     Button("Delete Rule", role: .destructive) { editor.pendingDeletion = rule }
+                        .buttonStyle(.zoomedBordered)
                 }
             }
         }
@@ -624,7 +626,7 @@ struct InstalledAppPicker: View {
                                    detail: "Try part of the app's name, or use Add App.",
                                    icon: "magnifyingglass")
                         Button("Clear Search") { query = "" }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.zoomedBordered)
                     }
                     .padding(.vertical, Tokens.Space.s)
                 }
@@ -674,6 +676,7 @@ struct InstalledAppPicker: View {
             .accessibilityLabel("All apps")
             HStack {
                 Button("Add App…", action: addApplication)
+                    .buttonStyle(.zoomedBordered)
                 if catalog.isLoading { ProgressView().controlSize(Tokens.Zoom.controlSize(.small)) }
             }
         }
