@@ -20,7 +20,7 @@ enum Pro147SearchSpeedChecks: CheckSuite {
 
     private static func useApp(_ f: AskLookupChecks.Fixture, minutesAgo: Double, seconds: TimeInterval) -> Bool {
         let start = f.clock.value.addingTimeInterval(-minutesAgo * 60)
-        return f.store.usage?.record(AppUsageSession(bundleID: "com.apple.dt.Xcode", appName: "Xcode", start: start,
+        return f.store.usage?.record(AppUsageSession(bundleID: "com.apple.Safari", appName: "Safari", start: start,
                                                      end: start.addingTimeInterval(seconds))) ?? false
     }
 
@@ -38,6 +38,7 @@ enum Pro147SearchSpeedChecks: CheckSuite {
             }
             let rows = draw()
             expect(rows > years, "the search lists \(rows) rows of \(years) days", &problems)
+            expect(useApp(f, minutesAgo: 5, seconds: 50), "app use was not saved", &problems)
             store.updateTimeDrivenFigures()
             _ = draw()
             let index = store.historySearchIndexBuildCount, text = store.historySearchTextBuildCount
@@ -154,7 +155,7 @@ enum Pro147SearchSpeedChecks: CheckSuite {
                                          end: noon.addingTimeInterval(3_600), workSeconds: 3_600))
         }
         // One visit over a midnight belongs to both days.
-        let midnight = calendar.date(byAdding: .day, value: -10, to: today)!
+        let midnight = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -20, to: today)!)
         usage.append(AppUsageSession(bundleID: "app.late", appName: "Late", start: midnight.addingTimeInterval(-600),
                                      end: midnight.addingTimeInterval(900)))
         let built = HistoryStats.build(sessionRecords: records, usage: usage, calendar: calendar)
