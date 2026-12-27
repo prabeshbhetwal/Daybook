@@ -73,8 +73,11 @@ struct WorkPatternsView: View {
 
     private func spanLine(_ snapshot: WorkPatterns.Snapshot) -> some View {
         let coverage = snapshot.coverage
+        let weekdays = WorkPatterns.weekOrder(snapshot.workingWeekdays)
+            .map { WeekFocusMap.weekday($0, short: true) }.joined(separator: ", ")
         var help = [
-            HelpEntry("Days", coverage.spanNote + " Weekends are left out."),
+            HelpEntry("Days", coverage.spanNote + " Working days are the ones you usually focus on: "
+                      + "\(weekdays). Focus on other days is left out."),
             HelpEntry("Pauses", coverage.pauseCoverageNote)
         ]
         if coverage.liveFocusContributed {
@@ -137,7 +140,7 @@ struct WorkPatternsView: View {
             Figure(symbol: "target", title: "Focus per day",
                    value: charts.focusPerDay.map(DurationText.compact) ?? "–",
                    note: charts.focusPerDay == nil ? "after your first full day"
-                       : charts.focusPerDayChange.map(changeNote) ?? "on days with focus"),
+                       : charts.focusPerDayCompared.map(changeNote) ?? "average of days with focus"),
             Figure(symbol: "sun.max", title: "Best hours",
                    value: snapshot.windows.strongest?.title ?? "Not yet",
                    note: snapshot.windows.strongest.map {
@@ -155,10 +158,13 @@ struct WorkPatternsView: View {
         ]
     }
 
-    private static func changeNote(_ change: TimeInterval) -> String {
+    /// Both averages behind the comparison: the figure above it covers all the
+    /// days, so a difference alone could not be checked against it.
+    private static func changeNote(_ compared: (recent: TimeInterval, before: TimeInterval)) -> String {
         // A few minutes either way is not a change worth reading.
-        guard abs(change) >= 5 * 60 else { return "steady over the last \(compared * 2) days" }
-        return "\(DurationText.compact(abs(change))) \(change > 0 ? "more" : "less") than the \(compared) days before"
+        guard abs(compared.recent - compared.before) >= 5 * 60 else { return "steady over the last \(Self.compared * 2) days" }
+        return "\(DurationText.compact(compared.recent)) in the last \(Self.compared) days, "
+            + "\(DurationText.compact(compared.before)) in the \(Self.compared) before"
     }
 
     /// Why there are no best hours yet, in one line.
@@ -201,8 +207,8 @@ struct WorkPatternsView: View {
         let window = snapshot.windows.strongest
         return InsightCard(title: "Time of Day", help: [
             HelpEntry("Bars", "All the focus recorded in each clock hour over these \(Self.span) working days."),
-            HelpEntry("Best hours", "Your busiest two hours in a row with focus on at least "
-                      + "\(WorkPatterns.minimumWorkingDaysWithFocus) working days. "
+            HelpEntry("Best hours", "The two hours in a row that hold the most focus on a typical day, among those with at least "
+                      + "15 minutes on \(WorkPatterns.minimumWorkingDaysWithFocus) or more working days. "
                       + (window?.sentence ?? snapshot.windows.withheldReason ?? ""))
         ]) {
             Self.hourBars(snapshot.windows.hourFocusSeconds,
@@ -217,7 +223,7 @@ struct WorkPatternsView: View {
         InsightCard(title: "Your Week", help: [
             HelpEntry("Squares", "Each square is one hour of one weekday. The stronger its colour, the more focus it held across these \(Self.span) working days.")
         ]) {
-            WeekFocusMap(weekdayHours: snapshot.charts.weekdayHours)
+            WeekFocusMap(weekdayHours: snapshot.charts.weekdayHours, weekdays: snapshot.charts.weekdays)
         }
     }
 
@@ -226,7 +232,7 @@ struct WorkPatternsView: View {
     private func stretchCard(_ snapshot: WorkPatterns.Snapshot) -> some View {
         let suggestions = snapshot.suggestions
         return InsightCard(title: "Focus Stretches", help: [
-            HelpEntry("Bars", "How many times you focused for that long before a pause. The strongest bar holds your typical stretch."),
+            HelpEntry("Bars", "How many times you focused for that long before a pause. The strongest bar holds your typical stretch. Stretches under 5 minutes are left out."),
             HelpEntry("Suggested lengths", suggestions.sentence),
             HelpEntry("Your lengths", snapshot.currentRhythmNote)
         ]) {
@@ -338,7 +344,7 @@ struct WorkPatternsView: View {
             help.append(HelpEntry("Lengths at the start", Self.lengthsAtStart(baseline)))
         }
         if experiment.review != nil {
-            help.append(HelpEntry("Reading it", "The first day counts from when you started. The two spans sit side by side. They don’t show that the change caused a difference."))
+            help.append(HelpEntry("Reading it", "The two spans sit side by side. They don’t show that the change caused a difference."))
         }
         return InsightCard(title: "Five-Day Experiment", help: help) {
             switch experiment.phase {
@@ -364,7 +370,8 @@ struct WorkPatternsView: View {
             case .running:
                 HStack(spacing: Tokens.Space.l) {
                     DayProgressMarks(done: experiment.workingDaysElapsed, total: experiment.workingDaysRequired)
-                    Text("Day \(experiment.workingDaysElapsed) of \(experiment.workingDaysRequired)")
+                    Text(experiment.startNote
+                         ?? "Day \(experiment.workingDaysElapsed) of \(experiment.workingDaysRequired)")
                         .font(Tokens.Typography.rowTitle)
                         .accessibilityHidden(true)
                     Spacer(minLength: 0)
