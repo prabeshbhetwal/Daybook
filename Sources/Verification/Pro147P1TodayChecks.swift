@@ -116,20 +116,27 @@ enum Pro147P1TodayChecks: CheckSuite {
                 expect(toolbar == (running ? category : "\(words) · \(category)"),
                        "the toolbar says \(toolbar) for \(words)", &problems)
             }
+            store.catchUpWithEngine()
             expectBoth("Running now", running: true)
             store.isHandedOff = true
             expectBoth("Handed off")
             store.isHandedOff = false
             store.togglePause()
+            store.catchUpWithEngine()
             expectBoth("Paused")
             store.togglePause()
+            store.catchUpWithEngine()
             store.markAway()
+            store.catchUpWithEngine()
             expectBoth("Away")
             store = FixtureFactory.store(for: .needsResolution, accurateUsage: true)
+            store.catchUpWithEngine()
             expectBoth("Waiting for your answer")
 
             let resting = FixtureFactory.store(for: .running, accurateUsage: true)
+            resting.catchUpWithEngine()
             resting.startBreak()
+            resting.catchUpWithEngine()
             expect(resting.sessionStatus == .onBreak, "a break reads as \(resting.sessionStatus.words)", &problems)
             return problems
         }
