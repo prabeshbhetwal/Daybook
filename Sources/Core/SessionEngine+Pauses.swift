@@ -75,6 +75,26 @@ extension SessionEngine {
         onStateChanged?(state)
     }
 
+    /// Resumes a session the app paused from when work began again, not from
+    /// when that became clear. A pause that is also an absence ends as an
+    /// ordinary resume ends it.
+    func resumeAutomatically(from moment: Date) {
+        guard state == .paused(reason: .manual), activeIsAuto, awayInterval == nil,
+              let paused = pauseStartDate, !absenceOutgrewCap() else {
+            transition(on: .manualResume)
+            return
+        }
+        transitionRevision &+= 1
+        lastLongAwayTransition = nil
+        let resumed = min(max(moment, paused), now())
+        totalPausedDuration += max(0, resumed.timeIntervalSince(paused))
+        addPausedSpan(paused, resumed)
+        pauseStartDate = nil
+        state = .running
+        persist()
+        onStateChanged?(state)
+    }
+
     /// Folds any open lock/sleep `awayInterval` into `pauseStartDate` and clears
     /// `awayInterval` so exiting a pause never leaves a dangling away interval
     /// that a subsequent `.idleObserved` or `resolveAway` would subtract again.

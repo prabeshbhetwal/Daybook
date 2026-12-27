@@ -9,7 +9,8 @@ enum AutoDecision: Equatable {
     /// `from`: when a work app was last in front. What came after it is not
     /// this session's work, however long the score took to say so.
     case pause(from: Date, because: String)
-    case resume
+    /// `from`: when work began again, before it had gone on long enough to say so.
+    case resume(from: Date)
     case end(at: Date, because: String)
 }
 
@@ -222,6 +223,15 @@ struct AutoSessionDetector {
 
     private mutating func evaluateWhileRunning(score: FocusScore, at moment: Date,
                                                startedAt: Date) -> AutoDecision {
+        // Time in another app is not this session's work, however much work
+        // the window still holds: judged by the score alone, eight minutes of
+        // mail between twenty of coding counted every time.
+        if let left = score.signals.leftWorkAt {
+            let since = max(left, startedAt, agentWorkedAt ?? .distantPast)
+            if moment.timeIntervalSince(since) > FocusConstants.autoWorkInterruption {
+                return pause(from: since, at: moment, because: score.explanation)
+            }
+        }
         // Rule 4: one trip to Slack must not undo a session that only just
         // started.
         guard moment.timeIntervalSince(startedAt) >= FocusConstants.autoMinRunDwell else {
@@ -236,10 +246,14 @@ struct AutoSessionDetector {
         // most of the window: the work in front decides, not that.
         if score.signals.workBegan != nil, score.signals.activity != .absent { return .none }
         let stopped = min(moment, max(score.signals.lastWorkEnd ?? moment, agentWorkedAt ?? .distantPast))
+        return pause(from: stopped, at: moment, because: score.explanation)
+    }
+
+    private mutating func pause(from stopped: Date, at moment: Date, because: String) -> AutoDecision {
         isPaused = true
         pauseStartedAt = moment
         workStoppedAt = stopped
-        return .pause(from: stopped, because: score.explanation)
+        return .pause(from: stopped, because: because)
     }
 
     // MARK: - Paused: watching for a resume or a timeout into end
@@ -253,7 +267,9 @@ struct AutoSessionDetector {
             isPaused = false
             pauseStartedAt = nil
             workStoppedAt = nil
-            return .resume
+            // Its time away from work is measured afresh.
+            autoStartedAt = moment
+            return .resume(from: score.signals.workBegan ?? moment)
         }
 
         guard let pausedAt = pauseStartedAt else {

@@ -111,18 +111,20 @@ apps from the standard application folders and apps already observed, with
 With rules off, Daybook can guess instead (on by default). A session starts
 after about 5 minutes of steady work in work apps (Coding, Writing & AI and
 Design) and is counted back to when that work began. A glance at a work app
-starts nothing. When you leave your work apps, the session pauses from the
-moment you left. An app that only calls itself a productivity app is not
-counted as work until you say so in App Categories.
+starts nothing. When you leave your work apps for more than about two minutes,
+the session pauses from the moment you left. An app that only calls itself a
+productivity app is not counted as work until you say so in App Categories.
 
 After you press **Stop** or **Undo**, nothing starts by itself, by guess or by
 rule, until you have been away from your work apps for 10 minutes. Time in
-other apps, on a break, away or asleep all counts.
+other apps, on a break, away or asleep all counts. Reading in a work app
+without typing does not.
 
-Break reminders, praise and the Pomodoro notice wait while you are in a call:
-while another app is using the microphone or a camera, or a calling app is
-keeping the display awake. A macOS Focus does not hold them. The menu bar panel
-offers the same answers as a break reminder for as long as the break is due.
+Break reminders, praise, the Pomodoro notice and a Pomodoro break that starts
+by itself wait while you are in a call: while another app is using the
+microphone or a camera, or a calling app is keeping the display awake. A macOS
+Focus does not hold them. The menu bar panel offers the same answers as a break
+reminder for as long as the break is due.
 
 ## Correcting a session
 

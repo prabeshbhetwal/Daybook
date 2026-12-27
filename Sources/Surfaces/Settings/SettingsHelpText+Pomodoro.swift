@@ -57,7 +57,7 @@ extension SettingsHelpText {
     static let pomodoroBreaks: [HelpEntry] = [
         HelpEntry("Auto-start breaks", """
             Starts the Pomodoro break as soon as a focus round reaches zero instead of showing \
-            a prompt first.
+            a prompt first. During a call it waits until the call ends.
             """),
         HelpEntry("Auto-start next round after break", """
             Begins the next focus round as soon as your Pomodoro break ends, without needing \

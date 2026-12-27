@@ -677,7 +677,7 @@ extension SessionStore {
                   pomo.phase == .workOvertime,
                   !pomo.workDoneNoticed,
                   !pomo.isPaused {
-            // Try again if nobody was here, or the screen was locked, at 0:00.
+            // Try again if nobody was here, the screen was locked or a call was on at 0:00.
             if pomodoroAutoBreakHeld { handlePomodoroWorkReachedZero() } else { deliverPomodoroWorkDonePrompt(pomo) }
         }
         publishPomodoroState(at: now())
@@ -745,7 +745,9 @@ extension SessionStore {
         guard let pomo = pomodoroEngine.active, pomo.phase == .workOvertime else { return }
         pomodoroAutoBreakHeld = false
         if engine.store.pomodoroAutoStartBreak && canTakeBreak && !engine.isHandedOff {
-            guard hasRecentInput else {
+            // Nor does it start during a call: it would pause the session and
+            // speak over it. Take a break still works there.
+            guard hasRecentInput, !isInCall else {
                 pomodoroAutoBreakHeld = true
                 return
             }
