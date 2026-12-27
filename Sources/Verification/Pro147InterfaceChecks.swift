@@ -205,7 +205,7 @@ enum Pro147InterfaceChecks: CheckSuite {
                                      start: SelfTest.base, end: SelfTest.base.addingTimeInterval(7_500),
                                      worked: 7_500, stretches: 1, spans: [], isRunning: false,
                                      agent: 900, together: 300)
-            let label = HistorySessionCard.spokenLabel(session)
+            let label = HistorySessionRow.spokenLabel(session)
             expect(label.contains("2 hours"), "the card should say its length in words: \(label)", &problems)
             expect(label.range(of: #"\b\d+[hms]\b"#, options: .regularExpression) == nil,
                    "a short unit is read as metres or seconds of arc: \(label)", &problems)
