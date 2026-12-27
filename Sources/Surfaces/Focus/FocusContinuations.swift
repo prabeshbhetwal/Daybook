@@ -83,7 +83,7 @@ struct FocusContinuations: View {
                 HStack(spacing: Tokens.Space.xs) {
                     SectionHeader(title: rowsTitle(rows), compact: compact)
                     if offersNewSession && isSwitching {
-                        PopoverNewSessionButton(store: store)
+                        PopoverNewSessionButton(store: store).sittingOnTrailingEdge()
                     }
                 }
                 .padding(.bottom, offersNewSession && isSwitching ? 0 : Tokens.Space.xs)

@@ -100,7 +100,7 @@ enum GlanceableRailChecks {
             || TimeOfDayChart.readout(blocks[7]) != "still to come" {
             problems.append("The instant chart readout lost time, the leading app or coverage")
         }
-        let expected = "Most focus \(DateFormats.hourLabel(at(0)))–\(DateFormats.hourLabel(at(3))) · Claude"
+        let expected = "Most focus " + DateFormats.wholeHourRange(0, 3)
         if TimeOfDayChart.headline(blocks) != expected {
             problems.append("the headline read \(TimeOfDayChart.headline(blocks) ?? "nothing"), not \(expected)")
         }

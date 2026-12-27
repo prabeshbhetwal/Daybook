@@ -14,6 +14,14 @@ struct TimeOfDayChart: View {
 
     var body: some View {
         VStack(spacing: Tokens.Space.xs) {
+            // What a full-height column stands for.
+            if let scale = Self.scaleLabel(blocks) {
+                Text(scale)
+                    .font(Tokens.Typography.caption.monospacedDigit())
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
             HStack(alignment: .bottom, spacing: Self.gap) {
                 ForEach(blocks) { block in
                     column(block)
@@ -50,6 +58,11 @@ struct TimeOfDayChart: View {
                             Text(DateFormats.hourLabel(block.start)).fixedSize()
                         }
                     }
+                    .overlay(alignment: .trailing) {
+                        if index == blocks.count - 1 {
+                            Text(DateFormats.hourLabel(block.end)).fixedSize()
+                        }
+                    }
                 }
             }
             .padding(.top, Tokens.Space.s)
@@ -69,7 +82,7 @@ struct TimeOfDayChart: View {
     @ViewBuilder private func column(_ block: RhythmBlock) -> some View {
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.mark, style: .continuous)
         if block.isAhead {
-            shape.strokeBorder(Tokens.Colour.line, style: StrokeStyle(lineWidth: 1, dash: [3.zoomed, 2.zoomed])) // zoom: fixed
+            shape.strokeBorder(StoryStyle.emptyMark, style: StrokeStyle(lineWidth: 1, dash: [3.zoomed, 2.zoomed])) // zoom: fixed
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         } else {
@@ -80,7 +93,9 @@ struct TimeOfDayChart: View {
                     .frame(height: height * share(block.focusSeconds))
             }
             .frame(minHeight: 3.zoomed, alignment: .bottom)
-            .background(alignment: .bottom) { shape.fill(Tokens.Colour.elevated).frame(height: 3.zoomed) }
+            .background(alignment: .bottom) {
+                if block.seconds <= 0 { shape.fill(StoryStyle.emptyMark).frame(height: 3.zoomed) }
+            }
             .clipShape(shape)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .contentShape(Rectangle())
@@ -88,11 +103,19 @@ struct TimeOfDayChart: View {
     }
 
     private func share(_ seconds: TimeInterval) -> CGFloat {
-        CGFloat(min(1, seconds / scaleMaximum))
+        CGFloat(min(1, seconds / Self.scaleMaximum(blocks)))
     }
 
     /// At least an hour, so one quiet block does not fill the chart.
-    private var scaleMaximum: TimeInterval { max(3_600, blocks.map(\.seconds).max() ?? 0) }
+    private static func scaleMaximum(_ blocks: [RhythmBlock]) -> TimeInterval {
+        max(3_600, blocks.map(\.seconds).max() ?? 0)
+    }
+
+    /// "Up to 2h 30m", the value of a full-height column; nil with none drawn.
+    static func scaleLabel(_ blocks: [RhythmBlock]) -> String? {
+        guard blocks.contains(where: { $0.seconds > 0 }) else { return nil }
+        return "Up to " + Tokens.duration(scaleMaximum(blocks))
+    }
 
     private var showsIcons: Bool {
         let count = CGFloat(blocks.count)
@@ -101,7 +124,7 @@ struct TimeOfDayChart: View {
         return AppMarkLayout.showsIcon(width: Double(column), scale: ZoomModel.shared.scale)
     }
 
-    /// "12 am–3 am · 1h 10m focus · 15m other · top app: Claude", for the
+    /// "12 am – 3 am · 1h 10m focus · 15m other · top app: Claude", for the
     /// pointer and VoiceOver alike.
     static func detail(_ block: RhythmBlock) -> String {
         "\(range(block)) · \(readout(block))"
@@ -116,14 +139,21 @@ struct TimeOfDayChart: View {
     }
 
     static func range(_ block: RhythmBlock) -> String {
-        "\(DateFormats.hourLabel(block.start))–\(DateFormats.hourLabel(block.end))"
+        let calendar = Calendar.current
+        return DateFormats.wholeHourRange(calendar.component(.hour, from: block.start),
+                                          calendar.component(.hour, from: block.end))
     }
 
-    /// "Most focus 12 am–3 am · Claude"; with no focus, the busiest block.
+    /// "Most focus 12 am – 3 am"; with no focus, the busiest block.
     static func headline(_ blocks: [RhythmBlock]) -> String? {
         guard let standout = Rhythm.standout(blocks) else { return nil }
         let lead = standout.isFocus ? "Most focus" : "Most app use"
-        return "\(lead) \(range(standout.block))" + (standout.block.topAppName.map { " · \($0)" } ?? "")
+        return "\(lead) \(range(standout.block))"
+    }
+
+    /// "Top app: Claude", in the hours the headline names.
+    static func topApp(_ blocks: [RhythmBlock]) -> String? {
+        Rhythm.standout(blocks)?.block.topAppName.map { "Top app: \($0)" }
     }
 
     static let help: [HelpEntry] = [

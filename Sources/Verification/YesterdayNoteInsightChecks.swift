@@ -66,7 +66,7 @@ enum YesterdayNoteInsightChecks: CheckSuite {
             // 3h 30m of focus, of which Safari was in front for 1h.
             f.engine.store.dailyGoal = 7_200
             let line = f.store.noteFiguresLine(for: tuesday)
-            expect(line == "3h 30m focus · 1h towards 2h goal · 2 sessions", "the figures line says “\(line)”", &problems)
+            expect(line == "3h 30m focus · 2 sessions\n1h towards 2h goal", "the figures line says “\(line)”", &problems)
             let goal = f.store.noteFacts(for: tuesday)?.lines.first { $0.hasPrefix("Daily goal") }
             expect(goal == "Daily goal: 2h; counted towards it: 1h of focus with hands-on app use; met: no",
                    "the goal line says \(String(describing: goal))", &problems)

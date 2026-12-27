@@ -126,7 +126,7 @@ extension SessionStore {
         }
     }
 
-    /// "1h 30m focus · goal missed · 1 session". A day's figures come from
+    /// "1h 30m focus · 1 session", and the goal on a second line. A day's figures come from
     /// its own projection, which is always current: History's index is
     /// refreshed only while History is open or when Ask looks something up,
     /// and the Yesterday notice shows this line over the Story. Other places

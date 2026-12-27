@@ -66,6 +66,8 @@ struct FocusGoalControl: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+        // The mark ends where the figures below it do; the tint reaches past.
+        .padding(.trailing, -Tokens.Space.xs)
         .help("See what counted towards your goal")
         .accessibilityLabel("Focus goal")
         .accessibilityValue(hasEvidence

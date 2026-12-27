@@ -377,6 +377,12 @@ struct StoryRail: View {
                          unread: limit.unjudged,
                          help: "Counts every app under \(limit.purpose.displayName) \(isShowingToday ? "today" : "that day"), in a session or not. Passive browser watching counts as Entertainment; active browsing counts as work unless you set a category in Settings.")
             }
+            if !store.isTrackingEnabled, !appLimits.isEmpty || !activityLimits.isEmpty {
+                Text("App recording is off")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityHidden(true)
+            }
             ForEach(siteLimits, id: \.id) { limit in siteLimitRow(limit) }
         }
     }
@@ -421,6 +427,8 @@ struct StoryRail: View {
                     .fixedSize()
                     .foregroundStyle(StoryStyle.supportingInk)
             }
+            // With nothing recorded no allowance can be worked out: the line
+            // under the limits says so, once for them all.
             if store.isTrackingEnabled {
                 GeometryReader { geometry in
                     Capsule().fill(StoryStyle.line)
@@ -436,12 +444,6 @@ struct StoryRail: View {
                         .foregroundStyle(status.isOver && !unread ? StoryStyle.attentionInk : StoryStyle.supportingInk)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-            } else {
-                // Nothing is being recorded, so no allowance can be worked out.
-                Text("App recording is off")
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .accessibilityElement(children: .combine)
@@ -568,9 +570,18 @@ struct StoryRail: View {
         return StoryTile(title: "Time of day", trailing: day.map { Tokens.dayLabel($0) },
                          info: TimeOfDayChart.help) {
             if let headline = TimeOfDayChart.headline(blocks) {
-                Text(headline)
-                    .font(Tokens.Typography.body)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 2.zoomed) {
+                    Text(headline)
+                        .font(Tokens.Typography.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let app = TimeOfDayChart.topApp(blocks) {
+                        Text(app)
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .lineLimit(1)
+                            .help(app)
+                    }
+                }
             }
             TimeOfDayChart(blocks: blocks)
         }
@@ -647,7 +658,7 @@ struct StoryRail: View {
     /// unfinished today never looks like a missed day.
     private func streakDot(filled: Double, isToday: Bool = false) -> some View {
         let shape = Capsule(style: .continuous)
-        return shape.fill(Tokens.Colour.elevated)
+        return shape.fill(isToday ? Tokens.Colour.elevated : StoryStyle.emptyMark)
             .overlay(alignment: .leading) {
                 GeometryReader { geometry in
                     shape.fill(Tokens.Colour.focus).frame(width: geometry.size.width * filled)
