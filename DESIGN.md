@@ -100,6 +100,8 @@ the well at 60% in light and OLED, 30% in dark, one step from a session card.
   rest as quiet rows, each with a thin category bar. A day header carries its
   focus; a session row carries time, name, category, length, apps and the first
   line of its note.
+  The headline gives the average focused day and the length of the record; the
+  total is the sidebar's to say, once.
   Runs of empty days fold into one line. The selected row is tinted, and a
   month, day or session selection sets what the rail describes.
 - Entry cards: radius 13, 13-point vertical / 15-point horizontal padding,
@@ -285,6 +287,9 @@ card's circled "i", and the full sentence is what VoiceOver reads.
   too pale to carry meaning in light appearance.
 - Bars stand on a shared baseline, rounded only at the end that carries the
   value. One axis to a chart. Every mark answers a hover.
+- A figure tile and a card share one inset, 16 points. A figure the record
+  cannot give yet reads "Not yet" in supporting ink, over a note that begins
+  "Needs". An average is drawn from two focus days, never one.
 - Each chart adds up to the focus total beside it (`WorkPatterns.Charts`).
   Today is drawn paler and never averaged.
 - Charts are drawn by hand from shapes, so they follow the interface zoom and

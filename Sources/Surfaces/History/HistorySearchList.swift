@@ -237,6 +237,8 @@ private struct HistorySearchDayRow: View {
                 HStack(spacing: Tokens.Space.xs) {
                     Text(dayTitle)
                         .font(Tokens.Typography.heading)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     Image(systemName: "chevron.right")
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(StoryStyle.supportingInk)
@@ -255,6 +257,7 @@ private struct HistorySearchDayRow: View {
             Text(durations: facts)
                 .font(Tokens.Typography.body.monospacedDigit())
                 .foregroundStyle(StoryStyle.supportingInk)
+                .lineLimit(1)
         }
         .padding(.top, Tokens.Space.m)
         .padding(.bottom, Tokens.Space.s)

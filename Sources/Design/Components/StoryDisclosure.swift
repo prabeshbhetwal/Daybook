@@ -5,6 +5,9 @@ import SwiftUI
 struct StoryDisclosure<Content: View>: View {
     let title: String
     @Binding var isExpanded: Bool
+    /// Help beside a figure: its title keeps the weight and ink of supporting
+    /// text, so it does not shout over what it explains.
+    var isQuiet = false
     @ViewBuilder let content: Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -28,7 +31,8 @@ struct StoryDisclosure<Content: View>: View {
                     Text(title)
                     Spacer(minLength: 0)
                 }
-                .font(Tokens.Typography.label)
+                .font(isQuiet ? Tokens.Typography.body : Tokens.Typography.label)
+                .foregroundStyle(isQuiet ? AnyShapeStyle(StoryStyle.supportingInk) : AnyShapeStyle(.primary))
                 .padding(.horizontal, Tokens.Space.xs)
                 .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                 .contentShape(Rectangle())
