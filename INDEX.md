@@ -6,14 +6,12 @@
 
 ## Current Snapshot
 
-- **Branch:** `feat/ask-daybook-harness-polish` (PR #147 alongside PR #146 `feat/hybrid-nested-timeline-tree`, targeting **v1.5.0**; never push to `main` or overwrite `/Applications/Daybook.app` unless explicitly asked)
-- **Latest released version:** **v1.4.2** (build `23`, published on GitHub Releases & Sparkle `appcast.xml`)
-- **Last verified builds:**
-  - `./build.sh --check` → **`2048/2048 passed`** across PR #146 (`+2`) + PR #147 (`+3`) (zero warnings, staged cleanly)
-  - `./build.sh --release --check` → **passed, `7.2M` shipping binary** (zero warnings, strict `codesign`)
-- **Live-data guard hook:** `python3 .claude/hooks/guard-live-data.py --check` → **`ok: 38 cases`**
-- **MCP tooling:** [.mcp.json](.mcp.json) configured with `apple-docs` (`1.0.26`) and `context7` (`4.9.1`)
-- **Quality status:** **v1.4.2 Released + Hybrid Nested Timeline Tree (PR #146) + Ask Daybook Deep Harness Overhaul (PR #147) Ready for v1.5.0**
+- **Latest released version:** **v1.16.0** (27 December 2026)
+- **In review:** `feat/pro136-visual-insights-and-cards` (PRO-136): Insights as charts, side panel cards that pick up and drop, Review Today beside the date, and fixes from the audit
+- **Open work:** [UI and UX audit, 27 December 2026](docs/reviews/2026-12-27-ui-ux-audit.md) lists every finding, what is fixed and which Linear issue holds the rest (PRO-137 to PRO-143)
+- **Check results:** each pull request records its own `./build.sh --check` run; CI runs the same suite
+
+Entries below stop at 30 November 2026. For anything later, read [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -140,11 +138,11 @@ Re-audited the entire uncommitted diff, all 18 remaining Medium/Low cross-surfac
 
 ## What Is Left To Do
 
-1. **Optional Future Cleanups (not bugs; do only when explicitly scoped):**
-   - Move `awayDecisions` out of `fc.state` (`UserDefaults`) into an append/journal file to avoid 100 KB+ `cfprefsd` IPC on app activations.
-   - Refresh `DESIGN.md` references to the old 5-group Preferences sheet and removed `Insights` workspace.
-2. **Shipping (in progress per user request):**
-   - Push updated **PR #141** (`fix/stretch-edits-and-session-isolation`), merge once CI passes, and publish **v1.4.1** via `scripts/release.sh 1.4.1`.
+The audit's open findings are in Linear, PRO-137 to PRO-143, and in
+[docs/reviews/2026-12-27-ui-ux-audit.md](docs/reviews/2026-12-27-ui-ux-audit.md).
+
+Optional cleanup, only when scoped: move `awayDecisions` out of `fc.state`
+(`UserDefaults`) into a journal file.
 
 ---
 
