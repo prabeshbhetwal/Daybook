@@ -350,6 +350,7 @@ extension SessionStore {
         retained.formUnion(setAsideIDs)
         retained.formUnion(engine.retainedCorrectionRecordIDs)
         retained.formUnion(engine.decisionHistory.owedRecordIDs)
+        retained.formUnion(sharingRemovals?.ids ?? [])
         retained.formUnion(sessionNoteDrafts.keys)
         retained.formUnion(expandedNoteEditorIDs)
         for transfer in pendingPowerTransfers {
@@ -373,6 +374,7 @@ extension SessionStore {
             }
         }
         _ = metadataArchive.retain(recordIDs: retained)
+        metadataArchive.eraseRemovedEntries()
     }
 
     func sessionMetadata(for recordID: UUID) -> SessionMetadata? {

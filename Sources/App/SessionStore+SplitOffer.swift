@@ -51,7 +51,8 @@ extension SessionStore {
         case .chosen(let chosen, let from): (type, source) = (chosen, from)
         case .ask(let preset): (type, source) = (picked ?? preset, .user)
         }
-        let tail = SplitTail(after: record, workType: type, source: source, purpose: offer.purpose, topApp: offer.topApp)
+        var tail = SplitTail(after: record, workType: type, source: source, purpose: offer.purpose, topApp: offer.topApp)
+        if !engine.store.isUsageTrackingEnabled { tail.detectedApp = nil }
         let tailID = UUID()
         if byPerson { activityEvidence.splitSeen?.insert(tailID) }
         return splitSession(recordID: offer.recordID, at: offer.at, tail: tail, tailID: tailID)

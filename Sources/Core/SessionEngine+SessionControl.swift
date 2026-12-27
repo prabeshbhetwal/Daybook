@@ -25,7 +25,7 @@ extension SessionEngine {
                             agentSpans: agentSpansSoFar(until: evidence.start))
                 .stamped(activeProvenance)
         activeWorkType = action.workType
-        activeDetectedApp = currentAppBundleID
+        activeDetectedApp = recordableApp
         let continued = continuedThread(for: action, at: evidence.start)
         activeThreadID = continued ?? UUID()
         activeThreadWasContinued = continued != nil

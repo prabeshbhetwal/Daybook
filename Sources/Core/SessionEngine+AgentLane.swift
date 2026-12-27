@@ -28,7 +28,8 @@ extension SessionEngine {
         } else {
             let opening = knownStart ?? (sameQuiet ? signal : max(first, youUntil))
             let start = min(max(opening, sessionStartDate), signal)
-            spans.append(AgentSpan(start: start, end: signal, since: lastInput, app: app))
+            spans.append(AgentSpan(start: start, end: signal, since: lastInput,
+                                   app: store.isUsageTrackingEnabled ? app : nil))
         }
         agentSpans = spans
     }
@@ -51,7 +52,14 @@ extension SessionEngine {
     /// A relaunch keeps the lane up to the checkpoint and no further: an
     /// agent on a Mac that went down was not seen working after it.
     func restoreAgentSpans(_ saved: [AgentSpan]?, savedAt: Date) {
-        agentSpans = saved.map { spans in spans.compactMap { $0.clipped(from: $0.start, to: savedAt) } }
+        let keepsApps = store.isUsageTrackingEnabled
+        agentSpans = saved.map { spans in
+            spans.compactMap { span in
+                var clipped = span.clipped(from: span.start, to: savedAt)
+                if !keepsApps { clipped?.app = nil }
+                return clipped
+            }
+        }
     }
 
     /// The running session's lane so far; nil when idle or begun before the lane.
@@ -69,6 +77,7 @@ extension SessionEngine {
     func noteAgentAlongside(signal: Date, lastInput: Date, app: String) {
         guard state == .running, handOffSince == nil, store.agentQuietPolicy.keepsSessionRunning,
               var spans = agentSpans, signal <= now(), signal >= sessionStartDate else { return }
+        let app = store.isUsageTrackingEnabled ? app : nil
         // Refuse to bridge across time the person spent directly inside the agent's own app.
         let blocked = lastAgentAppSeenAt
         if let blocked, signal < blocked { return }

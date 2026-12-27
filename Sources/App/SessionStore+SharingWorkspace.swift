@@ -13,7 +13,7 @@ extension SessionStore {
             if let failure = saveSharingSettings(fresh) { return (nil, failure) }
             return (fresh, nil)
         case .loaded(var settings):
-            var changed = false
+            var changed = settings.belongToThisMac()
             if let data = settings.personalFolderBookmark,
                let resolved = DataBackup.resolveBookmark(data), let refreshed = resolved.refreshedData {
                 settings.personalFolderBookmark = refreshed
@@ -51,7 +51,8 @@ extension SessionStore {
         let other = personal
             ? SharingWorkspaceFiles.resolvedFolder(bookmark: settings.teamFolderBookmark, path: settings.teamFolderPath)
             : SharingWorkspaceFiles.resolvedFolder(bookmark: settings.personalFolderBookmark, path: settings.personalFolderPath)
-        if let problem = SharingWorkspaceFiles.validateChosenFolder(url, dataDirectory: sharingDataDirectory, otherFolder: other) {
+        if let problem = SharingWorkspaceFiles.validateChosenFolder(url, personal: personal,
+                                                                    dataDirectory: sharingDataDirectory, otherFolder: other) {
             return problem.localizedDescription
         }
         let bookmark = try? DataBackup.createBookmark(for: url)
@@ -91,7 +92,7 @@ extension SessionStore {
     func previewPersonalExport(includeNotes: Bool) -> (SharingWorkspace.PersonalExportPreview?, String?) {
         if let failure = recoverSharingIfNeeded() { return (nil, failure) }
         let loaded = sharingSettings()
-        guard let settings = loaded.0 else { return (nil, loaded.1) }
+        guard var settings = loaded.0 else { return (nil, loaded.1) }
         guard let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.personalFolderBookmark,
                                                                 path: settings.personalFolderPath) else {
             return (nil, "Choose a personal sync folder first.")
@@ -100,6 +101,11 @@ extension SessionStore {
         guard let identity = SharingWorkspaceFiles.folderIdentity(folder) else {
             return (nil, "The private folder could not be verified. Choose it again.")
         }
+        // Two Macs that share one identity would write over each other, so this one takes its own.
+        if SharingWorkspaceFiles.belongsToAnotherMac(settings.personalWriterID, chosenFolder: folder) {
+            settings.personalWriterID = UUID()
+            if let failure = saveSharingSettings(settings) { return (nil, failure) }
+        }
         let preview = SharingWorkspace.personalExportPreview(
             records: completedSharingRecords(),
             notes: sharingNotes(),
@@ -107,7 +113,10 @@ extension SessionStore {
             exportedAt: now(),
             includeNotes: includeNotes,
             destinationPath: folder.path,
-            destinationIdentity: identity)
+            destinationIdentity: identity,
+            edits: sharingEdits,
+            removed: Array(sharingTombstones.values),
+            machine: settings.machine)
         return (preview, nil)
     }
 
@@ -134,9 +143,11 @@ extension SessionStore {
             exportedAt: preview.payload.exportedAt,
             includeNotes: preview.includeNotes,
             destinationPath: folder.path,
-            destinationIdentity: preview.destinationIdentity)
+            destinationIdentity: preview.destinationIdentity,
+            edits: sharingEdits)
         guard current.payload.sessions == preview.payload.sessions,
-              current.payload.notes == preview.payload.notes else {
+              current.payload.notes == preview.payload.notes,
+              current.payload.writerID == preview.payload.writerID else {
             return "History or notes changed after this preview. Preview the export again."
         }
         do {
@@ -147,7 +158,7 @@ extension SessionStore {
         }
     }
 
-    func readPersonalImportFiles() -> ([(file: String, payload: SharingWorkspace.PersonalPayload)]?, String?) {
+    func readPersonalImportFiles() -> (SharingWorkspaceFiles.Found<SharingWorkspace.PersonalPayload>?, String?) {
         let loaded = sharingSettings()
         guard let settings = loaded.0 else { return (nil, loaded.1) }
         guard let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.personalFolderBookmark,
@@ -158,7 +169,7 @@ extension SessionStore {
         do {
             let files = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: folder,
                                                                     excludingWriter: settings.personalWriterID)
-            if files.isEmpty {
+            if files.files.isEmpty {
                 return (nil, "No other Mac’s personal sync file is in that folder yet.")
             }
             return (files, nil)
@@ -169,30 +180,62 @@ extension SessionStore {
 
     func previewPersonalImport(includeNotes: Bool) -> (SharingWorkspace.ImportPreview?, String?) {
         let files = readPersonalImportFiles()
-        guard let payloads = files.0 else { return (nil, files.1) }
-        return (previewPersonalImport(payloads: payloads, includeNotes: includeNotes), nil)
+        guard let found = files.0 else { return (nil, files.1) }
+        return (previewPersonalImport(payloads: found.files, includeNotes: includeNotes, skippedFiles: found.skipped), nil)
     }
 
     func previewPersonalImport(payloads: [(file: String, payload: SharingWorkspace.PersonalPayload)],
-                               includeNotes: Bool) -> SharingWorkspace.ImportPreview {
+                               includeNotes: Bool, skippedFiles: [String] = []) -> SharingWorkspace.ImportPreview {
         SharingWorkspace.previewPersonalImport(
             localRecords: engine.archive.records,
             localNotes: sharingNotes(),
             payloads: payloads,
             archiveRevision: engine.archive.revision,
             metadataRevision: metadataArchive.revision,
-            includeNotes: includeNotes)
+            includeNotes: includeNotes,
+            edits: sharingEdits,
+            removedHere: sharingTombstones,
+            settled: sharingMemory.settled,
+            runningThread: engine.state == .idle ? nil : engine.activeThreadID,
+            skippedFiles: skippedFiles)
+    }
+
+    /// Why `preview` can no longer be applied as it is; nil while history and notes are as they were.
+    func whyStale(_ preview: SharingWorkspace.ImportPreview) -> String? {
+        SharingWorkspace.previewStillCurrent(preview,
+                                             records: engine.archive.records,
+                                             notes: sharingNotes(),
+                                             archiveRevision: engine.archive.revision,
+                                             metadataRevision: metadataArchive.revision)
+    }
+
+    /// Remembers every disagreement this preview answered without taking the folder's version, so the same
+    /// two versions are not asked about again.
+    @discardableResult
+    func settleConflicts(in preview: SharingWorkspace.ImportPreview) -> Bool {
+        sharingMemory.settle(preview.items.compactMap { item in
+            guard item.kind == .conflict, item.choice == .keepLocal || item.choice == .keepBoth,
+                  let local = item.local, let incoming = item.incoming else { return nil }
+            return SharingWorkspace.disagreement(local, incoming)
+        })
+    }
+
+    /// Adds the categories the sessions now here use and this Mac did not have, under the names and settings
+    /// they have on the Mac that sent them.
+    private func addSharedCategories(_ categories: [SharingWorkspace.PersonalCategory], usedBy records: [SessionRecord]) {
+        let used = Set(records.map(\.workType.rawValue))
+        let wanted = categories.filter { used.contains($0.id) }
+        guard !wanted.isEmpty else { return }
+        var all = engine.store.workTypeDefinitions
+        for category in wanted where !all.contains(where: { $0.id == category.id }) {
+            all.append(category.definition(among: WorkTypeCatalog.shared.allDefinitions + all))
+        }
+        engine.store.workTypeDefinitions = all
     }
 
     func applyPersonalImport(_ preview: SharingWorkspace.ImportPreview) -> String? {
         if let failure = recoverSharingIfNeeded() { return failure }
-        if let stale = SharingWorkspace.previewStillCurrent(preview,
-                                                            records: engine.archive.records,
-                                                            notes: sharingNotes(),
-                                                            archiveRevision: engine.archive.revision,
-                                                            metadataRevision: metadataArchive.revision) {
-            return stale
-        }
+        if let stale = whyStale(preview) { return stale }
         switch SharingWorkspace.applyPlan(preview: preview, localRecords: engine.archive.records,
                                           localNotes: sharingNotes(), now: now()) {
         case .failure(let error):
@@ -212,7 +255,7 @@ extension SessionStore {
             for record in plan.adding {
                 guard metadataArchive.metadata(for: record.id) == nil, noteDraft(for: record.id).isEmpty,
                       engine.activeRecordID != record.id else {
-                    return "A local session or Undo still owns that identity. Nothing was imported."
+                    return "“\(record.name)” was removed on this Mac and Undo still keeps its details. Untick it, or bring it back with Undo instead. Nothing was imported."
                 }
             }
             for change in plan.undo.notes {
@@ -221,9 +264,17 @@ extension SessionStore {
                     return "A note has changed. Save it and preview again."
                 }
             }
-            return performSharingChange(SharingWorkspace.PendingImport(
-                removing: removing, adding: adding, notes: plan.notes, notesBefore: plan.notesBefore,
-                undo: plan.undo, archiveApplied: false, notesApplied: false))
+            // Before the sessions, so no total counts them under a category it does not know.
+            addSharedCategories(preview.newCategories, usedBy: engine.archive.records + adding)
+            if !removing.isEmpty || !adding.isEmpty || !plan.notes.isEmpty,
+               let failure = performSharingChange(SharingWorkspace.PendingImport(
+                   removing: removing, adding: adding, notes: plan.notes, notesBefore: plan.notesBefore,
+                   undo: plan.undo, archiveApplied: false, notesApplied: false)) {
+                return failure
+            }
+            settleConflicts(in: preview)
+            refresh()
+            return nil
         }
     }
 
@@ -274,6 +325,12 @@ extension SessionStore {
             }
             removing.append(record)
             adding.append(old)
+        }
+        for session in undo.removed ?? [] {
+            guard current[session.id] == nil else {
+                return "A session this import removed is back on this Mac, so this import cannot be undone."
+            }
+            adding.append(session)
         }
         for note in undo.notes {
             let currentNote = metadataArchive.metadata(for: note.recordID)?.note
@@ -358,6 +415,7 @@ extension SessionStore {
         }
     }
 
+    /// What was read, with what to say about any file that was not.
     func teamContributions() -> ([(file: String, payload: SharingWorkspace.TeamPayload)], String?) {
         let loaded = sharingSettings()
         guard let settings = loaded.0 else { return ([], loaded.1) }
@@ -367,7 +425,8 @@ extension SessionStore {
         }
         if let failure = revalidateSharingFolders(settings) { return ([], failure) }
         do {
-            return (try SharingWorkspaceFiles.readTeamFiles(chosenFolder: folder), nil)
+            let found = try SharingWorkspaceFiles.readTeamFiles(chosenFolder: folder)
+            return (found.files, found.skipped.isEmpty ? nil : found.skipped.joined(separator: " "))
         } catch {
             return ([], error.localizedDescription)
         }
@@ -380,8 +439,8 @@ extension SessionStore {
                                                                 path: settings.teamFolderPath) else {
             return "Choose a team folder first."
         }
-        if let problem = SharingWorkspaceFiles.validateChosenFolder(folder, dataDirectory: sharingDataDirectory,
-                                                                      otherFolder: nil) {
+        if let problem = SharingWorkspaceFiles.validateChosenFolder(folder, personal: false,
+                                                                    dataDirectory: sharingDataDirectory, otherFolder: nil) {
             return problem.localizedDescription
         }
         do {
@@ -420,7 +479,7 @@ extension SessionStore {
         case interrupted(String)
     }
 
-    private var hasPendingImport: Bool {
+    var hasPendingImport: Bool {
         FileManager.default.fileExists(atPath: SharingWorkspaceFiles.pendingURL(in: sharingDataDirectory).path)
     }
 
@@ -456,10 +515,13 @@ extension SessionStore {
         }
         do {
             let size = try JSONEncoder().encode(pending.undo).count
-            guard size <= SharingWorkspace.maxUndoBytes else { throw SharingWorkspaceError.tooLarge }
+            guard size <= SharingWorkspace.maxUndoBytes else { throw SharingWorkspaceError.importTooLarge }
             try SharingWorkspaceFiles.savePending(pending, to: sharingDataDirectory)
+            // Set before the sessions go, so nothing kept about them is let go of with them.
+            sharingRemovals = SharingRemovals(pending.undo)
             if let failure = engine.archive.edit(removing: pending.removing, adding: pending.adding) {
                 try SharingWorkspaceFiles.savePending(nil, to: sharingDataDirectory)
+                sharingRemovals = readSharingRemovals()
                 return failure
             }
             refresh()
@@ -480,6 +542,13 @@ extension SessionStore {
         do {
             try SharingWorkspaceFiles.saveUndo(undoing ? nil : pending.undo, to: sharingDataDirectory)
             try SharingWorkspaceFiles.savePending(nil, to: sharingDataDirectory)
+            // Sessions taken out here stay out when another Mac's older copy is read, and ones put in are back.
+            let removed = pending.undo.removed ?? []
+            sharingMemory.forget(Set((undoing ? removed : pending.undo.added).map(\.id)))
+            if !undoing {
+                sharingMemory.remember(removed.map { SharingWorkspace.RemovedSession($0, removedAt: pending.undo.appliedAt) })
+            }
+            sharingRemovals = undoing ? nil : SharingRemovals(pending.undo)
             refresh()
             return nil
         } catch {

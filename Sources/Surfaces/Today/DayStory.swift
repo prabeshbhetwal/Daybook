@@ -845,7 +845,7 @@ struct SessionEntryCard: View {
         } message: {
             Text("Every stretch of “\(session.workType.sessionTitle(named: session.name))” "
                  + "leaves the record and its time reads as outside sessions. "
-                 + "App use stays. Undo is offered in the story.")
+                 + "App use stays. The story offers Undo for 7 days, then Daybook erases the session and its note.")
         }
         .dialogSuppressionToggle("Don't ask again",
                                  isSuppressed: dontAskRemoval.tick(confirmations))

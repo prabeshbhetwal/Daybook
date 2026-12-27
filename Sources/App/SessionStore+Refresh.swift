@@ -127,6 +127,7 @@ extension SessionStore {
             reconcilePowerBoundaries()
             // After the readings queued before it, and before retention drops what it still needs.
             settleOwedWork()
+            eraseRemovalsPastUndo()
             refreshSessionMetadataRetention()
 
             // A recent name that is only a category's name repeats the

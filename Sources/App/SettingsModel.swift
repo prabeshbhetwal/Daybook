@@ -186,6 +186,8 @@ struct SettingsDiagnostics {
     let version: String
     let build: String
     var goalClosureNotice: String? = nil
+    /// Whether set-aside copies are waiting that Daybook can bring back what it can from.
+    var canBringBack = false
 
     var recoveryDescription: String {
         [recoverySummary, goalClosureNotice].compactMap { $0 }.joined(separator: " ")
@@ -226,24 +228,36 @@ struct SettingsDiagnostics {
         return lines.joined(separator: "\n")
     }
 
-    static func live(usage: AppUsageArchive, sessions: SessionArchive? = nil, bundle: Bundle = .main,
+    /// `troubles` are the reasons other records are not being kept right now.
+    static func live(usage: AppUsageArchive, sessions: SessionArchive? = nil, troubles: [String] = [],
+                     bundle: Bundle = .main,
                      dataDirectory: URL = SessionArchive.defaultDirectory,
                      fileManager: FileManager = .default) -> SettingsDiagnostics {
         let backup = usage.legacyBackupURL
             ?? latestLegacyBackup(in: dataDirectory, fileManager: fileManager)
+        let names = (try? fileManager.contentsOfDirectory(atPath: dataDirectory.path)) ?? []
+        let otherCopies = otherSetAsideCopies.filter { copy in names.contains { $0.hasPrefix(copy.prefix) } }.map(\.holds)
         var notes: [String] = []
         var goalClosureNotice: String?
         // Session history first: when it is missing, it is what the reader
         // notices, and the only explanation is here.
         let reveal = "Reveal Data Folder in Settings › Privacy & Data finds it."
-        if sessions?.isReadOnly == true {
+        if sessions?.isLinkBroken == true {
+            notes.append("The sessions file is on a disk that isn't connected, so earlier sessions aren't shown "
+                + "and new ones aren't saved. Connect the disk, then reopen Daybook.")
+        } else if sessions?.isReadOnly == true {
             notes.append("Session history is read-only because it couldn't be read or set aside. "
                 + "It was left as it is. " + reveal)
         } else if let aside = latestSetAside(prefix: SessionArchive.setAsidePrefix, in: dataDirectory,
                                              fileManager: fileManager) {
             // This build keeps every record that reads, so only the rest are missing.
             let name = aside.lastPathComponent
-            if let counts = SessionArchive.unreadableRecords(inSetAside: aside),
+            if (try? fileManager.attributesOfItem(atPath: aside.path))?[.size] as? Int == 0 {
+                // Left by `SessionArchive` to mark a file that was not there.
+                notes.append("The sessions file was missing when Daybook opened, so earlier sessions aren't shown. "
+                    + "To get them back, quit Daybook, put sessions.json back from a backup, then open Daybook again. "
+                    + "Otherwise choose Bring Back What Can Be Read to go on without them.")
+            } else if let counts = SessionArchive.unreadableRecords(inSetAside: aside),
                counts.unreadable < counts.total {
                 notes.append("\(counts.unreadable) of \(counts.total) sessions couldn't be read. "
                     + "The rest are shown, and the original history was kept as \(name). " + reveal)
@@ -295,6 +309,13 @@ struct SettingsDiagnostics {
         } else if backup != nil {
             notes.append("Older app use was upgraded only after a copy of the original file was kept.")
         }
+        if !otherCopies.isEmpty {
+            notes.append("Some " + SessionShape.listed(otherCopies)
+                + " couldn't be read. The rest are in use, and the original was kept. " + reveal)
+        }
+        notes += troubles
+        let canBringBack = sessions?.isReadOnly == false && !usage.isReadOnly
+            && (sessions?.hasSetAsideCopies == true || usage.hasSetAsideCopies || !otherCopies.isEmpty)
         let recovery = notes.isEmpty ? Self.cleanRecoverySummary : notes.joined(separator: " ")
         return SettingsDiagnostics(
             usageAccuracyEpoch: usage.metadata.accurateFrom,
@@ -304,8 +325,17 @@ struct SettingsDiagnostics {
                 as? String ?? "",
             build: bundle.object(forInfoDictionaryKey: "CFBundleVersion")
                 as? String ?? "",
-            goalClosureNotice: goalClosureNotice)
+            goalClosureNotice: goalClosureNotice,
+            canBringBack: canBringBack)
     }
+
+    /// Damaged files beside the history that were read as far as they could be, then kept whole.
+    static let otherSetAsideCopies: [(prefix: String, holds: String)] = [
+        (SessionMetadataArchive.journalAsidePrefix, "session notes"),
+        (BreakLog.setAsidePrefix, "breaks"),
+        (PomodoroLog.setAsidePrefix, "Pomodoro rounds"),
+        (AmbientPowerLog.setAsidePrefix, "power readings"),
+    ]
 
     /// Migration backups intentionally remain ordinary files beside the live
     /// archive. Rediscovering them makes the Data pane truthful after relaunch
@@ -552,7 +582,12 @@ final class SettingsModel: ObservableObject {
     private let onOpenAsk: (() -> Void)?
     private let onResumeWelcome: ((FirstRunChapter) -> Void)?
     private let openDataFolder: ((URL) -> Bool)?
-    let diagnostics: SettingsDiagnostics
+    @Published private(set) var diagnostics: SettingsDiagnostics
+    /// Reads the diagnostics as they are now, and brings back what set-aside copies still hold, saying what
+    /// came of it. Wired by the app coordinator; nil when Settings runs standalone.
+    var readDiagnostics: (() -> SettingsDiagnostics)?
+    var bringBackSetAside: (() -> String)?
+    @Published private(set) var recoveryResult: String?
     /// The archive directory displayed and revealed by Privacy. Fixtures pass
     /// their own temporary directory so this surface cannot reach live data.
     let dataDirectoryURL: URL
@@ -680,6 +715,17 @@ final class SettingsModel: ObservableObject {
             // `Calendar.current` mid-run while the archive keeps the calendar
             // it captured at launch, and two "today" figures would disagree.
             .sink { [weak self] _ in self?.announceClockChange() }
+    }
+
+    func refreshDiagnostics() {
+        if let readDiagnostics { diagnostics = readDiagnostics() }
+    }
+
+    func bringBackWhatCanBeRead() {
+        guard let bringBackSetAside else { return }
+        recoveryResult = bringBackSetAside()
+        refreshDiagnostics()
+        onChange()
     }
 
     private func announceClockChange() {

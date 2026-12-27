@@ -444,7 +444,7 @@ final class PersistenceStore {
     /// The goals that stood on each day, written while the day is current, so a
     /// closed day is judged by its own goals and never by ones added later.
     var goalSnapshotsByDay: [String: [DailyGoalItem]] {
-        get { decode([String: [DailyGoalItem]].self, forKey: Key.goalSnapshotsByDay) ?? [:] }
+        get { decodeDays([DailyGoalItem].self, forKey: Key.goalSnapshotsByDay) ?? [:] }
         set { _ = encodeAndStore(newValue, forKey: Key.goalSnapshotsByDay) }
     }
 
@@ -457,11 +457,12 @@ final class PersistenceStore {
                 return [:]
             }
             if let cached = cachedGoalResults, cached.raw == data { return cached.value }
-            guard let decoded = decode([String: [DailyGoalResult]].self, forKey: Key.goalResultsByDay) else {
+            guard let decoded = decodeDays([DailyGoalResult].self, forKey: Key.goalResultsByDay) else {
                 cachedGoalResults = nil
                 return [:]
             }
-            cachedGoalResults = (data, decoded)
+            // What is stored now: days that did not read have been taken out of it.
+            cachedGoalResults = (defaults.data(forKey: Key.goalResultsByDay) ?? data, decoded)
             return decoded
         }
         set {
@@ -1325,6 +1326,25 @@ final class PersistenceStore {
             setAside(data, forKey: key, "\(error)")
             return nil
         }
+    }
+
+    /// Decodes a value kept per day. A day that does not read costs that day
+    /// alone: the whole value is kept aside, and the days that read stay.
+    private func decodeDays<Day: Codable>(_ type: Day.Type, forKey key: String) -> [String: Day]? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        if let all = try? decoder.decode([String: Day].self, from: data) { return all }
+        guard let days = try? decoder.decode([String: ReadableOrNot<Day>].self, from: data) else {
+            return decode([String: Day].self, forKey: key)
+        }
+        let readable = days.compactMapValues(\.value)
+        setAside(data, forKey: key, "\(days.count - readable.count) of \(days.count) days do not read")
+        _ = encodeAndStore(readable, forKey: key)
+        return readable
+    }
+
+    private struct ReadableOrNot<Value: Decodable>: Decodable {
+        let value: Value?
+        init(from decoder: Decoder) { value = try? Value(from: decoder) }
     }
 
     /// A stored dictionary, or empty. A value of any other shape is kept aside

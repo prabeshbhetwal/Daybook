@@ -14,6 +14,7 @@ final class AmbientPowerLog {
         var observations: [PowerObservation]
     }
 
+    static let setAsidePrefix = "ambient-power-unreadable-"
     static let retention: TimeInterval = 30 * 24 * 3_600
 
     private let directory: URL
@@ -36,6 +37,9 @@ final class AmbientPowerLog {
         load()
         lastError = loadFailure
     }
+
+    /// Why readings are not being kept right now, for Settings.
+    var trouble: String? { loadFailure ?? lastError }
 
     func observations(in interval: DateInterval) -> [PowerObservation] {
         observations.filter { $0.timestamp >= interval.start && $0.timestamp <= interval.end }
@@ -70,15 +74,27 @@ final class AmbientPowerLog {
 
     private func load() {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
-        do {
-            let document = try JSONDecoder().decode(Document.self, from: Data(contentsOf: fileURL))
-            guard document.version == 1 else {
-                loadFailure = "Power readings were written by a newer version of Daybook and are read-only. Update Daybook to change them."
-                return
-            }
-            observations = document.observations.sorted(by: PowerObservation.earlier)
-        } catch {
+        guard let data = try? Data(contentsOf: fileURL) else {
             loadFailure = "Power readings couldn't be read. The original file was kept. Reopen Daybook to try again."
+            return
+        }
+        // A newer version may shape its readings differently, so its number is read first.
+        guard (SavedVersion.read(in: data) ?? 1) == 1 else {
+            loadFailure = "Power readings were written by a newer version of Daybook and are read-only. Update Daybook to change them."
+            return
+        }
+        if let document = try? JSONDecoder().decode(Document.self, from: data) {
+            observations = document.observations.sorted(by: PowerObservation.earlier)
+            return
+        }
+        // Damaged: keep it whole beside the log, and go on with every reading that still reads.
+        observations = SalvagedList<PowerObservation>("observations", in: data).records.sorted(by: PowerObservation.earlier)
+        let failure = UnreadableFile.recover(fileURL, prefix: Self.setAsidePrefix, at: Date()) {
+            if case .failed(let why) = commit() { return why }
+            return nil
+        }
+        if let failure {
+            loadFailure = "Power readings are damaged and couldn't be repaired. \(failure.endingInFullStop) The original file was kept. Reopen Daybook to try again."
         }
     }
 
