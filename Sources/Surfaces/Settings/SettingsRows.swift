@@ -123,7 +123,7 @@ struct SettingsDetailText: View {
     var body: some View {
         Text(text)
             .font(Tokens.Typography.body)
-            .foregroundStyle(isEnabled ? StoryStyle.supportingInk : Color.secondary)
+            .foregroundStyle(isEnabled ? StoryStyle.supportingInk : Color.secondary) // ink: quiet, a switched-off setting
             .fixedSize(horizontal: false, vertical: true)
     }
 }
