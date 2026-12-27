@@ -95,12 +95,24 @@ extension SharingWorkspace {
         }
     }
 
+    /// Whether a category counts toward focus now, and the changes that decide for earlier days.
+    struct FocusRule: Equatable {
+        var counts: Bool
+        var changes: [FocusRuleChange]?
+
+        init(_ definition: WorkTypeDefinition) {
+            let category = PersonalCategory(definition)
+            counts = category.countsTowardFocus
+            changes = category.focusRuleChanges
+        }
+    }
+
     /// A category both Macs have and count toward focus differently. This Mac's rule stays unless it is accepted.
     struct FocusRuleOffer: Equatable, Identifiable {
         var category: PersonalCategory
-        /// What this Mac calls it, and whether it counts here now.
+        /// What this Mac calls it, and the whole rule it has here, which the person compared the other one with.
         var name: String
-        var countsHere: Bool
+        var here: FocusRule
         var isAccepted = false
         var id: String { category.id }
     }
@@ -139,7 +151,7 @@ extension SharingWorkspace {
             .compactMap { category -> FocusRuleOffer? in
                 guard seen.insert(category.id).inserted, let here = known[category.id],
                       !here.isHidden, !here.workType.isBreak, !category.countsLike(here) else { return nil }
-                return FocusRuleOffer(category: category, name: here.name, countsHere: here.countsTowardFocus)
+                return FocusRuleOffer(category: category, name: here.name, here: FocusRule(here))
             }
     }
 
@@ -219,7 +231,7 @@ extension SharingWorkspace {
             groups[groups.count - 1].sessions.append(session)
             if let note { groups[groups.count - 1].notes.append(note) }
         }
-        guard groups.count <= maxFilesInFolder else { throw tooMuchForOneFolder(hasNotes: !payload.notes.isEmpty) }
+        guard groups.count <= maxFilesInFolder else { throw tooMuchToRead(hasNotes: !payload.notes.isEmpty) }
         return try groups.enumerated().map { index, group in
             var part = PersonalPayload(format: payload.format, version: payload.version, writerID: payload.writerID,
                                        exportedAt: payload.exportedAt, sessions: group.sessions, notes: group.notes)
@@ -240,21 +252,25 @@ extension SharingWorkspace {
         }
     }
 
-    static func tooMuchForOneFolder(hasNotes: Bool) -> SharingWorkspaceError {
-        .invalid("With this send the folder would hold more than another Mac can read (\(maxAggregateReadBytes / 1_000_000) MB). Nothing was sent, and the last send is still there."
+    static func tooMuchToRead(hasNotes: Bool) -> SharingWorkspaceError {
+        .invalid("This history is larger than another Mac can read (\(maxAggregateReadBytes / 1_000_000) MB). Nothing was sent, and the last send is still there."
                  + (hasNotes ? " Try again without notes." : ""))
     }
 
-    /// One send per Mac out of the files found: the one its first file names. While some of that send's files
-    /// are missing, the notice says that more is coming.
+    static let stillArriving = "Another Mac’s history is still arriving in this folder, so some of its sessions aren’t listed yet. Look for updates again later."
+
+    /// One send per Mac out of the files found: the one its first file names. Without that file nothing of it
+    /// counts, since the send may still fail. While any of its files is missing, the notice says more is coming.
     static func resolvingParts(_ files: [(file: String, payload: PersonalPayload)])
         -> (files: [(file: String, payload: PersonalPayload)], notices: [String]) {
         var used = Set<Int>()
         var isArriving = false
         for (_, indices) in Dictionary(grouping: files.indices, by: { files[$0].payload.writerID }) {
             let firsts = indices.filter { (files[$0].payload.part ?? 1) == 1 }
-            guard let lead = (firsts.isEmpty ? indices : firsts)
-                .max(by: { files[$0].payload.exportedAt < files[$1].payload.exportedAt }) else { continue }
+            guard let lead = firsts.max(by: { files[$0].payload.exportedAt < files[$1].payload.exportedAt }) else {
+                isArriving = true
+                continue
+            }
             let head = files[lead].payload
             let current = indices.filter {
                 files[$0].payload.exportedAt == head.exportedAt && files[$0].payload.send == head.send
@@ -264,10 +280,7 @@ extension SharingWorkspace {
             if !(1...maxFilesInFolder).contains(count) || !found.isSuperset(of: 1...count) { isArriving = true }
             used.formUnion(current)
         }
-        let notices = isArriving
-            ? ["Another Mac’s history is still arriving in this folder, so some of its sessions aren’t listed yet. Look for updates again later."]
-            : []
-        return (files.indices.filter(used.contains).map { files[$0] }, notices)
+        return (files.indices.filter(used.contains).map { files[$0] }, isArriving ? [stillArriving] : [])
     }
 
     /// What the names of `writerID`'s files after the first start with. Not `personal-`: Daybook 1.17 and

@@ -201,30 +201,29 @@ enum SharingWorkspaceFiles {
 
     /// Until the first file of this send is in place, the send before is still whole in the folder: a send that
     /// does not fit, or stops half way, leaves it as it was. `budget` is what another Mac reads at most.
+    /// Returns the files of earlier sends that could not be removed; the next send tries them again.
+    @discardableResult
     static func writePersonal(_ payload: SharingWorkspace.PersonalPayload, chosenFolder: URL, expectedIdentity: String? = nil,
-                              budget: Int = SharingWorkspace.maxAggregateReadBytes) throws {
+                              budget: Int = SharingWorkspace.maxAggregateReadBytes) throws -> [String] {
         let files = try SharingWorkspace.files(for: payload)
         // A history in one file is still checked whole; each part of a longer one was checked as it was made.
         if files.count == 1, let problem = SharingWorkspace.validatePersonal(payload) {
             throw SharingWorkspaceError.invalid(problem)
         }
-        try withAccess(to: chosenFolder) { folder in
+        guard files.reduce(0, { $0 + $1.data.count }) <= budget else {
+            throw SharingWorkspace.tooMuchToRead(hasNotes: !payload.notes.isEmpty)
+        }
+        return try withAccess(to: chosenFolder) { folder in
             try refuseSymlink(folder)
             let root = personalRoot(in: folder)
-            let present = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
-                .filter(SharingWorkspace.isPersonalFileName)
-            let others = present.filter { !SharingWorkspace.isPersonalFile($0, of: payload.writerID) }
-            let theirs = others.reduce(0) { $0 + fileSize(root.appendingPathComponent($1)) }
-            guard files.reduce(theirs, { $0 + $1.data.count }) <= budget,
-                  files.count + others.count <= SharingWorkspace.maxFilesInFolder else {
-                throw SharingWorkspace.tooMuchForOneFolder(hasNotes: !payload.notes.isEmpty)
-            }
+            let present = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).sorted()
+                .filter { SharingWorkspace.isPersonalFileName($0) && SharingWorkspace.isPersonalFile($0, of: payload.writerID) }
             func write(_ file: (name: String, data: Data)) throws {
                 try writeAtomically(file.data, to: root.appendingPathComponent(file.name), inside: root,
                                     chosenFolder: folder, expectedIdentity: expectedIdentity)
             }
-            func remove(_ name: String) {
-                try? removeOrdinaryFile(named: name, directoryName: SharingWorkspace.personalFolderName, chosenFolder: folder)
+            func remove(_ name: String) -> Bool {
+                (try? removeOrdinaryFile(named: name, directoryName: SharingWorkspace.personalFolderName, chosenFolder: folder)) != nil
             }
             var written: [String] = []
             do {
@@ -234,14 +233,12 @@ enum SharingWorkspaceFiles {
                 }
                 try write(files[0])
             } catch {
-                written.forEach(remove)
+                for name in written { _ = remove(name) }
                 throw error
             }
-            // What earlier sends left. Every reader passes over one that stays.
+            // What earlier sends left. Daybook passes over one that stays, and anyone in the folder can open it.
             let kept = Set(files.map(\.name))
-            for name in present where SharingWorkspace.isPersonalFile(name, of: payload.writerID) && !kept.contains(name) {
-                remove(name)
-            }
+            return present.filter { !kept.contains($0) && !remove($0) }
         }
     }
 
@@ -267,9 +264,20 @@ enum SharingWorkspaceFiles {
     struct Found<Payload> {
         var files: [(file: String, payload: Payload)] = []
         var skipped: [String] = []
+        /// While the folder holds more than one reading takes: the first files of the sends seen so far, to pass
+        /// over in the next reading. Empty once every send has been read.
+        var next: Set<String> = []
     }
 
-    /// Adds what `names` hold to `found`. Throws only when nothing at all could be read.
+    /// `found`, or a refusal when nothing at all could be read.
+    private static func usable<Payload>(_ found: Found<Payload>) throws -> Found<Payload> {
+        if found.files.isEmpty, !found.skipped.isEmpty {
+            throw SharingWorkspaceError.invalid(found.skipped.joined(separator: " "))
+        }
+        return found
+    }
+
+    /// Adds what `names` hold to `found`.
     private static func read<Payload>(_ names: [String], in root: URL, chosenFolder: URL, adding found: inout Found<Payload>,
                                       aggregate: inout Int,
                                       decode: (Data) -> Result<Payload, SharingWorkspaceError>) throws {
@@ -288,9 +296,6 @@ enum SharingWorkspaceFiles {
             } catch {
                 found.skipped.append("\(name) was left out. \(error.localizedDescription)")
             }
-        }
-        if found.files.isEmpty, !found.skipped.isEmpty {
-            throw SharingWorkspaceError.invalid(found.skipped.joined(separator: " "))
         }
     }
 
@@ -311,7 +316,10 @@ enum SharingWorkspaceFiles {
         }
     }
 
-    static func readPersonalFiles(chosenFolder: URL, excludingWriter writerID: UUID?) throws -> Found<SharingWorkspace.PersonalPayload> {
+    /// Whole sends of other Macs, as many as fit in `budget` and always one. Macs that sent while apart can hold
+    /// more than that between them: `next` then says what the following reading passes over, as `skipping`.
+    static func readPersonalFiles(chosenFolder: URL, excludingWriter writerID: UUID?, skipping: Set<String> = [],
+                                  budget: Int = SharingWorkspace.maxAggregateReadBytes) throws -> Found<SharingWorkspace.PersonalPayload> {
         let own = writerID.flatMap { belongsToAnotherMac($0, chosenFolder: chosenFolder) ? nil : $0 }
         return try withAccess(to: chosenFolder) { folder in
             try refuseSymlink(folder)
@@ -324,23 +332,50 @@ enum SharingWorkspaceFiles {
                 SharingWorkspace.isPersonalFileName(name)
                     && !(own.map { SharingWorkspace.isPersonalFile(name, of: $0) } ?? false)
             }
-            var found = Found<SharingWorkspace.PersonalPayload>()
-            var aggregate = 0
             let firsts = names.filter { $0.hasPrefix(SharingWorkspace.personalFilePrefix) }
-            try read(firsts, in: root, chosenFolder: folder, adding: &found, aggregate: &aggregate,
-                     decode: SharingWorkspace.decodePersonal)
-            // Then the files each first one names. What another send left counts for nothing.
-            let heads = found.files.map(\.payload)
-            let rest = names.filter { name in
-                guard !name.hasPrefix(SharingWorkspace.personalFilePrefix) else { return false }
-                let theirs = heads.filter { SharingWorkspace.isPersonalFile(name, of: $0.writerID) }
-                return theirs.isEmpty || theirs.contains { head in
-                    head.send.map { name.hasPrefix(SharingWorkspace.partPrefix(writerID: head.writerID, send: $0)) } ?? false
-                }
+            let extras = names.filter { !$0.hasPrefix(SharingWorkspace.personalFilePrefix) }
+            guard firsts.count <= SharingWorkspace.maxFilesInFolder else {
+                throw SharingWorkspaceError.invalid("That folder has too many files for Daybook to read.")
             }
-            try read(rest, in: root, chosenFolder: folder, adding: &found, aggregate: &aggregate,
-                     decode: SharingWorkspace.decodePersonal)
-            return found
+            // Once every send has been seen, the next reading starts over.
+            let passed: Set<String> = skipping.isSuperset(of: firsts) ? [] : skipping.intersection(firsts)
+            var found = Found<SharingWorkspace.PersonalPayload>()
+            var seen = passed
+            var spent = 0
+            for name in firsts where !passed.contains(name) {
+                var send = Found<SharingWorkspace.PersonalPayload>()
+                var size = 0
+                try read([name], in: root, chosenFolder: folder, adding: &send, aggregate: &size,
+                         decode: SharingWorkspace.decodePersonal)
+                // The files this first one names. What another send left, or has written so far, counts for nothing.
+                var parts: [String] = []
+                if let head = send.files.first?.payload, let tag = head.send {
+                    let prefix = SharingWorkspace.partPrefix(writerID: head.writerID, send: tag)
+                    parts = extras.filter { $0.hasPrefix(prefix) }
+                }
+                let whole = parts.reduce(size) { $0 + fileSize(root.appendingPathComponent($1)) }
+                if !found.files.isEmpty, spent + whole > budget { break }
+                try read(parts, in: root, chosenFolder: folder, adding: &send, aggregate: &size,
+                         decode: SharingWorkspace.decodePersonal)
+                found.files += send.files
+                found.skipped += send.skipped
+                spent += size
+                seen.insert(name)
+            }
+            let left = firsts.count - seen.count
+            if left > 0 {
+                found.next = seen
+                found.skipped.append("This folder holds more than Daybook reads at once, so \(left == 1 ? "one Mac’s history isn’t" : "the history of \(left) Macs isn’t") listed yet. Once you are done with this preview, use Look for Updates again to see \(left == 1 ? "it" : "more").")
+            }
+            // Extra files whose first one is not here: a first send still on its way.
+            let writers = firsts.map { first -> String in
+                let writer = first.dropFirst(SharingWorkspace.personalFilePrefix.count).dropLast(SharingWorkspace.fileSuffix.count)
+                return SharingWorkspace.extraFilePrefix + String(writer) + "-"
+            }
+            if extras.contains(where: { extra in !writers.contains(where: { extra.hasPrefix($0) }) }) {
+                found.skipped.append(SharingWorkspace.stillArriving)
+            }
+            return try usable(found)
         }
     }
 
@@ -358,7 +393,7 @@ enum SharingWorkspaceFiles {
             var aggregate = 0
             try read(names, in: root, chosenFolder: folder, adding: &found, aggregate: &aggregate,
                      decode: SharingWorkspace.decodeTeam)
-            return found
+            return try usable(found)
         }
     }
 

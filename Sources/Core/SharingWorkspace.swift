@@ -888,7 +888,7 @@ enum SharingWorkspace {
                              localNotes: localNotes,
                              newCategories: unknownCategories(in: payloads.map(\.payload), usedBy: used),
                              focusRules: focusRuleOffers(in: payloads.map(\.payload)),
-                             notices: skippedFiles + resolved.notices)
+                             notices: skippedFiles + resolved.notices.filter { !skippedFiles.contains($0) })
     }
 
     private static func newer(local: PersonalSession, incoming: PersonalSession) -> String {
@@ -913,7 +913,7 @@ enum SharingWorkspace {
         for index in result.focusRules.indices {
             let offer = result.focusRules[index]
             result.focusRules[index].isAccepted = old.focusRules.contains {
-                $0.isAccepted && $0.category == offer.category && $0.countsHere == offer.countsHere
+                $0.isAccepted && $0.category == offer.category && $0.here == offer.here
             }
         }
         return result
