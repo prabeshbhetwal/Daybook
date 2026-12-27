@@ -75,7 +75,7 @@ extension SessionStore {
         guard !automationWaits,
               engine.store.automationMode == .activityRules,
               engine.store.activityRuleVersion == action.ruleVersion,
-              engine.store.activityRuleCooldownUntil.map({ now() >= $0 }) ?? true,
+              engine.store.automaticStartsHeldSince == nil,
               WorkType.startable.contains(action.workType),
               engine.store.activityRules.contains(where: {
                 $0.id == action.ruleID && $0.isEnabled && $0.name == action.ruleName
@@ -121,8 +121,7 @@ extension SessionStore {
             refresh()
             return false
         }
-        engine.store.activityRuleCooldownUntil = now()
-            .addingTimeInterval(FocusConstants.defaultWorkInterval)
+        holdAutomaticStarts()
         automaticActivityRecord = nil
         activityAutomationError = nil
         refresh()
@@ -146,6 +145,40 @@ extension SessionStore {
     /// was, because the manual actions and the surfaces read it too.
     var automationWaits: Bool { hasUnresolvedAwayDecision || isOnBreak }
 
+    // MARK: - After Stop and Undo
+
+    /// Stop and Undo are both a no to focus right now. What justified the
+    /// session is still in front of the person a second later, so without
+    /// this the app would start another one straight away.
+    func holdAutomaticStarts() { engine.store.automaticStartsHeldSince = now() }
+
+    /// Whether that hold still stands. It ends for good the first time the
+    /// person is found to have moved on.
+    func automaticStartsHeld(at moment: Date, usage: AppUsageSnapshot) -> Bool {
+        guard let since = engine.store.automaticStartsHeldSince else { return false }
+        guard since <= moment else {
+            // The clock was moved back: hold from now, not from the future.
+            engine.store.automaticStartsHeldSince = moment
+            return true
+        }
+        let overrides = engine.store.purposeOverrides
+        let inRules = engine.store.activityRuleAutomationEnabled
+            ? Set(engine.store.activityRules.filter(\.isEnabled).flatMap(\.bundleIDs)) : []
+        guard AutomaticStartHold.isOver(since: since, at: moment, usage: usage.sessions,
+                                        endOrdered: usage.isEndOrdered, isWork: { app in
+            PurposeMap.purpose(for: app, activity: .active, overrides: overrides).isFocused
+                || ActivityRule.normalisedBundleID(app).map(inRules.contains) == true
+        }) else { return true }
+        engine.store.automaticStartsHeldSince = nil
+        return false
+    }
+
+    /// Where the records that began before `moment` end: evidence before it
+    /// already belongs to a session or a break.
+    func recordedUntil(_ moment: Date) -> Date? {
+        engine.archive.records.lazy.filter { $0.start < moment }.map(\.end).max()
+    }
+
     /// A pending guess can only fill an empty interval. Check at the point of
     /// application in case work was started or logged during the wait.
     func canApplyGuess(from start: Date) -> Bool {
@@ -160,7 +193,7 @@ extension SessionStore {
     @discardableResult
     func startAutomatically(workType: WorkType, name: String, backdatedTo: Date,
                             because: String) -> Bool {
-        guard !automationWaits else { return false }
+        guard !automationWaits, engine.store.automaticStartsHeldSince == nil else { return false }
         // The detector's name is the app's, unless it had none to give.
         guard replaceSession(workType: workType, intent: name, isAuto: true,
                              nameByApp: !name.isEmpty) else { return false }
@@ -169,11 +202,39 @@ extension SessionStore {
         return true
     }
 
+    /// Pauses the detector's session from when its work stopped, and says so:
+    /// no card is shown, and VoiceOver would otherwise hear nothing.
+    func pauseAutomatically(from moment: Date) {
+        guard engine.state == .running, engine.activeIsAuto, !engine.isHandedOff else { return }
+        engine.pauseAutomatically(from: moment)
+        onAnnounce?("Session paused. You left your work apps.")
+    }
+
+    /// Resumes a session the detector paused.
+    func resumeAutomatically() {
+        guard engine.state == .paused(reason: .manual) else { return }
+        engine.transition(on: .manualResume)
+        if engine.state == .running { onAnnounce?("Session resumed.") }
+    }
+
+    /// A session a rule started belongs to that rule. With the rule deleted
+    /// nothing would end it, so it ends when the rule goes. A disabled rule
+    /// still exists, and leaves its session alone. Returns the name of the
+    /// session it ended.
+    func endSessionOfDeletedRule() -> String? {
+        guard !automationWaits, engine.state != .idle, engine.activeIsAuto,
+              engine.activeProvenance.origin == .rule, let rule = engine.activeProvenance.ruleID,
+              !engine.store.activityRules.contains(where: { $0.id == rule }) else { return nil }
+        let name = engine.sessionName
+        return stopAutomatically(endingAt: engine.currentNonCountingStart ?? now(), announced: false) ? name : nil
+    }
+
     /// Ends the detector's session where its work stopped. False when the
     /// record could not be saved: the session runs on and the error shows.
-    /// The engine's own state change refreshes the surfaces.
+    /// The engine's own state change refreshes the surfaces. `announced`: no
+    /// card says it, so the announcement does.
     @discardableResult
-    func stopAutomatically(endingAt moment: Date) -> Bool {
+    func stopAutomatically(endingAt moment: Date, announced: Bool = true) -> Bool {
         let stopped = engine.stop(endingAt: moment)
         // As an ordinary Stop does: a save that worked clears an earlier
         // failure and its retry, so the notice does not outlive the problem.
@@ -183,6 +244,7 @@ extension SessionStore {
             publishCorrectionError(nil)
             correctionRetry = nil
         }
+        if stopped, announced { onAnnounce?("Session ended.") }
         return stopped
     }
 
@@ -199,6 +261,7 @@ extension SessionStore {
             correctionRetry = nil
         }
         guard discarded else { refresh(); return false }
+        holdAutomaticStarts()
         onAutoSessionUndone?()
         if resumeTracking { onAwayEnded?() }
         refresh()

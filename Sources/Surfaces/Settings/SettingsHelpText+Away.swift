@@ -140,7 +140,8 @@ extension SettingsHelpText {
     static let eyesAndStretches: [HelpEntry] = [
         HelpEntry("Eyes", """
             Every 20 minutes a small reminder asks you to look at something far away for a moment, to rest \
-            your eyes. It is skipped when a break is close.
+            your eyes. It is skipped when a break is close, and between a break you took and the next one, \
+            so taking breaks does not bring more reminders.
             """),
         HelpEntry("Long-stretch guard", """
             If you keep working a long time without a break, one firmer reminder appears.

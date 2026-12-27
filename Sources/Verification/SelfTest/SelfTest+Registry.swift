@@ -316,6 +316,7 @@ extension SelfTest {
             + KeptDraftAndRowChecks.tests
             + Pro147StorageChecks.tests
             + Pro147AwayChecks.tests
+            + Pro147AutomaticChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

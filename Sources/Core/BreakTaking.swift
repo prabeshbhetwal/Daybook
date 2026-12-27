@@ -96,13 +96,20 @@ enum BreakLength {
 struct SustainedActivity: Equatable {
     static let window: TimeInterval = 90
     static let required = 60
+    /// Reading and slow work never fill that window. Input that keeps coming,
+    /// with no pause longer than the window, says the same after this long.
+    static let steady: TimeInterval = 300
 
     /// Whole-second marks of active seconds still inside the window, oldest first.
     private var marks: [Date] = []
+    /// Where the present run of light input began, and its latest second.
+    private var lightSince: Date?
+    private var lightUntil: Date?
 
     /// Returns the first active second of a window holding `required` active
-    /// seconds, which is where a break's end is backdated to. Repeat calls within
-    /// the same whole second count once.
+    /// seconds, or of a run of lighter input that has lasted `steady`: where a
+    /// break's end is backdated to. Repeat calls within the same whole second
+    /// count once.
     mutating func record(activeAt moment: Date) -> Date? {
         let second = Date(timeIntervalSinceReferenceDate: moment.timeIntervalSinceReferenceDate.rounded(.down))
         if !marks.contains(second) {
@@ -110,11 +117,20 @@ struct SustainedActivity: Equatable {
         }
         let cutoff = second.addingTimeInterval(-Self.window)
         marks.removeAll { $0 < cutoff }
-        guard marks.count >= Self.required else { return nil }
-        return marks.first
+        if marks.count >= Self.required { return marks.first }
+        // A pause, or a clock moved back, begins the run again.
+        if let until = lightUntil, !(0...Self.window).contains(second.timeIntervalSince(until)) {
+            lightSince = nil
+        }
+        lightUntil = second
+        let since = lightSince ?? second
+        lightSince = since
+        return second.timeIntervalSince(since) >= Self.steady ? since : nil
     }
 
     mutating func reset() {
         marks.removeAll()
+        lightSince = nil
+        lightUntil = nil
     }
 }

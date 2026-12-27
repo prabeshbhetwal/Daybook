@@ -38,13 +38,23 @@ enum BreakHUDCopy {
         switch prompt.tier {
         case .micro: buttons = []
         case .cognitive:
-            if prompt.canLater { buttons.append(("Later", .later)) }
+            if prompt.canLater { buttons.append((laterTitle(for: prompt.tier), .later)) }
             buttons.append(("Skip", .skip))
         case .ultradian:
             // The long-stretch prompt is put off for 15 minutes, never skipped.
-            if prompt.canLater { buttons.append(("Remind Me in 15 min", .later)) }
+            if prompt.canLater { buttons.append((laterTitle(for: prompt.tier), .later)) }
         }
         return (prompt.title, prompt.body, buttons)
+    }
+
+    static func laterTitle(for tier: BreakTier) -> String {
+        tier == .ultradian ? "Remind Me in 15 min" : "Later"
+    }
+
+    /// Whether the reminder waiting for an answer has this button. The menu
+    /// bar and the Session menu offer the same answers the card does.
+    static func offers(_ action: BreakHUDAction, for prompt: BreakPrompt?) -> Bool {
+        prompt.map { reminder($0).buttons.contains { $0.action == action } } ?? false
     }
 
     /// `threadName` is the session the break paused, or nil when none was.
@@ -255,12 +265,12 @@ final class BreakHUD {
     }
 
     /// What VoiceOver says. The buttons cannot be reached from a panel that is
-    /// never key, so a listener is told where a break can be taken or ended:
-    /// the menu bar offers those two, not the reminder's Later or Skip.
+    /// never key, so a listener is told where the same answers are: the menu
+    /// bar's panel takes, puts off, skips or ends a break.
     static func spoken(_ content: BreakHUDContent) -> String {
         let said = RewardHUD.spoken(title: content.title, detail: content.detail, hasUndo: false)
         guard !content.buttons.isEmpty, content.mentionsMenuBar else { return said }
-        return said + " You can also take or end a break from Daybook in the menu bar."
+        return said + " You can also answer from Daybook in the menu bar."
     }
 
     /// Takes the HUD away without running its timeout: whoever calls it has

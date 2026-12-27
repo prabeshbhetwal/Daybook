@@ -59,15 +59,15 @@ enum StretchIsolationAndWatchingChecks: CheckSuite {
             clock.advance(600)
             f.engine.stop()
 
-            // 2. Work app activation from idle (legacyHeuristic) must start a brand-new thread and empty name.
+            // 2. An automatic start from idle must start a brand-new thread and empty name.
             clock.advance(300)
-            f.engine.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
-            expect(f.engine.state == .running, "legacy work-app activation should start running", &problems)
+            f.engine.start(workType: .deepWork, intent: "", isAuto: true)
+            expect(f.engine.state == .running, "an automatic start should start running", &problems)
             let secondThread = f.engine.activeThreadID
             expect(secondThread != firstThread,
-                   "legacy work-app start from idle reused the previous session's threadID", &problems)
+                   "an automatic start from idle reused the previous session's threadID", &problems)
             expect(f.engine.sessionName.isEmpty,
-                   "legacy work-app start from idle inherited stale sessionName \"\(f.engine.sessionName)\"", &problems)
+                   "an automatic start from idle inherited stale sessionName \"\(f.engine.sessionName)\"", &problems)
 
             // 3. Reset session must start a brand-new thread too.
             clock.advance(600)
@@ -76,12 +76,14 @@ enum StretchIsolationAndWatchingChecks: CheckSuite {
             expect(thirdThread != secondThread,
                    ".resetSession reused the previous session's threadID", &problems)
 
-            // 4. Overnight absence past longAwayCap followed by work app activation starts a new thread.
+            // 4. Overnight absence past longAwayCap ends the session; the work app in front starts nothing,
+            // and the session begun after it has a thread of its own.
             clock.advance(600)
             f.engine.transition(on: .manualPause)
             clock.advance(5 * 3_600)
             f.engine.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
-            expect(f.engine.state == .running, "post-cap work-app activation should begin fresh session", &problems)
+            expect(f.engine.state == .idle, "a work app in front after a long absence started a session", &problems)
+            f.engine.start(workType: .deepWork, intent: "")
             let fourthThread = f.engine.activeThreadID
             expect(fourthThread != thirdThread,
                    "post-longAway fresh session reused yesterday's threadID", &problems)

@@ -3,14 +3,6 @@ import Foundation
 extension SessionEngine {
     // MARK: - Side effects
 
-    /// Work-app activation starts a new session without giving the score
-    /// detector control over its pauses or stop time.
-    func beginWorkAppSession() {
-        beginFreshSession()
-        activeProvenance = .automatic(nameByApp: false)
-        activeDetectedApp = recordableApp
-    }
-
     /// `carryingOn`: the stretch is the same session to the person (a break or
     /// a declared away ended, an away answer that keeps the thread), so it keeps
     /// how it began. `keepingIdentity`: explicit `start(workType:intent:threadID:)`
@@ -19,7 +11,7 @@ extension SessionEngine {
     /// can never glue itself onto an earlier session or another day.
     func beginFreshSession(carryingOn: Bool = false, keepingIdentity: Bool = false) {
         // Every start from idle comes through here: Start, a quick start,
-        // History's Continue, the legacy work-app start. A retired category is
+        // History's Continue. A retired category is
         // offered nowhere new, so none of them may begin one. A stretch that
         // carries on after a break keeps the category it was running under.
         // Unsorted is only how automatic mode files what it cannot place: a fresh session, Reset or Start
@@ -70,6 +62,17 @@ extension SessionEngine {
         cancelDwell()
         pauseStartDate = min(max(moment ?? now(), pauseFloor), now())
         state = .paused(reason: reason)
+    }
+
+    /// Pauses a session the app started from when its work stopped, not from
+    /// when that became clear: the minutes in between went to something else.
+    func pauseAutomatically(from moment: Date) {
+        guard state == .running, activeIsAuto, !isHandedOff else { return }
+        transitionRevision &+= 1
+        lastLongAwayTransition = nil
+        enterPause(reason: .manual, at: moment)
+        persist()
+        onStateChanged?(state)
     }
 
     /// Folds any open lock/sleep `awayInterval` into `pauseStartDate` and clears

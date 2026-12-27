@@ -53,7 +53,7 @@ extension ActivityRuleChecks {
         if context.store.applyAutomaticActivity(start) != nil {
             failures.append("Undo cooldown allowed the same guess to return immediately")
         }
-        context.persistence.activityRuleCooldownUntil = nil
+        context.persistence.automaticStartsHeldSince = nil
         context.clock.value = context.clock.value.addingTimeInterval(60)
         let newer = action(rule: codingID, name: "Coding", type: .deepWork,
             start: context.clock.value.addingTimeInterval(-60), end: context.clock.value,
@@ -93,8 +93,8 @@ extension ActivityRuleChecks {
         }
         context.persistence.autoSessionsEnabled = true
         context.engine.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
-        if context.engine.state != .running {
-            failures.append("Explicitly enabled legacy activation behaviour was not preserved")
+        if context.engine.state != .idle {
+            failures.append("With guessing on, one look at a work app started a session")
         }
         return failures
     }

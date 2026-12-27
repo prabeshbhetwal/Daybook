@@ -178,9 +178,6 @@ enum ActivityCategorisationChecks: CheckSuite {
             return problems + ["quiet continuous coding did not start with rules enabled"]
         }
         expect(back == start.addingTimeInterval(30), "credit only the qualifying run", &problems)
-        detector.suppressStarts(until: start.addingTimeInterval(1200))
-        detector.suspend()
-        expect(observe(360) == .none && observe(930) == .none, "Undo must survive app changes", &problems)
         detector.reset()
         scorer = FocusScorer(allowQuietFocusedApps: false)
         expect(observe(1, activity: .active) == .none && observe(181, working: true) == .none,

@@ -424,6 +424,7 @@ struct FocusHero: View {
     /// a narrow window, so it sits on the running card in the story, which wraps.
     static func liveSubtitle(mode: FocusSurfaceMode, store: SessionStore) -> String {
         var parts: [String] = []
+        if store.isHandedOff { parts.append("Handed off") }
         if mode == .paused || mode == .watching { parts.append(store.isAway ? "Away" : mode.primaryPrompt) }
         if mode == .awaitingDecision { parts.append("Away question below") }
         parts.append(store.activeWorkType.displayName)
@@ -454,8 +455,12 @@ struct FocusHero: View {
             }
             .matchedGeometryEffect(id: "primary", in: primaryPill)
             .help(pauseHelp)
-            FocusActionButton(title: "Step Away", symbol: "door.right.hand.open") { store.markAway() }
-                .help(awayHelp)
+            // Handed off, the person has already stepped away: I'm Back is
+            // the one of the two that means anything.
+            if !store.isHandedOff {
+                FocusActionButton(title: "Step Away", symbol: "door.right.hand.open") { store.markAway() }
+                    .help(awayHelp)
+            }
             handOffButton()
             FocusActionButton(title: "Stop", symbol: "stop.fill") { store.stop() }
                 .help(stopHelp)
@@ -597,15 +602,17 @@ struct FocusHero: View {
 
     private var activeBody: some View {
         operationalBody(
-            title: mode.primaryPrompt,
+            title: store.isHandedOff ? "Handed off" : mode.primaryPrompt,
             detail: store.isAutoSession ? "Started automatically" : nil,
             quiet: false,
             primary: PrimaryTimerAction(title: "Pause", symbol: "pause.fill", help: pauseHelp)
         ) {
-            FocusActionButton(title: "Step Away", symbol: "door.right.hand.open", fillsWidth: compact) {
-                store.markAway()
+            if !store.isHandedOff {
+                FocusActionButton(title: "Step Away", symbol: "door.right.hand.open", fillsWidth: compact) {
+                    store.markAway()
+                }
+                .help(awayHelp)
             }
-            .help(awayHelp)
             handOffButton(fillsWidth: compact)
             FocusActionButton(title: "Stop", symbol: "stop.fill", fillsWidth: compact) {
                 store.stop()
@@ -848,7 +855,7 @@ struct FocusHero: View {
             store.undoAutomaticSessionCorrection()
         }
         .accessibilityLabel("Undo Automatic Session")
-        .help("Discards this automatic session and pauses auto-start briefly")
+        .help("Discards this automatic session. " + AutomaticStartHold.rule)
         .buttonStyle(StoryLinkStyle())
     }
 

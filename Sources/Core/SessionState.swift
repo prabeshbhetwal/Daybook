@@ -123,7 +123,6 @@ enum SessionEvent: Equatable {
 
 enum LongAwayCompletionIntent: Equatable {
     case endOnly
-    case beginFreshSession
     /// Explicit "I'm back" (`manualResume`) after a long absence: closes the
     /// old stretch where they left and opens a fresh stretch on the same thread.
     case resumeOnSameThread
@@ -769,6 +768,12 @@ enum FocusConstants {
     /// Once started, a session cannot be auto-ended before this — one trip to
     /// Slack must not undo it.
     static let autoMinRunDwell: TimeInterval = 3 * 60
+    /// A trip away from work apps no longer than this is part of the work
+    /// around it; a longer one ends that stretch.
+    static let autoWorkInterruption: TimeInterval = 2 * 60
+    /// After Stop or Undo, nothing starts by itself until this long has passed
+    /// without a work app in front. Settings › Automation says so in words.
+    static let automaticStartHold: TimeInterval = 10 * 60
 
     // MARK: Daily goal
 
