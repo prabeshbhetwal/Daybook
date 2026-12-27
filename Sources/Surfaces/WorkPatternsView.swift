@@ -1,5 +1,16 @@
 import SwiftUI
 
+private struct WorkPatternsScrollAnchorKey: EnvironmentKey {
+    static let defaultValue: UnitPoint? = nil
+}
+
+extension EnvironmentValues {
+    var workPatternsScrollAnchor: UnitPoint? {
+        get { self[WorkPatternsScrollAnchorKey.self] }
+        set { self[WorkPatternsScrollAnchorKey.self] = newValue }
+    }
+}
+
 /// The Insights page: four headline figures, then a card for each question the
 /// record can answer. A card shows its picture and one short line; what the
 /// figures cover and how they are worked out wait behind its circled "i".
@@ -9,6 +20,7 @@ struct WorkPatternsView: View {
     @ObservedObject var store: SessionStore
     @ObservedObject var settings: SettingsModel
     @StateObject private var tips = TipCenter()
+    @Environment(\.workPatternsScrollAnchor) private var initialScrollAnchor
 
     private static let span = WorkPatterns.lookbackWorkingDays
     private static let compared = WorkPatterns.comparisonWorkingDays
@@ -49,6 +61,7 @@ struct WorkPatternsView: View {
             .padding(.vertical, Tokens.Space.l)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .defaultScrollAnchor(initialScrollAnchor)
         .tipLayer(tips)
         .background(StoryStyle.canvas)
         .zoomRoot()

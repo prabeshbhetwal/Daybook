@@ -61,7 +61,9 @@ extension SelfTest {
                 .activityRuleAmbiguity, .activityRuleAutomatic,
                 .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
                 .storyOrigin, .storySplit, .storyAI, .focusHandedOff, .settingsLabs,
-                .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory
+                .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory,
+                .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .projects, .agentHistory,
+                .syncAndSharing, .storyArrangeCards, .storyBriefing, .workPatternsEmpty, .historyRail
             ]
 
             expect(SnapshotScenario.allCases == required,
@@ -141,6 +143,20 @@ extension SelfTest {
                 }
             }
 
+            let rich = Snapshotter.store(for: .workPatterns).workPatternsSnapshot()
+            expect(rich.coverage.workingDaysWithFocus == 20
+                   && rich.windows.strongest != nil
+                   && rich.interruptions.inStrongestWindow.perFocusHour != nil
+                   && rich.interruptions.outsideStrongestWindow.perFocusHour != nil
+                   && rich.suggestions.breakMinutes != nil
+                   && rich.experiment.review != nil,
+                   "the rich Insights still has evidence for every section", &problems)
+            let empty = Snapshotter.store(for: .workPatternsEmpty).workPatternsSnapshot()
+            expect(empty.coverage.focusSeconds == 0,
+                   "the empty Insights still contains no recorded focus", &problems)
+            let sparse = Snapshotter.store(for: .workPatternsSparse).workPatternsSnapshot()
+            expect(sparse.coverage.workingDaysWithFocus == 1 && sparse.windows.strongest == nil,
+                   "the sparse Insights still contains a day without implying a pattern", &problems)
             return problems
         }
     }

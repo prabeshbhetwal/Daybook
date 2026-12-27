@@ -1,5 +1,16 @@
 import SwiftUI
 
+private struct StoryStartsArrangingCardsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var storyStartsArrangingCards: Bool {
+        get { self[StoryStartsArrangingCardsKey.self] }
+        set { self[StoryStartsArrangingCardsKey.self] = newValue }
+    }
+}
+
 /// Deliberate rail-order state. Every drag, drop and keyboard move passes
 /// through this gate before SettingsModel persists the resulting order.
 final class StoryRailArrangement: ObservableObject {
@@ -64,6 +75,7 @@ struct StoryRail: View {
     /// The briefing's strongest focus window, read again only when the
     /// evidence changes.
     @State private var bestHours: WorkPatterns.FocusWindow?
+    @Environment(\.storyStartsArrangingCards) private var startsArrangingCards
     @Environment(\.focusInterfaceDensity) private var density
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -113,7 +125,10 @@ struct StoryRail: View {
         .onChange(of: day == nil && store.isToday ? store.bestHoursCause : nil, initial: true) { _, cause in
             if cause != nil { bestHours = store.workPatternsSnapshot().windows.strongest }
         }
-        .onAppear { arrangement.synchronise(settings.storyTileOrder) }
+        .onAppear {
+            arrangement.synchronise(settings.storyTileOrder)
+            if day == nil && startsArrangingCards && shownTiles.count > 1 { arrangement.begin() }
+        }
         .onChange(of: shownTiles.count) { _, count in
             if arrangement.isArranging && count <= 1 { arrangement.finish() }
         }

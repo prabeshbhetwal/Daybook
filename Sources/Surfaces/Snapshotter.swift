@@ -20,10 +20,24 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case focusHandedOff, settingsLabs
     case settingsPermissions, settingsKeyboard, settingsHaptics, settingsAIAgents, settingsStory
 
+    case workPatterns, workPatternsDetails, workPatternsSparse, dailyReview, projects, agentHistory, syncAndSharing
+    case storyArrangeCards, storyBriefing, workPatternsEmpty, historyRail
+
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .workPatterns: return "Insights — recorded work patterns"
+        case .workPatternsDetails: return "Insights — comparisons and experiment"
+        case .workPatternsSparse: return "Insights — too little evidence"
+        case .dailyReview: return "Review Today — the daily review sheet"
+        case .projects: return "Projects — project history"
+        case .agentHistory: return "Agent History — recorded work"
+        case .syncAndSharing: return "Settings — Sync and Sharing"
+        case .storyArrangeCards: return "Story — arranging cards"
+        case .storyBriefing: return "Today — briefing and cards"
+        case .workPatternsEmpty: return "Insights — no focus recorded"
+        case .historyRail: return "History — a selected day's cards"
         case .focusFirstRun: return "Focus — first run"
         case .focusRunning: return "Focus — running"
         case .focusPaused: return "Focus — paused"
@@ -61,7 +75,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .askPanelStory: return "Ask — the side panel beside Story"
         case .askPanelHistory: return "Ask — the side panel beside History"
         case .askPanelGoals: return "Ask — the side panel with an answer whose sources open History and Awards"
-        case .reviewNotes: return "Review notes — Yesterday and Wrap up today on the rail"
+        case .reviewNotes: return "Review notes — yesterday in Today’s briefing"
         case .reviewNotesHistory: return "Review notes — a History day open under its week and month"
         case .storyDay: return "Story — the day"
         case .storyDayEntry: return "Story — an entry opened"
@@ -155,21 +169,22 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
             return .focus
         case .todayHistory, .todayHistoryExpanded:
             return .today
-        case .reviewHistorySelection, .historySession, .historySearch, .historyApp, .historySparse,
+        case .reviewHistorySelection, .historyRail, .historySession, .historySearch, .historyApp, .historySparse,
              .historyFrontMonths, .historyFrontYears, .historyFrontMonth, .askPanelHistory, .reviewNotesHistory:
             return .review
-        case .insightsEnough, .insightsEmpty:
+        case .insightsEnough, .insightsEmpty, .workPatterns, .workPatternsDetails, .workPatternsSparse, .workPatternsEmpty:
             return .insights
         case .awardsEarned, .awardsEmpty:
             return .awards
         case .storyDay, .storyDayEntry, .askEmpty, .askAnswered, .askFailed, .askStopped, .askGoals, .askPanelStory,
              .askPanelGoals, .reviewNotes, .storyShape, .storyMeeting, .storyLive, .storyDecision, .storyReport,
-             .storyNameSuggestion, .storyNameSuggestionEarlier, .welcomeOpening, .welcomeStep:
+             .storyNameSuggestion, .storyNameSuggestionEarlier, .welcomeOpening, .welcomeStep,
+             .dailyReview, .projects, .agentHistory, .storyArrangeCards, .storyBriefing:
             return .story
         case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
              .settingsActivityRules, .settingsAppCategories, .settingsLabs,
-             .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory:
+             .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory, .syncAndSharing:
             return .settings
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
              .storyOrigin, .storySplit, .storyAI:
@@ -388,6 +403,8 @@ enum Snapshotter {
                               presentsNativeSheets: false)
             .snapshotAppearance(item.appearance)
             .environment(\.storyEntryInitiallyOpen, item.scenario.opensStoryEntry)
+            .environment(\.storyStartsArrangingCards, item.scenario == .storyArrangeCards)
+            .environment(\.workPatternsScrollAnchor, item.scenario == .workPatternsDetails ? .bottom : nil)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .clipped()
             .background(Tokens.Colour.ground)
@@ -449,6 +466,9 @@ enum Snapshotter {
 
     static func store(for scenario: SnapshotScenario) -> SessionStore {
         switch scenario {
+        case .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .projects, .agentHistory,
+             .syncAndSharing, .storyArrangeCards, .storyBriefing, .workPatternsEmpty:
+            return workspaceStore(for: scenario)
         case .focusFirstRun:
             return FixtureFactory.store(for: .firstRun)
         case .focusRunning:
@@ -489,7 +509,7 @@ enum Snapshotter {
             let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
             store.setDashboardVisible(true)
             return store
-        case .reviewHistorySelection, .askPanelHistory:
+        case .reviewHistorySelection, .historyRail, .askPanelHistory:
             let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
             store.refreshReview(period: .week)
             return store
@@ -584,7 +604,10 @@ enum Snapshotter {
             navigation.nameSuggester?.responder = { _ in throw CocoaError(.featureUnsupported) }
         }
         switch scenario {
-        case .reviewHistorySelection, .askPanelHistory:
+        case .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .projects, .agentHistory,
+             .syncAndSharing, .workPatternsEmpty:
+            openWorkspace(for: scenario, on: navigation)
+        case .reviewHistorySelection, .historyRail, .askPanelHistory:
             navigation.open(tab: .review)
             if let day = store.historyDays.first(where: { $0.sessions > 0 })?.date {
                 navigation.openHistory(day: day)
@@ -658,6 +681,11 @@ enum Snapshotter {
         let panel = item.scenario.showsAskPanel ? AskLayout.panelBaseWidth : 0
         let width: CGFloat = item.presentation == .minimum ? (980 + panel).zoomed : (1_160 + panel).zoomed
         let height: CGFloat
+        switch item.scenario {
+        case .storyArrangeCards, .storyBriefing, .dailyReview, .historyRail:
+            return CGSize(width: width, height: 780.zoomed)
+        default: break
+        }
         switch item.scenario.tab {
         case .focus: height = item.presentation == .minimum ? 680.zoomed : 780.zoomed
         case .today: height = 1_100.zoomed
@@ -725,6 +753,7 @@ enum Snapshotter {
                                   replayWelcome: {},
                                   diagnostics: diagnostics,
                                   dataDirectory: dataDirectory,
+                                  backupRoot: dataDirectory,
                                   installedAppCatalog: FixtureFactory.installedAppCatalog(),
                                   now: { settingsNow })
         if item.scenario.showsAskPanel { persistence.askPlacement = .panel }
