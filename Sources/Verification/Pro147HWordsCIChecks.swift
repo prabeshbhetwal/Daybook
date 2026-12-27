@@ -29,7 +29,7 @@ enum Pro147HWordsCIChecks: CheckSuite {
             ("The download says it needs Apple silicon and how to open it the first time",
              downloadSaysWhatItNeeds),
             ("The two release secrets have written backup steps", releaseSecretsHaveBackupSteps),
-            ("The required check runs whatever happened and needs every other job",
+            ("Nothing can skip the required check, and it needs every other job",
              requiredCheckCannotBeSkipped)
         ]
         #endif
@@ -219,13 +219,17 @@ enum Pro147HWordsCIChecks: CheckSuite {
             $0.hasPrefix("  ") && !$0.hasPrefix("   ") && $0.hasSuffix(":") && !$0.hasPrefix("  #")
         }.map { String($0.dropFirst(2).dropLast()) }
         let block = lines[(gate + 1)...].prefix { $0.hasPrefix("    ") || $0.isEmpty }
-        expect(block.contains("    if: ${{ always() }}"),
-               "the required check must run even when a job before it failed", &problems)
-        let needs = block.first { $0.hasPrefix("    needs: [") }.map {
+        let needs = block.first { $0.hasPrefix("    needs:") }
+        let condition = block.first { $0.hasPrefix("    if:") }
+        // A job that waits on nothing and has no condition always runs. One
+        // that waits is skipped when an earlier job fails, unless told not to.
+        expect(condition == "    if: ${{ always() }}" || (needs == nil && condition == nil),
+               "the required check must not be skippable, got \(needs ?? "") \(condition ?? "")", &problems)
+        let waited = needs.map {
             $0.dropFirst("    needs: [".count).dropLast().components(separatedBy: ", ")
         } ?? []
-        expect(Set(needs) == Set(jobs).subtracting(["check"]),
-               "the required check should need every other job, got \(needs) of \(jobs)", &problems)
+        expect(Set(waited) == Set(jobs).subtracting(["check"]),
+               "the required check should need every other job, got \(waited) of \(jobs)", &problems)
         return problems
     }
     #endif
