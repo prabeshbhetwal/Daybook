@@ -22,11 +22,29 @@ enum FocusRamp {
         if OLEDAppearanceModel.shared.isOLED {
             return Color(white: 0.90).opacity(strength(step, dark: true))
         }
-        func tint(dark: Bool) -> NSColor {
+        return Color(nsColor: tint(step))
+    }
+
+    /// With Increase Contrast the ramp is drawn in a deeper ink in light and a
+    /// paler one in dark, so the faintest step still stands off the page.
+    static func tint(_ step: HistoryFocusStep) -> NSColor {
+        func everyday(dark: Bool) -> NSColor {
             NSColor(hex: Tokens.Colour.resolved(.focus, dark: dark, oled: false).hex,
                     alpha: strength(step, dark: dark))
         }
-        return Color(light: tint(dark: false), dark: tint(dark: true))
+        return .paired(light: everyday(dark: false), dark: everyday(dark: true),
+                       strongLight: NSColor(hex: 0x00356E, alpha: strongStrength(step, dark: false)),
+                       strongDark: NSColor(hex: 0xC8E2FF, alpha: strongStrength(step, dark: true)))
+    }
+
+    static func strongStrength(_ step: HistoryFocusStep, dark: Bool) -> Double {
+        switch step {
+        case .none: return 0
+        case .under2h: return dark ? 0.50 : 0.62
+        case .under5h: return dark ? 0.66 : 0.76
+        case .under8h: return dark ? 0.83 : 0.88
+        case .over8h: return 1.0
+        }
     }
 
     /// A day with no focus: the story hairline, a faint cell on either surface.

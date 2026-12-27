@@ -14,9 +14,11 @@ struct HistorySplitBar: View {
                 let gap = 2.zoomed
                 let width = max(0, geometry.size.width - gap * CGFloat(max(0, parts.count - 1)))
                 HStack(spacing: gap) {
-                    ForEach(parts) { part in
+                    ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in
                         RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous)
                             .fill(Self.colour(part))
+                            .partPattern(index)
+                            .clipShape(RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous))
                             .frame(width: max(2.zoomed, width * part.share))
                             .help("\(part.workType?.displayName ?? "Other") · \(DurationText.percent(part.share))")
                     }
@@ -26,9 +28,11 @@ struct HistorySplitBar: View {
             .clipped()
             .accessibilityHidden(true)
             ChipFlow(spacing: Tokens.Space.m) {
-                ForEach(parts) { part in
+                ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in
                     HStack(spacing: Tokens.Space.xs) {
                         Circle().fill(Self.colour(part))
+                            .partPattern(index)
+                            .clipShape(Circle())
                             .frame(width: 8.zoomed, height: 8.zoomed)
                         Text("\(part.workType?.displayName ?? "Other") \(DurationText.percent(part.share))")
                             .font(Tokens.Typography.body)

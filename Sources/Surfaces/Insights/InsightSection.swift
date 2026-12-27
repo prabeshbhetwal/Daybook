@@ -94,9 +94,11 @@ struct CategoryShareBar: View {
                 let gap = 2.zoomed
                 let width = max(0, geometry.size.width - gap * CGFloat(max(0, shares.count - 1)))
                 HStack(spacing: gap) {
-                    ForEach(shares) { share in
+                    ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
                         RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous)
                             .fill(Tokens.Palette.workType(share.workType))
+                            .partPattern(index)
+                            .clipShape(RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous))
                             .frame(width: max(2.zoomed, width * share.share))
                             .help("\(share.workType.displayName) · \(DurationText.percent(share.share))")
                     }
@@ -106,9 +108,11 @@ struct CategoryShareBar: View {
             .clipped()
             .accessibilityHidden(true)
             ChipFlow(spacing: Tokens.Space.m) {
-                ForEach(shares) { share in
+                ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
                     HStack(spacing: Tokens.Space.xs) {
                         Circle().fill(Tokens.Palette.workType(share.workType))
+                            .partPattern(index)
+                            .clipShape(Circle())
                             .frame(width: 8.zoomed, height: 8.zoomed)
                         Text("\(share.workType.displayName) \(DurationText.percent(share.share))")
                             .font(Tokens.Typography.body)
