@@ -531,11 +531,7 @@ final class SessionStore: ObservableObject {
     var lastAgentPing: Date? {
         didSet {
             guard let ping = lastAgentPing else { lastAlongsidePing = nil; return }
-            if AgentPresence.worksAlongside(front: engine.currentAppBundleID,
-                                            agentApp: engine.activeDetectedApp,
-                                            overrides: engine.store.purposeOverrides) {
-                lastAlongsidePing = ping
-            }
+            noteAgentPing(ping, after: oldValue)
         }
     }
     /// Last hook ping that arrived while the person was working in another app
@@ -545,6 +541,12 @@ final class SessionStore: ObservableObject {
     /// The first agent signal since the last input: where an Agent lane span
     /// opens (`SessionStore+AgentLane`).
     var firstAgentSignal: Date?
+    /// The latest one, so a silence longer than the presence window starts a new run.
+    var latestAgentSignal: Date?
+    /// The app each connected agent session runs in, and the one the hook
+    /// pings come from: the work app in front when its run began.
+    var agentHosts: [AgentSessionKey: String] = [:]
+    var agentPingHost: String?
     /// Owns confirmed-active time and suppresses the HID reset caused by wake.
     /// Kept pure so wake versus human input can be exercised with an injected
     /// clock and no CoreGraphics permissions.

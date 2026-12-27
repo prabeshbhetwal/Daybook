@@ -22,6 +22,7 @@ extension SessionStore {
             if agentTodayAccounting != .empty { agentTodayAccounting = .empty }
             return
         }
+        noteAgentHosts(model)
         if agentAttentionItems != model.attentionItems {
             agentAttentionItems = model.attentionItems
         }

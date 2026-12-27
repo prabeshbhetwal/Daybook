@@ -195,7 +195,7 @@ extension SessionStore {
         let showsAgentLane = lane != nil
             && (agentElapsed > 0 || engine.store.agentQuietPolicy.keepsSessionRunning || engine.isHandedOff)
         if clock.showsAgentLane != showsAgentLane { clock.showsAgentLane = showsAgentLane }
-        let isT3Working = agentActivity?.hasFreshT3Work(at: moment) == true
+        let isT3Working = agentKeepsSession && agentActivity?.hasFreshT3Work(at: moment) == true
         if clock.isT3Working != isT3Working { clock.isT3Working = isT3Working }
         publish(\.isHandedOff, engine.isHandedOff)
         publish(\.offersHandOff, engine.store.offersHandOff)

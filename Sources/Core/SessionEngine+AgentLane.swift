@@ -8,25 +8,31 @@ extension SessionEngine {
     /// stretch whose first signal was `first`, after the last input at
     /// `lastInput`. Only while the session runs on the agent's account.
     ///
-    /// Quiet under the idle threshold is still the person's (reading,
-    /// thinking), so the lane starts no earlier than that. A run already in
+    /// Short quiet is still the person's (reading, thinking), so the lane
+    /// starts after it: `AgentPresence.shortQuiet` when the signal is `exact`
+    /// (a hook or T3 Code), the idle threshold when Daybook only infers it.
+    /// Under Count with my time the lane reaches back over that quiet, because
+    /// app use drops it and it would otherwise count for nobody. A run already in
     /// the lane grows to the new signal; one silent longer than the presence
     /// window (a relaunch, a pause) starts a new span at this signal rather
     /// than bridge the gap.
-    func noteAgentAtWork(first: Date, signal: Date, lastInput: Date, app: String?, liveSince: Date? = nil) {
+    func noteAgentAtWork(first: Date, signal: Date, lastInput: Date, app: String?, liveSince: Date? = nil,
+                         exact: Bool = false) {
         guard state == .running, handOffSince == nil, store.agentQuietPolicy.keepsSessionRunning,
               var spans = agentSpans, signal <= now() else { return }
-        let youUntil = lastInput.addingTimeInterval(store.idlePauseThreshold)
+        let threshold = store.idlePauseThreshold
+        let youUntil = lastInput.addingTimeInterval(exact ? min(AgentPresence.shortQuiet, threshold) : threshold)
         guard signal > youUntil else { return }
+        let earliest = store.agentQuietPolicy == .countAsWork ? lastInput : youUntil
         // A run alongside you ended with your last input; what follows is the agent's alone
         // and starts a span of its own rather than stretch the shared one.
         let sameQuiet = spans.last.map { !$0.isAlongside && abs($0.since.timeIntervalSince(lastInput)) < 1 } ?? false
-        let knownStart = liveSince.map { max($0, youUntil) }
+        let knownStart = liveSince.map { max($0, earliest) }
         if let last = spans.last, sameQuiet,
            (knownStart.map { $0 <= last.end } ?? false) || signal.timeIntervalSince(last.end) <= AgentPresence.window {
             spans[spans.count - 1].end = max(last.end, signal)
         } else {
-            let opening = knownStart ?? (sameQuiet ? signal : max(first, youUntil))
+            let opening = knownStart ?? (sameQuiet ? signal : max(first, earliest))
             let start = min(max(opening, sessionStartDate), signal)
             spans.append(AgentSpan(start: start, end: signal, since: lastInput, app: app))
         }
