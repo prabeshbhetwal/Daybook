@@ -38,7 +38,7 @@ struct StoryDecisionRow: View {
                 Text("How should this stretch be recorded?")
                     .font(Tokens.Typography.rowTitle)
                     .accessibilityAddTraits(.isHeader)
-                Text("\(Tokens.timeRange(range.start, range.end)) · \(Tokens.preciseDuration(range.duration)) is not counted. Later work is unchanged.")
+                Text(durations: "\(Tokens.timeRange(range.start, range.end)) · \(Tokens.preciseDuration(range.duration)) is not counted. Later work is unchanged.")
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
                 ChipFlow(spacing: Tokens.Space.s) {
@@ -98,12 +98,12 @@ struct StorySavedActionRow: View {
                 Text(title).font(Tokens.Typography.label)
                     .lineLimit(1)
                     .help(title)
-                Text(when)
+                Text(durations: when)
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                     .lineLimit(1)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title), \(when)")
+            .accessibilityLabel(DurationText.spoken(in: "\(title), \(when)"))
             Spacer(minLength: Tokens.Space.s)
             Button("Undo", action: undo)
                 .buttonStyle(StoryLinkStyle())

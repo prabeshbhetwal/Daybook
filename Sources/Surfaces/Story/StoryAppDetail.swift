@@ -130,7 +130,7 @@ struct StoryAppDetail: View {
                 }
             }
             Text(shown < entries.count
-                 ? "The list shows the newest \(shown) visits, set by Recent app visits in Settings › Story & History. "
+                 ? "The list shows the newest \(shown) visits, set by Recent app visits in Settings › Today & History. "
                     + "The total counts every visit."
                  : "The total counts every visit.")
                 .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
@@ -195,7 +195,7 @@ struct StoryLooseAppUse: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2.zoomed) {
                         Text("App use outside a session").font(Tokens.Typography.label)
-                        Text(subtitle)
+                        Text(durations: subtitle)
                             .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                         // No session covers this block, so the Mac's power is
                         // the one fact the story can add to it.
@@ -216,7 +216,7 @@ struct StoryLooseAppUse: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: StoryStyle.entryRadius))
-            .accessibilityLabel("App use outside a session, \(subtitle), \(Tokens.spent(seconds))"
+            .accessibilityLabel("App use outside a session, \(DurationText.spoken(in: subtitle)), \(Tokens.spent(seconds))"
                                 + (power.map { ". Power, \($0.spokenSummary)" } ?? ""))
             .accessibilityValue(open ? "Expanded" : "Collapsed")
             .accessibilityHint(open ? "Hide apps used in this stretch" : "Show apps used in this stretch")

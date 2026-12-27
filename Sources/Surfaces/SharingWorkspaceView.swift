@@ -193,8 +193,8 @@ struct SharingWorkspaceView: View {
                     .foregroundStyle(StoryStyle.supportingInk)
             }
             if item.kind == .conflict, let local = item.local, let incoming = item.incoming {
-                Text("This Mac · \(local.name) · \(Tokens.dayLabel(local.start)) · \(Tokens.timeRange(local.start, local.end)) · \(Tokens.preciseDuration(local.workSeconds)) · \(SharingWorkspace.categoryName(local.workType))")
-                Text("Folder · \(incoming.name) · \(Tokens.preciseDuration(incoming.workSeconds)) · \(SharingWorkspace.categoryName(incoming.workType))")
+                Text(durations: "This Mac · \(local.name) · \(Tokens.dayLabel(local.start)) · \(Tokens.timeRange(local.start, local.end)) · \(Tokens.preciseDuration(local.workSeconds)) · \(SharingWorkspace.categoryName(local.workType))")
+                Text(durations: "Folder · \(incoming.name) · \(Tokens.preciseDuration(incoming.workSeconds)) · \(SharingWorkspace.categoryName(incoming.workType))")
             }
             if item.kind == .conflict {
                 Picker("Conflict", selection: model.choiceBinding(for: item.sessionID)) {
@@ -302,11 +302,11 @@ struct SharingWorkspaceView: View {
                 .font(Tokens.Typography.body)
             ForEach(preview.payload.days, id: \.day) { day in
                 VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                    Text("\(day.day): \(Tokens.duration(day.focusedSeconds)) focus, \(Tokens.duration(day.restSeconds)) rest, \(Tokens.duration(day.otherSeconds)) other work, \(day.sessionCount) session\(day.sessionCount == 1 ? "" : "s")")
+                    Text(durations: "\(day.day): \(Tokens.duration(day.focusedSeconds)) focus, \(Tokens.duration(day.restSeconds)) rest, \(Tokens.duration(day.otherSeconds)) other work, \(day.sessionCount) session\(day.sessionCount == 1 ? "" : "s")")
                         .font(Tokens.Typography.body)
                     if preview.includeCategories {
                         ForEach(day.categories, id: \.name) { category in
-                            Text("\(category.name): \(Tokens.duration(category.seconds))")
+                            Text(durations: "\(category.name): \(Tokens.duration(category.seconds))")
                                 .font(Tokens.Typography.body)
                                 .foregroundStyle(StoryStyle.supportingInk)
                         }
@@ -330,7 +330,7 @@ struct SharingWorkspaceView: View {
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             Text(payload.displayName)
                 .font(Tokens.Typography.rowTitle)
-            Text("\(payload.days.count) day\(payload.days.count == 1 ? "" : "s"), \(Tokens.duration(focused)) focus")
+            Text(durations: "\(payload.days.count) day\(payload.days.count == 1 ? "" : "s"), \(Tokens.duration(focused)) focus")
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
         }
