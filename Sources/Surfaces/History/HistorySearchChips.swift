@@ -99,7 +99,12 @@ extension HistorySearchChips {
     /// rule out every session whatever the words; otherwise, with chips and
     /// unread words, it names the words, which may be a phrase the box could
     /// not read rather than words a session should hold.
-    static func emptyDetail(_ search: ParsedSearch) -> String {
+    /// A running session the search would list is said first: it is what was
+    /// looked for, and is saved when it ends.
+    static func emptyDetail(_ search: ParsedSearch, runningMatches: Bool = false) -> String {
+        if runningMatches {
+            return "The session running now matches. It is listed here once it ends."
+        }
         if search.noOverlap {
             return "These dates do not overlap. Remove one."
         }

@@ -135,7 +135,7 @@ extension SessionStore {
     }
 
     /// Whether any part of the session ran inside one of the clock hours.
-    private static func isUnderWay(_ spans: [DateInterval], in hours: Set<Int>, calendar: Calendar) -> Bool {
+    static func isUnderWay(_ spans: [DateInterval], in hours: Set<Int>, calendar: Calendar) -> Bool {
         spans.contains { span in
             var at = span.start
             // A day has at most 25 clock hours; the count only bounds a calendar that will not move on.

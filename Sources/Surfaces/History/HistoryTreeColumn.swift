@@ -129,7 +129,8 @@ struct HistoryTree: View {
             // still has a story to tell.
             if let searched, searched.isEmpty, lens?.days.isEmpty ?? true {
                 VStack(spacing: Tokens.Space.m) {
-                    EmptyState("No matching sessions", detail: HistorySearchChips.emptyDetail(store.historyParsedSearch),
+                    EmptyState("No matching sessions", detail: HistorySearchChips.emptyDetail(store.historyParsedSearch,
+                                                                                      runningMatches: store.runningSessionMatchesSearch),
                                icon: "magnifyingglass")
                     Button("Clear all filters") {
                         store.clearHistoryFilters()

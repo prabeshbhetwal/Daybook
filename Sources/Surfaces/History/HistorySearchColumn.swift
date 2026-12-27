@@ -87,8 +87,9 @@ enum HistorySearchText {
         return ("You focused \(worked)\(about) across \(days == 1 ? "1 day" : "\(days) days").", worked)
     }
 
-    /// `18 sessions · 1h 2m per session · 2 breaks`.
-    static func searchFacts(_ entries: [JournalEntry]) -> [String] {
+    /// `18 sessions · 1h 2m per session · 2 breaks`, and that the session
+    /// running now is not among them yet when it would be.
+    static func searchFacts(_ entries: [JournalEntry], runningMatches: Bool = false) -> [String] {
         let tally = HistoryTree.tally(entries)
         var facts: [String] = []
         if tally.sessions > 0 { facts.append(tally.sessions == 1 ? "1 session" : "\(tally.sessions) sessions") }
@@ -96,6 +97,7 @@ enum HistorySearchText {
             facts.append("\(Tokens.duration(tally.worked / Double(tally.sessions))) per session")
         }
         if tally.breaks > 0, tally.sessions > 0 { facts.append(tally.breaks == 1 ? "1 break" : "\(tally.breaks) breaks") }
+        if runningMatches { facts.append("the session running now is added once it ends") }
         return facts
     }
 
@@ -145,7 +147,8 @@ struct HistorySearchColumn: View {
         }
         let line = HistorySearchText.searchSentence(filter: filter, appName: appName, entries: entries)
         return StoryHeadline(eyebrow: eyebrow, sentence: line.sentence,
-                             facts: HistorySearchText.searchFacts(entries), highlight: line.highlight)
+                             facts: HistorySearchText.searchFacts(entries, runningMatches: store.runningSessionMatchesSearch),
+                             highlight: line.highlight)
     }
 
     /// Each day's figure: the app's time in and out of sessions, or the

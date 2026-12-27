@@ -109,6 +109,24 @@ extension SessionStore {
         return names
     }
 
+    /// Whether the session running now would be listed were it saved: a search
+    /// reads saved sessions, so History says when the running one is waiting.
+    /// An app's use is counted once the session ends, so with one picked it does not say.
+    var runningSessionMatchesSearch: Bool {
+        let filter = historyFilter
+        guard engine.state != .idle, engine.activeWorkType != .breakTime, filter.isActive, !filter.noOverlap,
+              filter.appBundleID == nil, filter.workType == nil || filter.workType == engine.activeWorkType,
+              filter.holds(day: periodCalendar.startOfDay(for: now()), in: periodCalendar),
+              askRunningMatches(filter.query) else { return false }
+        if filter.minLength != nil || filter.maxLength != nil {
+            let worked = runningThread()?.worked ?? 0
+            guard worked >= filter.minLength ?? 0, worked <= filter.maxLength ?? .infinity else { return false }
+        }
+        guard let hours = filter.hours else { return true }
+        let span = DateInterval(start: engine.sessionStartDate, end: max(engine.sessionStartDate, now()))
+        return Self.isUnderWay([span], in: hours, calendar: periodCalendar)
+    }
+
     /// Removes every typed name of a kind. The parser reads only the first, so
     /// the next one, once uncovered, goes too: otherwise it would stand in for
     /// the pick just made.

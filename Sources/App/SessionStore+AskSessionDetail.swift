@@ -56,7 +56,7 @@ extension SessionStore {
 
     /// Whether every word of the search matches the running session's title,
     /// category name, or live note—consistent with how archived sessions match.
-    private func askRunningMatches(_ words: String?) -> Bool {
+    func askRunningMatches(_ words: String?) -> Bool {
         guard let words else { return true }
         let terms = SearchWords.words(in: words)
         guard !terms.isEmpty else { return true }
