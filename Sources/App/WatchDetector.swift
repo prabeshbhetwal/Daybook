@@ -107,52 +107,63 @@ enum WatchDetector {
         return (false, nil)
     }
 
-    /// Resolves a process (or, outside App Sandbox, a WebKit/Chromium helper
-    /// subprocess) to its owning regular Dock application.
-    private static func owningRegularApp(for pid: Int32) -> NSRunningApplication? {
+    /// One process as `OwningApp` sees it.
+    private static func processEntry(_ pid: Int32) -> ProcessInfoLite? {
+        let app = NSRunningApplication(processIdentifier: pid)
+        return ProcessInfoLite(pid: pid, parent: parentPID(of: pid), bundleID: app?.bundleIdentifier,
+                               isRegularApp: app?.activationPolicy == .regular)
+    }
+
+    /// App Sandbox cannot walk to a parent, so there the resolver has only the
+    /// process and its name.
+    private static func parentPID(of pid: Int32) -> Int32? {
         #if MAS_BUILD
-        if let app = NSRunningApplication(processIdentifier: pid),
-           app.activationPolicy == .regular {
-            return app
-        }
         return nil
         #else
-        var current = pid
-        for _ in 0..<16 {
-            if let app = NSRunningApplication(processIdentifier: current),
-               app.activationPolicy == .regular {
-                return app
-            }
-            var info = proc_bsdinfo()
-            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-            guard proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, size) == size else { break }
-            let parent = Int32(info.pbi_ppid)
-            if parent <= 1 || parent == current { break }
-            current = parent
-        }
-        return nil
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return Int32(info.pbi_ppid)
         #endif
     }
 
     static func read(overrides: [String: String] = [:]) -> Reading {
-        var reading = Reading()
         var raw: Unmanaged<CFDictionary>?
         guard IOPMCopyAssertionsByProcess(&raw) == kIOReturnSuccess,
-              let byProcess = raw?.takeRetainedValue() as? [AnyHashable: Any] else { return reading }
-        let own = ProcessInfo.processInfo.processIdentifier
+              let byProcess = raw?.takeRetainedValue() as? [AnyHashable: Any] else { return Reading() }
         let frontmost = NSWorkspace.shared.frontmostApplication
-        let frontmostRegularBundleID = frontmost?.activationPolicy == .regular ? frontmost?.bundleIdentifier : nil
+        let regularApps = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap(\.bundleIdentifier)
+        return reading(byProcess: byProcess,
+                       ownPID: ProcessInfo.processInfo.processIdentifier,
+                       lookup: processEntry,
+                       regularApps: Set(regularApps),
+                       frontmostRegularBundleID: frontmost?.activationPolicy == .regular
+                           ? frontmost?.bundleIdentifier : nil,
+                       overrides: overrides)
+    }
+
+    /// The reading for powerd's assertions, with every question about the
+    /// running processes handed in.
+    static func reading(byProcess: [AnyHashable: Any], ownPID: Int32,
+                        lookup: (Int32) -> ProcessInfoLite?, regularApps: Set<String>,
+                        frontmostRegularBundleID: String?,
+                        overrides: [String: String] = [:]) -> Reading {
+        var reading = Reading()
         for (key, value) in byProcess {
             guard let pid = (key as? NSNumber)?.int32Value ?? (key as? Int).map(Int32.init),
-                  pid != own,
+                  pid != ownPID,
                   let assertions = value as? [[String: Any]] else { continue }
             let matching = assertions.filter {
                 displayTypes.contains(($0["AssertType"] as? String) ?? "")
             }
             guard !matching.isEmpty else { continue }
             let assertNames = matching.compactMap { $0["AssertName"] as? String }
-            let owner = owningRegularApp(for: pid)
-            let verdict = classify(owningAppBundleID: owner?.bundleIdentifier,
+            let owner = lookup(pid).flatMap {
+                OwningApp.resolve($0, lookup: lookup, runningApps: regularApps)
+            }
+            let verdict = classify(owningAppBundleID: owner,
                                    assertNames: assertNames,
                                    frontmostRegularBundleID: frontmostRegularBundleID,
                                    overrides: overrides)
