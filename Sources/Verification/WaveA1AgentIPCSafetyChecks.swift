@@ -82,7 +82,7 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                 }
                 try archive.append(next)
                 let reloaded = AgentActivityArchive(directory: directory, calendar: calendar)
-                expect(reloaded.intervals(in: range) == expected + [next],
+                expect(reloaded.intervals(in: range) == reloaded.anonymized(expected + [next]),
                        "retry did not preserve the earlier agent history", &problems)
             } catch {
                 problems.append("agent history tail fixture failed: \(error)")
@@ -2080,7 +2080,7 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                 } catch AgentActivityArchiveError.invalidDirectory {
                     let deleted = AgentActivityArchive(directory: moved, calendar: cal)
                     expect(!deleted.hasStoredDays && deleted.readClearedAt() == todayStart
-                           && anchored.readClearedAt() == nil && anchored.intervals(in: wideBounds) == [replacement],
+                           && anchored.readClearedAt() == nil && anchored.intervals(in: wideBounds) == anchored.anonymized([replacement]),
                            "H-14: deletion and persistence stay on the original directory only", &problems)
                 }
             } catch {
