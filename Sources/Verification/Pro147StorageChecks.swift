@@ -388,7 +388,10 @@ enum Pro147StorageChecks: CheckSuite {
                 return problems + ["the fixture wrote no journal"]
             }
             // Between the second note and the third.
-            let changed = lines.prefix(lines.count - last.count - 1) + Data(line.utf8) + last + Data("\n".utf8)
+            var changed = Data(lines.prefix(lines.count - last.count - 1))
+            changed.append(Data(line.utf8))
+            changed.append(last)
+            changed.append(UInt8(ascii: "\n"))
             try? changed.write(to: journal)
             let opened = SessionMetadataArchive(directory: directory)
             expect(opened.metadata(for: ids[0])?.note == "Note 0", "\(label): an earlier note is gone", &problems)
@@ -623,7 +626,7 @@ enum Pro147StorageChecks: CheckSuite {
             for record in [gone, edited] {
                 expect(a.store.removeSession(ActivitySnapshotChecks.daySession([record])), "not removed: \(a.store.correctionError ?? "")", &problems)
             }
-            func row(_ id: UUID, on mac: Mac) -> SharingWorkspace.ImportItem? { look(mac, in: shared)?.items.first { $0.sessionID == id } }
+            @MainActor func row(_ id: UUID, on mac: Mac) -> SharingWorkspace.ImportItem? { look(mac, in: shared)?.items.first { $0.sessionID == id } }
 
             // B's older copy must not put it back, now or once A has let go of the session itself.
             expect(row(gone.id, on: a)?.choice == .skip, "a removed session came back ticked", &problems)
@@ -902,7 +905,7 @@ enum Pro147StorageChecks: CheckSuite {
                 })
             }
             guard let now = SharingWorkspace.day("2026-10-20", calendar: calendar) else { return ["a day did not read"] }
-            func detail(_ days: [String]) -> String {
+            @MainActor func detail(_ days: [String]) -> String {
                 SharingWorkspaceModel.contributionDetail(summary(days), now: now, calendar: calendar, locale: Locale(identifier: "en_AU"))
             }
             let three = detail(["2026-10-09", "2026-10-05", "2026-10-07"])
