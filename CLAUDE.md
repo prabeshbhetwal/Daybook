@@ -18,6 +18,7 @@ as one module.
 | `./build.sh --install` | Like `--test`, but replaces the live app, `/Applications/Daybook.app`. For testing only; see below. |
 | `FC_KEEP_SYMBOLS=1 ./build.sh` | Keep symbols for profiling with `sample` |
 | `scripts/release.sh 1.2.0 [--dry-run]` | Publish a release installed copies update to (Sparkle; key in the Keychain), with `Daybook.dmg` for new installs |
+| `scripts/release.sh 1.2.0 --prebuilt [--dry-run]` | The same without compiling here: signs and publishes the app GitHub's Release build made from this `main` commit. Raise `APP_VERSION` and `APP_BUILD` in a pull request first. |
 
 The installed app updates only from GitHub Releases: ship to `main`, then
 release the next version with `scripts/release.sh` (hand-written notes:

@@ -3,7 +3,7 @@
 All notable user-facing changes to Daybook are documented here.
 This file drives both GitHub Release notes and in-app update descriptions.
 
-## [Unreleased]
+## [1.17.0] - 2026-12-27
 
 ### Insights
 - See your work patterns as charts: focus by day and by category, your hours, a map of your week, the length of your focus stretches and how often you pause. Point at a bar for its figure, or choose the circled i for how it was worked out.

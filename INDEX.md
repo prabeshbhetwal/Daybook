@@ -6,8 +6,7 @@
 
 ## Current Snapshot
 
-- **Latest released version:** **v1.16.0** (27 December 2026)
-- **In review:** `feat/pro136-visual-insights-and-cards` (PRO-136): Insights as charts, side panel cards that pick up and drop, Review Today beside the date, and fixes from the audit
+- **Latest released version:** **v1.17.0** (27 December 2026): Insights as charts, side panel cards that pick up and drop, Review Today beside the date (PRO-136)
 - **Open work:** [UI and UX audit, 27 December 2026](docs/reviews/2026-12-27-ui-ux-audit.md) lists every finding, what is fixed and which Linear issue holds the rest (PRO-137 to PRO-143)
 - **Check results:** each pull request records its own `./build.sh --check` run; CI runs the same suite
 
