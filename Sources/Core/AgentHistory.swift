@@ -1,14 +1,19 @@
 import Foundation
 
-/// Today or this week, in the same Monday-first calendar History uses.
+/// A period in the same Monday-first calendar History uses. The longest is as
+/// far back as connected-tool records are kept.
 enum AgentHistoryScope: String, Equatable, Hashable, CaseIterable {
     case today
     case week
+    case lastWeek
+    case quarter
 
     var title: String {
         switch self {
         case .today: return "Today"
         case .week: return "This week"
+        case .lastWeek: return "Last week"
+        case .quarter: return "\(ActivityConstants.defaultBeatRetentionDays) days"
         }
     }
 }
@@ -127,6 +132,20 @@ struct AgentHistoryReturnSummary: Equatable {
     var unknownNotes: [String]
 }
 
+/// Time in apps beside agent time, with or without a session running.
+struct AgentHistorySplit: Equatable {
+    var youSeconds: TimeInterval
+    var agentSeconds: TimeInterval
+    var togetherSeconds: TimeInterval
+}
+
+/// Connected-tool working time in one project.
+struct AgentHistoryProject: Equatable, Identifiable {
+    var id: String
+    var name: String
+    var seconds: TimeInterval
+}
+
 /// Read model for `AgentHistoryView`. Built only from verified local evidence.
 struct AgentHistorySnapshot: Equatable {
     var scope: AgentHistoryScope
@@ -135,7 +154,12 @@ struct AgentHistorySnapshot: Equatable {
     var adapter: AgentHistoryAdapterTotals
     var waits: [AgentHistoryWaitRow]
     var waitsByTool: [AgentHistoryToolWaits]
+    /// The latest rows. `rowCount` counts the older ones left out too.
     var rows: [AgentHistoryRow]
+    var rowCount = 0
+    /// Nil when app use is not recorded: agent time alone is not a split.
+    var split: AgentHistorySplit?
+    var projects: [AgentHistoryProject] = []
     var returning: AgentHistoryReturnSummary
     var adaptersEnabled: Bool
     var limitations: [String]
@@ -149,6 +173,10 @@ enum AgentHistory {
     /// shorter than this still does not fill the closed-app gap.
     static let presenceWindow = AgentPresence.window
 
+    /// As many rows as the sheet draws at once.
+    static let shownRows = 200
+    static let shownProjects = 8
+
     static func bounds(scope: AgentHistoryScope, now: Date, calendar: Calendar) -> DateInterval? {
         let periods = calendar.forPeriods
         switch scope {
@@ -158,6 +186,15 @@ enum AgentHistory {
         case .week:
             guard let week = periods.dateInterval(of: .weekOfYear, for: now) else { return nil }
             return DateInterval(start: week.start, end: min(week.end, max(week.start, now)))
+        case .lastWeek:
+            guard let week = periods.dateInterval(of: .weekOfYear, for: now),
+                  let before = periods.date(byAdding: .day, value: -1, to: week.start) else { return nil }
+            return periods.dateInterval(of: .weekOfYear, for: before)
+        case .quarter:
+            guard let day = SessionRecord.dayBounds(now, calendar: periods),
+                  let start = periods.date(byAdding: .day, value: 1 - ActivityConstants.defaultBeatRetentionDays,
+                                           to: day.start) else { return nil }
+            return DateInterval(start: start, end: min(day.end, max(day.start, now)))
         }
     }
 
@@ -197,9 +234,47 @@ enum AgentHistory {
             uncertainWaitSeconds: summary.uncertainWaitSeconds)
     }
 
+    /// You, the agent, and both at once. The agent's time joins the lanes of
+    /// sessions with what connected tools confirmed, so nothing counts twice.
+    static func split(appUse: [DateInterval]?, laneSpans: [AgentSpan], intervals: [AgentActivityInterval],
+                      in bounds: DateInterval) -> AgentHistorySplit? {
+        guard let appUse else { return nil }
+        let you = appUse.compactMap { $0.intersection(with: bounds) }
+        let agent = laneSpans.compactMap { $0.clipped(from: bounds.start, to: bounds.end) }
+            .map { DateInterval(start: $0.start, end: $0.end) }
+            + confirmedWork(intervals).compactMap { $0.clipped(to: bounds) }
+            .map { DateInterval(start: $0.start, end: $0.end) }
+        let youSeconds = mergedSeconds(you), agentSeconds = mergedSeconds(agent)
+        return AgentHistorySplit(
+            youSeconds: youSeconds, agentSeconds: agentSeconds,
+            togetherSeconds: max(0, youSeconds + agentSeconds - mergedSeconds(you + agent)))
+    }
+
+    /// Working time by project, longest first. Work whose project a tool never
+    /// named is left out. Projects that share a name are numbered.
+    static func projects(_ intervals: [AgentActivityInterval], in bounds: DateInterval) -> [AgentHistoryProject] {
+        let summary = AgentAttribution.summarize(in: bounds, humanSpans: [], agentIntervals: confirmedWork(intervals))
+        var uses: [String: Int] = [:]
+        return summary.byWorkspace.sorted {
+            ($1.agentWorkingSeconds, $0.workspaceKey ?? "") < ($0.agentWorkingSeconds, $1.workspaceKey ?? "")
+        }.compactMap { item in
+            guard let key = item.workspaceKey, let name = item.workspaceName,
+                  item.agentWorkingSeconds > 0 else { return nil }
+            uses[name, default: 0] += 1
+            let count = uses[name, default: 1]
+            return AgentHistoryProject(id: key, name: count > 1 ? "\(name) (\(count))" : name,
+                                       seconds: item.agentWorkingSeconds)
+        }
+    }
+
+    private static func confirmedWork(_ intervals: [AgentActivityInterval]) -> [AgentActivityInterval] {
+        intervals.filter { $0.kind == .working && $0.certainty == .confirmed }
+    }
+
     /// Last lock, sleep or away question at or before `now`. Nested sleep during
-    /// a lock keeps the original absence. Only unlock or a recorded away-question
-    /// end counts as return; a maintenance wake does not.
+    /// a lock keeps the original absence. Unlock or a recorded away-question end
+    /// counts as return, and so does the display coming on when the Mac never
+    /// locked. A maintenance wake, which leaves the display off, does not.
     static func lastAway(events: [MachineEvent],
                          pendingAwayStart: Date?,
                          pendingAwayEnd: Date? = nil,
@@ -207,14 +282,17 @@ enum AgentHistory {
         let ordered = events.sorted { $0.at < $1.at }
         var open: AgentHistoryAwayAnchor?
         var last: AgentHistoryAwayAnchor?
+        var locked = false
         for event in ordered where event.at <= now {
             if let kind = awayKind(event.kind) {
                 if open == nil {
                     open = AgentHistoryAwayAnchor(at: event.at, kind: kind, returnedAt: nil)
+                    locked = false
                 }
+                if kind == .screenLock { locked = true }
                 continue
             }
-            if event.kind == .unlock, var current = open {
+            if event.kind == .unlock || (event.kind == .displayWake && !locked), var current = open {
                 current.returnedAt = event.at
                 last = current
                 open = nil
@@ -348,7 +426,7 @@ enum AgentHistory {
         for (index, span) in laneSpans.enumerated() {
             guard let clipped = span.clipped(from: bounds.start, to: bounds.end) else { continue }
             let evidence: AgentHistoryEvidence = clipped.isDeclared ? .declared : .observed
-            let title = clipped.isDeclared ? "Declared agent time" : "Observed agent time"
+            let title = clipped.isDeclared ? "Agent time you handed off" : "Agent time"
             var detail = durationPhrase(clipped.duration)
             if clipped.isAlongside {
                 detail += " · at once with your work"
@@ -393,6 +471,7 @@ enum AgentHistory {
                          runningLane: [AgentSpan]?,
                          intervals: [AgentActivityInterval],
                          outstanding: [AgentAttentionItem],
+                         appUse: [DateInterval]? = nil,
                          events: [MachineEvent],
                          pendingAwayStart: Date?,
                          pendingAwayEnd: Date? = nil,
@@ -409,6 +488,7 @@ enum AgentHistory {
             laneRecords: returnLaneRecords ?? laneRecords, runningLane: runningLane,
             intervals: intervals, outstanding: outstanding,
             events: events, pendingAwayStart: pendingAwayStart, pendingAwayEnd: pendingAwayEnd)
+        let allRows = rows(laneSpans: laneSpans, intervals: intervals, in: bounds)
         return AgentHistorySnapshot(
             scope: scope,
             bounds: bounds,
@@ -416,7 +496,10 @@ enum AgentHistory {
             adapter: adapter,
             waits: waits,
             waitsByTool: waitsByTool(intervals: intervals, outstanding: outstanding, in: bounds),
-            rows: rows(laneSpans: laneSpans, intervals: intervals, in: bounds),
+            rows: Array(allRows.prefix(shownRows)),
+            rowCount: allRows.count,
+            split: split(appUse: appUse, laneSpans: laneSpans, intervals: intervals, in: bounds),
+            projects: Array(projects(intervals, in: bounds).prefix(shownProjects)),
             returning: returning,
             adaptersEnabled: adaptersEnabled,
             limitations: limitations(lane: lane, adaptersEnabled: adaptersEnabled, adapter: adapter))
@@ -446,10 +529,10 @@ enum AgentHistory {
         let adapter = adapterTotals(intervals, in: window)
         var notes: [String] = []
         if adapter.uncertainWorkingSeconds > 0 || adapter.uncertainWaitSeconds > 0 {
-            notes.append("Some connected-tool time ended without a proven close, so it stays unknown.")
+            notes.append("A connected tool stopped without saying when, so that time stays unknown.")
         }
         if !lane.recorded {
-            notes.append("This session has no Agent lane record, so lane time is not shown as zero.")
+            notes.append("No agent time was recorded in your sessions since then.")
         }
         return AgentHistoryReturnSummary(
             anchor: anchor,
@@ -463,24 +546,24 @@ enum AgentHistory {
                             adaptersEnabled: Bool,
                             adapter: AgentHistoryAdapterTotals) -> [String] {
         var lines: [String] = [
-            "Agent time stays apart from your coding time. Overlap is counted once.",
-            "Work counts only while the screen is on and unlocked."
+            "Agent time stays apart from your own time. Time you both worked is counted once.",
+            "In a session, agent work counts only while the screen is on and unlocked."
         ]
         if !lane.recorded {
-            lines.append("Older sessions without an Agent lane show no split, never 0m agent.")
+            lines.append("Sessions from before Daybook recorded agent time show none, rather than 0m.")
         }
         if !adaptersEnabled {
-            lines.append("Connected tools are off, so wait history appears only after you connect them.")
+            lines.append("Waiting times appear once you connect an AI coding tool.")
         } else if adapter.uncertainWaitSeconds > 0 || adapter.uncertainWorkingSeconds > 0 {
-            lines.append("Unknown ends are listed separately and are not shown as exact durations.")
+            lines.append("Time with an unknown end is listed on its own, without a length.")
         }
         return lines
     }
 
     static func evidenceLabel(_ evidence: AgentHistoryEvidence) -> String {
         switch evidence {
-        case .observed: return "Observed"
-        case .declared: return "Declared"
+        case .observed: return "Seen"
+        case .declared: return "Handed off"
         case .unknown: return "Unknown"
         }
     }

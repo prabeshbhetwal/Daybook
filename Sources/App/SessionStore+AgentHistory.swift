@@ -3,7 +3,7 @@ import Foundation
 /// Reads Agent history from the lane, connected-tool archive and machine
 /// events already on this Mac. Does not change session accounting.
 extension SessionStore {
-    /// Today or this week of agent evidence, plus the return summary since the
+    /// One period of agent evidence, plus the return summary since the
     /// last known away or lock. Return totals use their own window, so they do
     /// not change when the selected period changes.
     func agentHistory(scope: AgentHistoryScope) -> AgentHistorySnapshot? {
@@ -25,7 +25,8 @@ extension SessionStore {
             consider(receipt.range)
         }
         var lanes: [(start: Date, end: Date, spans: [AgentSpan]?)] = []
-        for record in engine.archive.records where record.end > lookback.start && record.start < moment {
+        let earliest = min(lookback.start, periodBounds.start)
+        for record in engine.archive.records where record.end > earliest && record.start < moment {
             if record.breakOrigin == .away, record.end >= record.start {
                 consider(DateInterval(start: record.start, end: record.end))
             }
@@ -49,6 +50,9 @@ extension SessionStore {
             runningLane: engine.runningAgentSpans,
             intervals: agentHistoryIntervals(in: evidenceBounds, at: moment),
             outstanding: agentAttentionItems,
+            appUse: effectiveUsageSnapshot?.sessions.filter {
+                $0.end > periodBounds.start && $0.start < periodBounds.end
+            }.map { DateInterval(start: $0.start, end: max($0.start, $0.end)) },
             events: events,
             pendingAwayStart: pending?.start,
             pendingAwayEnd: pending?.end,
@@ -60,7 +64,7 @@ extension SessionStore {
     private func agentHistoryIntervals(in bounds: DateInterval, at moment: Date) -> [AgentActivityInterval] {
         guard let model = agentActivity else { return [] }
         let archived = model.archive.intervals(in: bounds)
-        let live = model.engine.intervals(at: moment).filter { $0.start < bounds.end && $0.end > bounds.start }
+        let live = model.liveIntervals(at: moment).filter { $0.start < bounds.end && $0.end > bounds.start }
         var byID: [UUID: AgentActivityInterval] = [:]
         for item in archived { byID[item.id] = item }
         for item in live where !item.kind.isWait { byID[item.id] = item }
