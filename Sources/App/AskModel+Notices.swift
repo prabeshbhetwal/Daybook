@@ -14,6 +14,10 @@ extension AskModel {
         opensSettings: false)
     /// Also how an answer that ended with no words ends.
     nonisolated static let cannotAnswer = AskNotice(text: "Can't answer that one. Try asking another way.", opensSettings: false)
+    /// The model gave figures, or repeated an earlier answer, twice over without looking anything up.
+    nonisolated static let notLookedUp = AskNotice(
+        text: "Ask answered without looking anything up, so its answer isn't shown. Try again, or name a period or a session.",
+        opensSettings: false)
     private nonisolated static let unsupportedLanguage = AskNotice(text: "Ask doesn't understand this language yet. Try asking in English.",
                                                                    opensSettings: false)
 

@@ -42,6 +42,8 @@ final class AskGate {
     private(set) var lookups: [[AskLink]] = []
     /// Confirmed setting-change or Open-Settings cards prepared by lookups in this answer.
     private(set) var offers: [AskSettingOffer] = []
+    /// What this answer's lookups returned, which is all it may state: see `AskEvidence`.
+    var evidence = AskEvidence()
     var isOpen = true
 
     /// `period` reads a period as `AskModel.range(_:)` does. `onEnd` is called
@@ -66,7 +68,9 @@ final class AskGate {
         }
         guard let entry = AskLookups.named(name) else { return AskFacts.unknownLookup(name) }
         switch entry.read(arguments, period) {
-        case let .refusal(text): return text
+        case let .refusal(text):
+            if isOpen { evidence.add(text) }
+            return text
         case let .request(request): return run(request)
         }
     }
@@ -78,6 +82,7 @@ final class AskGate {
         if isOpen {
             provenance.append(request.provenance)
             lookups.append(result.links)
+            evidence.add(result.text)
             if !result.offers.isEmpty {
                 for offer in result.offers where !offers.contains(where: { $0.kind == offer.kind }) {
                     offers.append(offer)
