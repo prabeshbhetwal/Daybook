@@ -8,7 +8,7 @@ import AppKit
 /// filters, above-the-fold placement, and deep-link pre-filled search).
 enum ReportAndSettingsRedesignChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
-        ("SessionReportView hides the raw timeline behind a Go deeper toggle and lays out cleanly",
+        ("SessionReportView hides the raw timeline behind a toggle and lays out cleanly",
          reportProgressiveDisclosure),
         ("AppCategoriesView merges installed, observed non-/Applications, recent, and overridden apps",
          appCategoriesMergeIncludesObserved),
@@ -22,10 +22,10 @@ enum ReportAndSettingsRedesignChecks: CheckSuite {
         var problems: [String] = []
 
         let collapsedOne = SessionReportView.timelineToggleLabel(entryCount: 1, isExpanded: false)
-        expect(collapsedOne == "Go deeper · Visit-by-visit timeline (1 entry)",
+        expect(collapsedOne == "Visit-by-visit timeline · 1 entry",
                "singular collapsed toggle read '\(collapsedOne)'", &problems)
         let collapsedMany = SessionReportView.timelineToggleLabel(entryCount: 14, isExpanded: false)
-        expect(collapsedMany == "Go deeper · Visit-by-visit timeline (14 entries)",
+        expect(collapsedMany == "Visit-by-visit timeline · 14 entries",
                "plural collapsed toggle read '\(collapsedMany)'", &problems)
         let expanded = SessionReportView.timelineToggleLabel(entryCount: 14, isExpanded: true)
         expect(expanded == "Hide visit-by-visit timeline",

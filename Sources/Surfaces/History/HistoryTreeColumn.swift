@@ -179,7 +179,7 @@ struct HistoryTree: View {
         let line = HistoryRowText.headline(top: store.historyTop(), summary: summary,
                                            calendar: SessionStore.historyCalendar)
         return StoryHeadline(eyebrow: line.eyebrow, sentence: line.sentence, facts: line.facts,
-                             highlight: Tokens.duration(summary.focused))
+                             highlight: line.highlight)
             .padding(.horizontal, HistoryRowLayout.inset)
             .id(HistoryPath.topID)
     }

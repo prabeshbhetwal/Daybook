@@ -56,7 +56,7 @@ struct HistoryAppPicker: View {
                 filterField
             }
             cell(title: "All Apps", isSelected: picked == nil, help: "Show every app") {
-                Image(systemName: "app")
+                Image(systemName: "macwindow")
                     .frame(width: 20.zoomed, height: 20.zoomed)
                     .foregroundStyle(StoryStyle.supportingInk)
             } action: { choose(nil) }

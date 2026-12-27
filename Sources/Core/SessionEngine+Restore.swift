@@ -58,7 +58,7 @@ extension SessionEngine {
         sessionStartDate = snapshot.sessionStart
         totalPausedDuration = snapshot.totalPaused
         pausedSpans = snapshot.pausedSpans ?? []
-        lastAgentAppSeenAt = nil
+        agentAppsSeenAt = [:]
         let declaredApp = snapshot.agentSpans?.last(where: \.isDeclared)?.app
         restoreAgentSpans(snapshot.agentSpans, savedAt: snapshot.savedAt)
         restoreHandOff(snapshot.kind == .running ? snapshot.handOffSince : nil,

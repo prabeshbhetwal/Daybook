@@ -95,7 +95,7 @@ struct AgentHistoryView: View {
                 }
                 if let working = AgentAttentionPresentation.workingSummary(store.agentWorkingItems) {
                     Text(working)
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -122,11 +122,11 @@ struct AgentHistoryView: View {
                     }
                 }
                 Text(durations: detail)
-                    .font(Tokens.Typography.caption.monospacedDigit())
+                    .font(Tokens.Typography.body.monospacedDigit())
                     .foregroundStyle(StoryStyle.attentionInk)
                 if item.pendingCount > 1 {
                     Text("\(item.pendingCount) waits in this session")
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                 }
                 if let verified = verifiedLink {
@@ -172,7 +172,7 @@ struct AgentHistoryView: View {
             // With no departure recorded the notes say so, once.
             ForEach(summary.unknownNotes, id: \.self) { note in
                 Text(note)
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -208,7 +208,7 @@ struct AgentHistoryView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(DurationText.spoken(in: line))
             Text("Your time in apps beside agent time, with or without a session.")
-                .font(Tokens.Typography.caption)
+                .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -218,7 +218,7 @@ struct AgentHistoryView: View {
     private func projectFigures(_ projects: [AgentHistoryProject]) -> some View {
         if !projects.isEmpty {
             Text("Connected tools, by project")
-                .font(Tokens.Typography.caption)
+                .font(Tokens.Typography.label)
                 .foregroundStyle(StoryStyle.supportingInk)
             ForEach(projects) { project in
                 figureRow(project.name, project.seconds, evidence: nil)
@@ -229,13 +229,14 @@ struct AgentHistoryView: View {
     @ViewBuilder
     private func laneFigures(_ lane: AgentHistoryLaneTotals) -> some View {
         if lane.recorded {
-            figureRow("Seen working", lane.observedSeconds, evidence: .observed)
-            figureRow("Handed off", lane.declaredSeconds, evidence: .declared)
+            // The names say how each was known; an evidence word said it twice.
+            figureRow("Seen working", lane.observedSeconds, evidence: nil)
+            figureRow("Handed off", lane.declaredSeconds, evidence: nil)
             figureRow("Agent time in sessions", lane.totalSeconds, evidence: nil)
             if lane.overlapSeconds > 0 {
                 let overlap = AgentHistory.durationPhrase(lane.overlapSeconds)
                 Text("At once with your work: \(overlap). Counted once.")
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(DurationText.spoken(in: "At once with your work: \(overlap). Counted once."))
@@ -311,7 +312,7 @@ struct AgentHistoryView: View {
                 }
                 if snapshot.rowCount > snapshot.rows.count {
                     Text("Showing the latest \(snapshot.rows.count) of \(snapshot.rowCount).")
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                 }
             }
@@ -322,7 +323,7 @@ struct AgentHistoryView: View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             ForEach(lines, id: \.self) { line in
                 Text(line)
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -375,7 +376,7 @@ struct AgentHistoryView: View {
                 }
             }
             Text(toolWaitDetail(tool))
-                .font(Tokens.Typography.caption.monospacedDigit())
+                .font(Tokens.Typography.body.monospacedDigit())
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -398,7 +399,7 @@ struct AgentHistoryView: View {
                     }
                 }
                 Text(durations: outstandingWaitDetail(wait))
-                    .font(Tokens.Typography.caption.monospacedDigit())
+                    .font(Tokens.Typography.body.monospacedDigit())
                     .foregroundStyle(StoryStyle.attentionInk)
                 if let verified = verifiedLink {
                     Text(verified.destination)
@@ -436,11 +437,11 @@ struct AgentHistoryView: View {
                     }
                 }
                 Text(when)
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(row.detail)
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
             }
             Spacer(minLength: Tokens.Space.s)
