@@ -158,19 +158,6 @@ enum AgentAttribution {
             byWorkspace: perWorkspace)
     }
 
-    /// Derives Daybook's authoritative hands-on coding intervals from recorded
-    /// `AppUsageSession`s (using `PurposeMap` and the user's `purposeOverrides`),
-    /// proving that background agent activity never injects human coding spans.
-    static func humanCodingSpans(from usage: [AppUsageSession],
-                                 purposeOverrides: [String: String] = [:]) -> [HumanCodingSpan] {
-        usage.compactMap { session in
-            guard session.seconds > 0,
-                  PurposeMap.purpose(for: session.bundleID, activity: .active, overrides: purposeOverrides) == .coding
-            else { return nil }
-            return HumanCodingSpan(start: session.start, end: session.end, workspace: nil)
-        }
-    }
-
     private static func mergedSeconds(_ intervals: [DateInterval]) -> TimeInterval {
         AgentLane.merged(intervals).reduce(0) { $0 + $1.duration }
     }

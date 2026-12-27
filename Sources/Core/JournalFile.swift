@@ -165,13 +165,6 @@ struct JournalFile {
         return true
     }
 
-    /// Validates that `url` is a real directory owned by the current user with
-    /// no symlink ancestors.
-    static func validateOwnedDirectory(at url: URL) throws {
-        let dirFD = try openVerifiedDirectory(at: url, createIfMissing: false)
-        close(dirFD)
-    }
-
     /// Ensures `url` exists as a private directory owned by the current user,
     /// enforcing `mode` via `fchmod` on the verified ancestor-walked descriptor,
     /// and returns that open descriptor along with its verified identity.

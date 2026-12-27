@@ -165,10 +165,6 @@ enum BackupIntegrity {
         ignoredMetadataNames.contains(name)
     }
 
-    static func isReservedRootName(_ name: String) -> Bool {
-        name == manifestFile || isIgnoredMetadata(name)
-    }
-
     /// Writes `backup-manifest.json` for every regular file already in
     /// `folder`, hashing each one. The reserved root manifest is never listed.
     static func writeManifest(in folder: URL, createdAt: Date,

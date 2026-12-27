@@ -90,10 +90,6 @@ final class SessionTreeState: ObservableObject {
         if !expandedSwitchBlockIDs.remove(id).isNil { return }
         expandedSwitchBlockIDs.insert(id)
     }
-
-    func selectFilter(_ next: SessionChronologyTree.Filter) {
-        filter = (filter == next) ? .all : next
-    }
 }
 
 private extension Optional {

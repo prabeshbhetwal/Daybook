@@ -39,16 +39,6 @@ extension SessionStore {
         !agentAttentionItems.isEmpty || !agentWorkingItems.isEmpty
     }
 
-    /// Reads recorded agent work and confirmed/uncertain wait totals for `day`,
-    /// strictly separate from human focus and app-use totals.
-    func agentDayAccounting(on day: Date) -> AgentDayAccounting {
-        guard let model = agentActivity else { return .empty }
-        if Calendar.current.isDate(day, inSameDayAs: now()) {
-            return agentTodayAccounting
-        }
-        return model.accounting(on: day)
-    }
-
     /// Driven by Daybook's single 1 Hz ticker; runs staleness checks and daily
     /// retention pruning without adding any extra timer.
     func tickAgentActivity() {
