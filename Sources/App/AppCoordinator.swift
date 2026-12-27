@@ -808,12 +808,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // shown and the store asks again: the log keeps what reached it, and
         // a reminder that waited is not stale when the person is back.
         store.onBreakDue = { [weak self] prompt in
-            guard let self, self.breakReachesScreen else { return false }
-            MainActor.assumeIsolated {
-                self.showingPomodoroHUD = false
-                self.showBreakReminder(prompt)
+            guard let self else { return false }
+            return MainActor.assumeIsolated {
+                AppCoordinator.deliverBreakReminder(
+                    prompt, reachesScreen: self.breakReachesScreen, hud: self.hud) {
+                    self.showingPomodoroHUD = false
+                    self.showBreakReminder(prompt)
+                }
             }
-            return true
         }
         // The person must also be back at the keys: a break is over while they
         // may be across the room, and a prompt nobody saw is not delivered.
@@ -875,14 +877,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// buttons.
     @MainActor private func showBreakReminder(_ prompt: BreakPrompt) {
         if prompt.tier == .micro {
-            // The same card may be offering Undo for an automatic session.
-            guard !hud.offersUndo else {
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .seconds(FocusConstants.hudDisplaySeconds))
-                    self?.showBreakReminder(prompt)
-                }
-                return
-            }
             let copy = BreakHUDCopy.reminder(prompt)
             hud.show(title: copy.title, detail: copy.detail + " " + prompt.tier.reason,
                      symbolName: prompt.tier.symbolName,

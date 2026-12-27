@@ -157,6 +157,31 @@ enum KeptDraftAndRowChecks: CheckSuite {
             hud.show(title: "1h focused today", detail: "", symbolName: "sparkles", undo: nil)
             expect(!hud.offersUndo, "a celebration claims an Undo", &problems)
             hud.dismiss()
+
+            // An eyes reminder due behind the Undo is neither shown nor
+            // counted, and comes once the card has gone.
+            guard let eyes = BreakStoreChecks.make(prepare: { engine, _ in
+                engine.store.breakEyes = true
+                engine.store.breakGuardEnabled = false
+                engine.store.breakSchedule.weekdays = Array(repeating: .off, count: 7)
+            }) else { return problems + ["could not create isolated preferences"] }
+            defer { eyes.close() }
+            var asked = 0
+            var shown = 0
+            eyes.work(-25, 0)
+            eyes.store.onBreakDue = { prompt in
+                asked += 1
+                return AppCoordinator.deliverBreakReminder(prompt, reachesScreen: true, hud: hud) { shown += 1 }
+            }
+            hud.show(title: "Parser session started", detail: "", symbolName: "play.circle.fill", undo: {})
+            eyes.store.refresh()
+            expect(asked == 1 && shown == 0, "the eyes reminder replaced the Undo: asked \(asked), shown \(shown)", &problems)
+            expect(eyes.persistence.lastBreakNotice == nil, "a reminder nobody saw was counted as given", &problems)
+            hud.dismiss()
+            eyes.clock.advance(5)
+            eyes.store.refresh()
+            expect(shown == 1, "the eyes reminder comes once the card has gone, got \(shown)", &problems)
+            expect(eyes.persistence.lastBreakNotice?.tier == .micro, "and only then is it counted", &problems)
             return problems
         }
     }
