@@ -34,6 +34,31 @@ final class SessionMetadataArchive {
         (try? JSONDecoder().decode(JournalLine.self, from: data)) != nil
     }
 
+    /// A journal line without the changes to `ids`; nil when it holds nothing else, or when this version cannot
+    /// read it and so cannot tell its changes apart. What it does not know in a line it can read is kept.
+    static func journalLine(_ line: Data, without ids: Set<UUID>) -> Data? {
+        guard canDecodeJournalLine(line),
+              var object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              let upserts = object["upserts"] as? [[String: Any]],
+              let removals = object["removals"] as? [String] else { return nil }
+        func isErased(_ id: Any?) -> Bool {
+            guard let text = id as? String, let known = UUID(uuidString: text) else { return false }
+            return ids.contains(known)
+        }
+        let keptUpserts = upserts.filter { !isErased($0["recordID"]) }
+        let keptRemovals = removals.filter { !isErased($0) }
+        let reading = object["reading"] as? [String: Any]
+        let keepsReading = reading.map { !isErased($0["recordID"]) } ?? false
+        // Another session's change may only mention one, as where it was split from.
+        if keptUpserts.count == upserts.count, keptRemovals.count == removals.count,
+           keepsReading == (reading != nil) { return line }
+        guard !keptUpserts.isEmpty || !keptRemovals.isEmpty || keepsReading else { return nil }
+        object["upserts"] = keptUpserts
+        object["removals"] = keptRemovals
+        if !keepsReading { object.removeValue(forKey: "reading") }
+        return try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
     private struct JournalUnreadable: Error {}
     /// A whole line of JSON this build does not know, which only a newer one writes.
     private struct JournalNewer: Error {}
@@ -208,6 +233,22 @@ final class SessionMetadataArchive {
         let result = commit(candidate)
         if result == .saved { holdsRemovedEntries = true }
         return result
+    }
+
+    /// Erases what was written about these sessions from the metadata and from both of its files. True only
+    /// once neither can hold it. The journal keeps earlier lines, and after a relaunch nothing else says that
+    /// one of them holds an erased note, so any journal is folded in.
+    func eraseFromEveryFile(textOf recordIDs: Set<UUID>) -> Bool {
+        guard !recordIDs.isEmpty else { return true }
+        guard !isReadOnly, eraseText(of: recordIDs) == .saved else { return false }
+        guard FileManager.default.fileExists(atPath: journal.url.path) else { return true }
+        do {
+            try writeSnapshot(cache)
+        } catch {
+            Diagnostics.log("a removed session's note is not erased from disk yet: \(error)")
+            return false
+        }
+        return !FileManager.default.fileExists(atPath: journal.url.path)
     }
 
     /// The entries of sessions outside `present`, as a file the app can later erase one session from. Nil
