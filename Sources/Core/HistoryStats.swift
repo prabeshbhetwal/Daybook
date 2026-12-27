@@ -231,7 +231,7 @@ enum HistoryStats {
                 if worked > 0 {
                     var bucket = buckets[cursor] ?? DayAccumulator()
                     bucket.workTypes.insert(record.workType)
-                    if record.workType.countsAsFocus {
+                    if record.countsAsFocus {
                         bucket.focused += worked
                         bucket.focusByWorkType[record.workType, default: 0] += worked
                         bucket.threadIDs.insert(record.threadID)

@@ -13,7 +13,7 @@ extension CategoryEditorForm {
                 Toggle("Counts towards focus goals", isOn: $editor.countsTowardFocus)
                     .toggleStyle(.switch)
                     .controlSize(Tokens.Zoom.controlSize(.mini))
-                Text("Off, its sessions are still recorded but add nothing to focus time or goals.")
+                Text("Off, its sessions are still recorded but add nothing to focus time or goals. A change applies from today; earlier days stay as they were.")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)

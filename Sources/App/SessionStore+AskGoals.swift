@@ -74,7 +74,7 @@ extension SessionStore {
 
         var recordsByDay: [[SessionRecord]] = Array(repeating: [], count: slots.count)
         var hasFocus = Array(repeating: false, count: slots.count)
-        for record in engine.archive.records where record.workType.countsAsFocus
+        for record in engine.archive.records where record.countsAsFocus
             && record.end >= spanStart && record.start < spanEnd {
             var i = firstSlot(endingAfter: record.start)
             while i < slots.count && slots[i].start <= record.end {

@@ -194,9 +194,9 @@ extension SessionStore {
             let inside = records.filter { askTouches($0, clipped) }
             let worked = inside.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) }
             guard !inside.isEmpty, !needingWork || worked > 0 else { continue }
-            let counting = inside.filter(\.workType.countsAsFocus)
+            let counting = inside.filter(\.countsAsFocus)
             let dayWorked = records.reduce(0) { $0 + $1.workSeconds(on: day, calendar: calendar) }
-            let dayCounting = records.filter(\.workType.countsAsFocus)
+            let dayCounting = records.filter(\.countsAsFocus)
                 .map { $0.workSeconds(on: day, calendar: calendar) }
                 .filter { $0 > 0 }
             let clippedSpans = inside.map {
@@ -250,7 +250,7 @@ extension SessionStore {
         let inside = hit.recordIDs.compactMap { records[$0] }.filter { askTouches($0, clipped) }
         let worked = inside.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) }
         guard !inside.isEmpty, !needingWork || worked > 0 else { return nil }
-        let counting = inside.filter(\.workType.countsAsFocus)
+        let counting = inside.filter(\.countsAsFocus)
         let spans = inside.map {
             let start = max($0.start, clipped.start)
             return DateInterval(start: start, end: max(start, min($0.end, clipped.end)))

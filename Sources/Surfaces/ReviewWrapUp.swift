@@ -11,7 +11,7 @@ struct ReviewWrapUp: View {
         let index = store.currentContinuationIndex
         let moment = store.now()
         return sessions.lazy
-            .filter { $0.workType.countsAsFocus }
+            .filter { $0.countsAsFocus }
             .flatMap(\.recordIDs)
             .compactMap { index.completedWork($0, now: moment) }
             .max { $0.end < $1.end }

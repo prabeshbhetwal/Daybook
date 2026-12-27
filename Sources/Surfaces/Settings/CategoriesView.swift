@@ -251,7 +251,7 @@ struct CategoriesView: View {
     private func row(_ definition: WorkTypeDefinition) -> some View {
         let type = definition.workType
         let isSelected = editor.selectedID == definition.id
-        let isEdited = type.isBuiltIn && model.workTypeDefinitions.contains { $0.id == definition.id }
+        let isEdited = model.isEditedBuiltIn(definition.id)
         let menuItems = CategoryRowMenu.items(
             isRetired: definition.isRetired,
             isBreak: type == .breakTime,
@@ -448,8 +448,7 @@ struct CategoryEditorForm: View {
                 Button("Cancel", action: onFinished)
                 Spacer(minLength: Tokens.Space.s)
                 if let definition = selectedDefinition {
-                    if definition.workType.isBuiltIn,
-                       model.workTypeDefinitions.contains(where: { $0.id == definition.id && !$0.isRetired }) {
+                    if !definition.isRetired, model.isEditedBuiltIn(definition.id) {
                         Button("Reset to Default") { confirmingReset.value = true }
                             .confirmationDialog("Reset “\(definition.name)” to default?",
                                                 isPresented: $confirmingReset.value,

@@ -297,7 +297,7 @@ enum ProjectHistoryAccounting {
             worked += recordWorked
             agent += recordAgent
             together += recordShared
-            if record.workType.countsAsFocus {
+            if record.countsAsFocus {
                 personal += max(0, recordWorked - recordAgent + recordShared)
             }
         }
