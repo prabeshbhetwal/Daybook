@@ -15,10 +15,10 @@ This file drives both GitHub Release notes and in-app update descriptions.
 
 ### Time away, breaks and automatic sessions
 - **Later** and Esc put the full-screen away question off. It waits in the menu bar and on Today, and your app gets the keyboard back after you answer.
-- A stray Return or Space no longer answers the away question.
-- A quick look at a work app no longer starts a session. Daybook waits for about five minutes of work, then counts from when it began, and ends the session where the work did.
+- A stray Return or Space no longer answers the away question. **Show Question** on Today brings it back when you are ready.
+- A quick look at a work app no longer starts a session. Daybook waits for about five minutes of work, then counts from when it began, leaves out trips to email and other apps, and ends the session where the work did.
 - After Stop or Undo, nothing starts by itself until you have been away from your work apps for ten minutes.
-- Break reminders, Pomodoro cards and praise wait until your call ends, and taking your breaks no longer brings many more reminders.
+- Break reminders, Pomodoro cards, automatic Pomodoro breaks and praise wait until your call ends, and taking your breaks no longer brings many more reminders.
 - You can put off or skip a break from the menu or the keyboard, even after its card has gone.
 - A Pomodoro round is completed only if you were there at its end.
 
@@ -28,7 +28,7 @@ This file drives both GitHub Release notes and in-app update descriptions.
 - Ask knows your projects by name, and can say which sessions took most of your time.
 
 ### Agents
-- Claude Code sessions you resume are followed again, and long steps an agent works through in silence are counted in full.
+- Claude Code sessions you resume are followed again, and long steps an agent works through in silence are counted in full. Stopping Claude Code with Esc ends its working time straight away.
 - Agent History adds last week, the last 90 days, your time beside your agents’ time, and time by project.
 - Daybook no longer stores folder paths or session IDs from coding tools, and tidies the ones it had.
 
