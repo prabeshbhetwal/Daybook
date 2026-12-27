@@ -230,7 +230,7 @@ final class PomodoroLog {
                     try FileManager.default.removeItem(at: fileURL)
                 }
                 // The damaged copies hold the same rounds.
-                for name in try FileManager.default.contentsOfDirectory(atPath: directory.path)
+                for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
                 where name.hasPrefix(Self.setAsidePrefix) {
                     try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
                 }
