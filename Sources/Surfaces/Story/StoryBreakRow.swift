@@ -49,6 +49,8 @@ struct StoryBreakRow: View, Equatable {
     let catalogueGeneration: UInt64
     let isBlocked: Bool
     let canUndo: Bool
+    /// The rename this row can undo, for a break no away answer recorded.
+    let renameUndoID: UUID?
     @StateObject private var draft = BreakChangeDraft()
     @StateObject private var dontAsk = DontAskAgain(.changeBreak)
     @Environment(\.confirmationPolicy) private var confirmations
@@ -65,6 +67,7 @@ struct StoryBreakRow: View, Equatable {
         catalogueGeneration = store.evidenceRevision.catalogue
         isBlocked = store.hasUnresolvedAwayDecision
         canUndo = receipt.map { store.engine.canUndoAwayDecision(expectedID: $0.id) } ?? false
+        renameUndoID = receipt == nil ? store.breakRenameCorrectionID(recordID: rest.id) : nil
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -73,6 +76,7 @@ struct StoryBreakRow: View, Equatable {
             && lhs.catalogueGeneration == rhs.catalogueGeneration
             && lhs.isBlocked == rhs.isBlocked
             && lhs.canUndo == rhs.canUndo
+            && lhs.renameUndoID == rhs.renameUndoID
     }
 
     /// An unnamed break is already called one; only a name the user gave is
@@ -107,6 +111,7 @@ struct StoryBreakRow: View, Equatable {
                 if canName, !nameDraft.isEditing { nameButton }
                 changeMenu
                 if receipt != nil { undoButton }
+                if let renameUndoID, !nameDraft.isEditing { renameUndoButton(renameUndoID) }
             }
             if nameDraft.isEditing {
                 nameField
@@ -268,6 +273,11 @@ struct StoryBreakRow: View, Equatable {
             Button("Undo") { store.undoAwayDecision(expectedID: receipt.id) }
                 .disabled(!canUndo)
         }
+        if let renameUndoID {
+            Divider()
+            Button("Undo Rename") { store.undoCorrection(expectedID: renameUndoID) }
+                .disabled(isBlocked)
+        }
     }
 
     private var changeMenu: some View {
@@ -336,6 +346,16 @@ struct StoryBreakRow: View, Equatable {
     }
 
     // MARK: - Undo
+
+    private func renameUndoButton(_ id: UUID) -> some View {
+        Button("Undo") { store.undoCorrection(expectedID: id) }
+            .buttonStyle(StoryLinkStyle())
+            .font(Tokens.Typography.label)
+            .frame(minWidth: 36.zoomed, minHeight: AccessibilityMetrics.minimumTargetSize)
+            .disabled(isBlocked)
+            .help(isBlocked ? StoryDecisionRow.awayQuestionFirst : "Undo the new name")
+            .accessibilityLabel("Undo renaming this break")
+    }
 
     private var undoButton: some View {
         Button("Undo") {
