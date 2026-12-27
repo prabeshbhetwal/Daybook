@@ -226,6 +226,8 @@ struct FocusHero: View {
     var showsTakeBreak = true
     /// nil draws the full hero; a part draws only that part of the chrome.
     var chromePart: FocusHeroChromePart?
+    /// False where the story on screen already holds the away question.
+    var asksAwayQuestion = true
     /// Start and Pause are one pill that changes its word.
     @Namespace private var primaryPill
     /// Local draft for automatic-session naming so choosing a category never
@@ -302,7 +304,7 @@ struct FocusHero: View {
     /// session's Adopt and Undo, a save that failed.
     private var chromeUnderline: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            if !mode.showsOrdinaryControls { decisionBody }
+            if asksAwayQuestion, !mode.showsOrdinaryControls { decisionBody }
             if mode == .idle { FocusNextSteps(store: store, compact: false) }
             stripWrapLines
             if let failure = store.focusOperationFailure {
@@ -314,9 +316,9 @@ struct FocusHero: View {
     }
 
     /// Whether the underline has anything to draw for this store.
-    static func underlineHasContent(_ store: SessionStore) -> Bool {
+    static func underlineHasContent(_ store: SessionStore, asksAwayQuestion: Bool = true) -> Bool {
         let composition = store.focusSurfaceComposition
-        return !composition.mode.showsOrdinaryControls
+        return (asksAwayQuestion && !composition.mode.showsOrdinaryControls)
             || (composition.mode == .idle && (store.nextStepPrompt != nil || store.focusNextStep != nil))
             || detail(for: composition.mode, store: store, isStrip: true) != nil
             || showsAutomaticRow(composition, isStrip: true, naming: store.isNamingAutomaticSession)
