@@ -42,14 +42,15 @@ a historical day never substitutes today's data.
 | `Option-Command-A` | Step Away |
 | `Option-Command-S` | Stop the session |
 | `Option-Command-B` | Take a Break, or End Break |
-| `Control-Option-Space` | From any app: start a session, end the running one, or bring up a waiting away card. Record a different chord in Settings › General, or turn it off there; a chord needs Control or Option, and one another app already holds is refused with the old one kept. Control-Option chords are released while VoiceOver is on, because that is VoiceOver's own modifier |
+| `Control-Option-Space` | From any app: start a session, end the running one, or bring up a waiting away card. Record a different chord in Settings › Keyboard, or turn it off there; a chord needs Control or Option, and one another app already holds is refused with the old one kept. Control-Option chords are released while VoiceOver is on, because that is VoiceOver's own modifier |
 | `Command-]`, `Command-[` | Next and previous card in the welcome tour |
 | Escape | Dismiss a native sheet/app detail or cancel an inline rename |
 
 The Session keys run the same actions as the buttons, and each is unavailable
 when the session's state offers no such button: Start only when idle, Step Away
-only while running. Settings › General lists every key under Keyboard, says
-whether the global shortcut is working, lets you record another, and replays the welcome tour.
+only while running. Settings › Keyboard lists every key, says whether the global
+shortcut is working and lets you record another. Settings › General replays the
+welcome tour.
 
 ## Reading the story
 
@@ -65,9 +66,10 @@ show where it will land. The arrows on each card, Option-Up and Option-Down, its
 right-click menu and VoiceOver's Move Up and Move Down do the same. Press
 **Done** or Escape to finish, or **Reset** for the original order.
 
-An expanded entry offers a pencil for renaming and changing category,
-**Continue this**, **Add note** (typed or dictated in the app), **Remove** and
-**See full report**. Notes belong to the exact stretch they were written on and
+An expanded entry offers a pencil for renaming and changing category, **See
+Full Report**, **Add Note** (typed or dictated in the app), **Continue** or
+**Start Again**, and a **•••** menu with **Rename**, **Edit Note** and
+**Remove**. Notes belong to the exact stretch they were written on and
 are kept beside the session archive, never inside it, so a note can never alter
 recorded time or an Undo. Where power was observed while a stretch ran, the
 entry shows it factually (**Battery · 78% → 64%**, **Plugged in** or
@@ -89,7 +91,7 @@ the Story with the session controls in its bar; **Session controls** or
 
 ## Activity rules
 
-**Activity rules** (Settings → Sessions) are opt-in. Each rule names an
+**Activity rules** (Settings → Automation) are opt-in. Each rule names an
 activity, a work type, the applications that belong to it and how long an app
 must be in front before the activity begins (30 s to 30 min; 3 min by default).
 When rules are on they replace guessing from the app in front rather than run beside it.
@@ -106,9 +108,10 @@ apps from the standard application folders and apps already observed, with
 
 ## Correcting a session
 
-Expand its entry and choose **Rename** or **Change type**. These change the
-whole thread, including its stretches on other days, but never alter time
-boundaries or app-use evidence. A failed save leaves the old record intact and
+Expand its entry and click the pencil beside its title to rename it or change
+its category, or choose **Rename** in the entry's **•••** menu. The change
+applies to that stretch only: other stretches and other days keep theirs. Time
+boundaries and app-use evidence never change. A failed save leaves the old record intact and
 exposes Retry. The saved-action row sits beside the affected interval, so
 changing a session to Break does not remove its **Undo**. Undo restores only
 the corrected field and preserves later work. Running work retains its type and
@@ -149,24 +152,33 @@ focused time; the rail adds recorded app use and, for a day, the longest stretch
 
 The headline says time **logged across focus sessions**. That total can exceed
 recorded app use without an arithmetic error: these are independently recorded
-measures, and uncovered session time is disclosed separately. The **Shape of
-it** chart divides a session's span into eight intervals and shows actual
-app-use coverage. Empty intervals stay empty; the chart does not infer typing
-intensity.
+measures, and uncovered session time is disclosed separately. An opened session
+lists what its time was spent on as a tree, category by category, with the apps
+and their times in the order they happened. It does not infer typing intensity.
 
 ## Settings
 
-Settings opens in its own window and groups controls into seven pages:
+Settings opens in its own window. Its pages are grouped under App, Tracking,
+Rhythm, Intelligence and Daybook, and a search finds any control.
 
 | Page | Controls and information |
 |---|---|
-| General | Login item, menu bar icon and time, Dock icon, the global shortcut and the window's keys, Ask Daybook (whether it can run on this Mac, its toolbar button, placement as panel or sheet, Open Ask), whether removing a session or changing how a break counts asks first, the tour, appearance, density, zoom (80% to 160%, the same steps as the View menu), Story time gutter, entry expansion and folding quiet stretches |
-| Sessions | Daily goal, what usual pace compares with, how far back activity suggestions look, the streak's daily minimum, the category new sessions start as, the shortest session kept, how long an ended session is offered to continue, categories, guessing sessions from the app in front, ending a paused automatic session, and milestones |
-| Activities | Activity rules, their application picker, whether they run, and App categories (per-app purpose overrides) |
-| Away | Absence thresholds, full-screen prompt threshold, and Agent at work (how unattended agent/build time is tracked and counted) |
-| Breaks | Whether to be reminded, the rhythm (Steady, Pomodoro, Deep work, Flow or Custom numbers), a plan for each weekday, overrides for today, this week, this month or a range of dates, working hours, Eyes, the long-stretch guard, the break-over sound and the menu bar countdown |
-| Privacy & Data | App recording, how many apps a card lists and how many recent app visits are shown, Site signal, local storage, when app use was first measured precisely, the backup of older app use, backups (schedule, destination, how long automatic ones are kept, the last and next backup, Back Up Now and Show Backups), and Reveal data folder |
-| About & Updates | Automatic update checks, how often and what happens when one is found, Check Now, and diagnostics |
+| General | Open at login, the menu bar icon and time, the Dock icon, whether removing a session or changing how a break counts asks first, and the welcome tour |
+| Appearance | Theme, interface density and zoom (80% to 160%, the same steps as the View menu) |
+| Story & History | Story timestamps, expanding entry details, folding quiet stretches and how many apps and visits a card shows |
+| Keyboard | The global shortcut and the window's keys |
+| Haptics | Trackpad and MX Master 4 feedback |
+| Sessions & Goals | Daily goals, usual pace, the streak's daily minimum, milestones, the category new sessions start as, the shortest session kept and continuing an ended session |
+| Session Categories | The categories you file sessions under, with their colours, icons and daily goals |
+| App Categories | What kind of work each app counts as, filtered by Recently used, Changed by you or All apps |
+| Automation | Guessing sessions from the app in front, and Activity rules |
+| Away | When a quiet spell pauses a session, and when Daybook asks what the gap was |
+| Breaks | Whether to be reminded, the rhythm, weekday plans, overrides, working hours, eyes and long stretches, and the break-over sound |
+| Pomodoro | The timer and presets, its menu bar layout, pauses, rounds and alerts |
+| AI & Agents | Apps and agents working for you, AI coding tools, recorded agent history, Ask Daybook, On-device AI and Hand off to agent |
+| Permissions | Each thing macOS can be asked to allow, what it is for and whether it is granted |
+| Privacy & Data | App recording, Site signal, Sync and Sharing, backups, the data folder, the privacy policy and support |
+| About & Updates | Update checks, the version, release notes and diagnostics |
 
 Each panel carries a circled "i" at its top right, on the title's line. Click
 it, or press Space or Return on it, and a card names every control in the
@@ -188,7 +200,7 @@ With no key or click for a while, a session pauses and asks about the time on
 return. A screen kept on, by a keep-awake app for example, does not change
 that: it cannot tell watching an app work from lunch. What can is the work
 itself: an AI agent stepping through a task, a render, an export, a build.
-**Agent at work** chooses what that time is:
+**Agent at work**, on Settings › AI & Agents, chooses what that time is:
 
 | Choice | While an agent or app works and you only watch |
 |---|---|
@@ -261,7 +273,8 @@ runs in the background.
 
 ## Review modes
 
-The binary also supports review modes:
+A local build (`./build.sh --test`) also has review modes. A released download
+leaves them out.
 
 ```bash
 ./Daybook.app/Contents/MacOS/Daybook --gallery

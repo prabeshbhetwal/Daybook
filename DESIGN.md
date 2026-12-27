@@ -91,16 +91,15 @@ any other.
 - **Review Today** stands beside the date it reviews. The timeline runs newest
   first, so a link at its foot moved further away with every session.
 - App row: icon, name and duration on one line; thin full-width share bar below.
-- Entry detail: a matched pair of flexible columns for apps and **Shape of it**
-  within the supported 980-point minimum shell. No fabricated activity waveform
-  or typing claims. Meetings use a compact evidence paragraph and app-duration
-  chips; current work uses a short coverage sentence beside a compact chart.
+- Entry detail: a chronological tree of what the session's time was spent on,
+  category by category, with each app and its duration. No fabricated activity
+  waveform or typing claims.
 - Calendar: picks one day. Each date shows its focus, or a 4-point dot when
   only app use was recorded. A tick marks a met goal, and the month's sum sits
   in its header. The same figures are in each day's spoken label.
-- Preferences: compact bounded native sheet with five groups, backed controls
-  and contextual search. Native modal sheets block parent interaction and Escape
-  dismisses. History remains searchable and opens historical stories explicitly.
+- Settings: its own window, with its pages in five groups, backed controls and
+  contextual search. History remains searchable and opens historical stories
+  explicitly.
 
 ## Chrome bar
 
@@ -182,27 +181,16 @@ free text a second-class option or starting work by accident.
 
 ### Expanded entries and colour
 
-**Shape of it** is eight equal elapsed-time columns, separated by 2 points and
-up to 44 points high. Height is the union of recorded app-use coverage inside
-that interval divided by its duration, never the sum of overlapping records.
-Zero coverage stays as a 2-point neutral baseline, not an invented waveform.
-The predominant app uses the work-type colour; other apps use teal. The legend
-states **Recorded app use, not typing intensity**, with exact times and durations
-available to accessibility and help. A short sentence qualifies missing coverage.
+An opened session shows its time as a spine tree, oldest first: each category
+block with its apps and durations, and work that interleaved kept as peer
+branches rather than hidden under one app. It says what the recorder saw and
+nothing about participants or keyboard input that it cannot establish.
 
-The chart sits beside app names, durations and thin share bars, following the
-reference's two-column anatomy. It explains the session without a second panel
-or a long block of prose. A current session uses a 130-point compact chart,
-an indigo duration and a softly tinted timeline halo. A Meetings card uses amber
-for its type badge, dot and evidence chips. Do not reproduce sample claims about
-participants or keyboard input that the recorder cannot establish.
-
-**Rename**, **Change type** and **Continue this** are real buttons with neutral
-soft fills, 7-point radii, 11-point horizontal / 5-point vertical padding and a
-minimum 28-point height. The label role keeps them secondary to the title.
-Pause uses a restrained work-type tint. Hover, pressed, disabled and keyboard
-focus states remain visible. The actions stay in the entry they affect; name
-and type changes explicitly disclose that they apply to the whole thread.
+The entry's actions are quiet links under the evidence (**See Full Report**,
+**Add Note**, **Continue** or **Start Again**) and a **•••** menu (**Rename**,
+**Edit Note**, **Remove**). Renaming or recategorising applies to that stretch
+only. Hover, pressed, disabled and keyboard focus states remain visible, and the
+actions stay in the entry they affect.
 
 ### Notes and power
 
