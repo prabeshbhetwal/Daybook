@@ -65,6 +65,7 @@ Daybook ships **off by default** and never modifies external files silently. Whe
        "ElicitationResult": [{ "hooks": [{ "type": "command", "command": "/path/to/Daybook/scripts/daybook-agent-hook.py --adapter claude-code" }] }],
        "Stop": [{ "hooks": [{ "type": "command", "command": "/path/to/Daybook/scripts/daybook-agent-hook.py --adapter claude-code" }] }],
        "StopFailure": [{ "hooks": [{ "type": "command", "command": "/path/to/Daybook/scripts/daybook-agent-hook.py --adapter claude-code" }] }],
+       "Interrupt": [{ "hooks": [{ "type": "command", "command": "/path/to/Daybook/scripts/daybook-agent-hook.py --adapter claude-code" }] }],
        "SessionEnd": [{ "hooks": [{ "type": "command", "command": "/path/to/Daybook/scripts/daybook-agent-hook.py --adapter claude-code" }] }]
      }
    }

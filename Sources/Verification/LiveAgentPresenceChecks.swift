@@ -53,7 +53,7 @@ enum LiveAgentPresenceChecks: CheckSuite {
             expect(rig.engine.state == .running && rig.engine.pendingAwayRange == nil,
                    "current turn keeps the focus session running at 18m, got \(rig.engine.state)", &problems)
             expect(rig.store.isAgentActivelyWorking, "a fresh hook must also reach automation", &problems)
-            SelfTest.expectClose(rig.store.agentElapsed, 779, "Agent lane starts after the 5m human idle threshold", &problems)
+            SelfTest.expectClose(rig.store.agentElapsed, 899, "Agent lane starts after 3m of quiet once a hook says the agent works", &problems)
 
             send(.waitOpened, request: "approval")
             expect(!rig.store.isAgentActivelyWorking, "a pending approval cannot keep a guess running", &problems)

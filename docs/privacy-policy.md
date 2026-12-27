@@ -111,8 +111,8 @@ All on-device AI processing runs **strictly locally on your Mac**. AI processing
 You can manage the local history and any separate backups, exports or shared copies.
 
 - **Inspect your files:** Open **Settings › Privacy & Data › Reveal Data Folder** to view every file Daybook stores.
-- **Automatic local pruning:** Detailed 30-second activity beats are rotated locally after 90 days (and are excluded from backups). Unused category filing suggestions expire after 90 days.
-- **Delete your data:** You can remove individual sessions inside Daybook, turn off recording in **Settings › Privacy & Data**, or delete Daybook's local data folder and any backups you created in iCloud Drive or your chosen backup folder at any time.
+- **Automatic local pruning:** Detailed 30-second activity beats are rotated locally after 90 days (and are excluded from backups). Unused category filing suggestions expire after 90 days. If you connect an AI coding tool, its working and waiting times are kept for 90 days with the tool and project name; folder paths and session IDs are stored only as scrambled markers.
+- **Delete your data:** You can remove individual sessions inside Daybook, turn off recording in **Settings › Privacy & Data**, or delete Daybook's local data folder and any backups you created in iCloud Drive or your chosen backup folder at any time. If you connected AI coding tools, turn off **Settings › AI & Agents › Watch AI coding tools** before deleting the data folder, so Daybook can take its entries out of those tools.
 
 ---
 

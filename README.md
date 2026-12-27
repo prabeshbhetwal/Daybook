@@ -299,7 +299,14 @@ Daybook keeps these measures apart and names each one on screen:
 - **Projects** connects sessions across days. **Insights** charts your focus by
   day, category, hour and weekday, how long you focus before a pause, and what a
   five-working-day experiment changed.
-- **Agent History** distinguishes observed activity from declared hand-offs.
+- **Agent History** shows your time beside your agents' for today, this week,
+  last week or the last 90 days, with or without a session, and by project for
+  connected tools. It tells activity Daybook saw from time you handed off.
+- **Watch AI coding tools** (off by default, Settings › AI & Agents) adds a small
+  read-only hook to the tools you choose. Daybook keeps each tool's name, project
+  name and times for 90 days on this Mac, with scrambled markers in place of
+  folder paths and session IDs. Turn it off before deleting Daybook, so the hooks
+  go too.
   A declared hand-off can continue through a screen lock only if you opt in
   and set a finite unattended limit. Machine sleep ends it.
 
