@@ -597,9 +597,10 @@ struct HistorySessionPick: Hashable {
     }
 
     func revealApplication() {
-        // A generic window-open action keeps the visible reading workspace.
-        // It only dismisses an attached panel such as Settings.
-        closeSheet()
+        // A generic window-open action brings the window forward as it was,
+        // as Finder and the Dock do: an open sheet and what is typed in it
+        // stay. Settings has a window of its own, so its route is let go.
+        if sheet == .settings { closeSheet() }
     }
 
     /// The navigation model owns the route, while SessionStore owns the day.
