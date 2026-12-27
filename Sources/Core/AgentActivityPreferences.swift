@@ -38,8 +38,4 @@ final class AgentActivityPreferences {
         }
         enabledAdapterIDs = current
     }
-
-    func disableAll() {
-        defaults.removeObject(forKey: Self.enabledAdaptersKey)
-    }
 }

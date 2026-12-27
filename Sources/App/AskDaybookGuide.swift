@@ -204,7 +204,7 @@ enum AskDaybookGuide {
             let ai = prefs.useAppleIntelligence ? "on" : "off"
             #if MAS_BUILD
             let text = "Privacy & Data right now: Your sessions, app use, notes, and on-device AI stay locally on this Mac. "
-                + "Only two optional things ever leave this Mac: iCloud Drive backups (if turned on) and Apple dictation when this Mac can't recognise your language locally. "
+                + PrivacyWords.leavingSentence + " "
                 + "Record app use is \(tracking); on-device AI (day notes, History search help, suggestions) is \(ai). "
                 + "Backups live in Settings › Privacy & Data; version, release notes, privacy policy and diagnostics in Settings › About; agent hand-off in Settings › AI & Agents."
             return AskLookupResult(
@@ -213,7 +213,7 @@ enum AskDaybookGuide {
                         settingsLink(.updates, "Settings · About", names: ["About"])])
             #else
             let text = "Privacy & Data right now: Your sessions, app use, notes, and on-device AI stay locally on this Mac. "
-                + "Only three optional things ever leave this Mac: iCloud Drive backups (if turned on), version-only update checks, and Apple dictation when this Mac can't recognise your language locally. "
+                + PrivacyWords.leavingSentence + " "
                 + "Record app use is \(tracking); on-device AI (day notes, History search help, suggestions) is \(ai). "
                 + "Backups and browser site signal live in Settings › Privacy & Data; updates in Settings › About & Updates; agent hand-off in Settings › AI & Agents."
             return AskLookupResult(

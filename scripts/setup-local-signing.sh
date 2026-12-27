@@ -228,4 +228,5 @@ if [ "${USE_LOGIN}" -eq 1 ]; then
 else
   echo "Supply the same signing password via DAYBOOK_SIGN_PASSWORD_FD for subsequent builds."
 fi
-echo "Keep an encrypted backup of ${SIGN_KEYCHAIN} if you ever build releases on another Mac."
+echo "Back up ${SIGN_KEYCHAIN} and its password now: docs/release-keys.md says how."
+echo "Without both, a release cannot keep this identity."

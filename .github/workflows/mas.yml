@@ -1,0 +1,58 @@
+name: App Store build
+
+# The Mac App Store flavour compiles different code (-DMAS_BUILD), so it can
+# break while every other check passes. Weekly, and when its own files change.
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  pull_request:
+    paths: &flavour
+      - build.sh
+      - project.yml
+      - Daybook-MAS.entitlements
+      - PrivacyInfo.xcprivacy
+      - Sources/Verification/MASComplianceChecks.swift
+      - .github/workflows/mas.yml
+  push:
+    branches: [main]
+    paths: *flavour
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: mas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Not named `check`: that name is the one branch protection requires.
+  app-store:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select the newest Xcode
+        run: |
+          xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+          swift --version
+      # No Sparkle: the App Store flavour neither links nor fetches it.
+      - name: Build the App Store flavour and run its self-checks
+        run: |
+          mkdir -p .build/mas-evidence
+          ./build.sh --mas --quick 2>&1 | tee .build/mas-evidence/selftest.log
+      - name: Keep the log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mas-evidence
+          path: .build/mas-evidence
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

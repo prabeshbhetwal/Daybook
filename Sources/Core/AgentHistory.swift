@@ -584,10 +584,6 @@ enum AgentHistory {
         return DurationText.compact(seconds)
     }
 
-    static func spokenDuration(_ seconds: TimeInterval) -> String {
-        DurationText.spoken(in: durationPhrase(seconds))
-    }
-
     static func returnHeadline(_ summary: AgentHistoryReturnSummary) -> String {
         guard let anchor = summary.anchor else {
             return "Last away or lock unknown"

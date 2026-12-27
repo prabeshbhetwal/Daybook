@@ -28,10 +28,13 @@ Daybook keeps declared work and observed app use separate:
 - You can adjust every away threshold (or set the full-screen prompt to **Never**) in **Settings › Away**.
 
 ### Does Daybook need Accessibility, Input Monitoring, or Screen Recording?
-**No.** Core focus tracking, foreground app timing, idle pauses, breaks, Pomodoro, global shortcuts, and Force Touch trackpad haptics work using standard public macOS APIs with **zero** Accessibility, Input Monitoring, or Screen Recording permissions.
+**No.** Core focus tracking, foreground app timing, idle pauses, breaks, Pomodoro, global shortcuts, and Force Touch trackpad haptics work using standard public macOS APIs with **zero** Accessibility, Input Monitoring, or Screen Recording permissions. Two optional features in the download from GitHub each ask for one: the site signal asks for Accessibility, and haptics on an MX Master 4 mouse ask for Input Monitoring. Both are off until you turn them on.
+
+### Which Macs does the download run on?
+The download from GitHub runs on Macs with Apple silicon (M1 or later) and macOS 14 or later. It does not run on an Intel Mac.
 
 ### Do I need Apple Intelligence to use Daybook?
-**No.** Every core feature — Focus sessions, Today's Story, History, Insights, Goals, Streaks, Awards, Breaks, Pomodoro, Activity Rules, Custom Categories, Dictation, and Backups — works on **macOS 14 or later** (both Apple Silicon and Intel Macs).
+**No.** Every core feature — Focus sessions, Today's Story, History, Insights, Goals, Streaks, Awards, Breaks, Pomodoro, Activity Rules, Custom Categories, Dictation, and Backups — works on **macOS 14 or later**.
 
 Optional on-device AI features (**Ask Daybook `⌘K`**, period review notes, session name suggestions, automatic category suggestions, and History search help) require **macOS 26 or later** on an eligible **Apple Silicon Mac** with **Apple Intelligence** turned on in **System Settings › Apple Intelligence & Siri**.
 
@@ -83,7 +86,7 @@ Backups are off until you opt in under **Settings › Privacy & Data › Backups
 
 When reporting an issue, you can help us diagnose it quickly without sharing any private session data:
 
-1. Open Daybook **Settings › About**.
+1. Open Daybook **Settings › About & Updates** (**About** in the App Store edition).
 2. Expand **Troubleshooting & local diagnostics** and click **Copy Diagnostics** (this copies only your Daybook version, macOS version, and local file recovery status — never session names, notes, or app history).
 3. Submit an issue or question using one of the links below:
 

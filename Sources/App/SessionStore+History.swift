@@ -22,16 +22,6 @@ extension SessionStore {
         if found?.id != hoveredSegment?.id { hoveredSegment = found }
     }
 
-    /// Clicking the same segment again closes it: the detail row is a toggle.
-    func selectTimeline(at fraction: Double) {
-        hoverTimeline(at: fraction)
-        if selectedSegment?.id == hoveredSegment?.id {
-            clearTimelineSelection()
-            return
-        }
-        selectedSegment = hoveredSegment
-    }
-
     // MARK: - Sessions of the day
 
     func clearSession() {
@@ -1102,11 +1092,6 @@ extension SessionStore {
         guard replaceSession(workType: canonical.workType, intent: canonical.name,
                              threadID: canonical.threadID) else { return }
         refresh()
-    }
-
-    /// Whether the thread this session belongs to has a stretch running now.
-    func isThreadRunning(_ threadID: UUID) -> Bool {
-        engine.state != .idle && engine.activeThreadID == threadID
     }
 
     /// Whether this session can be continued right now.

@@ -596,26 +596,6 @@ final class AgentActivityModel: ObservableObject {
     }
     #endif
 
-    /// Descriptive live status for one adapter row (preserved for tests & diagnostics).
-    func adapterStatusText(for id: String, at moment: Date? = nil) -> String {
-        guard isAdapterEnabled(id) else { return "Off" }
-        let at = moment ?? now()
-        let waiting = engine.waitingSessionCount(forAdapterID: id)
-        let active = engine.activeSessionCount(forAdapterID: id)
-        if waiting > 0 {
-            return waiting == 1 ? "Needs attention (1 waiting)" : "Needs attention (\(waiting) waiting)"
-        }
-        if active > 0 {
-            return active == 1 ? "1 session working" : "\(active) sessions working"
-        }
-        if let last = engine.lastEventDate(forAdapterID: id) {
-            let age = max(0, at.timeIntervalSince(last))
-            if age < 60 { return "Active · last event just now" }
-            return "Ready · last event \(Tokens.duration(age)) ago"
-        }
-        return isListening ? "Listening · no events yet" : "Enabled"
-    }
-
     #if !MAS_BUILD
     func manualCommand(for id: String) -> String {
         let resolvedInstaller = installer ?? AgentAdapterInstaller()
@@ -633,10 +613,6 @@ final class AgentActivityModel: ObservableObject {
         guard !command.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(command, forType: .string)
-    }
-
-    func copySetupInstructions(for id: String) {
-        copyManualCommand(for: id)
     }
     #endif
 
@@ -717,22 +693,6 @@ final class AgentActivityModel: ObservableObject {
             publishState()
         }
         return outcome
-    }
-
-    @discardableResult
-    func ingestRawData(_ data: Data) -> Int {
-        switch AgentAdapterRawEnvelope.normalizeIncoming(data, fallbackTimestamp: now()) {
-        case .success(let events):
-            var applied = 0
-            for event in events {
-                if engine.ingest(event) == .applied { applied += 1 }
-            }
-            if applied > 0 { publishState() }
-            return applied
-        case .failure:
-            rejectedEventCount += 1
-            return 0
-        }
     }
 
     /// Called from Daybook's single existing 1 Hz ticker (`SessionStore.runTick`).

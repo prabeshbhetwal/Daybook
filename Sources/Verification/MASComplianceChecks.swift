@@ -328,10 +328,10 @@ enum MASComplianceChecks: CheckSuite {
             expect(disclosure.sections.map(\.id) == ["stored-locally", "learning-and-files", "leaves-this-mac"],
                    "MAS_BUILD privacy disclosure must omit Site signal and AI coding tools, got \(disclosure.sections.map(\.id))",
                    &problems)
-            expect(disclosure.sections.last?.subtitle == "Two things only"
+            expect(disclosure.sections.last?.subtitle == "Four things, each optional"
                    && !disclosure.storageDetail.contains("GitHub")
                    && !disclosure.storageDetail.contains("Sparkle"),
-                   "MAS_BUILD privacy disclosure must state Two things only with zero GitHub/Sparkle mentions", &problems)
+                   "MAS_BUILD privacy disclosure must list four things with zero GitHub/Sparkle mentions", &problems)
             let tourText = FirstRunScript.chapters.flatMap(\.cards)
                 .map { [$0.sentence, $0.body, $0.note ?? ""].joined(separator: " ") }
                 .joined(separator: " ")

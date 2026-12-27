@@ -25,14 +25,6 @@ final class ShortcutRecordingCoordinator {
         activeID = nil
         cancelActive = nil
     }
-
-    func cancelCurrent() {
-        guard activeID != nil else { return }
-        let cancel = cancelActive
-        activeID = nil
-        cancelActive = nil
-        cancel?()
-    }
 }
 
 /// Manages local key/mouse event monitors and window/app focus observers for a

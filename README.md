@@ -16,8 +16,13 @@ their history.
 ![Today's story in Daybook: a running session at the top, opened to show its recorded app use, then a lunch break, a meeting, earlier work and gaps marked Not recorded, with the daily goal, app use, rhythm and streak in the rail beside it](docs/screenshots/day-story.png)
 
 **[Download Daybook](https://github.com/prabeshbhetwal/Daybook/releases/latest/download/Daybook.dmg)**
-for macOS 14 or later. Free and open source under the MIT licence. Your record
-stays local by default. You decide whether to share any of it.
+for a Mac with Apple silicon on macOS 14 or later. It does not run on an Intel
+Mac. Free and open source under the MIT licence. Your record stays local by
+default. You decide whether to share any of it.
+
+**Before you open it:** Daybook is not notarised by Apple, so macOS stops it the
+first time and says it cannot check it for malware.
+[How to open it](#install-and-update).
 
 ## The everyday problems it solves
 
@@ -31,7 +36,7 @@ problems. Daybook was built around them.
 | **Stepping away** | A coffee, a chat with a colleague, a school pickup: the tracker either counts it as work or throws the whole session away. | A short absence is left out without a question. After a longer one, Daybook asks when you come back: a break, work, away, or a fresh start. Nothing is counted as focus unless you say it was work. |
 | **Context switching** | A "coding" hour that was really half chat and half browsing reads the same as an hour of deep work. | Each session shows what its time was spent on, category by category, with interleaved work kept visible as peer branches rather than hidden under one app. A session that held two pieces of work can be split in two, and merged back. |
 | **No honest record of the day** | By evening you cannot say where the day went, and a spreadsheet of app names does not help. | Today reads as a story, in order, with breaks and gaps in their places. History keeps every day, week, month and year, and you can search it or ask it questions in plain words. |
-| **Trackers that watch too much** | Many trackers upload everything you do to a server, read window titles or take screenshots. | There is no account and no server. Daybook notes which app is in front and for how long, never what is in it. Its AI features run on your Mac and send nothing away. |
+| **Trackers that watch too much** | A tracker may upload what you do to a server, read window titles or take screenshots. | There is no account and no server. Daybook notes which app is in front and for how long, never what is in it. Its AI features run on your Mac and send nothing away. |
 
 ## How it works, in plain words
 
@@ -65,7 +70,7 @@ trade, and Daybook makes a different one.
 | Kind of app | What that approach gives up | What Daybook does instead |
 |---|---|---|
 | A manual start and stop timer | It counts everything between start and stop. A lunch with the timer left running becomes an hour of work unless you remember to fix it. | You still start sessions yourself, but after a quiet spell with no keyboard, mouse or trackpad, the session pauses from your last touch. A short absence is left out; after a longer one, Daybook asks when you come back whether it was a break, work, or time to leave out. |
-| An automatic tracker that logs every app | It records everything and leaves the sorting to you, and an app being in front is taken as you working in it. | Daybook records app use too, but keeps it apart from the sessions you declare and never adds the two together. A session's figures come from what was recorded, and the day reads as a story, not a table. |
+| An automatic tracker that logs every app | Sorting the record is usually left to you, and an app being in front is easily read as you working in it. | Daybook records app use too, but keeps it apart from the sessions you declare and never adds the two together. A session's figures come from what was recorded, and the day reads as a story, not a table. |
 | A cloud time tracker built for teams and billing | Other services may require a central account for time records. | Daybook stores your history locally. You can exchange completed sessions between your own Macs or share daily totals with a team through folders you control. |
 
 Behind those choices is one rule: evidence comes before interpretation.
@@ -177,7 +182,7 @@ Daybook keeps these measures apart and names each one on screen:
   quietly without counting them as active time. Long multi-hour days group into
   collapsible chapters (Late night, Morning, Afternoon, Evening) so the timeline
   stays readable in History as well as Today. Right-clicking any app row jumps
-  straight to Settings › App categories for that app, and See Full Report stays
+  straight to Settings › App Categories for that app, and See Full Report stays
   one click away in the session footer.
 - Click the pencil beside an open session's title to rename it or change its
   category directly underneath the title; edits apply to that stretch without
@@ -275,12 +280,12 @@ Daybook keeps these measures apart and names each one on screen:
 - Every Settings panel has a small circled "i" in its corner. Click it, or
   press Space or Return on it, and a card names each control in that panel and
   says what it changes, in plain words, with an example.
-- Settings has seven pages (General, Sessions, Activities, Away, Breaks,
-  Privacy & Data, and About & Updates) and a search that finds any control.
-  Each setting sits on the page named for what it changes: how Daybook looks
-  and sounds is General, how a session starts, ends and counts is Sessions,
-  and what Daybook records, reads, keeps and backs up is Privacy & Data.
-- Settings › Activities opens on App categories, the single place to review and
+- Settings groups its pages under App, Focus, Intelligence and Daybook, with
+  Focus split into Tracking and Rhythm, and its search finds any control. Each setting sits on the page named
+  for what it changes: Sessions & Goals is how a session counts, Away is what
+  happens when you step away, and Privacy & Data is what Daybook records, reads,
+  keeps and backs up.
+- Settings › App Categories is the single place to review and
   change what kind of work each app counts as (filtered by Recently used,
   Changed by you or All apps, including non-`/Applications` apps Daybook
   observed). When Daybook notices repeated co-usage patterns or confirmed
@@ -314,7 +319,8 @@ Daybook keeps these measures apart and names each one on screen:
 
 ### Sync and Sharing
 
-Open **Navigate › Sync and Sharing**. For personal sync, choose a private
+Open **Settings › Privacy & Data** and its **Sync and Sharing** panel. For
+personal sync, choose a private
 folder in iCloud Drive or another provider on both Macs. Preview the completed
 sessions, choose whether to include notes, then confirm. On the other Mac,
 review the incoming changes and conflicts before importing. Files are readable
@@ -361,8 +367,8 @@ In short:
 | **Local by default** | Your working history, notes, goals and settings live on your Mac. No account or analytics. |
 | **What Daybook looks at** | Which app is in front, for how long, and how many keys, clicks and scrolls happen, never which ones. To notice an app working for you, how much each app you used is sending or computing. Never what you type, what is on screen, window titles or page content. |
 | **What the on-device AI sees** | For Ask, review notes and name suggestions: your own history, on the Mac. For a category suggestion: only minutes per kind of activity, how deep the work was, up to two app names, the kind of site if the site signal is on, and your category names. Nothing is sent anywhere. |
-| **What can leave the Mac** | Update checks, dictation that needs Apple’s servers, backups, exports and the sync or team files you explicitly send to a shared folder. |
-| **Special permissions** | None, unless you turn on the optional site signal, which is off by default. |
+| **What can leave the Mac** | Backups and exports, personal sync and team files you send, the update check, and dictation that needs Apple’s servers. Each is optional. |
+| **Special permissions** | None by default. The site signal asks for Accessibility, and haptics on an MX Master 4 mouse ask for Input Monitoring. Both are off until you turn them on. |
 
 The details:
 
@@ -399,14 +405,20 @@ The details:
   is never offered another category. A choice you have not made again for 90
   days stops being suggested, and is dropped the next time the file is saved.
   Backups include the file.
-- **What can leave the Mac**, and only these:
-  - The update check asks GitHub for the latest version. It sends the version
-    number you have. You can turn it off in Settings.
-  - Dictating a note uses Apple's speech recognition, which runs on the Mac
-    where your language supports that and otherwise may send the audio to
-    Apple.
-  - Backups, if you turn them on and choose iCloud Drive, are uploaded to your
-    own iCloud account.
+- **What can leave the Mac**, and only these, each of them optional:
+  - **Backups and exports:** Backups you turn on or make with Back Up Now, and
+    exports you save, go to iCloud Drive or a folder you choose. A synced or
+    network folder carries them further.
+  - **Personal sync:** Completed sessions are written to a folder you choose
+    each time you confirm a send. Notes go only if you include them.
+  - **Team summaries:** Your display name, daily totals and session counts are
+    written to a shared folder each time you confirm a send. Category names go
+    only if you include them.
+  - **Update check:** Daybook asks GitHub for the latest version, sending its
+    own version number, and downloads updates from there. You can turn the
+    check off.
+  - **Dictation:** Uses Apple's speech recognition, which may send the audio to
+    Apple when this Mac cannot recognise your language itself.
 - **On-device AI stays on the device.** Ask, review notes, name suggestions and
   History's search run on the Mac, and your questions, history and answers are
   not sent anywhere.
@@ -432,11 +444,12 @@ The details:
   proposed again, and the last 50 comparisons of an answer with your own choice.
   It holds no session name, note, window title or address. Backups include the
   file.
-- **No special access unless you turn on the site signal.** Daybook asks for no
-  Accessibility, Automation, Screen Recording or Input Monitoring permission;
-  it tells when you are away from system counters, not from what you type. The
-  one exception is the site signal in Settings › Privacy & Data, off by default. If
-  you turn it on, Daybook asks for Accessibility to read the address of the
+- **No special access by default.** Daybook never asks for Automation or Screen
+  Recording, and it tells when you are away from system counters, not from what
+  you type. Two optional features ask for one permission each. The site signal,
+  off by default, asks for Accessibility. Haptics on an MX Master 4 mouse, off by
+  default, asks for Input Monitoring. The site signal is in Settings › Privacy &
+  Data. If you turn it on, Daybook asks for Accessibility to read the address of the
   front tab in the browsers you choose, keeps only what kind of site it is
   (video, documentation, social and so on) and discards the address
   immediately. It never reads page titles or page content and never queries any
@@ -445,7 +458,8 @@ The details:
   Remember sites, and only the ones you add. Turning the signal off stops
   reads at once, and no site kind is noted after the half-minute you are in.
   The switch stays unavailable on a version of macOS until the signal
-  has been tested there. The prompts you may see are for notifications (at
+  has been tested there. Daybook does not tell private windows apart: in an app
+  you tick, a private window is read like any other. The prompts you may see are for notifications (at
   first launch, for break reminders) and for the microphone and speech
   recognition (only when you dictate a note). Open at login, if you turn it
   on, adds a login item.
@@ -468,6 +482,8 @@ project's key. Every version is listed on the
 
 ## Requirements
 
+- A Mac with Apple silicon (M1 or later). The download does not run on an Intel
+  Mac.
 - macOS 14 or later.
 - Ask and the other on-device AI features need macOS 26 or later on a Mac that
   supports on-device AI. Everything else works without them.
@@ -506,8 +522,8 @@ back.
 ### I was watching a long build or an AI agent. Does that count?
 
 It can. Daybook notices when an app you used this session keeps sending or
-computing, or an agent can tell it directly. Settings › Away chooses whether
-that time is tracked separately (the default), counted with your time (up to an
+computing, or an agent can tell it directly. Settings › AI & Agents chooses
+whether that time is tracked separately (the default), counted with your time (up to an
 unattended limit), paused without asking, or treated as time away.
 
 ### Do I need Apple Intelligence?
@@ -546,15 +562,17 @@ Xcode project: one build script compiles every file under `Sources/` with
 
 ## How it is verified
 
-- **2067 headless checks** run from the app binary itself (`--selftest`). They
+- **More than 2,000 headless checks** run from the app binary itself (`--selftest`). They
   use an injected clock, isolated preferences and temporary archives, so they
   cover session state transitions, cross-midnight clipping, wake and presence
   handling, persistence failures, accuracy epochs, corrections and Undo,
   accessibility targets, settings effects and where rendered controls and
   edges actually land, without touching real data.
-- **Every push and pull request** runs the same checks on GitHub Actions on
-  macOS 26, in UTC and again in Sydney and Berlin time ([`check.yml`](.github/workflows/check.yml)),
-  so they hold in a clean environment and across time zones.
+- **Every pull request and push to `main`** runs the checks on GitHub Actions on
+  macOS 26: the optimised build that ships in UTC, and again in Sydney and Berlin
+  time ([`check.yml`](.github/workflows/check.yml)), so they hold in a clean
+  environment and across time zones. Changes to documentation alone are not
+  checked there.
 - **A snapshot matrix** renders every surface in light, dark and system
   appearance through offscreen AppKit hosting, with real native controls, for
   visual review (`--snapshot`). The screenshots above come from it, drawn from
@@ -579,7 +597,7 @@ Xcode project: one build script compiles every file under `Sources/` with
 **Absence without guessing.** Locks, sleep and idle time end in a decision:
 break, working, away or start fresh. While a decision is open, every other
 session action routes back to it, including the global hotkey. Corrections
-(rename, change type, re-answer an away) never move time boundaries, survive
+(rename, change category, re-answer an away) never move time boundaries, survive
 relaunch, and can be undone field by field; renaming or recategorising a
 stretch isolates that stretch from earlier ones while keeping prior away-time
 credits undoable.
@@ -651,19 +669,21 @@ with `sample`, build once with `FC_KEEP_SYMBOLS=1 ./build.sh`.
 The first build downloads Sparkle 2.10.0 into `.build/vendor` and checks it
 against a pinned SHA-256.
 
-The app is ad-hoc signed and not notarised. `scripts/release.sh <version>`
+A release is signed with a certificate made on the release Mac and is not
+notarised. `scripts/release.sh <version>`
 runs the checks, builds, signs the update and publishes it to
 [GitHub Releases](https://github.com/prabeshbhetwal/Daybook/releases) with its
 feed and `Daybook.dmg` for new installs; installed copies update through
 Sparkle and accept only updates signed with the project's EdDSA key, which
-stays in the Keychain.
+stays in the Keychain. Keep a copy of that key and of the signing certificate:
+[docs/release-keys.md](docs/release-keys.md) says how.
 
 Builds that replace the local app take a lock at `.build/promotion.lock`, so a
 second build waits its turn. If a build is killed outright, remove that
 directory once no build is running.
 
-The binary also has review modes (`--gallery`, `--snapshot`,
-`--fixture-window`, `--onboarding`), described in
+A local build also has review modes (`--gallery`, `--snapshot`,
+`--fixture-window`, `--onboarding`), left out of a released one and described in
 [docs/usage.md](docs/usage.md#review-modes).
 
 ## Architecture

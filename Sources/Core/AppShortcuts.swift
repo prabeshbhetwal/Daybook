@@ -371,14 +371,6 @@ final class AppShortcutCatalog: ObservableObject {
         return any
     }
 
-    func allResolved() -> [AppShortcutAction: AppShortcut?] {
-        var result: [AppShortcutAction: AppShortcut?] = [:]
-        for action in AppShortcutAction.allCases {
-            result[action] = shortcut(for: action)
-        }
-        return result
-    }
-
     /// Appends the bound shortcut glyphs in parentheses, or returns `base`
     /// cleanly without empty parentheses when the shortcut has been cleared.
     /// Preserves a trailing full stop so sentence tooltips stay grammatical.

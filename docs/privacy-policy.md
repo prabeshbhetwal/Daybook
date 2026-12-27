@@ -1,7 +1,7 @@
 # Daybook Privacy Policy
 
-**Last updated:** 20 December 2026
-**Applies to:** Daybook for macOS (Mac App Store edition)
+**Last updated:** 28 December 2026
+**Applies to:** Daybook for macOS, both the Mac App Store edition and the download from GitHub. Where the two differ, this policy says so.
 
 Daybook stores your working history on your Mac. You choose whether to copy it elsewhere. Daybook has **no user accounts, developer servers, analytics, telemetry, advertising or third-party tracking SDKs**.
 
@@ -12,9 +12,10 @@ Daybook stores your working history on your Mac. You choose whether to copy it e
 | Topic | How Daybook handles it |
 |---|---|
 | **Data collected by the developer** | **None.** Daybook does not collect, receive, sell, or share any personal data. |
-| **Where your data lives** | Daybook’s local sandboxed Application Support container and preferences, plus copies you send to folders you select. |
-| **What Daybook observes** | Public macOS foreground-app names/identifiers, session durations, and aggregate input activity counters — **never** what you type, never screenshots, never window titles, and never web addresses. |
-| **What can leave your Mac** | Backups and exports, personal sync files, team summaries and dictation for languages that require Apple’s servers. Each is optional. |
+| **Where your data lives** | Daybook’s Application Support folder and preferences on your Mac (sandboxed in the App Store edition), plus copies you send to folders you select. |
+| **What Daybook observes** | Public macOS foreground-app names/identifiers, session durations, and aggregate input activity counters — **never** what you type, never screenshots and never window titles. No web address is read unless you turn on the site signal in the download from GitHub, and none is ever kept. |
+| **What can leave your Mac** | Backups and exports, personal sync files, team summaries, dictation for languages that require Apple’s servers and, in the download from GitHub, the update check. Each is optional. |
+| **Optional permissions** | Microphone and Speech Recognition for dictation. The download from GitHub can also ask for Accessibility (site signal) and Input Monitoring (MX Master 4 haptics). |
 | **On-device AI** | Strictly **on-device** via Apple's `FoundationModels` framework (macOS 26 or later on eligible Apple Silicon Macs). Nothing leaves your Mac. |
 
 ---
@@ -41,12 +42,14 @@ Daybook uses only standard, public macOS APIs to keep your time record honest:
 - **Active vs. idle detection:** Uses `CGEventSource` system idle timers and aggregate event counters to count *how many* key presses, clicks, or scrolls occurred — **never** which keys were pressed, what was typed, or where you clicked.
 - **Watching detection:** Uses public `IOKit` power-assertion metadata (`IOPMCopyAssertionsByProcess`) to distinguish passive media watching or calls from active keyboard work.
 
-In the Mac App Store edition, Daybook:
+In both editions, Daybook:
 
 - Does **not** perform keylogging or read text inside other apps.
 - Does **not** capture your screen or record video.
-- Does **not** read window titles, document contents, or browser URLs.
-- Does **not** request Accessibility, Input Monitoring, or Screen Recording permissions.
+- Does **not** read window titles or document contents.
+- Does **not** request Screen Recording or Automation permissions.
+
+The Mac App Store edition also reads no web addresses and never asks for Accessibility or Input Monitoring. The download from GitHub does either only for the optional features in section 4.
 
 You can turn off foreground app-usage recording at any time in **Settings › Privacy & Data › Record app use**.
 
@@ -55,6 +58,16 @@ You can turn off foreground app-usage recording at any time in **Settings › Pr
 ## 3. Optional Services and Sharing
 
 Daybook works offline by default. You can choose to use these features.
+
+### What can leave your Mac
+
+Each of these is optional. The update check is in the download from GitHub only.
+
+- **Backups and exports:** Backups you turn on or make with Back Up Now, and exports you save, go to iCloud Drive or a folder you choose. A synced or network folder carries them further.
+- **Personal sync:** Completed sessions are written to a folder you choose each time you confirm a send. Notes go only if you include them.
+- **Team summaries:** Your display name, daily totals and session counts are written to a shared folder each time you confirm a send. Category names go only if you include them.
+- **Update check:** Daybook asks GitHub for the latest version, sending its own version number, and downloads updates from there. You can turn the check off.
+- **Dictation:** Uses Apple's speech recognition, which may send the audio to Apple when this Mac cannot recognise your language itself.
 
 ### a. Optional Backups (iCloud Drive or Custom Folder)
 
@@ -93,7 +106,19 @@ If you click the microphone button inside a session note editor to dictate a not
 
 ---
 
-## 4. Optional On-Device AI
+## 4. Only in the Download from GitHub
+
+The Mac App Store edition has none of the following.
+
+- **Update check:** once a week by default, Daybook asks GitHub whether a newer version exists. GitHub receives the request, including the version you have and your IP address, under GitHub's privacy statement. Change how often, or turn it off, in **Settings › About & Updates**.
+- **Site signal:** The site signal, off by default, asks for Accessibility. It reads the address of the front tab in the apps you confirm, keeps only the kind of site, discards the address and never reads page titles or page content. A site's name is kept only when you add it under Remember sites, never one Daybook knows as banking, health, government, sign-in or adult. Daybook does not tell private windows apart: in an app you tick, a private window is read like any other.
+- **MX Master 4 haptics:** Haptics on an MX Master 4 mouse, off by default, asks for Input Monitoring. Daybook uses it to find the mouse's haptic motor and send it pulses, and keeps nothing it reads from the mouse.
+- **Apps working for you:** while a session is quiet, Daybook can read how many bytes each app used in the session has sent and how much processor time it took, to tell a running build or agent from an empty chair. It never reads what was sent. These readings stay on your Mac. Turn it off in **Settings › AI & Agents**.
+- **AI coding tools:** off by default. When you connect a tool, Daybook adds a small read-only observer to that tool's local configuration (removed when you turn it off) and keeps only the tool name, anonymous session markers, status times and optional workspace names, for 90 days. Prompts, commands, tool inputs and outputs, transcripts, screenshots and credentials are discarded.
+
+---
+
+## 5. Optional On-Device AI
 
 On eligible Apple Silicon Macs running **macOS 26 or later** with **Apple Intelligence** turned on in System Settings, Daybook offers optional on-device AI features powered exclusively by Apple's local `FoundationModels` framework:
 
@@ -102,11 +127,11 @@ On eligible Apple Silicon Macs running **macOS 26 or later** with **Apple Intell
 - **Name and category suggestions:** Suggests session titles or categories based on local activity summaries.
 - **History search assistance:** Helps translate natural-language time phrases into local History search filters.
 
-All on-device AI processing runs **strictly locally on your Mac**. AI processing sends no prompts, histories, notes or responses off your device. You can disable all on-device AI features at any time in **Settings › On-Device AI** (or in macOS System Settings).
+All on-device AI processing runs **strictly locally on your Mac**. AI processing sends no prompts, histories, notes or responses off your device. You can disable all on-device AI features at any time in **Settings › AI & Agents › On-device AI** (or in macOS System Settings).
 
 ---
 
-## 5. Data Retention, Control, and Deletion
+## 6. Data Retention, Control, and Deletion
 
 You can manage the local history and any separate backups, exports or shared copies.
 
@@ -117,19 +142,19 @@ You can manage the local history and any separate backups, exports or shared cop
 
 ---
 
-## 6. Children's Privacy
+## 7. Children's Privacy
 
 Daybook does not collect personal information from anyone, including children under the age of 13 (or the equivalent minimum age in your jurisdiction).
 
 ---
 
-## 7. Changes to This Policy
+## 8. Changes to This Policy
 
 If Daybook's privacy practices ever change, this policy will be updated with a new **Last updated** date before any change takes effect.
 
 ---
 
-## 8. Contact
+## 9. Contact
 
 If you have questions about this privacy policy or how Daybook handles data on your Mac, please open a discussion or issue on the official Daybook repository:
 
