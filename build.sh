@@ -332,12 +332,29 @@ fi
 # -Osize over -O: the code section is 41% smaller and the self-tests run no
 # slower (measured 2026-09-30: 17.0s against 19.4s), so there is nothing to
 # trade. The app is idle-bound; its speed is in what it does not do per tick.
-OPTIMISATION=(-Osize -whole-module-optimization)
 if [ "${QUICK}" -eq 1 ]; then
-  OPTIMISATION=(-Onone -enable-batch-mode -j "$(sysctl -n hw.ncpu)")
-fi
+  # One object per file in a folder of its own, then a separate link: the
+  # driver's temporary objects are gone by the time a combined run links.
+  OBJECTS_DIR="${STAGE_ROOT}/objects"
+  mkdir -p "${OBJECTS_DIR}"
+  ABSOLUTE_SOURCES=()
+  for source_file in "${SOURCE_FILES[@]}"; do
+    ABSOLUTE_SOURCES+=("${PROJECT_DIR}/${source_file}")
+  done
+  FRAMEWORK_FLAGS=()
+  [ -z "${SPARKLE_DIR}" ] || FRAMEWORK_FLAGS=(-F "${SPARKLE_DIR}")
+  (cd "${OBJECTS_DIR}" && swiftc -c -Onone -enable-batch-mode -j "$(sysctl -n hw.ncpu)" \
+    -module-name "${APP_NAME}" -swift-version 5 -warnings-as-errors -parse-as-library \
+    -target "${TARGET_TRIPLE}" \
+    ${SWIFTC_DEFINE_FLAGS[@]+"${SWIFTC_DEFINE_FLAGS[@]}"} \
+    ${FRAMEWORK_FLAGS[@]+"${FRAMEWORK_FLAGS[@]}"} \
+    "${ABSOLUTE_SOURCES[@]}")
+  swiftc -target "${TARGET_TRIPLE}" "${LINK_FLAGS[@]}" \
+    -o "${BINARY}" "${OBJECTS_DIR}"/*.o
+else
 swiftc \
-  "${OPTIMISATION[@]}" \
+  -Osize \
+  -whole-module-optimization \
   -swift-version 5 \
   -warnings-as-errors \
   -parse-as-library \
@@ -346,6 +363,7 @@ swiftc \
   "${LINK_FLAGS[@]}" \
   -o "${BINARY}" \
   "${SOURCE_FILES[@]}"
+fi
 
 if ! wait "${CORE_CHECK}"; then
   echo "error: Sources/Core does not compile on its own; move what it needs into Core" >&2
