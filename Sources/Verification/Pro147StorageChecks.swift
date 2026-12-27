@@ -1093,7 +1093,9 @@ enum Pro147StorageChecks: CheckSuite {
             expect(three.hasPrefix("3 days, 5 – 9 Oct, "), "a summary reads “\(three)”", &problems)
             let one = detail(["2026-10-05"])
             expect(one.contains("5 October") && !one.contains("–"), "one day reads “\(one)”", &problems)
-            expect(SharingWorkspaceModel.whoCanRead(DataBackup.iCloudDriveRoot.path).contains("until you share")
+            // The folder may be shared already, and Daybook cannot see that.
+            let cloud = SharingWorkspaceModel.whoCanRead(DataBackup.iCloudDriveRoot.path)
+            expect(cloud.contains("already shared with") && !cloud.contains("Only you")
                    && !SharingWorkspaceModel.whoCanRead(folder().path).contains("iCloud"), "the text on who can read a summary is wrong", &problems)
             return problems
         }

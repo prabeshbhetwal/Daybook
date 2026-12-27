@@ -663,7 +663,7 @@ final class SharingWorkspaceModel: ObservableObject {
     /// Saving a summary does not show it to anyone: the folder's own sharing does.
     static func whoCanRead(_ path: String) -> String {
         SharingWorkspaceFiles.isICloudDrive(URL(fileURLWithPath: path, isDirectory: true))
-            ? "Only you can open it in your iCloud Drive until you share the “\(SharingWorkspace.teamFolderName)” folder with your teammates in Finder."
+            ? "Anyone the “\(SharingWorkspace.teamFolderName)” folder in your iCloud Drive is already shared with can open it. To add a teammate, share that folder with them in Finder."
             : "Teammates can read it once they can open this folder."
     }
 
