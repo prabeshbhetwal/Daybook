@@ -495,6 +495,7 @@ final class AgentActivityModel: ObservableObject {
                 preferences.setEnabled(true, for: candidate.id)
             } else {
                 let wasActive = enabledAdapterIDs.contains(candidate.id) || candidate.alreadyConfigured
+                    || errors[candidate.id] != nil
                 errors[candidate.id] = wasActive ? removeObserver(from: candidate.id) : nil
                 preferences.setEnabled(false, for: candidate.id)
                 engine.clearLiveState(forAdapterID: candidate.id)
@@ -518,7 +519,8 @@ final class AgentActivityModel: ObservableObject {
         let autoIDs = AgentAdapterRegistry.descriptors.filter(\.supportsAutomaticSetup).map(\.id)
         var errors: [String: String] = [:]
         for id in autoIDs {
-            if let installer, enabledAdapterIDs.contains(id) || installer.isConfigured(adapterID: id) {
+            if let installer, enabledAdapterIDs.contains(id) || installErrors[id] != nil
+                || installer.isConfigured(adapterID: id) {
                 errors[id] = removeObserver(from: id)
             }
         }
@@ -801,7 +803,8 @@ final class AgentActivityModel: ObservableObject {
         return archive.anonymized(engine.intervals(at: moment) + open)
     }
 
-    /// Samples on the existing presence tick, during a session or outside one. SQLite is read off the main thread and a late answer cannot
+    /// Samples on the existing presence tick, during a session or outside
+    /// one. SQLite is read off the main thread and a late answer cannot
     /// revive evidence cleared by a lock, sleep, or a disabled connection.
     func t3WorkingSince(at moment: Date, observe: Bool) -> Date? {
         #if !MAS_BUILD

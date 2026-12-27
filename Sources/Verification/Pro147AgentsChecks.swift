@@ -540,6 +540,9 @@ enum Pro147AgentsChecks: CheckSuite {
                        "\(name): a refused disconnect names the file, got \(model.installErrors)", &problems)
                 let after = try Data(contentsOf: config)
                 expect(after == commented, "\(name): the file is left alone", &problems)
+                model.beginSetup(purpose: .chooseTools)
+                model.confirmSetup()
+                expect(!model.installErrors.isEmpty, "\(name): saving the sheet again keeps the message", &problems)
                 try working.write(to: config)
                 model.disconnect("claude-code")
                 expect(model.installErrors.isEmpty && !installer.isConfigured(adapterID: "claude-code"),
