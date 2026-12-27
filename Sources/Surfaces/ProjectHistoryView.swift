@@ -104,7 +104,7 @@ struct ProjectHistoryView: View {
             focus = nil
         }
         .confirmationDialog(deleteTitle, isPresented: $confirmingDelete) {
-            Button("Delete project", role: .destructive, action: confirmDelete)
+            Button("Delete Project", role: .destructive, action: confirmDelete)
             Button("Keep", role: .cancel) {}
         } message: {
             Text(deleteMessage)
@@ -156,7 +156,7 @@ struct ProjectHistoryView: View {
                     .focused($focus, equals: .newProject)
                     .accessibilityLabel("New project name")
                     .onSubmit(createProject)
-                Button("Create project", action: createProject)
+                Button("Create Project", action: createProject)
                     .keyboardShortcut("n", modifiers: [.command])
                     .disabled(model.isReadOnly || ProjectHistoryText.cleaned(form.newProjectName, limit: ProjectHistoryLimits.name) == nil)
                     .accessibilityLabel("Create project")
@@ -219,10 +219,12 @@ struct ProjectHistoryView: View {
                         }
                         .padding(Tokens.Space.m)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(selectedProjectID == project.id ? Tokens.Colour.elevated : Tokens.Colour.surface,
-                                    in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+                        .background(selectedProjectID == project.id ? Tokens.Colour.focus.opacity(0.12) : Color.clear)
+                        .background(Tokens.Colour.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.nested))
                     .accessibilityLabel(project.archived ? "\(project.name), archived" : project.name)
                     .accessibilityAddTraits(selectedProjectID == project.id ? [.isSelected] : [])
                     .accessibilityHint("Shows this project's sessions, work, notes and totals")
@@ -329,12 +331,12 @@ struct ProjectHistoryView: View {
                             .font(Tokens.Typography.body)
                             .foregroundStyle(StoryStyle.supportingInk)
                         HStack(spacing: Tokens.Space.s) {
-                            Button("Add all") {
+                            Button("Add All") {
                                 attempt(.suggestions, store.acceptProjectSuggestions(group.suggestions))
                             }
                             .disabled(model.isReadOnly || model.selectedProjectArchived)
                             .accessibilityLabel("Add all \(group.suggestions.count) sessions named \(group.sessionName)")
-                            Button("Dismiss all") {
+                            Button("Dismiss All") {
                                 attempt(.suggestions, store.dismissProjectSuggestions(group.suggestions))
                             }
                             .disabled(model.isReadOnly)
@@ -409,7 +411,7 @@ struct ProjectHistoryView: View {
                     sessionRow(fact, assigned: false, model: model)
                 }
                 if list.hidden > 0 {
-                    Button("Show \(min(list.hidden, ProjectHistorySessionList.pageSize)) more of \(list.hidden)") {
+                    Button("Show \(min(list.hidden, ProjectHistorySessionList.pageSize)) More of \(list.hidden)") {
                         sessionLimit += ProjectHistorySessionList.pageSize
                     }
                     .buttonStyle(StoryLinkStyle())
@@ -483,7 +485,7 @@ struct ProjectHistoryView: View {
             Text("Dated work")
                 .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
-            DatePicker("Work date", selection: workDateBinding, displayedComponents: .date)
+            DatePicker("Date", selection: workDateBinding, displayedComponents: .date)
                 .font(Tokens.Typography.control)
                 .accessibilityLabel("Work date")
             TextField("What was done", text: workTitleBinding)
@@ -506,7 +508,7 @@ struct ProjectHistoryView: View {
                 editActions(edit, \.workEdit, limit: ProjectHistoryLimits.title, at: .work,
                             label: "work") { store.updateProjectWork($0) }
             } else {
-                Button("Add work") {
+                Button("Add Work") {
                     guard let projectID = selectedProjectID else { return }
                     let added = store.addProjectWork(projectID: projectID, date: draft.workDate,
                                                      title: draft.workTitle, detail: draft.workDetail)
@@ -537,7 +539,7 @@ struct ProjectHistoryView: View {
                                edit: ProjectHistoryEdit(id: item.id, date: item.date,
                                                         title: item.title, detail: item.detail),
                                readOnly: model.isReadOnly)
-                    Button("Remove") { pendingRemoval = .work(item.id, item.title) }
+                    Button("Remove…") { pendingRemoval = .work(item.id, item.title) }
                         .disabled(model.isReadOnly)
                         .accessibilityLabel("Remove work \(item.title)")
                 }
@@ -551,13 +553,24 @@ struct ProjectHistoryView: View {
             Text("Notes")
                 .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
-            DatePicker("Note date", selection: noteDateBinding, displayedComponents: .date)
+            DatePicker("Date", selection: noteDateBinding, displayedComponents: .date)
                 .font(Tokens.Typography.control)
                 .accessibilityLabel("Note date")
             TextEditor(text: noteBinding)
                 .font(Tokens.Typography.body)
                 .scrollContentBackground(.hidden)
                 .frame(minHeight: 64.zoomed, maxHeight: 112.zoomed)
+                .overlay(alignment: .topLeading) {
+                    if noteBinding.wrappedValue.isEmpty {
+                        Text("Write a note")
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            // The editor insets its own text by this much.
+                            .padding(.leading, 5.zoomed)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .padding(Tokens.Space.s)
                 .background(StoryStyle.card, in: RoundedRectangle(cornerRadius: Tokens.Radius.well))
                 .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.well)
@@ -572,7 +585,7 @@ struct ProjectHistoryView: View {
                 editActions(edit, \.noteEdit, limit: ProjectHistoryLimits.body, at: .notes,
                             label: "note") { store.updateProjectNote($0) }
             } else {
-                Button("Add note") {
+                Button("Add Note") {
                     guard let projectID = selectedProjectID else { return }
                     let added = store.addProjectNote(projectID: projectID, date: draft.noteDate, text: draft.note)
                     if added { updateDraft { $0.note = "" } }
@@ -597,7 +610,7 @@ struct ProjectHistoryView: View {
                     editButton(\.noteEdit, field: .note, label: "Edit note from \(Tokens.dayLabel(note.date))",
                                edit: ProjectHistoryEdit(id: note.id, date: note.date, title: note.text),
                                readOnly: model.isReadOnly)
-                    Button("Remove") { pendingRemoval = .note(note.id, Tokens.dayLabel(note.date)) }
+                    Button("Remove…") { pendingRemoval = .note(note.id, Tokens.dayLabel(note.date)) }
                         .disabled(model.isReadOnly)
                         .accessibilityLabel("Remove note from \(Tokens.dayLabel(note.date))")
                 }
@@ -611,7 +624,7 @@ struct ProjectHistoryView: View {
             Text("Accomplishments")
                 .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
-            DatePicker("Accomplishment date", selection: accomplishmentDateBinding, displayedComponents: .date)
+            DatePicker("Date", selection: accomplishmentDateBinding, displayedComponents: .date)
                 .font(Tokens.Typography.control)
                 .accessibilityLabel("Accomplishment date")
             TextField("What was finished", text: accomplishmentBinding)
@@ -628,7 +641,7 @@ struct ProjectHistoryView: View {
                 editActions(edit, \.accomplishmentEdit, limit: ProjectHistoryLimits.title, at: .accomplishments,
                             label: "accomplishment") { store.updateProjectAccomplishment($0) }
             } else {
-                Button("Add accomplishment", action: addAccomplishment)
+                Button("Add Accomplishment", action: addAccomplishment)
                     .disabled(model.isReadOnly || selectedProjectID == nil
                               || ProjectHistoryText.cleaned(draft.accomplishment, limit: ProjectHistoryLimits.title) == nil)
                     .accessibilityLabel("Add accomplishment")
@@ -647,7 +660,7 @@ struct ProjectHistoryView: View {
                                label: "Edit accomplishment \(item.title)",
                                edit: ProjectHistoryEdit(id: item.id, date: item.date, title: item.title),
                                readOnly: model.isReadOnly)
-                    Button("Remove") { pendingRemoval = .accomplishment(item.id, item.title) }
+                    Button("Remove…") { pendingRemoval = .accomplishment(item.id, item.title) }
                         .disabled(model.isReadOnly)
                         .accessibilityLabel("Remove accomplishment \(item.title)")
                 }
@@ -663,7 +676,7 @@ struct ProjectHistoryView: View {
             }
             .disabled(readOnly)
             .accessibilityLabel(project.archived ? "Unarchive \(project.name)" : "Archive \(project.name)")
-            Button("Delete project") { confirmingDelete = true }
+            Button("Delete Project…") { confirmingDelete = true }
                 .disabled(readOnly)
                 .accessibilityLabel("Delete project \(project.name)")
         }
@@ -763,7 +776,7 @@ struct ProjectHistoryView: View {
                              limit: Int, at place: Place, label: String,
                              save: @escaping (ProjectHistoryEdit) -> Bool) -> some View {
         HStack(spacing: Tokens.Space.s) {
-            Button("Save changes") {
+            Button("Save Changes") {
                 let saved = save(edit)
                 if saved { updateDraft { $0[keyPath: slot] = nil } }
                 attempt(place, saved)
@@ -839,9 +852,9 @@ struct ProjectHistoryView: View {
     private func figure(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(durations: value)
-                .font(Tokens.Typography.heading.monospacedDigit())
+                .font(Tokens.Typography.figure)
             Text(label)
-                .font(Tokens.Typography.caption)
+                .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
         }
     }
