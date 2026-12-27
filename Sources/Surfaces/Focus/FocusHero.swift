@@ -973,8 +973,6 @@ private struct FocusOperationFailure: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            Label("Change not saved", systemImage: "exclamationmark.triangle")
-                .font(Tokens.Typography.label)
             Text(failure.message)
                 .font(Tokens.Typography.body)
                 .fixedSize(horizontal: false, vertical: true)
@@ -990,12 +988,7 @@ private struct FocusOperationFailure: View {
                     .help("Hide this notice")
             }
         }
-        .padding(Tokens.Space.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Tokens.Colour.attention.opacity(0.10),
-                    in: RoundedRectangle(cornerRadius: Tokens.Radius.well))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Change not saved")
+        .failureNotice("Change not saved")
     }
 }
 
@@ -1004,7 +997,8 @@ private struct FocusOperationFailure: View {
 /// filled; Away and Stop remain quiet secondary choices.
 struct FocusActionButton: View {
     let title: String
-    let symbol: String
+    /// Nil where the words say it already ("+5 min").
+    let symbol: String?
     /// What VoiceOver says when the title reads badly aloud ("+5 min").
     var spoken: String?
     var prominent = false
@@ -1014,12 +1008,14 @@ struct FocusActionButton: View {
     /// Stretches to share a row equally with its neighbours (the menu-bar
     /// popover's secondary action row).
     var fillsWidth = false
+    /// A 1 pt line round it, where its fill alone does not show as a button.
+    var edged = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             FocusActionLabel(title: title, symbol: symbol, prominent: prominent,
-                             iconOnly: iconOnly, fillsWidth: fillsWidth)
+                             iconOnly: iconOnly, fillsWidth: fillsWidth, edged: edged)
         }
         .buttonStyle(PressableStyle())
         .accessibilityLabel(spoken ?? DurationText.spoken(in: title))
@@ -1109,13 +1105,14 @@ struct EqualWidthRow: Layout {
 /// The word-and-symbol pill of a Focus action, for a button or a menu.
 struct FocusActionLabel: View {
     let title: String
-    let symbol: String
+    let symbol: String?
     var prominent = false
     var iconOnly = false
     var fillsWidth = false
+    var edged = false
 
     var body: some View {
-        Label(title, systemImage: symbol)
+        words
             .modifier(IconOnlyIf(iconOnly))
             .font(Tokens.Typography.body.weight(prominent ? .semibold : .regular))
             .lineLimit(1)
@@ -1130,7 +1127,17 @@ struct FocusActionLabel: View {
                                              style: .continuous))
             .foregroundStyle(prominent ? AnyShapeStyle(Tokens.Colour.onFocus)
                                        : AnyShapeStyle(.primary))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+                .strokeBorder(edged ? StoryStyle.line : Color.clear, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+    }
+
+    @ViewBuilder private var words: some View {
+        if let symbol {
+            Label(title, systemImage: symbol)
+        } else {
+            Text(title)
+        }
     }
 
     private var horizontalPadding: CGFloat {

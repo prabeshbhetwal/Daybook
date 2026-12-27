@@ -15,8 +15,8 @@ extension SettingsGroups {
 
     private var goalPanel: some View {
         SurfacePanel(title: "Goal", layout: layout) {
-            preferenceRow("Daily goal", detail: "Counts focus only while you're at the Mac.") {
-                RowMenu("Daily goal", selection: $model.dailyGoal,
+            preferenceRow("Daily focus goal", detail: "Counts focus only while you're at the Mac.") {
+                RowMenu("Daily focus goal", selection: $model.dailyGoal,
                         options: FocusConstants.dailyGoalOptions) { Tokens.duration($0) }
             }
             rowDivider
@@ -88,7 +88,7 @@ extension SettingsGroups {
                 rowDivider
                 Group {
                     toggleRow("Count reading & AI tools with light typing",
-                              detail: "Keeps Coding, Writing & AI and Design apps qualifying while reading or waiting on an AI, and avoids browser media vetoes unless video is playing.",
+                              detail: "Counts reading or waiting for an AI in Coding, Writing & AI and Design apps, even with little typing. Playing video does not count.",
                               isOn: $model.autoSessionsIncludeQuietReading)
                         .disabled(!guessingOn)
                 }
@@ -108,7 +108,7 @@ extension SettingsGroups {
     var tracking: some View {
         SurfacePanel(title: "App use", layout: layout) {
             toggleRow("Record app use",
-                      detail: "Off, Today shows sessions only. Daily goals, break reminders, activity rules and automatic sessions need recorded app use.",
+                      detail: "When off, Today shows sessions only. Daily goals, break reminders, activity rules and automatic sessions need recorded app use.",
                       isOn: $model.isTrackingEnabled)
         }
     }

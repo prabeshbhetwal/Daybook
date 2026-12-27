@@ -83,7 +83,7 @@ extension SettingsGroups {
     }
 
     private static func pomodoroLongBreakDetail(every: Int?) -> String {
-        guard let every else { return "Off, every break is the same length." }
+        guard let every else { return "When off, every break is the same length." }
         return "After every \(Ordinal.text(every)) round, the break is the long one."
     }
 
@@ -241,7 +241,7 @@ extension SettingsGroups {
                     } label: {
                         Label("Play", systemImage: "play.fill")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityLabel("Play the Pomodoro round-end sound")
                     Toggle("Play a sound when a round ends", isOn: $model.pomodoroWorkEndSound)
                         .labelsHidden()

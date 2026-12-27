@@ -117,6 +117,8 @@ struct FocusContinuations: View {
                 FocusContinuationLabel(
                     title: thread.workType.sessionTitle(named: thread.name),
                     detail: threadDetail(thread, apps: apps),
+                    shorterDetails: FocusContinuationDetail.shorter(
+                        category: thread.workType.displayName, app: apps.primary?.appName),
                     action: thread.isRunning ? .current
                         : isSwitching ? .switchTo : .duration(thread.totalWorked),
                     workType: thread.workType, compact: compact)
@@ -155,10 +157,25 @@ struct FocusContinuations: View {
     }
 
     private func threadDetail(_ thread: ThreadSummary, apps: ThreadApps) -> String {
-        var parts = [thread.workType.displayName]
-        if let primary = apps.primary { parts.append(primary.appName) }
-        if thread.segments > 1 { parts.append("\(thread.segments) stretches") }
+        FocusContinuationDetail.full(category: thread.workType.displayName,
+                                     app: apps.primary?.appName, stretches: thread.segments)
+    }
+}
+
+/// A row's second line, whole and then in the order it gives things up where it
+/// does not fit: the count of stretches first, then the app. A name cut to
+/// "Chrome ·…" says less than no name.
+enum FocusContinuationDetail {
+    static func full(category: String, app: String?, stretches: Int) -> String {
+        var parts = [category]
+        if let app { parts.append(app) }
+        if stretches > 1 { parts.append("\(stretches) stretches") }
         return parts.joined(separator: " · ")
+    }
+
+    static func shorter(category: String, app: String?) -> [String] {
+        guard let app else { return [category] }
+        return [category + " · " + app, category]
     }
 }
 
@@ -174,6 +191,7 @@ enum FocusContinuationAction: Equatable {
 private struct FocusContinuationLabel: View {
     let title: String
     let detail: String
+    var shorterDetails: [String] = []
     let action: FocusContinuationAction
     let workType: WorkType
     let compact: Bool
@@ -186,13 +204,21 @@ private struct FocusContinuationLabel: View {
                 Text(title)
                     .font(Tokens.Typography.rowTitle)
                     .lineLimit(1)
-                Text(detail)
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    ForEach(Array(([detail] + shorterDetails).enumerated()), id: \.offset) { _, words in
+                        Text(words).fixedSize()
+                    }
+                    Text(shorterDetails.last ?? detail)
+                }
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .lineLimit(1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(detail)
             }
+            .layoutPriority(1)
             Spacer(minLength: Tokens.Space.s)
-            trailing
+            trailing.fixedSize()
         }
         .padding(.horizontal, Tokens.Space.s)
         .frame(minHeight: compact ? 40.zoomed : 46.zoomed)
@@ -251,8 +277,13 @@ struct FocusBreakLine: View {
     var body: some View {
         let _ = clock.breakCountdown
         if !store.isOnBreak {
-            Label(store.breakLabel,
-                  systemImage: store.isBreakDue ? "figure.walk" : "eye")
+            // Short of room the eye goes and the number stays.
+            ViewThatFits(in: .horizontal) {
+                Label(store.breakLabel,
+                      systemImage: store.isBreakDue ? "figure.walk" : "eye")
+                    .fixedSize()
+                Text(store.breakLabel)
+            }
                 .font(Tokens.Typography.body)
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(store.isBreakDue

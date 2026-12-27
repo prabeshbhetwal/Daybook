@@ -149,11 +149,11 @@ struct AwayAnswerGrid: View {
             Answer(decision: .tookBreak, title: "It Was a Break",
                    caption: "Saved as a break in your day", prominent: true),
             Answer(decision: .mergeTime, title: "I Was Working",
-                   caption: "Count it as work on this session", prominent: false),
+                   caption: "Counted as work in this session", prominent: false),
             Answer(decision: .continueSession, title: "I Was Away",
                    caption: "Left uncounted in your day", prominent: false),
             Answer(decision: .resetTimer, title: "Start Fresh",
-                   caption: "End that session where you left, begin a new one",
+                   caption: "Ends that session, starts a new one",
                    prominent: false)
         ]
     }
@@ -162,7 +162,7 @@ struct AwayAnswerGrid: View {
         VStack(alignment: .leading, spacing: compact ? Tokens.Space.s : Tokens.Space.m) {
             header
             Text(note ?? "Not counted. Your session is still running.")
-                .font(compact ? Tokens.Typography.caption : Tokens.Typography.body)
+                .font(compact ? Tokens.Typography.meta : Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: Tokens.Space.s) {
@@ -181,11 +181,7 @@ struct AwayAnswerGrid: View {
             }
             if onReason != nil { reasonField }
             if let error {
-                let errorShape = RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
                 VStack(alignment: .leading, spacing: 6.zoomed) {
-                    Label("Answer not saved", systemImage: "exclamationmark.triangle")
-                        .font(Tokens.Typography.caption)
-                        .foregroundStyle(Tokens.Colour.danger)
                     Text(error).font(Tokens.Typography.body)
                         .fixedSize(horizontal: false, vertical: true)
                     if let onRetry {
@@ -194,12 +190,7 @@ struct AwayAnswerGrid: View {
                             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                     }
                 }
-                .padding(Tokens.Space.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Tokens.Colour.danger.opacity(0.10), in: errorShape)
-                .overlay(errorShape.strokeBorder(Tokens.Colour.danger.opacity(0.28), lineWidth: 1))
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Answer not saved")
+                .failureNotice("Answer not saved")
             }
         }
         .onChange(of: range?.start) { reason.text = "" }
@@ -275,7 +266,7 @@ struct AwayAnswerGrid: View {
                 .accessibilityLabel("Away \(DurationText.spoken(in: Tokens.duration(away)))")
             if let range {
                 Text(Tokens.timeRange(range.start, range.end))
-                    .font(compact ? Tokens.Typography.caption : Tokens.Typography.body)
+                    .font(compact ? Tokens.Typography.meta : Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .lineLimit(1)
             }

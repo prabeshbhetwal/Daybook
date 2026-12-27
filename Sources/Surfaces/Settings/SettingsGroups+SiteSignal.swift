@@ -156,7 +156,7 @@ private struct SiteSignalPanel: View {
                     let detail = enabledNames.isEmpty ? nil : enabledNames.joined(separator: ", ")
                     groups.preferenceRow("Apps Daybook reads", detail: detail) {
                         Button("Change Apps…") { model.changeApps(from: .siteSignalPanel) }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.zoomedBordered)
                             .accessibilityHint("Chooses the apps whose front tab Daybook reads")
                     }
                 }
@@ -203,7 +203,7 @@ private struct SiteSignalPanel: View {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                 Button("Remove") { model.forget(site.name) }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityLabel("Remove \(site.name)")
             }
         }
@@ -227,7 +227,7 @@ private struct SiteSignalPanel: View {
                     .fixedSize()
                 Group {
                     Button("Add", action: model.addSite)
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.zoomedBordered)
                         .disabled(!model.canAdd)
                         .accessibilityHint("Remembers the site with the kind chosen beside it")
                 }
@@ -249,7 +249,7 @@ private struct SiteSignalPanel: View {
                 Button("Forget Sites…") {
                     bulkForget.request(for: model)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
                 .accessibilityHint("Asks before deleting all remembered sites stored on this Mac")
                 .confirmationDialog(bulkForget.dialogTitle,
                                     isPresented: Binding(get: { bulkForget.isPresented },

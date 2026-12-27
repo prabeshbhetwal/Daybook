@@ -15,7 +15,9 @@ struct PopoverBreakRow: View {
         let offersTakeBreak = store.focusSurfaceComposition.offersTakeBreak
         if !store.isOnBreak || offersTakeBreak {
             HStack(spacing: Tokens.Space.s) {
+                // The countdown keeps its number; the button gives way first.
                 FocusBreakLine(store: store)
+                    .layoutPriority(1)
                 Spacer(minLength: Tokens.Space.s)
                 if offersTakeBreak {
                     FocusTakeBreakMenu(store: store)
@@ -47,6 +49,9 @@ struct PopoverFooter: View {
         Button(action: action) {
             Text(title)
                 .foregroundStyle(StoryStyle.supportingInk)
+                // A button's name is never broken inside a word.
+                .lineLimit(1)
+                .fixedSize()
                 .padding(.horizontal, Tokens.Space.s)
                 .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                 .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous))

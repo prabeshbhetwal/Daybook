@@ -28,7 +28,7 @@ extension SettingsGroups {
             if model.canOpenAsk {
                 rowDivider
                 Button("Open Ask") { model.openAsk() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .disabled(!AskModel.isOffered)
                     .accessibilityHint("Brings the main window forward and opens Ask Daybook")
             }

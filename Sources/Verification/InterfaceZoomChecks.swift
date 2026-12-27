@@ -150,9 +150,9 @@ enum InterfaceZoomChecks: CheckSuite {
         let compact = InterfaceDensity.compact.layout
         tokens += [
             ("comfortable.rowHeight", comfortable.rowHeight, 52), ("comfortable.panelSpacing", comfortable.panelSpacing, 24),
-            ("comfortable.insetPadding", comfortable.insetPadding, 16), ("comfortable.sectionSpacing", comfortable.sectionSpacing, 16),
+            ("comfortable.insetPadding", comfortable.insetPadding, 16), ("comfortable.sectionSpacing", comfortable.sectionSpacing, 8),
             ("compact.rowHeight", compact.rowHeight, 44), ("compact.panelSpacing", compact.panelSpacing, 16),
-            ("compact.insetPadding", compact.insetPadding, 12), ("compact.sectionSpacing", compact.sectionSpacing, 12),
+            ("compact.insetPadding", compact.insetPadding, 12), ("compact.sectionSpacing", compact.sectionSpacing, 8),
         ]
         func insets(_ name: String, _ e: EdgeInsets, _ base: [CGFloat]) -> [(String, CGFloat, CGFloat)] {
             [("\(name).top", e.top, base[0]), ("\(name).leading", e.leading, base[1]),

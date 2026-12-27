@@ -224,7 +224,7 @@ struct CategoriesView: View {
                     editor.beginNew()
                     editor.requestFocus()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
             }
             VStack(spacing: 2.zoomed) {
                 ForEach(catalog.allDefinitions) { definition in
@@ -436,14 +436,14 @@ struct CategoryEditorForm: View {
                 behaviourRows
             }
             if !editor.isBuiltIn {
-                Toggle("Counts while watching", isOn: $editor.countsWhileWatching)
-                    .toggleStyle(.switch)
-                    .controlSize(Tokens.Zoom.controlSize(.mini))
-                Text("On for things attended rather than done, such as a call or a lecture. "
-                     + "Off, watching without typing pauses the clock.")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
+                PreferenceRow(title: "Counts while watching",
+                              detail: "On for things attended rather than done, such as a call or a lecture. "
+                                  + "When off, watching without typing pauses the clock.") {
+                    Toggle("Counts while watching", isOn: $editor.countsWhileWatching)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(Tokens.Zoom.controlSize(.mini))
+                }
             }
             if let message = editor.validationMessage {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
@@ -454,20 +454,22 @@ struct CategoryEditorForm: View {
             HStack(spacing: Tokens.Space.s) {
                 if usesDefaultAction {
                     Button(isNew ? "Add Session Category" : "Save", action: save)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.zoomedBorderedProminent)
                         .keyboardShortcut(.defaultAction)
                 } else {
                     Button(isNew ? "Add Session Category" : "Save", action: save)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.zoomedBorderedProminent)
                 }
                 // No Escape shortcut here: the sheet's or panel's own Close
                 // holds it, and two made which one won a guess. Escape inside
                 // the form cancels it through `onExitCommand` below.
                 Button("Cancel", action: onFinished)
+                    .buttonStyle(.zoomedBordered)
                 Spacer(minLength: Tokens.Space.s)
                 if let definition = selectedDefinition {
                     if !definition.isRetired, model.isEditedBuiltIn(definition.id) {
                         Button("Reset to Default") { confirmingReset.value = true }
+                            .buttonStyle(.zoomedBordered)
                             .confirmationDialog("Reset “\(definition.name)” to default?",
                                                 isPresented: $confirmingReset.value,
                                                 titleVisibility: .visible) {
@@ -486,6 +488,7 @@ struct CategoryEditorForm: View {
                             model.setCategoryRetired(id: definition.id, false)
                             editor.edit(catalog.definition(for: definition.workType))
                         }
+                        .buttonStyle(.zoomedBordered)
                     } else if definition.workType != .breakTime {
                         // Built in or your own: any category but Break can go.
                         // The last one that can start a session stays.
@@ -494,6 +497,7 @@ struct CategoryEditorForm: View {
                             Button("Retire", role: .destructive) {
                                 confirmingRetire.value = true
                             }
+                            .buttonStyle(.zoomedBordered)
                             .disabled(lastStartable)
                             .confirmationDialog("Retire “\(definition.name)”?",
                                                 isPresented: $confirmingRetire.value,
@@ -631,6 +635,7 @@ struct CategoryEditorForm: View {
                             .accessibilityLabel("System icon name")
                         Group {
                             Button("Use") { editor.acceptTypedSymbol() }
+                                .buttonStyle(.zoomedBordered)
                                 .disabled(!canUseSymbol)
                                 .accessibilityLabel("Use system icon")
                         }
@@ -669,7 +674,7 @@ struct CategoryEditorForm: View {
                 .labelStyle(.titleAndIcon)
         }
         .menuStyle(.button)
-        .buttonStyle(.bordered)
+        .buttonStyle(.zoomedBordered)
         .fixedSize()
         .help("Choose a Symbol by Name")
         .accessibilityLabel("Browse symbols")
@@ -713,6 +718,7 @@ struct CategoryEditorForm: View {
                     .accessibilityLabel("Letter or number")
                 Group {
                     Button("Use") { editor.acceptGlyph() }
+                        .buttonStyle(.zoomedBordered)
                         .disabled(!canUseGlyph)
                         .accessibilityLabel("Use letter or number")
                 }

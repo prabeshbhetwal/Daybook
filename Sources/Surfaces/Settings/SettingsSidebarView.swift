@@ -142,17 +142,19 @@ struct SettingsSidebarList: View {
                     .padding(.horizontal, Tokens.Space.s)
                     .padding(.vertical, Tokens.Space.m)
                 }
-                .onAppear { proxy.scrollTo(selected) }
+                .onAppear { proxy.scrollTo(selected, anchor: .center) }
                 .onChange(of: selected) { _, next in
-                    proxy.scrollTo(next)
+                    proxy.scrollTo(next, anchor: .center)
                 }
                 .onChange(of: collapsed) { _, _ in
-                    proxy.scrollTo(selected)
+                    proxy.scrollTo(selected, anchor: .center)
                 }
                 .onChange(of: pages) { _, _ in
-                    proxy.scrollTo(selected)
+                    proxy.scrollTo(selected, anchor: .center)
                 }
             }
+            // Room under the list, so a heading never sits against the line.
+            .padding(.bottom, Tokens.Space.s)
             sidebarDivider
             sidebarFooter
         }

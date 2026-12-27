@@ -324,6 +324,7 @@ extension SelfTest {
             + Pro147HWordsCIChecks.tests
             + Pro147InterfaceChecks.tests
             + Pro147P1TodayChecks.tests
+            + Pro147P3SettingsChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

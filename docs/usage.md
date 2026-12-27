@@ -187,7 +187,7 @@ search finds any control.
 | Story & History | Story timestamps, expanding entry details, folding quiet stretches and how many apps and visits a card shows |
 | Keyboard | The global shortcut and the window's keys |
 | Haptics | Trackpad and MX Master 4 feedback |
-| Sessions & Goals | Daily goals, usual pace, the streak's daily minimum, milestones, the category new sessions start as, the shortest session kept and continuing an ended session |
+| Sessions & Goals | The daily focus goal, category and app goals, usual pace, the streak's daily minimum, milestones, the category new sessions start as, the shortest session kept and continuing an ended session |
 | Session Categories | The categories you file sessions under, with their colours, icons and daily goals |
 | App Categories | What kind of work each app counts as, filtered by Recently used, Changed by you or All apps |
 | Automation | Guessing sessions from the app in front, and Activity rules |
