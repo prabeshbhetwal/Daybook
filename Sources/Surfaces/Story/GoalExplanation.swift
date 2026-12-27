@@ -32,7 +32,7 @@ struct FocusGoalControl: View {
         let counted = progress.counted > 0 && progress.counted < 60
             ? "<1m" : Tokens.duration(progress.counted)
         let visibleAmount = hasEvidence ? counted : "Progress unavailable"
-        let target = "of \(Tokens.duration(progress.target)) focus"
+        let target = "counted towards \(Tokens.duration(progress.target)) goal"
         let spokenCounted = progress.counted > 0 && progress.counted < 60
             ? "Less than one minute" : Tokens.spent(progress.counted)
         return Button { goalDetailsOpen.toggle() } label: {
@@ -52,7 +52,7 @@ struct FocusGoalControl: View {
                     Text(visibleAmount)
                         .font(hasEvidence ? Tokens.Typography.figure : Tokens.Typography.label)
                         .monospacedDigit()
-                    Text(durations: progress.isMet ? target + " · goal met" : target)
+                    Text(durations: progress.isMet ? target + " · met" : target)
                         .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)

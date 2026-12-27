@@ -266,6 +266,13 @@ enum DailyGoalList {
                             isMet: goal > 0 && achieved >= goal)
     }
 
+    /// What a target's row says under its figure: what is left, or, while app use is not being recorded, why the
+    /// figure does not move (a goal counts focus with app use recorded).
+    static func targetDetail(achieved: TimeInterval, goal: TimeInterval, isRecording: Bool) -> String? {
+        let status = targetStatus(achieved: achieved, goal: goal)
+        return isRecording || status.isMet ? status.detail : "App recording is off"
+    }
+
     /// Where an app or activity limit stands, in the minutes as they are printed,
     /// so "48m of 1h limit" and "12m remaining" always add up. A limit is never
     /// "met": it stays quiet well under the cap, offers a gentle heads-up from

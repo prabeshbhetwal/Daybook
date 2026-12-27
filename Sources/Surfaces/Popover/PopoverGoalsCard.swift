@@ -44,10 +44,10 @@ private struct PopoverGoalRow: View {
     private var targetRow: some View {
         let achieved = Tokens.duration(row.achieved)
         let target = Tokens.duration(row.goal)
-        let status = DailyGoalList.targetStatus(achieved: row.achieved, goal: row.goal)
+        let detail = DailyGoalList.targetDetail(achieved: row.achieved, goal: row.goal, isRecording: trackingEnabled)
         let tint = row.hue.map(Tokens.Palette.hue) ?? StoryStyle.focus
         let targetHelp = "\(row.name) · \(achieved) / \(target)"
-            + (row.isMet ? " · Goal met" : status.detail.map { " · \($0)" } ?? "")
+            + (row.isMet ? " · Goal met" : detail.map { " · \($0)" } ?? "")
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.xs) {
                 Image(systemName: row.symbolName ?? "target")
@@ -82,7 +82,7 @@ private struct PopoverGoalRow: View {
                     }
             }
             .frame(height: 4.zoomed)
-            if let detail = status.detail {
+            if let detail {
                 Text(detail)
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
@@ -93,7 +93,7 @@ private struct PopoverGoalRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(DurationText.spoken(
             in: "\(row.name): \(achieved) of a \(target) goal"
-                + (row.isMet ? ". Goal met" : status.detail.map { ", \($0)" } ?? "")))
+                + (row.isMet ? ". Goal met" : detail.map { ", \($0)" } ?? "")))
     }
 
     private func limitRow(bundleID: String?, symbol: String?, unjudged: Bool) -> some View {
