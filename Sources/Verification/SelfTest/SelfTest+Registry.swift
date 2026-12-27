@@ -331,6 +331,7 @@ extension SelfTest {
             + Pro147GoalAnswerChecks.tests
             + Pro147AskReviewChecks.tests
             + Pro147SearchReviewChecks.tests
+            + Pro147InterfaceReviewChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

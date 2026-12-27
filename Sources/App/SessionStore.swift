@@ -134,6 +134,21 @@ final class SessionStore: ObservableObject {
     @Published var pendingAway: TimeInterval?
     /// When that absence was, for the card's header and the prompts.
     @Published var pendingAwayRange: (start: Date, end: Date)?
+    /// Counted up when the toolbar asks the story to show its away question.
+    @Published private(set) var awayQuestionRevealRequest = 0
+    private var awayQuestionWantsFocus = false
+
+    func revealAwayQuestion() {
+        awayQuestionWantsFocus = true
+        awayQuestionRevealRequest += 1
+    }
+
+    /// True once after each ask, for the card to take the cursor: a card that
+    /// scrolls back into view later must not take it again.
+    func takeAwayQuestionFocus() -> Bool {
+        defer { awayQuestionWantsFocus = false }
+        return awayQuestionWantsFocus
+    }
 
     /// Two-way bound by the popover's intent field and work-type picker.
     @Published var intent: String = ""

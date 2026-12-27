@@ -480,6 +480,13 @@ struct FocusHero: View {
                 .help(stopHelp)
             takeBreakButton
             automaticNameButton
+        } else if mode == .awaitingDecision, chromePart == .row,
+                  store.storyAsksAwayQuestion(on: store.selectedDay) {
+            // The story holds the question, and it can be below the fold.
+            FocusActionButton(title: "Show Question", symbol: "arrow.down.circle", iconOnly: isTightBar) {
+                store.revealAwayQuestion()
+            }
+            .help("Scroll to the away question")
         }
     }
 

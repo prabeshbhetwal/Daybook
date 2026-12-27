@@ -208,6 +208,14 @@ extension SessionStore {
         return min(day.end, range.end) > max(day.start, range.start)
     }
 
+    /// The story row holding the away question, for the toolbar to scroll to.
+    func storyAwayCardID(on date: Date) -> String? {
+        storyDayProjection(on: date).chronology.first { item in
+            if case .pending = item { return true }
+            return false
+        }?.id
+    }
+
     var storyTimelineItems: [StoryTimelineItem] {
         storyTimelineItems(on: selectedDay)
     }

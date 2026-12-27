@@ -299,7 +299,14 @@ struct StoryCanvas: View {
         HStack(alignment: .top, spacing: 0) {
             Group {
                 if scrolls {
-                    ScrollView { column }
+                    ScrollViewReader { proxy in
+                        ScrollView { column }
+                            .onChange(of: store.awayQuestionRevealRequest) {
+                                if let id = store.storyAwayCardID(on: store.selectedDay) {
+                                    proxy.scrollTo(id, anchor: .center)
+                                }
+                            }
+                    }
                 } else {
                     column.frame(maxHeight: .infinity, alignment: .top)
                 }

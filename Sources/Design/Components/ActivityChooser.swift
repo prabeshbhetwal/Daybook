@@ -601,9 +601,31 @@ private struct ActivityPickerRow: View {
             .accessibilityLabel(spokenLabel)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityHint("Fills the activity field without starting a session.")
+            .background(RevealWhenHighlighted(highlighted: isHighlighted))
 
             ActivityPinButton(name: name, isPinned: isPinned, canPin: canPin, action: onTogglePin)
         }
+    }
+}
+
+/// Scrolls whichever scroll view holds the row, the list's own or the menu
+/// panel's around it, so the row the arrow keys reach is on screen.
+struct RevealWhenHighlighted: NSViewRepresentable {
+    let highlighted: Bool
+
+    final class Coordinator { var wasHighlighted = false }
+    final class RowView: NSView { var isHighlighted = false }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> RowView { RowView() }
+
+    func updateNSView(_ view: RowView, context: Context) {
+        view.isHighlighted = highlighted
+        let newly = highlighted && !context.coordinator.wasHighlighted
+        context.coordinator.wasHighlighted = highlighted
+        guard newly else { return }
+        // After this layout pass, when the row has its place.
+        DispatchQueue.main.async { view.scrollToVisible(view.bounds) }
     }
 }
 

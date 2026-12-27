@@ -281,6 +281,19 @@ extension SessionStore {
         return ok
     }
 
+    /// What Return in the accomplishment field and its Add button do. The
+    /// field shows the entry being edited when there is one, so that is what
+    /// is saved; the hidden half-typed new one waits. Nil when nothing to do.
+    func submitProjectAccomplishment(_ draft: ProjectHistoryDraft, projectID: UUID) -> Bool? {
+        if let edit = draft.accomplishmentEdit {
+            guard edit.isChanged,
+                  ProjectHistoryText.cleaned(edit.title, limit: ProjectHistoryLimits.title) != nil else { return nil }
+            return updateProjectAccomplishment(edit)
+        }
+        return addProjectAccomplishment(projectID: projectID, date: draft.accomplishmentDate,
+                                        title: draft.accomplishment)
+    }
+
     /// Session note already stored against a stretch. Nil when none, so the
     /// sheet never invents text. Reads metadata; does not copy it into the
     /// project file.
