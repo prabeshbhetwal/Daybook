@@ -27,11 +27,15 @@ TEST=0
 CHECK=0
 RELEASE=0
 MAS=0
+QUICK=0
 for arg in "$@"; do
   case "$arg" in
     --run)     RUN=1 ;;
     --test)    TEST=1 ;;
     --check)   CHECK=1; TEST=1 ;;
+    # The same checks from an unoptimised build, for a branch in progress:
+    # minutes instead of half an hour. Never promoted, never released.
+    --quick)   QUICK=1; CHECK=1; TEST=1 ;;
     # Shipping build: omits Sources/Verification, SelfTest, snapshots, gallery,
     # and fixture harnesses so the release binary contains only app code.
     --release) RELEASE=1 ;;
@@ -43,9 +47,13 @@ for arg in "$@"; do
     # (docs/plans/2026-10-10-live-app-location.md), in the Applications
     # folder Finder shows.
     --install) TEST=1; LOCAL_APP_DIR="/Applications/${APP_NAME}.app" ;;
-    *) echo "usage: $0 [--run] [--test] [--check] [--release] [--mas] [--install]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--run] [--test] [--check] [--quick] [--release] [--mas] [--install]" >&2; exit 2 ;;
   esac
 done
+if [ "${QUICK}" -eq 1 ] && { [ "${RELEASE}" -eq 1 ] || [ "${RUN}" -eq 1 ]; }; then
+  echo "error: --quick only checks; it cannot be combined with --release or --run" >&2
+  exit 2
+fi
 if [ "${RELEASE}" -eq 1 ]; then
   TEST=0
 fi
@@ -324,9 +332,12 @@ fi
 # -Osize over -O: the code section is 41% smaller and the self-tests run no
 # slower (measured 2026-09-30: 17.0s against 19.4s), so there is nothing to
 # trade. The app is idle-bound; its speed is in what it does not do per tick.
+OPTIMISATION=(-Osize -whole-module-optimization)
+if [ "${QUICK}" -eq 1 ]; then
+  OPTIMISATION=(-Onone -enable-batch-mode -j "$(sysctl -n hw.ncpu)")
+fi
 swiftc \
-  -Osize \
-  -whole-module-optimization \
+  "${OPTIMISATION[@]}" \
   -swift-version 5 \
   -warnings-as-errors \
   -parse-as-library \
@@ -740,6 +751,13 @@ if [ "${MAS}" -eq 1 ]; then
   verify_mas_bundle "${APP_DIR}"
 fi
 
+if [ "${QUICK}" -eq 1 ]; then
+  # Kept away from the promoted app, so snapshots can be drawn even when a check fails.
+  rm -rf "${PROMOTION_ROOT}/quick-app"
+  mkdir -p "${PROMOTION_ROOT}/quick-app"
+  ditto "${APP_DIR}" "${PROMOTION_ROOT}/quick-app/${APP_NAME}.app"
+fi
+
 if [ "${TEST}" -eq 1 ]; then
   echo
   if [ "${MAS}" -eq 1 ] && [ ! -f "${APP_DIR}/Contents/embedded.provisionprofile" ]; then
@@ -778,6 +796,19 @@ ENT
     codesign --force "${SELFTEST_SIGN_FLAGS[@]+"${SELFTEST_SIGN_FLAGS[@]}"}" \
       --entitlements "${LOCAL_SB_ENT}" --sign "${SIGN_IDENTITY}" "${SELFTEST_APP_DIR}" >/dev/null 2>&1
     "${SELFTEST_APP_DIR}/Contents/MacOS/${APP_NAME}" --selftest
+  elif [ "${QUICK}" -eq 1 ]; then
+    # Independent parts of the suite side by side. Each run has its own
+    # preferences suite and scratch folders, so they do not meet.
+    PARTS="$(sysctl -n hw.ncpu)"
+    PART_PIDS=()
+    for ((part = 1; part <= PARTS; part++)); do
+      FC_SELFTEST_PART="${part}/${PARTS}" "${BINARY}" --selftest > "${STAGE_ROOT}/selftest-${part}.log" 2>&1 &
+      PART_PIDS+=($!)
+    done
+    PART_FAILED=0
+    for pid in "${PART_PIDS[@]}"; do wait "${pid}" || PART_FAILED=1; done
+    cat "${STAGE_ROOT}"/selftest-*.log
+    [ "${PART_FAILED}" -eq 0 ] || exit 1
   else
     "${BINARY}" --selftest
   fi

@@ -69,9 +69,13 @@ enum SelfTest: CheckSuite {
         var failures: [String] = []
         var passed = 0
         let tests = registeredTests
+        let part = requestedPart()
+        var ran = 0
 
         print("Daybook self-test")
         for (index, test) in tests.enumerated() {
+            if let part, index % part.of != part.number - 1 { continue }
+            ran += 1
             let problems = test.1()
             let number = index < 9 ? " \(index + 1)" : "\(index + 1)"
             if problems.isEmpty {
@@ -92,8 +96,20 @@ enum SelfTest: CheckSuite {
                 print("  - \(failure)")
             }
         }
-        print("\(passed)/\(tests.count) passed")
-        return failures.isEmpty
+        print("\(passed)/\(ran) passed")
+        return failures.isEmpty && ran > 0
+    }
+
+    /// FC_SELFTEST_PART=2/4 runs every fourth check from the second, so four
+    /// runs side by side cover the suite once. A check keeps its number.
+    private static func requestedPart() -> (number: Int, of: Int)? {
+        guard let raw = ProcessInfo.processInfo.environment["FC_SELFTEST_PART"] else { return nil }
+        let pieces = raw.split(separator: "/").compactMap { Int($0) }
+        guard pieces.count == 2, pieces[1] > 0, (1...pieces[1]).contains(pieces[0]) else {
+            // Running nothing fails the run; a mistyped part must not pass.
+            return (number: 0, of: 1)
+        }
+        return (pieces[0], pieces[1])
     }
 
     static func expectClose(_ actual: TimeInterval,
