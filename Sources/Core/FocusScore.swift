@@ -19,8 +19,9 @@ struct FocusSignals: Equatable {
     /// when none was. Nil only for a window with nothing recorded in it.
     var lastWorkEnd: Date? = nil
     /// When the person left their work apps for the app in front now; nil
-    /// while a work app is in front. A browser is not leaving: what is done in
-    /// it is for the score to say.
+    /// while a work app is in front. A browser is judged as it is in active
+    /// use: Dia is Writing & AI, a work app; Safari and Chrome are Browsing &
+    /// research, which is leaving unless the person counts it as focus.
     var leftWorkAt: Date? = nil
 }
 

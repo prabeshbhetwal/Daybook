@@ -141,12 +141,26 @@ enum Pro147AutomaticReviewChecks: CheckSuite {
             defer { desk.f.close() }
             desk.use(xcode, minutes: 20)
             desk.use(mail, minutes: 8)
-            desk.use("com.apple.Safari", minutes: 10)
+            // Dia is Writing & AI in active use, so it is work; its activation resumes nothing.
+            desk.use("company.thebrowser.dia", minutes: 10)
             expect(desk.f.engine.state == .running, "work in the browser resumes it, got \(desk.f.engine.state)",
                    &problems)
             desk.f.store.stop()
             expect(desk.work.count == 1 && abs((desk.work.first?.workSeconds ?? 0) - 1_800) < 1,
                    "twenty minutes and ten, got \(minutes(desk.work))", &problems)
+
+            // Safari is Browsing & research, which is not focus unless the person says so.
+            guard let reading = Pro147AutomaticChecks.Desk() else {
+                return problems + ["could not create isolated preferences"]
+            }
+            defer { reading.f.close() }
+            reading.use(xcode, minutes: 20)
+            reading.use("com.apple.Safari", minutes: 8)
+            expect(reading.f.engine.state == .paused(reason: .manual),
+                   "eight minutes in Safari pause it, got \(reading.f.engine.state)", &problems)
+            reading.f.store.stop()
+            expect(reading.work.count == 1 && abs((reading.work.first?.workSeconds ?? 0) - 1_200) < 1,
+                   "and are left out like Mail, got \(minutes(reading.work))", &problems)
             return problems
         }
     }

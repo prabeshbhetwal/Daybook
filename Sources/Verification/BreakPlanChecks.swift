@@ -82,7 +82,11 @@ enum BreakPlanChecks: CheckSuite {
         expect(eval(95, clock: skipped).due == .ultradian, "Skip does not restart the guard", &problems)
         var credited = BreakClock()
         credited.credit(at: at(60))
-        expect(eval(95, clock: credited).due == .micro, "a credited rest restarts it", &problems)
+        // Eyes is quiet until that block's own break (13-04), so nothing at all is due.
+        let after = eval(95, clock: credited)
+        expect(after.due == nil && after.next?.tier == .cognitive && after.next?.seconds == 15 * 60,
+               "a credited rest restarts it, got \(String(describing: after.due)), \(String(describing: after.next))",
+               &problems)
         return problems
     }
 
