@@ -43,7 +43,7 @@ enum StoryStyle {
         OLEDAppearanceModel.shared.isOLED ? Color.white.opacity(0.56) : Color.primary.opacity(0.75)
     }
     /// A mark that stands for nothing: an hour with nothing recorded, a day
-    /// still to come or missed. 1.9:1 on a light card and 2.3:1 on a dark one,
+    /// still to come or missed. 1.7:1 on a light card and 2.1:1 on a dark one,
     /// so an empty place is seen and does not look like missing data.
     static var emptyMark: Color { supportingInk.opacity(0.35) }
     static var successInk: Color {

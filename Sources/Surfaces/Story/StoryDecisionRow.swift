@@ -95,12 +95,15 @@ struct StorySavedActionRow: View {
             HStack(spacing: 10.zoomed) {
                 Image(systemName: "checkmark").font(Tokens.Typography.label)
                     .foregroundStyle(StoryStyle.successInk)
+                // A long name gives way in the middle: both ends say what changed.
                 Text(title).font(Tokens.Typography.label)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                     .help(title)
                 Text(when)
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                     .lineLimit(1)
+                    .fixedSize()
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(title), \(when)")
@@ -112,7 +115,7 @@ struct StorySavedActionRow: View {
                 .frame(minWidth: 36.zoomed, minHeight: AccessibilityMetrics.minimumTargetSize)
                 .disabled(undoBlockReason != nil)
                 .help(undoBlockReason ?? scopeNote ?? "Reverts only this action; later work is unchanged.")
-                .accessibilityLabel("Undo \(title.lowercased())")
+                .accessibilityLabel("Undo: \(title)")
                 .accessibilityHint(undoBlockReason ?? scopeNote ?? "Reverts only this action; later work is unchanged.")
           }
           if let scopeNote {

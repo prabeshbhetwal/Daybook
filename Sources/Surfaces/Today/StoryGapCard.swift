@@ -54,13 +54,13 @@ struct StoryGapCard: View {
                 .padding(.bottom, insets.bottom)
             }
         }
-        .background(StoryStyle.well.opacity(0.6),
+        .background(StoryStyle.quietCard,
                     in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
         .help(reason.explanation ?? "")
     }
 
     private var header: some View {
-        HStack(spacing: Tokens.Space.m) {
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
             VStack(alignment: .leading, spacing: 2.zoomed) {
                 Text(reason.title).font(Tokens.Typography.label)
                 Text(Tokens.timeRange(span.start, span.end) + (power.map { " · \($0.headline)" } ?? ""))
@@ -74,14 +74,9 @@ struct StoryGapCard: View {
             if canUnfold && !isOpen {
                 GapBar(span: span, anatomy: anatomy)
                     .frame(width: 72.zoomed, height: 5.zoomed)
+                    .besideTitleLine()
             }
-            Text(durations: Tokens.duration(span.duration))
-                .font(Tokens.Typography.body.monospacedDigit())
-            if canUnfold {
-                Image(systemName: "chevron.right")
-                    .font(Tokens.Typography.caption).foregroundStyle(StoryStyle.supportingInk)
-                    .rotationEffect(.degrees(isOpen ? 90 : 0))
-            }
+            StoryRowDuration(text: Tokens.duration(span.duration), isOpen: canUnfold ? isOpen : nil)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
@@ -107,6 +102,7 @@ struct StoryGapCard: View {
 struct StoryMachinePin: View {
     let event: MachineEvent
     let resumed: Date?
+    @Environment(\.focusInterfaceDensity) private var density
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
@@ -114,7 +110,7 @@ struct StoryMachinePin: View {
             if let back { Text("· " + back).foregroundStyle(StoryStyle.supportingInk) }
         }
         .font(Tokens.Typography.body)
-        .padding(.vertical, 10.zoomed)
+        .padding(.vertical, StoryStyle.openRowPadding(for: density))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(Tokens.timeOfDayOnly(event.at)), \(event.title)"
                             + (back.map { ". \($0)" } ?? ""))

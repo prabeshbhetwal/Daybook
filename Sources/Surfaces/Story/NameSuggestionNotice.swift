@@ -54,7 +54,7 @@ struct NameSuggestionNotice: View {
             // Fixed to their words: at 140% the first drew as "Nam…".
             HStack(spacing: Tokens.Space.s) {
                 Button("Name It") { named = suggester.accept(offer) ?? named }
-                    .buttonStyle(StoryActionStyle(tint: Tokens.Palette.workType(offer.session.workType)))
+                    .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
                     .fixedSize()
                     .accessibilityHint("Names this session “\(offer.name)”. Undo is available after saving.")
                 Button("Keep as Is") { named = nil; suggester.keep(offer) }
@@ -83,7 +83,7 @@ struct NameSuggestionNotice: View {
                 .font(Tokens.Typography.body)
                 .fixedSize(horizontal: false, vertical: true)
             Text(words)
-                .font(Tokens.Typography.caption)
+                .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
         }
         if offer.source == .fresh {

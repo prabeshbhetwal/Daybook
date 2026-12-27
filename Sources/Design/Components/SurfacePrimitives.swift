@@ -139,16 +139,19 @@ struct EmptyState: View {
 
 struct IntegrityNotice: View {
     let message: String
+    /// Worth knowing, with nothing to put right: no warning mark or tint.
+    let isInformation: Bool
 
-    init(_ message: String) {
+    init(_ message: String, isInformation: Bool = false) {
         self.message = message
+        self.isInformation = isInformation
     }
 
     var body: some View {
         HStack(alignment: .top, spacing: Tokens.Space.s) {
-            Image(systemName: "exclamationmark.triangle.fill")
+            Image(systemName: isInformation ? "info.circle" : "exclamationmark.triangle.fill")
                 .font(Tokens.Typography.label)
-                .foregroundStyle(StoryStyle.attentionInk)
+                .foregroundStyle(isInformation ? StoryStyle.supportingInk : StoryStyle.attentionInk)
             Text(message)
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
@@ -156,17 +159,18 @@ struct IntegrityNotice: View {
         }
         .padding(Tokens.Space.s)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Tokens.Colour.attention.opacity(0.06),
+        .background(isInformation ? StoryStyle.well : Tokens.Colour.attention.opacity(0.06),
                     in: RoundedRectangle(cornerRadius: Tokens.Radius.nested,
                                          style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
-                .strokeBorder(Tokens.Colour.attention.opacity(0.22), lineWidth: 1)
+                .strokeBorder(isInformation ? Tokens.Colour.line : Tokens.Colour.attention.opacity(0.22),
+                              lineWidth: 1)
         )
         // One element with one label; without `.ignore` the label sat over
         // the warning glyph and the message, read again beneath it.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Integrity notice: \(message)")
+        .accessibilityLabel(isInformation ? message : "Integrity notice: \(message)")
     }
 }
 

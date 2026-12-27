@@ -12,6 +12,17 @@ enum Pro147P1TodayChecks: CheckSuite {
         ("Deep work's ink reads on its own chip and is not the focus blue", indigoInk),
         ("A quiet row stands one visible step from a session card in light and dark", quietRowStep),
         ("A place with nothing recorded is drawn strongly enough to see", emptyMarkShows),
+        ("The timeline and the toolbar say what a session is doing in the same words", statusWords),
+        ("A session without a name is titled by its category in the toolbar, as on its card", unnamedTitle),
+        ("Every timeline row's length ends in one column, whether or not the row opens", durationColumn),
+        ("A row's dot stands level with its title in both densities", rowLine),
+        ("A break says when it was and that it is not focus", breakLines),
+        ("The category already chosen is drawn at full strength", chosenChip),
+        ("A saved change names what it changed", receipts),
+        ("The time of day card names the hours, the app and the value of a full column", timeOfDayWords),
+        ("Yesterday's goal has a line of its own", yesterdayLines),
+        ("The day the counting changed is told by its hour", olderAppUse),
+        ("The session the sidebar describes redraws its card with a mark", pickedCard),
     ]
 
     private static let australian = Locale(identifier: "en_AU")
@@ -82,6 +93,196 @@ enum Pro147P1TodayChecks: CheckSuite {
             expect(ratio >= 1.6, "the empty mark is \(ratio):1 on a card, dark: \(dark)", &problems)
         }
         return problems
+    }
+
+    // MARK: - Timeline, toolbar and sidebar
+
+    private static func statusWords() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            var store = FixtureFactory.store(for: .running, accurateUsage: true)
+            defer { FixtureFactory.cleanUp() }
+            func expectBoth(_ words: String, running: Bool = false) {
+                let day = store.storyDayProjection(on: store.now())
+                guard let session = day.sessions.compactMap({ entry -> DaySession? in
+                    if case .session(let session) = entry, session.isRunning { return session }
+                    return nil
+                }).first else { return problems.append("no running session while it should say \(words)") }
+                let card = DayStorySessionPresentation.make(session: session, isCurrentStoryDay: true, store: store)
+                expect(card.liveStatus == words, "the card says \(card.liveStatus ?? "nothing"), not \(words)", &problems)
+                expect(card.clockRuns == running, "\(words): the halo is \(card.clockRuns)", &problems)
+                let category = store.activeWorkType.displayName
+                let toolbar = FocusHero.liveSubtitle(store: store)
+                expect(toolbar == (running ? category : "\(words) · \(category)"),
+                       "the toolbar says \(toolbar) for \(words)", &problems)
+            }
+            expectBoth("Running now", running: true)
+            store.isHandedOff = true
+            expectBoth("Handed off")
+            store.isHandedOff = false
+            store.togglePause()
+            expectBoth("Paused")
+            store.togglePause()
+            store.markAway()
+            expectBoth("Away")
+            store = FixtureFactory.store(for: .needsResolution, accurateUsage: true)
+            expectBoth("Waiting for your answer")
+
+            let resting = FixtureFactory.store(for: .running, accurateUsage: true)
+            resting.startBreak()
+            expect(resting.sessionStatus == .onBreak, "a break reads as \(resting.sessionStatus.words)", &problems)
+            return problems
+        }
+    }
+
+    private static func unnamedTitle() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let store = FixtureFactory.store(for: .running, accurateUsage: true)
+            defer { FixtureFactory.cleanUp() }
+            store.engine.sessionName = "  "
+            let category = store.activeWorkType.displayName
+            expect(store.activeIntent == category, "the title is \(store.activeIntent)", &problems)
+            expect(FocusHero.liveSubtitle(store: store) == "No name yet",
+                   "the line under it is \(FocusHero.liveSubtitle(store: store))", &problems)
+            return problems
+        }
+    }
+
+    private static func durationColumn() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            func width(_ row: StoryRowDuration) -> CGFloat { NSHostingView(rootView: row).fittingSize.width }
+            let closed = width(StoryRowDuration(text: "1h 20m", isOpen: false))
+            for (name, row) in [("open", StoryRowDuration(text: "1h 20m", isOpen: true)),
+                                ("fixed", StoryRowDuration(text: "1h 20m")),
+                                ("session", StoryRowDuration(text: "1h 20m", isSession: true, isOpen: false))] {
+                expect(abs(width(row) - closed) < 0.5,
+                       "the \(name) row's figure takes \(width(row)) pt, not \(closed)", &problems)
+            }
+            let slot = width(StoryRowDuration(text: nil, isOpen: false))
+            expect(abs(slot - StoryRowDuration.chevronSlot) < 0.5, "the empty slot is \(slot) pt", &problems)
+            return problems
+        }
+    }
+
+    private static func rowLine() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            func height(_ font: Font) -> CGFloat {
+                NSHostingView(rootView: Text("Refactor").font(font)).fittingSize.height
+            }
+            for density in [InterfaceDensity.comfortable, .compact] {
+                let centre = StoryStyle.rowCentre(for: density)
+                let card = StoryStyle.entryInsets(for: density).top + height(Tokens.Typography.rowTitle) / 2
+                let open = StoryStyle.openRowPadding(for: density) + height(Tokens.Typography.body) / 2
+                expect(abs(card - centre) <= 1, "\(density.rawValue): a card's title is centred at \(card), "
+                       + "its dot at \(centre)", &problems)
+                expect(abs(open - centre) <= 1, "\(density.rawValue): an open row's line is centred at \(open), "
+                       + "its dot at \(centre)", &problems)
+            }
+            return problems
+        }
+    }
+
+    private static func breakLines() -> [String] {
+        var problems: [String] = []
+        let start = SelfTest.base
+        let rest = RestEntry(id: UUID(), name: "Lunch", start: start, end: start.addingTimeInterval(3_000))
+        let expected = Tokens.timeRange(start, rest.end) + " · Not counted as focus"
+        expect(StoryBreakRow.detail(rest) == expected, "a break's second line is “\(StoryBreakRow.detail(rest))”", &problems)
+        return problems
+    }
+
+    /// Drawn at 45% its words fell to under 2:1 on the chip.
+    private static func chosenChip() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let renderer = ImageRenderer(content: SessionCategoryChip(type: .deepWork, isCurrent: true) {}
+                .padding(4)
+                .background(Color.white)
+                .environment(\.colorScheme, .light))
+            renderer.scale = 2
+            guard let image = renderer.cgImage else { return ["the chip did not draw"] }
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            var strongest = 1.0
+            for x in 0..<bitmap.pixelsWide {
+                for y in 0..<bitmap.pixelsHigh {
+                    strongest = max(strongest, SelfTest.contrastRatio(SupportingInkChecks.hex(bitmap, x, y), 0xFFFFFF))
+                }
+            }
+            expect(strongest >= 4.5, "the chosen category's words reach \(strongest):1", &problems)
+            return problems
+        }
+    }
+
+    private static func receipts() -> [String] {
+        var problems: [String] = []
+        for (got, wanted) in [
+            (SessionStore.renamedTitle("Spec review"), "Renamed to “Spec review”"),
+            (SessionStore.renamedTitle(" "), "Session name removed"),
+            (SessionStore.recategorisedTitle("Spec review", to: .meetings),
+             "“Spec review” changed to \(WorkType.meetings.displayName)"),
+            (SessionStore.recategorisedTitle("", to: .meetings), "Changed to \(WorkType.meetings.displayName)"),
+        ] {
+            expect(got == wanted, "a receipt reads \(got), not \(wanted)", &problems)
+        }
+        return problems
+    }
+
+    private static func timeOfDayWords() -> [String] {
+        var problems: [String] = []
+        let midnight = Calendar.current.startOfDay(for: SelfTest.base)
+        func block(_ hour: Int, seconds: TimeInterval, app: String?) -> RhythmBlock {
+            let calendar = Calendar.current
+            let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: midnight) ?? midnight
+            return RhythmBlock(start: start, end: start.addingTimeInterval(3 * 3_600), seconds: seconds,
+                               focusSeconds: seconds, topBundleID: nil, topAppName: app, isAhead: false)
+        }
+        let blocks = [block(6, seconds: 9_000, app: "Chrome"), block(9, seconds: 600, app: "Mail")]
+        let headline = "Most focus " + DateFormats.wholeHourRange(6, 9)
+        expect(TimeOfDayChart.headline(blocks) == headline, "it reads \(TimeOfDayChart.headline(blocks) ?? "nothing")", &problems)
+        expect(TimeOfDayChart.topApp(blocks) == "Top app: Chrome", "the app reads \(TimeOfDayChart.topApp(blocks) ?? "nothing")", &problems)
+        expect(TimeOfDayChart.scaleLabel(blocks) == "Up to \(Tokens.duration(9_000))",
+               "the scale reads \(TimeOfDayChart.scaleLabel(blocks) ?? "nothing")", &problems)
+        expect(TimeOfDayChart.scaleLabel([block(6, seconds: 0, app: nil)]) == nil, "an empty chart has a scale", &problems)
+        return problems
+    }
+
+    private static func yesterdayLines() -> [String] {
+        var problems: [String] = []
+        for (goal, wanted) in [(14_400.0, "2h 25m focus · 1 session\n1h 20m towards 4h goal"),
+                               (3_600.0, "2h 25m focus · 1 session\nGoal met"), (0.0, "2h 25m focus · 1 session")] {
+            let line = NoteFacts.figuresLine(focused: 8_700, sessions: 1, goal: goal, goalCredit: 4_800)
+            expect(line == wanted, "yesterday reads “\(line)”, not “\(wanted)”", &problems)
+        }
+        return problems
+    }
+
+    private static func olderAppUse() -> [String] {
+        var problems: [String] = []
+        let moment = SelfTest.base
+        let same = SessionStore.olderAppUseNote(before: moment, onSameDay: true)
+        expect(same == "App use before \(Tokens.timeOfDayOnly(moment)) may include time when nobody was at the Mac.",
+               "the day itself reads “\(same)”", &problems)
+        expect(SessionStore.olderAppUseNote(before: moment, onSameDay: false).contains(Tokens.longDate(moment)),
+               "an earlier day does not name the date", &problems)
+        return problems
+    }
+
+    private static func pickedCard() -> [String] {
+        let start = SelfTest.base
+        let session = DaySession(id: UUID(), threadID: UUID(), name: "Refactor", workType: .deepWork, start: start,
+                                 end: start.addingTimeInterval(3_600), worked: 3_600, stretches: 1,
+                                 spans: [DateInterval(start: start, duration: 3_600)], isRunning: false)
+        func signature(picked: Bool) -> SessionCardSignature {
+            SessionCardSignature(session: session, apps: [], canContinue: false, canStartNewSession: false,
+                                 isOpen: false, recordIDs: [], notes: [], editorsOpen: [], isHistory: true,
+                                 isPicked: picked, canRemove: false, pauseTitle: "Pause", canControl: false,
+                                 minimumRecorded: 60)
+        }
+        return signature(picked: true) == signature(picked: false)
+            ? ["picking a session leaves its card as it was drawn"] : []
     }
 
     /// A colour as drawn in one appearance, laid over an opaque ground.

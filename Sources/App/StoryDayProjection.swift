@@ -106,6 +106,14 @@ struct StoryPeriodProjection: Identifiable {
 }
 
 extension SessionStore {
+    /// On the day the counting changed the date is already above the notice,
+    /// and only its hour tells one part of the day from the other.
+    static func olderAppUseNote(before moment: Date, onSameDay: Bool) -> String {
+        onSameDay
+            ? "App use before \(Tokens.timeOfDayOnly(moment)) may include time when nobody was at the Mac."
+            : "App use from before \(Tokens.longDate(moment)) was kept as it was and may include time when nobody was at the Mac."
+    }
+
     func storyDayProjection(on requestedDate: Date,
                             calendar: Calendar = .current) -> StoryDayProjection {
         let day = calendar.startOfDay(for: requestedDate)
@@ -191,7 +199,7 @@ extension SessionStore {
         if let usage, let bounds = dayBounds {
             let accuracyEpoch = snapshot?.accurateFrom ?? usage.metadata.accurateFrom
             integrityNote = usage.containsUsage(in: bounds, before: accuracyEpoch)
-                ? "App use from before \(Tokens.longDate(accuracyEpoch)) was kept as it was and may include time when nobody was at the Mac."
+                ? Self.olderAppUseNote(before: accuracyEpoch, onSameDay: calendar.isDate(accuracyEpoch, inSameDayAs: day))
                 : nil
         } else {
             integrityNote = nil

@@ -220,7 +220,7 @@ struct AwayAnswerGrid: View {
                     .font(compact ? Tokens.Typography.label : Tokens.Typography.control)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .accessibilityHidden(true)
-                TextField("Name it: dinner, a call, a walk", text: $reason.text)
+                TextField("Name the break: dinner, a walk", text: $reason.text)
                     .textFieldStyle(.plain)
                     .font(Tokens.Typography.answer(compact: compact, field: true))
                     .focused($reasonFocused)

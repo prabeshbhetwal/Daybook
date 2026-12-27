@@ -151,7 +151,7 @@ enum RenameAndReportChecks: CheckSuite {
             clock.advance(15 * 60)
             store.refresh()
             let notices = store.storyTimelineItems(on: start).compactMap { item -> DateInterval? in
-                if case .correction(_, "Session renamed", let range) = item { return range }
+                if case .correction(_, "Renamed to “Job application”", let range) = item { return range }
                 return nil
             }
             expect(notices.count == 1, "one rename notice, got \(notices.count)", &problems)

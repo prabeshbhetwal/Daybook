@@ -86,6 +86,13 @@ the well at 60% in light and OLED, 30% in dark, one step from a session card.
   below (11.5 compact). Every row ends in `StoryRowDuration`: the figure in body
   12 (primary for a session, supporting ink for everything else), 8 points, and
   an 8-point chevron slot kept empty when the row does not open.
+- What the running session is doing is said in one set of words on its card and
+  in the toolbar (`SessionStatus`): Running now, Paused, Away, On a break,
+  Handed off, Watching, Waiting for your answer. The halo around its dot shows
+  only while the clock runs.
+- The session the sidebar describes has a 1.5-point focus blue edge on its card.
+- The time of day chart says what a full-height column stands for, and names
+  the hour it ends at.
 - History journal: a headline; a calendar of month blocks, one cell per day
   shaded by focus in five steps, with a legend and a one-line readout; then the
   periods newest first on a spine, each named in a gutter and saying its focus
@@ -215,7 +222,7 @@ available to accessibility and help. A short sentence qualifies missing coverage
 The chart sits beside app names, durations and thin share bars, following the
 reference's two-column anatomy. It explains the session without a second panel
 or a long block of prose. A current session uses a 130-point compact chart,
-an indigo duration and a softly tinted timeline halo. A Meetings card uses amber
+an indigo duration and, while its clock runs, a softly tinted timeline halo. A Meetings card uses amber
 for its type badge, dot and evidence chips. Do not reproduce sample claims about
 participants or keyboard input that the recorder cannot establish.
 
