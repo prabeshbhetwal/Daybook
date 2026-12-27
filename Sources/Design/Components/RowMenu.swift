@@ -95,7 +95,7 @@ struct RowMenu<Value: Hashable>: View {
             Spacer(minLength: Tokens.Space.s)
             Image(systemName: "chevron.up.chevron.down")
                 .font(Tokens.Typography.micro)
-                .foregroundStyle(isEnabled ? StoryStyle.supportingInk : Color.secondary)
+                .foregroundStyle(isEnabled ? StoryStyle.supportingInk : Color.secondary) // ink: quiet, a switched-off setting
                 .accessibilityHidden(true)
         }
         // Size naturally to the chosen item like native macOS System Settings

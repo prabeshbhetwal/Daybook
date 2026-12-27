@@ -68,5 +68,11 @@ Do all three again after running `scripts/setup-local-signing.sh --force-replace
    codesign -d -r - /Applications/Daybook.app
    ```
 
-5. Run `scripts/release.sh <next version> --dry-run`. It stops before publishing
-   anything, and fails if either secret is missing or does not match.
+5. Run the dry run with the SHA-1 from the published app (the `certificate leaf`
+   in step 4). It stops before publishing anything, and fails if either secret
+   is missing or does not match. Without the first word it checks the update key
+   but would accept a different signing certificate:
+
+   ```bash
+   DAYBOOK_EXPECTED_CERT_SHA1=<sha-1> scripts/release.sh <next version> --dry-run
+   ```
