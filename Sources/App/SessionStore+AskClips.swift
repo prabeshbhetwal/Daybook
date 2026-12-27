@@ -27,42 +27,46 @@ extension SessionStore {
 
     /// The newest ten sessions in the range that match the words, or every
     /// session in it when there are none, so "what did I do yesterday?"
-    /// needs no word to search for.
+    /// needs no word to search for. One day asked about whole lists all it holds.
     func askSessions(_ range: AskRange, words: String) -> AskLookupResult {
         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filter = words.isEmpty ? nil : HistoryFilter(query: words)
-        let found = askHits(matching: filter, in: range)
+        let found = words.isEmpty ? askHits(matching: nil, in: range) : askMatches(words, in: range)
         // Asked what a note said about something, with no period named, the
         // model searched today alone and said there was nothing (probe,
         // 2026-10-10), so a search that finds nothing in a shorter range says
         // what the whole record holds as well.
-        let everywhere = found.isEmpty && filter != nil && range != .allTime
-            ? askHits(matching: filter, in: .allTime) : []
+        let everywhere = found.isEmpty && !words.isEmpty && range != .allTime ? askMatches(words, in: .allTime) : []
         // The period asked about comes first, whether or not the search had to leave it.
         let anchor = askPeriodLink(range, role: .totals)
         guard !everywhere.isEmpty else {
-            let listed = askListing(found)
+            let listed = askListing(found, limit: range.isOneDay && words.isEmpty ? 40 : 10)
+            let running = askSessionIsMissed(range)
+            let shown = AskFacts.sessionsShown(range, words: words, lines: listed.lines, matched: found.count,
+                                               sessionRunning: running)
             return AskLookupResult(
                 text: AskFacts.sessions(range, words: words, lines: listed.lines, matched: found.count,
-                                        sessionRunning: askSessionIsMissed(range)),
-                links: [anchor] + listed.links)
+                                        sessionRunning: running),
+                links: [anchor] + listed.links.prefix(shown))
         }
-        let listed = askListing(everywhere)
+        let listed = askListing(everywhere, limit: 10)
+        let running = askSessionIsMissed(.allTime)
+        let shown = AskFacts.sessionsShown(.allTime, words: words, lines: listed.lines, matched: everywhere.count,
+                                           sessionRunning: running, lead: AskFacts.elsewhereLead(range, words: words))
         return AskLookupResult(
             text: AskFacts.sessionsElsewhere(range, words: words, lines: listed.lines, matched: everywhere.count,
-                                             sessionRunning: askSessionIsMissed(.allTime)),
-            links: [anchor] + listed.links)
+                                             sessionRunning: running),
+            links: [anchor] + listed.links.prefix(shown))
     }
 
-    /// The newest ten, each dated by the first day of the range it has work
+    /// The newest `limit`, each dated by the first day of the range it has work
     /// on, so a session begun last night is not listed under yesterday's date
     /// for today, and timed from where it enters that day: one begun at 11pm
     /// and paused until midnight reads 12:00am on the day it has work.
     /// Each line has its place beside it, under the day it is dated by.
-    private func askListing(_ found: [AskClip]) -> (lines: [AskSessionLine], links: [AskLink]) {
+    private func askListing(_ found: [AskClip], limit: Int) -> (lines: [AskSessionLine], links: [AskLink]) {
         var lines: [AskSessionLine] = []
         var links: [AskLink] = []
-        for clip in found.prefix(10) {
+        for clip in found.prefix(limit) {
             let day = clip.days.min() ?? clip.hit.day
             let start = clip.spans.map(\.start).min().map { max($0, day) }
             let end = clip.spans.map(\.end).max()
@@ -114,11 +118,18 @@ extension SessionStore {
     /// (`needingWork`); an app's session count keeps it, as History's app
     /// filter does, since the app was in front inside it.
     func askHits(matching filter: HistoryFilter?, in range: AskRange, needingWork: Bool = true) -> [AskClip] {
-        let interval = askInterval(range)
+        askHits(matching: filter, within: askInterval(range), needingWork: needingWork)
+    }
+
+    /// The words of a filter are matched as `AskWords` does, not as History's search box does.
+    func askHits(matching filter: HistoryFilter?, within interval: DateInterval,
+                 needingWork: Bool = true) -> [AskClip] {
         let touching = engine.archive.records.filter { askTouches($0, interval) }
         guard !touching.isEmpty else { return [] }
         if let filter {
             var scoped = filter
+            let terms = AskWords.terms(in: filter.query)
+            scoped.query = AskWords.wideQuery(terms)
             if let existing = scoped.span {
                 let start = max(existing.start, interval.start)
                 let end = min(existing.end, interval.end)
@@ -129,9 +140,45 @@ extension SessionStore {
             }
             let records = Dictionary(touching.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let hits = historySearchHits(matching: scoped, limit: .max, listingAll: false)
-            return hits.compactMap { makeAskClip(for: $0, in: interval, records: records, needingWork: needingWork) }
+            let formerNames = terms.isEmpty ? [:] : formerSessionNames()
+            return hits.compactMap { hit in
+                askKnown(hit, by: terms, records: records, formerNames: formerNames)
+                    .flatMap { makeAskClip(for: $0, in: interval, records: records, needingWork: needingWork) }
+            }
         }
         return askAllClips(from: touching, in: interval, needingWork: needingWork)
+    }
+
+    /// The part of the interval's sessions in the stretches given: a project's.
+    func askHits(ownedBy recordIDs: Set<UUID>, within interval: DateInterval) -> [AskClip] {
+        askAllClips(from: engine.archive.records.filter { recordIDs.contains($0.id) && askTouches($0, interval) },
+                    in: interval, needingWork: true)
+    }
+
+    /// The hit when the terms are words the session is known by: its name now
+    /// and before a rename, its category, notes and apps, and the weekday,
+    /// month and part of the day it fell in. With the note line that holds one.
+    private func askKnown(_ hit: HistorySearchHit, by terms: [String], records: [UUID: SessionRecord],
+                          formerNames: [UUID: [String]]) -> HistorySearchHit? {
+        guard !terms.isEmpty else { return hit }
+        let calendar = periodCalendar
+        let stretches = hit.recordIDs.compactMap { records[$0] }
+        let notes = stretches.compactMap { metadataArchive.metadata(for: $0.id)?.note }
+        var parts = [hit.name, hit.workType.displayName, askText("EEEE MMMM yyyy", hit.day)]
+        parts += stretches.map(\.name) + (formerNames[hit.threadID] ?? []) + notes
+        parts += stretches.map { Self.timeOfDay(max($0.start, hit.day), calendar: calendar) }
+        let apps = hit.matchedApps + stretches.compactMap(\.detectedApp).map(historyAppName(for:))
+        guard AskWords.all(terms, in: AskWords.text(parts, apps: apps)) else { return nil }
+        let lines = notes.flatMap { $0.split(whereSeparator: \.isNewline) }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        let line = lines.first { line in
+            let text = AskWords.text([line])
+            return terms.contains { AskWords.holds($0, in: text) }
+        }
+        return HistorySearchHit(id: hit.id, threadID: hit.threadID, name: hit.name, workType: hit.workType,
+                                start: hit.start, end: hit.end, worked: hit.worked, focusWorked: hit.focusWorked,
+                                day: hit.day, noteSnippet: line, matchedApps: hit.matchedApps,
+                                recordIDs: hit.recordIDs)
     }
 
     /// Fast path for `askHits(matching: nil, in:)` over only records touching `interval`,
@@ -194,9 +241,9 @@ extension SessionStore {
             let inside = records.filter { askTouches($0, clipped) }
             let worked = inside.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) }
             guard !inside.isEmpty, !needingWork || worked > 0 else { continue }
-            let counting = inside.filter(\.workType.countsAsFocus)
+            let counting = inside.filter(\.countsAsFocus)
             let dayWorked = records.reduce(0) { $0 + $1.workSeconds(on: day, calendar: calendar) }
-            let dayCounting = records.filter(\.workType.countsAsFocus)
+            let dayCounting = records.filter(\.countsAsFocus)
                 .map { $0.workSeconds(on: day, calendar: calendar) }
                 .filter { $0 > 0 }
             let clippedSpans = inside.map {
@@ -222,7 +269,7 @@ extension SessionStore {
                                        worked: dayWorked,
                                        focusWorked: dayCounting.isEmpty ? nil : dayCounting.reduce(0, +),
                                        day: day,
-                                       noteSnippet: nil, matchedApps: [],
+                                       noteSnippet: nil,
                                        recordIDs: records.map(\.id))
             clips.append(AskClip(hit: hit, worked: worked,
                                  focusWorked: counting.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) },
@@ -250,7 +297,7 @@ extension SessionStore {
         let inside = hit.recordIDs.compactMap { records[$0] }.filter { askTouches($0, clipped) }
         let worked = inside.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) }
         guard !inside.isEmpty, !needingWork || worked > 0 else { return nil }
-        let counting = inside.filter(\.workType.countsAsFocus)
+        let counting = inside.filter(\.countsAsFocus)
         let spans = inside.map {
             let start = max($0.start, clipped.start)
             return DateInterval(start: start, end: max(start, min($0.end, clipped.end)))
@@ -331,7 +378,7 @@ extension SessionStore {
         let interval = askInterval(range)
         switch range {
         case .allTime, .day, .month, .year: return nil
-        case .last30Days:
+        case .last30Days, .span:
             let last = periodCalendar.date(byAdding: .day, value: -1, to: interval.end) ?? interval.start
             return "\(askDay(interval.start, weekday: false)) – \(askDay(last, weekday: false))"
         default:

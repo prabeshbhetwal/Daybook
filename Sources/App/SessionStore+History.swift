@@ -5,6 +5,11 @@ import SwiftUI
 // `SessionStore+Dashboard.swift` for size only — same object, same rules.
 extension SessionStore {
 
+    // MARK: - Offers
+
+    /// Whether any session has been finished and recorded here.
+    var hasRecordedASession: Bool { !engine.archive.records.isEmpty }
+
     // MARK: - Timeline inspection
 
     /// `fraction` is the pointer's position across the band, 0...1. Nil clears.
@@ -20,16 +25,6 @@ extension SessionStore {
             .segment(at: date, on: selectedDay)
         // Only publish on a real change, or every mouse move redraws the band.
         if found?.id != hoveredSegment?.id { hoveredSegment = found }
-    }
-
-    /// Clicking the same segment again closes it: the detail row is a toggle.
-    func selectTimeline(at fraction: Double) {
-        hoverTimeline(at: fraction)
-        if selectedSegment?.id == hoveredSegment?.id {
-            clearTimelineSelection()
-            return
-        }
-        selectedSegment = hoveredSegment
     }
 
     // MARK: - Sessions of the day
@@ -389,7 +384,10 @@ extension SessionStore {
         engine.store.isUsageTrackingEnabled = enabled
         tracker?.setEnabled(enabled)
         isTrackingEnabled = enabled
-        if !enabled { endBeatRecording(at: now()) }
+        if !enabled {
+            engine.forgetApps()
+            endBeatRecording(at: now())
+        }
         refresh()
         onAutomationStateChanged?()
     }
@@ -563,6 +561,26 @@ extension SessionStore {
         return nil
     }
 
+    /// What Remove would take, counted from every stretch in the archive, on
+    /// whichever day it ran.
+    func removalScope(for session: DaySession, calendar: Calendar = .current) -> SessionRemovalScope {
+        let records = engine.archive.records.filter { $0.threadID == session.threadID }
+        var days = Set<Date>()
+        for record in records {
+            var day = calendar.startOfDay(for: record.start)
+            repeat {
+                days.insert(day)
+                guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                day = next
+            } while day < record.end && days.count < 400
+        }
+        return SessionRemovalScope(stretches: records.count,
+                                   seconds: records.reduce(0) { $0 + $1.workSeconds },
+                                   days: days.sorted(),
+                                   shownDay: calendar.startOfDay(for: session.start),
+                                   calendar: calendar)
+    }
+
     /// Takes every stretch of the session out of the archive. The span then
     /// reads as time outside sessions — the app use stays, the claim that it
     /// was focus goes — and the story offers Undo, which restores the very
@@ -585,6 +603,7 @@ extension SessionStore {
             originalFields: .init(name: first.name, workType: first.workType),
             archiveRecordIDs: Set(removed.map(\.id)))
         receipt.removedRecords = removed
+        receipt.removedAt = now()
         guard engine.commitCorrection(before: before, removing: removed, adding: [],
                                       fields: corrections + [receipt]) else {
             publishCorrectionError(engine.awayDecisionError)
@@ -621,6 +640,7 @@ extension SessionStore {
             originalFields: .init(name: first.name, workType: first.workType),
             archiveRecordIDs: Set(removed.map(\.id)))
         receipt.removedRecords = removed
+        receipt.removedAt = now()
         guard engine.commitCorrection(before: before, removing: removed, adding: [],
                                       fields: corrections + [receipt]) else {
             publishCorrectionError(engine.awayDecisionError)
@@ -1039,7 +1059,7 @@ extension SessionStore {
             start: first.start,
             end: last.end,
             workSeconds: observedSeconds,
-            detectedApp: dominantApp,
+            detectedApp: engine.store.isUsageTrackingEnabled ? dominantApp : nil,
             threadID: threadID,
             isAuto: false,
             pausedSpans: internalPauses.isEmpty ? nil : internalPauses,
@@ -1087,11 +1107,6 @@ extension SessionStore {
         guard replaceSession(workType: canonical.workType, intent: canonical.name,
                              threadID: canonical.threadID) else { return }
         refresh()
-    }
-
-    /// Whether the thread this session belongs to has a stretch running now.
-    func isThreadRunning(_ threadID: UUID) -> Bool {
-        engine.state != .idle && engine.activeThreadID == threadID
     }
 
     /// Whether this session can be continued right now.

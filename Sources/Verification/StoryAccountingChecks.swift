@@ -415,7 +415,8 @@ enum StoryAccountingChecks: CheckSuite {
             let historyGeneration = store.historyIndexGeneration
             let fullDashboardGeneration = store.dashboardArchiveReadModelGeneration
             let trackedBeforeLiveTick = store.historyDays.reduce(0) { $0 + $1.tracked }
-            clock.advance(1)
+            // History's open day moves with the minute.
+            clock.advance(60)
             let liveBegan = Date()
             store.updateTimeDrivenFigures()
             let liveElapsed = Date().timeIntervalSince(liveBegan)

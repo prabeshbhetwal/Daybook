@@ -23,7 +23,7 @@ extension SessionStore {
             return nil
         }
         let place = notePlace(forDayContaining: day)
-        let hasFocus = sessions.contains(where: { $0.workType.countsAsFocus && $0.worked > 0 })
+        let hasFocus = sessions.contains(where: { $0.countsAsFocus && $0.worked > 0 })
         let current = calendar.isDate(day, inSameDayAs: now())
         let pending = current && hasUnresolvedAwayDecision
         return DailyReviewSnapshot(
@@ -93,7 +93,7 @@ extension SessionStore {
     private func reviewNamingTargets(_ projection: StoryDayProjection) -> [DaySession] {
         projection.chronology.compactMap { item in
             guard case .moment(.entry(.session(let stretch))) = item,
-                  !stretch.isRunning, stretch.workType.countsAsFocus,
+                  !stretch.isRunning, stretch.countsAsFocus,
                   stretch.worked >= Self.nameSuggestionMinimumWorked,
                   stretch.name.allSatisfy(\.isWhitespace) else { return nil }
             return stretch

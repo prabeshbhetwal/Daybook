@@ -137,9 +137,8 @@ struct RewardEngine {
         // remarking on.
         guard let media = context.endedMedia, media.seconds >= 600 else { return nil }
         return Reward(kind: .mediaEnded,
-                      title: "Welcome back",
-                      detail: "\(DurationText.compact(media.seconds)) with \(media.appName). "
-                            + "Ready when you are.",
+                      title: "\(DurationText.compact(media.seconds)) in \(media.appName)",
+                      detail: "That stretch has ended.",
                       symbolName: "arrow.uturn.backward.circle.fill")
     }
 
@@ -147,7 +146,7 @@ struct RewardEngine {
         guard let pairing = context.musicPairing,
               pairing >= FocusConstants.musicPairingDwell else { return nil }
         return Reward(kind: .workWithMusic,
-                      title: "In the zone",
+                      title: "Focus with music",
                       detail: "\(DurationText.compact(pairing)) of focused work with music playing.",
                       symbolName: "music.note")
     }

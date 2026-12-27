@@ -30,7 +30,7 @@ extension SettingsGroups {
                                  options: FocusConstants.streakMinimumOptions)
             }
             rowDivider
-            toggleRow("Celebrate milestones", detail: "Goal, streak and pace.", isOn: $model.rewardsEnabled)
+            toggleRow("Celebrate milestones", detail: "Goal, streak, pace, and time with music or video.", isOn: $model.rewardsEnabled)
         }
     }
 
@@ -70,7 +70,7 @@ extension SettingsGroups {
                 } else {
                     toggleRow("Guess sessions from the app in front",
                               detail: guessingOn
-                                ? "Work apps can start sessions. Your saved activity rules are off."
+                                ? "Steady work in your work apps starts a session. Your saved activity rules are off."
                                 : "Manual sessions only. Start sessions yourself or turn on activity rules below.",
                               isOn: $model.autoSessionsEnabled)
                 }
@@ -108,7 +108,7 @@ extension SettingsGroups {
     var tracking: some View {
         SurfacePanel(title: "App use", layout: layout) {
             toggleRow("Record app use",
-                      detail: "When off, Today shows sessions only. Daily goals, break reminders and activity rules need recorded app use.",
+                      detail: "When off, Today shows sessions only. Daily goals, break reminders, activity rules and automatic sessions need recorded app use.",
                       isOn: $model.isTrackingEnabled)
         }
     }

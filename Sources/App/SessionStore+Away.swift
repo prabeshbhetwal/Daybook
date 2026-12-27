@@ -86,6 +86,10 @@ extension SessionStore {
     @discardableResult
     func applyAwayDecision(_ decision: UserDecision, label: String? = nil, reviewing: Bool,
                            expectedID: UUID? = nil) -> Bool {
+        // The card was up as its session ended at a longer absence: the same
+        // question now waits on its day, and the answer lands there.
+        let reviewing = reviewing || (engine.pendingDecisionID == nil
+            && expectedID.flatMap { engine.awayDecision(id: $0) }?.isResolved == false)
         let currentID = reviewing ? (expectedID.flatMap { engine.awayDecision(id: $0)?.id }
             ?? (expectedID == nil ? engine.lastAwayDecision?.id : nil)) : engine.pendingDecisionID
         guard let id = currentID, expectedID == nil || expectedID == id else {

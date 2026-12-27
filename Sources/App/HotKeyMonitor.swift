@@ -30,6 +30,9 @@ final class HotKeyMonitor: ObservableObject {
     /// The chord held, or nil while the shortcut is turned off.
     private(set) var shortcut: GlobalShortcut? = .standard
 
+    /// Let go while a new shortcut is being typed: held, the chord would act
+    /// instead of being recorded.
+    private(set) var isSuspended = false
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     private var voiceOverObservation: NSKeyValueObservation?
@@ -79,8 +82,17 @@ final class HotKeyMonitor: ObservableObject {
         return false
     }
 
+    func setSuspended(_ suspended: Bool) {
+        isSuspended = suspended
+        if suspended {
+            releaseChord()
+        } else {
+            holdUnlessVoiceOverRuns()
+        }
+    }
+
     private func holdUnlessVoiceOverRuns() {
-        guard handlerRef != nil else { return }
+        guard handlerRef != nil, !isSuspended else { return }
         guard let shortcut else {
             releaseChord()
             status = .off

@@ -323,9 +323,14 @@ extension SessionStore {
     /// record's work filed under the hours it happened in.
     private func categoryHours(days: [PeriodDay], calendar: Calendar) -> [WorkType: [Int: TimeInterval]] {
         var result: [WorkType: [Int: TimeInterval]] = [:]
-        for day in days {
-            guard let bounds = SessionRecord.dayBounds(day.date, calendar: calendar) else { continue }
-            for record in engine.archive.records where record.end > bounds.start && record.start < bounds.end && record.workType.countsAsFocus {
+        let bounded = days.compactMap { SessionRecord.dayBounds($0.date, calendar: calendar) }
+        guard let first = bounded.map(\.start).min(), let last = bounded.map(\.end).max() else { return result }
+        // The range's own records, found once rather than once per day.
+        let records = engine.archive.records.filter {
+            $0.end > first && $0.start < last && $0.countsAsFocus
+        }
+        for bounds in bounded {
+            for record in records where record.end > bounds.start && record.start < bounds.end {
                 let start = max(record.start, bounds.start), end = min(record.end, bounds.end)
                 guard end > start else { continue }
                 HourlyWork.forEachHour(from: start, to: end, calendar: calendar,

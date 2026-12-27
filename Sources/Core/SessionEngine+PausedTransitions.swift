@@ -89,14 +89,11 @@ extension SessionEngine {
                 // pause is the app's own observation rather than the user's
                 // act, so its end is resolved like any absence the app
                 // observed: ended past the cap, asked about past the
-                // threshold, resumed quietly below it. Touching a work app
-                // after the cap starts a fresh one only when legacy
-                // auto-sessions are enabled, matching `.idle`.
+                // threshold, resumed quietly below it. Nothing new starts
+                // after the cap: that waits for sustained work, as from `.idle`.
                 foldOpenAwayIntoPause()
                 if absenceOutgrewCap() {
-                    let startsFresh = store.automationMode == .legacyHeuristic
-                        && categories.category(for: bundleID) == .work
-                    _ = completeLongAway(intent: startsFresh ? .beginFreshSession : .endOnly)
+                    _ = completeLongAway(intent: .endOnly)
                 } else {
                     endIdlePause()
                 }
@@ -105,17 +102,11 @@ extension SessionEngine {
                 foldOpenAwayIntoPause()
                 if absenceOutgrewCap() {
                     // Coming back to work after an absence past the cap: the
-                    // old session ended where they left. Only the explicitly
-                    // enabled legacy heuristic auto-starts a fresh session from
-                    // an app activation; otherwise the expired stretch closes
-                    // cleanly to `.idle`.
-                    let startsFresh = store.automationMode == .legacyHeuristic
-                    _ = completeLongAway(intent: startsFresh ? .beginFreshSession : .endOnly)
+                    // old session ended where they left, and a new one waits
+                    // for sustained work like any other.
+                    _ = completeLongAway(intent: .endOnly)
                 } else if lockedFor >= store.longAwayCap, let began = pauseStartDate {
                     endStretch(leftAt: began)
-                    if store.automationMode == .legacyHeuristic, state == .idle {
-                        beginWorkAppSession()
-                    }
                 } else if reason == .away {
                     endDeclaredAway()
                 } else if !excludesGuessResume(in: bundleID) {
@@ -129,13 +120,9 @@ extension SessionEngine {
                 let lockedFor = awayInterval.map { self.interval(from: $0.start) } ?? 0
                 foldOpenAwayIntoPause()
                 if absenceOutgrewCap() {
-                    let startsFresh = store.automationMode == .legacyHeuristic
-                    _ = completeLongAway(intent: startsFresh ? .beginFreshSession : .endOnly)
+                    _ = completeLongAway(intent: .endOnly)
                 } else if lockedFor >= store.longAwayCap, let began = pauseStartDate {
                     endStretch(leftAt: began)
-                    if store.automationMode == .legacyHeuristic, state == .idle {
-                        beginWorkAppSession()
-                    }
                 } else if !excludesGuessResume(in: bundleID) {
                     switch reason {
                     case .away: endDeclaredAway()

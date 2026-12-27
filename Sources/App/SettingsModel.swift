@@ -186,6 +186,8 @@ struct SettingsDiagnostics {
     let version: String
     let build: String
     var goalClosureNotice: String? = nil
+    /// Whether set-aside copies are waiting that Daybook can bring back what it can from.
+    var canBringBack = false
 
     var recoveryDescription: String {
         [recoverySummary, goalClosureNotice].compactMap { $0 }.joined(separator: " ")
@@ -226,24 +228,36 @@ struct SettingsDiagnostics {
         return lines.joined(separator: "\n")
     }
 
-    static func live(usage: AppUsageArchive, sessions: SessionArchive? = nil, bundle: Bundle = .main,
+    /// `troubles` are the reasons other records are not being kept right now.
+    static func live(usage: AppUsageArchive, sessions: SessionArchive? = nil, troubles: [String] = [],
+                     bundle: Bundle = .main,
                      dataDirectory: URL = SessionArchive.defaultDirectory,
                      fileManager: FileManager = .default) -> SettingsDiagnostics {
         let backup = usage.legacyBackupURL
             ?? latestLegacyBackup(in: dataDirectory, fileManager: fileManager)
+        let names = (try? fileManager.contentsOfDirectory(atPath: dataDirectory.path)) ?? []
+        let otherCopies = otherSetAsideCopies.filter { copy in names.contains { $0.hasPrefix(copy.prefix) } }.map(\.holds)
         var notes: [String] = []
         var goalClosureNotice: String?
         // Session history first: when it is missing, it is what the reader
         // notices, and the only explanation is here.
         let reveal = "Reveal Data Folder in Settings › Privacy & Data finds it."
-        if sessions?.isReadOnly == true {
+        if sessions?.isLinkBroken == true {
+            notes.append("The sessions file is on a disk that isn't connected, so earlier sessions aren't shown "
+                + "and new ones aren't saved. Connect the disk, then reopen Daybook.")
+        } else if sessions?.isReadOnly == true {
             notes.append("Session history is read-only because it couldn't be read or set aside. "
                 + "It was left as it is. " + reveal)
         } else if let aside = latestSetAside(prefix: SessionArchive.setAsidePrefix, in: dataDirectory,
                                              fileManager: fileManager) {
             // This build keeps every record that reads, so only the rest are missing.
             let name = aside.lastPathComponent
-            if let counts = SessionArchive.unreadableRecords(inSetAside: aside),
+            if (try? fileManager.attributesOfItem(atPath: aside.path))?[.size] as? Int == 0 {
+                // Left by `SessionArchive` to mark a file that was not there.
+                notes.append("The sessions file was missing when Daybook opened, so earlier sessions aren't shown. "
+                    + "To get them back, quit Daybook, put sessions.json back from a backup, then open Daybook again. "
+                    + "Otherwise choose Bring Back What Can Be Read to go on without them.")
+            } else if let counts = SessionArchive.unreadableRecords(inSetAside: aside),
                counts.unreadable < counts.total {
                 notes.append("\(counts.unreadable) of \(counts.total) sessions couldn't be read. "
                     + "The rest are shown, and the original history was kept as \(name). " + reveal)
@@ -295,6 +309,13 @@ struct SettingsDiagnostics {
         } else if backup != nil {
             notes.append("Older app use was upgraded only after a copy of the original file was kept.")
         }
+        if !otherCopies.isEmpty {
+            notes.append("Some " + SessionShape.listed(otherCopies)
+                + " couldn't be read. The rest are in use, and the original was kept. " + reveal)
+        }
+        notes += troubles
+        let canBringBack = sessions?.isReadOnly == false && !usage.isReadOnly
+            && (sessions?.hasSetAsideCopies == true || usage.hasSetAsideCopies || !otherCopies.isEmpty)
         let recovery = notes.isEmpty ? Self.cleanRecoverySummary : notes.joined(separator: " ")
         return SettingsDiagnostics(
             usageAccuracyEpoch: usage.metadata.accurateFrom,
@@ -304,8 +325,17 @@ struct SettingsDiagnostics {
                 as? String ?? "",
             build: bundle.object(forInfoDictionaryKey: "CFBundleVersion")
                 as? String ?? "",
-            goalClosureNotice: goalClosureNotice)
+            goalClosureNotice: goalClosureNotice,
+            canBringBack: canBringBack)
     }
+
+    /// Damaged files beside the history that were read as far as they could be, then kept whole.
+    static let otherSetAsideCopies: [(prefix: String, holds: String)] = [
+        (SessionMetadataArchive.journalAsidePrefix, "session notes"),
+        (BreakLog.setAsidePrefix, "breaks"),
+        (PomodoroLog.setAsidePrefix, "Pomodoro rounds"),
+        (AmbientPowerLog.setAsidePrefix, "power readings"),
+    ]
 
     /// Migration backups intentionally remain ordinary files beside the live
     /// archive. Rediscovering them makes the Data pane truthful after relaunch
@@ -423,49 +453,16 @@ struct SettingsPrivacyDisclosure {
             )
         ]
 
-        #if MAS_BUILD
         result.append(
             Section(
                 id: "leaves-this-mac",
                 title: "What can leave this Mac",
-                subtitle: "Two things only",
-                items: [
-                    Item(
-                        id: "icloud-backups",
-                        lead: "iCloud Drive backups",
-                        text: "Backups kept in iCloud Drive, which iCloud uploads to your own account "
-                            + "on the schedule set under Backups."),
-                    Item(
-                        id: "dictation",
-                        lead: "Dictation",
-                        text: "Uses Apple's speech recognition and may send the audio to Apple when "
-                            + "this Mac cannot recognise your language itself.")
-                ]
+                subtitle: PrivacyWords.leavingSubtitle,
+                items: PrivacyWords.leaving.map { Item(id: $0.id, lead: $0.lead, text: $0.text) }
             )
         )
-        #else
+        #if !MAS_BUILD
         result.append(contentsOf: [
-            Section(
-                id: "leaves-this-mac",
-                title: "What can leave this Mac",
-                subtitle: "Three things only",
-                items: [
-                    Item(
-                        id: "icloud-backups",
-                        lead: "iCloud Drive backups",
-                        text: "Backups kept in iCloud Drive, which iCloud uploads to your own account "
-                            + "on the schedule set under Backups."),
-                    Item(
-                        id: "update-check",
-                        lead: "Update check",
-                        text: "Asks GitHub for the latest version and sends the app's own."),
-                    Item(
-                        id: "dictation",
-                        lead: "Dictation",
-                        text: "Uses Apple's speech recognition and may send the audio to Apple when "
-                            + "this Mac cannot recognise your language itself.")
-                ]
-            ),
             Section(
                 id: "site-signal",
                 title: "Site signal",
@@ -494,8 +491,8 @@ struct SettingsPrivacyDisclosure {
 
     static let agentActivityDetail = " Optional AI coding tool tracking is off by default; when you connect a tool,"
         + " Daybook adds a small read-only observer to that tool's local config (removed when turned off), listens"
-        + " privately on this Mac, and stores only the tool name, anonymous session markers, status times and"
-        + " optional workspace names locally for 90 days (excluded from backups), discarding prompts, commands, tool"
+        + " privately on this Mac, and stores only the tool name, times, project names and scrambled markers in place"
+        + " of session IDs and folder paths, for 90 days (excluded from backups). It discards prompts, commands, tool"
         + " inputs or outputs, transcripts, screenshots and credentials."
 }
 
@@ -552,7 +549,12 @@ final class SettingsModel: ObservableObject {
     private let onOpenAsk: (() -> Void)?
     private let onResumeWelcome: ((FirstRunChapter) -> Void)?
     private let openDataFolder: ((URL) -> Bool)?
-    let diagnostics: SettingsDiagnostics
+    @Published private(set) var diagnostics: SettingsDiagnostics
+    /// Reads the diagnostics as they are now, and brings back what set-aside copies still hold, saying what
+    /// came of it. Wired by the app coordinator; nil when Settings runs standalone.
+    var readDiagnostics: (() -> SettingsDiagnostics)?
+    var bringBackSetAside: (() -> String)?
+    @Published private(set) var recoveryResult: String?
     /// The archive directory displayed and revealed by Privacy. Fixtures pass
     /// their own temporary directory so this surface cannot reach live data.
     let dataDirectoryURL: URL
@@ -680,6 +682,17 @@ final class SettingsModel: ObservableObject {
             // `Calendar.current` mid-run while the archive keeps the calendar
             // it captured at launch, and two "today" figures would disagree.
             .sink { [weak self] _ in self?.announceClockChange() }
+    }
+
+    func refreshDiagnostics() {
+        if let readDiagnostics { diagnostics = readDiagnostics() }
+    }
+
+    func bringBackWhatCanBeRead() {
+        guard let bringBackSetAside else { return }
+        recoveryResult = bringBackSetAside()
+        refreshDiagnostics()
+        onChange()
     }
 
     private func announceClockChange() {
@@ -815,6 +828,13 @@ final class SettingsModel: ObservableObject {
            !store.setCategoryGoal(definition.id, seconds: definition.dailyGoal) { return false }
         var definition = definition
         if store.goalsMigrated { definition.dailyGoal = nil }
+        if WorkTypeCatalog.shared.allDefinitions.contains(where: { $0.id == definition.id }) {
+            let previous = WorkType(rawValue: definition.id).definition
+            definition = definition.keepingLinkedPurpose(of: previous)
+                .keepingFocusRule(of: previous, changedOn: Calendar.current.startOfDay(for: currentDate()))
+        } else {
+            definition = definition.keepingLinkedPurpose(of: definition)
+        }
         var definitions = workTypeDefinitions
         if let index = definitions.firstIndex(where: { $0.id == definition.id }) {
             definitions[index] = definition
@@ -849,7 +869,21 @@ final class SettingsModel: ObservableObject {
         // Its goal goes too: the confirmation promises it, and the list would
         // otherwise put the goal back.
         store.setCategoryGoal(id, seconds: nil)
+        let reset = WorkTypeCatalog.builtInDefinitions.first { $0.id == id }?
+            .keepingFocusRule(of: WorkType(rawValue: id).definition,
+                              changedOn: Calendar.current.startOfDay(for: currentDate()))
+        // Days before a focus setting changed keep the rule they had, even once the category is as shipped.
         workTypeDefinitions = workTypeDefinitions.filter { $0.id != id }
+            + [reset].compactMap { $0?.focusRuleChanges == nil ? nil : $0 }
+    }
+
+    /// Whether a built-in differs from how it shipped, for "Reset to Default".
+    func isEditedBuiltIn(_ id: String) -> Bool {
+        guard let base = WorkTypeCatalog.builtInDefinitions.first(where: { $0.id == id }),
+              var kept = workTypeDefinitions.first(where: { $0.id == id }) else { return false }
+        guard kept.focusRuleChanges != nil else { return true }
+        kept.focusRuleChanges = nil
+        return kept != base || WorkType(rawValue: id).dailyGoal != nil
     }
 
     var activityRules: [ActivityRule] {
@@ -1128,6 +1162,7 @@ final class SettingsModel: ObservableObject {
             do {
                 try setLoginItemEnabled(newValue)
                 loginItemError = nil
+                write { store.loginOfferPending = false }
             } catch {
                 loginItemError = error.localizedDescription
             }
@@ -1171,6 +1206,21 @@ final class SettingsModel: ObservableObject {
     var loginItemNeedsApproval: Bool { currentLoginItemStatus == .requiresApproval }
 
     func openLoginItemsSettings() { SMAppService.openSystemSettingsLoginItems() }
+
+    /// The one-time offer to open at login, made after the first session.
+    var loginOfferPending: Bool {
+        store.loginOfferPending && !opensAtLogin && !loginItemNeedsApproval
+    }
+
+    /// A registration that fails leaves the offer up, with the reason.
+    func answerLoginOffer(open: Bool) {
+        if open {
+            opensAtLogin = true
+            guard loginItemError == nil else { return }
+            if loginItemNeedsApproval { openLoginItemsSettings() }
+        }
+        write { store.loginOfferPending = false }
+    }
 
     /// Reads again what only System Settings changes: login-item approval.
     /// Called when the page opens and whenever the app comes back to the front.

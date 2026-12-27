@@ -21,9 +21,8 @@ extension SessionEngine {
     func apply(_ decision: UserDecision, promoteQueuedAbsence: Bool = true) {
         guard case .awaitingUserDecision(let away, _) = state else { return }
         guard prepareCorrection() else { return }
-        // Answered before any sample saw the second absence close.
-        holdSecondAbsence()
-        let heldAt = pauseStartDate
+        // Answered before any sample saw a second absence pass the cap.
+        let heldAt = secondAbsenceOutgrewCap()
         let before = snapshot()
         let departureBefore = departureApp
         // Capitalised for the record — the timeline shows it as a title — and
@@ -36,23 +35,16 @@ extension SessionEngine {
         // Prepare all durable changes before mutating the live state. Answering
         // is presence; any second absence remains excluded, whichever answer wins.
         let moment = now()
-        var recordedShadowSpans = shadowAwaySpans
-        let openAwayDuration: TimeInterval
-        if let openAway = awayInterval, heldAt == nil {
-            let floor = max(sessionStartDate,
-                            pausedSpans.map(\.end).max() ?? sessionStartDate,
-                            shadowAwaySpans.map(\.end).max() ?? sessionStartDate)
-            let start = max(openAway.start, floor)
-            if moment > start {
-                openAwayDuration = moment.timeIntervalSince(start)
-                recordedShadowSpans.append(DateInterval(start: start, end: moment))
-            } else {
-                openAwayDuration = 0
-            }
-        } else {
-            openAwayDuration = 0
-        }
-        let shadow = shadowAway + openAwayDuration
+        let openSpan = heldAt == nil ? openNonCountingInterval(until: moment) : nil
+        // A break app's pause takes in any absence inside it and is never asked
+        // about, as when no question waits.
+        let wasInBreakApp = pauseStartDate != nil
+        let breakPause = wasInBreakApp ? openSpan : nil
+        let openAway = wasInBreakApp ? nil : openSpan
+        // One absence in two pieces, which a relaunch behind a lock leaves, is
+        // one absence.
+        let recordedShadowSpans = AgentLane.merged(shadowAwaySpans + (openAway.map { [$0] } ?? []))
+        let shadow = shadowAway + (openAway?.duration ?? 0)
         // Restore restamps the accounting anchor, never the actual absence.
         // Keep both the original range and work already earned before it.
         let returnedAt = awayReturnedAt ?? decisionStartDate
@@ -64,11 +56,13 @@ extension SessionEngine {
         let originalWorkType = activeWorkType
         let originalThread = activeThreadID
         let originalStart = sessionStartDate
-        // `elapsed` already excludes `shadowAway`, open `awayInterval`, and `heldAt`.
+        // `elapsed` already excludes `shadowAway` and any open pause or absence.
         let availableWork = elapsed
         let beforeSpan = max(0, (awayStarted ?? moment).timeIntervalSince(originalStart))
         let heldDuration = heldAt.map { interval(from: $0) } ?? 0
-        let afterDecisionWork = max(0, (decisionStartDate.map { interval(from: $0) } ?? 0) - shadow - heldDuration)
+        let breakPaused = breakPause?.duration ?? 0
+        let afterDecisionWork = max(0, (decisionStartDate.map { interval(from: $0) } ?? 0)
+            - shadow - heldDuration - breakPaused)
         let beforeReturn = min(availableWork, beforeSpan, max(0, workBeforePendingAway
             ?? max(0, availableWork - afterDecisionWork)))
         let afterReturn = max(0, availableWork - beforeReturn)
@@ -111,7 +105,12 @@ extension SessionEngine {
             return
         }
         awayDecisionError = nil
+        if let breakPause {
+            totalPausedDuration += breakPause.duration
+            addPausedSpan(breakPause.start, breakPause.end)
+        }
         let oldPaused = totalPausedDuration
+        pauseStartDate = heldAt
         awayInterval = nil
         shadowAway = 0
         shadowAwaySpans = []
@@ -124,7 +123,10 @@ extension SessionEngine {
         switch decision {
         case .mergeTime:
             totalPausedDuration -= away   // it was work after all (D12)
-            if let awayStarted { removePausedSpan(startingAt: awayStarted, duration: away) }
+            if let awayStarted {
+                pausedSpans = AgentLane.subtracting(
+                    [DateInterval(start: awayStarted, duration: max(0, away))], from: pausedSpans)
+            }
             // "I was working" answered the *first* gap. A second absence the
             // card sat through was never part of the question and stays
             // excluded, with exact spans preserved.
@@ -159,7 +161,12 @@ extension SessionEngine {
             // before a relaunch. Closed-app time and secondary absence stay out,
             // preserving exact spans so midnight splits never prorate.
             totalPausedDuration = max(0, interval(from: sessionStartDate) - afterReturn)
-            let clippedSpans = (postReturnPauses + recordedShadowSpans).compactMap { span -> DateInterval? in
+            // The held absence is in the paused total above, so it is here too:
+            // without it the two disagreed, every exact pause was dropped, and
+            // the work spread evenly over both days.
+            let heldSpan = heldAt.flatMap { moment > $0 ? DateInterval(start: $0, end: moment) : nil }
+            let clippedSpans = (postReturnPauses + recordedShadowSpans + (heldSpan.map { [$0] } ?? []))
+                .compactMap { span -> DateInterval? in
                 let low = max(sessionStartDate, span.start)
                 let high = min(moment, span.end)
                 return high > low ? DateInterval(start: low, end: high) : nil
@@ -187,6 +194,8 @@ extension SessionEngine {
         linkCreditRecords(additions)
         if !commitCorrection(before: before, adding: newRecords, allowsEviction: true), isAwaitingCorrection {
             departureApp = departureBefore
+            scheduleBreakDwellIfNeeded()
+            return
         }
         // Held at a second absence past the cap: the answer is kept, then the
         // stretch it continued ends where that absence began — as the restore
@@ -205,6 +214,7 @@ extension SessionEngine {
             // expired session and starts a clean new session right now.
             if decision == .resetTimer, state == .idle {
                 beginFreshSession()
+                scheduleBreakDwellIfNeeded()
             }
             return
         }
@@ -213,6 +223,17 @@ extension SessionEngine {
         // instead of silently swallowing it across multi-hour gaps.
         if promoteQueuedAbsence, !isAwaitingCorrection, state == .running {
             promoteNextShadowAbsence(from: recordedShadowSpans, at: moment)
+        }
+        // Answering inside a break app does not make the app work: a pause it
+        // had already earned goes on, and otherwise it gets its usual dwell.
+        if wasInBreakApp, let bundleID = currentAppBundleID, categories.category(for: bundleID) == .breakTime {
+            if state == .running {
+                enterPause(reason: .distractionApp(bundleID: bundleID))
+            } else if isAwaitingCorrection {
+                pauseStartDate = now()
+            }
+        } else {
+            scheduleBreakDwellIfNeeded()
         }
     }
 
@@ -229,12 +250,10 @@ extension SessionEngine {
         let laterSpans = Array(valid[(firstIndex + 1)...])
         if !laterSpans.isEmpty {
             let laterTotal = laterSpans.reduce(0.0) { $0 + $1.duration }
-            pausedSpans.removeAll { span in
-                laterSpans.contains { later in
-                    abs(span.start.timeIntervalSince(later.start)) <= 1
-                        && abs(span.end.timeIntervalSince(later.end)) <= 1
-                }
-            }
+            // Cut out, never matched by their ends: a span joined to its
+            // neighbour matched nothing, stayed in both lists, and the finished
+            // work before it came out as none.
+            pausedSpans = AgentLane.subtracting(laterSpans, from: pausedSpans)
             totalPausedDuration = max(0, totalPausedDuration - laterTotal)
             shadowAway = laterTotal
             shadowAwaySpans = laterSpans

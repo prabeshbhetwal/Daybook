@@ -34,8 +34,11 @@ extension SearchGrammar {
             return found(2 + number.used, rolling(days: number.value * (unit.hasPrefix("week") ? 7 : 1)))
         case "past":
             return recent(i + 1)
-        case "the", "week", "month", "fortnight", "weekend":
+        case "the", "day", "week", "month", "fortnight", "weekend":
             let at = word == "the" ? i + 1 : i
+            if t.word(at) == "day", t.word(at + 1) == "before", t.word(at + 2) == "yesterday" {
+                return found(at + 3 - i, rolling(days: 1, back: 2))
+            }
             if word == "the", t.word(at) == "past" { return recent(at + 1) }
             guard let unit = t.word(at), t.word(at + 1) == "before", t.word(at + 2) == "last" else { return nil }
             let before: DateInterval?
@@ -58,14 +61,28 @@ extension SearchGrammar {
         }
     }
 
-    /// A day written as History's search text writes it, `d/M/yyyy`
-    /// ("31/8/2026"), so a weekday typed beside it falls on it. Nil for a date
-    /// the calendar lacks, which stays a word.
+    /// A day in figures, in the order the region writes them: "31/8/2026",
+    /// "31/8/26", "31.8.2026", and "31/8" for the latest there was. Where the
+    /// month comes first, a date that only reads day first is read that way,
+    /// as History's own search text writes it. Nil for a date the calendar
+    /// lacks, which stays a word.
     func numericDay(_ t: SearchTokens, _ i: Int) -> SearchMatch? {
-        guard let parts = t.word(i)?.wholeMatch(of: #/(\d{1,2})/(\d{1,2})/(\d{4})/#),
-              let day = Int(parts.1), let month = Int(parts.2), let year = Int(parts.3),
-              let range = AskRange(rawValue: String(format: "%04d-%02d-%02d", year, month, day)) else { return nil }
-        return SearchMatch(count: 1, effect: .period(.named(range)))
+        guard let word = t.word(i),
+              let parts = word.wholeMatch(of: #/(\d{1,2})([\/.\-])(\d{1,2})(?:([\/.\-])(\d{4}|\d{2}))?/#),
+              let one = Int(parts.1), let two = Int(parts.3) else { return nil }
+        // "1.5" and "3-4" are figures and scores; only a slash dates a day without its year.
+        guard parts.4.map({ $0 == parts.2 }) ?? (parts.2 == "/") else { return nil }
+        let year = parts.5.flatMap { Int($0) }.map { $0 < 100 ? $0 + 2_000 : $0 }
+        for (day, month) in dayFirst ? [(one, two)] : [(two, one), (one, two)] where (1...12).contains(month) {
+            let words = "\(day) \(AskRange.monthNames[month - 1])"
+            if let year {
+                guard let range = AskRange(rawValue: String(format: "%04d-%02d-%02d", year, month, day)) else { continue }
+                return SearchMatch(count: 1, effect: .period(.named(range)))
+            }
+            guard let range = AskRange.resolving(words, now: now, calendar: calendar) else { continue }
+            return SearchMatch(count: 1, effect: .period(.yearless(words: words, fallback: range)))
+        }
+        return nil
     }
 
     /// The whole `component` that holds today moved by `offset`.

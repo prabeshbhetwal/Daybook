@@ -52,6 +52,10 @@ struct SiteSignalConsentSheet: View {
             Text(SiteSignalConstants.consentText)
                 .font(Tokens.Typography.body)
                 .fixedSize(horizontal: false, vertical: true)
+            Text(PrivacyWords.privateWindows)
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
                 Text("Only the apps you tick are ever read.")
                     .font(Tokens.Typography.rowTitle)

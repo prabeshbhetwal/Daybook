@@ -12,6 +12,12 @@ struct FocusSignals: Equatable {
     let dominantPurpose: AppPurpose
     let dominantApp: String?
     let dominantAppName: String
+    /// When the stretch of work still going on began, reading a short trip to
+    /// another app as part of it. Nil when no work is going on.
+    var workBegan: Date? = nil
+    /// When a work app was last in front inside the window; the window's start
+    /// when none was. Nil only for a window with nothing recorded in it.
+    var lastWorkEnd: Date? = nil
 }
 
 /// How focused a window of app usage was, on 0...1, with the numbers that
@@ -48,6 +54,47 @@ struct FocusScorer {
         self.watchedApps = watchedApps
     }
 
+    /// The score that may start or resume a session: the current stretch of
+    /// work on its own. The app before it said nothing about this work, and
+    /// measuring both together kept a session from starting for ten minutes.
+    /// Zero when no work is going on. `earliest` is where evidence already
+    /// used by a record ends.
+    func startScore(segments: [AppUsageSession], activity: InputActivity, at moment: Date,
+                    lookBack: TimeInterval, notBefore earliest: Date? = nil,
+                    resumingUnder rules: ActivityRuleInput? = nil) -> FocusScore {
+        let from = max(moment.addingTimeInterval(-lookBack), earliest ?? .distantPast)
+        guard from < moment else { return .zero }
+        let whole = score(segments: segments, activity: activity, window: (from, moment), resumingUnder: rules)
+        guard let began = whole.signals.workBegan, began < moment else {
+            return FocusScore(value: 0, signals: whole.signals, explanation: whole.explanation)
+        }
+        return score(segments: segments, activity: activity, window: (began, moment), resumingUnder: rules)
+    }
+
+    /// The stretch of work running up to `end`, from its visits oldest first.
+    /// Time spent elsewhere is part of it only while it is short and no longer
+    /// than the work before it, so two seconds in a work app before twenty in
+    /// Mail begin nothing.
+    private static func currentWork(_ visits: [DateInterval], endingAt end: Date) -> Date? {
+        struct Run { var began: Date, worked: TimeInterval, end: Date }
+        func carries(_ run: Run, to moment: Date) -> Bool {
+            let elsewhere = moment.timeIntervalSince(run.end)
+            return elsewhere <= FocusConstants.autoWorkInterruption
+                && elsewhere <= max(run.worked, FocusConstants.awayDebounce)
+        }
+        var run: Run?
+        for visit in visits {
+            if let current = run, carries(current, to: visit.start) {
+                run = Run(began: current.began, worked: current.worked + visit.duration,
+                          end: max(current.end, visit.end))
+            } else {
+                run = Run(began: visit.start, worked: visit.duration, end: visit.end)
+            }
+        }
+        guard let run, carries(run, to: end) else { return nil }
+        return run.began
+    }
+
     func score(segments: [AppUsageSession], activity: InputActivity,
                window: (start: Date, end: Date), resumingUnder rules: ActivityRuleInput? = nil) -> FocusScore {
         var excluded = Set<String>()
@@ -63,7 +110,8 @@ struct FocusScorer {
         struct Clipped {
             let bundleID: String
             let appName: String
-            let seconds: TimeInterval
+            let span: DateInterval
+            var seconds: TimeInterval { span.duration }
         }
         // Walked newest-first and stopped at the window's edge. The archive
         // holds weeks of history and this runs on every app switch; scanning
@@ -77,7 +125,7 @@ struct FocusScorer {
             let end = min(segment.end, window.end)
             guard end > start else { continue }
             clipped.append(Clipped(bundleID: segment.bundleID, appName: segment.appName,
-                                   seconds: end.timeIntervalSince(start)))
+                                   span: DateInterval(start: start, end: end)))
         }
 
         var secondsByApp: [String: TimeInterval] = [:]
@@ -138,10 +186,14 @@ struct FocusScorer {
         let windowMinutes = window.end.timeIntervalSince(window.start) / 60
         let switchesPerMinute = windowMinutes > 0 ? Double(switches) / windowMinutes : 0
 
+        let work = clipped.filter { purposeByApp[$0.bundleID]?.isFocused == true }
+            .map(\.span).sorted { $0.start < $1.start }
         let signals = FocusSignals(focusedShare: focusedShare, mediaShare: mediaShare,
                                    activity: activity, switchesPerMinute: switchesPerMinute,
                                    attended: attended, dominantPurpose: dominantPurpose,
-                                   dominantApp: dominantApp, dominantAppName: dominantAppName)
+                                   dominantApp: dominantApp, dominantAppName: dominantAppName,
+                                   workBegan: Self.currentWork(work, endingAt: window.end),
+                                   lastWorkEnd: work.map(\.end).max() ?? window.start)
 
         // A film playing is not deep work however much typing accompanies it.
         if mediaShare > FocusConstants.mediaVetoShare {

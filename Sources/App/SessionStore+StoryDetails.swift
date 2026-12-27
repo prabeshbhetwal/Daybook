@@ -200,6 +200,14 @@ extension SessionStore {
         return (card, report)
     }
 
+    /// Whether the story of `date` holds the card that asks the waiting away
+    /// question. Asked there, it is asked nowhere else in the window.
+    func storyAsksAwayQuestion(on date: Date) -> Bool {
+        guard pendingAway != nil, let range = engine.pendingAwayRange ?? pendingAwayRange,
+              let day = Calendar.current.dateInterval(of: .day, for: date) else { return false }
+        return min(day.end, range.end) > max(day.start, range.start)
+    }
+
     var storyTimelineItems: [StoryTimelineItem] {
         storyTimelineItems(on: selectedDay)
     }
@@ -221,6 +229,7 @@ extension SessionStore {
             return end > start ? DateInterval(start: start, end: end) : nil
         }
         var moments = storyMoments(on: selectedDate)
+        keepStoryHoles(of: moments, on: day.start)
         var notices: [StoryTimelineItem] = []
         for receipt in engine.awayDecisions {
             guard let range = clipped(receipt.range) else { continue }

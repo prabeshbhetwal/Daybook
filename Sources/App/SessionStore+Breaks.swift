@@ -81,6 +81,7 @@ extension SessionStore {
         if nextBreakTier != nextTier { nextBreakTier = nextTier }
         let due = result.due != nil
         if isBreakDue != due { isBreakDue = due }
+        if let pending = pendingBreakPrompt, pending.tier != result.due { pendingBreakPrompt = nil }
 
         guard let prompt = result.prompt else { return }
         // Only a reminder that reached the screen is a reminder given: logged,
@@ -90,6 +91,7 @@ extension SessionStore {
         guard onBreakDue?(prompt) == true else { return }
         let notice = BreakNotice(tier: prompt.tier, at: moment, work: prompt.threshold)
         engine.store.lastBreakNotice = notice
+        if prompt.tier > .micro { pendingBreakPrompt = prompt }
         // The evaluation has dropped a Later that no longer applies, so one
         // left on this tier is the one this showing answers.
         logShown(prompt, at: moment, returning: result.clock.snooze?.tier == prompt.tier)
@@ -113,6 +115,7 @@ extension SessionStore {
         if breakCountdown != 0 { breakCountdown = 0 }
         if isBreakDue { isBreakDue = false }
         if nextBreakTier != nil { nextBreakTier = nil }
+        if pendingBreakPrompt != nil { pendingBreakPrompt = nil }
     }
 
     /// Eyes prompts are counted by day; every other kind is listed, under the
@@ -128,6 +131,16 @@ extension SessionStore {
         breakLog.recordShown(BreakPromptEntry(id: prompt.id, kind: prompt.kind,
                                               due: moment.addingTimeInterval(-overdue), shown: moment),
                            returning: returning)
+    }
+
+    /// Whether a card shown now would interrupt a call. Asked only when one is
+    /// about to be shown, and then at most every five seconds.
+    var isInCall: Bool {
+        let moment = now()
+        if let callCache, abs(moment.timeIntervalSince(callCache.at)) < 5 { return callCache.value }
+        let value = readCall()
+        callCache = (moment, value)
+        return value
     }
 
     // Settings are written by `SettingsModel`; these are the read side the
@@ -153,7 +166,7 @@ extension SessionStore {
         guard remindersEnabled else { return "Reminders off" }
         if let paused = remindersPausedByCategory { return "No reminders during \(paused.displayName)" }
         if isOutsideWorkingHours { return "Outside working hours" }
-        if isBreakDue { return "Break due" }
+        if isBreakDue { return callCache?.value == true ? "Break due after your call" : "Break due" }
         guard let tier = nextBreakTier else { return "No break due" }
         return "\(tier.shortLabel) in \(BreakCountdown.until(remaining: breakCountdown))"
     }

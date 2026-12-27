@@ -104,6 +104,8 @@ struct CategoryShareBar: View {
                     ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
                         RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous)
                             .fill(Self.ink(shares, at: index))
+                            .partPattern(index)
+                            .clipShape(RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous))
                             .frame(width: max(2.zoomed, width * share.share))
                             .help("\(share.workType.displayName) · \(DurationText.percent(share.share))")
                     }
@@ -116,6 +118,8 @@ struct CategoryShareBar: View {
                 ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
                     HStack(spacing: Tokens.Space.xs) {
                         Circle().fill(Self.ink(shares, at: index))
+                            .partPattern(index)
+                            .clipShape(Circle())
                             .frame(width: 8.zoomed, height: 8.zoomed)
                         Text("\(share.workType.displayName) \(DurationText.percent(share.share))")
                             .font(Tokens.Typography.body)

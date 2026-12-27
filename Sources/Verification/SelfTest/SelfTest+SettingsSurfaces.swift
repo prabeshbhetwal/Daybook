@@ -90,7 +90,7 @@ extension SelfTest {
         let expectedTitles = [
             "General", "Sessions", "Session categories", "Away", "Breaks", "Pomodoro", "Automatic sessions",
             "Activity rules", "App categories", "Recording", "Appearance", "Privacy and data", "Updates", "About",
-            "Labs", "Permissions", "Keyboard", "Haptics", "AI & Agents", "Story & History"
+            "Labs", "Permissions", "Keyboard", "Haptics", "AI & Agents", "Today & History"
         ]
         expect(SettingsSection.allCases.map(\.title) == expectedTitles,
                "all twenty Settings sections retain their approved order and titles", &problems)

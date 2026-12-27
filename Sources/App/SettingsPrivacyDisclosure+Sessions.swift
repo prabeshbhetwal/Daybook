@@ -38,7 +38,7 @@ extension SettingsPrivacyDisclosure {
                 id: "pomodoro-history",
                 lead: "Pomodoro rounds",
                 text: "Completed and early-stopped Pomodoro rounds are stored locally "
-                    + "(timestamps, preset and active duration only) to summarise Story and History; backups include them.")
+                    + "(timestamps, preset and active duration only) to summarise Today and History; backups include them.")
         ]
     }
 

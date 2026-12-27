@@ -69,7 +69,7 @@ struct DailyReviewView: View {
                 .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
             if review.pendingAway {
-                Text("An away question is waiting. Answer it on the story before changing the session.")
+                Text("An away question is waiting. Answer it on Today before changing the session.")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
@@ -114,7 +114,7 @@ struct DailyReviewView: View {
                 .foregroundStyle(StoryStyle.supportingInk)
             if renaming?.id == session.id {
                 HStack(spacing: Tokens.Space.s) {
-                    TextField("Name this work", text: $renameDraft)
+                    TextField("Name this session", text: $renameDraft)
                         .textFieldStyle(.roundedBorder)
                         .font(Tokens.Typography.body)
                         .onSubmit { commitRename(session) }
@@ -123,7 +123,7 @@ struct DailyReviewView: View {
                         .onAppear {
                             DispatchQueue.main.async { renameFocused = true }
                         }
-                        .accessibilityLabel("Name this work")
+                        .accessibilityLabel("Name this session")
                     Button("Save") { commitRename(session) }
                         .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
                     Button("Cancel") { renaming = nil; renameError = "" }
@@ -190,7 +190,6 @@ struct DailyReviewView: View {
                 Text(durations: review.figuresLine)
                     .font(Tokens.Typography.rowTitle.monospacedDigit())
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(review.figuresLine)
                 if let recap = review.recap {
                     DayRecapView(recap: recap)
                         .padding(.top, Tokens.Space.s)
@@ -307,7 +306,7 @@ struct DailyReviewView: View {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Answer on the story") { follow(.story) }
+                Button("Answer on Today") { follow(.story) }
                     .buttonStyle(StoryActionStyle(tint: StoryStyle.focus))
             } else if review.sessionRunning {
                 Text("The running session is the current work. Session controls can pause or stop it.")
@@ -323,7 +322,7 @@ struct DailyReviewView: View {
                     .foregroundStyle(StoryStyle.supportingInk)
             } else {
                 ForEach(review.nextActions) { action in
-                    Button(action.title) { take(action) }
+                    Button(action.buttonTitle) { take(action) }
                         .buttonStyle(StoryActionStyle(tint: StoryStyle.focus))
                         .help(action.accessibilityTitle)
                         .accessibilityLabel(action.accessibilityTitle)
@@ -383,7 +382,7 @@ struct DailyReviewView: View {
 
     private func actionTitle(_ link: DailyReviewLink) -> String {
         switch link {
-        case .story: return "Open story"
+        case .story: return "Open Today"
         case .sessionControls: return "Session controls"
         case .session: return "Open session"
         case .rename: return "Name this session"

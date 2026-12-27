@@ -116,14 +116,13 @@ extension BreakStoreChecks {
                    "the app now in front is what the session reads, got \(String(describing: f.engine.currentAppBundleID))",
                    &problems)
 
-            // No session behind the break: a work app in front starts nothing,
-            // though the legacy heuristic would start one from idle.
+            // No session behind the break: a work app in front starts nothing.
             guard let g = make() else { return problems + ["could not create isolated preferences"] }
             defer { g.close() }
             g.store.startBreak()
             g.front.value = (bundleID: "com.apple.dt.Xcode", name: "Xcode")
             g.clock.advance(100)
-            expect(g.persistence.automationMode == .legacyHeuristic, "setup: the legacy heuristic is on", &problems)
+            expect(g.persistence.automationMode == .legacyHeuristic, "setup: guessing is on", &problems)
             g.store.endBreak()
             expect(g.engine.state == .idle && !g.store.isOnBreak, "a break with no session starts none", &problems)
             return problems

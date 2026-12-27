@@ -127,6 +127,7 @@ extension SessionStore {
             reconcilePowerBoundaries()
             // After the readings queued before it, and before retention drops what it still needs.
             settleOwedWork()
+            eraseRemovalsPastUndo()
             refreshSessionMetadataRetention()
 
             // A recent name that is only a category's name repeats the
@@ -195,7 +196,7 @@ extension SessionStore {
         let showsAgentLane = lane != nil
             && (agentElapsed > 0 || engine.store.agentQuietPolicy.keepsSessionRunning || engine.isHandedOff)
         if clock.showsAgentLane != showsAgentLane { clock.showsAgentLane = showsAgentLane }
-        let isT3Working = agentActivity?.hasFreshT3Work(at: moment) == true
+        let isT3Working = agentKeepsSession && agentActivity?.hasFreshT3Work(at: moment) == true
         if clock.isT3Working != isT3Working { clock.isT3Working = isT3Working }
         publish(\.isHandedOff, engine.isHandedOff)
         publish(\.offersHandOff, engine.store.offersHandOff)
@@ -286,7 +287,7 @@ extension SessionStore {
             // so this decides which one a checkpoint gets.
             if reviewEvidenceRevision?.sameArchive(as: revision) != true {
                 reviewRefreshPending = true
-            } else if reviewEvidenceRevision != revision {
+            } else if reviewEvidenceRevision?.withoutBeats != revision.withoutBeats {
                 reviewLiveTailRefreshPending = true
             }
             // Open tails genuinely advance each second; an idle archive does
@@ -294,7 +295,9 @@ extension SessionStore {
             // Dashboard/History read models at rest.
             let hasLiveTail = engine.state != .idle || tracker?.currentBundleID != nil
             if hasLiveTail && dashboardVisible { dashboardLiveTailRefreshPending = true }
-            if hasLiveTail && reviewVisible {
+            // History prints whole minutes over a long record, so its open day
+            // moves with the minute, not the second.
+            if hasLiveTail && reviewVisible && minuteChanged {
                 reviewLiveTailRefreshPending = true
             }
             if minuteChanged && hasLiveTail { liveMinuteTick &+= 1 }

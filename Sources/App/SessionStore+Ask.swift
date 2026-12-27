@@ -93,8 +93,9 @@ extension SessionStore {
             // names its best day, and its best week and month when it holds
             // them, whatever unit History's headline happens to pick: asked
             // for the best day of the year, the model was handed a month.
+            // Days counted back from today cut a month short, so none is the best one.
             let units: [HistoryLevel] = range.level == .week ? [.day]
-                : range.level == .month ? [.day, .week] : [.day, .week, .month]
+                : range.level == .month || range.isRolling ? [.day, .week] : [.day, .week, .month]
             for unit in units {
                 guard let best = historyBest(unit, in: interval) else { continue }
                 let current = best.place.span.holds(today)
@@ -111,10 +112,17 @@ extension SessionStore {
             let place = range.level.map { HistoryPlace(level: $0, span: interval) }
             let rows = historyRows(under: place).filter { $0.place.start <= today && $0.place.span.end > first }
             if let level = rows.first?.place.level {
-                totals.parts = (level.spokenName, rows.reversed().map { (label: askLabel($0.place), focused: $0.focused) })
+                totals.parts = (level.spokenName, rows.reversed().map { row in
+                    // A month the range begins inside of is named by its days.
+                    let cut = range.isRolling && level == .month
+                        && periodCalendar.component(.day, from: row.place.start) != 1
+                    return (label: askLabel(cut ? HistoryPlace(level: .week, span: row.place.span) : row.place),
+                            focused: row.focused)
+                })
             }
         }
         askAddExtras(range, to: &totals)
+        totals.top = askTopSessions(clips, in: interval)
         let longest = askLongest(clips, into: &totals)
         // With no session in the range the text says only that no focus was recorded.
         return AskLookupResult(text: AskFacts.focusTotals(range, words: nil, totals),
@@ -123,18 +131,28 @@ extension SessionStore {
     }
 
     private func askMatchingTotals(_ range: AskRange, words: String) -> AskLookupResult {
-        let clips = askHits(matching: HistoryFilter(query: words), in: range).filter { $0.focusWorked > 0 }
+        let interval = askInterval(range)
+        let project = askProject(words)
+        let found = askHits(matching: HistoryFilter(query: words), within: interval).filter { $0.focusWorked > 0 }
+        // A project's time is its assigned sessions', whatever they are called.
+        let clips = project.map { askHits(ownedBy: $0.recordIDs, within: interval).filter { $0.focusWorked > 0 } } ?? found
         var totals = AskTotals(dates: askDates(range), focused: clips.reduce(0) { $0 + $1.focusWorked },
                                sessions: Set(clips.map(\.hit.threadID)).count,
                                focusedDays: Set(clips.flatMap(\.focusDays)).count)
+        if let project {
+            let beside = found.filter { project.recordIDs.isDisjoint(with: $0.hit.recordIDs) }
+            totals.project = project.name
+            totals.besideProject = (focused: beside.reduce(0) { $0 + $1.focusWorked },
+                                    sessions: Set(beside.map(\.hit.threadID)).count)
+        }
         let longest = askLongest(clips, into: &totals)
         // Asked how long Safari was used, the model searched for the word
         // and gave the time of the sessions Safari was used in (probe,
         // 2026-10-10), so words that name an app bring the app's own time.
-        let app = askApp(words, among: historySortedUsage().uniqueUse(within: [askInterval(range)]))
+        let app = askApp(words, among: historySortedUsage().uniqueUse(within: [interval]))
         totals.app = app.map { (name: $0.name, total: $0.total) }
-        totals.appHours = app.flatMap { AskFacts.hoursPhrase(askAppHours(bundleID: $0.id, in: askInterval(range))) }
-        totals.noteLine = askNoteLine(words: words, in: clips)
+        totals.appHours = app.flatMap { AskFacts.hoursPhrase(askAppHours(bundleID: $0.id, in: interval)) }
+        totals.noteLine = found.compactMap(\.hit.noteSnippet).first
         return AskLookupResult(
             text: AskFacts.focusTotals(range, words: words, totals, sessionRunning: askSessionIsMissed(range)),
             links: [askPeriodLink(range, role: .totals)] + longest)
@@ -177,15 +195,57 @@ extension SessionStore {
 
     private func askCompare(_ first: AskRange, _ second: AskRange, words: String?) -> String {
         let today = periodCalendar.startOfDay(for: now())
-        func side(_ range: AskRange) -> AskSide {
-            let focused = words.map { words in
-                askHits(matching: HistoryFilter(query: words), in: range).reduce(0) { $0 + $1.focusWorked }
-            } ?? askSummary(range).focused
-            return AskSide(range: range, focused: focused, isCurrent: askInterval(range).holds(today),
-                           dates: askDates(range))
+        let project = words.flatMap(askProject)
+        let sorted = historySortedUsage()
+        let spans = HistoryAppLens.merged([askInterval(first), askInterval(second)])
+        // The app's own time, as the plain total gives it: a session counts whole
+        // once the app was in front for ten seconds of it.
+        let app = words.flatMap { askApp($0, among: sorted.uniqueUse(within: spans)) }
+        func appTime(_ interval: DateInterval) -> TimeInterval {
+            app.flatMap { sorted.uniqueUse(within: [interval])[$0.id]?.total } ?? 0
         }
-        return AskFacts.comparison(side(first), side(second), words: words,
-                                   sessionRunning: askSessionIsMissed(first) || askSessionIsMissed(second))
+        func focus(_ interval: DateInterval) -> TimeInterval {
+            let clips = project.map { askHits(ownedBy: $0.recordIDs, within: interval) }
+                ?? askHits(matching: words.map { HistoryFilter(query: $0) }, within: interval)
+            return clips.reduce(0) { $0 + $1.focusWorked }
+        }
+        func side(_ range: AskRange) -> AskSide {
+            AskSide(range: range, focused: words == nil ? askSummary(range).focused : focus(askInterval(range)),
+                    isCurrent: askInterval(range).holds(today) && !range.isRolling, dates: askDates(range))
+        }
+        let sides = (first: side(first), second: side(second))
+        var pace: AskPace?
+        if let (current, earlier, stretch) = askSamePoint(first, second) {
+            let now = app == nil ? (current == first ? sides.first : sides.second).focused : appTime(askInterval(current))
+            pace = AskPace(currentTitle: current.title, earlierPhrase: earlier.inPhrase,
+                           moment: "\(askDay(stretch.end)), \(askTime(stretch.end))", current: now,
+                           earlier: app == nil ? focus(stretch) : appTime(stretch))
+        }
+        return AskFacts.comparison(
+            sides.first, sides.second, words: words, project: project?.name,
+            app: app.map { (name: $0.name, first: appTime(askInterval(first)), second: appTime(askInterval(second))) },
+            pace: pace, sessionRunning: askSessionIsMissed(first) || askSessionIsMissed(second))
+    }
+
+    /// Of two periods of one kind, this week and last week say, the one still
+    /// going, the earlier one, and the earlier one's stretch up to the day and
+    /// time the current one has reached. Nil for any other two, and when the
+    /// earlier one is over by then: February has no 30th.
+    private func askSamePoint(_ first: AskRange, _ second: AskRange)
+        -> (current: AskRange, earlier: AskRange, stretch: DateInterval)? {
+        let calendar = periodCalendar
+        let moment = now()
+        let today = calendar.startOfDay(for: moment)
+        guard let a = askPlace(first), let b = askPlace(second), a.level == b.level,
+              a.span.holds(today) != b.span.holds(today) else { return nil }
+        let firstIsCurrent = a.span.holds(today)
+        let current = firstIsCurrent ? a : b, earlier = firstIsCurrent ? b : a
+        let days = calendar.dateComponents([.day], from: current.start, to: today).day ?? 0
+        guard let day = calendar.date(byAdding: .day, value: days, to: earlier.start) else { return nil }
+        let end = calendar.startOfDay(for: day).addingTimeInterval(moment.timeIntervalSince(today))
+        guard end > earlier.start, end < earlier.span.end else { return nil }
+        return (firstIsCurrent ? first : second, firstIsCurrent ? second : first,
+                DateInterval(start: earlier.start, end: end))
     }
 
     // MARK: - Best hours
@@ -220,7 +280,7 @@ extension SessionStore {
                 : "Over the \(weeks == 1 ? "week" : "\(weeks) weeks") to \(askDay(readTo, weekday: false))"
         }
         return AskFacts.bestHours(range, span: span, window: facts.bestWindow,
-                                  strongest: facts.bestWindowPhrase)
+                                  strongest: facts.strongestRow?.phrase)
     }
 
     // MARK: - App time
@@ -228,17 +288,21 @@ extension SessionStore {
     private func askAppTime(_ range: AskRange, app: String?) -> String {
         let sorted = historySortedUsage()
         let use = sorted.uniqueUse(within: [askInterval(range)])
+        // AskFacts keeps the top five.
+        func ranked() -> [(name: String, total: TimeInterval)] {
+            use.map { (name: historyAppName(for: $0.key), total: $0.value.total) }
+                .sorted { $0.total == $1.total ? $0.name < $1.name : $0.total > $1.total }
+        }
         guard let query = app else {
-            // AskFacts keeps the top five.
-            var ranked: [(name: String, total: TimeInterval)] = []
-            for (id, entry) in use { ranked.append((name: historyAppName(for: id), total: entry.total)) }
-            ranked.sort { $0.total == $1.total ? $0.name < $1.name : $0.total > $1.total }
             // A day also says its busiest hours, as the Story rail draws them.
             let day = askInterval(range).start
-            return AskFacts.appTime(range, app: nil, top: ranked, hours: range.isOneDay ? askRailHours(on: day) : nil)
+            return AskFacts.appTime(range, app: nil, top: ranked(), hours: range.isOneDay ? askRailHours(on: day) : nil)
         }
-        guard let match = askApp(query, among: use) else {
-            return AskFacts.appTime(range, app: (query: query, name: nil, total: 0, sessions: 0), top: [])
+        guard let match = askApp(query, among: use, loosely: true) else {
+            let recorded = historyAppNames.mapValues { (name: $0, total: TimeInterval(0), longest: TimeInterval(0)) }
+            let known = askApp(query, among: recorded, loosely: true)
+            return AskFacts.appTime(range, app: (query: query, name: nil, total: 0, sessions: 0), top: ranked(),
+                                    isKnown: known != nil)
         }
         let interval = askInterval(range)
         // A focus session counts when the app was in front for `minimumUse` inside
@@ -280,7 +344,7 @@ extension SessionStore {
         let calendar = periodCalendar
         struct ThreadDay: Hashable { let thread: UUID; let day: Date }
         var spansByThreadDay: [ThreadDay: [DateInterval]] = [:]
-        for record in engine.archive.records where record.workType.countsAsFocus && askTouches(record, interval) {
+        for record in engine.archive.records where record.countsAsFocus && askTouches(record, interval) {
             let startDay = calendar.startOfDay(for: max(record.start, interval.start))
             let duration = record.end.timeIntervalSince(record.start)
             let probe = duration > 0 ? record.end.addingTimeInterval(-min(0.001, duration / 2)) : record.end
@@ -316,7 +380,7 @@ extension SessionStore {
     /// merged so `uniqueUse(within:)` never double-counts overlapping stretches or paused time.
     private func askFocusSpans(in interval: DateInterval) -> [DateInterval] {
         var spans: [DateInterval] = []
-        for record in engine.archive.records where record.workType.countsAsFocus {
+        for record in engine.archive.records where record.countsAsFocus {
             let start = max(record.start, interval.start)
             let end = min(record.end, interval.end)
             guard end > start else { continue }
@@ -365,25 +429,37 @@ extension SessionStore {
 
     /// The app a name means among those used: "safari." finds Safari and "Draw.io"
     /// finds Draw.io, as case, accents and full stops are normalised identically on
-    /// both sides. Exact matches beat word/prefix matches, which beat substring
-    /// matches; ties break by total duration, then bundle ID.
-    private func askApp(_ query: String, among use: [String: (name: String, total: TimeInterval, longest: TimeInterval)])
-        -> (id: String, name: String, total: TimeInterval)? {
-        let wanted = Self.normalizedAskAppName(query)
+    /// both sides, and "VS Code" finds an app that calls itself Code. Exact matches
+    /// beat word matches; ties break by total duration, then bundle ID. Asked about
+    /// an app (`loosely`), part of its name will do, then the words it shares with
+    /// the name; words that may mean a session must name the app.
+    private func askApp(_ query: String, among use: [String: (name: String, total: TimeInterval, longest: TimeInterval)],
+                        loosely: Bool = false) -> (id: String, name: String, total: TimeInterval)? {
+        func words(_ text: String) -> [String] {
+            text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        }
+        var wanted = Self.normalizedAskAppName(query)
         guard !wanted.isEmpty else { return nil }
+        if ["vs code", "vscode", "vs-code"].contains(wanted) { wanted = "visual studio code" }
+        // "The Safari app" and "Microsoft Word" name Safari and Word.
+        let spare: Set<String> = ["the", "app", "browser", "editor", "google", "microsoft", "apple", "adobe"]
+        let asked = words(wanted).filter { !spare.contains($0) }
         var best: (rank: Int, id: String, name: String, total: TimeInterval)?
         for (id, entry) in use {
             let name = historyAppNames[id] ?? entry.name
             let candidate = Self.normalizedAskAppName(name)
             guard !candidate.isEmpty else { continue }
+            let own = words(candidate)
             let rank: Int
-            if candidate == wanted {
+            if candidate == wanted || (candidate == "code" && wanted == "visual studio code") {
+                rank = 4
+            } else if AskWords.holds(wanted, in: candidate)
+                        || (loosely && (candidate.hasPrefix(wanted) || own.contains { $0.hasPrefix(wanted) })) {
                 rank = 3
-            } else if candidate.hasPrefix(wanted)
-                        || candidate.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-                            .contains(where: { $0 == wanted || $0.hasPrefix(wanted) }) {
+            } else if loosely, candidate.contains(wanted) {
                 rank = 2
-            } else if candidate.contains(wanted) {
+            } else if loosely, !asked.isEmpty,
+                      asked.allSatisfy({ word in own.contains { $0.hasPrefix(word) } }) {
                 rank = 1
             } else {
                 continue

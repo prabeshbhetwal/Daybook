@@ -19,10 +19,10 @@ struct AskLookup {
 }
 
 /// The catalogue, in the order the on-device model has always been offered the
-/// lookups; those added since come after them. A period is read by `AskRange.resolving`, in the store's calendar
-/// and clock, so a named range, an ISO date or a weekday or month by name
-/// arrives; anything else, and a date the calendar lacks, is answered as such
-/// rather than swapped for another period.
+/// lookups; those added since come after them. A period is read by `AskRange.asked`, in the store's calendar
+/// and clock, so the dates of "last tuesday" or "last 7 days" are worked out
+/// there; words it cannot read, and a date the calendar lacks, are answered as
+/// such rather than swapped for another period.
 enum AskLookups {
     static let all: [AskLookup] = [focusTotals, compareFocus, bestHours, findSessions, appTime, dayEvents, sessionDetail, goals, daybookGuide, proposeSettingChange]
 
@@ -35,9 +35,9 @@ enum AskLookups {
     /// The period is not held to a pattern as it is generated: with a regex
     /// guide on it, the on-device model wrote the next argument as broken JSON
     /// (`words:<ctrl46>Thesis`) and the answer failed (probe, 2026-10-10).
-    private static let rangeGuide = "The period as the question says it, such as september, monday, 3 october, "
-        + "31 february or 2025; or today, yesterday, this week, last week, this month, last month, "
-        + "last 30 days, this year, last year or all time"
+    /// Short, because nine parameters repeat it in a context of 4,096 tokens.
+    private static let rangeGuide = "The period in English as the question says it, such as today, last tuesday, "
+        + "last 7 days, this week, september, 31 february, 2025 or all time"
 
     private static let wordsGuide = "Words from a session name or note, such as thesis; leave out to count every session"
 
@@ -54,7 +54,8 @@ enum AskLookups {
             description: "Returns the focused time, sessions and days in a period, the average on each day with focus, "
                 + "the most focused day, week and month, the longest session and a breakdown; for one day, when the "
                 + "first session began. Optionally only for sessions matching some words. For the most focused day, "
-                + "week or month overall, use all time. Also gives the time in each work type.",
+                + "week or month overall, use all time. Also gives the time in each work type "
+                + "and the sessions that took most time. The words may be a project's name.",
             parameters: [AskParameter(name: "range", description: rangeGuide, required: true),
                          AskParameter(name: "words", description: wordsGuide, required: false)]),
         read: { arguments, period in
@@ -67,7 +68,7 @@ enum AskLookups {
         spec: AskLookupSpec(
             name: "compareFocus",
             description: "Compares the focused time of two periods and says which had more and by how much. "
-                + "Optionally only for sessions matching some words.",
+                + "Optionally only for sessions matching some words. An app's name compares its own time too.",
             parameters: [AskParameter(name: "first", description: rangeGuide, required: true),
                          AskParameter(name: "second", description: "The period to compare it with, in the same form",
                                       required: true),

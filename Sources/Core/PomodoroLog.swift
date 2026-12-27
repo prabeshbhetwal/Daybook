@@ -77,6 +77,7 @@ final class PomodoroLog {
     }
 
     static let fileName = "pomodoro-log.json"
+    static let setAsidePrefix = "pomodoro-log-unreadable-"
     /// Minimum active work before an early stop or skip is worth logging.
     static let minimumEarlyLogSeconds: TimeInterval = 60
 
@@ -88,6 +89,10 @@ final class PomodoroLog {
     /// Non-nil when the file on disk could not be read or decoded; refuses
     /// subsequent writes so the original bytes are never overwritten.
     private(set) var loadFailure: String?
+    /// Why the last save was refused; nil once one goes through.
+    private(set) var lastError: String?
+    /// Why rounds are not being kept right now, for Settings.
+    var trouble: String? { loadFailure ?? lastError }
     private var dayBucketCache: (revision: Int, calendarID: String, timeZoneID: String,
                                  byDay: [Date: [PomodoroRoundEntry]])?
 
@@ -224,6 +229,11 @@ final class PomodoroLog {
                 if FileManager.default.fileExists(atPath: fileURL.path) {
                     try FileManager.default.removeItem(at: fileURL)
                 }
+                // The damaged copies hold the same rounds.
+                for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+                where name.hasPrefix(Self.setAsidePrefix) {
+                    try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+                }
             } catch {
                 Diagnostics.log("failed to remove \(Self.fileName): \(error)")
                 return false
@@ -231,6 +241,7 @@ final class PomodoroLog {
         }
         entries = []
         loadFailure = nil
+        lastError = nil
         revision &+= 1
         dayBucketCache = nil
         return true
@@ -287,27 +298,36 @@ final class PomodoroLog {
         do {
             data = try Data(contentsOf: fileURL)
         } catch {
-            loadFailure = "Could not read \(Self.fileName): \(error.localizedDescription)"
-            Diagnostics.log(loadFailure!)
+            loadFailure = "Pomodoro rounds couldn't be read. The original file was kept. Reopen Daybook to try again."
+            Diagnostics.log("could not read \(Self.fileName): \(error)")
             return
         }
-        do {
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let doc = try decoder.decode(Document.self, from: data)
-            guard doc.version == 1 else {
-                loadFailure = "Unsupported \(Self.fileName) version \(doc.version)"
-                Diagnostics.log(loadFailure!)
-                return
-            }
-            entries = doc.entries.filter {
-                $0.start.timeIntervalSinceReferenceDate.isFinite
-                    && $0.end.timeIntervalSinceReferenceDate.isFinite
-                    && $0.plannedDuration.isFinite && (1...BreakLength.maximum + 1).contains($0.plannedDuration)
-                    && $0.actualWorkSeconds.isFinite && (0...BreakLength.maximum + 1).contains($0.actualWorkSeconds)
-            }
-        } catch {
-            loadFailure = "Could not decode \(Self.fileName): \(error.localizedDescription)"
+        // A newer version may shape its rounds differently, so its number is read first.
+        if let version = SavedVersion.read(in: data), version != 1 {
+            loadFailure = "Pomodoro rounds were written by a newer version of Daybook and are read-only. Update Daybook to change them."
+            Diagnostics.log("unsupported \(Self.fileName) version \(version)")
+            return
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        func usable(_ entry: PomodoroRoundEntry) -> Bool {
+            entry.start.timeIntervalSinceReferenceDate.isFinite
+                && entry.end.timeIntervalSinceReferenceDate.isFinite
+                && entry.plannedDuration.isFinite && (1...BreakLength.maximum + 1).contains(entry.plannedDuration)
+                && entry.actualWorkSeconds.isFinite && (0...BreakLength.maximum + 1).contains(entry.actualWorkSeconds)
+        }
+        if let doc = try? decoder.decode(Document.self, from: data) {
+            entries = doc.entries.filter(usable)
+            return
+        }
+        // Damaged: keep it whole beside the log, and go on with every round that still reads.
+        let readable = SalvagedList<PomodoroRoundEntry>("entries", in: data, decoder: decoder).records.filter(usable)
+        entries = readable
+        let failure = UnreadableFile.recover(fileURL, prefix: Self.setAsidePrefix, at: Date()) {
+            save(readable) ? nil : "What could be read was not saved."
+        }
+        if let failure {
+            loadFailure = "Pomodoro rounds are damaged and couldn't be repaired. \(failure.endingInFullStop) The original file was kept. Reopen Daybook to try again."
             Diagnostics.log(loadFailure!)
         }
     }
@@ -327,15 +347,19 @@ final class PomodoroLog {
         if let writeOverride {
             if let error = writeOverride(data) {
                 Diagnostics.log("pomodoro log write refused: \(error)")
+                lastError = error
                 return false
             }
+            lastError = nil
             return true
         }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: fileURL, options: .atomic)
+            lastError = nil
             return true
         } catch {
+            lastError = "Pomodoro rounds couldn't be saved. \(error.localizedDescription.endingInFullStop) Check free space and folder access, then try again."
             Diagnostics.log("failed to write \(Self.fileName): \(error)")
             return false
         }

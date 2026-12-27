@@ -296,7 +296,11 @@ extension SettingsPrivacyDisclosure {
             id: "site-signal-remember",
             lead: "Remember sites",
             text: "Keeps a site's name only when you add it under Remember sites, never one Daybook knows as "
-                + "banking, health, government, sign-in or adult.")
+                + "banking, health, government, sign-in or adult."),
+        Item(
+            id: "site-signal-private-windows",
+            lead: "Private windows",
+            text: PrivacyWords.privateWindows)
     ]
 
     /// Combined prose form of the site signal items.

@@ -55,7 +55,7 @@ extension SettingsGroups {
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text("Interface density")
                         .font(Tokens.Typography.settingsRow)
-                    Text("Choose how tightly rows and cards sit across Story, History and Settings.")
+                    Text("Choose how tightly rows and cards sit across Today, History and Settings.")
                         .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -94,8 +94,8 @@ extension SettingsGroups {
     }
 
     private var storyPanel: some View {
-        SurfacePanel(title: "Story", layout: layout) {
-            toggleRow("Show Story timestamps", isOn: $model.showsTimelineLabels)
+        SurfacePanel(title: "Today", layout: layout) {
+            toggleRow("Show timestamps", isOn: $model.showsTimelineLabels)
             rowDivider
             toggleRow("Expand entry details by default", isOn: $model.expandsEntryDetails)
             rowDivider

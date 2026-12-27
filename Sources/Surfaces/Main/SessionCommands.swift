@@ -8,6 +8,8 @@ enum SessionShortcut {
     case pauseOrResume
     case stepAway
     case takeBreak
+    case laterBreak
+    case skipBreak
     case pomodoro
     case pausePomodoro
     case stop
@@ -18,6 +20,8 @@ enum SessionShortcut {
         case .pauseOrResume: return .pauseOrResume
         case .stepAway: return .stepAway
         case .takeBreak: return .takeBreak
+        case .laterBreak: return .laterBreak
+        case .skipBreak: return .skipBreak
         case .pomodoro: return .togglePomodoro
         case .pausePomodoro: return .pausePomodoro
         case .stop: return .stopSession
@@ -49,8 +53,11 @@ final class SessionCommandState: ObservableObject {
     struct Snapshot: Equatable {
         let mode: FocusSurfaceMode
         let isAway: Bool
+        let isHandedOff: Bool
         /// The hero's own question: is a Take a break control shown?
         let offersTakeBreak: Bool
+        /// The reminder waiting for an answer, for its Later and Skip.
+        let pendingBreak: BreakPrompt?
         let isPomodoroActive: Bool
         let isPomodoroPaused: Bool
         let canStartPomodoro: Bool
@@ -60,7 +67,9 @@ final class SessionCommandState: ObservableObject {
             let composition = store.focusSurfaceComposition
             mode = composition.mode
             isAway = store.isAway
+            isHandedOff = store.isHandedOff
             offersTakeBreak = composition.offersTakeBreak
+            pendingBreak = store.pendingBreakPrompt
             isPomodoroActive = store.isPomodoroActive
             isPomodoroPaused = store.activePomodoro?.isPaused == true
             canStartPomodoro = store.canStartPomodoro
@@ -120,13 +129,24 @@ struct SessionCommands: Commands {
                 .disabled(!isLive)
             Button("Step Away") { store.markAway() }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .stepAway))
-                .disabled(mode != .running)
+                .disabled(mode != .running || state.snapshot.isHandedOff)
             // One item, like Pause and Resume: it ends the break it started.
             Button(isOnBreak ? "End Break" : "Take a Break") {
                 if store.isOnBreak { store.endBreak() } else { store.startBreak() }
             }
             .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .takeBreak))
             .disabled(!state.snapshot.takeBreakEnabled)
+            // The reminder's other two buttons, which only a click can reach.
+            Button("Remind Me Later") {
+                if let prompt = store.pendingBreakPrompt { store.laterBreak(prompt) }
+            }
+            .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .laterBreak))
+            .disabled(!BreakHUDCopy.offers(.later, for: state.snapshot.pendingBreak))
+            Button("Skip Break") {
+                if let prompt = store.pendingBreakPrompt { store.skipBreak(prompt) }
+            }
+            .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .skipBreak))
+            .disabled(!BreakHUDCopy.offers(.skip, for: state.snapshot.pendingBreak))
             Divider()
             Button(state.snapshot.isPomodoroActive ? "End Pomodoro" : "Start Pomodoro") {
                 if store.isPomodoroActive { store.stopPomodoro() } else { store.startPomodoro() }

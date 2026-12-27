@@ -89,6 +89,7 @@ final class BreakLog {
     }
 
     static let fileName = "break-log.json"
+    static let setAsidePrefix = "break-log-unreadable-"
     static let retentionDays = 400
     /// A day's rhythm whose save was refused is tried again after this long.
     static let retryAfterRefusal: TimeInterval = 60
@@ -102,6 +103,10 @@ final class BreakLog {
     /// Why the file on disk could not be read. It may be the only copy of the
     /// log, so while this is set nothing is written over it.
     private var loadFailure: String?
+    /// Why the last save was refused; nil once one goes through.
+    private var lastError: String?
+    /// Why breaks are not being kept right now, for Settings.
+    var trouble: String? { loadFailure ?? lastError }
     /// Set while the last save was refused: the moment from which a rhythm
     /// that was noted but never reached the disk is written again. Given by
     /// the caller's moments, so the log needs no clock of its own.
@@ -225,18 +230,44 @@ final class BreakLog {
 
     private func load() {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        let data: Data
         do {
-            let document = try JSONDecoder().decode(Document.self, from: Data(contentsOf: fileURL))
-            guard document.version == 1 else {
-                loadFailure = "The break log was written by a newer version of Daybook and is read-only. Update Daybook to change it."
-                Diagnostics.log(loadFailure ?? "")
-                return
-            }
-            prompts = document.prompts.sorted { $0.shown < $1.shown }
-            days = document.days.sorted { $0.day < $1.day }
+            data = try Data(contentsOf: fileURL)
         } catch {
             loadFailure = "The break log couldn't be read. The original file was kept. Reopen Daybook to try again."
             Diagnostics.log("\(loadFailure ?? ""): \(error)")
+            return
+        }
+        // A newer version may shape its records differently, so its number is read first.
+        guard (SavedVersion.read(in: data) ?? 1) == 1 else {
+            loadFailure = "The break log was written by a newer version of Daybook and is read-only. Update Daybook to change it."
+            Diagnostics.log(loadFailure ?? "")
+            return
+        }
+        if let document = try? JSONDecoder().decode(Document.self, from: data) {
+            prompts = document.prompts.sorted { $0.shown < $1.shown }
+            days = document.days.sorted { $0.day < $1.day }
+            return
+        }
+        // Damaged: keep it whole beside the log, and go on with every record that still reads.
+        prompts = SalvagedList<BreakPromptEntry>("prompts", in: data).records.sorted { $0.shown < $1.shown }
+        days = SalvagedList<BreakDay>("days", in: data).records.sorted { $0.day < $1.day }
+        if let why = UnreadableFile.recover(fileURL, prefix: Self.setAsidePrefix, at: Date(), replace: { write() }) {
+            loadFailure = "The break log is damaged and couldn't be repaired. \(why.endingInFullStop) The original file was kept. Reopen Daybook to try again."
+            Diagnostics.log(loadFailure ?? "")
+        }
+    }
+
+    /// Nil once the log is on disk.
+    private func write() -> String? {
+        do {
+            let data = try JSONEncoder().encode(Document(version: 1, prompts: prompts, days: days))
+            if let writeOverride { return writeOverride(data) }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: fileURL, options: .atomic)
+            return nil
+        } catch {
+            return "The break log couldn't be saved. \(error.localizedDescription.endingInFullStop) Check free space and folder access, then try again."
         }
     }
 
@@ -247,22 +278,12 @@ final class BreakLog {
             prompts.removeAll { $0.shown < horizon }
             days.removeAll { $0.day < horizon }
         }
-        do {
-            let data = try JSONEncoder().encode(Document(version: 1, prompts: prompts, days: days))
-            if let writeOverride {
-                if let error = writeOverride(data) {
-                    return refused(error, logging: "break log not saved: \(error)", at: moment)
-                }
-            } else {
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try data.write(to: fileURL, options: .atomic)
-            }
-            retryAfter = nil
-            return nil
-        } catch {
-            let message = "The break log couldn't be saved. \(error.localizedDescription.endingInFullStop) Check free space and folder access, then try again."
-            return refused(message, logging: message, at: moment)
+        if let failure = write() {
+            return refused(failure, logging: "break log not saved: \(failure)", at: moment)
         }
+        retryAfter = nil
+        lastError = nil
+        return nil
     }
 
     /// A save the disk turned away. The next rhythm note after a minute tries
@@ -271,6 +292,7 @@ final class BreakLog {
     private func refused(_ message: String, logging line: String, at moment: Date) -> String {
         if retryAfter == nil { Diagnostics.log(line) }
         retryAfter = moment.addingTimeInterval(Self.retryAfterRefusal)
+        lastError = message
         return message
     }
 }

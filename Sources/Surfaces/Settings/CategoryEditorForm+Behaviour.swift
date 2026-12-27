@@ -11,7 +11,7 @@ extension CategoryEditorForm {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if Self.offersFocusSetting(for: editor.selectedID) {
                 PreferenceRow(title: "Counts towards focus goals",
-                              detail: "When off, its sessions are still recorded but add nothing to focus time or goals.") {
+                              detail: "When off, its sessions are still recorded but add nothing to focus time or goals. A change applies from today; earlier days stay as they were.") {
                     Toggle("Counts towards focus goals", isOn: $editor.countsTowardFocus)
                         .labelsHidden()
                         .toggleStyle(.switch)

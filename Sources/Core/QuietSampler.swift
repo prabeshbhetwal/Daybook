@@ -65,6 +65,13 @@ struct QuietSampler {
         return inputStart
     }
 
+    /// The Mac's clock was changed. The quiet so far keeps its length.
+    mutating func clockMoved(by delta: TimeInterval) {
+        watchingEndedAt?.addTimeInterval(delta)
+        lastAgentSeen?.addTimeInterval(delta)
+        filmEndedAt?.addTimeInterval(delta)
+    }
+
     /// Recent input: nothing to tell apart, and any watching is over.
     mutating func noteInput() { self = QuietSampler() }
 

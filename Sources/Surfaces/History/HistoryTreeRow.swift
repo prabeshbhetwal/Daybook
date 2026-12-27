@@ -97,12 +97,11 @@ struct HistoryTreeRow: View {
             .buttonStyle(StoryPressStyle(hovers: Self.buttonTints(isEmpty: !canToggle, isPeriod: isPeriod),
                                          cornerRadius: isPeriod ? StoryStyle.entryRadius : Tokens.Radius.nested))
             .disabled(!canToggle)
-            .accessibilityElement(children: .ignore)
+            // The label replaces what the button shows; ignoring its children
+            // as well took the button's press with them.
             .accessibilityLabel(HistoryRowText.spoken(row, today: today, isOpen: isOpen, depth: depth,
                                                       calendar: SessionStore.historyCalendar, facts: facts))
-            .accessibilityAddTraits(!canToggle
-                ? (isFocused ? .isSelected : [])
-                : (isFocused ? [.isButton, .isSelected] : .isButton))
+            .accessibilityAddTraits(isFocused ? .isSelected : [])
             .accessibilityHint(canToggle ? HistoryTree.keyboardHint : "")
             // The header's own click, for a reader who looks for it in a menu.
             .contextMenu {

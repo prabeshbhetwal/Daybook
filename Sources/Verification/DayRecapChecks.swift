@@ -34,10 +34,10 @@ enum DayRecapChecks: CheckSuite {
     private static func delta() -> [String] {
         var problems: [String] = []
         let above = DayRecap(input([], focused: 37_140, typical: 33_960)).delta
-        expect(above?.isAbove == true && above?.text == "53m above your typical 9h 26m"
+        expect(above?.isAbove == true && above?.text == "53m above your typical 9h 26m logged"
                && above?.detail == "The median of 13 days with focus in your last 14.", "delta is \(String(describing: above))", &problems)
         let below = DayRecap(input([], focused: 3_600, typical: 7_200)).delta
-        expect(below?.isAbove == false && below?.text == "1h below your typical 2h", "below is \(String(describing: below))", &problems)
+        expect(below?.isAbove == false && below?.text == "1h below your typical 2h logged", "below is \(String(describing: below))", &problems)
         expect(DayRecap(input([], focused: 7_230, typical: 7_200)).delta == nil, "a 30s difference is left out", &problems)
         expect(DayRecap(input([], focused: 7_200, typical: 0)).delta == nil, "no typical day, no comparison", &problems)
         return problems
@@ -62,7 +62,7 @@ enum DayRecapChecks: CheckSuite {
         var problems: [String] = []
         let delta = DayRecap(input([], focused: 37_140, typical: 33_960)).delta
         let spoken = DurationText.spoken(in: delta?.text ?? "")
-        expect(spoken == "53 minutes above your typical 9 hours 26 minutes",
+        expect(spoken == "53 minutes above your typical 9 hours 26 minutes logged",
                "the comparison is spoken as “\(spoken)”", &problems)
         return problems
     }

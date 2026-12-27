@@ -150,18 +150,18 @@ enum Awards {
     private static func longestStretchAward(_ facts: AwardFacts) -> Award {
         guard let longest = facts.longestStretch, longest.seconds > 0 else {
             return Award(id: "longest-stretch",
-                         title: "Longest stretch",
+                         title: "Longest session",
                          detail: "No focus session recorded yet",
-                         method: "The longest single focus stretch in your local record.",
+                         method: "The longest single focus session in your local record.",
                          symbolName: "flame",
                          paletteRank: 4,
                          isEarned: false)
         }
         return Award(id: "longest-stretch",
-                     title: "Longest stretch",
+                     title: "Longest session",
                      detail: "\(DurationText.compact(longest.seconds)) · \(dayMonth(longest.day))",
-                     method: "The longest single focus stretch in your local record, "
-                           + "counting only the work inside that one stretch.",
+                     method: "The longest single focus session in your local record, "
+                           + "counting its focused time and leaving its pauses out.",
                      symbolName: "flame",
                      paletteRank: 4,
                      isEarned: true)

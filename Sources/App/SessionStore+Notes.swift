@@ -219,7 +219,7 @@ extension SessionStore {
         let calendar = periodCalendar
         let today = calendar.startOfDay(for: current)
         guard let floor = calendar.date(byAdding: .day, value: -NoteBaseline.days, to: today) else { return nil }
-        let records = engine.archive.records.filter { $0.end >= floor && $0.start < current && $0.workType.countsAsFocus }
+        let records = engine.archive.records.filter { $0.end >= floor && $0.start < current && $0.countsAsFocus }
         // Skip a missing spring-forward time and use the first occurrence of a repeated time.
         let clock = calendar.dateComponents([.hour, .minute, .second], from: current)
         var samples: [TimeInterval] = []
@@ -270,7 +270,7 @@ extension SessionStore {
         }
         guard let first = days.last?.span.start, let last = days.first?.span.end else { return [] }
         for record in engine.archive.records
-        where record.workType.countsAsFocus && record.end > first && record.start < last {
+        where record.countsAsFocus && record.end > first && record.start < last {
             for index in days.indices {
                 let work = record.workSeconds(in: (start: days[index].span.start, end: days[index].span.end))
                 if work > 0 { days[index].focused += work; days[index].stretches += 1 }
@@ -286,7 +286,7 @@ extension SessionStore {
         func clock(_ hour: Int) -> Date {
             hour >= 24 ? day.end : calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day.start) ?? day.start
         }
-        let records = engine.archive.records(on: day.start).filter { $0.workType.countsAsFocus }
+        let records = engine.archive.records(on: day.start).filter { $0.countsAsFocus }
         var focus: [NoteDayPart: TimeInterval] = [:]
         for part in NoteDayPart.allCases {
             for hours in part.hours {
@@ -360,7 +360,7 @@ private extension StoryDayProjection {
     var focusSessions: [DaySession] {
         sessions.compactMap { entry -> DaySession? in
             if case .session(let session) = entry,
-               session.workType.countsAsFocus, session.worked > 0 { return session }
+               session.countsAsFocus, session.worked > 0 { return session }
             return nil
         }
     }

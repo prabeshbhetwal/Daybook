@@ -22,7 +22,7 @@ extension SessionStore {
         guard engine.store.agentQuietPolicy != .ignore,
               !screenLocked, readDisplayAwake(), !presenceGate.isAwaitingConfirmation else { return false }
         let moment = now()
-        if agentActivity?.hasFreshT3Work(at: moment) == true { return true }
+        if agentKeepsSession, agentActivity?.hasFreshT3Work(at: moment) == true { return true }
         // A cached working label can survive a disconnected agent.
         return [lastAgentPing, agentActivity?.engine.latestWorkingObservation].contains { ping in
             guard let ping else { return false }
@@ -30,26 +30,39 @@ extension SessionStore {
         }
     }
 
+    /// A session an agent's work can still keep going or bring back.
+    var agentKeepsSession: Bool {
+        switch engine.state {
+        case .running, .paused(reason: .watching), .awaitingUserDecision: return true
+        default: return false
+        }
+    }
+
     /// Records a system screen lock or sleep, backdating the absence to the
     /// user's last confirmed input when macOS auto-slept or auto-locked after
     /// they had already walked away (and nothing watched was active). Manual
     /// locks (`Cmd+Ctrl+Q`, Apple → Sleep) move input counters and stamp `now()`.
-    func beginSystemAway(trigger: AwayTrigger) {
+    ///
+    /// `lastSeen` is when, for a sleep found only afterwards: the idle timer
+    /// has been reset since, so just the counted input says how long before
+    /// it they had gone.
+    func beginSystemAway(trigger: AwayTrigger, lastSeen: Date? = nil) {
+        clockWatch.forget()
         agentActivity?.resetT3Presence()
-        let moment = now()
+        let moment = lastSeen ?? now()
         if trigger == .screenLock { endBeatRecording(at: moment) }
         let currentInputCount = idle.inputCount()
         let startedAt: Date?
         if engine.isHandedOff {
-            startedAt = nil
+            startedAt = lastSeen
         } else if let rawStart = presenceGate.quietStartBeforeSystemAway(
-            rawIdleSeconds: idle.idleSeconds(),
+            rawIdleSeconds: lastSeen == nil ? idle.idleSeconds() : 0,
             inputCount: currentInputCount,
             at: moment) {
             let rawQuiet = moment.timeIntervalSince(rawStart)
             startedAt = quietSampler.effectiveQuietStart(rawQuiet: rawQuiet, at: moment)
         } else {
-            startedAt = nil
+            startedAt = lastSeen
         }
         presenceGate.noteSystemAwayBegan(inputCount: currentInputCount, at: moment)
         engine.transition(on: .awayBegan(trigger: trigger, startedAt: startedAt))
@@ -59,6 +72,7 @@ extension SessionStore {
     /// Wakes are machine events. Keep sampling on the existing ticker, but do
     /// not let the HID reset count as a return.
     func noteMachineWake() {
+        clockWatch.forget()
         powerCoverageLapsed = true
         presenceGate.noteMachineWake(inputCount: idle.inputCount())
         deferredAutomationPending = true
@@ -70,6 +84,7 @@ extension SessionStore {
     /// Mac slept (power readings kept running, and live AI agents were not
     /// suspended).
     func noteDisplayWake() {
+        clockWatch.forget()
         agentActivity?.resetT3Presence()
         presenceGate.noteMachineWake(inputCount: idle.inputCount())
         deferredAutomationPending = true
@@ -192,8 +207,10 @@ extension SessionStore {
                 // Delivered now, so it replaces any that was waiting: the
                 // first input must not replay an older app over this one.
                 let wasAway = isAway
+                let wasPausedByApp = engine.activeIsAuto && engine.state == .paused(reason: .manual)
                 pendingWakeActivation = nil
                 engine.transition(on: .appActivated(bundleID: bundleID, name: name))
+                if wasPausedByApp, engine.state == .running { onAnnounce?("Session resumed.") }
                 _ = applyLongAwayResult()
                 // Deliver to tracker/beats AFTER engine.transition so activating
                 // a neutral/break app during Step Away (keeping `isAway == true`)
@@ -260,14 +277,14 @@ extension SessionStore {
         let quiet = applyPresenceObservation(observation)
         let screenInUse = displayAwake && !screenLocked && !presenceGate.isAwaitingConfirmation
         let policy = engine.store.agentQuietPolicy
-        let canObserveT3: Bool
-        switch engine.state {
-        case .running, .paused(reason: .watching), .awaitingUserDecision:
-            canObserveT3 = !engine.isHandedOff && screenInUse && policy != .ignore && quiet < engine.store.longAwayCap
-        default:
-            canObserveT3 = false
-        }
-        let t3Since = agentActivity?.t3WorkingSince(at: now, observe: canObserveT3)
+        let canObserveAgents = !engine.isHandedOff && screenInUse && policy != .ignore
+            && quiet < engine.store.longAwayCap
+        let t3Observed = agentActivity?.t3WorkingSince(at: now, observe: canObserveAgents)
+        // With no session running, the work goes to Agent History and changes
+        // nothing here: only a session's own agent may keep it going.
+        agentActivity?.noteWorkOutsideSession(ping: lastAgentPing, t3Working: t3Observed != nil,
+                                              recording: canObserveAgents && engine.state != .running, at: now)
+        let t3Since = agentKeepsSession ? t3Observed : nil
         observeStandalonePomodoroIdle(quiet: quiet, now: now)
         let lastInput: Date
         switch observation {
@@ -314,6 +331,7 @@ extension SessionStore {
             noteBeatReading(quiet < 5 ? .input : .quiet, watched: nil)
             return
         }
+        noteInsideAgentApp(at: now)
         let holders: WatchDetector.Reading
         if !screenInUse {
             holders = WatchDetector.Reading()
@@ -372,7 +390,8 @@ extension SessionStore {
         engine.transition(on: reading.event)
         if case .watchingObserved(_, true) = reading.event, let agentSeen {
             noteAgentAtWork(signal: agentSeen, lastInput: now.addingTimeInterval(-quiet),
-                            liveSince: t3Since, app: t3Since == nil ? nil : AgentPresence.t3CodeBundleID)
+                            liveSince: t3Since, app: t3Since == nil ? nil : AgentPresence.t3CodeBundleID,
+                            exact: agentIsExplicit)
         }
         if case .watchingObserved(_, let byAgent) = reading.event {
             noteBeatReading(byAgent ? .agent : .watched, watched: holders.watchedApps)
@@ -451,6 +470,8 @@ extension SessionStore {
     func runTick() {
         tick += 1
         tickAgentActivity()
+        checkClocks()
+        if screenLocked, idle.idleSeconds() < 5 { onInputWhileLocked?() }
         observeIdle()
         recordBeatTick(at: now())
         // A break under way is timed, ended and announced from here, after the
@@ -490,5 +511,32 @@ extension SessionStore {
     func stopTicker() {
         ticker?.invalidate()
         ticker = nil
+        clockWatch.forget()
+    }
+
+    /// Finds what no notice told of since the last tick. A changed clock moves
+    /// what is running along with it, so nothing is gained or lost; a sleep is
+    /// the absence its notice would have begun, from the last tick before it.
+    private func checkClocks() {
+        guard let readClocks, let jump = clockWatch.read(readClocks()) else { return }
+        withRefreshTransaction {
+            if jump.moved != 0 {
+                engine.clockMoved(by: jump.moved)
+                presenceGate.clockMoved(by: jump.moved)
+                quietSampler.clockMoved(by: jump.moved)
+                pomodoroEngine.clockMoved(by: jump.moved)
+                tracker?.clockMoved(after: jump.lastSeen.addingTimeInterval(-jump.moved))
+                watchingCache = nil
+                lastTrafficRead = nil
+            }
+            if jump.slept {
+                beginSystemAway(trigger: .systemSleep, lastSeen: jump.lastSeen)
+                tracker?.suspend(at: jump.lastSeen)
+                noteMachineWake()
+                if let front = frontmostApplication() {
+                    prepareTrackingResume(bundleID: front.bundleID, name: front.name)
+                }
+            }
+        }
     }
 }

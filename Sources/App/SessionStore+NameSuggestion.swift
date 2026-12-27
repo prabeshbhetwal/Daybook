@@ -17,7 +17,7 @@ extension SessionStore {
         // Name It changes every stretch in a joined row. Its first category and
         // last title alone cannot establish that all of them are eligible.
         let eligible = Set(engine.archive.records.lazy.filter {
-            $0.start >= days.yesterday && $0.workType.countsAsFocus && $0.name.allSatisfy(\.isWhitespace)
+            $0.start >= days.yesterday && $0.countsAsFocus && $0.name.allSatisfy(\.isWhitespace)
         }.map(\.id))
         var threads: [UUID: DaySession] = [:]
         for day in [days.yesterday, days.today] {
@@ -189,7 +189,7 @@ extension SessionStore {
             let name = record.name.trimmingCharacters(in: .whitespacesAndNewlines)
             // A manual rename of an automatic session clears nameByApp.
             // Only older records need the rule-name heuristic.
-            guard !name.isEmpty, record.workType.countsAsFocus,
+            guard !name.isEmpty, record.countsAsFocus,
                   !(record.nameByApp ?? (record.isAuto && !rules.contains(SearchWords.fold(name)))),
                   SessionNaming.category(named: name) == nil else { return nil }
             let apps = appUse(usage, within: [DateInterval(start: record.start, end: max(record.start, record.end))])

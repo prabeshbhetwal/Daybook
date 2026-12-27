@@ -7,29 +7,87 @@ extension SessionStore {
     /// a span opens there, not where a minute of quiet first let it be seen.
     func noteAgentSignal(_ signal: Date?, lastInput: Date) {
         guard let signal, signal > lastInput else { return }
-        if firstAgentSignal.map({ $0 <= lastInput }) ?? true { firstAgentSignal = signal }
+        let follows = latestAgentSignal.map {
+            $0 > lastInput && signal.timeIntervalSince($0) <= AgentPresence.window
+        } ?? false
+        if !follows || firstAgentSignal.map({ $0 <= lastInput }) ?? true { firstAgentSignal = signal }
+        latestAgentSignal = signal
     }
 
     /// The agent held the session at `signal`: the lane runs to it.
-    func noteAgentAtWork(signal: Date, lastInput: Date, liveSince: Date?, app: String?) {
+    func noteAgentAtWork(signal: Date, lastInput: Date, liveSince: Date?, app: String?, exact: Bool = false) {
         let first = firstAgentSignal.flatMap { $0 > lastInput ? $0 : nil } ?? signal
         engine.noteAgentAtWork(first: first, signal: signal, lastInput: lastInput,
-                               app: app ?? agentApp(), liveSince: liveSince)
+                               app: app ?? agentApp(), liveSince: liveSince, exact: exact)
     }
 
-    /// An agent's hooks pinged while the person works in another app: the
-    /// lanes overlap, the agent in its app's category and the person in the
-    /// one in front. With the agent's app in front it is the person's work.
+    /// An agent works while the person works in another app: the lanes
+    /// overlap, the agent in its app's category and the person in the one in
+    /// front. With the agent's app in front it is the person's work. A simple
+    /// ping, a connected tool and T3 Code all count the same.
     func noteAgentAlongside(now: Date, lastInput: Date) {
-        guard let app = engine.activeDetectedApp else { return }
-        if engine.currentAppBundleID == app {
-            engine.noteInAgentApp(at: now)
-            return
+        if noteInsideAgentApp(at: now) { return }
+        let front = engine.currentAppBundleID, overrides = engine.store.purposeOverrides
+        let entered = engine.lastAgentAppSeenAt
+        var sources = connectedAgents(at: now).filter { source in entered.map { source.signal > $0 } ?? true }
+        if let ping = lastAlongsidePing, isRecent(ping, at: now) { sources.append((ping, agentPingHost)) }
+        let latest = sources.compactMap { source -> (signal: Date, app: String)? in
+            guard let app = source.app ?? engine.activeDetectedApp,
+                  AgentPresence.worksAlongside(front: front, agentApp: app, overrides: overrides) else { return nil }
+            return (source.signal, app)
+        }.max { $0.signal < $1.signal }
+        guard let latest else { return }
+        engine.noteAgentAlongside(signal: latest.signal, lastInput: lastInput, app: latest.app)
+    }
+
+    /// Marks that the person is in the app an agent is working in, if they are.
+    @discardableResult
+    func noteInsideAgentApp(at now: Date) -> Bool {
+        guard let front = engine.currentAppBundleID else { return false }
+        var agents = connectedAgents(at: now)
+        if let ping = lastAgentPing, isRecent(ping, at: now) { agents.append((ping, agentPingHost)) }
+        // An agent whose app isn't known is taken to work in the session's own.
+        let inside = agents.isEmpty ? front == engine.activeDetectedApp
+            : agents.contains { ($0.app ?? engine.activeDetectedApp) == front }
+        if inside { engine.noteInAgentApp(at: now) }
+        return inside
+    }
+
+    /// Connected agents at work now, with the app each runs in when known.
+    private func connectedAgents(at now: Date) -> [(signal: Date, app: String?)] {
+        guard let model = agentActivity else { return [] }
+        var agents: [(signal: Date, app: String?)] = []
+        if model.hasFreshT3Work(at: now) { agents.append((now, AgentPresence.t3CodeBundleID)) }
+        if let session = model.engine.latestWorkingSession, isRecent(session.lastObservedAt, at: now) {
+            agents.append((session.lastObservedAt, agentHosts[session.key]))
         }
-        guard let ping = lastAlongsidePing, now.timeIntervalSince(ping) <= AgentPresence.window,
-              AgentPresence.worksAlongside(front: engine.currentAppBundleID, agentApp: app,
-                                           overrides: engine.store.purposeOverrides) else { return }
-        engine.noteAgentAlongside(signal: ping, lastInput: lastInput, app: app)
+        return agents
+    }
+
+    private func isRecent(_ signal: Date, at now: Date) -> Bool {
+        (0...AgentPresence.window).contains(now.timeIntervalSince(signal))
+    }
+
+    /// Simple pings don't say which app they come from. One that breaks a long
+    /// silence usually follows a prompt, so an agent app then in front is it.
+    func noteAgentPing(_ ping: Date, after earlier: Date?) {
+        let front = engine.currentAppBundleID
+        if earlier.map({ !isRecent($0, at: ping) }) ?? true {
+            agentPingHost = front.flatMap { AgentPresence.appBundleIDs.contains($0) ? $0 : nil }
+        }
+        if AgentPresence.worksAlongside(front: front, agentApp: agentPingHost ?? engine.activeDetectedApp,
+                                        overrides: engine.store.purposeOverrides) {
+            lastAlongsidePing = ping
+        }
+    }
+
+    /// A connected session's first turn follows a prompt typed in its own app.
+    func noteAgentHosts(_ model: AgentActivityModel) {
+        let live = Set(model.engine.allSessions.filter { !$0.state.isEnded }.map(\.key))
+        agentHosts = agentHosts.filter { live.contains($0.key) }
+        guard let front = engine.currentAppBundleID,
+              AgentPresence.isWorkApp(front, overrides: engine.store.purposeOverrides) else { return }
+        for item in model.workingItems where agentHosts[item.sessionKey] == nil { agentHosts[item.sessionKey] = front }
     }
 
     /// Hands the running session to the agent (Labs): the Agent lane carries
@@ -46,9 +104,14 @@ extension SessionStore {
         refresh()
     }
 
-    /// The app the agent works in, whose category its lane takes: the one in
-    /// front if it is a work app, else the session's own app if that is one.
+    /// The app the agent works in, whose category its lane takes: the one its
+    /// run began in when known, else the one in front if it is a work app,
+    /// else the session's own app if that is one.
     private func agentApp() -> String? {
+        let moment = now()
+        var agents = connectedAgents(at: moment)
+        if let ping = lastAgentPing, isRecent(ping, at: moment) { agents.append((ping, agentPingHost)) }
+        if let app = agents.max(by: { $0.signal < $1.signal })?.app { return app }
         let overrides = engine.store.purposeOverrides
         return [engine.currentAppBundleID, engine.activeDetectedApp]
             .compactMap { $0 }

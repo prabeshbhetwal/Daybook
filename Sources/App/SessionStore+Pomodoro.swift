@@ -506,7 +506,9 @@ extension SessionStore {
         // Handle both normal resolution (`.running`) and a promoted queued second
         // absence (`.awaitingUserDecision`) so Absence 1's credit or break reset
         // is never silently dropped when Absence 2 takes its place.
-        let awaitingAnother = isAwaitingUserDecision(engine.state)
+        // So is a session an answer given inside a break app leaves paused.
+        var awaitingAnother = isAwaitingUserDecision(engine.state)
+        if case .paused(.distractionApp) = engine.state { awaitingAnother = true }
         guard engine.state == .running || awaitingAnother else { return false }
 
         let moment = now()
@@ -675,8 +677,8 @@ extension SessionStore {
                   pomo.phase == .workOvertime,
                   !pomo.workDoneNoticed,
                   !pomo.isPaused {
-            // Re-attempt HUD delivery if the user was away/locked when 0:00 landed.
-            deliverPomodoroWorkDonePrompt(pomo)
+            // Try again if nobody was here, or the screen was locked, at 0:00.
+            if pomodoroAutoBreakHeld { handlePomodoroWorkReachedZero() } else { deliverPomodoroWorkDonePrompt(pomo) }
         }
         publishPomodoroState(at: now())
     }
@@ -741,16 +743,28 @@ extension SessionStore {
 
     private func handlePomodoroWorkReachedZero() {
         guard let pomo = pomodoroEngine.active, pomo.phase == .workOvertime else { return }
+        pomodoroAutoBreakHeld = false
         if engine.store.pomodoroAutoStartBreak && canTakeBreak && !engine.isHandedOff {
+            guard hasRecentInput else {
+                pomodoroAutoBreakHeld = true
+                return
+            }
             onPomodoroWorkDoneAutoBreak?()
             startPomodoroBreak()
+            // Nothing is shown for this one, so it is said.
+            if isOnBreak { onAnnounce?("Pomodoro complete. Your break has started.") }
             return
         }
         deliverPomodoroWorkDonePrompt(pomo)
     }
 
+    /// Someone used the Mac in the last minute. Until then the end of a round
+    /// waits: a card shown to an empty chair is used up unseen, and a pause
+    /// dated back to before 0:00 may still show the round was not finished.
+    private var hasRecentInput: Bool { presenceGate.latestQuiet < 60 }
+
     private func deliverPomodoroWorkDonePrompt(_ pomo: ActivePomodoro) {
-        guard !screenLocked, readDisplayAwake(), !isAwaitingPresence,
+        guard hasRecentInput, !screenLocked, readDisplayAwake(), !isAwaitingPresence,
               !(engine.state == .running && engine.currentNonCountingStart != nil) else { return }
         if onPomodoroWorkDone?(pomo) == true {
             pomodoroEngine.markWorkDoneNoticed()
@@ -777,6 +791,7 @@ extension SessionStore {
 
     private func publishPomodoroState(at moment: Date) {
         let current = pomodoroEngine.active
+        if activePomodoro?.phase == .workOvertime, current?.phase == .working { onPomodoroHUDDismiss?() }
         if activePomodoro != current {
             activePomodoro = current
         }

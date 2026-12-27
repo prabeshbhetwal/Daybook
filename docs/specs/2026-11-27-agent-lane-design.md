@@ -26,7 +26,10 @@ the session with app-use spans that end on idle (`FocusedActiveTime`).
 A session keeps one wall clock, as now. Inside it, time belongs to one or
 both of two lanes:
 
-- **You**: time with input, plus short quiet (under the idle threshold).
+- **You**: time with input, plus short quiet: under 3 minutes, the same as app
+  use, when an agent's own hooks or T3 Code say it is at work, and under the
+  idle threshold when Daybook only infers it. Under Count with my time, quiet
+  that a working agent fills is the Agent's from the last input.
   Categorised by the foreground app, as app categories already are.
 - **Agent**: time an agent was observed working (pings on
   `com.prabesh.daybook.agent-activity`, or detection in `AgentPresence`).

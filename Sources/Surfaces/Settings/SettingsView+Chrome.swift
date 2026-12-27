@@ -75,7 +75,13 @@ extension SettingsView {
                         selectedHitIndex = min(maxCount - 1, selectedHitIndex + 1)
                     } else if direction == .up {
                         selectedHitIndex = max(0, selectedHitIndex - 1)
+                    } else {
+                        return
                     }
+                    let index = min(selectedHitIndex, maxCount - 1)
+                    Announcement.post(SettingsSearchResultsView.spokenHighlight(hits[index],
+                                                                                position: index + 1,
+                                                                                count: maxCount))
                 }
                 .onExitCommand {
                     if !navigation.settingsQuery.isEmpty {

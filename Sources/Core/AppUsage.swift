@@ -121,17 +121,23 @@ struct AppUsageSnapshot {
         let slot: Int?
     }
 
-    /// Which stored records touch each day asked about, found once per build.
-    /// History is uncapped, and today's total and goal read the view every
-    /// second: scanning all of it cost about 1.3 ms a tick at 80,000 records.
-    /// Shared by copies of one build; a patch changes only the live slots,
-    /// which are read fresh on every call.
-    private let dayIndex = DayIndex()
+    /// Where the stored records that can touch a span begin and end, so any
+    /// day is found by bisection instead of a scan of an uncapped history.
+    /// Built on the first question and shared by copies of one build; a patch
+    /// changes only the live slots, which are read fresh on every call.
+    private let spanIndex = SpanIndex()
 
-    private final class DayIndex {
-        struct Key: Hashable { let start: Date; let end: Date }
-        var days: [Key: [Int]] = [:]
+    private final class SpanIndex {
+        /// `latestEnds[i]` is the latest end up to record i and
+        /// `earliestStarts[i]` the earliest start from it on. Both only rise,
+        /// whatever order the records are stored in.
+        var edges: (latestEnds: [Date], earliestStarts: [Date])?
+        var builds = 0
     }
+
+    /// How many times the span index was built. Verification reads it to prove
+    /// that asking about a month of days walks the history once.
+    var spanIndexBuildCount: Int { spanIndex.builds }
 
     init(archive: AppUsageArchive, tracker: AppUsageTracker? = nil) {
         let overlay = tracker?.usageOverlaySessions() ?? []
@@ -285,18 +291,44 @@ struct AppUsageSnapshot {
         }
         guard let shape = overlayShape else { return sessions.indices.filter(touches) }
         let live = shape.compactMap(\.slot)
-        let key = DayIndex.Key(start: bounds.start, end: bounds.end)
-        let stored: [Int]
-        if let cached = dayIndex.days[key] {
-            stored = cached
-        } else {
-            let liveSlots = Set(live)
-            stored = sessions.indices.filter { !liveSlots.contains($0) && touches($0) }
-            if dayIndex.days.count >= 8 { dayIndex.days.removeAll() }
-            dayIndex.days[key] = stored
-        }
+        let liveSlots = Set(live)
+        let edges = spanEdges(leavingOut: liveSlots)
+        let first = Self.firstIndex(in: edges.latestEnds) { $0 > bounds.start }
+        let last = Self.firstIndex(in: edges.earliestStarts) { $0 >= bounds.end }
+        let stored = first < last ? (first..<last).filter { !liveSlots.contains($0) && touches($0) } : []
         let touchingLive = live.filter(touches)
         return touchingLive.isEmpty ? stored : (stored + touchingLive).sorted()
+    }
+
+    private func spanEdges(leavingOut live: Set<Int>) -> (latestEnds: [Date], earliestStarts: [Date]) {
+        if let edges = spanIndex.edges { return edges }
+        var latestEnds: [Date] = []
+        latestEnds.reserveCapacity(sessions.count)
+        var latest = Date.distantPast
+        for index in sessions.indices {
+            if !live.contains(index) { latest = max(latest, sessions[index].end) }
+            latestEnds.append(latest)
+        }
+        var earliestStarts = [Date](repeating: .distantFuture, count: sessions.count)
+        var earliest = Date.distantFuture
+        for index in sessions.indices.reversed() {
+            if !live.contains(index) { earliest = min(earliest, sessions[index].start) }
+            earliestStarts[index] = earliest
+        }
+        spanIndex.edges = (latestEnds, earliestStarts)
+        spanIndex.builds += 1
+        return (latestEnds, earliestStarts)
+    }
+
+    /// The first index whose date passes `test`, which every later one passes too.
+    private static func firstIndex(in dates: [Date], where test: (Date) -> Bool) -> Int {
+        var low = 0
+        var high = dates.count
+        while low < high {
+            let middle = (low + high) / 2
+            if test(dates[middle]) { high = middle } else { low = middle + 1 }
+        }
+        return low
     }
 }
 
@@ -344,6 +376,7 @@ final class AppUsageArchive {
     /// History keeps a figure per day; with this it repairs only the days a
     /// checkpoint touched instead of walking the whole uncapped archive.
     private(set) var pendingChangeStart: Date?
+    private var changeReach: [(start: Date, revision: Int)] = []
     private(set) var metadata: AppUsageMetadata
     private(set) var legacyBackupURL: URL?
     /// Unsupported schema or failed evidence preservation makes the archive a
@@ -371,6 +404,7 @@ final class AppUsageArchive {
 
     static let corruptSnapshotPrefix = "app-usage-corrupt-"
     static let corruptJournalPrefix = "app-usage-journal-corrupt-"
+    private static let schemaVersion = 2
 
     private static let corruptSnapshotPrefixBytes = Array(corruptSnapshotPrefix.utf8)
     private static let corruptJournalPrefixBytes = Array(corruptJournalPrefix.utf8)
@@ -546,7 +580,7 @@ final class AppUsageArchive {
         do {
             let envelope = try JSONDecoder().decode(Envelope.self, from: data)
             metadata = envelope.metadata
-            guard envelope.metadata.schemaVersion == 2 else {
+            guard envelope.metadata.schemaVersion == Self.schemaVersion else {
                 isReadOnly = true
                 Diagnostics.log("app usage schema \(envelope.metadata.schemaVersion) is unsupported; opened read-only")
                 return envelope.sessions
@@ -561,7 +595,7 @@ final class AppUsageArchive {
         do {
             legacy = try JSONDecoder().decode([AppUsageSession].self, from: data)
         } catch {
-            return preserveCorruptFile(after: "as v2: \(envelopeError); as v1: \(error)")
+            return preserveCorruptFile(data, after: "as v2: \(envelopeError); as v1: \(error)")
         }
 
         let stamp = Int(now().timeIntervalSince1970)
@@ -583,8 +617,37 @@ final class AppUsageArchive {
         return legacy
     }
 
-    private func preserveCorruptFile(after decodeError: Any) -> [AppUsageSession] {
+    /// What a file that does not read whole still holds: every record that reads by itself.
+    private static func readableRecords(_ data: Data) -> [AppUsageSession] {
+        JSONArrayScan.valueStart(of: "sessions", in: data) == nil
+            ? SalvagedList<AppUsageSession>(list: data).records
+            : SalvagedList<AppUsageSession>("sessions", in: data).records
+    }
+
+    private func preserveCorruptFile(_ data: Data, after decodeError: Any) -> [AppUsageSession] {
         hadUnreadableRecords = true
+        let found = JSONArrayScan.value(of: "metadata", in: data)
+            .flatMap { try? JSONDecoder().decode(AppUsageMetadata.self, from: $0) }
+        let readable = Self.readableRecords(data)
+        if let found, found.schemaVersion > Self.schemaVersion {
+            metadata = found
+            isReadOnly = true
+            Diagnostics.log("app usage schema \(found.schemaVersion) is unsupported; opened read-only")
+            return readable
+        }
+        // One damaged record costs that record alone: the file is kept whole
+        // beside a fresh one that holds the rest.
+        if !readable.isEmpty {
+            if let found { metadata = found }
+            let failure = UnreadableFile.recover(fileURL, prefix: Self.corruptSnapshotPrefix, at: now()) {
+                save(sessions: readable) ? nil : "What could be read was not saved."
+            }
+            if let failure {
+                isReadOnly = true
+                Diagnostics.log("app usage damaged and not repaired; source kept read-only: \(failure)")
+            }
+            return readable
+        }
         if let aside = UnreadableFile.setAside(fileURL, prefix: Self.corruptSnapshotPrefix,
                                                pathExtension: "json", at: now()) {
             Diagnostics.log("app usage unreadable, moved to \(aside.lastPathComponent): \(decodeError)")
@@ -646,9 +709,37 @@ final class AppUsageArchive {
     }
 
     private func noteChange(from start: Date?) {
+        noteReach(of: start ?? .distantPast)
         guard let start else { return }
         pendingChangeStart = min(pendingChangeStart ?? start, start)
     }
+
+    /// The newest change that could have altered anything before `end`: a
+    /// day's reading holds while this stays the same, however much newer app
+    /// use arrives after it.
+    func revision(reaching end: Date) -> Int {
+        var low = 0
+        var high = changeReach.count
+        while low < high {
+            let middle = (low + high) / 2
+            if changeReach[middle].start < end { low = middle + 1 } else { high = middle }
+        }
+        return low == 0 ? 0 : changeReach[low - 1].revision
+    }
+
+    /// Keeps only changes no later one reaches further back than, so starts
+    /// and revisions both rise. Past the bound the two oldest become one that
+    /// reaches as far back as either and is as new as both: a day may then be
+    /// read again without need, never left stale.
+    private func noteReach(of start: Date) {
+        while let last = changeReach.last, last.start >= start { changeReach.removeLast() }
+        changeReach.append((start, revision))
+        if changeReach.count > Self.changeReachLimit {
+            changeReach[1].start = changeReach[0].start
+            changeReach.removeFirst()
+        }
+    }
+    private static let changeReachLimit = 512
 
     /// The pending change window, cleared: the caller now covers it.
     func takePendingChangeStart() -> Date? {
@@ -749,8 +840,13 @@ final class AppUsageArchive {
             Diagnostics.log("app usage journal unreadable at line \(unreadableLine); moved to \(aside.lastPathComponent)")
             return
         }
-        // Starting each launch from one clean snapshot keeps the journal short.
-        if !replay.changes.isEmpty { _ = compact(to: sessions) }
+        // A short journal stays for the next launch: folding it in rewrites the
+        // whole history, while its lines replay in milliseconds. One with no
+        // snapshot beside it is folded in, so the first day is never only here.
+        if !replay.changes.isEmpty,
+           !hasSnapshotFile || journalEntries >= AppUsageConstants.journalCompactionThreshold {
+            _ = compact(to: sessions)
+        }
         // The next append must start on a line of its own. A journal that was
         // compacted away or moved aside needs nothing: the next append starts
         // a new one. If one left behind cannot be repaired, appending would
@@ -804,33 +900,26 @@ final class AppUsageArchive {
                 nameBytes: candidate.bytes,
                 maxBytes: limit
             ) else {
+                Diagnostics.log("set-aside app usage \(candidate.name) was too large or not safe to read; left as it is")
                 continue
             }
             remainingBudget -= data.count
             let recovered: [AppUsageSession]
             if let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
-               envelope.metadata.schemaVersion == 2 {
+               envelope.metadata.schemaVersion == Self.schemaVersion {
                 recovered = envelope.sessions
             } else if let legacy = try? JSONDecoder().decode([AppUsageSession].self, from: data) {
                 recovered = legacy
             } else {
                 continue
             }
-            let known = Set(cache.map(\.id))
-            let missing = recovered.filter { !known.contains($0.id) }
-            if !missing.isEmpty {
-                let merged = (cache + missing).sorted {
-                    ($0.start, $0.end) < ($1.start, $1.end)
-                }
-                guard compact(to: merged) else {
-                    recoveryFailure = .compaction
-                    Diagnostics.log("could not save recovered app usage records from \(candidate.name)")
-                    return
-                }
-                cache = merged
-                revision += 1
-                noteChange(from: missing.map(\.start).min())
-                Diagnostics.log("recovered \(missing.count) app usage records from \(candidate.name)", level: .info)
+            guard let returned = mergeMissing(recovered) else {
+                recoveryFailure = .compaction
+                Diagnostics.log("could not save recovered app usage records from \(candidate.name)")
+                return
+            }
+            if returned > 0 {
+                Diagnostics.log("recovered \(returned) app usage records from \(candidate.name)", level: .info)
             }
             let suffix = ".json"
             let withoutPrefix = candidate.name.dropFirst(Self.corruptSnapshotPrefix.count)
@@ -847,6 +936,60 @@ final class AppUsageArchive {
                 Diagnostics.log(error)
             }
         }
+    }
+
+    /// Adds the records this history does not have, by id. How many there were, or nil when they could
+    /// not be saved.
+    private func mergeMissing(_ recovered: [AppUsageSession]) -> Int? {
+        var known = Set(cache.map(\.id))
+        let missing = recovered.filter { known.insert($0.id).inserted }
+        guard !missing.isEmpty else { return 0 }
+        let merged = (cache + missing).sorted { ($0.start, $0.end) < ($1.start, $1.end) }
+        guard compact(to: merged) else { return nil }
+        cache = merged
+        revision += 1
+        noteChange(from: missing.map(\.start).min())
+        return missing.count
+    }
+
+    /// Brings back every record the set-aside copies still hold whole, then moves the copies to
+    /// `SettledCopies`, so what waited for a complete history goes on without the rest. The readable lines
+    /// of a set-aside journal were applied before it was moved, so it holds nothing more.
+    func settleSetAsideCopies() -> (broughtBack: Int, error: String?) {
+        guard hasSetAsideCopies else { return (0, nil) }
+        guard !isReadOnly else {
+            return (0, "App use is read-only right now, so nothing was changed. Reopen Daybook to try again.")
+        }
+        guard case .opened(let dirFD) = SafeSetAsideScanner.openDirectory(at: directory) else {
+            return (0, "The data folder couldn't be opened. Nothing was changed.")
+        }
+        defer { close(dirFD) }
+        guard case .entries(let found) = SafeSetAsideScanner.listEntryNames(
+            inDirectoryFD: dirFD, matching: Self.isSetAsideCopyName(_:)) else {
+            return (0, "The data folder couldn't be read. Nothing was changed.")
+        }
+        var broughtBack = 0
+        var settled: [String] = []
+        for bytes in found {
+            guard let name = String(bytes: bytes, encoding: .utf8) else { continue }
+            if name.hasPrefix(Self.corruptSnapshotPrefix),
+               case .data(let data) = SafeSetAsideScanner.readSafeRegularFile(
+                   inDirectoryFD: dirFD, nameBytes: bytes, maxBytes: SafeSetAsideScanner.maxDedupSingleFileBytes) {
+                guard let returned = mergeMissing(Self.readableRecords(data)) else {
+                    return (broughtBack, "App use couldn't be saved. Check free space and folder access, then try again.")
+                }
+                broughtBack += returned
+            }
+            settled.append(name)
+        }
+        let failure = SettledCopies.move(settled, from: directory)
+        hasSetAsideCopies = Self.hasSetAsideCopies(in: directory)
+        if !hasSetAsideCopies {
+            hadUnreadableRecords = false
+            recoveryFailure = nil
+        }
+        if broughtBack > 0 { onDidChange?() }
+        return (broughtBack, failure)
     }
 
     /// Renames a recovered `app-usage-corrupt-<stem>.json` file inside `dirFD`

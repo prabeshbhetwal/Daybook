@@ -55,7 +55,7 @@ enum FocusedActiveTime {
         // the opening instant, which `workSeconds(in:)` still assigns here.
         // Today's goal reads this every second over the whole history.
         let focusRecords = records.filter {
-            $0.end >= bounds.start && $0.start < bounds.end && $0.workType.countsAsFocus
+            $0.end >= bounds.start && $0.start < bounds.end && $0.countsAsFocus
         }
         // Known pauses are not focus. Credited across the whole span, app use
         // inside an explicit pause filled the goal while no work was logged.

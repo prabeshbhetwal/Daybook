@@ -21,6 +21,10 @@ final class SessionStore: ObservableObject {
     lazy var categoryCorrections = CorrectionsStore(directory: engine.archive.dataDirectoryURL)
     /// Optional project history beside the session archive. One archive per store.
     lazy var projectHistoryArchive = ProjectHistoryArchive(directory: engine.archive.dataDirectoryURL, now: now)
+    /// What personal sync must remember about sessions that are gone.
+    lazy var sharingMemory = SharingMemory(directory: engine.archive.dataDirectoryURL)
+    /// Sessions the last import removed, which its Undo can still put back. Read from the receipt once.
+    lazy var sharingRemovals: SharingRemovals? = readSharingRemovals()
     /// Which app had the hands and the screen, beat by beat, while a session ran.
     let activityEvidence: ActivityEvidence
     let powerMonitor: PowerSourceMonitoring?
@@ -36,6 +40,8 @@ final class SessionStore: ObservableObject {
     @Published var isNamingAutomaticSession = false
     /// The pinned-activity panel's form and the break-name fields.
     let openForms = OpenForms()
+    /// Text being written in the day's rows (`InlineDrafts`).
+    let inlineDrafts = InlineDrafts()
     /// What is being written in Projects, kept while the sheet is closed.
     let projectHistoryForm = ProjectHistoryFormDraft()
     var lastPowerState: SessionState = .idle
@@ -291,8 +297,11 @@ final class SessionStore: ObservableObject {
 
     /// Undo for an auto-started session: it stops and its record is discarded,
     /// because the app inventing a session is not a thing worth keeping.
-    /// Set by the coordinator so an undone session cannot immediately return.
+    /// Set by the coordinator, which learns from it.
     var onAutoSessionUndone: (() -> Void)?
+    /// Something changed by itself with no card to show it: the sentence a
+    /// screen reader should say. Set by the coordinator.
+    var onAnnounce: ((String) -> Void)?
 
     /// Time until the next break nudge, and whether one is overdue.
     var breakCountdown: TimeInterval {
@@ -342,6 +351,8 @@ final class SessionStore: ObservableObject {
     /// Fired when Pomodoro ends or starts a break, letting the coordinator dismiss
     /// any visible Pomodoro completion HUD.
     var onPomodoroHUDDismiss: (() -> Void)?
+    /// A round ended with nobody at the Mac, so its automatic break waits.
+    var pomodoroAutoBreakHeld = false
     /// Fired when Pomodoro preferences mutate from a quick menu (e.g. popover/chrome)
     /// so an open Settings window redraws in sync.
     var onPomodoroPreferenceChanged: (() -> Void)?
@@ -355,6 +366,12 @@ final class SessionStore: ObservableObject {
     /// rolls back Pomodoro work credit, round resets, and log mutations cleanly.
     var pomodoroAwayUndoSnapshots: [UUID: PomodoroAwayUndoSnapshot] = [:]
     var pomodoroAwayUndoOrder: [UUID] = []
+    /// The reminder last shown, while its break is still due and it has no
+    /// answer. Its card leaves by itself; the menu bar goes on offering the
+    /// same answers.
+    @Published var pendingBreakPrompt: BreakPrompt?
+    /// It was answered somewhere, so its card can go.
+    var onBreakPromptAnswered: (() -> Void)?
     /// The planned time is up. True when the break-over HUD reached the
     /// screen; until then it is offered again each second.
     var onBreakOver: ((ActiveBreak) -> Bool)?
@@ -399,6 +416,16 @@ final class SessionStore: ObservableObject {
                       appPurposeGeneration: UInt64, historyAppNamesCount: Int,
                       minute: Int, live: LiveSessionKey,
                       facts: AwardFacts, goalAwards: [Award])?
+    /// A day's holes before its away answers split them, from the last time
+    /// its story was built: a piece of one is named by the whole hole.
+    var storyHoles: [Date: [DateInterval]] = [:]
+    /// How many times a hole had to be found by building the day again.
+    /// Verification reads it to prove a redraw does not.
+    var storyHoleSearchCount = 0
+    /// The awards' finished days, held apart so new app use today works out
+    /// today alone, and how many times they were worked out.
+    var awardPastCache: AwardPast?
+    var awardPastComputeCount = 0
     /// How many times the reading was actually built. Verification reads it to
     /// prove a ticking clock no longer rebuilds an unchanged page.
     var insightReadingComputeCount = 0
@@ -464,6 +491,19 @@ final class SessionStore: ObservableObject {
     var historyAppLensCache: (key: HistoryLensKey, lens: HistoryAppLens)?
     /// The apps in a search's matched sessions, held as the journal is.
     var historySearchAppsCache: (key: SearchJournalKey, apps: [AppRank])?
+    /// Every session-day a search looks through, prepared once and held until
+    /// the record changes, so a letter typed only looks for words.
+    var historySearchIndex: HistorySearchIndex?
+    /// The names in the record, so typed words that are one are searched as words.
+    var historySearchNames: (revision: Int, names: Set<String>)?
+    var historySearchMatchesCache: (key: SearchJournalKey, matches: [HistorySearchMatch])?
+    /// How many times the session-days were gathered, how many had their words
+    /// and their apps read, and how many times a search looked through them.
+    /// Verification reads these to prove typing and a ticking clock repeat none of it.
+    var historySearchIndexBuildCount = 0
+    var historySearchTextBuildCount = 0
+    var historySearchAppReadCount = 0
+    var historySearchMatchCount = 0
     var reviewEvidenceRevision: EvidenceRevision?
     /// Explicit-date Story projections are immutable read models. Historical
     /// values survive ticker frames; current or running dates deliberately
@@ -514,12 +554,23 @@ final class SessionStore: ObservableObject {
     /// call, a presentation — or a keep-awake app. Set by the coordinator from
     /// powerd's assertion list; the default is neither.
     var readWatching: () -> WatchDetector.Reading = { WatchDetector.Reading() }
+    /// Whether the person is in a call. Set by the coordinator from the
+    /// microphones and cameras in use; the default is no.
+    var readCall: () -> Bool = { false }
+    var callCache: (at: Date, value: Bool)?
     /// One reading for `workTraffic` and `workLoad`. Set by the coordinator;
     /// the default reads nothing, so checks never run `nettop`.
     var readWorkTraffic: (@escaping @MainActor (WorkTrafficReader.Reading?) -> Void) -> Void = { _ in }
     /// Set by the coordinator from the lock notifications. While the screen is
     /// locked, no HID reading counts as presence.
     var screenLocked = false
+    /// Raised while the screen is thought locked and there is input. The unlock
+    /// notice can go missing, and nothing else would count until the next lock.
+    var onInputWhileLocked: (() -> Void)?
+    /// All the Mac's clocks at this instant. Set by the coordinator; nil, as in
+    /// checks that move only the wall clock, compares nothing.
+    var readClocks: (() -> ClockReading)?
+    var clockWatch = ClockWatch()
     var watchingCache: (at: Date, value: WatchDetector.Reading)?
     var quietSampler = QuietSampler()
     var workTraffic = WorkTraffic.sending
@@ -531,11 +582,7 @@ final class SessionStore: ObservableObject {
     var lastAgentPing: Date? {
         didSet {
             guard let ping = lastAgentPing else { lastAlongsidePing = nil; return }
-            if AgentPresence.worksAlongside(front: engine.currentAppBundleID,
-                                            agentApp: engine.activeDetectedApp,
-                                            overrides: engine.store.purposeOverrides) {
-                lastAlongsidePing = ping
-            }
+            noteAgentPing(ping, after: oldValue)
         }
     }
     /// Last hook ping that arrived while the person was working in another app
@@ -545,6 +592,12 @@ final class SessionStore: ObservableObject {
     /// The first agent signal since the last input: where an Agent lane span
     /// opens (`SessionStore+AgentLane`).
     var firstAgentSignal: Date?
+    /// The latest one, so a silence longer than the presence window starts a new run.
+    var latestAgentSignal: Date?
+    /// The app each connected agent session runs in, and the one the hook
+    /// pings come from: the work app in front when its run began.
+    var agentHosts: [AgentSessionKey: String] = [:]
+    var agentPingHost: String?
     /// Owns confirmed-active time and suppresses the HID reset caused by wake.
     /// Kept pure so wake versus human input can be exercised with an injected
     /// clock and no CoreGraphics permissions.

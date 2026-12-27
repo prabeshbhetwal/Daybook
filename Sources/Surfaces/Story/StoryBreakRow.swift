@@ -7,23 +7,6 @@ private final class BreakChangeDraft: ObservableObject {
     var original: SessionRecord?
 }
 
-/// A break's name being written. A relaunch would lose it, so an update's
-/// countdown waits while the field is open, as it does for a note.
-final class BreakNameDraft: ObservableObject, FormDraft {
-    @Published var isEditing = false
-    @Published var text = ""
-    @Published var error: String?
-
-    var isOpen: Bool { isEditing }
-
-    func begin(with name: String, in store: SessionStore) {
-        store.openForms.track(self)
-        text = name
-        error = nil
-        isEditing = true
-    }
-}
-
 /// Every recorded break, one row, whichever way it was recorded: its name and
 /// length, a way to name it, a way to change how it counts, and Undo when the
 /// break was an answer to the away question. Rest is not work, so it is a
@@ -54,7 +37,8 @@ struct StoryBreakRow: View, Equatable {
     @StateObject private var draft = BreakChangeDraft()
     @StateObject private var dontAsk = DontAskAgain(.changeBreak)
     @Environment(\.confirmationPolicy) private var confirmations
-    @StateObject private var nameDraft = BreakNameDraft()
+    /// Kept by the store, so a half-typed name outlives the page.
+    @ObservedObject private var nameDraft: BreakNameDraft
     @FocusState private var nameFocused: Bool
     @FocusState private var nameButtonFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -69,6 +53,7 @@ struct StoryBreakRow: View, Equatable {
         isBlocked = store.hasUnresolvedAwayDecision
         canUndo = receipt.map { store.engine.canUndoAwayDecision(expectedID: $0.id) } ?? false
         renameUndoID = receipt == nil ? store.breakRenameCorrectionID(recordID: rest.id) : nil
+        nameDraft = store.inlineDrafts.breakName(rest.id)
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -343,7 +328,7 @@ struct StoryBreakRow: View, Equatable {
     private var scopeMessage: String {
         guard let record = store.legacyBreakRecord(id: rest.id) else { return "This record is no longer available. Reopen the day to see what is there now." }
         let full = receipt?.range ?? DateInterval(start: record.start, end: record.end)
-        var text = "Changes the full \(Tokens.preciseDuration(full.duration)) recorded stretch. "
+        var text = "Changes the full \(Tokens.spent(full.duration)) recorded stretch. "
         if draft.decision == .mergeTime {
             let sessionName = draft.target?.name ?? receipt?.name ?? ""
             if let type = draft.target?.workType ?? receipt?.workType {

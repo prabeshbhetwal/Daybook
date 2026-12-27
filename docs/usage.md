@@ -14,7 +14,7 @@ a historical day never substitutes today's data.
 | Story | What happened on this day? | Focus-led summary, chronological stretches, named rest, app use and honest recording gaps; goal, app use, rhythm and streak in the rail |
 | Calendar | Which day? | Opens from Go to Date… in History (`Command-J`). Each date shows its focus, or a dot if the Mac only saw app use. A tick marks a met goal, and the month's sum sits in its header |
 | Session controls | What should I do now? | The centre of the bar on the story: the activity, its category and Start; while a session runs, the clock, its name and Pause, Step Away and Stop in the same place. Pause keeps recording app use; Step Away records nothing until you're back. An away question, a quiet activity choice or an automatic session's Adopt and Undo appear on a line under the bar only while they exist |
-| History | How have my years, months, weeks and days gone? Where is that session? | One timeline that unfolds. It opens on the smallest period holding your whole record: this week's days, this month's weeks, this year's months, or every year. The first view is a headline for the whole record; then, unless the record is all this week, a calendar of months with one cell per day shaded by its focus (none, under 2h, 2 to 5h, 5 to 8h, 8h or more), a legend and a one-line readout of the day you point at, and a click on a day opens it; then those top rows newest first on a timeline, each named beside it and saying its focus and focused days in a sentence, with a thin category bar, and the one holding today drawn as a card. Click a row to open it: a year into its months, a month into its weeks, a week into its days, a day into its sessions, each one step in from its parent; one row is open per level. Each row below the first view shows its focus, its focused days or sessions, and a thin bar per month or day. Nothing is drawn from before the first recorded day or after today. Search at the top, with app and category filters. The rail describes the deepest open row, or the session you click: category shares, best two hours, goal rates and apps for a period, its best month or day, the day's strip and notes, a session's stretches and full note. Pace, quality and continuity are stated only for the current month, and only when the record supports them |
+| History | How have my years, months, weeks and days gone? Where is that session? | One timeline that unfolds. It opens on the smallest period holding your whole record: this week's days, this month's weeks, this year's months, or every year. The first view is a headline for the whole record; then, unless the record is all this week, a calendar of months with one cell per day shaded by its focus (none, under 2h, 2 to 5h, 5 to 8h, 8h or more), a legend and a one-line readout of the day you point at, and a click on a day opens it; then those top rows newest first on a timeline, each named beside it and saying its focus and focused days in a sentence, with a thin category bar, and the one holding today drawn as a card. Click a row to open it: a year into its months, a month into its weeks, a week into its days, a day into its sessions, each one step in from its parent; one row is open per level. Each row below the first view shows its focus, its focused days or sessions, and a thin bar per month or day. Nothing is drawn from before the first recorded day or after today. Search at the top, with app and category filters; it reads dates, ranges, weekdays, hours and lengths ("since March", "October and November", "Q3", "9am", "over 1h"), numeric dates in your region's order, and searches the exact words of anything in quotes. The rail describes the deepest open row, or the session you click: category shares, best two hours, goal rates and apps for a period, its best month or day, the day's strip and notes, a session's stretches and full note. Pace, quality and continuity are stated only for the current month, and only when the record supports them |
 | Awards | What milestones have I earned? | Achievements derived from recorded evidence, with their criteria |
 | Ask Daybook | What does my history say about…? | A question in your own words, answered from your own figures by on-device AI on the Mac (macOS 26 or later, on a Mac that supports it). Open it with the ✦ Ask button beside Settings or `Command-K`; an empty sheet offers four questions to try. Your question, history and answers are not sent anywhere |
 | Settings | How should the app behave? | Real persisted controls, privacy evidence and diagnostics |
@@ -42,14 +42,16 @@ a historical day never substitutes today's data.
 | `Option-Command-A` | Step Away |
 | `Option-Command-S` | Stop the session |
 | `Option-Command-B` | Take a Break, or End Break |
-| `Control-Option-Space` | From any app: start a session, end the running one, or bring up a waiting away card. Record a different chord in Settings › General, or turn it off there; a chord needs Control or Option, and one another app already holds is refused with the old one kept. Control-Option chords are released while VoiceOver is on, because that is VoiceOver's own modifier |
+| `Option-Command-L`, `Option-Command-K` | Put off, or skip, the break that is due |
+| `Control-Option-Space` | From any app: start a session, end the running one, or bring up a waiting away card. Record a different chord in Settings › Keyboard, or turn it off there; a chord needs Control or Option, and one another app already holds is refused with the old one kept. Control-Option chords are released while VoiceOver is on, because that is VoiceOver's own modifier |
 | `Command-]`, `Command-[` | Next and previous card in the welcome tour |
 | Escape | Dismiss a native sheet/app detail or cancel an inline rename |
 
 The Session keys run the same actions as the buttons, and each is unavailable
 when the session's state offers no such button: Start only when idle, Step Away
-only while running. Settings › General lists every key under Keyboard, says
-whether the global shortcut is working, lets you record another, and replays the welcome tour.
+only while running. Settings › Keyboard lists every key, says whether the global
+shortcut is working and lets you record another. Settings › General replays the
+welcome tour.
 
 ## Reading the story
 
@@ -65,9 +67,11 @@ show where it will land. The arrows on each card, Option-Up and Option-Down, its
 right-click menu and VoiceOver's Move Up and Move Down do the same. Press
 **Done** or Escape to finish, or **Reset** for the original order.
 
-An expanded entry offers a pencil for renaming and changing category,
-**Continue this**, **Add note** (typed or dictated in the app), **Remove** and
-**See full report**. Notes belong to the exact stretch they were written on and
+An expanded entry offers a pencil for renaming and changing category, **See
+Full Report**, **Add Note** (typed or dictated in the app), **Continue** or
+**Start Again**, and a **•••** menu with **Rename**, **Edit Note** and
+**Remove**. **Remove** works on a past day in History too; the time then
+reads as outside sessions, and Undo brings it back for 7 days. Notes belong to the exact stretch they were written on and
 are kept beside the session archive, never inside it, so a note can never alter
 recorded time or an Undo. Where power was observed while a stretch ran, the
 entry shows it factually (**Battery · 78% → 64%**, **Plugged in** or
@@ -89,7 +93,7 @@ the Story with the session controls in its bar; **Session controls** or
 
 ## Activity rules
 
-**Activity rules** (Settings → Sessions) are opt-in. Each rule names an
+**Activity rules** (Settings → Automation) are opt-in. Each rule names an
 activity, a work type, the applications that belong to it and how long an app
 must be in front before the activity begins (30 s to 30 min; 3 min by default).
 When rules are on they replace guessing from the app in front rather than run beside it.
@@ -104,11 +108,28 @@ why it happened and offers **Undo**; the application picker lists installed
 apps from the standard application folders and apps already observed, with
 **Add application…** for anything missed.
 
+With rules off, Daybook can guess instead (on by default). A session starts
+after about 5 minutes of steady work in work apps (Coding, Writing & AI and
+Design) and is counted back to when that work began. A glance at a work app
+starts nothing. When you leave your work apps, the session pauses from the
+moment you left. An app that only calls itself a productivity app is not
+counted as work until you say so in App Categories.
+
+After you press **Stop** or **Undo**, nothing starts by itself, by guess or by
+rule, until you have been away from your work apps for 10 minutes. Time in
+other apps, on a break, away or asleep all counts.
+
+Break reminders, praise and the Pomodoro notice wait while you are in a call:
+while another app is using the microphone or a camera, or a calling app is
+keeping the display awake. A macOS Focus does not hold them. The menu bar panel
+offers the same answers as a break reminder for as long as the break is due.
+
 ## Correcting a session
 
-Expand its entry and choose **Rename** or **Change type**. These change the
-whole thread, including its stretches on other days, but never alter time
-boundaries or app-use evidence. A failed save leaves the old record intact and
+Expand its entry and click the pencil beside its title to rename it or change
+its category, or choose **Rename** in the entry's **•••** menu. The change
+applies to that stretch only: other stretches and other days keep theirs. Time
+boundaries and app-use evidence never change. A failed save leaves the old record intact and
 exposes Retry. The saved-action row sits beside the affected interval, so
 changing a session to Break does not remove its **Undo**. Undo restores only
 the corrected field and preserves later work. Running work retains its type and
@@ -149,24 +170,34 @@ focused time; the rail adds recorded app use and, for a day, the longest stretch
 
 The headline says time **logged across focus sessions**. That total can exceed
 recorded app use without an arithmetic error: these are independently recorded
-measures, and uncovered session time is disclosed separately. The **Shape of
-it** chart divides a session's span into eight intervals and shows actual
-app-use coverage. Empty intervals stay empty; the chart does not infer typing
-intensity.
+measures, and uncovered session time is disclosed separately. An opened session
+lists what its time was spent on as a tree, category by category, with the apps
+and their times in the order they happened. It does not infer typing intensity.
 
 ## Settings
 
-Settings opens in its own window and groups controls into seven pages:
+Settings opens in its own window. Its pages are grouped under App, Focus,
+Intelligence and Daybook, with Focus split into Tracking and Rhythm, and a
+search finds any control.
 
 | Page | Controls and information |
 |---|---|
-| General | Login item, menu bar icon and time, Dock icon, the global shortcut and the window's keys, Ask Daybook (whether it can run on this Mac, its toolbar button, placement as panel or sheet, Open Ask), whether removing a session or changing how a break counts asks first, the tour, appearance, density, zoom (80% to 160%, the same steps as the View menu), Story time gutter, entry expansion and folding quiet stretches |
-| Sessions | Daily goal, what usual pace compares with, how far back activity suggestions look, the streak's daily minimum, the category new sessions start as, the shortest session kept, how long an ended session is offered to continue, categories, guessing sessions from the app in front, ending a paused automatic session, and milestones |
-| Activities | Activity rules, their application picker, whether they run, and App categories (per-app purpose overrides) |
-| Away | Absence thresholds, full-screen prompt threshold, and Agent at work (how unattended agent/build time is tracked and counted) |
-| Breaks | Whether to be reminded, the rhythm (Steady, Pomodoro, Deep work, Flow or Custom numbers), a plan for each weekday, overrides for today, this week, this month or a range of dates, working hours, Eyes, the long-stretch guard, the break-over sound and the menu bar countdown |
-| Privacy & Data | App recording, how many apps a card lists and how many recent app visits are shown, Site signal, local storage, when app use was first measured precisely, the backup of older app use, backups (schedule, destination, how long automatic ones are kept, the last and next backup, Back Up Now and Show Backups), and Reveal data folder |
-| About & Updates | Automatic update checks, how often and what happens when one is found, Check Now, and diagnostics |
+| General | Open at login, the menu bar icon and time, the Dock icon, whether removing a session or changing how a break counts asks first, and the welcome tour |
+| Appearance | Theme, interface density and zoom (80% to 160%, the same steps as the View menu) |
+| Story & History | Story timestamps, expanding entry details, folding quiet stretches and how many apps and visits a card shows |
+| Keyboard | The global shortcut and the window's keys |
+| Haptics | Trackpad and MX Master 4 feedback |
+| Sessions & Goals | Daily goals, usual pace, the streak's daily minimum, milestones, the category new sessions start as, the shortest session kept and continuing an ended session |
+| Session Categories | The categories you file sessions under, with their colours, icons and daily goals |
+| App Categories | What kind of work each app counts as, filtered by Recently used, Changed by you or All apps |
+| Automation | Guessing sessions from the app in front, and Activity rules |
+| Away | When a quiet spell pauses a session, and when Daybook asks what the gap was |
+| Breaks | Whether to be reminded, the rhythm, weekday plans, overrides, working hours, eyes and long stretches, and the break-over sound |
+| Pomodoro | The timer and presets, its menu bar layout, pauses, rounds and alerts |
+| AI & Agents | Apps and agents working for you, AI coding tools, recorded agent history, Ask Daybook, On-device AI and Hand off to agent |
+| Permissions | Each thing macOS can be asked to allow, what it is for and whether it is granted |
+| Privacy & Data | App recording, Site signal, Sync and Sharing, backups, the data folder, the privacy policy and support |
+| About & Updates | Update checks, the version, release notes and diagnostics |
 
 Each panel carries a circled "i" at its top right, on the title's line. Click
 it, or press Space or Return on it, and a card names every control in the
@@ -188,7 +219,7 @@ With no key or click for a while, a session pauses and asks about the time on
 return. A screen kept on, by a keep-awake app for example, does not change
 that: it cannot tell watching an app work from lunch. What can is the work
 itself: an AI agent stepping through a task, a render, an export, a build.
-**Agent at work** chooses what that time is:
+**Agent at work**, on Settings › AI & Agents, chooses what that time is:
 
 | Choice | While an agent or app works and you only watch |
 |---|---|
@@ -224,6 +255,16 @@ Daybook can tell work is going on in two ways, surest first:
 An agent's window in front, or a keep-awake app such as Amphetamine, Caffeine,
 KeepingYouAwake or `caffeinate` holding the screen on, is never a sign of work:
 both stay exactly so after you walk away.
+
+Once an agent itself says it is working, through a hook, a connected tool or
+T3 Code, the first three minutes without a key or click stay yours and the rest
+is the agent's. Work Daybook only notices waits for **Pause after no input
+for**. With **Count with my time**, the agent's time starts at your last key or
+click, so none of it is lost.
+
+With no session running, or on a break, work an agent reports is kept in
+**Agent History** instead, which shows your time and the agent's for today, this
+week, last week or the last 90 days, and by project for connected tools.
 
 Signs of work up to five minutes apart are one stretch. A single step that
 runs longer than **Pause after no input for** with no sign can still pause the
@@ -261,7 +302,8 @@ runs in the background.
 
 ## Review modes
 
-The binary also supports review modes:
+A local build (`./build.sh --test`) also has review modes. A released download
+leaves them out.
 
 ```bash
 ./Daybook.app/Contents/MacOS/Daybook --gallery

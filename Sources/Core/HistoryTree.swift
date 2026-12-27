@@ -197,7 +197,7 @@ enum HistoryTreeBuilder {
                 unattributedSessions += row.sessions
             }
             if row.focused > 0 { focusedDays += 1 }
-            for (type, seconds) in row.focusByWorkType where type.countsAsFocus { byType[type, default: 0] += seconds }
+            for (type, seconds) in row.focusByWorkType { byType[type, default: 0] += seconds }
             if row.focused > 0 || row.tracked > 0 || row.sessions > 0 || !row.workTypes.isEmpty { evidence = true }
         }
         return HistoryRow(place: place, focused: focused, tracked: tracked, focusedDays: focusedDays,

@@ -51,7 +51,8 @@ final class AwayAnswerNSButton: NSButton {
         let commandModifiers: NSEvent.ModifierFlags = [.command, .option, .control]
         if event.modifierFlags.intersection(commandModifiers).isEmpty,
            event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49 {
-            performClick(nil)
+            // A key still held from before was pressed for something else.
+            if !event.isARepeat { performClick(nil) }
         } else {
             super.keyDown(with: event)
         }

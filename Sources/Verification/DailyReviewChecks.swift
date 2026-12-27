@@ -74,7 +74,7 @@ enum DailyReviewChecks: CheckSuite {
             let day = store.storyDayProjection(on: clock.value, calendar: calendar)
             expect(day.focused == 1_200 && day.goalCredit == 0, "fixture did not separate log and credit", &problems)
             let delta = store.dailyReviewSnapshot().recap?.delta
-            expect(delta?.text == "10m above your typical 10m by now" && delta?.isAbove == true,
+            expect(delta?.text == "10m above your typical 10m logged by now" && delta?.isAbove == true,
                    "expected logged focus by now, got \(String(describing: delta))", &problems)
             expect(store.noteRecap(for: place)?.delta == delta, "recap and review differ", &problems)
             engine.stop()
@@ -82,7 +82,7 @@ enum DailyReviewChecks: CheckSuite {
             clock.value = tomorrow
             store.refresh()
             let finished = store.dailyReviewSnapshot(on: place.start).recap?.delta
-            expect(finished?.text == "40m below your typical 1h",
+            expect(finished?.text == "40m below your typical 1h logged",
                    "finished day lost its full comparison: \(String(describing: finished))", &problems)
         }
     }

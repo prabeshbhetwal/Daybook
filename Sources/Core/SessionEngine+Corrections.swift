@@ -4,8 +4,23 @@ extension SessionEngine {
     // MARK: - Persistence (D14)
 
     func persist() {
-        store.saveState(snapshot())
+        var saved = snapshot()
+        // This is written at every transition, so it carries the recent away
+        // answers and any the journal has not yet. The journal keeps them all,
+        // and `restore` reads them from there.
+        if awayDecisions.count > Self.recentAnswers,
+           let journal = decisionHistory.metadata, journal.generation >= correctionGeneration {
+            let filed = Dictionary(journal.awayDecisions.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+            let recentFrom = awayDecisions.count - Self.recentAnswers
+            saved.awayDecisions = awayDecisions.enumerated()
+                .filter { $0.offset >= recentFrom || filed[$0.element.id] != $0.element }
+                .map(\.element)
+        }
+        store.saveState(saved)
     }
+
+    /// How many away answers the saved state repeats from the journal.
+    static let recentAnswers = 100
 
     /// Reconcile before accepting another correction. A newer committed
     /// generation owns correction identity even when preferences are stale.
@@ -127,7 +142,7 @@ extension SessionEngine {
     func synchroniseCommittedCorrectionMetadata() {
         guard let saved = decisionHistory.committedMetadata(in: archive), saved.generation >= correctionGeneration else { return }
         correctionGeneration = saved.generation
-        awayDecisions = saved.awayDecisions
+        awayDecisions = saved.keepingUnfiled(awayDecisions)
     }
 
     func liveGeneration(of snapshot: PersistedState) -> Int {
@@ -179,7 +194,7 @@ extension SessionEngine {
         activeThreadID = saved.threadID ?? activeThreadID
         activeRecordID = saved.activeRecordID ?? legacyActiveRecordID(for: saved)
         activeWorkType = saved.activeWorkType ?? .deepWork
-        activeDetectedApp = saved.activeDetectedApp
+        activeDetectedApp = store.isUsageTrackingEnabled ? saved.activeDetectedApp : nil
         activeIsAuto = saved.isAuto ?? false
         activeAutomaticAction = saved.automaticActivityAction
         activeProvenance = saved.provenance ?? .legacy(isAuto: activeIsAuto, action: activeAutomaticAction)
@@ -197,8 +212,8 @@ extension SessionEngine {
                        pausedSpans: pausedSpans.isEmpty ? nil : pausedSpans,
                        pauseStart: pauseStartDate,
                        away: awayInterval,
-                       lastApp: currentAppName,
-                       lastAppBundleID: currentAppBundleID,
+                       lastApp: store.isUsageTrackingEnabled ? currentAppName : "—",
+                       lastAppBundleID: recordableApp,
                        decisionStarted: decisionStartDate,
                        savedAt: now(),
                        threadID: activeThreadID,
@@ -213,6 +228,12 @@ extension SessionEngine {
             let until = FocusConstants.isNever(cap) ? now() : min(now(), (handOffSince ?? now()).addingTimeInterval(cap))
             spans[last].end = max(spans[last].start, until)
             result.agentSpans = spans
+        }
+        // A break app's pause behind a waiting question says so, which tells it
+        // from the held absence that earlier versions kept in the same field.
+        if isAwaitingCorrection, pauseStartDate != nil {
+            result.pauseReason = "distractionApp"
+            result.pauseBundleID = currentAppBundleID
         }
         result.awayDecision = lastAwayDecision
         result.shadowAwaySpans = shadowAwaySpans.isEmpty ? nil : shadowAwaySpans

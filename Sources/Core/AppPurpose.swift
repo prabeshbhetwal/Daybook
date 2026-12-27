@@ -121,6 +121,10 @@ enum PurposeMap {
         "com.tinyapp.TablePlus": .fixed(.coding),
         "com.postmanlabs.mac": .fixed(.coding),
         "com.github.GitHubClient": .fixed(.coding),
+        "com.sublimetext.4": .fixed(.coding),
+        "com.sublimetext.3": .fixed(.coding),
+        "com.barebones.bbedit": .fixed(.coding),
+        "org.vim.MacVim": .fixed(.coding),
 
         // Writing and AI
         "com.anthropic.claudefordesktop": .fixed(.writingAI),
@@ -128,6 +132,21 @@ enum PurposeMap {
         "com.openai.chat": .fixed(.writingAI),
         "notion.id": .fixed(.writingAI),
         "com.apple.Notes": .fixed(.writingAI),
+        "com.apple.TextEdit": .fixed(.writingAI),
+        "com.apple.iWork.Pages": .fixed(.writingAI),
+        "com.apple.iWork.Numbers": .fixed(.writingAI),
+        "com.apple.iWork.Keynote": .fixed(.writingAI),
+        "com.microsoft.Word": .fixed(.writingAI),
+        "com.microsoft.Excel": .fixed(.writingAI),
+        "com.microsoft.Powerpoint": .fixed(.writingAI),
+        "com.microsoft.onenote.mac": .fixed(.writingAI),
+        "md.obsidian": .fixed(.writingAI),
+        "net.shinyfrog.bear": .fixed(.writingAI),
+        "com.ulyssesapp.mac": .fixed(.writingAI),
+        "com.literatureandlatte.scrivener3": .fixed(.writingAI),
+        "pro.writer.mac": .fixed(.writingAI),
+        "abnerworks.Typora": .fixed(.writingAI),
+        "com.evernote.Evernote": .fixed(.writingAI),
 
         // Design
         "com.figma.Desktop": .fixed(.design),
@@ -140,6 +159,9 @@ enum PurposeMap {
         "com.tinyspeck.slackmacgap": .fixed(.communication),
         "com.apple.iChat": .fixed(.communication),
         "com.apple.mail": .fixed(.communication),
+        "com.microsoft.Outlook": .fixed(.communication),
+        "com.readdle.smartemail-Mac": .fixed(.communication),
+        "com.microsoft.teams": .fixed(.communication),
         "net.whatsapp.WhatsApp": .fixed(.communication),
         "desktop.WhatsApp": .fixed(.communication),
 
@@ -193,6 +215,10 @@ enum PurposeMap {
     /// declare nothing at all (Dia and Chrome among them).
     static var declaredCategory: (String) -> String? = { _ in nil }
 
+    /// Set once by the App layer: whether an app the rules do not list is a browser, as macOS sees it (it opens
+    /// web links and says nothing more specific about itself). Such an app is read by behaviour like any browser.
+    static var opensWebLinks: (String) -> Bool = { _ in false }
+
     /// An app whose purpose is behaviour-decided — in practice, a browser or
     /// an AI client. Named work in one of these is "Browsing", not the tool.
     static func isAmbiguous(_ bundleID: String?) -> Bool {
@@ -203,9 +229,9 @@ enum PurposeMap {
 
     /// What an App Store category says about purpose, for apps the rules do
     /// not know. Deliberately partial: a category that says nothing useful
-    /// returns nil and the caller keeps `.utility` — never guess focus out of
-    /// a label like "productivity"... except that productivity tools are, in
-    /// fact, where unmapped writing apps live, so that one maps.
+    /// returns nil and the caller keeps `.utility`. "Productivity" is a
+    /// calendar as often as an editor, so it never makes an app focused work:
+    /// the writing apps are rules, and the person can file any other.
     static func categoryFallback(_ category: String?) -> AppPurpose? {
         guard let category else { return nil }
         switch category {
@@ -215,7 +241,7 @@ enum PurposeMap {
              "public.app-category.photography":
             return .design
         case "public.app-category.productivity":
-            return .writingAI
+            return .utility
         case "public.app-category.education",
              "public.app-category.reference",
              "public.app-category.news":

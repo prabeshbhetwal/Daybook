@@ -314,6 +314,15 @@ extension SelfTest {
             + RailArrangeChecks.tests
             + WorkPatternsChecks.visualTests
             + KeptDraftAndRowChecks.tests
+            + Pro147StorageChecks.tests
+            + Pro147AwayChecks.tests
+            + Pro147AutomaticChecks.tests
+            + Pro147AgentsChecks.tests
+            + Pro147GoalsChecks.tests
+            + Pro147AskChecks.tests
+            + Pro147SearchSpeedChecks.tests
+            + Pro147HWordsCIChecks.tests
+            + Pro147InterfaceChecks.tests
             + Pro147P1TodayChecks.tests
             + Pro147P3SettingsChecks.tests
     }

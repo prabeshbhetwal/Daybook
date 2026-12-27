@@ -13,8 +13,7 @@ final class SessionEngine {
     /// Raised when an extended break needs a user decision (D10/D11).
     var onNeedsDecision: ((TimeInterval, String) -> Void)?
     /// Raised when an already-pending away question needs attention again —
-    /// e.g. returning from a second extended absence or holding the stretch
-    /// at a second absence past `longAwayCap`.
+    /// returning from a second extended absence.
     var onAwayQuestionNeedsAttention: (() -> Void)?
     /// "Is this app part of the running work?" — supplied by the store, which
     /// knows the thread's apps from the usage archive; the engine knows only
@@ -92,14 +91,8 @@ final class SessionEngine {
     /// survives the decision (with exact spans preserved in `shadowAwaySpans`).
     var shadowAway: TimeInterval = 0
     var shadowAwaySpans: [DateInterval] = []
-    /// Read-only helper for surfaces/store: true when an awaiting question has
-    /// already been held at a second absence past `longAwayCap`.
-    var isAwaitingHeldAtSecondAbsence: Bool {
-        if case .awaitingUserDecision = state { return pauseStartDate != nil }
-        return false
-    }
-    /// Read-only helper for beat recording: true when an awaiting decision is
-    /// currently unattended (open second absence or held at second absence).
+    /// Read-only helper for beat recording: true while a waiting question's
+    /// clock is stopped, by a second absence or by a break app in front.
     var isAwaitingUnattended: Bool {
         if case .awaitingUserDecision = state { return awayInterval != nil || pauseStartDate != nil }
         return false
@@ -134,6 +127,8 @@ final class SessionEngine {
         awayDecisions.filter(\.isResolved).max { ($0.sequence ?? 0) < ($1.sequence ?? 0) }
     }
     let decisionHistory: DecisionHistory
+    /// When erasing removed sessions was last refused (`SessionEngine+Erase`).
+    var lastEraseFailure: Date?
     var correctionGeneration = 0
     var liveCorrectionGeneration = 0
     var transitionRevision: UInt64 = 0
@@ -191,7 +186,23 @@ final class SessionEngine {
     /// What kind of work the running session is.
     var activeWorkType: WorkType = .deepWork
     /// Frontmost bundle id captured when the session started, informational only.
+    /// Nil while "Record app use" is off: a session then saves no app.
     var activeDetectedApp: String?
+    /// The app in front, as far as a session may save it.
+    var recordableApp: String? { store.isUsageTrackingEnabled ? currentAppBundleID : nil }
+
+    /// "Record app use" was turned off: the running session drops the apps it
+    /// had noted, so neither its record nor the saved state names one.
+    func forgetApps() {
+        activeDetectedApp = nil
+        lastAgentAppSeenAt = nil
+        agentSpans = agentSpans?.map { span in
+            var span = span
+            span.app = nil
+            return span
+        }
+        persist()
+    }
     /// The thread the running session belongs to. A fresh session gets a fresh
     /// thread; continuing adopts an existing one.
     var activeThreadID = UUID()

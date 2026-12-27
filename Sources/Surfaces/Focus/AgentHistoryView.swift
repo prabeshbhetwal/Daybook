@@ -8,6 +8,8 @@ struct AgentHistoryView: View {
     @State private var scope: AgentHistoryScope = .today
     @State private var pendingLinkConfirmation: AgentAttentionPresentation.VerifiedSessionLink?
     @FocusState private var scopeFocused: Bool
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettingsSection) private var openSettingsSection
 
     var body: some View {
         let _ = store.liveMinuteTick
@@ -73,7 +75,7 @@ struct AgentHistoryView: View {
             .pickerStyle(.segmented)
             .focused($scopeFocused)
             .accessibilityLabel("Agent history period")
-            .accessibilityHint("Shows today or this week")
+            .accessibilityHint("Shows today, this week, last week or the last 90 days")
         }
     }
 
@@ -119,7 +121,7 @@ struct AgentHistoryView: View {
                         customAdapterBadge(badge)
                     }
                 }
-                Text(detail)
+                Text(durations: detail)
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.attentionInk)
                 if item.pendingCount > 1 {
@@ -186,19 +188,50 @@ struct AgentHistoryView: View {
             Text(snapshot.scope.title)
                 .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
+            splitLine(snapshot.split)
             laneFigures(snapshot.lane)
             adapterFigures(snapshot.adapter)
+            projectFigures(snapshot.projects)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(snapshot.scope.title) agent totals")
     }
 
+    /// The whole period, whether or not a session was running.
+    @ViewBuilder
+    private func splitLine(_ split: AgentHistorySplit?) -> some View {
+        if let split, let line = Tokens.laneSplit(
+            worked: split.youSeconds + split.agentSeconds - split.togetherSeconds,
+            agent: split.agentSeconds, together: split.togetherSeconds) {
+            Text(line)
+                .font(Tokens.Typography.rowTitle.monospacedDigit())
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(DurationText.spoken(in: line))
+            Text("Your time in apps beside agent time, with or without a session.")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func projectFigures(_ projects: [AgentHistoryProject]) -> some View {
+        if !projects.isEmpty {
+            Text("Connected tools, by project")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+            ForEach(projects) { project in
+                figureRow(project.name, project.seconds, evidence: nil)
+            }
+        }
+    }
+
     @ViewBuilder
     private func laneFigures(_ lane: AgentHistoryLaneTotals) -> some View {
         if lane.recorded {
-            figureRow("Observed", lane.observedSeconds, evidence: .observed)
-            figureRow("Declared", lane.declaredSeconds, evidence: .declared)
-            figureRow("Agent lane", lane.totalSeconds, evidence: nil)
+            figureRow("Seen working", lane.observedSeconds, evidence: .observed)
+            figureRow("Handed off", lane.declaredSeconds, evidence: .declared)
+            figureRow("Agent time in sessions", lane.totalSeconds, evidence: nil)
             if lane.overlapSeconds > 0 {
                 let overlap = AgentHistory.durationPhrase(lane.overlapSeconds)
                 Text("At once with your work: \(overlap). Counted once.")
@@ -208,7 +241,7 @@ struct AgentHistoryView: View {
                     .accessibilityLabel(DurationText.spoken(in: "At once with your work: \(overlap). Counted once."))
             }
         } else {
-            Text("No Agent lane was recorded for this period.")
+            Text("No agent time was recorded in sessions for this period.")
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
         }
@@ -237,11 +270,21 @@ struct AgentHistoryView: View {
                 .accessibilityAddTraits(.isHeader)
             if snapshot.waitsByTool.isEmpty {
                 Text(snapshot.adaptersEnabled
-                     ? "No proven waits in this period."
-                     : "Connect AI coding tools to record proven waits.")
+                     ? "No agent waited for you in this period."
+                     : "Connect an AI coding tool to see when it works and when it waits for you.")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
+                #if !MAS_BUILD
+                if !snapshot.adaptersEnabled {
+                    Button("Connect AI Coding Tools…") {
+                        if let openSettingsSection { openSettingsSection(.aiAgents) }
+                        else { SettingsWindow.open(openWindow) }
+                    }
+                    .buttonStyle(StoryLinkStyle())
+                    .help("Open Settings › AI & Agents to connect a tool")
+                }
+                #endif
             } else {
                 ForEach(snapshot.waitsByTool) { tool in
                     toolWaitRow(tool)
@@ -265,6 +308,11 @@ struct AgentHistoryView: View {
             } else {
                 ForEach(snapshot.rows) { row in
                     historyRow(row)
+                }
+                if snapshot.rowCount > snapshot.rows.count {
+                    Text("Showing the latest \(snapshot.rows.count) of \(snapshot.rowCount).")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
                 }
             }
         }
@@ -349,7 +397,7 @@ struct AgentHistoryView: View {
                         customAdapterBadge("Custom tool")
                     }
                 }
-                Text(outstandingWaitDetail(wait))
+                Text(durations: outstandingWaitDetail(wait))
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.attentionInk)
                 if let verified = verifiedLink {

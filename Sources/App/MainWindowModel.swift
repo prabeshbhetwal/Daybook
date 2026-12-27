@@ -18,7 +18,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .focus: return "Focus"
         case .today: return "Today"
         case .review: return "Review"
-        case .story: return "Story"
+        case .story: return "Today"
         case .insights: return "Insights"
         case .awards: return "Awards"
         case .settings: return "Settings"

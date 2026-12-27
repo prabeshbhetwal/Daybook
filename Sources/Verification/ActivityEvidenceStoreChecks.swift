@@ -53,12 +53,12 @@ enum ActivityEvidenceStoreChecks: CheckSuite {
         let direct = OwningApp.resolve(browser, lookup: lookup, runningApps: [])
         expect(direct == "com.google.Chrome", "a regular app names itself, got \(String(describing: direct))", &problems)
         var deep: [ProcessInfoLite] = []
-        for n in 1...5 {
+        for n in 1...17 {
             let pid = Int32(300 + n)
             deep.append(proc(pid, parent: n == 1 ? 100 : pid - 1, "x.h\(n)"))
         }
-        let tooDeep = OwningApp.resolve(deep[4], lookup: table([browser] + deep), runningApps: [])
-        expect(tooDeep == nil, "an ancestor more than 4 parents away is not followed, got \(String(describing: tooDeep))", &problems)
+        let tooDeep = OwningApp.resolve(deep[16], lookup: table([browser] + deep), runningApps: [])
+        expect(tooDeep == nil, "an ancestor more than 16 parents away is not followed, got \(String(describing: tooDeep))", &problems)
         return problems
     }
 

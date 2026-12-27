@@ -81,7 +81,8 @@ enum GlanceableRailChecks {
         }
         let segments = [segment("a.claude", "Claude", 0.5, 2.5), segment("a.dia", "Dia", 2.5, 2.75),
                         segment("a.xcode", "Xcode", 9, 10)]
-        let blocks = Rhythm.blocks(segments: segments, day: midnight, now: at(10), calendar: calendar) { block in
+        let blocks = Rhythm.blocks(segments: segments, day: midnight, now: at(10), calendar: calendar,
+                                   focusSpans: [DateInterval(start: at(0.5), end: at(1.5))]) { block in
             block.start == at(0) ? 3_600 : block.start == at(9) ? 3 * 3_600 : 0
         }
         guard blocks.count == 8 else { return ["expected 8 blocks, got \(blocks.count)"] }

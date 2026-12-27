@@ -371,6 +371,8 @@ struct DaybookApp: App {
                 .environment(\.permissions, coordinator.permissions)
         }
         .windowResizability(.contentSize)
+        // Without this the window first opens at its smallest height.
+        .defaultSize(width: SettingsLayout.maximumWindowWidth, height: SettingsLayout.sheetHeight)
         .windowStyle(.hiddenTitleBar)
         .defaultPosition(.center)
         // ⌘, opens it; a second entry in the Window menu would only repeat that.

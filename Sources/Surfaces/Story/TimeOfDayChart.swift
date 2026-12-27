@@ -27,7 +27,7 @@ struct TimeOfDayChart: View {
                     column(block)
                         .timingTip(Self.range(block), Self.readout(block))
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Self.detail(block))
+                        .accessibilityLabel(DurationText.spoken(in: Self.detail(block)))
                 }
             }
             .frame(height: height, alignment: .bottom)
@@ -153,7 +153,9 @@ struct TimeOfDayChart: View {
 
     /// "Top app: Claude", in the hours the headline names.
     static func topApp(_ blocks: [RhythmBlock]) -> String? {
-        Rhythm.standout(blocks)?.block.topAppName.map { "Top app: \($0)" }
+        guard let standout = Rhythm.standout(blocks) else { return nil }
+        let app = standout.isFocus ? standout.block.focusAppName : standout.block.topAppName
+        return app.map { "Top app: \($0)" }
     }
 
     static let help: [HelpEntry] = [

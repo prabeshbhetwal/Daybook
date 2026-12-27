@@ -348,8 +348,8 @@ struct DayStory: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(StoryPressStyle(hovers: true))
-            .accessibilityLabel((run.span.map { "\(run.summary), \(Tokens.timeRange($0.start, $0.end))" }
-                                ?? run.summary) + (power.map { ". Power, " + $0.spokenSummary } ?? ""))
+            .accessibilityLabel(DurationText.spoken(in: (run.span.map { "\(run.summary), \(Tokens.timeRange($0.start, $0.end))" }
+                                ?? run.summary) + (power.map { ". Power, " + $0.spokenSummary } ?? "")))
             .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
             .accessibilityHint(isOpen ? "Fold these stretches" : "Show these stretches")
         }
@@ -434,6 +434,14 @@ struct DayStory: View {
             if case .entry(.session(let session)) = moment { return session }
             return nil
         }
+        // A card holding half-typed text opens itself, wherever it was left.
+        defer {
+            for session in sessions where store.inlineDrafts.isWriting(sessionID: session.id,
+                                                                       recordIDs: session.recordIDs)
+                || session.recordIDs.contains(where: store.expandedNoteEditorIDs.contains) {
+                opened.ids.insert(StoryMoment.entry(.session(session)).id)
+            }
+        }
         if expandsDetails {
             opened.ids.formUnion(sessions.map { StoryMoment.entry(.session($0)).id })
         } else if entryInitiallyOpen, let first = sessions.first {
@@ -471,8 +479,8 @@ struct DayStory: View {
             let recordIDs = session.recordIDs.isEmpty ? [session.id] : session.recordIDs
             let sessionSpan = DateInterval(start: session.start, end: max(session.start, session.end))
             let power = store.powerSummary(for: recordIDs, interval: sessionSpan, spans: session.spans)
-            let canRemove = !isHistory && store.canRemoveSession(session)
-            let removeBlockReason = isHistory ? nil : store.removalBlockReason(for: session)
+            let canRemove = store.canRemoveSession(session)
+            let removeBlockReason = store.removalBlockReason(for: session)
             let noteFacts = SessionCardSignature.noteFacts(of: recordIDs, in: store)
             let canStartNew = store.canStartNewSession(session)
             let canContinueSession = store.canContinue(session)
@@ -552,7 +560,8 @@ struct DayStory: View {
                                          chronologyTree: chronologyTree,
                                          treeState: treeState,
                                          nestedBreaks: sessionBreaks,
-                                         onManageAppCategory: manageAppCategory)
+                                         onManageAppCategory: manageAppCategory,
+                                         rename: store.inlineDrafts.rename(session.id))
                     }).equatable()
                 }
             }
@@ -731,11 +740,10 @@ struct SessionEntryCard: View {
     var treeState: SessionTreeState? = nil
     var nestedBreaks: [SessionChronologyTree.BreakNode] = []
     var onManageAppCategory: ((String) -> Void)? = nil
-    /// Renaming happens in the card, in place, rather than in a sheet.
-    @StateObject private var editing = BoolBox()
-    @StateObject private var draft = TextBox()
-    @StateObject private var renameError = TextBox()
-    @StateObject private var picking = BoolBox()
+    /// Renaming happens in the card, in place, rather than in a sheet. The
+    /// store keeps the draft, so it outlives the card.
+    @ObservedObject var rename = RenameDraft()
+    @StateObject private var removalQuestion = TextBox()
     @StateObject private var confirmingRemoval = BoolBox()
     @StateObject private var dontAskRemoval = DontAskAgain(.removeSession)
     @Environment(\.confirmationPolicy) private var confirmations
@@ -824,12 +832,12 @@ struct SessionEntryCard: View {
                     // disc under the pointer, so the name stays the
                     // loudest thing on its line.
                     Button {
-                        if editing.value { commitRename() } else { beginEditing() }
+                        if rename.isEditing { commitRename() } else { beginEditing() }
                     } label: {
-                        Image(systemName: editing.value ? "checkmark.circle.fill" : "pencil")
+                        Image(systemName: rename.isEditing ? "checkmark.circle.fill" : "pencil")
                             .font(Tokens.Typography.label)
-                            .foregroundStyle(editing.value ? AnyShapeStyle(StoryStyle.action)
-                                                           : AnyShapeStyle(StoryStyle.supportingInk))
+                            .foregroundStyle(rename.isEditing ? AnyShapeStyle(StoryStyle.action)
+                                                              : AnyShapeStyle(StoryStyle.supportingInk))
                             // A full-size target around the same glyph;
                             // the offset below takes back the extra 3pt
                             // so the glyph stays where it was.
@@ -840,8 +848,8 @@ struct SessionEntryCard: View {
                     .buttonStyle(StoryPressStyle(hovers: true,
                                                  cornerRadius: Tokens.Radius.capsule))
                     .offset(x: insets.leading + titleWidth.value + Tokens.Space.xs - 3.zoomed, y: insets.top - 4.zoomed)
-                    .help(editing.value ? "Save and finish editing" : "Rename or change the category")
-                    .accessibilityLabel(editing.value ? "Save and finish editing" : "Edit name and category")
+                    .help(rename.isEditing ? "Save and finish editing" : "Rename or change the category")
+                    .accessibilityLabel(rename.isEditing ? "Save and finish editing" : "Edit name and category")
                     .focused($renameActionFocused)
                 }
             }
@@ -874,9 +882,7 @@ struct SessionEntryCard: View {
             }
             Button("Keep", role: .cancel) {}
         } message: {
-            Text("Every stretch of “\(session.workType.sessionTitle(named: session.name))” "
-                 + "leaves the record and its time reads as outside sessions. "
-                 + "App use stays. Undo is offered in the story.")
+            Text(removalQuestion.text)
         }
         .dialogSuppressionToggle("Don't ask again",
                                  isSuppressed: dontAskRemoval.tick(confirmations))
@@ -922,9 +928,13 @@ struct SessionEntryCard: View {
         }
     }
 
-    /// Remove, from the button or the menu: asks first unless told not to.
+    /// Remove, from the button or the menu: asks first unless told not to,
+    /// and always asks when it would take time from another day too.
     private func requestRemoval() {
-        if confirmations.asks(.removeSession) {
+        let scope = metadataStore?.removalScope(for: session)
+        if confirmations.asks(.removeSession) || scope?.reachesAnotherDay == true {
+            removalQuestion.text = scope?.sentence(name: session.workType.sessionTitle(named: session.name))
+                ?? "This session leaves the record. App use stays. You can undo this for 7 days."
             dontAskRemoval.reset()
             confirmingRemoval.value = true
         } else {
@@ -952,7 +962,7 @@ struct SessionEntryCard: View {
     @ViewBuilder private var detail: some View {
         let insets = StoryStyle.entryInsets(for: density)
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            if editing.value, onRename != nil || onWorkType != nil {
+            if rename.isEditing, onRename != nil || onWorkType != nil {
                 inlineEditor
             }
             Divider()
@@ -1057,8 +1067,8 @@ struct SessionEntryCard: View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if onRename != nil { renameField }
             if let onWorkType { workTypeChoices(onWorkType) }
-            if !renameError.text.isEmpty {
-                Text(renameError.text)
+            if !rename.error.isEmpty {
+                Text(rename.error)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(Tokens.Colour.danger)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1084,7 +1094,7 @@ struct SessionEntryCard: View {
                 && !metadataStore.expandedNoteEditorIDs.contains(recordID)
         }()
         let showsContinue = onContinue != nil && canContinue
-        if !editing.value,
+        if !rename.isEditing,
            openSessionReport != nil || canAddNote || showsContinue || !menuItems.isEmpty {
             HStack(spacing: Tokens.Space.m) {
                 reportLink(prefix: reportPrefix)
@@ -1099,12 +1109,12 @@ struct SessionEntryCard: View {
                     Button("Continue", action: onContinue)
                         .buttonStyle(StoryActionStyle())
                         .help(ContinuationPolicy.explanation)
-                        .accessibilityHint("Adds a stretch to the same thread from now")
+                        .accessibilityHint("Adds a stretch to the same session from now")
                 } else if canStartNewSession, let onStartNewSession {
                     Button("Start Again", action: onStartNewSession)
                         .buttonStyle(StoryActionStyle())
-                        .help("Starts a new thread from now. The gap is not counted.")
-                        .accessibilityHint("Starts a new thread from now")
+                        .help("Starts a new session from now. The gap is not counted.")
+                        .accessibilityHint("Starts a new session from now")
                 }
                 Spacer(minLength: Tokens.Space.s)
                 if !menuItems.isEmpty {
@@ -1136,12 +1146,10 @@ struct SessionEntryCard: View {
     }
 
     private func beginEditing() {
-        draft.text = session.name
-        renameError.text = ""
         renameActionFocused = false
         renameFocused = false
-        editing.value = true
-        picking.value = true
+        metadataStore?.openForms.track(rename)
+        rename.begin(with: session.name)
     }
 
     private var noteTargetID: UUID? { noteRecordIDs.last }
@@ -1206,9 +1214,10 @@ struct SessionEntryCard: View {
             ForEach(WorkType.allCases) { type in
                 SessionCategoryChip(type: type, isCurrent: type == session.workType) {
                     if pick(type) {
-                        renameError.text = ""
+                        rename.error = ""
+                        rename.appliedCategory = true
                     } else {
-                        renameError.text = metadataStore?.correctionError ?? "Could not change category."
+                        rename.error = metadataStore?.correctionError ?? "Could not change category."
                     }
                 }
             }
@@ -1218,51 +1227,52 @@ struct SessionEntryCard: View {
 
     private var renameField: some View {
         HStack(spacing: Tokens.Space.s) {
-            TextField("Name this work", text: $draft.text)
+            TextField("Name this session", text: $rename.text)
                 .textFieldStyle(.roundedBorder)
                 .font(Tokens.Typography.body)
                 .onSubmit(commitRename)
-                .onChange(of: draft.text) { renameError.text = "" }
+                .onChange(of: rename.text) { rename.error = "" }
                 .focused($renameFocused)
                 .onAppear {
                     // The field must be installed before requesting focus.
                     // An eager true value is lost when the Rename button leaves
                     // the key-view loop during this same update.
                     DispatchQueue.main.async {
-                        if editing.value { renameFocused = true }
+                        if rename.isEditing { renameFocused = true }
                     }
                 }
-                .accessibilityLabel("Name this work")
+                .accessibilityLabel("Name this session")
             // Always usable: a category pick applies at once, so with the name
             // unchanged Save simply closes the editor.
             Button("Save", action: commitRename)
                 .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
                 .help("Save changes (Return)")
-            Button("Cancel", action: finishRenaming)
+            // A picked category is already saved, so nothing here can cancel it.
+            Button(rename.appliedCategory ? "Close" : "Cancel", action: finishRenaming)
                 .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
-                .help("Discard changes (Esc)")
+                .help(rename.appliedCategory
+                      ? "Drop the typed name (Esc). The category is already saved; Undo in the Edit menu takes it back."
+                      : "Discard changes (Esc)")
         }
     }
 
     private func commitRename() {
-        guard case .rename(let name) = RenameSaveAction.resolve(draft: draft.text, current: session.name) else {
+        // An untouched field writes nothing, so it cannot undo a newer name.
+        guard rename.text != rename.original,
+              case .rename(let name) = RenameSaveAction.resolve(draft: rename.text, current: session.name) else {
             finishRenaming(); return
         }
         // A rejected name keeps the editor open so it can be corrected.
         if onRename?(name) == true {
-            draft.text = name
-            renameError.text = ""
             finishRenaming()
         } else {
-            renameError.text = metadataStore?.correctionError ?? "Could not save that name."
+            rename.error = metadataStore?.correctionError ?? "Could not save that name."
         }
     }
 
     private func finishRenaming() {
         renameFocused = false
-        renameError.text = ""
-        editing.value = false
-        picking.value = false
+        rename.close()
         DispatchQueue.main.async { renameActionFocused = true }
     }
 }

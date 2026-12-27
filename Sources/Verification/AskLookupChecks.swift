@@ -45,7 +45,7 @@ enum AskLookupChecks: CheckSuite {
             // One day is its own best and has no breakdown: neither is said,
             // but when its first session began is.
             let yesterday = f.store.askLookup(.focusTotals(.yesterday, words: nil))
-            expect(yesterday == "Yesterday (Tue 14 Nov): 1h 30m focused over 1 session on 1 day; the first session began at 2:00pm. By category: Deep work 1h 30m.",
+            expect(yesterday == "Yesterday (Tue 14 Nov): 1h 30m focused over 1 session on 1 day; the first session began at 2:00pm. Most time went to: Parser: 1h 30m. By category: Deep work 1h 30m.",
                    "yesterday says “\(yesterday)”", &problems)
         }
     }
@@ -55,7 +55,7 @@ enum AskLookupChecks: CheckSuite {
             f.engine.start(workType: .deepWork, intent: "Thesis")
             f.clock.advance(20 * 60)
             let text = f.store.askLookup(.focusTotals(.today, words: nil))
-            expect(text == "Today (Wed 15 Nov): 20m focused over 1 session on 1 day; the first session began at 9:13am. By category: Deep work 20m.",
+            expect(text == "Today (Wed 15 Nov): 20m focused over 1 session on 1 day; the first session began at 9:13am. Most time went to: Thesis: 20m. By category: Deep work 20m.",
                    "the running session's 20m, alone, reads “\(text)”", &problems)
         }
     }
@@ -105,7 +105,7 @@ enum AskLookupChecks: CheckSuite {
         withFixture { f, problems in
             let cases: [(AskRequest, String)] = [
                 (.appTime(.thisWeek, app: "safari."), "Safari this week: 1h in front (live frontmost active time; pauses after 3m idle); all during focus; used in 1 session; most in front from 2pm to 3pm (1h)."),
-                (.appTime(.thisWeek, app: "Figma"), "No app called “Figma” was used this week."),
+                (.appTime(.thisWeek, app: "Figma"), "No app called “Figma” was used this week. Daybook has never recorded an app by that name, so it may know it by another. Most-used apps this week: Safari 1h."),
                 (.appTime(.lastWeek, app: "Safari"), "No app called “Safari” was used last week."),
             ]
             for (request, want) in cases {
@@ -203,7 +203,7 @@ enum AskLookupChecks: CheckSuite {
             f.clock.advance(20 * 60)
             expect(f.engine.stop(), "the session did not stop", &problems)
             let later = f.store.askLookup(.focusTotals(.today, words: nil))
-            expect(later == "Today (Wed 15 Nov): 20m focused over 1 session on 1 day; the first session began at 9:13am. By category: Deep work 20m.",
+            expect(later == "Today (Wed 15 Nov): 20m focused over 1 session on 1 day; the first session began at 9:13am. Most time went to: Thesis: 20m. By category: Deep work 20m.",
                    "after a saved session, today says “\(later)”", &problems)
             expect(!f.store.reviewVisible, "a lookup left History showing", &problems)
         }

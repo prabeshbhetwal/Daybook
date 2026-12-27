@@ -183,6 +183,7 @@ struct ActivityChooser: View {
             guard delta > 0 else { return .ignored }
             pickerOpen.value = true
             nav.highlightedIndex = list.isEmpty ? nil : 0
+            announceHighlight(in: list)
             return .handled
         }
         guard !list.isEmpty else { return .ignored }
@@ -191,7 +192,35 @@ struct ActivityChooser: View {
         } else {
             nav.highlightedIndex = delta > 0 ? 0 : list.count - 1
         }
+        announceHighlight(in: list)
         return .handled
+    }
+
+    /// The keyboard stays in the field while the arrows move down the list,
+    /// so the row they reach has to be said.
+    private func announceHighlight(in list: [ActivityEntry]) {
+        guard let index = nav.highlightedIndex, list.indices.contains(index) else { return }
+        let name: String
+        let workType: WorkType
+        var isPinned = false
+        switch list[index] {
+        case .pinned(let item):
+            name = item.name
+            workType = item.workType
+            isPinned = true
+        case .recent(let item):
+            name = item.name
+            workType = item.workType
+        }
+        Announcement.post(Self.spokenHighlight(name: name, category: workType.displayName,
+                                               isPinned: isPinned, position: index + 1,
+                                               count: list.count))
+    }
+
+    /// `Refactor, Deep work, pinned, 2 of 12`.
+    static func spokenHighlight(name: String, category: String, isPinned: Bool,
+                                position: Int, count: Int) -> String {
+        "\(name), \(category), \(isPinned ? "pinned, " : "")\(position) of \(count)"
     }
 
     @discardableResult
@@ -353,8 +382,20 @@ private struct ActivityPickerList: View {
 
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             if allowsInnerScroll && listRowCount > scrollLimit {
-                ScrollView { listBody }
-                    .frame(height: compact ? 230.zoomed : 320.zoomed)
+                ScrollViewReader { proxy in
+                    ScrollView { listBody }
+                        .frame(height: compact ? 230.zoomed : 320.zoomed)
+                        // Down past the last row in view would otherwise move a
+                        // highlight nobody can see.
+                        .onChange(of: nav.highlightedIndex) { _, index in
+                            guard let index else { return }
+                            if index < pinned.count {
+                                proxy.scrollTo(pinned[index].id)
+                            } else if index - pinned.count < recent.count {
+                                proxy.scrollTo(recent[index - pinned.count].id)
+                            }
+                        }
+                }
             } else {
                 listBody
             }
@@ -551,8 +592,8 @@ private struct ActivityPickerRow: View {
                 .padding(.vertical, retiredFallbackName == nil ? 0 : 2.zoomed)
                 .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                 .background(isHighlighted ? Tokens.Colour.focus.opacity(0.12) : Color.clear, in: shape)
-                .overlay(shape.strokeBorder(isHighlighted ? Tokens.Colour.focus.opacity(0.35) : Color.clear,
-                                            lineWidth: 1))
+                .overlay(shape.strokeBorder(isHighlighted ? Tokens.Colour.focus : Color.clear,
+                                            lineWidth: 2.zoomed))
                 .contentShape(shape)
             }
             .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))

@@ -78,12 +78,30 @@ extension SessionStore {
         let events = machineEvents(on: gap.start)
         let split = engine.awayDecisions.contains { $0.range.start <= gap.end && $0.range.end >= gap.start }
         guard split else { return GapAnatomy.of(gap, events: events) }
-        let hole = storyMoments(on: gap.start).lazy.compactMap { moment -> DateInterval? in
-            guard case .unrecorded(let hole, _) = moment, hole.start <= gap.start, hole.end >= gap.end
-            else { return nil }
-            return hole
-        }.first
-        return GapAnatomy.of(gap, in: hole, events: events)
+        return GapAnatomy.of(gap, in: storyHole(around: gap), events: events)
+    }
+
+    /// The whole hole a piece came from. The story the piece is drawn in was
+    /// just built and kept its holes; building the day again for each piece
+    /// was the dearest part of a redraw.
+    private func storyHole(around gap: DateInterval) -> DateInterval? {
+        func held() -> DateInterval? {
+            storyHoles[Calendar.current.startOfDay(for: gap.start)]?.first { $0.start <= gap.start && $0.end >= gap.end }
+        }
+        if let hole = held() { return hole }
+        storyHoleSearchCount &+= 1
+        keepStoryHoles(of: storyMoments(on: gap.start), on: gap.start)
+        return held()
+    }
+
+    /// Keeps the holes among a day's moments, as `storyMoments(on:)` found them.
+    func keepStoryHoles(of moments: [StoryMoment], on day: Date) {
+        // As many days as story projections are held for.
+        if storyHoles.count > 96 { storyHoles.removeAll() }
+        storyHoles[Calendar.current.startOfDay(for: day)] = moments.compactMap { moment in
+            if case .unrecorded(let hole, _) = moment { return hole }
+            return nil
+        }
     }
 
     /// `day` is History's open day; nil is the dashboard's.

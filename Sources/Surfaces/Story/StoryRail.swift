@@ -89,6 +89,7 @@ struct StoryRail: View {
         VStack(alignment: .leading, spacing: StoryStyle.railSpacing(for: density)) {
             if day == nil {
                 BackupOfferNotice(settings: settings)
+                LoginOfferNotice(settings: settings, hasSession: store.hasRecordedASession)
                 // What today opens with stands above what it adds up to: below
                 // the cards, the briefing was off the bottom of most windows.
                 if store.isToday {
@@ -448,7 +449,7 @@ struct StoryRail: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(DurationText.spoken(in: spoken))
-        .help(help ?? "Counts all the time \(item.name) was in front \(isShowingToday ? "today" : "that day"), in a session or not")
+        .help(help ?? "Counts all the time \(item.name) was in front or being watched \(isShowingToday ? "today" : "that day"), in a session or not")
     }
 
     // MARK: - The day shown
@@ -515,7 +516,7 @@ struct StoryRail: View {
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
             Spacer(minLength: Tokens.Space.xs)
-            Text(value)
+            Text(durations: value)
                 .font(Tokens.Typography.label.monospacedDigit())
                 .foregroundStyle(StoryStyle.supportingInk)
         }

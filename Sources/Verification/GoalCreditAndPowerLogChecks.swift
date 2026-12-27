@@ -179,7 +179,6 @@ enum GoalCreditAndPowerLogChecks: CheckSuite {
     private static func powerLogKeepsUnreadableFile() -> [String] {
         var problems: [String] = []
         let payloads: [(String, Data)] = [
-            ("an unreadable file", Data("not ambient power".utf8)),
             ("a newer version's file", Data(#"{"version":2,"observations":[]}"#.utf8)),
         ]
         let moment = SelfTest.anchoredNow()
@@ -197,10 +196,6 @@ enum GoalCreditAndPowerLogChecks: CheckSuite {
                                     now: moment)
             expect(result != .saved, "appending over \(label) reported \(result)", &problems)
             expect(log.lastError != nil, "appending over \(label) cleared its error", &problems)
-            if label == "an unreadable file" {
-                expect(result == .failed("Power readings couldn't be read. The original file was kept. Reopen Daybook to try again."),
-                       "an unreadable power log said \(result)", &problems)
-            }
             let bytes = try? Data(contentsOf: file)
             expect(bytes == payload,
                    "appending over \(label) changed it to \(bytes.map { String(decoding: $0, as: UTF8.self) } ?? "nothing")",

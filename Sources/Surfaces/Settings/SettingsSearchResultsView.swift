@@ -132,6 +132,19 @@ struct SettingsSearchResultsView: View {
         }
     }
 
+    /// What VoiceOver hears as the arrow keys move; focus stays in the field.
+    static func spokenHighlight(_ hit: SettingsSearchHit, position: Int, count: Int) -> String {
+        "\(hit.entry.title), in \(hit.entry.page.title), \(position) of \(count)"
+    }
+
+    static func spokenCount(_ count: Int) -> String {
+        switch count {
+        case 0: return "No matching settings"
+        case 1: return "1 matching setting"
+        default: return "\(count) matching settings"
+        }
+    }
+
     private func jumpRow(_ hit: SettingsSearchHit, isSelected: Bool) -> some View {
         Button { onJump(hit) } label: {
             HStack(spacing: Tokens.Space.s) {
@@ -160,10 +173,20 @@ struct SettingsSearchResultsView: View {
             .padding(.vertical, Tokens.Space.s)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(isSelected ? Tokens.Colour.focus.opacity(0.10) : Color.clear)
+            // The wash alone is too faint to follow with the arrow keys.
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Capsule().fill(Tokens.Colour.focus)
+                        .frame(width: 3.zoomed)
+                        .padding(.vertical, Tokens.Space.xs)
+                        .accessibilityHidden(true)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
         .accessibilityLabel("\(hit.entry.title), in \(hit.entry.page.title)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityHint("Opens \(hit.entry.page.title) and highlights \(hit.entry.panelTitle)")
     }
 }

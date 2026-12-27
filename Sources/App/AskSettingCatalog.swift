@@ -57,7 +57,7 @@ enum AskSettingCatalog {
                                         sectionTitle: sectionTitle,
                                         kind: .change(key: idKey, proposedRaw: proposedRaw, previousRaw: currentRaw))
             return AskLookupResult(
-                text: AskFacts.capped("Prepared a confirmation button to change \(title) from \(currentLabel) to \(proposedLabel). Nothing has changed yet—tell the user to click Apply below."),
+                text: AskFacts.capped("Ready to change \(title) from \(currentLabel) to \(proposedLabel). Nothing changes until Apply is clicked below."),
                 links: [settingsLink(section, sectionTitle)],
                 offers: [offer])
         }
@@ -68,18 +68,18 @@ enum AskSettingCatalog {
             if valFold == "reset" || valFold == "default" || valFold == "auto" {
                 return propose(idKey: "appPurpose:\(matchedApp.key)",
                                title: "\(matchedApp.value) category",
-                               section: .appCategories, sectionTitle: "Activities",
+                               section: .appCategories, sectionTitle: "App Categories",
                                currentRaw: previousOverride, proposedRaw: "",
                                currentLabel: currentPurpose.displayName, proposedLabel: "Automatic default")
             }
             guard let nextPurpose = parseAppPurpose(valFold) else {
                 let names = AppPurpose.allCases.map(\.displayName).joined(separator: ", ")
                 return AskLookupResult(text: "App categories support: \(names), or Default.",
-                                       links: [settingsLink(.appCategories, "Activities")])
+                                       links: [settingsLink(.appCategories, "App Categories")])
             }
             return propose(idKey: "appPurpose:\(matchedApp.key)",
                            title: "\(matchedApp.value) category",
-                           section: .appCategories, sectionTitle: "Activities",
+                           section: .appCategories, sectionTitle: "App Categories",
                            currentRaw: previousOverride, proposedRaw: nextPurpose.rawValue,
                            currentLabel: currentPurpose.displayName, proposedLabel: nextPurpose.displayName)
         }
@@ -87,7 +87,7 @@ enum AskSettingCatalog {
         if matches(key, ["continue window", "continuewindow", "continuation window", "offer to continue",
                          "continue and start again"]) || key == "continue" {
             return AskLookupResult(text: "The time limit is fixed. " + ContinuationPolicy.explanation,
-                                   links: [settingsLink(.focus, "Sessions")])
+                                   links: [settingsLink(.focus, "Sessions & Goals")])
         }
 
         // 0. Explicit per-app category overrides (checked first so app names like
@@ -101,8 +101,8 @@ enum AskSettingCatalog {
             }
             let targetName = appQuery.isEmpty ? rawSetting : appQuery
             return openOnly(title: rawSetting.isEmpty ? "App categories" : rawSetting,
-                            section: .appCategories, sectionTitle: "Activities",
-                            reason: "I couldn't find “\(targetName)” in your recorded apps. Manage app categories in Settings › Activities.")
+                            section: .appCategories, sectionTitle: "App Categories",
+                            reason: "I couldn't find “\(targetName)” in your recorded apps. Manage app categories in Settings › App Categories.")
         }
         if !isDefaultSessionCategory,
            let exactApp = exactAppMatch(key, in: store.historyAppNames),
@@ -278,9 +278,9 @@ enum AskSettingCatalog {
             guard let seconds = parseDuration(valFold),
                   let snapped = nearest(seconds, in: FocusConstants.dailyGoalOptions) else {
                 return AskLookupResult(text: "Daily goal supports 30m to 12h (e.g. 2h, 4h, 5h, 6h). Ask which target the user wants.",
-                                       links: [settingsLink(.focus, "Sessions")])
+                                       links: [settingsLink(.focus, "Sessions & Goals")])
             }
-            return propose(idKey: "dailyGoal", title: "Daily goal", section: .focus, sectionTitle: "Sessions",
+            return propose(idKey: "dailyGoal", title: "Daily goal", section: .focus, sectionTitle: "Sessions & Goals",
                            currentRaw: String(Int(prefs.dailyGoal)), proposedRaw: String(Int(snapped)),
                            currentLabel: DurationText.compact(prefs.dailyGoal), proposedLabel: DurationText.compact(snapped))
         }
@@ -366,18 +366,18 @@ enum AskSettingCatalog {
 
         if matches(key, ["timeline label", "story timestamp", "timestamp"]) {
             guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "Show Story timestamps supports On or Off.", links: [settingsLink(.story, "Story & History")])
+                return AskLookupResult(text: "Show timestamps supports On or Off.", links: [settingsLink(.story, "Today & History")])
             }
-            return propose(idKey: "showsTimelineLabels", title: "Show Story timestamps", section: .story, sectionTitle: "Story & History",
+            return propose(idKey: "showsTimelineLabels", title: "Show timestamps", section: .story, sectionTitle: "Today & History",
                            currentRaw: flagRaw(prefs.showsTimelineLabels), proposedRaw: flagRaw(flag),
                            currentLabel: flagLabel(prefs.showsTimelineLabels), proposedLabel: flagLabel(flag))
         }
 
         if matches(key, ["expand entry", "expand detail", "expand by default"]) {
             guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "Expand entry details by default supports On or Off.", links: [settingsLink(.story, "Story & History")])
+                return AskLookupResult(text: "Expand entry details by default supports On or Off.", links: [settingsLink(.story, "Today & History")])
             }
-            return propose(idKey: "expandsEntryDetails", title: "Expand entry details by default", section: .story, sectionTitle: "Story & History",
+            return propose(idKey: "expandsEntryDetails", title: "Expand entry details by default", section: .story, sectionTitle: "Today & History",
                            currentRaw: flagRaw(prefs.expandsEntryDetails), proposedRaw: flagRaw(flag),
                            currentLabel: flagLabel(prefs.expandsEntryDetails), proposedLabel: flagLabel(flag))
         }
@@ -385,9 +385,9 @@ enum AskSettingCatalog {
         if matches(key, ["quiet fold", "fold quiet"]) {
             let parsed: Int? = valFold.contains("never") || valFold == "off" || valFold == "0" ? 0 : Int(valFold.filter(\.isNumber))
             guard let parsed, let snapped = nearestInt(parsed, in: quietFoldOptions) else {
-                return AskLookupResult(text: "Fold quiet stretches supports Never, 2, 3, 5, or 8 rows.", links: [settingsLink(.story, "Story & History")])
+                return AskLookupResult(text: "Fold quiet stretches supports Never, 2, 3, 5, or 8 rows.", links: [settingsLink(.story, "Today & History")])
             }
-            return propose(idKey: "quietFold", title: "Fold quiet stretches", section: .story, sectionTitle: "Story & History",
+            return propose(idKey: "quietFold", title: "Fold quiet stretches", section: .story, sectionTitle: "Today & History",
                            currentRaw: "\(prefs.quietFold)", proposedRaw: "\(snapped)",
                            currentLabel: prefs.quietFold == 0 ? "Never" : "After \(prefs.quietFold) rows",
                            proposedLabel: snapped == 0 ? "Never" : "After \(snapped) rows")
@@ -417,7 +417,8 @@ enum AskSettingCatalog {
             let proposedRaw = flagRaw(flag)
             return propose(idKey: "showsMenuBarIcon", title: "Show icon in menu bar", section: .general, sectionTitle: "General",
                            currentRaw: currentRaw, proposedRaw: proposedRaw,
-                           currentLabel: flagLabel(current), proposedLabel: flagLabel(flag))
+                           currentLabel: flagLabel(current),
+                           proposedLabel: flag ? "On" : "Off, with the Dock icon always shown")
         }
 
         if matchesWord(key, ["dock", "dock icon", "dock mode"]) {
@@ -584,11 +585,12 @@ enum AskSettingCatalog {
                     links: [settingsLink(.breaks, "Breaks")])
             }
             // Encode exact start/end minutes so Undo restores custom WorkingHours rather than overwriting with 08:00–18:00.
-            let currentRaw = existing.map { "on:\($0.fromMinute):\($0.toMinute)" } ?? "off"
+            let currentRaw = workingHoursRaw(existing)
             let proposedRaw = flag ? "on:\(8 * 60):\(18 * 60)" : "off"
             return propose(idKey: "workingHoursEnabled", title: "Working hours", section: .breaks, sectionTitle: "Breaks",
                            currentRaw: currentRaw, proposedRaw: proposedRaw,
-                           currentLabel: flagLabel(current), proposedLabel: flagLabel(flag))
+                           currentLabel: workingHoursLabel(existing),
+                           proposedLabel: workingHoursLabel(flag ? WorkingHours(fromMinute: 8 * 60, toMinute: 18 * 60) : nil))
         }
 
         if matches(key, ["long-stretch guard", "long stretch guard", "break guard"]) {
@@ -611,36 +613,36 @@ enum AskSettingCatalog {
 
         if matches(key, ["streak"]) {
             guard let seconds = parseDuration(valFold), let snapped = nearest(seconds, in: streakOptions) else {
-                return AskLookupResult(text: "Streak minimum supports 5m, 10m, 15m, 25m, 30m, 45m, or 60m.", links: [settingsLink(.focus, "Sessions")])
+                return AskLookupResult(text: "Streak minimum supports 5m, 10m, 15m, 25m, 30m, 45m, or 60m.", links: [settingsLink(.focus, "Sessions & Goals")])
             }
-            return propose(idKey: "streakMinimum", title: "Streak minimum", section: .focus, sectionTitle: "Sessions",
+            return propose(idKey: "streakMinimum", title: "Streak minimum", section: .focus, sectionTitle: "Sessions & Goals",
                            currentRaw: String(Int(prefs.streakMinimum)), proposedRaw: String(Int(snapped)),
                            currentLabel: DurationText.compact(prefs.streakMinimum), proposedLabel: DurationText.compact(snapped))
         }
 
         if matches(key, ["pace window", "usual pace"]) {
             guard let days = Int(valFold.filter(\.isNumber)), let snapped = nearestInt(days, in: paceWindowOptions) else {
-                return AskLookupResult(text: "Usual pace window supports 7, 14, 21, or 30 days.", links: [settingsLink(.focus, "Sessions")])
+                return AskLookupResult(text: "Usual pace window supports 7, 14, 21, or 30 days.", links: [settingsLink(.focus, "Sessions & Goals")])
             }
-            return propose(idKey: "paceWindowDays", title: "Usual pace window", section: .focus, sectionTitle: "Sessions",
+            return propose(idKey: "paceWindowDays", title: "Usual pace window", section: .focus, sectionTitle: "Sessions & Goals",
                            currentRaw: "\(prefs.paceWindowDays)", proposedRaw: "\(snapped)",
                            currentLabel: "\(prefs.paceWindowDays) days", proposedLabel: "\(snapped) days")
         }
 
         if matches(key, ["milestone", "celebrat", "reward"]) {
             guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "Celebrate milestones supports On or Off.", links: [settingsLink(.focus, "Sessions")])
+                return AskLookupResult(text: "Celebrate milestones supports On or Off.", links: [settingsLink(.focus, "Sessions & Goals")])
             }
-            return propose(idKey: "rewardsEnabled", title: "Celebrate milestones", section: .focus, sectionTitle: "Sessions",
+            return propose(idKey: "rewardsEnabled", title: "Celebrate milestones", section: .focus, sectionTitle: "Sessions & Goals",
                            currentRaw: flagRaw(prefs.rewardsEnabled), proposedRaw: flagRaw(flag),
                            currentLabel: flagLabel(prefs.rewardsEnabled), proposedLabel: flagLabel(flag))
         }
 
         if matches(key, ["minimum session", "keep sessions longer"]) {
             guard let seconds = parseDuration(valFold), let snapped = nearest(seconds, in: minSessionOptions) else {
-                return AskLookupResult(text: "Keep sessions longer than supports 10s, 30s, 1m, 2m, or 5m.", links: [settingsLink(.focus, "Sessions")])
+                return AskLookupResult(text: "Keep sessions longer than supports 10s, 30s, 1m, 2m, or 5m.", links: [settingsLink(.focus, "Sessions & Goals")])
             }
-            return propose(idKey: "minimumRecordedSession", title: "Keep sessions longer than", section: .focus, sectionTitle: "Sessions",
+            return propose(idKey: "minimumRecordedSession", title: "Keep sessions longer than", section: .focus, sectionTitle: "Sessions & Goals",
                            currentRaw: String(Int(prefs.minimumRecordedSession)), proposedRaw: String(Int(snapped)),
                            currentLabel: DurationText.precise(prefs.minimumRecordedSession), proposedLabel: DurationText.precise(snapped))
         }
@@ -648,9 +650,9 @@ enum AskSettingCatalog {
         if matches(key, ["default category", "new sessions start as", "default work type"]) {
             guard let matched = WorkType.startable.first(where: { SearchWords.fold($0.displayName).contains(valFold) || SearchWords.fold($0.rawValue) == valFold }) else {
                 let choices = WorkType.startable.map(\.displayName).joined(separator: ", ")
-                return AskLookupResult(text: "New sessions can start as: \(choices).", links: [settingsLink(.focus, "Sessions")])
+                return AskLookupResult(text: "New sessions can start as: \(choices).", links: [settingsLink(.focus, "Sessions & Goals")])
             }
-            return propose(idKey: "defaultWorkType", title: "New sessions start as", section: .focus, sectionTitle: "Sessions",
+            return propose(idKey: "defaultWorkType", title: "New sessions start as", section: .focus, sectionTitle: "Sessions & Goals",
                            currentRaw: prefs.defaultWorkType.rawValue, proposedRaw: matched.rawValue,
                            currentLabel: prefs.defaultWorkType.displayName, proposedLabel: matched.displayName)
         }
@@ -669,6 +671,77 @@ enum AskSettingCatalog {
     }
 
     // MARK: - Explicit user-confirmed Apply / Undo
+
+    /// Whether the setting still has the value a card was made from (or set),
+    /// so a card left in the chat cannot overwrite a newer choice.
+    static func holds(_ rawValue: String, forKey key: String, store: SessionStore) -> Bool {
+        guard let current = currentRaw(forKey: key, store: store) else { return false }
+        // A card that shows the icon knows only that, not the Dock mode beside it.
+        if key == "showsMenuBarIcon", !rawValue.contains(":") { return current.hasPrefix(rawValue + ":") }
+        return current == rawValue
+    }
+
+    /// The setting as `propose` writes it into a card; nil for a key no card changes.
+    private static func currentRaw(forKey key: String, store: SessionStore) -> String? {
+        let prefs = store.engine.store
+        if key.hasPrefix("appPurpose:") {
+            let bundleID = String(key.dropFirst("appPurpose:".count))
+            return PurposeMap.override(for: bundleID, in: store.purposeOverrides)?.rawValue ?? ""
+        }
+        switch key {
+        case "dailyGoal": return String(Int(prefs.dailyGoal))
+        case "appearance": return prefs.appearanceRawValue
+        case "density": return prefs.interfaceDensityRawValue
+        case "zoom": return "\(prefs.interfaceZoomPercent)"
+        case "askPlacement": return prefs.askPlacement.rawValue
+        case "showsAskButton": return flagRaw(prefs.showsAskButton)
+        case "showsTimelineLabels": return flagRaw(prefs.showsTimelineLabels)
+        case "expandsEntryDetails": return flagRaw(prefs.expandsEntryDetails)
+        case "quietFold": return "\(prefs.quietFold)"
+        case "menuBarShowsTime": return flagRaw(prefs.menuBarShowsTime)
+        case "showsMenuBarIcon": return "\(flagRaw(prefs.showsMenuBarIcon)):\(prefs.dockIconModeRawValue)"
+        case "dockIconMode": return prefs.dockIconModeRawValue
+        case "idlePauseThreshold": return String(Int(prefs.idlePauseThreshold))
+        case "breakThreshold": return String(Int(prefs.breakThreshold))
+        case "longAwayCap": return String(Int(prefs.longAwayCap))
+        case "fullPromptAfter": return String(Int(prefs.fullPromptAfter ?? 0))
+        case "agentQuietPolicy": return prefs.agentQuietPolicy.rawValue
+        case "agentUnattendedLimit": return String(Int(prefs.agentUnattendedLimit))
+        case "autoSessionsEnabled": return flagRaw(prefs.autoSessionsEnabled)
+        case "autoSessionPauseLimit": return String(Int(prefs.autoSessionPauseLimit))
+        case "remindersEnabled": return flagRaw(prefs.remindersEnabled)
+        case "breakRhythm": return prefs.breakSchedule.rhythm.rawValue
+        case "workingHoursEnabled": return workingHoursRaw(prefs.breakSchedule.workingHours)
+        case "breakEyes": return flagRaw(prefs.breakEyes)
+        case "breakGuardEnabled": return flagRaw(prefs.breakGuardEnabled)
+        case "breakOverSound": return flagRaw(prefs.breakOverSound)
+        case "pomodoroPreset": return prefs.pomodoroPreset.rawValue
+        case "pomodoroMenuBarMode": return prefs.pomodoroMenuBarMode.rawValue
+        case "pomodoroMenuBarFormat": return prefs.pomodoroMenuBarFormat.rawValue
+        case "pomodoroMenuBarIcon": return prefs.pomodoroMenuBarIcon.rawValue
+        case "pomodoroAutoStartBreak": return flagRaw(prefs.pomodoroAutoStartBreak)
+        case "pomodoroAutoStartNextRound": return flagRaw(prefs.pomodoroAutoStartNextRound)
+        case "pomodoroWorkEndSound": return flagRaw(prefs.pomodoroWorkEndSound)
+        case "streakMinimum": return String(Int(prefs.streakMinimum))
+        case "paceWindowDays": return "\(prefs.paceWindowDays)"
+        case "rewardsEnabled": return flagRaw(prefs.rewardsEnabled)
+        case "minimumRecordedSession": return String(Int(prefs.minimumRecordedSession))
+        case "defaultWorkType": return prefs.defaultWorkType.rawValue
+        default: return nil
+        }
+    }
+
+    private static func workingHoursRaw(_ hours: WorkingHours?) -> String {
+        hours.map { "on:\($0.fromMinute):\($0.toMinute)" } ?? "off"
+    }
+
+    /// `On, 8:00 am – 6:00 pm`: turning them on also sets the hours, so the card says which.
+    private static func workingHoursLabel(_ hours: WorkingHours?) -> String {
+        guard let hours else { return "Off" }
+        // A fixed day in UTC, so no clock change can move the hours.
+        func date(_ minute: Int) -> Date { Date(timeIntervalSinceReferenceDate: TimeInterval(minute * 60)) }
+        return "On, " + DateFormats.clockRange(date(hours.fromMinute), date(hours.toMinute), in: .gmt)
+    }
 
     @MainActor
     static func applyValue(_ rawValue: String, forKey key: String, store: SessionStore, settings: SettingsModel?) -> Bool {
@@ -1020,13 +1093,16 @@ enum AskSettingCatalog {
                 return purpose
             }
         }
-        if folded.contains("cod") || folded.contains("dev") { return .coding }
-        if folded.contains("writ") || folded.contains("ai") { return .writingAI }
-        if folded.contains("research") || folded.contains("read") || folded.contains("brows") { return .research }
-        if folded.contains("chat") || folded.contains("mail") || folded.contains("comm") { return .communication }
-        if folded.contains("design") || folded.contains("creat") { return .design }
-        if folded.contains("media") || folded.contains("entertain") || folded.contains("video") { return .media }
-        if folded.contains("util") || folded.contains("other") || folded.contains("everything") { return .utility }
+        // By word, mail first: "email" and "entertainment" hold the letters "ai".
+        let words = folded.split { !$0.isLetter }
+        func says(_ stems: String...) -> Bool { words.contains { word in stems.contains { word.hasPrefix($0) } } }
+        if says("mail", "comm", "chats", "chatt") || words.contains("chat") || words.contains(where: { $0.hasSuffix("mail") }) { return .communication }
+        if says("cod", "dev") { return .coding }
+        if says("writ", "chatgpt") || words.contains("ai") { return .writingAI }
+        if says("research", "read", "brows") { return .research }
+        if says("design", "creat") { return .design }
+        if says("media", "entertain", "video") { return .media }
+        if says("util", "other", "everything") { return .utility }
         return nil
     }
 

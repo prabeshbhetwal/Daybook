@@ -32,8 +32,8 @@ enum WindowChromeNavChecks: CheckSuite {
         expect(today.title == "Today" && today.subtitle == date(now),
                "the story on today's date is Today with that date, got \(today)", &problems)
         let past = title(.story, story: yesterday, history: nil)
-        expect(past.title == "Story" && past.subtitle == date(yesterday),
-               "a story on another date keeps the workspace's name, got \(past)", &problems)
+        expect(past.title == "Day" && past.subtitle == date(yesterday),
+               "a story on another date is not called Today, got \(past)", &problems)
         let list = title(.history, story: now, history: nil)
         expect(list.title == "History" && list.subtitle.isEmpty,
                "History with no day open is History with no subtitle, got \(list)", &problems)

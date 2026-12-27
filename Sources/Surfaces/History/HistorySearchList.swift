@@ -3,6 +3,10 @@ import SwiftUI
 /// The days a search matched, newest first, with the month named between
 /// months. Each day lists its matching sessions as cards on the spine; a
 /// picked app also lists its use outside every session where it fell.
+///
+/// The list holds only which days matched. A day reads its story when it
+/// scrolls into view: a search over years of days once built every matching
+/// day's cards each time the page drew.
 struct HistorySearchList: View {
     @ObservedObject var store: SessionStore
     @ObservedObject var navigation: MainWindowModel
@@ -13,17 +17,137 @@ struct HistorySearchList: View {
 
     private enum Row: Identifiable {
         case month(Date)
-        case day(Date, facts: String, items: [Item])
+        case day(HistorySearchDay)
+        /// The id a chart bar and the rail scroll to. It is the row's own, so
+        /// a day not built yet is found too.
         var id: String {
             switch self {
-            // Not the scroll ids: those go on the headers themselves.
-            case .month(let start): return "row-" + JournalEntry.monthID(start)
-            case .day(let date, _, _): return "row-" + JournalEntry.dayID(date)
+            case .month(let start): return JournalEntry.monthID(start)
+            case .day(let day): return JournalEntry.dayID(day.date)
             }
         }
     }
 
-    private enum Item: Identifiable {
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(rows) { row in
+                switch row {
+                case .month(let start):
+                    Text(HistoryMonthHeader.title(start, in: store.periodCalendar.timeZone))
+                        .font(Tokens.Typography.label)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .padding(.top, Tokens.Space.l)
+                        .accessibilityAddTraits(.isHeader)
+                case .day(let day):
+                    HistorySearchDayRow(store: store, navigation: navigation, day: day, appName: appName,
+                                        onTakeFocus: onTakeFocus)
+                }
+            }
+        }
+    }
+
+    private var rows: [Row] {
+        var result: [Row] = []
+        let calendar = store.periodCalendar
+        var month: Date?
+        for day in Self.days(entries: entries, lens: lens) {
+            let start = calendar.dateInterval(of: .month, for: day.date)?.start ?? day.date
+            if start != month { result.append(.month(start)); month = start }
+            result.append(.day(day))
+        }
+        return result
+    }
+
+    /// The days the results list, newest first, from the search alone.
+    static func days(entries: [JournalEntry], lens: HistoryAppLens?) -> [HistorySearchDay] {
+        guard let lens else {
+            return entries.compactMap { entry in
+                if case .day(let day) = entry { return .matches(day) } else { return nil }
+            }
+        }
+        var byDay: [Date: HistorySearchDay.AppUse] = [:]
+        for use in lens.sessions { byDay[use.day, default: .init()].sessions.append(use) }
+        for use in lens.outside { byDay[use.day, default: .init()].outside.append(use) }
+        for use in lens.passing { byDay[use.day, default: .init()].passing.append(use) }
+        // Every day in the headline's count and the chart gets its line, even
+        // one whose sessions the journal no longer lists.
+        for day in lens.days where day.inSession + day.outside > 0 {
+            byDay[day.day, default: .init()].figure += day.inSession + day.outside
+        }
+        return byDay.keys.sorted(by: >).map { .appUse($0, byDay[$0] ?? .init()) }
+    }
+
+    /// `40s in passing, across 3 sessions, under 10 seconds in each`.
+    static func passingLine(_ use: HistoryAppLens.PassingUse, appName: String) -> String {
+        let sessions = use.sessions == 1 ? "1 session" : "\(use.sessions) sessions"
+        return "\(Tokens.preciseDuration(use.seconds)) of \(appName) in passing, across \(sessions), "
+            + "under \(Int(HistoryAppLens.minimumUse)) seconds in each"
+    }
+
+    /// The session ↑ or ↓ moves to from `current`, in the order the list shows
+    /// them: the first or last when nothing listed is picked. It reads the
+    /// story of the days it steps over, never of every day that matched.
+    static func pick(after current: HistorySessionPick?, by delta: Int, store: SessionStore,
+                     entries: [JournalEntry], lens: HistoryAppLens?) -> HistorySessionPick? {
+        let calendar = SessionStore.historyCalendar
+        let listed = Self.days(entries: entries, lens: lens)
+        func picks(_ day: HistorySearchDay) -> [HistorySessionPick] {
+            let normalized = calendar.startOfDay(for: day.date)
+            return day.items(in: store).compactMap { item in
+                guard case .session(let session, _) = item else { return nil }
+                return HistorySessionPick(thread: session.threadID, day: normalized)
+            }
+        }
+        func edge(_ days: some Sequence<HistorySearchDay>) -> HistorySessionPick? {
+            for day in days {
+                let found = picks(day)
+                if let pick = delta > 0 ? found.first : found.last { return pick }
+            }
+            return nil
+        }
+        if let current, let at = listed.firstIndex(where: { calendar.startOfDay(for: $0.date) == current.day }) {
+            let here = picks(listed[at])
+            if let index = here.firstIndex(of: current) {
+                if here.indices.contains(index + delta) { return here[index + delta] }
+                return (delta > 0 ? edge(listed[(at + 1)...]) : edge(listed[..<at].reversed())) ?? current
+            }
+        }
+        return delta > 0 ? edge(listed) : edge(listed.reversed())
+    }
+
+    /// `28m · 1 session`, then `· 2 breaks` when breaks matched.
+    static func searchFacts(_ day: JournalDay) -> String {
+        var parts: [String] = []
+        if day.focused > 0 { parts.append(Tokens.duration(day.focused)) }
+        let sessions = day.matchingSessions
+        if sessions > 0 { parts.append(sessions == 1 ? "1 session" : "\(sessions) sessions") }
+        if day.breaks > 0 { parts.append(day.breaks == 1 ? "1 break" : "\(day.breaks) breaks") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// One day of a search's results: which sessions matched, or what the picked
+/// app did there. Its cards are read from the day's story by `items`.
+enum HistorySearchDay {
+    struct AppUse {
+        var sessions: [HistoryAppLens.SessionUse] = []
+        var outside: [HistoryAppLens.OutsideUse] = []
+        var passing: [HistoryAppLens.PassingUse] = []
+        /// The app's time on the day, in and out of sessions.
+        var figure: TimeInterval = 0
+    }
+
+    case matches(JournalDay)
+    case appUse(Date, AppUse)
+
+    var date: Date {
+        switch self {
+        case .matches(let day): return day.date
+        case .appUse(let date, _): return date
+        }
+    }
+
+    enum Item: Identifiable {
         case session(DaySession, use: HistoryAppLens.SessionUse?)
         case outside(HistoryAppLens.OutsideUse)
         case passing(HistoryAppLens.PassingUse)
@@ -47,56 +171,96 @@ struct HistorySearchList: View {
         }
     }
 
-    var body: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(rows) { row in
-                switch row {
-                case .month(let start):
-                    Text(HistoryMonthHeader.title(start, in: store.periodCalendar.timeZone))
-                        .font(Tokens.Typography.label)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .padding(.top, Tokens.Space.l)
-                        .accessibilityAddTraits(.isHeader)
-                case .day(let date, let facts, let items):
-                    let dayTitle = HistoryDayHeader.title(date,
-                                                          isToday: store.periodCalendar.isDate(date, inSameDayAs: store.now()))
-                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
-                        Button {
-                            store.clearHistoryFilters()
-                            navigation.openHistory(day: date)
-                        } label: {
-                            HStack(spacing: Tokens.Space.xs) {
-                                Text(dayTitle)
-                                    .font(Tokens.Typography.heading)
-                                Image(systemName: "chevron.right")
-                                    .font(Tokens.Typography.caption)
-                                    .foregroundStyle(StoryStyle.supportingInk)
-                                    .accessibilityHidden(true)
-                            }
-                            .padding(.horizontal, Tokens.Space.xs)
-                            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
-                        .padding(.horizontal, -Tokens.Space.xs)
-                        .help("Open \(dayTitle) in History")
-                        .accessibilityLabel("Open \(dayTitle) in History")
-                        .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: Tokens.Space.s)
-                        Text(durations: facts)
-                            .font(Tokens.Typography.body.monospacedDigit())
-                            .foregroundStyle(StoryStyle.supportingInk)
-                    }
-                    .padding(.top, Tokens.Space.m)
-                    .padding(.bottom, Tokens.Space.s)
-                    .id(JournalEntry.dayID(date))
-                    ForEach(items) { item in self.item(item, on: date) }
+    /// The day's cards, newest first.
+    func items(in store: SessionStore) -> [Item] {
+        switch self {
+        case .matches(let day):
+            return store.journalRows(on: day.date, only: day.threads).map { entry in
+                switch entry {
+                case .session(let session): return Item.session(session, use: nil)
+                case .rest(let rest): return Item.rest(rest)
                 }
             }
+        case .appUse(_, let use):
+            var items: [Item] = use.sessions.compactMap { use in
+                store.journalSession(thread: use.threadID, on: use.day).map { Item.session($0, use: use) }
+            }
+            items += use.outside.map { Item.outside($0) }
+            items += use.passing.map { Item.passing($0) }
+            return items.sorted { $0.start > $1.start }
         }
     }
 
-    @ViewBuilder private func item(_ item: Item, on day: Date) -> some View {
+    /// The line beside the day's name: `28m · 1 session`, or
+    /// `3m of Qwen · 1 of 8 sessions used it`.
+    func facts(_ items: [Item], in store: SessionStore, appName: String?) -> String {
+        guard case .appUse(let date, let use) = self else {
+            if case .matches(let day) = self { return HistorySearchList.searchFacts(day) }
+            return ""
+        }
+        let used = items.filter { if case .session = $0 { return true } else { return false } }.count
+        let all = store.storyDayProjection(on: date).sessions
+            .filter { if case .session = $0 { return true } else { return false } }.count
+        let head = "\(HistorySessionRow.figure(use.figure)) of \(appName ?? "the app")"
+        if all == 0 { return head + " · outside sessions" }
+        if used == 0 { return head + " · none of \(all == 1 ? "1 session" : "\(all) sessions") used it" }
+        return head + " · \(used) of \(all == 1 ? "1 session" : "\(all) sessions") used it"
+    }
+}
+
+/// A day in the results: its name, which opens it in History, its facts and its
+/// cards on the spine. One view, so the list builds it only when it is reached.
+private struct HistorySearchDayRow: View {
+    @ObservedObject var store: SessionStore
+    @ObservedObject var navigation: MainWindowModel
+    let day: HistorySearchDay
+    let appName: String?
+    var onTakeFocus: (() -> Void)?
+
+    var body: some View {
+        let date = day.date
+        let items = day.items(in: store)
+        VStack(alignment: .leading, spacing: 0) {
+            header(date, facts: day.facts(items, in: store, appName: appName))
+            ForEach(items) { item in self.item(item, on: date) }
+        }
+    }
+
+    @ViewBuilder private func header(_ date: Date, facts: String) -> some View {
+        let dayTitle = HistoryDayHeader.title(date,
+                                              isToday: store.periodCalendar.isDate(date, inSameDayAs: store.now()))
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+            Button {
+                store.clearHistoryFilters()
+                navigation.openHistory(day: date)
+            } label: {
+                HStack(spacing: Tokens.Space.xs) {
+                    Text(dayTitle)
+                        .font(Tokens.Typography.heading)
+                    Image(systemName: "chevron.right")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, Tokens.Space.xs)
+                .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
+            .padding(.horizontal, -Tokens.Space.xs)
+            .help("Open \(dayTitle) in History")
+            .accessibilityLabel("Open \(dayTitle) in History")
+            .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: Tokens.Space.s)
+            Text(durations: facts)
+                .font(Tokens.Typography.body.monospacedDigit())
+                .foregroundStyle(StoryStyle.supportingInk)
+        }
+        .padding(.top, Tokens.Space.m)
+        .padding(.bottom, Tokens.Space.s)
+    }
+
+    @ViewBuilder private func item(_ item: HistorySearchDay.Item, on day: Date) -> some View {
         switch item {
         case .session(let session, let use):
             let normalizedDay = SessionStore.historyCalendar.startOfDay(for: day)
@@ -140,7 +304,7 @@ struct HistorySearchList: View {
             .accessibilityElement(children: .combine)
         case .passing(let use):
             HistorySpineItem(time: "", dot: .hollow(Tokens.Palette.appUse.opacity(0.5))) {
-                Text(durations: Self.passingLine(use, appName: appName ?? "the app"))
+                Text(durations: HistorySearchList.passingLine(use, appName: appName ?? "the app"))
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
@@ -162,108 +326,6 @@ struct HistorySearchList: View {
             .accessibilityLabel("\(Tokens.timeRange(rest.start, rest.end)), \(StoryBreakRow.label(rest.name)), "
                                 + Tokens.spent(rest.length))
         }
-    }
-
-    private var rows: [Row] {
-        var result: [Row] = []
-        let calendar = store.periodCalendar
-        var month: Date?
-        func open(_ date: Date) {
-            let start = calendar.dateInterval(of: .month, for: date)?.start ?? date
-            if start != month { result.append(.month(start)); month = start }
-        }
-        if let lens {
-            for (day, items, figure) in lensDays(lens) {
-                open(day)
-                result.append(.day(day, facts: lensFacts(day: day, figure: figure, items: items), items: items))
-            }
-            return result
-        }
-        for case .day(let day) in entries {
-            open(day.date)
-            let items: [Item] = store.journalRows(on: day.date, only: day.threads).map { entry in
-                switch entry {
-                case .session(let session): return .session(session, use: nil)
-                case .rest(let rest): return .rest(rest)
-                }
-            }
-            result.append(.day(day.date, facts: Self.searchFacts(day), items: items))
-        }
-        return result
-    }
-
-    private func lensDays(_ lens: HistoryAppLens) -> [(Date, [Item], TimeInterval)] {
-        var byDay: [Date: [Item]] = [:]
-        for use in lens.sessions {
-            guard let session = store.journalSession(thread: use.threadID, on: use.day) else { continue }
-            byDay[use.day, default: []].append(.session(session, use: use))
-        }
-        for use in lens.outside { byDay[use.day, default: []].append(.outside(use)) }
-        for use in lens.passing { byDay[use.day, default: []].append(.passing(use)) }
-        let figures = Dictionary(lens.days.map { ($0.day, $0.inSession + $0.outside) }, uniquingKeysWith: +)
-        // Every day in the headline's count and the chart gets its line, even
-        // one whose sessions the journal no longer lists.
-        let days = Set(byDay.keys).union(figures.filter { $0.value > 0 }.keys)
-        return days.sorted(by: >).map { day in
-            (day, (byDay[day] ?? []).sorted { $0.start > $1.start }, figures[day] ?? 0)
-        }
-    }
-
-    /// `3m of Qwen · 1 of 8 sessions used it`.
-    private func lensFacts(day: Date, figure: TimeInterval, items: [Item]) -> String {
-        let used = items.filter { if case .session = $0 { return true } else { return false } }.count
-        let all = HistoryJournalBuilder.rows(store.storyDayProjection(on: day), only: nil)
-            .filter { if case .session = $0 { return true } else { return false } }.count
-        let head = "\(HistorySessionRow.figure(figure)) of \(appName ?? "the app")"
-        if all == 0 { return head + " · outside sessions" }
-        if used == 0 { return head + " · none of \(all == 1 ? "1 session" : "\(all) sessions") used it" }
-        return head + " · \(used) of \(all == 1 ? "1 session" : "\(all) sessions") used it"
-    }
-
-    /// `40s in passing, across 3 sessions, under 10 seconds in each`.
-    static func passingLine(_ use: HistoryAppLens.PassingUse, appName: String) -> String {
-        let sessions = use.sessions == 1 ? "1 session" : "\(use.sessions) sessions"
-        return "\(Tokens.preciseDuration(use.seconds)) of \(appName) in passing, across \(sessions), "
-            + "under \(Int(HistoryAppLens.minimumUse)) seconds in each"
-    }
-
-    /// Ordered selectable session picks matching what the list renders, for ↑/↓ navigation.
-    static func sessionPicks(store: SessionStore, entries: [JournalEntry],
-                             lens: HistoryAppLens?) -> [HistorySessionPick] {
-        let calendar = SessionStore.historyCalendar
-        if let lens {
-            var byDay: [Date: [(start: Date, thread: UUID)]] = [:]
-            for use in lens.sessions {
-                guard let session = store.journalSession(thread: use.threadID, on: use.day) else { continue }
-                byDay[use.day, default: []].append((session.start, session.threadID))
-            }
-            return byDay.keys.sorted(by: >).flatMap { day in
-                let normalized = calendar.startOfDay(for: day)
-                return (byDay[day] ?? []).sorted { $0.start > $1.start }.map {
-                    HistorySessionPick(thread: $0.thread, day: normalized)
-                }
-            }
-        }
-        var picks: [HistorySessionPick] = []
-        for case .day(let day) in entries {
-            let normalized = calendar.startOfDay(for: day.date)
-            for entry in store.journalRows(on: day.date, only: day.threads) {
-                if case .session(let session) = entry {
-                    picks.append(HistorySessionPick(thread: session.threadID, day: normalized))
-                }
-            }
-        }
-        return picks
-    }
-
-    /// `28m · 1 session`, then `· 2 breaks` when breaks matched.
-    static func searchFacts(_ day: JournalDay) -> String {
-        var parts: [String] = []
-        if day.focused > 0 { parts.append(Tokens.duration(day.focused)) }
-        let sessions = day.matchingSessions
-        if sessions > 0 { parts.append(sessions == 1 ? "1 session" : "\(sessions) sessions") }
-        if day.breaks > 0 { parts.append(day.breaks == 1 ? "1 break" : "\(day.breaks) breaks") }
-        return parts.joined(separator: " · ")
     }
 }
 
