@@ -220,7 +220,7 @@ extension SessionStore {
                 : "Over the \(weeks == 1 ? "week" : "\(weeks) weeks") to \(askDay(readTo, weekday: false))"
         }
         return AskFacts.bestHours(range, span: span, window: facts.bestWindow,
-                                  strongest: facts.bestWindowPhrase)
+                                  strongest: facts.strongestRow?.phrase)
     }
 
     // MARK: - App time
@@ -280,7 +280,7 @@ extension SessionStore {
         let calendar = periodCalendar
         struct ThreadDay: Hashable { let thread: UUID; let day: Date }
         var spansByThreadDay: [ThreadDay: [DateInterval]] = [:]
-        for record in engine.archive.records where record.workType.countsAsFocus && askTouches(record, interval) {
+        for record in engine.archive.records where record.countsAsFocus && askTouches(record, interval) {
             let startDay = calendar.startOfDay(for: max(record.start, interval.start))
             let duration = record.end.timeIntervalSince(record.start)
             let probe = duration > 0 ? record.end.addingTimeInterval(-min(0.001, duration / 2)) : record.end
@@ -316,7 +316,7 @@ extension SessionStore {
     /// merged so `uniqueUse(within:)` never double-counts overlapping stretches or paused time.
     private func askFocusSpans(in interval: DateInterval) -> [DateInterval] {
         var spans: [DateInterval] = []
-        for record in engine.archive.records where record.workType.countsAsFocus {
+        for record in engine.archive.records where record.countsAsFocus {
             let start = max(record.start, interval.start)
             let end = min(record.end, interval.end)
             guard end > start else { continue }
