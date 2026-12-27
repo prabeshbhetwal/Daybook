@@ -1,7 +1,7 @@
 import Foundation
 
 /// What Ask's focus totals say beyond the headline: the time in each work
-/// type, the current streak, and the line of a note that matched the words.
+/// type, the sessions that took most time, and the current streak.
 /// Every figure is read from the place its screen reads it.
 extension SessionStore {
     /// The range's focus by work type, as History's cards split it: largest
@@ -29,14 +29,17 @@ extension SessionStore {
         return (days: days, since: since)
     }
 
-    /// The first note line, across the sessions newest first, that holds a
-    /// word of `words`, as the journal picks the line a search shows.
-    func askNoteLine(words: String, in clips: [AskClip]) -> String? {
-        let folded = SearchWords.words(in: words)
-        for clip in clips {
-            if let line = noteLine(in: clip.hit.recordIDs, holding: folded) { return line }
+    /// The focus of the clips by session name, most first, with the session
+    /// running now: a search reads saved sessions, and the headline counts both.
+    func askTopSessions(_ clips: [AskClip], in interval: DateInterval) -> [AskShare] {
+        var worked: [String: TimeInterval] = [:]
+        for clip in clips where clip.focusWorked > 0 { worked[clip.hit.name, default: 0] += clip.focusWorked }
+        let running = storyRunningFocusSeconds(in: interval)
+        if running > 0, engine.activeWorkType.countsAsFocus {
+            worked[engine.activeWorkType.sessionTitle(named: engine.sessionName), default: 0] += running
         }
-        return nil
+        return worked.map { AskShare(name: $0.key, seconds: $0.value) }
+            .sorted { $0.seconds == $1.seconds ? $0.name < $1.name : $0.seconds > $1.seconds }
     }
 
     /// The parts of a plain total the headline does not hold: its work types,

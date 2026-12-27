@@ -53,9 +53,22 @@ struct AskBest {
 /// and the dates a relative range covers.
 struct AskSide {
     let range: AskRange
-    let focused: TimeInterval
+    var focused: TimeInterval
     var isCurrent = false
     var dates: String?
+}
+
+/// A period still going beside the same stretch of an earlier one, so three
+/// days of a week are not weighed against seven.
+struct AskPace {
+    /// `this week`.
+    let currentTitle: String
+    /// `last week`, `in October 2023`.
+    let earlierPhrase: String
+    /// Where the earlier period is read to: `Wed 8 Nov, 9:13am`.
+    let moment: String
+    let current: TimeInterval
+    let earlier: TimeInterval
 }
 
 /// A named part of a range's focus: a work type and its time.
@@ -81,6 +94,12 @@ struct AskTotals {
     /// time of the sessions it was used in.
     var app: (name: String, total: TimeInterval)?
     var parts: (name: String, items: [(label: String, focused: TimeInterval)])?
+    /// The range's focus by session name, most first; none for a search.
+    var top: [AskShare] = []
+    /// The project the words name, whose assigned sessions the figures then
+    /// are, and the focus its name finds in sessions not assigned to it.
+    var project: String?
+    var besideProject: (focused: TimeInterval, sessions: Int)?
     /// The range's focus by work type, as History's cards split it, largest first.
     var workTypes: [AskShare] = []
     /// The current streak, in days, and the day it began, as `Fri 10 Nov`; all time only.

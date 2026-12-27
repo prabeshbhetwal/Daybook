@@ -35,7 +35,7 @@ extension SessionStore {
     /// session running now when it is inside the range and fits.
     private func askWantedThreads(_ range: AskRange, words: String?) -> [Date: Set<UUID>] {
         var wanted: [Date: Set<UUID>] = [:]
-        for clip in askHits(matching: words.map { HistoryFilter(query: $0) }, in: range)
+        for clip in words.map({ askMatches($0, in: range) }) ?? askHits(matching: nil, in: range)
         where clip.hit.workType != .breakTime {
             for day in clip.days { wanted[day, default: []].insert(clip.hit.threadID) }
         }
@@ -58,7 +58,7 @@ extension SessionStore {
     /// category name, or live note—consistent with how archived sessions match.
     private func askRunningMatches(_ words: String?) -> Bool {
         guard let words else { return true }
-        let terms = SearchWords.words(in: words)
+        let terms = AskWords.terms(in: words)
         guard !terms.isEmpty else { return true }
         var parts = [
             engine.activeWorkType.sessionTitle(named: engine.sessionName),
@@ -68,7 +68,7 @@ extension SessionStore {
         if let note = metadataArchive.metadata(for: engine.activeRecordID)?.note, !note.isEmpty {
             parts.append(note)
         }
-        return SearchWords.all(terms, in: SearchWords.fold(parts.joined(separator: " ")))
+        return AskWords.all(terms, in: AskWords.text(parts))
     }
 
     /// Each stretch the Story draws for the session on the day: its clipped

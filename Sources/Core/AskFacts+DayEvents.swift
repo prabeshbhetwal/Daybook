@@ -73,8 +73,27 @@ extension AskFacts {
         }
         if range.isOneDay {
             let day = days[0]
-            let lines = day.items.map(itemLine).joined(separator: "\n")
-            return capped("\(day.label):\n" + lines, keeping: notes.map { "\n" + $0 }.joined())
+            let head = "\(day.label):\n"
+            var items = day.items.map { (item: $0, line: itemLine($0)) }
+            var leftOut = 0
+            func tail() -> String {
+                (notes + (leftOut > 0 ? [count(leftOut, "shorter Mac event") + " left out."] : [])).map { "\n" + $0 }.joined()
+            }
+            // A day too long to tell gives up its shortest Mac events, not its evening.
+            func isTooLong() -> Bool {
+                items.reduce(head.utf8.count) { $0 + $1.line.utf8.count + 1 } - 1 + tail().utf8.count > maximumBytes
+            }
+            func shortest() -> Int? {
+                items.indices.filter {
+                    if case .mac(_, false, _) = items[$0].item.kind { return true }
+                    return false
+                }.min { (items[$0].item.length ?? 0) < (items[$1].item.length ?? 0) }
+            }
+            while isTooLong(), let index = shortest() {
+                items.remove(at: index)
+                leftOut += 1
+            }
+            return capped(head + items.map(\.line).joined(separator: "\n"), keeping: tail())
         }
         let shown = dayEventsShown(days, total: total, logFrom: logFrom, beforeLog: beforeLog, absences: absences)
         let parts = listTail(shown, total: total, notes: notes)
