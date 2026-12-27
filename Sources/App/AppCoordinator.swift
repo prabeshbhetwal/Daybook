@@ -429,8 +429,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         case .pause(let stopped, let because):
             store.pauseAutomatically(from: stopped)
             Diagnostics.log("auto-paused: \(because)", level: .info)
-        case .resume:
-            store.resumeAutomatically()
+        case .resume(let began):
+            store.resumeAutomatically(from: began)
         case .end(let stopped, let because):
             // The pause can be later than the work: a Resume pressed in
             // between is where it began again.

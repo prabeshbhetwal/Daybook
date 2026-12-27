@@ -36,7 +36,7 @@ enum Pro147AutomaticChecks: CheckSuite {
     /// Uses apps one after another and lets the detector read them as the
     /// coordinator does: at every switch and every ten seconds.
     @MainActor
-    private final class Desk {
+    final class Desk {
         let f: BreakStoreChecks.Fixture
         private var detector = AutoSessionDetector(autoSessionPauseLimit: 600)
 
@@ -86,7 +86,7 @@ enum Pro147AutomaticChecks: CheckSuite {
             case .start(let type, let name, let start, let because):
                 f.store.startAutomatically(workType: type, name: name, backdatedTo: start, because: because)
             case .pause(let from, _): f.store.pauseAutomatically(from: from)
-            case .resume: f.store.resumeAutomatically()
+            case .resume(let from): f.store.resumeAutomatically(from: from)
             case .end(let at, _):
                 f.store.stopAutomatically(endingAt: max(at, engine.currentNonCountingStart ?? at))
             }

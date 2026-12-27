@@ -210,10 +210,10 @@ extension SessionStore {
         onAnnounce?("Session paused. You left your work apps.")
     }
 
-    /// Resumes a session the detector paused.
-    func resumeAutomatically() {
+    /// Resumes a session the detector paused, from when work began again.
+    func resumeAutomatically(from moment: Date? = nil) {
         guard engine.state == .paused(reason: .manual) else { return }
-        engine.transition(on: .manualResume)
+        engine.resumeAutomatically(from: moment ?? now())
         if engine.state == .running { onAnnounce?("Session resumed.") }
     }
 

@@ -18,6 +18,10 @@ struct FocusSignals: Equatable {
     /// When a work app was last in front inside the window; the window's start
     /// when none was. Nil only for a window with nothing recorded in it.
     var lastWorkEnd: Date? = nil
+    /// When the person left their work apps for the app in front now; nil
+    /// while a work app is in front. A browser is not leaving: what is done in
+    /// it is for the score to say.
+    var leftWorkAt: Date? = nil
 }
 
 /// How focused a window of app usage was, on 0...1, with the numbers that
@@ -186,6 +190,12 @@ struct FocusScorer {
         let windowMinutes = window.end.timeIntervalSince(window.start) / 60
         let switchesPerMinute = windowMinutes > 0 ? Double(switches) / windowMinutes : 0
 
+        func canBeWork(_ app: String) -> Bool {
+            PurposeMap.purpose(for: app, activity: .active, overrides: purposeOverrides).isFocused
+        }
+        let atWorkUntil = clipped.filter { canBeWork($0.bundleID) }.map(\.span.end).max() ?? .distantPast
+        let leftWorkAt = clipped.filter { !canBeWork($0.bundleID) && $0.span.start >= atWorkUntil }
+            .map(\.span.start).min()
         let work = clipped.filter { purposeByApp[$0.bundleID]?.isFocused == true }
             .map(\.span).sorted { $0.start < $1.start }
         let signals = FocusSignals(focusedShare: focusedShare, mediaShare: mediaShare,
@@ -193,7 +203,8 @@ struct FocusScorer {
                                    attended: attended, dominantPurpose: dominantPurpose,
                                    dominantApp: dominantApp, dominantAppName: dominantAppName,
                                    workBegan: Self.currentWork(work, endingAt: window.end),
-                                   lastWorkEnd: work.map(\.end).max() ?? window.start)
+                                   lastWorkEnd: work.map(\.end).max() ?? window.start,
+                                   leftWorkAt: leftWorkAt)
 
         // A film playing is not deep work however much typing accompanies it.
         if mediaShare > FocusConstants.mediaVetoShare {
