@@ -18,6 +18,8 @@ final class ProjectHistoryArchive {
         var accomplishments: [ProjectHistoryAccomplishment]
         var dismissedSuggestions: [ProjectHistorySuggestionKey]
         var lastUndo: ProjectHistoryUndo?
+        /// Absent in files from before offers could be taken together.
+        var undoBatch: ProjectHistoryUndoBatch?
     }
 
     private struct VersionStamp: Codable {
@@ -92,6 +94,21 @@ final class ProjectHistoryArchive {
     func accomplishments(for projectID: UUID) -> [ProjectHistoryAccomplishment] {
         document.accomplishments.filter { $0.projectID == projectID }
             .sorted { $0.date == $1.date ? $0.id.uuidString < $1.id.uuidString : $0.date > $1.date }
+    }
+
+    /// What Undo would take back, oldest first.
+    var undoSteps: [ProjectHistoryUndo] {
+        guard let last = document.lastUndo else { return [] }
+        if let batch = document.undoBatch, batch.last == last { return batch.earlier + [last] }
+        return [last]
+    }
+
+    var undoTitle: String? {
+        let steps = undoSteps
+        guard let last = steps.last else { return nil }
+        guard steps.count > 1 else { return last.title }
+        if case .dismissedSuggestion = last { return "Undo \(steps.count) dismissals" }
+        return "Undo \(steps.count) assignments"
     }
 
     var dismissed: Set<ProjectHistorySuggestionKey> {
@@ -176,6 +193,124 @@ final class ProjectHistoryArchive {
         next.lastUndo = undo ?? .assigned(threadID: threadID, recordIDs: recordIDs, previous: previous)
         return commit(next)
     }
+
+    /// Files several sessions under a project in one write, undone together.
+    @discardableResult
+    func assignAll(_ sessions: [(threadID: UUID, recordIDs: [UUID])], to projectID: UUID) -> Bool {
+        guard document.projects.contains(where: { $0.id == projectID && !$0.archived }) else {
+            lastWriteError = "That project is no longer available."
+            return false
+        }
+        var next = document
+        var steps: [ProjectHistoryUndo] = []
+        for session in sessions {
+            let ids = Set(session.recordIDs)
+            let previous = next.assignments.first { $0.threadID == session.threadID }
+                ?? next.assignments.first { !ids.isDisjoint(with: $0.recordIDs) }
+            next.assignments.removeAll {
+                $0.threadID == session.threadID || !ids.isDisjoint(with: $0.recordIDs)
+            }
+            next.assignments.append(ProjectHistoryAssignment(
+                threadID: session.threadID, projectID: projectID, assignedAt: now(),
+                recordIDs: session.recordIDs))
+            steps.append(.acceptedSuggestion(projectID: projectID, threadID: session.threadID,
+                                             recordIDs: session.recordIDs, previous: previous))
+        }
+        return commit(next, undoing: steps)
+    }
+
+    @discardableResult
+    func dismissAll(projectID: UUID, threadIDs: [UUID]) -> Bool {
+        var next = document
+        var steps: [ProjectHistoryUndo] = []
+        for threadID in threadIDs {
+            let key = ProjectHistorySuggestionKey(projectID: projectID, threadID: threadID)
+            if !next.dismissedSuggestions.contains(key) {
+                next.dismissedSuggestions.append(key)
+            }
+            steps.append(.dismissedSuggestion(projectID: projectID, threadID: threadID))
+        }
+        return commit(next, undoing: steps)
+    }
+
+    private func commit(_ candidate: Document, undoing steps: [ProjectHistoryUndo]) -> Bool {
+        guard let last = steps.last else { return false }
+        var next = candidate
+        next.lastUndo = last
+        next.undoBatch = steps.count > 1
+            ? ProjectHistoryUndoBatch(last: last, earlier: Array(steps.dropLast())) : nil
+        return commit(next)
+    }
+
+    /// Changes only the fields given.
+    @discardableResult
+    func updateWork(id: UUID, date: Date?, title: String?, detail: String?) -> Bool {
+        guard let index = document.work.firstIndex(where: { $0.id == id }) else {
+            lastWriteError = Self.entryGone
+            return false
+        }
+        var next = document
+        if let date { next.work[index].date = date }
+        if let title {
+            guard let cleaned = ProjectHistoryText.cleaned(title, limit: ProjectHistoryLimits.title) else {
+                lastWriteError = ProjectHistoryText.exceeds(title, limit: ProjectHistoryLimits.title)
+                    ? "A work title can be at most \(ProjectHistoryLimits.title) characters."
+                    : "Enter what was done."
+                return false
+            }
+            next.work[index].title = cleaned
+        }
+        if let detail {
+            if ProjectHistoryText.exceeds(detail, limit: ProjectHistoryLimits.body) {
+                lastWriteError = "Work detail can be at most \(ProjectHistoryLimits.body) characters."
+                return false
+            }
+            next.work[index].detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return commit(next)
+    }
+
+    @discardableResult
+    func updateNote(id: UUID, date: Date?, text: String?) -> Bool {
+        guard let index = document.notes.firstIndex(where: { $0.id == id }) else {
+            lastWriteError = Self.entryGone
+            return false
+        }
+        var next = document
+        if let date { next.notes[index].date = date }
+        if let text {
+            guard let cleaned = ProjectHistoryText.cleaned(text, limit: ProjectHistoryLimits.body) else {
+                lastWriteError = ProjectHistoryText.exceeds(text, limit: ProjectHistoryLimits.body)
+                    ? "A note can be at most \(ProjectHistoryLimits.body) characters."
+                    : "Enter a note."
+                return false
+            }
+            next.notes[index].text = cleaned
+        }
+        return commit(next)
+    }
+
+    @discardableResult
+    func updateAccomplishment(id: UUID, date: Date?, title: String?) -> Bool {
+        guard let index = document.accomplishments.firstIndex(where: { $0.id == id }) else {
+            lastWriteError = Self.entryGone
+            return false
+        }
+        var next = document
+        if let date { next.accomplishments[index].date = date }
+        if let title {
+            guard let cleaned = ProjectHistoryText.cleaned(title, limit: ProjectHistoryLimits.title) else {
+                lastWriteError = ProjectHistoryText.exceeds(title, limit: ProjectHistoryLimits.title)
+                    ? "An accomplishment can be at most \(ProjectHistoryLimits.title) characters."
+                    : "Enter what was finished."
+                return false
+            }
+            next.accomplishments[index].title = cleaned
+        }
+        return commit(next)
+    }
+
+    private static let entryGone = "That entry has been removed, so the change was not saved."
 
     @discardableResult
     func unassign(threadID: UUID, recordIDs: [UUID] = [], recordUndo: Bool = true) -> Bool {
@@ -332,7 +467,9 @@ final class ProjectHistoryArchive {
     @discardableResult
     func applyUndo(_ undo: ProjectHistoryUndo) -> Bool {
         var next = document
-        switch undo {
+        let together = next.undoBatch.flatMap { $0.last == undo ? $0.earlier : nil } ?? []
+        for step in ([undo] + together.reversed()) {
+        switch step {
         case .acceptedSuggestion(_, let threadID, let recordIDs, let previous):
             restore(previous, replacingThread: threadID, recordIDs: recordIDs, into: &next)
         case .assigned(let threadID, let recordIDs, let previous):
@@ -355,7 +492,9 @@ final class ProjectHistoryArchive {
         case .deletedAccomplishment(let item):
             if !next.accomplishments.contains(where: { $0.id == item.id }) { next.accomplishments.append(item) }
         }
+        }
         next.lastUndo = nil
+        next.undoBatch = nil
         return commit(next)
     }
 
@@ -455,6 +594,10 @@ final class ProjectHistoryArchive {
         }
         var sanitised = sanitise(candidate)
         sanitised.version = Self.version
+        // A newer action replaces what Undo takes back, the batch with it.
+        if sanitised.lastUndo != document.lastUndo, sanitised.undoBatch == document.undoBatch {
+            sanitised.undoBatch = nil
+        }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
