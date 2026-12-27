@@ -13,6 +13,7 @@ extension SessionEngine {
               evidence.start >= sessionStartDate, evidence.end <= moment,
               evidence.start <= evidence.end else { return false }
         guard prepareCorrection() else { onStateChanged?(state); return false }
+        leaveOutTripUnderWay(until: evidence.start)
         let before = snapshot()
         let oldWork = elapsed(endingAt: evidence.start)
         let oldRecord: SessionRecord? = oldWork < store.minimumRecordedSession ? nil

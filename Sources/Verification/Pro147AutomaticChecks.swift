@@ -43,15 +43,28 @@ enum Pro147AutomaticChecks: CheckSuite {
         init?() {
             guard let fixture = BreakStoreChecks.make() else { return nil }
             f = fixture
+            fixture.engine.tripUnderWay = { [weak self] moment in
+                MainActor.assumeIsolated {
+                    guard let self else { return nil }
+                    return self.detector.tripUnderWay(score: self.recent(at: moment), at: moment)
+                }
+            }
+        }
+
+        /// The last quarter of an hour, as a running session is judged by.
+        private func recent(at moment: Date) -> FocusScore {
+            FocusScorer().score(segments: AppUsageSnapshot(archive: f.usage).sessions, activity: .active,
+                                window: (moment.addingTimeInterval(-FocusConstants.focusWindow), moment))
         }
 
         var began: Date? { f.engine.state == .idle ? nil : f.engine.sessionStartDate }
         var work: [SessionRecord] { f.engine.archive.records.filter { $0.workType != .breakTime } }
 
-        func use(_ app: String, minutes: Double) {
+        /// `looking`: false for a stretch that ends before the detector's next look.
+        func use(_ app: String, minutes: Double, looking: Bool = true) {
             var visit = AppUsageSession(bundleID: app, appName: app, start: f.clock.value, end: f.clock.value)
             f.engine.transition(on: .appActivated(bundleID: app, name: app))
-            look()
+            if looking { look() }
             var left = minutes * 60
             while left > 0 {
                 let step = min(10, left)
@@ -59,7 +72,7 @@ enum Pro147AutomaticChecks: CheckSuite {
                 left -= step
                 visit.end = f.clock.value
                 f.usage.checkpoint(visit)
-                look()
+                if looking { look() }
             }
         }
 
@@ -76,8 +89,7 @@ enum Pro147AutomaticChecks: CheckSuite {
                 ? scorer.startScore(segments: usage.sessions, activity: .active, at: moment,
                                     lookBack: detector.startDwell + FocusConstants.focusWindow,
                                     notBefore: resuming ? nil : f.store.recordedUntil(moment))
-                : scorer.score(segments: usage.sessions, activity: .active,
-                               window: (moment.addingTimeInterval(-FocusConstants.focusWindow), moment))
+                : recent(at: moment)
             let decision = detector.evaluate(score: score, at: moment, sessionRunning: engine.state != .idle,
                                              sessionWasAutoStarted: engine.activeIsAuto,
                                              enginePaused: engine.state.isPaused)

@@ -88,6 +88,11 @@ extension SessionEngine {
     /// §3.1 rows for `.running`.
     func transitionFromRunning(on event: SessionEvent) -> Bool? {
         var forceEmit = false
+        switch event {
+        case .awayBegan(_, let startedAt): leaveOutTripUnderWay(until: startedAt)
+        case .manualPause, .markedAway: leaveOutTripUnderWay()
+        default: break
+        }
         switch (state, event) {
 
         // .running

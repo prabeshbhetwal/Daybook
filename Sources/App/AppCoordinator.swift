@@ -300,6 +300,23 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         evaluateRewards(score: score, at: moment, usageSnapshot: usageSnapshot)
     }
 
+    /// The detector's own answer to whether a trip to another app is too long
+    /// to be saved with the session it is running, for a Stop, a lock or a quit
+    /// that comes before its next look.
+    private func tripUnderWay(at moment: Date) -> Date? {
+        guard engine.store.usesFocusDetector, engine.activeProvenance.origin != .rule,
+              !(store.isAgentActivelyWorking && engine.store.agentQuietPolicy.keepsSessionRunning) else { return nil }
+        tracker.flush()
+        guard let sessions = store.effectiveUsageSnapshot?.sessions else { return nil }
+        let scorer = FocusScorer(
+            purposeOverrides: engine.store.purposeOverrides,
+            allowQuietFocusedApps: engine.store.autoSessionsIncludeQuietReading,
+            watchedApps: store.currentWatchedApps)
+        let score = scorer.score(segments: sessions, activity: density.activity,
+                                 window: (moment.addingTimeInterval(-FocusConstants.focusWindow), moment))
+        return detector.tripUnderWay(score: score, at: moment)
+    }
+
     /// Ends the session of a rule the person has just deleted, once there is
     /// someone to tell. Asked only after an edit to the rules.
     @MainActor private func endSessionOfDeletedRuleIfNeeded(absent: Bool) {
@@ -705,6 +722,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         PurposeMap.opensWebLinks = { AppCategoryReader.shared.isBrowser($0) }
         store.attach(tracker: tracker, usage: usage)
 
+        engine.tripUnderWay = { [weak self] in self?.tripUnderWay(at: $0) }
+
         // Restore still precedes frontmost activation, so the app in front
         // is told to the session that was running rather than to none.
         // Launched behind a lock, asleep, on a break, during Step Away, or in
@@ -1029,6 +1048,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // The beat in progress is written, not dropped with up to 29 seconds.
         store.endBeatRecording(at: store.now())
         store.heartbeatPomodoro()
+        engine.leaveOutTripUnderWay()
         engine.persist()
         tracker.suspend()
         agentActivity.shutdown()
@@ -1356,6 +1376,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         monitor.onWillPowerOff = { [weak self] in
             self?.powerOffAnnouncedAt = Date()
             self?.store.heartbeatPomodoro()
+            self?.engine.leaveOutTripUnderWay()
             self?.engine.persist()
             self?.tracker.suspend()
         }
