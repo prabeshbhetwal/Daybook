@@ -20,8 +20,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # GitHub's Mac machines can be short for hours. Runs take turns between the
+  # pools; a commit line "Runner: xcode-27" picks one.
+  pick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+          NUMBER: ${{ github.run_number }}
+        run: |
+          pools=(macos-26 xcode-27 macos-15)
+          runner="$(sed -n 's/^Runner: *//p' <<<"$MESSAGE" | tail -1)"
+          case "$runner" in
+            macos-26|xcode-27|macos-15) ;;
+            *) runner="${pools[$((NUMBER % 3))]}" ;;
+          esac
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+
   quick:
-    runs-on: macos-26
+    needs: pick
+    runs-on: ${{ needs.pick.outputs.runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
