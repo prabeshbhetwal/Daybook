@@ -54,13 +54,13 @@ extension SettingsHelpText {
     static let aiCodingTools: [HelpEntry] = [
         HelpEntry("Watch AI coding tools", """
             Shows in the menu bar when an AI coding tool is working or waiting for your approval or reply. \
-            Waiting time never adds to or takes away from your own coding time. Turning this off disconnects \
-            every tool cleanly.
+            Waiting time never adds to or takes away from your own coding time. Turning this off takes Daybook’s \
+            entry out of every tool, and says so here if a tool’s settings file could not be changed.
             """),
         HelpEntry("Connected tools", """
             Choose Tools lets you pick which coding tools on this Mac Daybook connects to automatically. \
             Daybook adds a small read-only observer to each tool you tick and never reads your prompts, code \
-            or replies.
+            or replies. It keeps project names, and scrambled markers in place of folder paths and session IDs.
             """),
         HelpEntry("Manual setup & other tools", """
             For tools launched by another app, such as Codex App Server or Pi, where automatic setup is not \

@@ -118,6 +118,19 @@ final class AgentActivityModel: ObservableObject {
     private var nextPruneRetryMonotonic: TimeInterval?
     private(set) var pruneAttemptCount = 0
     private var lastTickSecond: Int = 0
+
+    /// Agent work seen while no session runs, one stretch per source.
+    private struct OutsideRun {
+        let id = UUID()
+        let name: String
+        let start: Date
+        var last: Date
+    }
+    /// Files the setup message's simple pings, which don't name their tool.
+    static let pingAdapterID = "agent-ping"
+    private var outsideRuns: [String: OutsideRun] = [:]
+    /// When the current time without a session began; pings before it were the session's.
+    private var outsideSince: Date?
     private var calendarObserver: NSObjectProtocol?
 
     @Published private(set) var enabledAdapterIDs: Set<String>
@@ -243,8 +256,14 @@ final class AgentActivityModel: ObservableObject {
         }
 
         if let installer {
-            if !enabled.subtracting([AgentAdapterRegistry.t3CodeID]).isEmpty {
-                _ = installer.stageBundledHelpers()
+            if !enabled.subtracting([AgentAdapterRegistry.t3CodeID]).isEmpty,
+               case .success = installer.stageBundledHelpers() {
+                for descriptor in AgentAdapterRegistry.descriptors
+                where descriptor.supportsAutomaticSetup && enabled.contains(descriptor.id) {
+                    if case .failure(let error) = installer.upgradeEarlierHooks(adapterID: descriptor.id) {
+                        Diagnostics.log("could not update the \(descriptor.id) hooks: \(error)")
+                    }
+                }
             }
             self.detectedTools = installer.detectAll()
         }
@@ -476,10 +495,7 @@ final class AgentActivityModel: ObservableObject {
                 preferences.setEnabled(true, for: candidate.id)
             } else {
                 let wasActive = enabledAdapterIDs.contains(candidate.id) || candidate.alreadyConfigured
-                if wasActive, let installer {
-                    _ = installer.uninstall(adapterID: candidate.id)
-                }
-                errors.removeValue(forKey: candidate.id)
+                errors[candidate.id] = wasActive ? removeObserver(from: candidate.id) : nil
                 preferences.setEnabled(false, for: candidate.id)
                 engine.clearLiveState(forAdapterID: candidate.id)
             }
@@ -500,16 +516,17 @@ final class AgentActivityModel: ObservableObject {
     /// all auto-configured tools and unlinking the local Unix socket.
     func turnOffAll() {
         let autoIDs = AgentAdapterRegistry.descriptors.filter(\.supportsAutomaticSetup).map(\.id)
+        var errors: [String: String] = [:]
         for id in autoIDs {
             if let installer, enabledAdapterIDs.contains(id) || installer.isConfigured(adapterID: id) {
-                _ = installer.uninstall(adapterID: id)
+                errors[id] = removeObserver(from: id)
             }
         }
         for id in enabledAdapterIDs {
             preferences.setEnabled(false, for: id)
             engine.clearLiveState(forAdapterID: id)
         }
-        installErrors = [:]
+        installErrors = errors
         resetT3Presence()
         enabledAdapterIDs = []
         engine.enabledAdapterIDs = []
@@ -517,6 +534,29 @@ final class AgentActivityModel: ObservableObject {
         refreshDetectedTools()
         syncReceiverState()
         publishState()
+    }
+
+    /// Turns one tool off. Daybook stops listening either way; what it could
+    /// not take out of the tool's own settings stays in `installErrors`.
+    func disconnect(_ id: String) {
+        let failure = AgentAdapterRegistry.descriptor(for: id)?.supportsAutomaticSetup == true
+            ? removeObserver(from: id) : nil
+        setAdapterEnabled(false, id: id)
+        installErrors[id] = failure
+        refreshDetectedTools()
+    }
+
+    /// Why Daybook's entry is still in the tool's settings, or nil once it is gone.
+    private func removeObserver(from id: String) -> String? {
+        guard let installer, case .failure(let error) = installer.uninstall(adapterID: id),
+              installer.mentionsHelper(id) else { return nil }
+        Diagnostics.log("could not disconnect \(id): \(error)")
+        return error.plainDisconnectMessage
+    }
+
+    /// Tools that are off but still hold Daybook's entry.
+    var failedDisconnects: [AgentAdapterDescriptor] {
+        AgentAdapterRegistry.descriptors.filter { installErrors[$0.id] != nil && !enabledAdapterIDs.contains($0.id) }
     }
     #endif
 
@@ -619,6 +659,8 @@ final class AgentActivityModel: ObservableObject {
         let clearMoment = now()
         let effectiveClearMoment = max(engine.historyClearedAt ?? .distantPast, clearMoment)
         bumpClearGeneration()
+        outsideRuns = [:]
+        outsideSince = nil
 
         engine.clearRecordedIntervals(at: effectiveClearMoment)
         defer {
@@ -703,8 +745,63 @@ final class AgentActivityModel: ObservableObject {
         }
     }
 
-    /// Samples only during a live focus session, using the existing presence
-    /// tick. SQLite is read off the main thread and a late answer cannot
+    /// Follows agent work while no session runs, so Agent History can show it.
+    /// Sessions keep their own agent lane, so this waits while one runs.
+    /// Connected tools already record themselves; a ping beside one is the same work.
+    func noteWorkOutsideSession(ping: Date?, t3Working: Bool, recording: Bool, at moment: Date) {
+        guard recording else {
+            closeOutsideRuns()
+            outsideSince = nil
+            return
+        }
+        let since = outsideSince ?? moment
+        outsideSince = since
+        closeOutsideRuns { moment.timeIntervalSince($0.last) > AgentPresence.window }
+        if t3Working { extendOutsideRun(AgentAdapterRegistry.t3CodeID, name: "T3 Code", to: moment) }
+        let toolAtWork = engine.latestWorkingObservation.map {
+            (0...AgentPresence.window).contains(moment.timeIntervalSince($0))
+        } ?? false
+        if let ping, ping >= since, ping <= moment, !toolAtWork {
+            extendOutsideRun(Self.pingAdapterID, name: "Agent", to: ping)
+        }
+    }
+
+    private func extendOutsideRun(_ id: String, name: String, to signal: Date) {
+        if var run = outsideRuns[id], signal.timeIntervalSince(run.last) <= AgentPresence.window {
+            run.last = max(run.last, signal)
+            outsideRuns[id] = run
+        } else {
+            outsideRuns[id] = OutsideRun(name: name, start: signal, last: signal)
+        }
+    }
+
+    private func closeOutsideRuns(where isOver: (OutsideRun) -> Bool = { _ in true }) {
+        let over = outsideRuns.filter { isOver($0.value) }
+        guard !over.isEmpty else { return }
+        for (id, run) in over {
+            outsideRuns[id] = nil
+            engine.record(interval(of: run, id: id))
+        }
+        publishState()
+    }
+
+    private func interval(of run: OutsideRun, id: String) -> AgentActivityInterval {
+        AgentActivityInterval(
+            id: run.id,
+            sessionKey: AgentSessionKey(adapterID: id, provider: id, mode: .unknown,
+                                        sourceInstance: "daybook", sessionID: "outside-session"),
+            providerDisplayName: run.name, adapterID: id, kind: .working, certainty: .confirmed,
+            start: run.start, end: run.last, workspace: nil)
+    }
+
+    /// Everything known about agents up to `moment`, named the way the archive
+    /// names it so live and stored work in one project add up together.
+    func liveIntervals(at moment: Date) -> [AgentActivityInterval] {
+        let open = outsideRuns.filter { $0.value.last > $0.value.start }.map { interval(of: $0.value, id: $0.key) }
+        return archive.anonymized(engine.intervals(at: moment) + open)
+    }
+
+    /// Samples on the existing presence tick, during a session or outside one. SQLite is read off the main thread and a late answer cannot
     /// revive evidence cleared by a lock, sleep, or a disabled connection.
     func t3WorkingSince(at moment: Date, observe: Bool) -> Date? {
         #if !MAS_BUILD
@@ -807,6 +904,8 @@ final class AgentActivityModel: ObservableObject {
 
     func handleSleepWake() {
         resetT3Presence()
+        closeOutsideRuns()
+        outsideSince = nil
         guard !enabledAdapterIDs.isEmpty else { return }
         engine.handleSleepWake(at: now())
         publishState()
@@ -818,6 +917,7 @@ final class AgentActivityModel: ObservableObject {
     }
 
     func shutdown() {
+        closeOutsideRuns()
         #if !MAS_BUILD
         resetT3Presence()
         receiver?.stop()
@@ -833,7 +933,7 @@ final class AgentActivityModel: ObservableObject {
         guard let bounds = SessionRecord.dayBounds(day, calendar: calendar()) else { return .empty }
         let window = DateInterval(start: bounds.start, end: bounds.end)
         let archived = archive.intervals(in: window)
-        let live = engine.intervals(at: now()).filter { $0.start < window.end && $0.end > window.start }
+        let live = liveIntervals(at: now()).filter { $0.start < window.end && $0.end > window.start }
         var byID: [UUID: AgentActivityInterval] = [:]
         for item in archived { byID[item.id] = item }
         for item in live { byID[item.id] = item }
