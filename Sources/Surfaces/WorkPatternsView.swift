@@ -1,225 +1,463 @@
 import SwiftUI
 
-/// Standalone scroll view of local work patterns. The coordinator places it
-/// in the workspace sheet. Figures come from `SessionStore.workPatternsSnapshot`;
-/// lengths change only when the person adopts a suggestion.
+/// The Insights page: four headline figures, then a card for each question the
+/// record can answer. A card shows its picture and one short line; what the
+/// figures cover and how they are worked out wait behind its circled "i".
+/// Figures come from `SessionStore.workPatternsSnapshot`; focus and break
+/// lengths change only when the person takes a suggestion.
 struct WorkPatternsView: View {
     @ObservedObject var store: SessionStore
     @ObservedObject var settings: SettingsModel
+    @StateObject private var tips = TipCenter()
+
+    private static let span = WorkPatterns.lookbackWorkingDays
+    private static let compared = WorkPatterns.comparisonWorkingDays
 
     var body: some View {
         let snapshot = store.workPatternsSnapshot()
         ScrollView {
-            VStack(alignment: .leading, spacing: Tokens.Space.l) {
-                header
-                coverageSection(snapshot)
-                windowsSection(snapshot)
-                interruptionsSection(snapshot)
-                suggestionsSection(snapshot)
-                experimentSection(snapshot)
-                if let note = snapshot.sidecarNote {
-                    Text(note)
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                if snapshot.coverage.focusSeconds > 0 {
+                    spanLine(snapshot)
+                    figures(snapshot)
+                    InsightRow {
+                        dayCard(snapshot)
+                        categoryCard(snapshot)
+                    }
+                    InsightRow {
+                        hourCard(snapshot)
+                        weekCard(snapshot)
+                    }
+                    InsightRow {
+                        stretchCard(snapshot)
+                        pauseCard(snapshot)
+                    }
+                } else {
+                    EmptyState("Your patterns appear here",
+                               detail: "Finish a focus session on a working day and its charts start to fill in.",
+                               icon: "chart.bar.xaxis")
                 }
-                if let error = snapshot.mutationError {
-                    Text(error)
+                experimentCard(snapshot)
+                ForEach([snapshot.sidecarNote, snapshot.mutationError].compactMap { $0 }, id: \.self) { note in
+                    Label(note, systemImage: "exclamationmark.triangle")
                         .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
+                        .foregroundStyle(StoryStyle.attentionInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(Tokens.Space.xl)
+            .padding(.horizontal, Tokens.Space.xl)
+            .padding(.vertical, Tokens.Space.l)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .tipLayer(tips)
         .background(StoryStyle.canvas)
         .zoomRoot()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Work patterns")
+        .accessibilityLabel("Insights")
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            Text("Work patterns")
-                .font(Tokens.Typography.title)
-                .accessibilityAddTraits(.isHeader)
-            Text("Recorded focus windows, pause rates and optional length suggestions. Daybook calculates these on your Mac. Backups include saved experiments.")
-                .font(Tokens.Typography.body)
+    // MARK: - What the page covers
+
+    private func spanLine(_ snapshot: WorkPatterns.Snapshot) -> some View {
+        let coverage = snapshot.coverage
+        var help = [
+            HelpEntry("Days", coverage.spanNote + " Weekends are left out."),
+            HelpEntry("Pauses", coverage.pauseCoverageNote)
+        ]
+        if coverage.liveFocusContributed {
+            help.append(HelpEntry("Running session",
+                                  "Its focus is counted now. Its pauses join once the session is saved."))
+        }
+        help.append(HelpEntry("Privacy", "Daybook works these out on your Mac. Backups include saved experiments."))
+        return HStack(spacing: Tokens.Space.xs) {
+            Text("Last \(Self.span) working days")
+                .font(Tokens.Typography.rowTitle)
+            Text("· focus on \(coverage.workingDaysWithFocus)")
+                .font(Tokens.Typography.control)
                 .foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
+            InfoMark(title: "These Figures", entries: help)
+            Spacer(minLength: 0)
         }
     }
 
-    private func coverageSection(_ snapshot: WorkPatterns.Snapshot) -> some View {
-        section(title: "Coverage") {
-            Text(snapshot.coverage.spanNote)
-                .font(Tokens.Typography.body)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel(DurationText.spoken(in: snapshot.coverage.spanNote))
-            Text(snapshot.coverage.pauseCoverageNote)
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
-            if snapshot.coverage.liveFocusContributed {
-                Text("The running session is included in focus totals. Its pauses join the rates after the session is saved.")
+    // MARK: - Headline figures
+
+    private struct Figure: Identifiable {
+        var symbol: String
+        var title: String
+        var value: String
+        var note: String
+        var id: String { title }
+    }
+
+    private func figures(_ snapshot: WorkPatterns.Snapshot) -> some View {
+        let figures = Self.figures(snapshot)
+        let width = 176.zoomed
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: Tokens.Space.m) {
+                ForEach(figures) { figure in
+                    tile(figure).frame(minWidth: width, idealWidth: width, maxWidth: .infinity)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: Tokens.Space.m) {
+                ForEach([0, 2], id: \.self) { start in
+                    HStack(spacing: Tokens.Space.m) {
+                        ForEach(figures[start..<(start + 2)]) { tile($0) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func tile(_ figure: Figure) -> some View {
+        InsightFigure(symbol: figure.symbol, title: figure.title, value: figure.value, note: figure.note)
+    }
+
+    private static func figures(_ snapshot: WorkPatterns.Snapshot) -> [Figure] {
+        let charts = snapshot.charts
+        let recent = snapshot.interruptions.recentWorkingDays.perFocusHour
+        let previous = snapshot.interruptions.previousWorkingDays.perFocusHour
+        let stretches = snapshot.suggestions.stretchCount
+        return [
+            Figure(symbol: "target", title: "Focus per day",
+                   value: charts.focusPerDay.map(DurationText.compact) ?? "–",
+                   note: charts.focusPerDayChange.map(changeNote) ?? "on days with focus"),
+            Figure(symbol: "sun.max", title: "Best hours",
+                   value: snapshot.windows.strongest?.title ?? "Not yet",
+                   note: snapshot.windows.strongest.map {
+                       "\(DurationText.percent($0.focusSeconds / max(1, $0.spanFocusSeconds))) of your focus"
+                   } ?? bestHoursWait(snapshot.coverage)),
+            Figure(symbol: "arrow.left.and.right", title: "Typical stretch",
+                   value: snapshot.suggestions.medianStretchSeconds.map(DurationText.compact) ?? "Not yet",
+                   note: stretches == 0 ? "needs exact pause times"
+                       : "without a pause, from \(stretches) \(stretches == 1 ? "stretch" : "stretches")"),
+            Figure(symbol: "pause.circle", title: "Pauses per hour",
+                   value: recent.map { DurationText.oneDecimal($0) } ?? "Not yet",
+                   note: recent == nil ? "needs \(WorkPatterns.minimumTrustedSessionsForRate) sessions in \(compared) days"
+                       : previous.map { "was \(DurationText.oneDecimal($0)) the \(compared) days before" }
+                           ?? "in the last \(compared) working days")
+        ]
+    }
+
+    private static func changeNote(_ change: TimeInterval) -> String {
+        guard abs(change) >= 60 else { return "steady over the last \(compared * 2) days" }
+        return "\(DurationText.compact(abs(change))) \(change > 0 ? "more" : "less") than the \(compared) days before"
+    }
+
+    /// Why there are no best hours yet, in one line.
+    private static func bestHoursWait(_ coverage: WorkPatterns.Coverage) -> String {
+        let needed = WorkPatterns.minimumWorkingDaysWithFocus
+        return coverage.workingDaysWithFocus < needed
+            ? "after focus on \(needed) working days, \(coverage.workingDaysWithFocus) so far"
+            : "after \(DurationText.compact(WorkPatterns.minimumFocusSeconds)) of focus"
+    }
+
+    // MARK: - Where the focus went
+
+    private func dayCard(_ snapshot: WorkPatterns.Snapshot) -> some View {
+        InsightCard(title: "Focus by Day", help: [
+            HelpEntry("Bars", "Each working day’s recorded focus. Today is paler because it isn’t over."),
+            HelpEntry("Line", "Your average on days that have focus, leaving today out.")
+        ]) {
+            DayFocusBars(days: snapshot.charts.days, average: snapshot.charts.focusPerDay)
+            if let average = snapshot.charts.focusPerDay {
+                keyLine("Average \(DurationText.compact(average))") {
+                    Rectangle().fill(StoryStyle.supportingInk).frame(width: 14.zoomed, height: 1)
+                }
+            }
+        }
+    }
+
+    private func categoryCard(_ snapshot: WorkPatterns.Snapshot) -> some View {
+        InsightCard(title: "Focus by Category") {
+            FocusShareRing(shares: snapshot.charts.categories, total: snapshot.coverage.focusSeconds)
+                .frame(maxHeight: .infinity)
+        }
+    }
+
+    // MARK: - When it happens
+
+    private func hourCard(_ snapshot: WorkPatterns.Snapshot) -> some View {
+        let window = snapshot.windows.strongest
+        return InsightCard(title: "Time of Day", help: [
+            HelpEntry("Bars", "All the focus recorded in each clock hour over these \(Self.span) working days."),
+            HelpEntry("Best hours", "The two neighbouring hours with the most focus. "
+                      + (window?.sentence ?? snapshot.windows.withheldReason ?? ""))
+        ]) {
+            Self.hourBars(snapshot.windows.hourFocusSeconds,
+                          highlight: window.map { $0.startHour..<$0.endHour }, height: 112.zoomed)
+            if let window {
+                keyLine("Best hours, \(window.title)") { swatch(StoryStyle.focus) }
+            }
+        }
+    }
+
+    private func weekCard(_ snapshot: WorkPatterns.Snapshot) -> some View {
+        InsightCard(title: "Your Week", help: [
+            HelpEntry("Squares", "Each square is one hour of one weekday. The stronger its colour, the more focus it held across these \(Self.span) working days.")
+        ]) {
+            WeekFocusMap(weekdayHours: snapshot.charts.weekdayHours)
+        }
+    }
+
+    // MARK: - How it runs
+
+    private func stretchCard(_ snapshot: WorkPatterns.Snapshot) -> some View {
+        let suggestions = snapshot.suggestions
+        return InsightCard(title: "Focus Stretches", help: [
+            HelpEntry("Bars", "How many times you focused for that long before a pause. The strongest bar holds your typical stretch."),
+            HelpEntry("Suggested lengths", suggestions.sentence),
+            HelpEntry("Your lengths", snapshot.currentRhythmNote)
+        ]) {
+            if suggestions.stretchCount > 0 {
+                StretchBars(bins: snapshot.charts.stretches, median: suggestions.medianStretchSeconds)
+            } else {
+                Text("No stretch has exact pause times yet.")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
+            }
+            lengths(snapshot)
+        }
+    }
+
+    /// The lengths in force beside the ones the record suggests. The choice is
+    /// offered only while the two differ.
+    @ViewBuilder
+    private func lengths(_ snapshot: WorkPatterns.Snapshot) -> some View {
+        if let focus = snapshot.suggestions.focusMinutes, let rest = snapshot.suggestions.breakMinutes {
+            let differs = focus != snapshot.currentFocusMinutes || rest != snapshot.currentBreakMinutes
+            Divider()
+            HStack(spacing: Tokens.Space.l) {
+                lengthPair("Now", focus: snapshot.currentFocusMinutes, rest: snapshot.currentBreakMinutes)
+                if differs {
+                    Image(systemName: "arrow.right")
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .accessibilityHidden(true)
+                    lengthPair("Suggested", focus: focus, rest: rest)
+                }
+                Spacer(minLength: 0)
+                if !differs {
+                    Label("Matches how you work", systemImage: "checkmark")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.successInk)
+                }
+            }
+            if differs {
+                HStack(spacing: Tokens.Space.m) {
+                    Button("Use Suggested") { store.adoptWorkPatternsSuggestions(settings: settings) }
+                        .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                        .help("Set your Custom rhythm to \(focus) minutes of focus and \(rest) minutes of break")
+                        .accessibilityHint("Writes the suggested focus and break lengths into the default Custom rhythm. Pomodoro lengths stay as they are.")
+                    if snapshot.keptFixedDurations {
+                        Text("Keeping yours for now")
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                    } else {
+                        Button("Keep Mine") { store.keepWorkPatternsDurations() }
+                            .buttonStyle(StoryLinkStyle())
+                            .accessibilityHint("Leaves focus and break lengths unchanged.")
+                    }
+                }
             }
         }
     }
 
-    private func windowsSection(_ snapshot: WorkPatterns.Snapshot) -> some View {
-        section(title: "Strongest focus windows") {
-            Self.hourBars(snapshot.windows.hourFocusSeconds)
-            if let window = snapshot.windows.strongest {
-                Text(window.sentence)
-                    .font(Tokens.Typography.heading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(DurationText.spoken(in: window.sentence))
-            } else if let reason = snapshot.windows.withheldReason {
-                Text(reason)
-                    .font(Tokens.Typography.body)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(DurationText.spoken(in: reason))
-            }
-            Text("The window is the two neighbouring clock hours with the most recorded focus in the last \(WorkPatterns.lookbackWorkingDays) working days.")
-                .font(Tokens.Typography.body)
+    private func lengthPair(_ title: String, focus: Int?, rest: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 3.zoomed) {
+            Text(title)
+                .font(Tokens.Typography.caption)
                 .foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(focus.map { "\($0) / \(rest ?? 0) min" } ?? "Not fixed")
+                .font(Tokens.Typography.heading)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(focus.map { "\($0) minutes of focus, \(rest ?? 0) minutes of break" } ?? "No fixed length")
     }
 
-    private func interruptionsSection(_ snapshot: WorkPatterns.Snapshot) -> some View {
+    private func pauseCard(_ snapshot: WorkPatterns.Snapshot) -> some View {
         let reading = snapshot.interruptions
-        return section(title: "Interruption patterns") {
-            labelledRate("Last \(WorkPatterns.comparisonWorkingDays) working days", reading.recentWorkingDays)
-            labelledRate("Previous \(WorkPatterns.comparisonWorkingDays) working days", reading.previousWorkingDays)
-            if snapshot.windows.strongest != nil {
-                labelledRate("Inside the strongest window", reading.inStrongestWindow)
-                labelledRate("Outside the strongest window", reading.outsideStrongestWindow)
-            }
-            Text("Recorded breaks: \(reading.recordedBreaksRecent) in the last \(WorkPatterns.comparisonWorkingDays) working days, \(reading.recordedBreaksPrevious) in the previous \(WorkPatterns.comparisonWorkingDays).")
-                .font(Tokens.Typography.body)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(reading.coverageNote)
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(reading.comparisonNote)
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
+        let time = [("Last \(Self.compared) days", reading.recentWorkingDays, true),
+                    ("\(Self.compared) days before", reading.previousWorkingDays, false)]
+        let place = snapshot.windows.strongest == nil ? [] :
+            [("In best hours", reading.inStrongestWindow, true),
+             ("Other hours", reading.outsideStrongestWindow, false)]
+        let peak = (time + place).compactMap { $0.1.perFocusHour }.max() ?? 1
+        func rows(_ rates: [(String, WorkPatterns.Rate, Bool)]) -> [ComparisonBars.Row] {
+            rates.map { ComparisonBars.Row(name: $0.0, value: $0.1.perFocusHour, isMain: $0.2, detail: $0.1.sentence) }
         }
-    }
-
-    private func suggestionsSection(_ snapshot: WorkPatterns.Snapshot) -> some View {
-        section(title: "Focus and break lengths") {
-            Text(snapshot.currentRhythmNote)
-                .font(Tokens.Typography.body)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(snapshot.suggestions.sentence)
-                .font(Tokens.Typography.body)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel(DurationText.spoken(in: snapshot.suggestions.sentence))
-            if snapshot.keptFixedDurations {
-                Text("You chose to keep the current lengths.")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
+        return InsightCard(title: "Pauses per Focus Hour", help: [
+            HelpEntry("Bars", "How often focus stopped for a pause, for each hour of focus. Shorter means fewer stops."),
+            HelpEntry("What counts", reading.coverageNote),
+            HelpEntry("Reading it", reading.comparisonNote)
+        ]) {
+            ComparisonBars(rows: rows(time), peak: peak)
+            if !place.isEmpty {
+                Divider()
+                ComparisonBars(rows: rows(place), peak: peak)
             }
+            Divider()
             HStack(spacing: Tokens.Space.s) {
-                Button("Adopt suggested lengths") {
-                    store.adoptWorkPatternsSuggestions(settings: settings)
-                }
-                .disabled(snapshot.suggestions.focusMinutes == nil || snapshot.suggestions.breakMinutes == nil)
-                .accessibilityHint("Writes the suggested focus and break lengths into the default Custom rhythm. Pomodoro lengths stay as they are.")
-                Button("Keep current lengths") {
-                    store.keepWorkPatternsDurations()
-                }
-                .accessibilityHint("Leaves focus and break lengths unchanged.")
+                Image(systemName: "cup.and.saucer")
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityHidden(true)
+                Text("\(reading.recordedBreaksRecent) \(reading.recordedBreaksRecent == 1 ? "break" : "breaks") in the last \(Self.compared) days, \(reading.recordedBreaksPrevious) in the \(Self.compared) before")
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .font(Tokens.Typography.body)
         }
     }
 
-    private func experimentSection(_ snapshot: WorkPatterns.Snapshot) -> some View {
+    // MARK: - Trying a change
+
+    private func experimentCard(_ snapshot: WorkPatterns.Snapshot) -> some View {
         let experiment = snapshot.experiment
-        return section(title: "Five-working-day experiment") {
-            Text(experiment.statusSentence)
-                .font(Tokens.Typography.body)
-                .fixedSize(horizontal: false, vertical: true)
-            if let baseline = experiment.baselineSettings {
-                Text(baselineLine(baseline))
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if experiment.phase == .running || experiment.phase == .readyToReview {
-                Text("\(experiment.workingDaysElapsed) of \(experiment.workingDaysRequired) working days.")
-                    .font(Tokens.Typography.body)
-            }
-            if let review = experiment.review, experiment.phase == .readyToReview || experiment.phase == .reviewed {
-                Text(review.sentence)
-                    .font(Tokens.Typography.body)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(DurationText.spoken(in: review.sentence))
-            }
-            HStack(spacing: Tokens.Space.s) {
-                if experiment.phase == .idle || experiment.phase == .cancelled || experiment.phase == .reviewed {
-                    Button("Start experiment") {
+        var help = [HelpEntry("How it works", experiment.statusSentence)]
+        if let baseline = experiment.baselineSettings {
+            help.append(HelpEntry("Lengths at the start", Self.lengthsAtStart(baseline)))
+        }
+        if experiment.review != nil {
+            help.append(HelpEntry("Reading it", "The two spans sit side by side. They don’t show that the change caused a difference."))
+        }
+        return InsightCard(title: "Five-Day Experiment", help: help) {
+            switch experiment.phase {
+            case .idle, .cancelled, .reviewed:
+                if experiment.phase == .reviewed, let review = experiment.review {
+                    comparison(review)
+                }
+                HStack(spacing: Tokens.Space.l) {
+                    Text(experiment.phase == .reviewed
+                         ? "Try something else for another \(WorkPatterns.experimentWorkingDays) working days."
+                         : "Change one habit for \(WorkPatterns.experimentWorkingDays) working days, then see the before and after side by side.")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button(experiment.phase == .reviewed ? "Start Another" : "Start") {
                         store.startWorkPatternsExperiment()
                     }
+                    .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                    .accessibilityLabel("Start experiment")
                     .accessibilityHint("Stores a baseline from the previous five working days. Lengths stay unchanged.")
                 }
-                if experiment.phase == .readyToReview {
-                    Button("Review baseline") {
-                        store.markWorkPatternsExperimentReviewed()
-                    }
-                    .accessibilityHint("Shows the stored baseline beside the experiment span. Lengths stay unchanged.")
+            case .running:
+                HStack(spacing: Tokens.Space.l) {
+                    DayProgressMarks(done: experiment.workingDaysElapsed, total: experiment.workingDaysRequired)
+                    Text("Day \(experiment.workingDaysElapsed) of \(experiment.workingDaysRequired)")
+                        .font(Tokens.Typography.rowTitle)
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 0)
+                    cancelExperiment("Cancel")
                 }
-                if experiment.phase == .running || experiment.phase == .readyToReview {
-                    Button("Cancel experiment") {
-                        store.cancelWorkPatternsExperiment()
-                    }
-                    .accessibilityHint("Stops the experiment and leaves lengths unchanged.")
+            case .readyToReview:
+                if let review = experiment.review { comparison(review) }
+                HStack(spacing: Tokens.Space.l) {
+                    Button("Keep Comparison") { store.markWorkPatternsExperimentReviewed() }
+                        .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                        .accessibilityHint("Saves the stored baseline beside the experiment span. Lengths stay unchanged.")
+                    cancelExperiment("Discard")
                 }
             }
         }
     }
 
-    private func baselineLine(_ baseline: WorkPatterns.SettingsBaseline) -> String {
-        let focus = baseline.focusMinutes.map { "\($0) min focus" } ?? "no fixed focus length"
-        let brk = baseline.breakMinutes.map { "\($0) min break" } ?? "no fixed break length"
-        return "Stored baseline lengths: \(baseline.breakPreset), \(focus), \(brk). Pomodoro \(baseline.pomodoroPreset) \(baseline.pomodoroFocusMinutes)/\(baseline.pomodoroBreakMinutes)."
+    private func cancelExperiment(_ title: String) -> some View {
+        Button(title) { store.cancelWorkPatternsExperiment() }
+            .buttonStyle(StoryLinkStyle())
+            .accessibilityLabel("\(title) experiment")
+            .accessibilityHint("Stops the experiment and leaves lengths unchanged.")
     }
 
-    private func labelledRate(_ title: String, _ rate: WorkPatterns.Rate) -> some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            Text(title)
-                .font(Tokens.Typography.label)
-            Text(rate.sentence)
-                .font(Tokens.Typography.body)
-                .fixedSize(horizontal: false, vertical: true)
+    private func comparison(_ review: WorkPatterns.ExperimentReview) -> some View {
+        let before = review.baseline, during = review.current
+        func rate(_ metrics: WorkPatterns.MetricsBaseline) -> String {
+            metrics.pausesPerFocusHour.map { DurationText.oneDecimal($0) } ?? "–"
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(DurationText.spoken(in: "\(title). \(rate.sentence)"))
+        func stretch(_ metrics: WorkPatterns.MetricsBaseline) -> String {
+            metrics.medianStretchSeconds.map(DurationText.compact) ?? "–"
+        }
+        let figures = [
+            ("Focus", DurationText.compact(before.focusSeconds), DurationText.compact(during.focusSeconds)),
+            ("Days with focus", "\(before.workingDaysWithFocus)", "\(during.workingDaysWithFocus)"),
+            ("Typical stretch", stretch(before), stretch(during)),
+            ("Pauses per hour", rate(before), rate(during)),
+            ("Breaks", "\(before.recordedBreakCount)", "\(during.recordedBreakCount)")
+        ]
+        return HStack(alignment: .top, spacing: Tokens.Space.m) {
+            ForEach(figures, id: \.0) { name, was, now in
+                VStack(alignment: .leading, spacing: 3.zoomed) {
+                    Text(name)
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .lineLimit(1)
+                    Text(now)
+                        .font(Tokens.Typography.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text("was \(was)")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(DurationText.spoken(in: review.sentence))
     }
 
-    static func hourBars(_ hours: [TimeInterval]) -> some View {
+    private static func lengthsAtStart(_ baseline: WorkPatterns.SettingsBaseline) -> String {
+        let focus = baseline.focusMinutes.map { "\($0) minutes of focus" } ?? "no fixed focus length"
+        let rest = baseline.breakMinutes.map { "\($0) minutes of break" } ?? "no fixed break length"
+        return "\(focus), \(rest). Pomodoro \(baseline.pomodoroFocusMinutes) and \(baseline.pomodoroBreakMinutes)."
+    }
+
+    // MARK: - Pieces
+
+    /// One line under a chart that names a mark in it.
+    private func keyLine<Mark: View>(_ text: String, @ViewBuilder mark: () -> Mark) -> some View {
+        HStack(spacing: Tokens.Space.s) {
+            mark().accessibilityHidden(true)
+            Text(text)
+        }
+        .font(Tokens.Typography.body)
+        .foregroundStyle(StoryStyle.supportingInk)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(DurationText.spoken(in: text))
+    }
+
+    private func swatch(_ colour: Color) -> some View {
+        RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous)
+            .fill(colour)
+            .frame(width: 10.zoomed, height: 10.zoomed)
+    }
+
+    /// Focus in each clock hour on one baseline. `highlight` draws those hours
+    /// at full strength and the rest paler.
+    static func hourBars(_ hours: [TimeInterval], highlight: Range<Int>? = nil,
+                         height: CGFloat = 48.zoomed) -> some View {
         let peak = max(hours.max() ?? 0, 1)
         return VStack(spacing: Tokens.Space.xs) {
             HStack(alignment: .bottom, spacing: Tokens.Space.xs) {
                 ForEach(0..<24, id: \.self) { hour in
                     let seconds = hours.indices.contains(hour) ? hours[hour] : 0
-                    RoundedRectangle(cornerRadius: Tokens.Radius.well)
-                        .fill(StoryStyle.focus.opacity(seconds > 0 ? 1 : 0.18))
-                        .frame(height: max(2.zoomed, 48.zoomed * CGFloat(seconds / peak)))
+                    let strength = seconds <= 0 ? 0.18 : highlight?.contains(hour) ?? true ? 1 : 0.45
+                    UnevenRoundedRectangle(topLeadingRadius: Tokens.Radius.bar,
+                                           topTrailingRadius: Tokens.Radius.bar, style: .continuous)
+                        .fill(StoryStyle.focus.opacity(strength))
+                        .frame(height: max(2.zoomed, height * CGFloat(seconds / peak)))
                         .frame(maxWidth: .infinity)
+                        .frame(height: height, alignment: .bottom)
+                        .contentShape(Rectangle())
+                        .timingTip("\(WorkPatterns.clockHourLabel(hour))–\(WorkPatterns.clockHourLabel(hour + 1))",
+                                   seconds > 0 ? "\(DurationText.compact(seconds)) focus" : "No focus recorded")
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(WorkPatterns.clockHourLabel(hour)), \(DurationText.spoken(in: Tokens.duration(seconds))) focus")
                 }
             }
-            .frame(height: 48.zoomed, alignment: .bottom)
+            .frame(height: height, alignment: .bottom)
             HStack(spacing: Tokens.Space.xs) {
                 ForEach(0..<4, id: \.self) { quarter in
                     Text(WorkPatterns.clockHourLabel(quarter * 6))
@@ -232,18 +470,5 @@ struct WorkPatternsView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Focus by clock hour")
-    }
-
-    private func section<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Text(title)
-                .font(Tokens.Typography.heading)
-                .accessibilityAddTraits(.isHeader)
-            content()
-        }
-        .padding(Tokens.Space.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(StoryStyle.card)
-        .clipShape(RoundedRectangle(cornerRadius: StoryStyle.entryRadius))
     }
 }

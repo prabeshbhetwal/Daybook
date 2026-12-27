@@ -1,92 +1,73 @@
 import SwiftUI
 
-/// A factual briefing is available with or without a language model.
-/// Only the person opening this disclosure requests the history lookup.
+/// What today opens with, in one card above the day's figures: how yesterday
+/// went until it is dismissed, and the hours focus usually lands in.
+///
+/// Only what the page does not already say. The next step and waiting agents
+/// have their own rows under the toolbar and the goal has its own card; the
+/// briefing used to repeat all three behind a disclosure below every card.
+/// Nothing here needs a language model, and with nothing to say it takes no
+/// space.
 struct TodayBriefing: View {
     @ObservedObject var store: SessionStore
-    let open: (StorySheetKind) -> Void
-    @State private var expanded = false
+    let writer: NoteWriter?
+    /// Read once by the rail when it builds this view; see `PeriodNote.usable`.
+    let usable: Bool
+    @Binding var offers: TodayNoteOffers
+    /// The strongest focus window, held by the rail like `offers`.
+    let window: WorkPatterns.FocusWindow?
+    let openDay: (Date) -> Void
+    let openInsights: () -> Void
 
     var body: some View {
-        StoryDisclosure(title: "Today’s briefing", isExpanded: $expanded) {
-            if expanded {
-                VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                    if store.goal.goal > 0 {
-                        Text(durations: "Focus goal · \(Tokens.preciseDuration(store.goal.goal))")
-                            .font(Tokens.Typography.label)
-                    } else {
-                        Text("No focus goal set for today.")
-                    }
-                    if let offer = store.focusNextStep {
-                        PreviousWork(store: store, offer: offer).id(offer.source.id)
-                    }
-                    let waiting = store.agentAttentionItems.count
-                    if waiting > 0 {
-                        Button(waiting == 1 ? "Review one agent request" : "Review \(waiting) agent requests") {
-                            open(.agents)
-                        }
-                        .buttonStyle(StoryLinkStyle())
-                    }
-                    if let window = store.workPatternsSnapshot().windows.strongest {
-                        Text(durations: window.sentence)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("See evidence and try a focus window") { open(.patterns) }
-                            .buttonStyle(StoryLinkStyle())
-                            .foregroundStyle(StoryStyle.action)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text("A focus window will appear when there’s enough recorded history to compare.")
-                            .foregroundStyle(StoryStyle.supportingInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .font(Tokens.Typography.body)
-            }
-        }
-        .onChange(of: store.isToday) { expanded = false }
-    }
-}
-
-private struct PreviousWork: View {
-    @ObservedObject var store: SessionStore
-    let offer: FocusNextStep
-    @Environment(\.openSessionReport) private var openReport
-    @State private var previous: DaySession?
-    @State private var apps: [String] = []
-
-    var body: some View {
-        let record = offer.source
-        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            Text(verbatim: record.workType.sessionTitle(named: record.name))
-                .font(Tokens.Typography.label)
-            Text(verbatim: offer.step.text).privacySensitive()
-            if !apps.isEmpty {
-                Text(verbatim: apps.joined(separator: " · "))
+        if offers.yesterday != nil || window != nil {
+            VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                Text("Today’s briefing")
+                    .font(Tokens.Typography.label)
                     .foregroundStyle(StoryStyle.supportingInk)
+                    .accessibilityAddTraits(.isHeader)
+                yesterday
+                if let window { bestHours(window) }
             }
-            if let note = store.sessionMetadata(for: record.id)?.note {
-                Text(verbatim: note).lineLimit(3).privacySensitive()
-            }
-            if let previous, let openReport {
-                Button("View previous session") {
-                    if let session = store.liveReportSession(matching: previous),
-                       session.recordIDs.contains(record.id) {
-                        openReport(session)
-                    }
-                }
-                .buttonStyle(StoryLinkStyle())
-            }
+            .railCard()
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Today’s briefing")
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .task(id: store.evidenceRevision) {
-            let day = store.storyDayProjection(on: max(record.start, record.end.addingTimeInterval(-0.001)))
-            let found = day.sessions.compactMap { item -> DaySession? in
-                guard case .session(let session) = item,
-                      session.recordIDs.contains(record.id) else { return nil }
-                return session
-            }.first
-            previous = found
-            apps = found.flatMap { day.detail(for: $0) }?.apps.prefix(3).map(\.appName) ?? []
+    }
+
+    @ViewBuilder private var yesterday: some View {
+        if let place = offers.yesterday, let evidence = offers.yesterdayEvidence {
+            YesterdayNotice(writer: writer, place: place, figures: offers.yesterdayFigures,
+                            recap: offers.yesterdayRecap, facts: offers.yesterdayFacts,
+                            perfectDay: offers.yesterdayPerfect, evidence: evidence, usable: usable,
+                            onViewYesterday: { openDay(place.start) }) {
+                store.dismissYesterdayNote(place)
+                offers.yesterday = nil
+            }
+            .id(place.id)
+        }
+    }
+
+    private func bestHours(_ window: WorkPatterns.FocusWindow) -> some View {
+        HStack(alignment: .center, spacing: Tokens.Space.s) {
+            Image(systemName: "clock")
+                .font(Tokens.Typography.control)
+                .foregroundStyle(StoryStyle.action)
+                .frame(width: 20.zoomed)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2.zoomed) {
+                Text("Your best focus hours")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                Text(window.title)
+                    .font(Tokens.Typography.rowTitle)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: Tokens.Space.xs)
+            Button("Insights", action: openInsights)
+                .buttonStyle(StoryLinkStyle())
+                .help(window.sentence)
+                .accessibilityHint("Shows the evidence behind these hours")
         }
     }
 }

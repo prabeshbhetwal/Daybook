@@ -328,18 +328,13 @@ struct StoryCanvas: View {
 
     private var column: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
-            DayStoryColumn(store: store, nameSuggester: navigation.nameSuggester, settings: settings)
+            DayStoryColumn(store: store, nameSuggester: navigation.nameSuggester, settings: settings,
+                           onReview: { navigation.openSheet(.dailyReview) })
             // A new day is a new reading, so it is a new view: stepping
             // forward nudges it in from the trailing edge, back from the
             // leading, and a jump settles in place.
             .id(readingKey)
             .transition(Tokens.Motion.transition(readingTransition, reduceMotion: reduceMotion))
-            if store.isToday {
-                Button("Review Today") { navigation.openSheet(.dailyReview) }
-                    .buttonStyle(StoryLinkStyle())
-                    .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-                    .help("Review your sessions, notes and open decisions")
-            }
         }
         .padding(StoryStyle.columnInsets(for: density))
         .frame(maxWidth: .infinity, alignment: .topLeading)

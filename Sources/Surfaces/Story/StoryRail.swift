@@ -1,40 +1,5 @@
 import SwiftUI
 
-private struct StoryTilesDraggableKey: EnvironmentKey {
-    static let defaultValue = true
-}
-
-extension EnvironmentValues {
-    /// Whether rail tiles carry their drag affordance. The static snapshot
-    /// renderer cannot draw an AppKit drag source, so it turns this off; the
-    /// product never does.
-    var storyTilesAreDraggable: Bool {
-        get { self[StoryTilesDraggableKey.self] }
-        set { self[StoryTilesDraggableKey.self] = newValue }
-    }
-
-    /// Set on a tile while the rail is being arranged; its header then shows
-    /// up and down buttons.
-    var storyTileMoves: StoryTileMoves? {
-        get { self[StoryTileMovesKey.self] }
-        set { self[StoryTileMovesKey.self] = newValue }
-    }
-}
-
-/// The keyboard's way to reorder a tile. A drag needs a pointer and the tile's
-/// menu a right-click, so without these a Full Keyboard Access user who chose
-/// "Arrange Cards" had nothing to act on.
-struct StoryTileMoves {
-    let name: String
-    let canMoveUp: Bool
-    let canMoveDown: Bool
-    let move: (Int) -> Void
-}
-
-private struct StoryTileMovesKey: EnvironmentKey {
-    static let defaultValue: StoryTileMoves? = nil
-}
-
 /// Deliberate rail-order state. Every drag, drop and keyboard move passes
 /// through this gate before SettingsModel persists the resulting order.
 final class StoryRailArrangement: ObservableObject {
@@ -58,19 +23,18 @@ final class StoryRailArrangement: ObservableObject {
     @discardableResult
     func move(_ kind: StoryTileKind, by delta: Int,
               visible: [StoryTileKind]? = nil) -> Bool {
-        guard isArranging, abs(delta) == 1 else { return false }
         let shown = visible ?? order
-        guard let index = shown.firstIndex(of: kind),
+        guard abs(delta) == 1, let index = shown.firstIndex(of: kind),
               shown.indices.contains(index + delta) else { return false }
-        let target = delta < 0 ? shown[index - 1]
-            : (index + 2 < shown.count ? shown[index + 2] : nil)
-        return move(kind, before: target)
+        return move(kind, to: index + delta, visible: shown)
     }
 
+    /// Gives a card a place among the ones on show. False, and no change,
+    /// when it is already there.
     @discardableResult
-    func move(_ kind: StoryTileKind, before target: StoryTileKind?) -> Bool {
+    func move(_ kind: StoryTileKind, to index: Int, visible: [StoryTileKind]) -> Bool {
         guard isArranging else { return false }
-        let changed = StoryTileKind.moving(kind, before: target, in: order)
+        let changed = StoryTileKind.placing(kind, at: index, among: visible, in: order)
         guard changed != order else { return false }
         order = changed
         return true
@@ -92,17 +56,16 @@ struct StoryRail: View {
     /// A day History has open; nil is the dashboard's own day. Every figure
     /// is that day's, and the streak — which is about now — is left out.
     var day: Date?
-    /// The tile under the pointer during a drag, so the drop target is visible
-    /// before the mouse is released.
-    @StateObject private var dropTarget = TileBox()
     @StateObject private var selectedApp = TextBox()
     @StateObject private var arrangement = StoryRailArrangement()
-    /// The notes Today offers, held here and built again only when their
+    /// What the briefing says of yesterday, held here and built again only when their
     /// cause changes: the rail redraws every second with the store.
     @State private var noteOffers = TodayNoteOffers()
-    @Environment(\.storyTilesAreDraggable) private var tilesAreDraggable
+    /// The briefing's strongest focus window, read again only when the
+    /// evidence changes.
+    @State private var bestHours: WorkPatterns.FocusWindow?
     @Environment(\.focusInterfaceDensity) private var density
-    @Environment(\.haptics) private var haptics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // The interval projection is the rail's most expensive read; one pass
@@ -112,18 +75,31 @@ struct StoryRail: View {
         // The model's availability costs about 215 µs a read: once per redraw.
         let notesUsable = navigation.notes?.isUsable == true
         VStack(alignment: .leading, spacing: StoryStyle.railSpacing(for: density)) {
-            if day == nil { BackupOfferNotice(settings: settings) }
-            // Hairlines, not cards: the rail is one inspector column.
-            ForEach(shownTiles, id: \.self) { kind in
-                if kind != shownTiles.first { Divider() }
-                arrangedTile(kind, shownTiles: shownTiles, evidence: evidence)
+            if day == nil {
+                BackupOfferNotice(settings: settings)
+                // What today opens with stands above what it adds up to: below
+                // the cards, the briefing was off the bottom of most windows.
+                if store.isToday {
+                    TodayBriefing(store: store, writer: navigation.notes, usable: notesUsable,
+                                  offers: $noteOffers, window: bestHours,
+                                  openDay: { day in
+                                      // In History, like any other past day:
+                                      // it has the way back to today.
+                                      navigation.open(tab: .review)
+                                      navigation.openHistory(day: day)
+                                  },
+                                  openInsights: { navigation.openSheet(.patterns) })
+                }
+                cardsHeader(shownTiles)
             }
             // Cards are arranged on the dashboard; History shows them in that order.
-            if day == nil {
-                droppable(footer(shownTiles), before: nil)
-                if store.isToday {
-                    TodayBriefing(store: store, open: navigation.openSheet)
-                    TodayNotes(store: store, writer: navigation.notes, usable: notesUsable, offers: $noteOffers)
+            if arrangement.isArranging {
+                RailArrangeList(kinds: shownTiles, title: cardTitle,
+                                place: { place($0, at: $1) }, finish: finishArranging)
+                    .transition(.opacity)
+            } else {
+                ForEach(shownTiles, id: \.self) { kind in
+                    restingTile(kind, canArrange: day == nil && shownTiles.count > 1, evidence: evidence)
                 }
             }
         }
@@ -134,157 +110,73 @@ struct StoryRail: View {
         .onChange(of: day == nil ? TodayNoteOffers.cause(store: store, usable: notesUsable) : nil, initial: true) {
             if day == nil { noteOffers = TodayNoteOffers(store: store, usable: notesUsable) }
         }
+        .onChange(of: day == nil && store.isToday ? store.evidenceRevision : nil, initial: true) { _, revision in
+            if revision != nil { bestHours = store.workPatternsSnapshot().windows.strongest }
+        }
         .onAppear { arrangement.synchronise(settings.storyTileOrder) }
         .onChange(of: shownTiles.count) { _, count in
             if arrangement.isArranging && count <= 1 { arrangement.finish() }
         }
-        .onExitCommand { arrangement.escape() }
     }
 
-    /// One button, two states. This was a menu: open it, choose "Arrange
-    /// cards", and while arranging every move sat two levels down in it —
-    /// though each card already had its own menu, its drag handle and its
-    /// accessibility actions for the same moves. The pencil enters, the tick
-    /// leaves; Reset shows only while the order differs from the default.
-    private func arrangeControl(_ shownTiles: [StoryTileKind]) -> some View {
-        let canArrange = shownTiles.count > 1 || arrangement.isArranging
-        let arrangeHelp = arrangement.isArranging ? "Done arranging (Esc)"
-            : canArrange ? "Arrange Cards" : "More than one card is needed to reorder"
-        return HStack(spacing: Tokens.Space.m) {
-            ZStack {
-                Button {
-                    if arrangement.isArranging {
-                        settings.storyTileOrder = arrangement.order
-                        arrangement.finish()
-                    } else {
-                        arrangement.synchronise(settings.storyTileOrder)
-                        arrangement.begin()
-                    }
-                } label: {
-                    Label(arrangement.isArranging ? "Done" : "Arrange Cards",
-                          systemImage: arrangement.isArranging ? "checkmark" : "pencil")
-                        .labelStyle(.iconOnly)
-                        .symbolSwap()
-                        .font(Tokens.Typography.label)
-                        .frame(width: AccessibilityMetrics.minimumTargetSize,
-                               height: AccessibilityMetrics.minimumTargetSize)
-                        .background(arrangement.isArranging ? AnyShapeStyle(StoryStyle.action)
-                                                            : AnyShapeStyle(Tokens.Colour.elevated),
-                                    in: Circle())
-                        .foregroundStyle(arrangement.isArranging ? AnyShapeStyle(Tokens.Colour.onFocus)
-                                                                 : AnyShapeStyle(StoryStyle.supportingInk))
-                        .contentShape(Circle())
+    /// Names the cards and holds the control that puts them in order. It sits
+    /// above them, so it does not move away as they grow, and Done is where
+    /// Arrange Cards was.
+    private func cardsHeader(_ shownTiles: [StoryTileKind]) -> some View {
+        HStack(spacing: Tokens.Space.m) {
+            Text(arrangement.isArranging ? "Arrange cards" : "At a glance")
+                .font(Tokens.Typography.heading)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if arrangement.isArranging {
+                if arrangement.order != StoryTileKind.allCases {
+                    Button("Reset") { resetOrder() }
+                        .buttonStyle(StoryLinkStyle())
+                        .help("Restore the default card order")
+                        .accessibilityLabel("Reset card order")
                 }
-                .buttonStyle(PressableStyle())
-                .disabled(!canArrange)
-                .accessibilityLabel(arrangement.isArranging ? "Done arranging cards" : "Arrange Cards")
-            }
-            .help(arrangeHelp)
-            .background {
-                if arrangement.isArranging {
-                    Button("Done Arranging") { arrangement.escape() }
-                        .keyboardShortcut(.cancelAction)
-                        .frame(width: 0, height: 0)
-                        .opacity(0)
-                        .accessibilityHidden(true)
-                }
-            }
-            if arrangement.isArranging, arrangement.order != StoryTileKind.allCases {
-                Button("Reset Order") { resetOrder() }
+                Button("Done", action: finishArranging)
+                    .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                    .help("Done arranging (Esc)")
+                    .accessibilityLabel("Done arranging cards")
+            } else if shownTiles.count > 1 {
+                Button("Arrange Cards", action: beginArranging)
                     .buttonStyle(StoryLinkStyle())
-                    .help("Restore the default card order")
-                    .accessibilityLabel("Reset card order")
+                    .help("Put these cards in any order")
             }
         }
-        .fixedSize()
+        .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
     }
 
-    @ViewBuilder private func arrangedTile(_ kind: StoryTileKind,
-                                            shownTiles: [StoryTileKind],
-                                            evidence: StoryUsageBreakdown) -> some View {
-        let content = draggable(tile(kind, evidence: evidence)
-            .coachAnchor(Self.coachAnchor(for: kind)), as: kind)
-        if arrangement.isArranging {
-            let canMoveUp = shownTiles.first != kind
-            let canMoveDown = shownTiles.last != kind
+    private func beginArranging() {
+        arrangement.synchronise(settings.storyTileOrder)
+        withAnimation(Tokens.Motion.animation(Tokens.Motion.swap, reduceMotion: reduceMotion)) {
+            arrangement.begin()
+        }
+    }
+
+    private func finishArranging() {
+        withAnimation(Tokens.Motion.animation(Tokens.Motion.swap, reduceMotion: reduceMotion)) {
+            arrangement.finish()
+        }
+    }
+
+    @ViewBuilder private func restingTile(_ kind: StoryTileKind, canArrange: Bool,
+                                          evidence: StoryUsageBreakdown) -> some View {
+        let content = tile(kind, evidence: evidence).coachAnchor(Self.coachAnchor(for: kind))
+        if canArrange {
             content
-                .environment(\.storyTileMoves,
-                             StoryTileMoves(name: kind.title, canMoveUp: canMoveUp,
-                                            canMoveDown: canMoveDown,
-                                            move: { moveVertically(kind, by: $0) }))
-                .contextMenu {
-                    Button("Move \(kind.title) Up") { moveVertically(kind, by: -1) }
-                        .disabled(!canMoveUp)
-                    Button("Move \(kind.title) Down") { moveVertically(kind, by: 1) }
-                        .disabled(!canMoveDown)
-                }
-                // Offered only where they can act, so VoiceOver never lists a
-                // move that would do nothing.
-                .accessibilityActions {
-                    if canMoveUp {
-                        Button("Move Up") { moveVertically(kind, by: -1) }
-                    }
-                    if canMoveDown {
-                        Button("Move Down") { moveVertically(kind, by: 1) }
-                    }
-                }
+                .contextMenu { Button("Arrange Cards", action: beginArranging) }
+                .accessibilityActions { Button("Arrange Cards", action: beginArranging) }
         } else {
             content
         }
     }
 
-    /// Takes the body's tile list: each pass over it re-reads the archive.
-    private func footer(_ shownTiles: [StoryTileKind]) -> some View {
-        VStack(alignment: .leading, spacing: 10.zoomed) {
-            arrangeControl(shownTiles)
-            if let note = footnote(shownTiles) {
-                Text(note)
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    /// Only says what the visible cards need explaining. A note about the
-    /// streak on a rail with no streak card explains nothing, and on today
-    /// "Last 14 days" already says it.
-    private func footnote(_ shownTiles: [StoryTileKind]) -> String? {
-        if arrangement.isArranging && tilesAreDraggable {
-            return "Drag cards or use their arrows to reorder."
-        }
-        return shownTiles.contains(.streak) && !store.isToday
-            ? "The streak always describes recent days." : nil
-    }
-
-    @ViewBuilder private func draggable(_ content: some View,
-                                        as kind: StoryTileKind) -> some View {
-        if tilesAreDraggable && arrangement.allowsDrag {
-            droppable(content.opacity(dropTarget.kind == kind ? 0.55 : 1)
-                .overlay(RoundedRectangle(cornerRadius: StoryStyle.tileRadius)
-                    .stroke(StoryStyle.action.opacity(0.45), style: StrokeStyle(lineWidth: 1,
-                                                                                dash: [4.zoomed, 3.zoomed])))
-                .onDrag {
-                    dropTarget.dragging = kind
-                    return NSItemProvider(object: kind.rawValue as NSString)
-                }, before: kind)
-        } else {
-            content
-        }
-    }
-
-    @ViewBuilder private func droppable(_ content: some View,
-                                        before target: StoryTileKind?) -> some View {
-        if tilesAreDraggable && arrangement.allowsDrag {
-            content.onDrop(of: [.text], delegate: TileDropDelegate(
-                target: target, box: dropTarget,
-                move: { moved, before in
-                    move(moved, before: before)
-                    haptics(.tileDropped)
-                }))
-        } else {
-            content
-        }
+    /// The card's name as the rail prints it: on a past day the goals are not
+    /// today's.
+    private func cardTitle(_ kind: StoryTileKind) -> String {
+        kind == .focus ? Self.goalsTileTitle(isToday: isShowingToday) : kind.title
     }
 
     /// Only the tiles that have something to say, in the stored order.
@@ -316,15 +208,8 @@ struct StoryRail: View {
         }
     }
 
-    private func move(_ kind: StoryTileKind, before target: StoryTileKind?) {
-        arrangement.synchronise(settings.storyTileOrder)
-        guard arrangement.move(kind, before: target) else { return }
-        saveMove(of: kind)
-    }
-
-    private func moveVertically(_ kind: StoryTileKind, by delta: Int) {
-        arrangement.synchronise(settings.storyTileOrder)
-        guard arrangement.move(kind, by: delta, visible: visibleTiles(breakdown)) else { return }
+    private func place(_ kind: StoryTileKind, at index: Int) {
+        guard arrangement.move(kind, to: index, visible: visibleTiles(breakdown)) else { return }
         saveMove(of: kind)
     }
 
@@ -334,7 +219,7 @@ struct StoryRail: View {
         settings.storyTileOrder = arrangement.order
         let shown = visibleTiles(breakdown)
         if let index = shown.firstIndex(of: kind) {
-            Announcement.post("\(kind.title), position \(index + 1) of \(shown.count)")
+            Announcement.post("\(cardTitle(kind)), position \(index + 1) of \(shown.count)")
         }
     }
 
@@ -728,6 +613,12 @@ struct StoryRail: View {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
+                if !store.isToday {
+                    Text("The streak always describes recent days.")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Button("Awards") { navigation.openSheet(.awards) }
                     .buttonStyle(StoryLinkStyle())
                     .coachAnchor(.awards)
@@ -760,39 +651,6 @@ struct StoryRail: View {
     }
 }
 
-/// Which tile is being dragged and which one the pointer is over, shared with
-/// the drop delegate across SwiftUI updates.
-final class TileBox: ObservableObject {
-    @Published var kind: StoryTileKind?
-    var dragging: StoryTileKind?
-}
-
-/// Drops one tile before another. A drop onto the rail's own footer moves the
-/// tile to the end, so the last position is reachable.
-struct TileDropDelegate: DropDelegate {
-    let target: StoryTileKind?
-    let box: TileBox
-    let move: (StoryTileKind, StoryTileKind?) -> Void
-
-    func dropEntered(info: DropInfo) { box.kind = target }
-
-    func dropExited(info: DropInfo) {
-        if box.kind == target { box.kind = nil }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-
-    func performDrop(info: DropInfo) -> Bool {
-        defer {
-            box.kind = nil
-            box.dragging = nil
-        }
-        guard let dragged = box.dragging, dragged != target else { return false }
-        move(dragged, target)
-        return true
-    }
-}
-
 /// One rail tile: a coloured title, an optional scope note, and its content.
 struct StoryTile<Content: View>: View {
     let title: String
@@ -801,8 +659,6 @@ struct StoryTile<Content: View>: View {
     /// the explanation is one click away instead of lines under the chart.
     var info: [HelpEntry] = []
     @ViewBuilder let content: Content
-    @Environment(\.focusInterfaceDensity) private var density
-    @Environment(\.storyTileMoves) private var moves
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
@@ -820,29 +676,10 @@ struct StoryTile<Content: View>: View {
                         .lineLimit(1)
                 }
                 if !info.isEmpty { InfoMark(title: title, entries: info) }
-                if let moves {
-                    let upHelp = moves.canMoveUp ? "Move \(moves.name) up" : "\(moves.name) is already at the top"
-                    let downHelp = moves.canMoveDown ? "Move \(moves.name) down" : "\(moves.name) is already at the bottom"
-                    ZStack {
-                        IconButton(systemImage: "arrow.up", help: upHelp, label: "Move \(moves.name) up") {
-                            moves.move(-1)
-                        }
-                        .disabled(!moves.canMoveUp)
-                    }
-                    .help(upHelp)
-                    ZStack {
-                        IconButton(systemImage: "arrow.down", help: downHelp, label: "Move \(moves.name) down") {
-                            moves.move(1)
-                        }
-                        .disabled(!moves.canMoveDown)
-                    }
-                    .help(downHelp)
-                }
             }
             content
         }
-        .padding(.vertical, Tokens.Space.xs)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .railCard()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
     }

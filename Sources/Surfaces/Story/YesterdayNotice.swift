@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Yesterday on Today's rail: its figures, a glanceable recap of the day and a
-/// Done that closes the notice for that date. The factual recap is shown on
+/// Yesterday in Today's briefing: its figures, a recap folded beneath them and
+/// a cross that closes the notice for that date. The factual recap is shown on
 /// every Mac, including when on-device AI is off or unavailable. Optional
 /// on-device prose is added only while the writer is usable.
 ///
@@ -41,67 +41,46 @@ struct YesterdayNotice: View {
         self.onDone = onDone
     }
 
+    @State private var showsRecap = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Yesterday")
-                .font(Tokens.Typography.rowTitle)
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            HStack(spacing: Tokens.Space.s) {
+                Text("Yesterday")
+                    .font(Tokens.Typography.rowTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                IconButton(systemImage: "xmark", help: "Dismiss yesterday's recap", action: onDone)
+            }
             Text(durations: figures)
                 .font(Tokens.Typography.body.monospacedDigit())
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, Tokens.Space.xs)
             if perfectDay {
                 Label("Perfect day: every goal met", systemImage: "checkmark.seal.fill")
                     .font(Tokens.Typography.label)
                     .foregroundStyle(StoryStyle.successInk)
-                    .padding(.top, Tokens.Space.xs)
             }
-            if let recap {
-                DayRecapView(recap: recap).padding(.top, Tokens.Space.s)
-            }
-            if usable, let writer, facts != nil {
-                PeriodNote(writer: writer, place: place, evidence: evidence, facts: facts, trigger: .automatic)
-                    .padding(.top, Tokens.Space.s)
-            }
-            HStack(spacing: Tokens.Space.m) {
-                if let onViewYesterday {
-                    Button("View Yesterday", action: onViewYesterday)
-                        .buttonStyle(StoryLinkStyle())
-                        .help("Open yesterday's story")
-                        .accessibilityHint("Opens yesterday's story")
+            if recap != nil || facts != nil {
+                // Folded: sessions, apps and a written note together outgrew
+                // the day's own cards.
+                StoryDisclosure(title: "Recap", isExpanded: $showsRecap) {
+                    VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                        if let recap { DayRecapView(recap: recap) }
+                        if usable, let writer, facts != nil {
+                            PeriodNote(writer: writer, place: place, evidence: evidence, facts: facts,
+                                       trigger: .automatic)
+                        }
+                    }
                 }
-                Spacer(minLength: 0)
-                Button("Done", action: onDone)
-                    .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
-                    .help("Dismiss yesterday's recap")
-                    .accessibilityHint("Dismisses yesterday's recap until tomorrow")
             }
-            .padding(.top, Tokens.Space.s)
+            if let onViewYesterday {
+                Button("View Yesterday", action: onViewYesterday)
+                    .buttonStyle(StoryLinkStyle())
+                    .help("Open yesterday in History")
+                    .accessibilityHint("Opens yesterday in History")
+            }
         }
-        .noteCard()
         .accessibilityElement(children: .contain)
-    }
-}
-
-extension View {
-    /// The look of a notice on the rail: a row like the tiles below it, set
-    /// off by the same hairline rather than a card of its own. The rail is one
-    /// inspector column, and a grey card at its top read as a second surface.
-    func noteCard() -> some View {
-        modifier(RailNoticeRow())
-    }
-}
-
-private struct RailNoticeRow: ViewModifier {
-    @Environment(\.focusInterfaceDensity) private var density
-
-    func body(content: Content) -> some View {
-        VStack(alignment: .leading, spacing: StoryStyle.railSpacing(for: density)) {
-            content
-                .padding(.vertical, Tokens.Space.xs)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Divider()
-        }
     }
 }

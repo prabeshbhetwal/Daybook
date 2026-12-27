@@ -311,6 +311,8 @@ extension SelfTest {
             + WaveA3ClockAwaySiteDraftChecks.tests
             + WaveA4RecoveryReadOnlyLockChecks.tests
             + WaveA5BackupSafetyChecks.tests
+            + RailArrangeChecks.tests
+            + WorkPatternsChecks.visualTests
     }
 
     /// SelfTest's own checks 1 to 107.

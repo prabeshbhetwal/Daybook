@@ -33,10 +33,11 @@ struct DailyReviewView: View {
                 header(review)
                 if !review.unanswered.isEmpty { unanswered(review) }
                 accomplishment(review)
+                summary(review)
                 if !review.corrections.isEmpty { corrections(review) }
                 if let recovery = review.recovery { recoveryNotice(recovery) }
                 ReviewWrapUp(store: store, sessions: review.sessions)
-                notes(review)
+                if !review.notes.isEmpty { notes(review) }
                 nextAction(review)
                 finishBar
             }
@@ -47,7 +48,7 @@ struct DailyReviewView: View {
         .background(StoryStyle.canvas)
         .zoomRoot()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Daily review")
+        .accessibilityLabel("Review Today")
         .onAppear { finishFocused = true }
         .transformPreference(OpenInlineFormKey.self) { form in
             if renaming != nil && form == nil {
@@ -63,12 +64,10 @@ struct DailyReviewView: View {
 
     private func header(_ review: DailyReviewSnapshot) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Text("Daily review")
-                .font(Tokens.Typography.title)
+            // The sheet's own bar names the review.
+            Text(Tokens.longDate(review.day))
+                .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
-            Text(review.dayIsCurrent ? "Today" : Tokens.dayLabel(review.day))
-                .font(Tokens.Typography.label)
-                .foregroundStyle(StoryStyle.supportingInk)
             if review.pendingAway {
                 Text("An away question is waiting. Answer it on the story before changing the session.")
                     .font(Tokens.Typography.body)
@@ -200,6 +199,20 @@ struct DailyReviewView: View {
         }
     }
 
+    // MARK: - Summary
+
+    /// The day in a few written sentences, only when asked for and only while
+    /// on-device AI can write. It was a second end-of-day prompt in the rail.
+    @ViewBuilder private func summary(_ review: DailyReviewSnapshot) -> some View {
+        if review.dayIsCurrent, store.wrapUpOffered, let writer = navigation.notes, writer.isUsable {
+            PeriodNote(writer: writer, place: store.notePlace(forDayContaining: review.day),
+                       evidence: store.noteEvidence, trigger: .onRequest(label: "Summarise Today"))
+                .padding(Tokens.Space.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(StoryStyle.card, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+        }
+    }
+
     // MARK: - Corrections
 
     private func corrections(_ review: DailyReviewSnapshot) -> some View {
@@ -277,21 +290,9 @@ struct DailyReviewView: View {
 
     private func notes(_ review: DailyReviewSnapshot) -> some View {
         section("Session notes") {
-            if review.notes.isEmpty {
-                Text("Notes stay on each session. Open a session to add or change one.")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let session = review.sessions.first {
-                    Button("Open a session") { follow(.session(session)) }
-                        .buttonStyle(StoryLinkStyle())
-                        .help("Open the session report, where notes are edited")
-                }
-            } else {
-                ForEach(review.notes) { note in
-                    reviewRow(title: note.sessionTitle, detail: note.text, action: "Open session") {
-                        follow(.session(note.session))
-                    }
+            ForEach(review.notes) { note in
+                reviewRow(title: note.sessionTitle, detail: note.text, action: "Open session") {
+                    follow(.session(note.session))
                 }
             }
         }

@@ -388,8 +388,6 @@ enum Snapshotter {
                               presentsNativeSheets: false)
             .snapshotAppearance(item.appearance)
             .environment(\.storyEntryInitiallyOpen, item.scenario.opensStoryEntry)
-            // The static renderer cannot draw an AppKit drag source.
-            .environment(\.storyTilesAreDraggable, false)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .clipped()
             .background(Tokens.Colour.ground)

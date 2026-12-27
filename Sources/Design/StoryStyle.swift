@@ -75,7 +75,7 @@ enum StoryStyle {
         EdgeInsets(top: 26.zoomed, leading: 30.zoomed, bottom: 34.zoomed, trailing: 30.zoomed)
     }
     static var railInsets: EdgeInsets {
-        EdgeInsets(top: 22.zoomed, leading: 20.zoomed, bottom: 30.zoomed, trailing: 20.zoomed)
+        EdgeInsets(top: 22.zoomed, leading: 14.zoomed, bottom: 30.zoomed, trailing: 14.zoomed)
     }
     static var entryInsets: EdgeInsets {
         EdgeInsets(top: 13.zoomed, leading: 15.zoomed, bottom: 13.zoomed, trailing: 15.zoomed)
@@ -120,14 +120,14 @@ enum StoryStyle {
             : columnInsets
     }
 
-    /// The gap between the rail's rows, and on each side of a hairline.
+    /// The gap between the rail's cards.
     static func railSpacing(for density: InterfaceDensity) -> CGFloat {
-        density == .compact ? 10.zoomed : 14.zoomed
+        density == .compact ? 8.zoomed : 12.zoomed
     }
 
     static func railInsets(for density: InterfaceDensity) -> EdgeInsets {
         density == .compact
-            ? EdgeInsets(top: 16.zoomed, leading: 16.zoomed, bottom: 24.zoomed, trailing: 16.zoomed)
+            ? EdgeInsets(top: 16.zoomed, leading: 12.zoomed, bottom: 24.zoomed, trailing: 12.zoomed)
             : railInsets
     }
 

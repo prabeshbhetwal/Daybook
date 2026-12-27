@@ -186,7 +186,6 @@ struct HistoryPeriodRail: View {
             || isCurrentMonth
         return VStack(alignment: .leading, spacing: Tokens.Space.m) {
             HistoryRailHeading(title: title, detail: outcome)
-            if outcome != nil { Divider() }
             if !facts.categories.isEmpty {
                 StoryTile(title: "Focus by category", trailing: nil) {
                     CategoryShareBar(shares: facts.categories)

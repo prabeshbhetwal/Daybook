@@ -283,7 +283,7 @@ enum ReviewNoteStoreChecks: CheckSuite {
     }
 
     /// The recap's figures are the day's own, so they stay available when the
-    /// model cannot write. Wrap up today is still a written note.
+    /// model cannot write.
     private static func recapOfferedWithoutNotes() -> [String] {
         AskLookupChecks.withFixture { f, problems in
             let tuesday = f.store.notePlace(forDayContaining: moment(f, back: 1, 12))
@@ -295,18 +295,13 @@ enum ReviewNoteStoreChecks: CheckSuite {
             expect(offers.yesterdayRecap != nil, "unusable notes left yesterday without a recap", &problems)
             expect(offers.yesterdayRecap == f.store.noteRecap(for: tuesday),
                    "the offered recap differs from the day's own figures", &problems)
-            expect(offers.wrapUp == nil, "Wrap up today was offered while notes were unusable", &problems)
 
             f.engine.start(workType: .deepWork, intent: "Review")
             f.clock.advance(10 * 60)
             expect(f.engine.stop(), "the session did not stop", &problems)
-            let afterStop = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
-            expect(afterStop.wrapUp == nil, "Wrap up today appeared after a session while notes were unusable",
-                   &problems)
             let usable = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: true) }
             expect(usable.yesterday == tuesday, "usable notes dropped yesterday: \(String(describing: usable.yesterday))",
                    &problems)
-            expect(usable.wrapUp != nil, "Wrap up today was not offered once notes were usable", &problems)
         }
     }
 

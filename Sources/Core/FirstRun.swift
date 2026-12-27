@@ -351,9 +351,8 @@ enum FirstRunScript {
 
         Chapter(id: .readingDay, cards: [
             Card(sentence: "This column is your day, told in order.",
-                 body: "One sentence at the top says what the day amounts to. Below it, "
-                     + "every session and every stretch of app use, in the order they "
-                     + "happened. Click an entry to open it.",
+                 body: "Every session, break and stretch of app use, newest first. "
+                     + "Click an entry to open it.",
                  anchor: .storyColumn),
             Card(sentence: "You can correct anything, and undo any correction.",
                  body: "Open an entry to rename it, change its category, or continue it "
@@ -361,7 +360,7 @@ enum FirstRunScript {
                      + "and the original app record underneath is never touched.",
                  anchor: .storyColumn),
             Card(sentence: "Every figure shows how it was measured.",
-                 body: "Open the measurement section to see how each figure is counted. What "
+                 body: "The circled i beside the date says how each figure is counted. What "
                      + "was not recorded shows in the day itself. Nothing here is "
                      + "presented as more certain than it is.",
                  anchor: .measured),
@@ -370,10 +369,9 @@ enum FirstRunScript {
                      + "declared focus counts (sessions, not app use), and only while "
                      + "you were at the keyboard. Set the goal in Settings › Sessions & Goals.",
                  anchor: .focusTile),
-            Card(sentence: "On this Mac: the whole day, in three parts.",
-                 body: "Time in a session, time at the Mac outside one, and time "
-                     + "nothing recorded. They always add up to the whole, which is what "
-                     + "lets you trust any one of them.",
+            Card(sentence: "On this Mac: your app use, in three parts.",
+                 body: "During focus, during pauses and outside sessions. The parts "
+                     + "always add up to the recorded total.",
                  anchor: .macTile)
         ]),
 
@@ -401,7 +399,7 @@ enum FirstRunScript {
                      + "milestones and are earned from the record, never for opening the "
                      + "app; ⌘6 opens them. Rhythm and Streak appear once there is a day "
                      + "to show.",
-                 note: "Click Arrange Cards to drag tiles into any order you like.",
+                 note: "Click Arrange Cards to drag the cards into any order you like.",
                  anchor: .streakTile)
         ]),
 

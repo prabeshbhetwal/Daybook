@@ -38,6 +38,97 @@ enum WorkPatternsChecks: CheckSuite {
         ("All 24 hourly bars share one baseline above the labels", sharedBaseline),
     ]
 
+    static let visualTests: [(String, () -> [String])] = [
+        ("Every Insights chart adds up to the focus total beside it", chartsAddUp),
+        ("Today is drawn but never averaged", averageLeavesTodayOut),
+        ("Each focus stretch is counted in one column", stretchColumns),
+        ("Hours are named in the reader’s own clock", hoursFollowTheClock),
+        ("The Insights page lays out wide, narrow and empty", pageLaysOut),
+    ]
+
+    private static func chartsAddUp() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        seedSuggestionFixtures(harness)
+        let snapshot = harness.store.workPatternsSnapshot(calendar: calendar)
+        let charts = snapshot.charts
+        let total = snapshot.coverage.focusSeconds
+        expect(total > 0, "the fixture should hold focus", &problems)
+        let sums = [("days", charts.days.reduce(0) { $0 + $1.seconds }),
+                    ("categories", charts.categories.reduce(0) { $0 + $1.seconds }),
+                    ("hours", snapshot.windows.hourFocusSeconds.reduce(0, +)),
+                    ("weekday hours", charts.weekdayHours.flatMap { $0 }.reduce(0, +))]
+        for (name, sum) in sums {
+            expect(abs(sum - total) < 1, "\(name) add up to \(sum), not \(total)", &problems)
+        }
+        expect(charts.days.count == WorkPatterns.lookbackWorkingDays, "got \(charts.days.count) days", &problems)
+        expect(charts.days.filter(\.isToday).count == 1, "exactly one day is today", &problems)
+        expect(charts.stretches.reduce(0) { $0 + $1.count } == snapshot.suggestions.stretchCount,
+               "the columns should hold every stretch, got \(charts.stretches.map(\.count)) of \(snapshot.suggestions.stretchCount)",
+               &problems)
+        return problems
+    }
+
+    private static func averageLeavesTodayOut() -> [String] {
+        var problems: [String] = []
+        func day(_ index: Int, _ hours: Double, today: Bool = false) -> WorkPatterns.Charts.Day {
+            .init(date: SelfTest.base.addingTimeInterval(TimeInterval(index) * 86_400),
+                  seconds: hours * 3_600, isToday: today)
+        }
+        func charts(_ days: [WorkPatterns.Charts.Day]) -> WorkPatterns.Charts {
+            .init(days: days, categories: [], weekdayHours: [], stretches: [])
+        }
+        let before = (0..<5).map { day($0, 2) }, recent = (5..<10).map { day($0, 3) }
+        let whole = charts(before + recent + [day(10, 0.1, today: true)])
+        expect(whole.focusPerDay == 2.5 * 3_600, "got \(String(describing: whole.focusPerDay))", &problems)
+        expect(whole.focusPerDayChange == 3_600, "got \(String(describing: whole.focusPerDayChange))", &problems)
+        let idle = charts([day(0, 4), day(1, 0), day(2, 1, today: true)])
+        expect(idle.focusPerDay == 4 * 3_600, "a day without focus is not averaged in, got \(String(describing: idle.focusPerDay))", &problems)
+        expect(idle.focusPerDayChange == nil, "two days are not a trend", &problems)
+        expect(charts([day(0, 1, today: true)]).focusPerDay == 3_600, "today counts when it is all there is", &problems)
+        expect(charts([day(0, 0)]).focusPerDay == nil, "no focus has no average", &problems)
+        return problems
+    }
+
+    private static func stretchColumns() -> [String] {
+        var problems: [String] = []
+        let minutes: [Double] = [0.5, 14.9, 15, 29, 30, 45, 60, 89, 90, 300]
+        let counts = WorkPatterns.stretchBins(minutes.map { $0 * 60 }).map(\.count)
+        expect(counts == [2, 2, 1, 1, 2, 2], "got \(counts)", &problems)
+        return problems
+    }
+
+    /// Insights wrote "1 pm" for a reader whose Mac says 13:00.
+    private static func hoursFollowTheClock() -> [String] {
+        var problems: [String] = []
+        let german = WorkPatterns.clockHourLabel(13, locale: Locale(identifier: "de_DE"))
+        expect(german.contains("13"), "a 24-hour clock should say 13, got \(german)", &problems)
+        let australian = WorkPatterns.clockHourLabel(13, locale: Locale(identifier: "en_AU"))
+        expect(australian.contains("1") && !australian.contains("13"), "a 12-hour clock should say 1 pm, got \(australian)", &problems)
+        return problems
+    }
+
+    private static func pageLaysOut() -> [String] {
+        var problems: [String] = []
+        for seeded in [true, false] {
+            guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+            defer { harness.cleanUp() }
+            if seeded { seedSuggestionFixtures(harness) }
+            MainActor.assumeIsolated {
+                for width in [880.0, 600.0] {
+                    let host = NSHostingView(rootView: WorkPatternsView(store: harness.store, settings: harness.settings)
+                        .frame(width: width))
+                    host.frame = NSRect(x: 0, y: 0, width: width, height: 650)
+                    host.layoutSubtreeIfNeeded()
+                    expect(host.fittingSize.width <= width + 1,
+                           "the page should fit \(width), it wants \(host.fittingSize.width), seeded \(seeded)", &problems)
+                }
+            }
+        }
+        return problems
+    }
+
     private static func sharedBaseline() -> [String] {
         MainActor.assumeIsolated {
             let hours = (0..<24).map { $0.isMultiple(of: 2) ? 600.0 : 300.0 }

@@ -37,7 +37,28 @@ private struct QuestionCardModifier: ViewModifier {
     }
 }
 
+/// A card in the rail: its own surface and hairline, with the insets the
+/// interface density asks for.
+private struct RailCardModifier: ViewModifier {
+    @Environment(\.focusInterfaceDensity) private var density
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: StoryStyle.tileRadius, style: .continuous)
+        content
+            .padding(StoryStyle.tileInsets(for: density))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(StoryStyle.card, in: shape)
+            .overlay(shape.strokeBorder(StoryStyle.line, lineWidth: 1))
+    }
+}
+
 extension View {
+    /// The one surface of everything in the rail, on Today and in History:
+    /// a tile, a finding or a notice.
+    func railCard() -> some View {
+        modifier(RailCardModifier())
+    }
+
     /// The one look of an unanswered question in the day's story, whether it
     /// is the away prompt or a past stretch asking how it should count.
     func questionCard() -> some View {

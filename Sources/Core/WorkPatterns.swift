@@ -20,6 +20,8 @@ enum WorkPatterns {
         var generatedAt: Date
         var coverage: Coverage
         var windows: WindowReading
+        /// What the charts draw.
+        var charts: Charts
         var interruptions: InterruptionComparison
         var suggestions: Suggestions
         var experiment: ExperimentState
@@ -173,6 +175,14 @@ enum WorkPatterns {
         var recordedBreakCount: Int
         var medianStretchSeconds: TimeInterval?
         var trustedThreads: Int? = nil
+
+        /// Pauses for each hour of focus; nil until enough sessions carry
+        /// exact pause times.
+        var pausesPerFocusHour: Double? {
+            guard trustedFocusSeconds > 0,
+                  (trustedThreads ?? 0) >= WorkPatterns.minimumTrustedSessionsForRate else { return nil }
+            return Double(trustedPauseCount) / (trustedFocusSeconds / 3_600)
+        }
     }
 
     struct ExperimentRecord: Equatable, Codable {
@@ -222,9 +232,8 @@ enum WorkPatterns {
 
     // MARK: - Calendar
 
-    /// Monday to Friday in the calendar that owns the dates. Weekend days
-    /// still contribute recorded focus to the figures; they do not advance
-    /// the five-working-day experiment clock.
+    /// Monday to Friday in the calendar that owns the dates. Every figure
+    /// here covers working days only, so weekend focus is in none of them.
     static func isWorkingDay(_ date: Date, calendar: Calendar) -> Bool {
         let weekday = calendar.component(.weekday, from: date)
         return weekday != 1 && weekday != 7
@@ -278,17 +287,9 @@ enum WorkPatterns {
         return count
     }
 
-    static func clockHourLabel(_ hour: Int, calendar: Calendar = Calendar(identifier: .gregorian)) -> String {
-        var components = DateComponents()
-        components.hour = ((hour % 24) + 24) % 24
-        components.minute = 0
-        let date = calendar.date(from: components) ?? Date(timeIntervalSinceReferenceDate: 0)
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.locale = Locale(identifier: "en_AU")
-        formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = "h a"
-        return formatter.string(from: date).lowercased()
+    /// "9 am", or "09:00" for a reader on a 24-hour clock.
+    static func clockHourLabel(_ hour: Int, locale: Locale = .current) -> String {
+        DateFormats.wholeHour(hour, locale: locale)
     }
 
     static func dayBounds(for days: [Date], calendar: Calendar) -> [Date: (start: Date, end: Date)] {
@@ -331,6 +332,8 @@ enum WorkPatterns {
         return Snapshot(generatedAt: now,
                         coverage: coverage,
                         windows: windows,
+                        charts: charts(records: relevant, liveFocus: liveFocus, days: days,
+                                       hours: hours.byDay, bounds: bounds, now: now, calendar: calendar),
                         interruptions: interruptions,
                         suggestions: suggestions,
                         experiment: experimentState,
@@ -419,9 +422,11 @@ enum WorkPatterns {
                                   days: [Date],
                                   bounds: [Date: (start: Date, end: Date)],
                                   now: Date,
-                                  calendar: Calendar) -> (totals: [TimeInterval], daysWithFocus: [[Date]]) {
+                                  calendar: Calendar)
+        -> (totals: [TimeInterval], daysWithFocus: [[Date]], byDay: [Date: [TimeInterval]]) {
         var totals = Array(repeating: TimeInterval(0), count: 24)
         var daysWithFocus = Array(repeating: [Date](), count: 24)
+        var byDay: [Date: [TimeInterval]] = [:]
         for day in days {
             guard let dayBounds = bounds[day] else { continue }
             var hourSeconds = Array(repeating: TimeInterval(0), count: 24)
@@ -444,8 +449,9 @@ enum WorkPatterns {
                 totals[hour] += hourSeconds[hour]
                 if hourSeconds[hour] > 0 { daysWithFocus[hour].append(day) }
             }
+            byDay[day] = hourSeconds
         }
-        return (totals, daysWithFocus)
+        return (totals, daysWithFocus, byDay)
     }
 
     private static func addHours(from start: Date, to end: Date, calendar: Calendar,
@@ -830,10 +836,7 @@ enum WorkPatterns {
     }
 
     private static func rateText(_ metrics: MetricsBaseline) -> String {
-        let focus = metrics.trustedFocusSeconds
-        let pauses = metrics.trustedPauseCount
-        guard focus > 0, (metrics.trustedThreads ?? 0) >= minimumTrustedSessionsForRate else { return "no rate" }
-        return DurationText.oneDecimal(Double(pauses) / (focus / 3_600)) + " per focus hour"
+        metrics.pausesPerFocusHour.map { DurationText.oneDecimal($0) + " per focus hour" } ?? "no rate"
     }
 
     static func median(_ values: [TimeInterval]) -> TimeInterval? {

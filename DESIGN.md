@@ -18,8 +18,8 @@ The canvas is warm off-white (`#FBFAF8`) with white entry cards; the rail is a
 subtle neutral layer over the warm base. Dark appearance retains the same
 hierarchy, without putting white labels on insufficiently dark fills.
 
-Column insets: 26 top, 30 horizontal, 34 bottom. Rail insets: 22 top, 20 horizontal,
-30 bottom, with 14-point tile gaps. These are reference-specific tokens, not a
+Column insets: 26 top, 30 horizontal, 34 bottom. Rail insets: 22 top, 14 horizontal,
+30 bottom, with 12-point gaps between its cards. These are reference-specific tokens, not a
 reason to change every legacy surface's spacing.
 
 ## Type and colour
@@ -83,7 +83,13 @@ any other.
   month, day or session selection sets what the rail describes.
 - Entry cards: radius 13, 13-point vertical / 15-point horizontal padding,
   subtle hairline and shadow. The entire header toggles detail.
-- Rail tiles: radius 14, 15-point vertical / 16-point horizontal padding.
+- Rail tiles: solid cards on the rail, radius 14, 15-point vertical / 16-point
+  horizontal padding, one hairline. Findings and notices in the rail wear the
+  same surface (`railCard()`); a card never sits inside another.
+- Rail order: Today’s briefing (only what is not already on the page:
+  yesterday, and the best focus hours), then **At a glance** and its cards.
+- **Review Today** stands beside the date it reviews. The timeline runs newest
+  first, so a link at its foot moved further away with every session.
 - App row: icon, name and duration on one line; thin full-width share bar below.
 - Entry detail: a matched pair of flexible columns for apps and **Shape of it**
   within the supported 980-point minimum shell. No fabricated activity waveform
@@ -226,10 +232,40 @@ never hidden.
 
 ### Arranging the rail
 
-**Arrange cards** is one control for the group. Only while arranging do cards
-accept a drag; each also offers Move up / Move down for the keyboard. The
-stored order is repaired on read — unknown cards dropped, missing ones
-appended — so an arrangement survives a release that adds or removes a card.
+**Arrange Cards** is one control for the group, above the cards so it does not
+move as they grow. While arranging, every card folds to one solid row of the
+same height, so all the places are in view. A card lifts as soon as it is
+pressed, follows the pointer, and the others move aside around a well that
+shows where it will land; it changes places once it covers more than half of
+its neighbour. Letting go anywhere settles it in the nearest place. Escape puts
+a held card back, and with none held it finishes.
+
+It is a gesture inside the rail, never a system drag: a card must not be
+droppable into a text field. Each card also has up and down arrows, Move to Top
+and Move to Bottom in its menu, Option-Up and Option-Down, and VoiceOver
+actions. With Reduce Motion the cards change places without a spring.
+
+A hidden card (Pomodoro with nothing to show) keeps its own place while the
+others move around it. The stored order is repaired on read — unknown cards
+dropped, missing ones appended — so an arrangement survives a release that adds
+or removes a card.
+
+### Insights in pictures
+
+Insights answers each question with a card: a title, one picture and at most
+one short line. What a figure covers and how it was worked out wait behind the
+card's circled "i", and the full sentence is what VoiceOver reads.
+
+- One hue for amount: focus in the action colour, paler for the part being
+  compared against. Category colours appear only in the category ring, whose
+  legend names every slice with its share, because orange and teal alone are
+  too pale to carry meaning in light appearance.
+- Bars stand on a shared baseline, rounded only at the end that carries the
+  value. One axis to a chart. Every mark answers a hover.
+- Each chart adds up to the focus total beside it (`WorkPatterns.Charts`).
+  Today is drawn paler and never averaged.
+- Charts are drawn by hand from shapes, so they follow the interface zoom and
+  render in the headless checks.
 
 ### Decisions and Undo
 

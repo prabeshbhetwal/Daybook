@@ -9,10 +9,12 @@ struct TimeOfDayChart: View {
     var height: CGFloat = 60.zoomed
     /// The chart's width, measured, so the icons appear only where they fit.
     @State private var width: CGFloat = 0
+    /// Narrow enough that eight columns still hold an app icon in a rail card.
+    private static var gap: CGFloat { 6.zoomed }
 
     var body: some View {
         VStack(spacing: Tokens.Space.xs) {
-            HStack(alignment: .bottom, spacing: Tokens.Space.s) {
+            HStack(alignment: .bottom, spacing: Self.gap) {
                 ForEach(blocks) { block in
                     column(block)
                         .timingTip(Self.range(block), Self.readout(block))
@@ -23,7 +25,7 @@ struct TimeOfDayChart: View {
             .frame(height: height, alignment: .bottom)
             .overlay(alignment: .bottom) { Rectangle().fill(Tokens.Colour.line).frame(height: 1) } // zoom: fixed
             if showsIcons {
-                HStack(spacing: Tokens.Space.s) {
+                HStack(spacing: Self.gap) {
                     ForEach(blocks) { block in
                         Group {
                             if block.seconds > 0, let bundleID = block.topBundleID {
@@ -41,7 +43,7 @@ struct TimeOfDayChart: View {
                 }
                 .accessibilityHidden(true)
             }
-            HStack(spacing: Tokens.Space.s) {
+            HStack(spacing: Self.gap) {
                 ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
                     Color.clear.frame(height: 1).overlay(alignment: .leading) { // zoom: fixed
                         if index % 2 == 0 {
@@ -95,7 +97,7 @@ struct TimeOfDayChart: View {
     private var showsIcons: Bool {
         let count = CGFloat(blocks.count)
         guard count > 0, blocks.contains(where: { $0.seconds > 0 && $0.topBundleID != nil }) else { return false }
-        let column = (width - Tokens.Space.s * (count - 1)) / count
+        let column = (width - Self.gap * (count - 1)) / count
         return AppMarkLayout.showsIcon(width: Double(column), scale: ZoomModel.shared.scale)
     }
 

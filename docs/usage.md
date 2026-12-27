@@ -59,9 +59,11 @@ every entry, every folded quiet run and the **What the Mac did** card under
 the day; **Collapse All** (shown while any is open) closes them. Inspect an app from the
 rail to see that day's recorded visits. The story is always today. In
 History, click a row to open it in place and the rail describes it; **Jump to
-date** opens a day straight away. Choose **Arrange cards** to reorder the
-rail. While arranging, drag a card, or use the up and down arrows in its header
-or its right-click menu; VoiceOver offers Move up and Move down.
+date** opens a day straight away. Choose **Arrange Cards** above the side
+panel's cards to reorder them. Press a card and drag it: the others move aside to
+show where it will land. The arrows on each card, Option-Up and Option-Down, its
+right-click menu and VoiceOver's Move Up and Move Down do the same. Press
+**Done** or Escape to finish, or **Reset** for the original order.
 
 An expanded entry offers a pencil for renaming and changing category,
 **Continue this**, **Add note** (typed or dictated in the app), **Remove** and

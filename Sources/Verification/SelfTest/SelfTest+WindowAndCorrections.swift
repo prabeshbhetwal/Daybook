@@ -141,16 +141,17 @@ extension SelfTest {
                "an unusable stored order still yields every tile", &problems)
 
         let order = StoryTileKind.allCases
-        expect(StoryTileKind.moving(.streak, before: .focus, in: order)
+        expect(StoryTileKind.placing(.streak, at: 0, among: order, in: order)
                == [.streak, .focus, .pomodoro, .mac, .apps, .rhythm],
-               "a tile dropped on the first one takes first place", &problems)
-        expect(StoryTileKind.moving(.focus, before: nil, in: order)
+               "a card dropped on the first place takes it", &problems)
+        expect(StoryTileKind.placing(.focus, at: 5, among: order, in: order)
                == [.pomodoro, .mac, .apps, .rhythm, .streak, .focus],
-               "a tile dropped past the end takes last place", &problems)
-        expect(StoryTileKind.moving(.mac, before: .mac, in: order) == order,
-               "a tile dropped on itself changes nothing", &problems)
-        expect(StoryTileKind.moving(.apps, before: .rhythm, in: order) == order,
-               "a tile dropped on its own successor changes nothing", &problems)
+               "a card dropped on the last place takes it", &problems)
+        expect(StoryTileKind.placing(.mac, at: 2, among: order, in: order) == order,
+               "a card dropped back on its own place changes nothing", &problems)
+        expect(StoryTileKind.placing(.apps, at: 4, among: order, in: order)
+               == [.focus, .pomodoro, .mac, .rhythm, .apps, .streak],
+               "a card dropped one place down moves one place down", &problems)
         return problems
     }
 

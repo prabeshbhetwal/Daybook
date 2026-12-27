@@ -30,7 +30,7 @@ struct BackupOfferNotice: View {
                         .accessibilityHint("Leaves backups off. Settings › Privacy & Data can turn them on later.")
                 }
             }
-            .noteCard()
+            .railCard()
             .accessibilityElement(children: .contain)
         }
     }
