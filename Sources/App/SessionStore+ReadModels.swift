@@ -55,9 +55,17 @@ extension SessionStore {
         let usage: Int
         let overlay: Int
         let metadata: Int
-        let beats: Int
+        var beats: Int
         /// The category catalogue, whose edit in Settings changes what counts toward focus with no record written.
         let catalogue: UInt64
+
+        /// For what no beat can change: History's figures, a search and the
+        /// awards. Beats arrive several times a minute while a session runs.
+        var withoutBeats: EvidenceRevision {
+            var revision = self
+            revision.beats = 0
+            return revision
+        }
 
         /// True when only app use or beat evidence moved: the live overlay,
         /// beats, or a checkpoint the usage archive can name the days of.
