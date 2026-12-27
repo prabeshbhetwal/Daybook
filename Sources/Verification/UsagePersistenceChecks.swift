@@ -85,11 +85,17 @@ enum UsagePersistenceChecks {
         if second.sessions != [kept] {
             failures.append("relaunch did not replay upsert and remove exactly, got \(second.sessions.count)")
         }
-        if FileManager.default.fileExists(atPath: journal.path) {
-            failures.append("a launch that replayed changes must compact the journal away")
+        // A short journal is not folded in, so the launch must leave it whole:
+        // its three complete lines, and nothing of the torn one.
+        let short = (try? String(contentsOf: journal, encoding: .utf8)) ?? ""
+        if short.split(separator: "\n").count != 3 || !short.hasSuffix("\n") {
+            failures.append("a launch must cut the torn line off a short journal and keep the rest, got \(short)")
         }
 
         let third = AppUsageArchive(directory: directory, now: { base })
+        if third.sessions != [kept] {
+            failures.append("a second relaunch must read the same journal the same way, got \(third.sessions.count)")
+        }
         let threshold = AppUsageConstants.journalCompactionThreshold
         for index in 0..<threshold {
             third.record(stretch(Double(10_000 + index * 400), "App\(index)"))
@@ -102,6 +108,19 @@ enum UsagePersistenceChecks {
         let fourth = AppUsageArchive(directory: directory, now: { base })
         if fourth.sessions.count != threshold + 1 {
             failures.append("compaction lost records: expected \(threshold + 1), got \(fourth.sessions.count)")
+        }
+
+        // A long journal is folded into the snapshot by the launch that reads
+        // it. The same lines over again change nothing they have already set.
+        let waiting = (try? String(contentsOf: journal, encoding: .utf8)) ?? ""
+        try? Data(String(repeating: waiting, count: threshold).utf8).write(to: journal)
+        let fifth = AppUsageArchive(directory: directory, now: { base })
+        if waiting.isEmpty || FileManager.default.fileExists(atPath: journal.path) {
+            failures.append("a launch that replayed a long journal must compact it away")
+        }
+        let sixth = AppUsageArchive(directory: directory, now: { base })
+        if fifth.sessions != fourth.sessions || sixth.sessions != fourth.sessions {
+            failures.append("folding a long journal in at launch changed the history")
         }
         return failures
     }

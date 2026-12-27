@@ -327,12 +327,14 @@ enum SharingWorkspaceChecks: CheckSuite {
             var problems: [String] = []
             var failures = 1
             var attempts = 0
+            var lastWrite = Data()
             // The note belongs to a retained session so normal cleanup of a
             // deleted session cannot consume a simulated sync write failure.
             let entry = session(name: "Existing")
             let incoming = session(name: "Incoming", startOffset: 3_600)
-            guard let mac = makeMac(records: [entry], notes: [:], writeMetadata: { _ in
+            guard let mac = makeMac(records: [entry], notes: [:], writeMetadata: { data in
                 attempts += 1
+                lastWrite = data
                 guard failures > 0 else { return nil }
                 failures -= 1
                 return "Test note write failed."
@@ -368,8 +370,11 @@ enum SharingWorkspaceChecks: CheckSuite {
             expect(attempts == 4 && model.recoveryIssue != nil && !model.canUndo && model.exportPreview == nil,
                    "a continuing write failure must stay visible without a second recovery attempt", &problems)
             model.reloadSettings()
-            expect(attempts == 5 && model.recoveryIssue == nil && !model.statusIsError && !model.canUndo,
+            expect(model.recoveryIssue == nil && !model.statusIsError && !model.canUndo,
                    "recovering undo must clear the obsolete failure in the same sheet", &problems)
+            // One write takes the note out, and one more clears its text from the file that held it.
+            expect(attempts == 6 && lastWrite.range(of: Data("Imported note".utf8)) == nil,
+                   "recovering undo must take the note out once and then off the disk, got \(attempts) writes", &problems)
             expect(store.engine.archive.records == [entry] && store.metadataArchive.metadata(for: entry.id)?.note == nil,
                    "undo must remove only the imported session and note", &problems)
             return problems
