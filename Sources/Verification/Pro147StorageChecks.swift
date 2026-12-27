@@ -970,7 +970,7 @@ enum Pro147StorageChecks: CheckSuite {
             var theirs = [first, second].map(SharingWorkspace.portable)
             theirs[0].name = "Plan B"
             theirs[1].name = "Draft B"
-            func preview() -> SharingWorkspace.ImportPreview {
+            @MainActor func preview() -> SharingWorkspace.ImportPreview {
                 mac.store.previewPersonalImport(payloads: [("other.json", payload(theirs))], includeNotes: false)
             }
             var asked = preview()
