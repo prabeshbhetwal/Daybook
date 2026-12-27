@@ -97,7 +97,7 @@ any other.
 - Calendar: picks one day. Each date shows its focus, or a 4-point dot when
   only app use was recorded. A tick marks a met goal, and the month's sum sits
   in its header. The same figures are in each day's spoken label.
-- Settings: its own window, with its pages in five groups, backed controls and
+- Settings: its own window, with its pages in four groups, backed controls and
   contextual search. History remains searchable and opens historical stories
   explicitly.
 

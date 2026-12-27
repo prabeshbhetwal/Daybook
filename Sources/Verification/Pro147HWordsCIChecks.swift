@@ -155,6 +155,13 @@ enum Pro147HWordsCIChecks: CheckSuite {
                 }
             }
         }
+        // The sidebar's own group names, in its own order.
+        let titles = SettingsSidebarGroup.allCases.map(\.title)
+        let groups = titles.dropLast().joined(separator: ", ") + " and " + (titles.last ?? "")
+        for path in ["README.md", "docs/usage.md"] {
+            guard let text = document(path, &problems).map(prose) else { continue }
+            expect(text.contains(groups), "\(path) should group Settings under \(groups)", &problems)
+        }
         if let usage = document("docs/usage.md", &problems) {
             for page in SettingsPage.allCases {
                 expect(usage.contains("| \(page.title) |"),

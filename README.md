@@ -278,8 +278,8 @@ Daybook keeps these measures apart and names each one on screen:
 - Every Settings panel has a small circled "i" in its corner. Click it, or
   press Space or Return on it, and a card names each control in that panel and
   says what it changes, in plain words, with an example.
-- Settings groups its pages under App, Tracking, Rhythm, Intelligence and
-  Daybook, and its search finds any control. Each setting sits on the page named
+- Settings groups its pages under App, Focus, Intelligence and Daybook, with
+  Focus split into Tracking and Rhythm, and its search finds any control. Each setting sits on the page named
   for what it changes: Sessions & Goals is how a session counts, Away is what
   happens when you step away, and Privacy & Data is what Daybook records, reads,
   keeps and backs up.
@@ -553,7 +553,7 @@ Xcode project: one build script compiles every file under `Sources/` with
 
 ## How it is verified
 
-- **2067 headless checks** run from the app binary itself (`--selftest`). They
+- **More than 2,000 headless checks** run from the app binary itself (`--selftest`). They
   use an injected clock, isolated preferences and temporary archives, so they
   cover session state transitions, cross-midnight clipping, wake and presence
   handling, persistence failures, accuracy epochs, corrections and Undo,

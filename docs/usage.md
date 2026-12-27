@@ -158,8 +158,9 @@ and their times in the order they happened. It does not infer typing intensity.
 
 ## Settings
 
-Settings opens in its own window. Its pages are grouped under App, Tracking,
-Rhythm, Intelligence and Daybook, and a search finds any control.
+Settings opens in its own window. Its pages are grouped under App, Focus,
+Intelligence and Daybook, with Focus split into Tracking and Rhythm, and a
+search finds any control.
 
 | Page | Controls and information |
 |---|---|
