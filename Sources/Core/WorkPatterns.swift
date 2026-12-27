@@ -11,6 +11,7 @@ enum WorkPatterns {
     static let minimumWorkingDaysWithFocus = 3
     static let minimumTrustedSessionsForRate = 3
     static let minimumStretchesForSuggestion = 5
+    static let minimumBreaksForSuggestion = 5
     static let sidecarFileName = "work-patterns.json"
     static let sidecarVersion = 1
 
@@ -373,7 +374,6 @@ enum WorkPatterns {
         var savedFocus: TimeInterval = 0
         var liveSeconds: TimeInterval = 0
         var seenFocus = Set<UUID>()
-        var trustedIDs = Set<UUID>()
         var untrustedIDs = Set<UUID>()
         var breakIDs = Set<UUID>()
         for day in days {
@@ -389,8 +389,10 @@ enum WorkPatterns {
                 guard seconds > 0 else { continue }
                 dayFocus += seconds
                 savedFocus += seconds
-                seenFocus.insert(record.id)
-                if trustedSpans(record) != nil { trustedIDs.insert(record.id) } else { untrustedIDs.insert(record.id) }
+                // By thread, as History counts them: a session continued twice
+                // is three records and one session.
+                seenFocus.insert(record.threadID)
+                if trustedSpans(record) == nil { untrustedIDs.insert(record.threadID) }
             }
             if let liveFocus, liveFocus.workType.countsAsFocus {
                 let interval = DateInterval(start: dayBounds.start, end: min(dayBounds.end, now))
@@ -411,7 +413,7 @@ enum WorkPatterns {
                         savedFocusSeconds: savedFocus,
                         liveFocusSeconds: liveSeconds,
                         focusSessionCount: seenFocus.count,
-                        trustedPauseSessionCount: trustedIDs.count,
+                        trustedPauseSessionCount: seenFocus.count - untrustedIDs.count,
                         untrustedPauseSessionCount: untrustedIDs.count,
                         recordedBreakCount: breakIDs.count,
                         liveFocusContributed: liveSeconds > 0)
@@ -477,7 +479,12 @@ enum WorkPatterns {
         }
         var bestStart = 0
         var bestSeconds: TimeInterval = -1
-        for start in 0..<23 {
+        func daysHolding(_ start: Int) -> Int {
+            Set((hourDays.indices.contains(start) ? hourDays[start] : [])
+                + (hourDays.indices.contains(start + 1) ? hourDays[start + 1] : [])).count
+        }
+        // One long evening is not a habit, however much focus it held.
+        for start in 0..<23 where daysHolding(start) >= minimumWorkingDaysWithFocus {
             let sum = totals[start] + totals[start + 1]
             if sum > bestSeconds {
                 bestSeconds = sum
@@ -486,15 +493,13 @@ enum WorkPatterns {
         }
         guard bestSeconds > 0 else {
             return WindowReading(strongest: nil, hourFocusSeconds: totals,
-                                 withheldReason: "No two-hour block holds recorded focus in this span.")
+                                 withheldReason: "No two neighbouring hours hold focus on at least \(minimumWorkingDaysWithFocus) working days yet.")
         }
-        let days = Set((hourDays.indices.contains(bestStart) ? hourDays[bestStart] : [])
-            + (hourDays.indices.contains(bestStart + 1) ? hourDays[bestStart + 1] : []))
         let window = FocusWindow(startHour: bestStart,
                                  endHour: bestStart + 2,
                                  focusSeconds: bestSeconds,
                                  spanFocusSeconds: coverage.focusSeconds,
-                                 workingDaysWithFocusInWindow: days.count,
+                                 workingDaysWithFocusInWindow: daysHolding(bestStart),
                                  workingDaysWithFocus: coverage.workingDaysWithFocus,
                                  hourFocusSeconds: totals)
         return WindowReading(strongest: window, hourFocusSeconds: totals, withheldReason: nil)
@@ -545,8 +550,8 @@ enum WorkPatterns {
                      calendar: Calendar) -> Rate {
         var pauses = 0
         var focus: TimeInterval = 0
-        var trusted = 0
-        var sessions = 0
+        var trusted = Set<UUID>()
+        var sessions = Set<UUID>()
         let daySet = Set(days)
         for record in records where record.workType.countsAsFocus {
             var sessionFocus: TimeInterval = 0
@@ -559,9 +564,9 @@ enum WorkPatterns {
                                              excluding: excluding, calendar: calendar)
             }
             guard sessionCounted, sessionFocus > 0 else { continue }
-            sessions += 1
+            sessions.insert(record.threadID)
             guard let spans = trustedSpans(record) else { continue }
-            trusted += 1
+            trusted.insert(record.threadID)
             focus += sessionFocus
             for span in spans {
                 if pauseBelongs(span, record: record, days: daySet, hourRange: hourRange,
@@ -571,7 +576,7 @@ enum WorkPatterns {
             }
         }
         return Rate(interruptionCount: pauses, focusSeconds: focus,
-                    trustedSessionCount: trusted, sessionCount: sessions)
+                    trustedSessionCount: trusted.count, sessionCount: sessions.count)
     }
 
     private static func clippedFocus(_ record: SessionRecord,
@@ -648,6 +653,9 @@ enum WorkPatterns {
             }
             guard overlaps else { continue }
             if record.workType.isBreak {
+                // Time away and films are rest, but nobody chose their length
+                // as a break.
+                guard record.breakOrigin != .away, record.breakOrigin != .watching else { continue }
                 guard seenBreaks.insert(record.id).inserted else { continue }
                 let length = record.end.timeIntervalSince(record.start)
                 guard length.isFinite, length > 0, length <= 86_400 else { continue }
@@ -674,12 +682,12 @@ enum WorkPatterns {
                                medianStretchSeconds: medianStretch, medianBreakSeconds: medianBreak,
                                withheldReason: "Suggested lengths need at least \(minimumStretchesForSuggestion) recorded focus stretches with known pause placement. This span has \(stretches.count).")
         }
-        guard let medianStretch, let medianBreak, !breaks.isEmpty else {
+        guard let medianStretch, let medianBreak, breaks.count >= minimumBreaksForSuggestion else {
             return Suggestions(focusMinutes: nil, breakMinutes: nil,
                                stretchCount: stretches.count, recordedBreakCount: breaks.count,
                                excludedUnknownPauseSessions: excluded,
                                medianStretchSeconds: medianStretch, medianBreakSeconds: medianBreak,
-                               withheldReason: "Suggested lengths need recorded breaks as well as focus stretches. This span has \(breaks.count) recorded breaks.")
+                               withheldReason: "Suggested lengths need at least \(minimumBreaksForSuggestion) recorded breaks as well as focus stretches. This span has \(breaks.count).")
         }
         let focusMinutes = clamp(Int(min(180, max(10, medianStretch / 60)).rounded()), min: 10, max: 180, step: 5)
         let breakMinutes = clamp(Int(min(30, max(1, medianBreak / 60)).rounded()), min: 1, max: 30, step: 1)

@@ -44,7 +44,69 @@ enum WorkPatternsChecks: CheckSuite {
         ("Each focus stretch is counted in one column", stretchColumns),
         ("Hours are named in the reader’s own clock", hoursFollowTheClock),
         ("The Insights page lays out wide, narrow and empty", pageLaysOut),
+        ("One long evening is not named as the best hours", oneEveningIsNotAHabit),
+        ("A continued session counts once, as History counts it", threadsCountOnce),
+        ("A break length needs several chosen breaks", breakLengthNeedsBreaks),
     ]
+
+    private static func oneEveningIsNotAHabit() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        let days = recentWorkingDays(count: 6, now: harness.clock.value)
+        func add(_ day: Date, hour: Int, minutes: Double) {
+            let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
+            _ = harness.archive.append(SessionRecord(name: "", workType: .deepWork, start: start,
+                                                     end: start.addingTimeInterval(minutes * 60),
+                                                     workSeconds: minutes * 60, pausedSpans: []))
+        }
+        add(days[0], hour: 19, minutes: 118)
+        for day in days[1..<5] { add(day, hour: 10, minutes: 20) }
+        let window = harness.store.workPatternsSnapshot(calendar: calendar).windows.strongest
+        expect(window.map { ($0.startHour..<$0.endHour).contains(10) } == true,
+               "20 minutes on four mornings should win over one evening, got \(window?.sentence ?? "none")", &problems)
+        return problems
+    }
+
+    private static func threadsCountOnce() -> [String] {
+        var problems: [String] = []
+        guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+        defer { harness.cleanUp() }
+        let day = recentWorkingDays(count: 2, now: harness.clock.value)[0]
+        let thread = UUID()
+        for hour in 9..<12 {
+            let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
+            _ = harness.archive.append(SessionRecord(name: "", workType: .deepWork,
+                                                     start: start, end: start.addingTimeInterval(1_800),
+                                                     workSeconds: 1_800, threadID: thread, pausedSpans: []))
+        }
+        let snapshot = harness.store.workPatternsSnapshot(calendar: calendar)
+        expect(snapshot.coverage.focusSessionCount == 1,
+               "three records of one session should count once, got \(snapshot.coverage.focusSessionCount)", &problems)
+        expect(snapshot.interruptions.recentWorkingDays.perFocusHour == nil,
+               "one session is not enough for a rate", &problems)
+        return problems
+    }
+
+    private static func breakLengthNeedsBreaks() -> [String] {
+        var problems: [String] = []
+        for (origin, count, suggests) in [(BreakOrigin.started, 1, false), (.away, 5, false), (.started, 5, true)] {
+            guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
+            defer { harness.cleanUp() }
+            let days = recentWorkingDays(count: 5, now: harness.clock.value)
+            seedMorningFocus(harness, days: days)
+            for day in days.prefix(count) {
+                let start = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: day)!
+                _ = harness.archive.append(SessionRecord(name: "Break", workType: .breakTime, start: start,
+                                                         end: start.addingTimeInterval(600), workSeconds: 0,
+                                                         breakOrigin: origin))
+            }
+            let suggestion = harness.store.workPatternsSnapshot(calendar: calendar).suggestions
+            expect((suggestion.breakMinutes != nil) == suggests,
+                   "\(count) \(origin) breaks suggested \(String(describing: suggestion.breakMinutes))", &problems)
+        }
+        return problems
+    }
 
     private static func chartsAddUp() -> [String] {
         var problems: [String] = []

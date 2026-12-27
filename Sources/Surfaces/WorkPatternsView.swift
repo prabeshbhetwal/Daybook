@@ -149,9 +149,12 @@ struct WorkPatternsView: View {
     /// Why there are no best hours yet, in one line.
     private static func bestHoursWait(_ coverage: WorkPatterns.Coverage) -> String {
         let needed = WorkPatterns.minimumWorkingDaysWithFocus
-        return coverage.workingDaysWithFocus < needed
-            ? "after focus on \(needed) working days, \(coverage.workingDaysWithFocus) so far"
-            : "after \(DurationText.compact(WorkPatterns.minimumFocusSeconds)) of focus"
+        if coverage.workingDaysWithFocus < needed {
+            return "after focus on \(needed) working days, \(coverage.workingDaysWithFocus) so far"
+        }
+        return coverage.focusSeconds < WorkPatterns.minimumFocusSeconds
+            ? "after \(DurationText.compact(WorkPatterns.minimumFocusSeconds)) of focus"
+            : "after \(needed) days at the same hours"
     }
 
     // MARK: - Where the focus went
@@ -303,7 +306,7 @@ struct WorkPatternsView: View {
                 Image(systemName: "cup.and.saucer")
                     .foregroundStyle(StoryStyle.supportingInk)
                     .accessibilityHidden(true)
-                Text("\(reading.recordedBreaksRecent) \(reading.recordedBreaksRecent == 1 ? "break" : "breaks") in the last \(Self.compared) days, \(reading.recordedBreaksPrevious) in the \(Self.compared) before")
+                Text("\(reading.recordedBreaksRecent) \(reading.recordedBreaksRecent == 1 ? "break" : "breaks") in the last \(Self.compared) days so far, \(reading.recordedBreaksPrevious) in the \(Self.compared) before")
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(Tokens.Typography.body)
@@ -319,7 +322,7 @@ struct WorkPatternsView: View {
             help.append(HelpEntry("Lengths at the start", Self.lengthsAtStart(baseline)))
         }
         if experiment.review != nil {
-            help.append(HelpEntry("Reading it", "The two spans sit side by side. They don’t show that the change caused a difference."))
+            help.append(HelpEntry("Reading it", "The first day counts from when you started. The two spans sit side by side. They don’t show that the change caused a difference."))
         }
         return InsightCard(title: "Five-Day Experiment", help: help) {
             switch experiment.phase {
