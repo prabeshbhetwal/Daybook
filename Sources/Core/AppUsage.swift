@@ -749,8 +749,13 @@ final class AppUsageArchive {
             Diagnostics.log("app usage journal unreadable at line \(unreadableLine); moved to \(aside.lastPathComponent)")
             return
         }
-        // Starting each launch from one clean snapshot keeps the journal short.
-        if !replay.changes.isEmpty { _ = compact(to: sessions) }
+        // A short journal stays for the next launch: folding it in rewrites the
+        // whole history, while its lines replay in milliseconds. One with no
+        // snapshot beside it is folded in, so the first day is never only here.
+        if !replay.changes.isEmpty,
+           !hasSnapshotFile || journalEntries >= AppUsageConstants.journalCompactionThreshold {
+            _ = compact(to: sessions)
+        }
         // The next append must start on a line of its own. A journal that was
         // compacted away or moved aside needs nothing: the next append starts
         // a new one. If one left behind cannot be repaired, appending would
