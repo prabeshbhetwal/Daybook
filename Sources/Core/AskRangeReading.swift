@@ -37,7 +37,8 @@ extension AskRange {
         guard !words.isEmpty else { return nil }
         let text = words.joined(separator: " ")
         if let range = resolving(text, now: now, calendar: calendar) { return range }
-        let grammar = SearchGrammar(now: now, calendar: calendar, apps: [:], categories: [])
+        let grammar = SearchGrammar(now: now, calendar: calendar, apps: [:], categories: [],
+                                    dayFirst: DateFormats.dayComesFirst())
         if let range = coming(words, now: now, calendar: calendar, grammar: grammar) { return range }
 
         let tokens = SearchTokens(text)
@@ -54,7 +55,8 @@ extension AskRange {
             }
         }
 
-        let parsed = SearchQuery.parse(text, now: now, calendar: calendar, apps: [:], categories: [])
+        let parsed = SearchQuery.parse(text, now: now, calendar: calendar, apps: [:], categories: [],
+                                       dayFirst: DateFormats.dayComesFirst())
         guard let interval = parsed.span, parsed.leftover.isEmpty, parsed.weekdays == nil,
               parsed.phrases.allSatisfy({ $0.kind == .period }) else { return nil }
         if text == "last fortnight" {

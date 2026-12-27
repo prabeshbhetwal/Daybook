@@ -139,10 +139,14 @@ extension SessionStore {
                 scoped.span = interval
             }
             let records = Dictionary(touching.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let hits = historySearchHits(matching: scoped, limit: .max, listingAll: false)
+            let matches = historySearchMatches(scoped, limit: .max, listingAll: false)
+            var usage = historySearchUsage()
             let formerNames = terms.isEmpty ? [:] : formerSessionNames()
-            return hits.compactMap { hit in
-                askKnown(hit, by: terms, records: records, formerNames: formerNames)
+            return matches.compactMap { match in
+                let apps = terms.isEmpty || match.entry.isBreak ? []
+                    : searchApps(of: match.entry, from: &usage).byApp
+                        .filter { $0.value.total >= HistoryAppLens.minimumUse }.keys.sorted().map(historyAppName(for:))
+                return askKnown(match.hit, by: terms, apps: apps, records: records, formerNames: formerNames)
                     .flatMap { makeAskClip(for: $0, in: interval, records: records, needingWork: needingWork) }
             }
         }
@@ -158,7 +162,7 @@ extension SessionStore {
     /// The hit when the terms are words the session is known by: its name now
     /// and before a rename, its category, notes and apps, and the weekday,
     /// month and part of the day it fell in. With the note line that holds one.
-    private func askKnown(_ hit: HistorySearchHit, by terms: [String], records: [UUID: SessionRecord],
+    private func askKnown(_ hit: HistorySearchHit, by terms: [String], apps used: [String], records: [UUID: SessionRecord],
                           formerNames: [UUID: [String]]) -> HistorySearchHit? {
         guard !terms.isEmpty else { return hit }
         let calendar = periodCalendar
@@ -167,7 +171,7 @@ extension SessionStore {
         var parts = [hit.name, hit.workType.displayName, askText("EEEE MMMM yyyy", hit.day)]
         parts += stretches.map(\.name) + (formerNames[hit.threadID] ?? []) + notes
         parts += stretches.map { Self.timeOfDay(max($0.start, hit.day), calendar: calendar) }
-        let apps = hit.matchedApps + stretches.compactMap(\.detectedApp).map(historyAppName(for:))
+        let apps = used + stretches.compactMap(\.detectedApp).map(historyAppName(for:))
         guard AskWords.all(terms, in: AskWords.text(parts, apps: apps)) else { return nil }
         let lines = notes.flatMap { $0.split(whereSeparator: \.isNewline) }
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -177,8 +181,7 @@ extension SessionStore {
         }
         return HistorySearchHit(id: hit.id, threadID: hit.threadID, name: hit.name, workType: hit.workType,
                                 start: hit.start, end: hit.end, worked: hit.worked, focusWorked: hit.focusWorked,
-                                day: hit.day, noteSnippet: line, matchedApps: hit.matchedApps,
-                                recordIDs: hit.recordIDs)
+                                day: hit.day, noteSnippet: line, recordIDs: hit.recordIDs)
     }
 
     /// Fast path for `askHits(matching: nil, in:)` over only records touching `interval`,
