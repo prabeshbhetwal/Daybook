@@ -209,6 +209,7 @@ extension SessionEngine {
                     return high > span.start ? DateInterval(start: span.start, end: high) : nil
                 }
             }
+            keepQueuedQuestions(recordedShadowSpans, until: heldAt)
             endStretch(leftAt: heldAt)
             // Explicitly choosing "Start Fresh" on a held stretch archives the
             // expired session and starts a clean new session right now.

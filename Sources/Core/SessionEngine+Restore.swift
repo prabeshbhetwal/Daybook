@@ -54,6 +54,11 @@ extension SessionEngine {
         if let metadata = decisionHistory.metadata, metadata.generation >= (snapshot.correctionGeneration ?? 0) {
             snapshot = metadata.applying(to: snapshot)
         }
+        // A state saved while apps were recorded, by an earlier version or before the setting was turned off,
+        // is written again without them.
+        let namesApp = !store.isUsageTrackingEnabled && [snapshot.pauseBundleID, snapshot.lastAppBundleID,
+                                                         snapshot.activeDetectedApp].contains { $0 != nil }
+        if namesApp { snapshot.pauseBundleID = nil }
         store.sessionName = snapshot.name
         sessionStartDate = snapshot.sessionStart
         totalPausedDuration = snapshot.totalPaused
@@ -185,7 +190,7 @@ extension SessionEngine {
         switch snapshot.kind {
         case .idle:
             state = .idle
-            if receiptReconciled { persist() }
+            if receiptReconciled || namesApp { persist() }
             return
         case .paused:
             let restoredReason = snapshot.restoredPauseReason
@@ -216,7 +221,7 @@ extension SessionEngine {
                 awayInterval = (start: snapshot.savedAt, trigger: snapshot.awayTrigger ?? .screenLock)
             }
             state = .paused(reason: restoredReason)
-            if receiptReconciled || awayAtLaunch { persist() }
+            if receiptReconciled || awayAtLaunch || namesApp { persist() }
             return
         case .awaiting:
             // The app was not running, so none of this gap was observed work.
@@ -281,6 +286,7 @@ extension SessionEngine {
             // A completed initial break may already be in the archive while
             // the last preference snapshot still describes its pending card.
             // Replay only that proven answer; stable effect IDs prevent inserts.
+            let queued = shadowAwaySpans
             if let id = pendingDecisionID, let range = pendingAwayRange,
                let recordedBreak = archive.records.first(where: { $0.id == id }),
                recordedBreak.workType == .breakTime, recordedBreak.threadID == id,
@@ -299,6 +305,7 @@ extension SessionEngine {
                 // The replayed successor began at the return and was left with
                 // the app. Its gap, banked above, becomes the closing pause.
                 totalPausedDuration = max(0, totalPausedDuration - interval(from: left))
+                keepQueuedQuestions(queued, until: left)
                 endStretch(leftAt: left)
             }
         case .running:

@@ -89,6 +89,7 @@ extension SessionEngine {
     /// The absence past the cap itself is never asked about.
     func endStretch(leftAt left: Date) {
         keepUnansweredQuestion()
+        keepQueuedQuestions(shadowAwaySpans, until: min(left, now()))
         // Second absences the card already sat through stay excluded, as any
         // answer would have excluded them.
         let clampedLeft = min(left, now())
@@ -120,6 +121,21 @@ extension SessionEngine {
             range: DateInterval(start: range.start, end: range.end), name: sessionName,
             workType: activeWorkType, threadID: activeThreadID, sessionStart: sessionStartDate,
             decision: nil, insertedRecord: nil, creditedSeconds: 0)
+    }
+
+    /// Files the further absences a question sat through the same way, each long enough to be asked about: they
+    /// waited behind it, and the stretch that would have asked them in turn is over. One that runs into the
+    /// absence from `left` is part of it, and that one is never asked about.
+    func keepQueuedQuestions(_ spans: [DateInterval], until left: Date) {
+        for span in AgentLane.merged(spans) {
+            let began = max(span.start, sessionStartDate)
+            guard span.end.timeIntervalSince(began) >= breakThreshold,
+                  left.timeIntervalSince(span.end) >= 1 else { continue }
+            lastAwayDecision = AwayDecisionReceipt(id: UUID(),
+                range: DateInterval(start: began, end: span.end), name: sessionName,
+                workType: activeWorkType, threadID: activeThreadID, sessionStart: sessionStartDate,
+                decision: nil, insertedRecord: nil, creditedSeconds: 0)
+        }
     }
 
     /// Where a second absence the question sat through began, once it has
