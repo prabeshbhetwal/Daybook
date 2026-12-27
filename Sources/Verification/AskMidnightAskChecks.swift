@@ -12,7 +12,11 @@ enum AskMidnightAskChecks: CheckSuite {
     private static func askingRetiresStaleSession() -> [String] {
         guard #available(macOS 26, *) else { return [] }
         return AskThreadChecks.withModel { f, model, problems in
-            model.responder = { _, show in show("About two and a half hours.") }
+            var askedUnder: [Int] = []
+            model.responder = { [unowned model] _, show in
+                askedUnder.append(model.generation)
+                show("A steady week.")
+            }
             model.ask("How long this week?")
             InstalledAppCatalog.turnRunLoop(until: { !model.isAnswering }, timeout: 5)
             let built = f.calendar.startOfDay(for: f.clock.value)
@@ -23,7 +27,7 @@ enum AskMidnightAskChecks: CheckSuite {
             f.clock.value = f.calendar.date(byAdding: .day, value: 1, to: f.clock.value)!
             model.ask("And today?")
             InstalledAppCatalog.turnRunLoop(until: { !model.isAnswering }, timeout: 5)
-            expect(model.generation == generation + 1,
+            expect(askedUnder.last == generation + 1,
                    "the session built for \(built) was kept for a question asked the next day", &problems)
             let today = f.calendar.startOfDay(for: f.clock.value)
             expect(model.sessionDay == today, "the next session is for \(String(describing: model.sessionDay)), "

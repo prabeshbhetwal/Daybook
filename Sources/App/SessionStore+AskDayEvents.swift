@@ -160,7 +160,7 @@ extension SessionStore {
                 kind: .mac(title: row.title, uncertain: row.state == .uncertain || row.foundAt != nil,
                            found: row.foundAt.map(askTime)),
                 from: askTime(row.span.start),
-                to: row.span.duration > 0 ? askTime(row.span.end) : nil, length: nil)))
+                to: row.span.duration > 0 ? askTime(row.span.end) : nil, length: row.span.duration)))
         }
         guard !found.isEmpty else { return nil }
         let ordered = found.enumerated().sorted {

@@ -180,7 +180,7 @@ extension SessionStore {
 
     /// The names each thread carried before a rename, so a session is still
     /// found by what it used to be called.
-    private func formerSessionNames() -> [UUID: [String]] {
+    func formerSessionNames() -> [UUID: [String]] {
         var names: [UUID: [String]] = [:]
         for correction in corrections {
             guard case .rename = correction.correction else { continue }

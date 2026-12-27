@@ -20,7 +20,7 @@ enum AskDaybookGuide {
                 + "in Focus and the menu bar, even the next day. It disappears when you dismiss it "
                 + "or finish another stretch of that activity. "
                 + "Open the session to edit or clear it independently of its notes."
-            return AskLookupResult(text: AskFacts.capped(text), links: [settingsLink(.focus, "Settings · Sessions")])
+            return AskLookupResult(text: AskFacts.capped(text), links: [settingsLink(.focus, "Settings · Sessions & Goals")])
         }
 
         if matches(query, anyOf: ["continuation", "start again", "next step"]) { return continuationGuide() }

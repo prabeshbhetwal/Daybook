@@ -39,7 +39,7 @@ enum AskGoalsChecks: CheckSuite {
             expect(!toEarn.isEmpty, "the fixture has no award still to earn", &problems)
             var last = earned.isEmpty ? "No awards earned yet." : "Awards earned: \(earned.joined(separator: "; "))."
             if !toEarn.isEmpty { last += " Still to earn: \(toEarn.joined(separator: "; "))." }
-            let want = "Daily goal: 4h of focus during recorded app use. Today so far: 0m, 0%, not met yet.\n"
+            let want = "Daily goal: 4h of focus during recorded app use. Today so far: 0m, 0%, not met yet, 4h to go.\n"
                 + streakLine + "\n" + last
             expect(got == want, "goals read “\(got)”, not “\(want)”", &problems)
             expect(got.utf8.count <= AskFacts.maximumBytes, "goals are \(got.utf8.count) bytes", &problems)
@@ -53,10 +53,10 @@ enum AskGoalsChecks: CheckSuite {
                    "this week reads “\(week)”", &problems)
             // 5h of focus but 1h of goal credit: judged on focus it would read 1 of 1.
             let october = f.store.askLookup(.goals(.day(year: 2023, month: 10, day: 5)))
-            expect(october.contains("Thu 5 Oct 2023: met on 0 of 1 day, against today's goal."),
+            expect(october.hasPrefix("Thu 5 Oct 2023: 1h of focus during recorded app use, 25% of today's goal of 4h, not met.\n"),
                    "Thu 5 Oct reads “\(october)”", &problems)
             let monday = f.store.askLookup(.goals(.day(year: 2023, month: 11, day: 13)))
-            expect(monday.contains("Mon 13 Nov 2023: met on 1 of 1 day"), "Mon 13 Nov reads “\(monday)”", &problems)
+            expect(monday.hasPrefix("Mon 13 Nov 2023: 4h") && monday.contains("of today's goal of 4h, met.\n"), "Mon 13 Nov reads “\(monday)”", &problems)
             // Days before the first recorded one are not counted.
             let all = f.store.askLookup(.goals(.allTime))
             expect(all.contains("All time: met on 1 of 46 days, against today's goal."), "all time reads “\(all)”", &problems)
@@ -95,7 +95,7 @@ enum AskGoalsChecks: CheckSuite {
                             streakSince: "Wed 15 Nov", streakMinimum: 3_600, bestStreak: 1, earned: [],
                             toEarn: [line])
         let text = AskFacts.goals(none)
-        expect(text.contains("Today so far: 30m, 13%, not met yet."), "today reads “\(text)”", &problems)
+        expect(text.contains("Today so far: 30m, 13%, not met yet, 3h 30m to go."), "today reads “\(text)”", &problems)
         expect(text.contains("Current streak: 1 day with at least 1h of focus, since Wed 15 Nov. Longest: 1 day."),
                "one day reads “\(text)”", &problems)
         expect(text.hasSuffix("\nNo awards earned yet. Still to earn: Goal (10 days)."), "no award reads “\(text)”", &problems)

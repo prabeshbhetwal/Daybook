@@ -211,29 +211,33 @@ enum AskChecks: CheckSuite {
         let ellipsis = "…".utf8.count
 
         // Line break: the answer is exactly the first k whole lines, k the
-        // most that leave room for the ellipsis, never a partial line.
+        // most that leave room for their count, never a partial line.
         let note = String(repeating: "n", count: 80)
         let hits = (0..<200).map {
             AskSessionLine(day: "Tue 14 Nov", time: "9:00am", name: "Session \($0)", worked: 3_600, note: note)
         }
         let lines = (0..<200).map { "Tue 14 Nov · Session \($0) · from 9:00am (worked 1h) · note: \(note)" }
         var kept = 0
-        while kept < lines.count, lines[...kept].joined(separator: "\n").utf8.count + ellipsis <= cap { kept += 1 }
+        while kept < lines.count,
+              (lines[...kept].joined(separator: "\n") + " Newest \(kept + 1) of 200.").utf8.count <= cap { kept += 1 }
         let text = AskFacts.sessions(.thisWeek, words: "session", lines: hits)
         expect(text.utf8.count <= cap, "the answer is \(text.utf8.count) bytes", &problems)
         expect(kept > 0 && kept < lines.count, "the fixture no longer needs a cut at a line break", &problems)
-        expect(text == lines[..<kept].joined(separator: "\n") + "…",
+        expect(text == lines[..<kept].joined(separator: "\n") + " Newest \(kept) of 200.",
                "an over-long list is not cut after its \(kept) whole lines: ends “\(text.suffix(40))”", &problems)
 
-        // Clause break: with no line break, the cut lands on the last "; ".
+        // A breakdown too long to give keeps its latest entries, and says how many of them there are.
         let days = (0..<100).map { (label: "Day \($0)", focused: 3_600.0) }
         let clause = AskFacts.focusTotals(.thisWeek, words: nil,
                                           AskTotals(focused: 24_000, sessions: 5, focusedDays: 4,
                                                     best: [AskBest(unit: "day", label: "Tue 14 Nov", focused: 7_500)],
                                                     parts: (name: "day", items: days)))
-        expect(clause == "This week: 6h 40m focused over 5 sessions on 4 days, "
-               + "an average of 1h 40m on each day with focus…",
-               "an over-long total is not cut at its “; ”: “\(clause)”", &problems)
+        let given = clause.components(separatedBy: " 1h").count - 2
+        expect(clause.utf8.count <= cap && clause.utf8.count > cap - 20
+               && clause.hasPrefix("This week: 6h 40m focused over 5 sessions on 4 days, an average of 1h 40m on each day "
+                                   + "with focus; the most focused day was Tue 14 Nov, with 2h 5m. By day, the latest \(given) of 100: ")
+               && clause.hasSuffix(", Day 98 1h, Day 99 1h."),
+               "an over-long total does not keep its latest days: “\(clause)”", &problems)
 
         // A separator that starts just past the kept text still counts: the
         // first two lines are exactly as long as the cap allows with the ellipsis.
