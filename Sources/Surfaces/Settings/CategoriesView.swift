@@ -38,12 +38,18 @@ final class CategoryEditorState: ObservableObject, FormDraft {
 
     func requestFocus() { focusRequest += 1 }
 
+    /// The category as the form opened on it. A field still showing that is
+    /// not the person's change, and must not be written over a newer one: a
+    /// goal set from Today while this form was open, say.
+    private var opened: WorkTypeDefinition?
+
     var isBuiltIn: Bool { selectedID.map { WorkType(rawValue: $0).isBuiltIn } ?? false }
 
     var isOpen: Bool { selectedID != nil }
 
-    func hasUnsavedChanges(against definition: WorkTypeDefinition) -> Bool {
-        name != definition.name
+    func hasUnsavedChanges(against current: WorkTypeDefinition) -> Bool {
+        let definition = opened.flatMap { $0.id == current.id ? $0 : nil } ?? current
+        return name != definition.name
             || symbolName != definition.symbolName
             || hue != definition.hue
             || countsWhileWatching != definition.countsWhileWatching
@@ -61,6 +67,7 @@ final class CategoryEditorState: ObservableObject, FormDraft {
         countsTowardFocus = definition.countsTowardFocus
         dailyGoal = definition.dailyGoal ?? 0
         remindsBreaks = definition.remindsBreaks
+        opened = definition
         if let glyph = WorkTypeSymbols.glyphText(of: definition.symbolName) {
             iconMode = .glyph
             glyphText = glyph.text
@@ -76,6 +83,7 @@ final class CategoryEditorState: ObservableObject, FormDraft {
 
     func beginNew() {
         selectedID = WorkTypeCatalog.newCustomID()
+        opened = nil
         name = ""
         symbolName = WorkTypeSymbols.fallback
         hue = CategoryEditorState.nextHue()
@@ -155,14 +163,24 @@ final class CategoryEditorState: ObservableObject, FormDraft {
         validationMessage = nil
         let base = WorkTypeCatalog.builtInDefinitions.first { $0.id == id }
         let isRest = id == WorkType.breakTime.rawValue
+        let now = existing.first { $0.id == id }
+        let was = opened.flatMap { $0.id == id ? $0 : nil }
+        // What was typed, or what the category says now when it was not.
+        func changed<Value: Equatable>(_ typed: Value, _ field: KeyPath<WorkTypeDefinition, Value>) -> Value {
+            guard let was, let now, typed == was[keyPath: field] else { return typed }
+            return now[keyPath: field]
+        }
+        // The goal list holds goals, so its figure is the one that is now.
+        let goalUntouched = was.map { dailyGoal == ($0.dailyGoal ?? 0) } ?? false
+        let goal = goalUntouched ? (WorkType(rawValue: id).dailyGoal ?? 0) : dailyGoal
         return WorkTypeDefinition(
-            id: id, name: cleanName, symbolName: symbolName,
-            hue: base?.hue == .grey ? .grey : hue,
-            countsWhileWatching: base?.countsWhileWatching ?? countsWhileWatching,
-            isRetired: existing.first { $0.id == id }?.isRetired ?? false,
-            dailyGoal: isRest || dailyGoal <= 0 ? nil : dailyGoal,
-            remindsBreaks: isRest ? true : remindsBreaks,
-            countsTowardFocus: countsTowardFocus)
+            id: id, name: changed(cleanName, \.name), symbolName: changed(symbolName, \.symbolName),
+            hue: base?.hue == .grey ? .grey : changed(hue, \.hue),
+            countsWhileWatching: base?.countsWhileWatching ?? changed(countsWhileWatching, \.countsWhileWatching),
+            isRetired: now?.isRetired ?? false,
+            dailyGoal: isRest || goal <= 0 ? nil : goal,
+            remindsBreaks: isRest ? true : changed(remindsBreaks, \.remindsBreaks),
+            countsTowardFocus: changed(countsTowardFocus, \.countsTowardFocus))
     }
 
     /// A colour no active category is wearing, so a new one is told apart at

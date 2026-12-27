@@ -6,8 +6,16 @@ import SwiftUI
 final class ShortcutRecordingCoordinator {
     static let shared = ShortcutRecordingCoordinator()
 
-    private(set) var activeID: UUID?
+    private(set) var activeID: UUID? {
+        didSet {
+            let recording = activeID != nil
+            if recording != (oldValue != nil) { onRecordingChanged?(recording) }
+        }
+    }
     private var cancelActive: (() -> Void)?
+    /// Told when the keyboard starts and stops being read for a new shortcut,
+    /// so the global one can be let go meanwhile.
+    var onRecordingChanged: ((Bool) -> Void)?
 
     func begin(id: UUID, cancel: @escaping () -> Void) {
         if let currentID = activeID, currentID != id {
