@@ -102,17 +102,6 @@ extension SessionEngine {
         pausedSpans.append(DateInterval(start: start, end: end))
     }
 
-    func removePausedSpan(startingAt start: Date, duration: TimeInterval) {
-        let end = start.addingTimeInterval(duration)
-        guard let index = pausedSpans.firstIndex(where: {
-            abs($0.start.timeIntervalSince(start)) <= 1 && abs($0.end.timeIntervalSince(end)) <= 1
-        }) else {
-            pausedSpans = []
-            return
-        }
-        pausedSpans.remove(at: index)
-    }
-
     func trustedPausedSpans(until end: Date) -> [DateInterval]? {
         let clampedEnd = min(max(end, sessionStartDate), now())
         let spans = allNonCountingSpans(until: clampedEnd).compactMap { span -> DateInterval? in

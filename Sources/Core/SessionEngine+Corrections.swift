@@ -127,7 +127,7 @@ extension SessionEngine {
     func synchroniseCommittedCorrectionMetadata() {
         guard let saved = decisionHistory.committedMetadata(in: archive), saved.generation >= correctionGeneration else { return }
         correctionGeneration = saved.generation
-        awayDecisions = saved.awayDecisions
+        awayDecisions = saved.keepingUnfiled(awayDecisions)
     }
 
     func liveGeneration(of snapshot: PersistedState) -> Int {
@@ -213,6 +213,12 @@ extension SessionEngine {
             let until = FocusConstants.isNever(cap) ? now() : min(now(), (handOffSince ?? now()).addingTimeInterval(cap))
             spans[last].end = max(spans[last].start, until)
             result.agentSpans = spans
+        }
+        // A break app's pause behind a waiting question says so, which tells it
+        // from the held absence that earlier versions kept in the same field.
+        if isAwaitingCorrection, pauseStartDate != nil {
+            result.pauseReason = "distractionApp"
+            result.pauseBundleID = currentAppBundleID
         }
         result.awayDecision = lastAwayDecision
         result.shadowAwaySpans = shadowAwaySpans.isEmpty ? nil : shadowAwaySpans

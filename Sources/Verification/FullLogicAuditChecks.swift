@@ -107,8 +107,9 @@ enum FullLogicAuditChecks: CheckSuite {
         SelfTest.expectClose(engine.elapsed, 2 * 60,
                              "final running timer should read 2m since return, not 50m+, got \(engine.elapsed)", &problems)
 
-        // Verify held second absence + Start Fresh (.resetTimer) starts a fresh running session (#13)
-        // AND idlePauseThreshold == Never still holds at longAwayCap (#4).
+        // A second absence past the cap ends the stretch where it began, with
+        // idlePauseThreshold == Never too (#4), keeps its question, and leaves
+        // Start free to begin a clean session (#13).
         let clock2 = TestClock(SelfTest.base)
         let heldEngine = SelfTest.makeEngine(clock2)
         heldEngine.store.idlePauseThreshold = FocusConstants.never
@@ -122,11 +123,14 @@ enum FullLogicAuditChecks: CheckSuite {
         clock2.advance(5 * 60)
         clock2.advance(3_700)
         heldEngine.transition(on: .idleObserved(seconds: 3_700))
-        expect(heldEngine.isAwaitingHeldAtSecondAbsence,
-               "unlocked absence >= longAwayCap with idlePauseThreshold == Never must hold the stretch", &problems)
-        expect(heldEngine.decide(.resetTimer), "Start Fresh on held stretch should succeed", &problems)
+        expect(heldEngine.state == .idle,
+               "unlocked absence >= longAwayCap with idlePauseThreshold == Never must end the stretch, got \(heldEngine.state)", &problems)
+        SelfTest.expectClose(heldEngine.archive.records.first?.workSeconds ?? 0, 15 * 60,
+                             "the ended stretch keeps the work on both sides of the question", &problems)
+        expect(heldEngine.awayDecisions.last.map { !$0.isResolved } == true, "the question waits, unanswered", &problems)
+        heldEngine.start(workType: .deepWork, intent: "Fresh")
         expect(heldEngine.state == .running,
-               "Start Fresh on a held second absence should start a fresh running session, got \(heldEngine.state)", &problems)
+               "Start after an ended second absence should start a fresh running session, got \(heldEngine.state)", &problems)
         SelfTest.expectClose(heldEngine.elapsed, 0, "fresh session starts at 0s", &problems)
         return problems
     }
