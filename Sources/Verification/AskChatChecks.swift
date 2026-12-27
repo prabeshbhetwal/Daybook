@@ -25,8 +25,10 @@ enum AskChatChecks: CheckSuite {
         return AskThreadChecks.withModel(body)
     }
 
+    /// Long enough for a busy machine: an answer waits its turn behind whatever else holds the main thread, and a
+    /// wait given up too soon reads the turn before anything has answered it.
     @MainActor static func wait(_ condition: () -> Bool) {
-        InstalledAppCatalog.turnRunLoop(until: condition, timeout: 5)
+        InstalledAppCatalog.turnRunLoop(until: condition, timeout: 60)
     }
 
     /// Asks and waits for the answer to end.

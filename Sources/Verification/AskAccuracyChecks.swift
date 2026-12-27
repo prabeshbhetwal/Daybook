@@ -132,7 +132,14 @@ enum AskAccuracyChecks: CheckSuite {
                                note: String(repeating: "n", count: length))
             }
             let text = AskFacts.sessionsElsewhere(.today, words: "thesis", lines: lines, matched: 37, sessionRunning: true)
-            let tail = " Newest 10 of 37." + AskFacts.runningNote
+            // The count is of the lines listed, not of the ten handed in: only whole ones are, and as many as fit.
+            let shown = text.components(separatedBy: " \u{00B7} Thesis ").count - 1
+            let whole = text.components(separatedBy: String(repeating: "n", count: length)).count - 1
+            let line = text.components(separatedBy: "\n").dropFirst().first ?? ""
+            let withOneMore = text.utf8.count + line.utf8.count + 2
+            expect(shown > 1 && shown == whole && (shown == 10 || withOneMore > AskFacts.maximumBytes),
+                   "with \(length)-character notes \(shown) sessions are listed, \(whole) of them whole", &problems)
+            let tail = " Newest \(shown) of 37." + AskFacts.runningNote
             expect(text.utf8.count <= AskFacts.maximumBytes && text.hasSuffix(tail)
                    && text.hasPrefix("No sessions match “thesis” today. In all your history:\nTue 14 Nov · Thesis 0 · from 9:00am"),
                    "with \(length)-character notes the widened list reads “…\(text.suffix(80))”", &problems)
