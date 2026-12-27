@@ -480,13 +480,17 @@ extension NSColor {
 }
 
 extension NSColor {
+    /// What a check asks `paired` to resolve for. macOS matches the two Increase Contrast
+    /// appearances but never makes one from its name.
+    static var matchInChecks: NSAppearance.Name?
+
     /// Resolves by appearance. The two Increase Contrast appearances take the
     /// strong values where there are any.
     static func paired(light: NSColor, dark: NSColor,
                        strongLight: NSColor? = nil, strongDark: NSColor? = nil) -> NSColor {
         NSColor(name: nil) { appearance in
-            switch appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua,
-                                               .accessibilityHighContrastDarkAqua]) {
+            switch matchInChecks ?? appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua,
+                                                                .accessibilityHighContrastDarkAqua]) {
             case .accessibilityHighContrastAqua: return strongLight ?? light
             case .accessibilityHighContrastDarkAqua: return strongDark ?? dark
             case .darkAqua: return dark

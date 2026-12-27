@@ -404,25 +404,24 @@ enum Pro147InterfaceChecks: CheckSuite {
     private static func increaseContrastIsHonoured() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
-            func resolved(_ colour: NSColor, _ name: NSAppearance.Name) -> NSColor {
-                var found = colour
-                NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
-                    found = colour.usingColorSpace(.sRGB) ?? colour
-                }
-                return found
+            func resolved(_ colour: () -> NSColor, _ name: NSAppearance.Name) -> NSColor {
+                NSColor.matchInChecks = name
+                defer { NSColor.matchInChecks = nil }
+                let paired = colour()
+                return paired.usingColorSpace(.sRGB) ?? paired
             }
-            for (name, line) in [("shared", Tokens.Colour.nsColour(.line, oled: false)),
-                                 ("story", StoryStyle.nsLine(oled: false))] {
+            let lines: [(String, () -> NSColor)] = [("shared", { Tokens.Colour.nsColour(.line, oled: false) }),
+                                                    ("story", { StoryStyle.nsLine(oled: false) })]
+            for (name, line) in lines {
                 let everyday = resolved(line, .aqua).alphaComponent
                 let strong = resolved(line, .accessibilityHighContrastAqua).alphaComponent
                 expect(strong >= everyday + 0.2,
                        "the \(name) hairline should strengthen, \(everyday) to \(strong)", &problems)
             }
-            let faintest = FocusRamp.tint(.under2h)
             let pages: [(NSAppearance.Name, UInt32)] = [(.accessibilityHighContrastAqua, 0xFFFFFF),
                                                         (.accessibilityHighContrastDarkAqua, 0x2C2C2E)]
             for (appearance, page) in pages {
-                let tint = resolved(faintest, appearance)
+                let tint = resolved({ FocusRamp.tint(.under2h) }, appearance)
                 func mix(_ top: CGFloat, _ shift: UInt32) -> UInt32 {
                     let under = CGFloat((page >> shift) & 0xFF)
                     let value = top * 255 * tint.alphaComponent + under * (1 - tint.alphaComponent)

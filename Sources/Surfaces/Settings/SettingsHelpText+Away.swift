@@ -62,10 +62,6 @@ extension SettingsHelpText {
             Daybook adds a small read-only observer to each tool you tick and never reads your prompts, code \
             or replies.
             """),
-        HelpEntry("What Daybook keeps", """
-            The tool’s name, its times and the project’s name, for 90 days on this Mac. Folder paths and \
-            session IDs are stored only as scrambled markers.
-            """),
         HelpEntry("Manual setup & other tools", """
             For tools launched by another app, such as Codex App Server or Pi, where automatic setup is not \
             possible. Turn one on and copy the short command if you want Daybook to listen for it.
@@ -75,8 +71,9 @@ extension SettingsHelpText {
             Codex, Gemini CLI or Cursor if you prefer manual setup over automatic connection.
             """),
         HelpEntry("Clear Agent History", """
-            Removes locally recorded AI tool work and wait times from this Mac. Your own focus sessions and \
-            coding history stay untouched.
+            Removes what Daybook keeps on this Mac about each tool for 90 days: its name, its times, the \
+            project’s name, and scrambled markers for folders and sessions. Your focus sessions and coding \
+            history stay.
             """)
     ]
     #endif

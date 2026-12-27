@@ -186,7 +186,7 @@ search finds any control.
 |---|---|
 | General | Open at login, the menu bar icon and time, the Dock icon, whether removing a session or changing how a break counts asks first, and the welcome tour |
 | Appearance | Theme, interface density and zoom (80% to 160%, the same steps as the View menu) |
-| Story & History | Story timestamps, expanding entry details, folding quiet stretches and how many apps and visits a card shows |
+| Today & History | Story timestamps, expanding entry details, folding quiet stretches and how many apps and visits a card shows |
 | Keyboard | The global shortcut and the window's keys |
 | Haptics | Trackpad and MX Master 4 feedback |
 | Sessions & Goals | The daily focus goal, category and app goals, usual pace, the streak's daily minimum, milestones, the category new sessions start as, the shortest session kept and continuing an ended session |

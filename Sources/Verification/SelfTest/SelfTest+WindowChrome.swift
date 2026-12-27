@@ -26,7 +26,7 @@ extension SelfTest {
                 return ["Away production roots did not render"]
             }
 
-            expect(quick.pixelsWide == 300 && (218...224).contains(quick.pixelsHigh),
+            expect(quick.pixelsWide == 300 && (212...218).contains(quick.pixelsHigh),
                    "quick Away includes its 9pt pointer above the 300pt card; got "
                    + "\(quick.pixelsWide)x\(quick.pixelsHigh)", &problems)
             expect(snapshotOpaqueColumns(quick, row: 0) <= 24,

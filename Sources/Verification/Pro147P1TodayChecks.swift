@@ -244,7 +244,8 @@ enum Pro147P1TodayChecks: CheckSuite {
             let calendar = Calendar.current
             let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: midnight) ?? midnight
             return RhythmBlock(start: start, end: start.addingTimeInterval(3 * 3_600), seconds: seconds,
-                               focusSeconds: seconds, topBundleID: nil, topAppName: app, isAhead: false)
+                               focusSeconds: seconds, topBundleID: nil, topAppName: "Safari", focusAppName: app,
+                               isAhead: false)
         }
         let blocks = [block(6, seconds: 9_000, app: "Chrome"), block(9, seconds: 600, app: "Mail")]
         let headline = "Most focus " + DateFormats.wholeHourRange(6, 9)
