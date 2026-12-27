@@ -255,7 +255,7 @@ final class AppUsageTracker {
 
     private func setEnabledNow(_ enabled: Bool) {
         guard enabled != isEnabled else { return }
-        if !enabled { stopTracking(reason: .systemLock) }
+        if !enabled { stopTracking(reason: .systemLock, at: now()) }
         isEnabled = enabled
         markTransition()
     }
@@ -335,18 +335,32 @@ final class AppUsageTracker {
 
     /// The user went away — lock, sleep or power off. Time spent away is not
     /// usage, so the stretch ends here rather than running until they return.
-    func suspend() {
-        withTransition { stopTracking(reason: .systemLock) }
+    /// `left` is when, where it is only now known that they went.
+    func suspend(at left: Date? = nil) {
+        withTransition { stopTracking(reason: .systemLock, at: left ?? now()) }
     }
 
-    private func stopTracking(reason: UsageEndReason) {
+    /// The Mac's clock was changed after `last`, in the old clock's terms. The
+    /// open stretch keeps the times it ran at, and a new one goes on in the
+    /// same app from now.
+    func clockMoved(after last: Date) {
+        withTransition {
+            guard case .active(let segment) = state else { return }
+            _ = finaliseActiveSegment(
+                reason: .appSwitch, at: last,
+                continuation: .active(makeActiveSegment(bundleID: segment.bundleID,
+                                                        name: segment.appName, at: now())))
+        }
+    }
+
+    private func stopTracking(reason: UsageEndReason, at moment: Date) {
         switch state {
         case .active:
-            _ = finaliseActiveSegment(reason: reason, at: now(),
+            _ = finaliseActiveSegment(reason: reason, at: moment,
                                       continuation: .stopped)
         case .pendingPersistence(let pending):
             if case .active(let segment) = pending.continuation {
-                queuePendingActiveClose(segment, reason: reason, at: now(),
+                queuePendingActiveClose(segment, reason: reason, at: moment,
                                         continuation: .stopped)
             } else {
                 updatePendingContinuation(.stopped)

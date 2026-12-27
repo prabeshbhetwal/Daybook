@@ -118,6 +118,12 @@ struct PresenceGate {
         latestQuiet = max(latestQuiet, Self.activeThreshold)
     }
 
+    /// The Mac's clock was changed. The quiet so far keeps its length.
+    mutating func clockMoved(by delta: TimeInterval) {
+        lastConfirmedActive?.addTimeInterval(delta)
+        lastInputMovedAt?.addTimeInterval(delta)
+    }
+
     mutating func confirm(at moment: Date) {
         lastConfirmedActive = moment
         lastInputMovedAt = moment

@@ -34,22 +34,27 @@ extension SessionStore {
     /// user's last confirmed input when macOS auto-slept or auto-locked after
     /// they had already walked away (and nothing watched was active). Manual
     /// locks (`Cmd+Ctrl+Q`, Apple → Sleep) move input counters and stamp `now()`.
-    func beginSystemAway(trigger: AwayTrigger) {
+    ///
+    /// `lastSeen` is when, for a sleep found only afterwards: the idle timer
+    /// has been reset since, so just the counted input says how long before
+    /// it they had gone.
+    func beginSystemAway(trigger: AwayTrigger, lastSeen: Date? = nil) {
+        clockWatch.forget()
         agentActivity?.resetT3Presence()
-        let moment = now()
+        let moment = lastSeen ?? now()
         if trigger == .screenLock { endBeatRecording(at: moment) }
         let currentInputCount = idle.inputCount()
         let startedAt: Date?
         if engine.isHandedOff {
-            startedAt = nil
+            startedAt = lastSeen
         } else if let rawStart = presenceGate.quietStartBeforeSystemAway(
-            rawIdleSeconds: idle.idleSeconds(),
+            rawIdleSeconds: lastSeen == nil ? idle.idleSeconds() : 0,
             inputCount: currentInputCount,
             at: moment) {
             let rawQuiet = moment.timeIntervalSince(rawStart)
             startedAt = quietSampler.effectiveQuietStart(rawQuiet: rawQuiet, at: moment)
         } else {
-            startedAt = nil
+            startedAt = lastSeen
         }
         presenceGate.noteSystemAwayBegan(inputCount: currentInputCount, at: moment)
         engine.transition(on: .awayBegan(trigger: trigger, startedAt: startedAt))
@@ -59,6 +64,7 @@ extension SessionStore {
     /// Wakes are machine events. Keep sampling on the existing ticker, but do
     /// not let the HID reset count as a return.
     func noteMachineWake() {
+        clockWatch.forget()
         powerCoverageLapsed = true
         presenceGate.noteMachineWake(inputCount: idle.inputCount())
         deferredAutomationPending = true
@@ -70,6 +76,7 @@ extension SessionStore {
     /// Mac slept (power readings kept running, and live AI agents were not
     /// suspended).
     func noteDisplayWake() {
+        clockWatch.forget()
         agentActivity?.resetT3Presence()
         presenceGate.noteMachineWake(inputCount: idle.inputCount())
         deferredAutomationPending = true
@@ -451,6 +458,8 @@ extension SessionStore {
     func runTick() {
         tick += 1
         tickAgentActivity()
+        checkClocks()
+        if screenLocked, idle.idleSeconds() < 5 { onInputWhileLocked?() }
         observeIdle()
         recordBeatTick(at: now())
         // A break under way is timed, ended and announced from here, after the
@@ -490,5 +499,32 @@ extension SessionStore {
     func stopTicker() {
         ticker?.invalidate()
         ticker = nil
+        clockWatch.forget()
+    }
+
+    /// Finds what no notice told of since the last tick. A changed clock moves
+    /// what is running along with it, so nothing is gained or lost; a sleep is
+    /// the absence its notice would have begun, from the last tick before it.
+    private func checkClocks() {
+        guard let readClocks, let jump = clockWatch.read(readClocks()) else { return }
+        withRefreshTransaction {
+            if jump.moved != 0 {
+                engine.clockMoved(by: jump.moved)
+                presenceGate.clockMoved(by: jump.moved)
+                quietSampler.clockMoved(by: jump.moved)
+                pomodoroEngine.clockMoved(by: jump.moved)
+                tracker?.clockMoved(after: jump.lastSeen.addingTimeInterval(-jump.moved))
+                watchingCache = nil
+                lastTrafficRead = nil
+            }
+            if jump.slept {
+                beginSystemAway(trigger: .systemSleep, lastSeen: jump.lastSeen)
+                tracker?.suspend(at: jump.lastSeen)
+                noteMachineWake()
+                if let front = frontmostApplication() {
+                    prepareTrackingResume(bundleID: front.bundleID, name: front.name)
+                }
+            }
+        }
     }
 }

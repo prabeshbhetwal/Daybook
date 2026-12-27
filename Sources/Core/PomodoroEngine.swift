@@ -687,6 +687,25 @@ final class PomodoroEngine {
         persist()
     }
 
+    /// The Mac's clock was changed. The round moves with it, so its countdown
+    /// neither jumps nor starts over.
+    func clockMoved(by delta: TimeInterval) {
+        guard var current = active, delta.isFinite else { return }
+        current.phaseStartedAt.addTimeInterval(delta)
+        current.pauseStart?.addTimeInterval(delta)
+        current.workReachedZeroAt?.addTimeInterval(delta)
+        current.pausedSpans = current.pausedSpans.map { span in
+            PomodoroPauseSpan(start: span.start.addingTimeInterval(delta),
+                              end: span.end.addingTimeInterval(delta), reason: span.reason,
+                              awayRange: span.awayRange.map {
+                                  DateInterval(start: $0.start.addingTimeInterval(delta), duration: $0.duration)
+                              })
+        }
+        current.savedAt = now()
+        active = current
+        persist()
+    }
+
     /// Clears Pomodoro quietly if stuck unattended past `cap` (`longAwayCap`).
     @discardableResult
     func expireIfStale(cap: TimeInterval) -> Bool {
