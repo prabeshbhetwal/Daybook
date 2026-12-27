@@ -36,6 +36,8 @@ final class SessionStore: ObservableObject {
     @Published var isNamingAutomaticSession = false
     /// The pinned-activity panel's form and the break-name fields.
     let openForms = OpenForms()
+    /// What is being written in Projects, kept while the sheet is closed.
+    let projectHistoryForm = ProjectHistoryFormDraft()
     var lastPowerState: SessionState = .idle
     var lastPowerRecordID: UUID?
     /// Set at launch and on wake, consumed by the next power reconcile. Sleep is the
