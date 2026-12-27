@@ -137,7 +137,7 @@ struct FocusContinuations: View {
             }
             .accessibilityHint(isSwitching
                                ? "Ends the current session and switches to this activity"
-                               : hasHistory ? "Starts a new thread from now" : "Starts this activity")
+                               : hasHistory ? "Starts a new session from now" : "Starts this activity")
         }
     }
 
@@ -203,7 +203,7 @@ private struct FocusContinuationLabel: View {
 
     private var rowHelp: String {
         switch action {
-        case .startAgain: return "Start Again in a new thread"
+        case .startAgain: return "Start Again in a new session"
         case .start: return "Start \(title) · \(detail)"
         case .switchTo: return "Switch to \(title) · \(detail)"
         case .duration: return "Continue \(title) · \(detail)"
@@ -226,7 +226,7 @@ private struct FocusContinuationLabel: View {
                 .background(StoryStyle.focus.opacity(0.12),
                             in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
         case .duration(let seconds):
-            Text(Tokens.preciseDuration(seconds))
+            Text(durations: Tokens.preciseDuration(seconds))
                 .font(Tokens.Typography.body.monospacedDigit())
                 .foregroundStyle(StoryStyle.supportingInk)
         case .current:
@@ -260,7 +260,7 @@ struct FocusBreakLine: View {
                                  : AnyShapeStyle(StoryStyle.supportingInk))
                 .lineLimit(1)
                 .help(store.breakLabel)
-                .accessibilityLabel("Break status: \(store.breakLabel)")
+                .accessibilityLabel(DurationText.spoken(in: "Break status: \(store.breakLabel)"))
         }
     }
 }
