@@ -110,6 +110,8 @@ struct DashboardStats {
 
     /// Work type of the running session, folded into the work-type split.
     var activeWorkType: WorkType = .deepWork
+    /// Whether that session counts as focus (`SessionEngine.activeCountsAsFocus`).
+    var activeCountsAsFocus = true
 
     init(sessions: SessionArchive,
          usage: AppUsageArchive,
@@ -436,7 +438,7 @@ struct DashboardStats {
             byType[record.workType, default: 0]
                 += record.workSeconds(on: day, calendar: calendar)
         }
-        if let runningSeconds, runningSeconds > 0, activeWorkType.countsAsFocus {
+        if let runningSeconds, runningSeconds > 0, activeCountsAsFocus {
             byType[activeWorkType, default: 0] += runningSeconds
         }
         let shares = WorkTypeShare.shares(from: byType)
@@ -454,7 +456,7 @@ struct DashboardStats {
 
         let threadIDs = Set(records.map(\.threadID))
         let runningCount: Int
-        if runningSeconds != nil, activeWorkType.countsAsFocus {
+        if runningSeconds != nil, activeCountsAsFocus {
             runningCount = runningThreadID.map(threadIDs.contains) == true ? 0 : 1
         } else {
             runningCount = 0
@@ -518,7 +520,7 @@ struct DashboardStats {
         }
 
         var anonymousRunningCount = 0
-        if let runningSeconds, activeWorkType.countsAsFocus {
+        if let runningSeconds, activeCountsAsFocus {
             if runningSeconds > 0 {
                 byType[activeWorkType, default: 0] += runningSeconds
             }

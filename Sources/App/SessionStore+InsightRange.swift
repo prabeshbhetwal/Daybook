@@ -266,7 +266,7 @@ extension SessionStore {
             spread(start: start, end: end, type: record.workType, work: record.workSeconds(in:))
             markFocusedDays(start: start, end: end, work: record.workSeconds(in:), record: record)
         }
-        if engine.state != .idle, engine.activeWorkType.countsAsFocus {
+        if engine.state != .idle, engine.activeCountsAsFocus {
             let start = max(engine.sessionStartDate, rangeStart), end = min(now(), rangeEnd)
             if end > start {
                 spread(start: start, end: end, type: engine.activeWorkType, work: engine.elapsed(in:))

@@ -164,6 +164,7 @@ extension SessionStore {
         timelineLayout = TimelineLayout(segments: timelineSegments)
         var qualityStats = stats
         qualityStats.activeWorkType = engine.activeWorkType
+        qualityStats.activeCountsAsFocus = engine.activeCountsAsFocus
         focusQuality = qualityStats.focusQuality(
             for: day,
             runningSeconds: countsRunning ? engine.elapsedToday() : nil,
@@ -463,7 +464,10 @@ extension SessionStore {
             return false
         }
         let target = focusTargetID.flatMap { id in engine.archive.records.first { $0.id == id } }
-        let saved = engine.reclassifyLegacyBreak(recordID: recordID, decision: decision, focusTargetID: focusTargetID)
+        let range = DateInterval(start: original.start, end: max(original.start, original.end))
+        let saved = keepingClosedGoals(over: range) {
+            engine.reclassifyLegacyBreak(recordID: recordID, decision: decision, focusTargetID: focusTargetID)
+        }
         publishCorrectionError(saved ? nil : engine.awayDecisionError ?? "This break changed. Its newer changes were kept. Review the day, then try again.")
         if saved { correctionRetry = nil }
         else { correctionRetry = .legacy(record: original, decision: decision, target: target) }
@@ -671,7 +675,14 @@ extension SessionStore {
                 publishCorrectionError("That retry belongs to a different action. The pending correction was kept. Use the retry shown now.")
                 return false
             }
-            guard engine.prepareCorrection() else {
+            // Finishing an away answer that was cut short can be what adds its focus.
+            let awayRange: DateInterval?
+            switch retry {
+            case .awayDecision(_, _, _, let id), .awayUndo(let id): awayRange = engine.awayDecision(id: id)?.range
+            default: awayRange = nil
+            }
+            let isReady = keepingClosedGoals(over: awayRange) { engine.prepareCorrection() }
+            guard isReady else {
                 publishCorrectionError(engine.awayDecisionError); return false
             }
             if engine.decisionHistoryRevision == pending.after.correctionGeneration {

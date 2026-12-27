@@ -101,7 +101,7 @@ extension WorkPatterns {
                 categories[record.workType, default: 0] += seconds
             }
             let liveEnd = min(dayBounds.end, now)
-            if let liveFocus, liveFocus.workType.countsAsFocus, liveEnd > dayBounds.start {
+            if let liveFocus, liveFocus.workType.countsAsFocus(on: liveFocus.start), liveEnd > dayBounds.start {
                 let seconds = liveFocus.elapsed(DateInterval(start: dayBounds.start, end: liveEnd))
                 if seconds > 0 {
                     total += seconds

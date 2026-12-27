@@ -165,7 +165,7 @@ extension SessionStore {
         let interval = askInterval(range)
         var starts = (clips ?? askHits(matching: nil, in: range))
             .compactMap(\.workingFocusStart)
-        if engine.state != .idle, engine.activeWorkType.countsAsFocus,
+        if engine.state != .idle, engine.activeCountsAsFocus,
            engine.sessionStartDate < interval.end, now() > interval.start,
            storyRunningFocusSeconds(in: interval) > 0 {
             starts.append(max(engine.sessionStartDate, interval.start))
@@ -311,7 +311,7 @@ extension SessionStore {
         var sessionThreads = askFocusThreadsUsing(bundleID: match.id, in: interval, sorted: sorted)
         // Also count the currently running focus session if this app has >= minimumUse inside it,
         // matching `SessionStore.appLens` so appTime never contradicts live usage.
-        if engine.state != .idle, engine.activeWorkType.countsAsFocus, let run = engine.runningSpan {
+        if engine.state != .idle, engine.activeCountsAsFocus, let run = engine.runningSpan {
             let clippedStart = max(run.start, interval.start)
             let clippedEnd = min(run.end, interval.end)
             if clippedEnd > clippedStart {
@@ -386,7 +386,7 @@ extension SessionStore {
             guard end > start else { continue }
             spans += Self.askSubtracting(record.exactPausedSpans, from: DateInterval(start: start, end: end))
         }
-        if engine.state != .idle, engine.activeWorkType.countsAsFocus, let run = engine.runningSpan {
+        if engine.state != .idle, engine.activeCountsAsFocus, let run = engine.runningSpan {
             let start = max(run.start, interval.start)
             let end = min(run.end, interval.end)
             if end > start {

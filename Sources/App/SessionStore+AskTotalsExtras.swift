@@ -35,7 +35,7 @@ extension SessionStore {
         var worked: [String: TimeInterval] = [:]
         for clip in clips where clip.focusWorked > 0 { worked[clip.hit.name, default: 0] += clip.focusWorked }
         let running = storyRunningFocusSeconds(in: interval)
-        if running > 0, engine.activeWorkType.countsAsFocus {
+        if running > 0, engine.activeCountsAsFocus {
             worked[engine.activeWorkType.sessionTitle(named: engine.sessionName), default: 0] += running
         }
         return worked.map { AskShare(name: $0.key, seconds: $0.value) }

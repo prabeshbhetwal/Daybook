@@ -221,7 +221,7 @@ extension SessionStore {
     }
 
     private func liveWorkPatternsFocus() -> WorkPatterns.LiveFocus? {
-        guard engine.state != .idle, engine.activeWorkType.countsAsFocus else { return nil }
+        guard engine.state != .idle, engine.activeCountsAsFocus else { return nil }
         return WorkPatterns.LiveFocus(start: engine.sessionStartDate,
                                       workType: engine.activeWorkType) { [engine] interval in
             engine.elapsed(in: (interval.start, interval.end))

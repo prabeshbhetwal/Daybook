@@ -230,7 +230,8 @@ extension SessionStore {
     /// edit), and once a day writes the results of the closed days of the last
     /// fortnight that have none, so a Mac off for a long weekend loses none. Today is not judged:
     /// the card shows it live. A day is judged by the goals that stood on it, so
-    /// goals added later never reach back, and is never recomputed afterwards. A
+    /// goals added later never reach back, and is never recomputed afterwards, except for
+    /// focus a later answer about time away adds (`keepingClosedGoals`). A
     /// day with no snapshot, or with nothing recorded on it, is left out rather
     /// than judged on no evidence. Called on every refresh and on the day's
     /// rollover, since an app left running across midnight refreshes neither way alone.
@@ -299,13 +300,8 @@ extension SessionStore {
             let appUse = DailyGoalList.useByApp(dayApps)
             let overrides = engine.store.purposeOverrides
             let browserBeats = browserBeatClassification(on: day)
-            var byPurpose = DailyGoalList.activityTargets(goals).isEmpty ? [:] : focusByPurpose(on: day)
-            for target in DailyGoalList.activityTargets(goals) {
-                if let matched = target.purpose.matchingWorkType(in: WorkType.goalable(on: day)),
-                   let unified = reading.creditByCategory[matched.rawValue] {
-                    byPurpose[target.purpose.rawValue] = max(byPurpose[target.purpose.rawValue] ?? 0, unified)
-                }
-            }
+            let byPurpose = goalFocusByPurpose(on: day, purposes: DailyGoalList.activityTargets(goals).map(\.purpose),
+                                               credit: reading.creditByCategory)
             if let results = GoalDayResults.close(goals: goals, credit: reading.creditByCategory, appUse: appUse,
                                                   purposeUse: DailyGoalList.purposeUse(apps: dayApps, overrides: overrides, browserBeats: browserBeats),
                                                   unreadUse: DailyGoalList.unreadUse(apps: dayApps, overrides: overrides, browserBeats: browserBeats),
@@ -319,6 +315,82 @@ extension SessionStore {
             engine.store.goalResultsByDay = recorded
             yesterdayPerfectCache = nil
         }
+    }
+
+    /// Focus on `day` for activity targets on `purposes`: by app, or by the category standing for the activity
+    /// when that holds more.
+    private func goalFocusByPurpose(on day: Date, purposes: [AppPurpose],
+                                    credit: [String: TimeInterval]) -> [String: TimeInterval] {
+        guard !purposes.isEmpty else { return [:] }
+        var byPurpose = focusByPurpose(on: day)
+        for purpose in purposes {
+            if let matched = purpose.matchingWorkType(in: WorkType.goalable(on: day)),
+               let unified = credit[matched.rawValue] {
+                byPurpose[purpose.rawValue] = max(byPurpose[purpose.rawValue] ?? 0, unified)
+            }
+        }
+        return byPurpose
+    }
+
+    /// Makes `change`, an answer about the time away in `range` or its Undo, and carries the focus it added or
+    /// took back into the closed days it touches. A day closes with the question still open, so a goal the
+    /// answer fills would otherwise stay missed. Only the difference moves: nothing else about the day is
+    /// judged again.
+    func keepingClosedGoals<Value>(over range: DateInterval?, _ change: () -> Value) -> Value {
+        let days = closedGoalDays(touching: range)
+        let before = days.map { goalFocus(on: $0.day, for: $0.results) }
+        let value = change()
+        var recorded = engine.store.goalResultsByDay
+        var moved = false
+        for (closed, focus) in zip(days, before) {
+            guard let results = GoalDayResults.movingFocus(in: closed.results, from: focus,
+                                                           to: goalFocus(on: closed.day, for: closed.results))
+            else { continue }
+            recorded[closed.key] = results
+            moved = true
+        }
+        if moved {
+            engine.store.goalResultsByDay = recorded
+            yesterdayPerfectCache = nil
+        }
+        return value
+    }
+
+    /// The closed days `range` touches that recorded a goal, oldest first.
+    private func closedGoalDays(touching range: DateInterval?) -> [(day: Date, key: String, results: [DailyGoalResult])] {
+        guard let range else { return [] }
+        let calendar = Calendar.current
+        let recorded = engine.store.goalResultsByDay
+        var days: [(day: Date, key: String, results: [DailyGoalResult])] = []
+        var day = calendar.startOfDay(for: range.start)
+        while day < range.end, days.count < 14 {
+            let key = DailyGoalList.dayKey(day, calendar: calendar)
+            if let results = recorded[key] { days.append((day: day, key: key, results: results)) }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            day = calendar.startOfDay(for: next)
+        }
+        return days
+    }
+
+    /// What each focus target in `results` counts on `day` now.
+    private func goalFocus(on day: Date, for results: [DailyGoalResult]) -> [DailyGoalTarget: TimeInterval] {
+        let targets = results.filter { $0.kind == .target }.map(\.target)
+        guard !targets.isEmpty else { return [:] }
+        let credit = storyRailDay(on: day).creditByCategory
+        let purposes = targets.compactMap { target -> AppPurpose? in
+            guard case .activity(let raw) = target else { return nil }
+            return AppPurpose(rawValue: raw)
+        }
+        let byPurpose = goalFocusByPurpose(on: day, purposes: purposes, credit: credit)
+        var focus: [DailyGoalTarget: TimeInterval] = [:]
+        for target in targets {
+            switch target {
+            case .category(let id): focus[target] = credit[id] ?? 0
+            case .activity(let raw): focus[target] = byPurpose[raw] ?? 0
+            default: break
+            }
+        }
+        return focus
     }
 
     /// Judges again, once after the update that began matching apps in any spelling, the app limits of the last
@@ -396,23 +468,13 @@ extension SessionStore {
                 usageNames[session.bundleID] = session.appName
             }
         }
-        let focusDays = self.focusDays(calendar: calendar)
+        let focusDays = GoalDayResults.focusDays(engine.archive.records, calendar: calendar)
         return computeGoalAwards(results: engine.store.goalResultsByDay,
                                  items: goalItems,
                                  dailyGoalMet: checkDaily,
                                  isDayOff: { GoalDayResults.isDayOff($0, focusDays: focusDays, calendar: calendar) },
                                  appNames: usageNames,
                                  calendar: calendar)
-    }
-
-    /// The days any focus session touched, to tell a day off from a missed one.
-    func focusDays(calendar: Calendar) -> Set<Date> {
-        var days = Set<Date>()
-        for record in engine.archive.records where record.countsAsFocus && record.workSeconds > 0 {
-            days.insert(calendar.startOfDay(for: record.start))
-            days.insert(calendar.startOfDay(for: record.end))
-        }
-        return days
     }
 
     func computeGoalAwards(results: [String: [DailyGoalResult]],

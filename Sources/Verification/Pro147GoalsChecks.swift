@@ -29,7 +29,7 @@ enum Pro147GoalsChecks: CheckSuite {
 
     // MARK: - Fixtures
 
-    private struct Harness {
+    struct Harness {
         let suite: String
         let clock: TestClock
         let persistence: PersistenceStore
@@ -45,7 +45,7 @@ enum Pro147GoalsChecks: CheckSuite {
     }
 
     /// A store whose app recording began `daysAgo` days before now.
-    private static func makeHarness(recordingSince daysAgo: Int = 0,
+    static func makeHarness(recordingSince daysAgo: Int = 0,
                                     persistence existing: PersistenceStore? = nil) -> Harness? {
         let suite = "fc-selftest-pro147-goals-\(UUID().uuidString)"
         guard let defaults = MemoryDefaults.suite(named: suite) else { return nil }
@@ -71,22 +71,22 @@ enum Pro147GoalsChecks: CheckSuite {
     }
 
     /// The start of the day `offset` days from today.
-    private static func day(_ offset: Int) -> Date {
+    static func day(_ offset: Int) -> Date {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: SelfTest.anchoredNow())
         return calendar.startOfDay(for: calendar.date(byAdding: .day, value: offset, to: today) ?? today)
     }
 
-    private static func key(_ offset: Int) -> String {
+    static func key(_ offset: Int) -> String {
         DailyGoalList.dayKey(day(offset), calendar: Calendar.current)
     }
 
-    private static func use(_ bundleID: String, _ name: String, _ start: Date, minutes: Double) -> AppUsageSession {
+    static func use(_ bundleID: String, _ name: String, _ start: Date, minutes: Double) -> AppUsageSession {
         AppUsageSession(bundleID: bundleID, appName: name, start: start,
                         end: start.addingTimeInterval(minutes * 60), endReason: .appSwitch)
     }
 
-    private static func focus(_ start: Date, minutes: Double, type: WorkType = .deepWork) -> SessionRecord {
+    static func focus(_ start: Date, minutes: Double, type: WorkType = .deepWork) -> SessionRecord {
         SessionRecord(name: "", workType: type, start: start, end: start.addingTimeInterval(minutes * 60),
                       workSeconds: minutes * 60, pausedSpans: [])
     }

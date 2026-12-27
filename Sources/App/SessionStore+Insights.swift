@@ -368,6 +368,7 @@ extension SessionStore {
                                 calendar: Calendar) -> FocusQuality {
         var qualityStats = stats
         qualityStats.activeWorkType = engine.activeWorkType
+        qualityStats.activeCountsAsFocus = engine.activeCountsAsFocus
         let includesToday = days.contains {
             calendar.isDate($0.date, inSameDayAs: moment)
         }

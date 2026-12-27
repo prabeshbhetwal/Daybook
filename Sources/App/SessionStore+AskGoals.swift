@@ -105,7 +105,7 @@ extension SessionStore {
             }
         }
 
-        let liveRunning: (start: Date, end: Date)? = engine.activeWorkType.countsAsFocus ? engine.runningSpan : nil
+        let liveRunning: (start: Date, end: Date)? = engine.activeCountsAsFocus ? engine.runningSpan : nil
         if let run = liveRunning, run.end > spanStart, run.start < spanEnd {
             var i = firstSlot(endingAfter: run.start)
             while i < slots.count && slots[i].start < run.end {
