@@ -619,7 +619,7 @@ struct ProjectHistoryView: View {
                 .font(Tokens.Typography.control)
                 .focused($focus, equals: .accomplishment)
                 .accessibilityLabel("Accomplishment")
-                .onSubmit(addAccomplishment)
+                .onSubmit(submitAccomplishment)
             if ProjectHistoryText.exceeds(draft.accomplishmentEdit?.title ?? draft.accomplishment,
                                           limit: ProjectHistoryLimits.title) {
                 errorText("An accomplishment can be at most \(ProjectHistoryLimits.title) characters.")
@@ -628,7 +628,7 @@ struct ProjectHistoryView: View {
                 editActions(edit, \.accomplishmentEdit, limit: ProjectHistoryLimits.title, at: .accomplishments,
                             label: "accomplishment") { store.updateProjectAccomplishment($0) }
             } else {
-                Button("Add accomplishment", action: addAccomplishment)
+                Button("Add accomplishment", action: submitAccomplishment)
                     .disabled(model.isReadOnly || selectedProjectID == nil
                               || ProjectHistoryText.cleaned(draft.accomplishment, limit: ProjectHistoryLimits.title) == nil)
                     .accessibilityLabel("Add accomplishment")
@@ -722,12 +722,16 @@ struct ProjectHistoryView: View {
         pendingRemoval = nil
     }
 
-    private func addAccomplishment() {
-        guard let projectID = selectedProjectID else { return }
-        let added = store.addProjectAccomplishment(projectID: projectID, date: draft.accomplishmentDate,
-                                                   title: draft.accomplishment)
-        if added { updateDraft { $0.accomplishment = "" } }
-        attempt(.accomplishments, added)
+    private func submitAccomplishment() {
+        guard let projectID = selectedProjectID, !model.isReadOnly else { return }
+        let editing = draft.accomplishmentEdit != nil
+        guard let done = store.submitProjectAccomplishment(draft, projectID: projectID) else { return }
+        if done {
+            updateDraft { entry in
+                if editing { entry.accomplishmentEdit = nil } else { entry.accomplishment = "" }
+            }
+        }
+        attempt(.accomplishments, done)
     }
 
     /// Reads the page again and, when the action failed, says why beside it.
