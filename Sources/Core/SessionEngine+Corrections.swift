@@ -4,8 +4,23 @@ extension SessionEngine {
     // MARK: - Persistence (D14)
 
     func persist() {
-        store.saveState(snapshot())
+        var saved = snapshot()
+        // This is written at every transition, so it carries the recent away
+        // answers and any the journal has not yet. The journal keeps them all,
+        // and `restore` reads them from there.
+        if awayDecisions.count > Self.recentAnswers,
+           let journal = decisionHistory.metadata, journal.generation >= correctionGeneration {
+            let filed = Dictionary(journal.awayDecisions.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+            let recentFrom = awayDecisions.count - Self.recentAnswers
+            saved.awayDecisions = awayDecisions.enumerated()
+                .filter { $0.offset >= recentFrom || filed[$0.element.id] != $0.element }
+                .map(\.element)
+        }
+        store.saveState(saved)
     }
+
+    /// How many away answers the saved state repeats from the journal.
+    static let recentAnswers = 100
 
     /// Reconcile before accepting another correction. A newer committed
     /// generation owns correction identity even when preferences are stale.
