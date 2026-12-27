@@ -308,13 +308,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         guard engine.store.usesFocusDetector, engine.activeProvenance.origin != .rule,
               !(store.isAgentActivelyWorking && engine.store.agentQuietPolicy.keepsSessionRunning) else { return nil }
         tracker.flush()
-        guard let sessions = store.effectiveUsageSnapshot?.sessions else { return nil }
+        guard let usageSnapshot = store.effectiveUsageSnapshot else { return nil }
         let scorer = FocusScorer(
             purposeOverrides: engine.store.purposeOverrides,
             allowQuietFocusedApps: engine.store.autoSessionsIncludeQuietReading,
             watchedApps: store.currentWatchedApps)
-        let score = scorer.score(segments: sessions, activity: density.activity,
-                                 window: (moment.addingTimeInterval(-FocusConstants.focusWindow), moment))
+        let score = scorer.score(segments: usageSnapshot.sessions, activity: density.activity,
+                                 window: (moment.addingTimeInterval(-FocusConstants.focusWindow), moment),
+                                 endOrdered: usageSnapshot.isEndOrdered)
         return detector.tripUnderWay(score: score, at: moment)
     }
 
