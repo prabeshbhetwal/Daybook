@@ -163,6 +163,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     private var screenLocked = false
     private var machineSleeping = false
     private var lastUnlockAt: Date?
+    private var lastLockAt: Date?
     private var powerOffAnnouncedAt: Date?
     private var foregroundGeneration: UInt64 = 0
     /// Puts the away question where the user is. Lazy for the same reason as
@@ -858,6 +859,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         store.onPomodoroPreferenceChanged = { [weak self] in
             self?.settings.objectWillChange.send()
         }
+        store.readClocks = { ClockReading.current(wall: Date()) }
+        store.onInputWhileLocked = { [weak self] in
+            guard let self, AppCoordinator.missedUnlock(
+                lockedAt: self.lastLockAt, now: Date(),
+                session: CGSessionCopyCurrentDictionary() as? [String: Any]) else { return }
+            self.monitor.onScreenUnlocked?()
+            self.monitor.onMachineEvent?(.unlock)
+        }
     }
 
     private var breakReachesScreen: Bool {
@@ -1074,6 +1083,15 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         return (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
     }
 
+    /// Whether input behind a lock means its unlock was never announced: this
+    /// person's own session is in front and says it is not locked. A lock just
+    /// told of is given a moment, because the session may still say otherwise.
+    static func missedUnlock(lockedAt: Date?, now: Date, session: [String: Any]?) -> Bool {
+        guard let session, session["kCGSSessionOnConsoleKey"] as? Bool == true,
+              session["CGSSessionScreenIsLocked"] as? Bool != true else { return false }
+        return lockedAt.map { abs(now.timeIntervalSince($0)) >= 5 } ?? true
+    }
+
     /// Pure launch policy kept at the lifecycle seam so sleep/lock/break/away
     /// combinations can be verified without manipulating the real display in a
     /// headless run. A break or Step Away restored at launch seeds nothing
@@ -1209,6 +1227,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     private func wireMonitor() {
         monitor.onScreenLocked = { [weak self] in
             self?.screenLocked = true
+            self?.lastLockAt = Date()
             self?.store.screenLocked = true
             self?.store.beginSystemAway(trigger: .screenLock)
             self?.tracker.suspend()

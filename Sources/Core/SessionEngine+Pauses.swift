@@ -27,10 +27,11 @@ extension SessionEngine {
         if state == .idle || (!carryingOn && activeWorkType == .unsorted) {
             activeWorkType = activeWorkType.startableOrFallback
         }
-        // Fresh starts are not managed by the score detector.
-        activeIsAuto = false
-        activeAutomaticAction = nil
+        // Fresh starts are not managed by the score detector. A stretch that
+        // carries on keeps whoever managed it, as it keeps how it began.
         if !carryingOn {
+            activeIsAuto = false
+            activeAutomaticAction = nil
             activeProvenance = .manual
             if !keepingIdentity {
                 activeThreadID = UUID()
@@ -99,17 +100,6 @@ extension SessionEngine {
     func addPausedSpan(_ start: Date, _ end: Date) {
         guard end > start else { return }
         pausedSpans.append(DateInterval(start: start, end: end))
-    }
-
-    func removePausedSpan(startingAt start: Date, duration: TimeInterval) {
-        let end = start.addingTimeInterval(duration)
-        guard let index = pausedSpans.firstIndex(where: {
-            abs($0.start.timeIntervalSince(start)) <= 1 && abs($0.end.timeIntervalSince(end)) <= 1
-        }) else {
-            pausedSpans = []
-            return
-        }
-        pausedSpans.remove(at: index)
     }
 
     func trustedPausedSpans(until end: Date) -> [DateInterval]? {

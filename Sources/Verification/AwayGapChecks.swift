@@ -189,7 +189,8 @@ enum AwayGapChecks: CheckSuite {
         engine.transition(on: .idleObserved(seconds: 1_700))
         clock.advance(3_000)
         engine.transition(on: .idleObserved(seconds: 4_700))
-        expect(engine.decide(.tookBreak, label: "Brunch"), "the answer is saved", &problems)
+        expect(engine.state == .idle, "the second absence ends the session, got \(engine.state)", &problems)
+        expect(engine.reviseAwayDecision(.tookBreak, label: "Brunch"), "the answer is saved", &problems)
         let coding = engine.archive.records.first { $0.workType == .deepWork }
         SelfTest.expectClose(coding?.workSeconds ?? 0, 2_300,
                              "the session keeps every second it worked, got \(String(describing: coding?.workSeconds))",

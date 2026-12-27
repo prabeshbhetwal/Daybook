@@ -234,9 +234,8 @@ enum LongAwayRestoreChecks {
 
     /// While the question is up, a second absence — quiet, locked, or still
     /// open when the answer comes — that reaches the cap ends the session where
-    /// it began. The answer given afterwards is still kept: its break and its
-    /// receipt are written, and only then is the stretch after the return
-    /// ended. A shorter second absence is still banked and excluded from
+    /// it began. The question outlives it, unanswered, and the answer given
+    /// afterwards is still kept: its break and its receipt are written. A shorter second absence is still banked and excluded from
     /// whichever stretch the answer continues.
     private static func awaitingSecondAbsence() -> [String] {
         var problems: [String] = []
@@ -257,7 +256,10 @@ enum LongAwayRestoreChecks {
                 f.time.addTimeInterval(cap)
             }
             let returned = f.time
-            let answered = f.engine.decide(.tookBreak, label: "dinner")
+            // Seen by a sample or an unlock, the stretch has ended already and
+            // its question is one to review; "open" is answered before either.
+            let answered = variant == "open" ? f.engine.decide(.tookBreak, label: "dinner")
+                : f.engine.reviseAwayDecision(.tookBreak, label: "Dinner")
             problems += f.spanning(DateInterval(start: left, end: returned)).map { "\(variant): " + $0 }
             if !answered || f.engine.awayDecisionError != nil {
                 problems.append("\(variant): the answer was refused: \(f.engine.awayDecisionError ?? "no error")")

@@ -89,9 +89,13 @@ extension SessionEngine {
         onStateChanged?(state)
     }
 
-    private func scheduleBreakDwellIfNeeded() {
-        guard state == .running, awayInterval == nil, let bundleID = currentAppBundleID,
+    /// Starts the break-app dwell for the app already in front, where no
+    /// activation will: after a hand-off, an away answer or a second absence.
+    func scheduleBreakDwellIfNeeded() {
+        guard state == .running || isAwaitingCorrection, !isHandedOff,
+              awayInterval == nil, pauseStartDate == nil, let bundleID = currentAppBundleID,
               categories.category(for: bundleID) == .breakTime else { return }
+        cancelDwell()
         scheduleDwell(for: bundleID)
     }
 

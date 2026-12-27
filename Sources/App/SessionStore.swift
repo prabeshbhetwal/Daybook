@@ -346,6 +346,8 @@ final class SessionStore: ObservableObject {
     /// Fired when Pomodoro ends or starts a break, letting the coordinator dismiss
     /// any visible Pomodoro completion HUD.
     var onPomodoroHUDDismiss: (() -> Void)?
+    /// A round ended with nobody at the Mac, so its automatic break waits.
+    var pomodoroAutoBreakHeld = false
     /// Fired when Pomodoro preferences mutate from a quick menu (e.g. popover/chrome)
     /// so an open Settings window redraws in sync.
     var onPomodoroPreferenceChanged: (() -> Void)?
@@ -524,6 +526,13 @@ final class SessionStore: ObservableObject {
     /// Set by the coordinator from the lock notifications. While the screen is
     /// locked, no HID reading counts as presence.
     var screenLocked = false
+    /// Raised while the screen is thought locked and there is input. The unlock
+    /// notice can go missing, and nothing else would count until the next lock.
+    var onInputWhileLocked: (() -> Void)?
+    /// All the Mac's clocks at this instant. Set by the coordinator; nil, as in
+    /// checks that move only the wall clock, compares nothing.
+    var readClocks: (() -> ClockReading)?
+    var clockWatch = ClockWatch()
     var watchingCache: (at: Date, value: WatchDetector.Reading)?
     var quietSampler = QuietSampler()
     var workTraffic = WorkTraffic.sending

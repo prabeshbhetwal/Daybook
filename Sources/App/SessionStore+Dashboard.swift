@@ -43,9 +43,6 @@ extension SessionStore {
     /// work, when the previous session ends. Nil when idle.
     var continuationNote: String? {
         guard state != .idle else { return nil }
-        if engine.isAwaitingHeldAtSecondAbsence {
-            return "Not counted. \(activeIntent) ended at your later absence; answering saves it."
-        }
         if !engine.returnKeepsThread {
             return "Not counted. You're in \(engine.currentAppName) now. "
                 + "Continue is available for up to \(ContinuationPolicy.windowLabel) after \(activeIntent) ends."

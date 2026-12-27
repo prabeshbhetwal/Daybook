@@ -37,9 +37,19 @@ final class DecisionHistory {
         func applying(to state: PersistedState) -> PersistedState {
             var result = state
             result.correctionGeneration = generation
-            result.awayDecisions = awayDecisions
-            result.awayDecision = awayDecisions.last
+            let receipts = keepingUnfiled(state.awayDecisions ?? [])
+            result.awayDecisions = receipts
+            result.awayDecision = receipts.last
             return result
+        }
+        /// The committed receipts, and after them any unanswered question
+        /// `live` holds from since: one whose session's end could not be saved
+        /// yet is in no journal, and dropping it would drop the question.
+        func keepingUnfiled(_ live: [AwayDecisionReceipt]) -> [AwayDecisionReceipt] {
+            let filed = Set(awayDecisions.map(\.id))
+            return awayDecisions + live.filter {
+                !$0.isResolved && ($0.sequence ?? 0) > generation && !filed.contains($0.id)
+            }
         }
     }
     struct Transaction: Codable {
