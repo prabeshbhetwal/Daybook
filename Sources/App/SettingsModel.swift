@@ -1128,6 +1128,7 @@ final class SettingsModel: ObservableObject {
             do {
                 try setLoginItemEnabled(newValue)
                 loginItemError = nil
+                write { store.loginOfferPending = false }
             } catch {
                 loginItemError = error.localizedDescription
             }
@@ -1171,6 +1172,21 @@ final class SettingsModel: ObservableObject {
     var loginItemNeedsApproval: Bool { currentLoginItemStatus == .requiresApproval }
 
     func openLoginItemsSettings() { SMAppService.openSystemSettingsLoginItems() }
+
+    /// The one-time offer to open at login, made after the first session.
+    var loginOfferPending: Bool {
+        store.loginOfferPending && !opensAtLogin && !loginItemNeedsApproval
+    }
+
+    /// A registration that fails leaves the offer up, with the reason.
+    func answerLoginOffer(open: Bool) {
+        if open {
+            opensAtLogin = true
+            guard loginItemError == nil else { return }
+            if loginItemNeedsApproval { openLoginItemsSettings() }
+        }
+        write { store.loginOfferPending = false }
+    }
 
     /// Reads again what only System Settings changes: login-item approval.
     /// Called when the page opens and whenever the app comes back to the front.

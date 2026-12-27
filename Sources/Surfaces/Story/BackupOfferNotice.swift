@@ -35,3 +35,46 @@ struct BackupOfferNotice: View {
         }
     }
 }
+
+/// Shown once, after the first session: Open at login is off until asked for,
+/// and the tour that offers it can be skipped. Either answer ends the offer.
+struct LoginOfferNotice: View {
+    @ObservedObject var settings: SettingsModel
+    let hasSession: Bool
+
+    var body: some View {
+        if hasSession && settings.loginOfferPending {
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                Label {
+                    Text("Daybook can open when you log in, so it is there after a restart. "
+                         + "Nothing is recorded while it is closed.")
+                        .font(Tokens.Typography.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "power")
+                        .foregroundStyle(StoryStyle.action)
+                }
+                if let message = settings.loginItemError {
+                    Text("The login item couldn't be changed. \(message.endingInFullStop) "
+                         + "Settings › General has the switch.")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: Tokens.Space.s) {
+                    Button("Open at Login") { settings.answerLoginOffer(open: true) }
+                        .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                        .help("Settings › General turns this off again.")
+                        .accessibilityHint("Settings › General turns this off again.")
+                    Button("Not Now") { settings.answerLoginOffer(open: false) }
+                        .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                        .padding(.leading, Tokens.Space.s)
+                        .help("Leaves it off. Settings › General can turn it on later.")
+                        .accessibilityHint("Leaves it off. Settings › General can turn it on later.")
+                }
+            }
+            .railCard()
+            .accessibilityElement(children: .contain)
+        }
+    }
+}

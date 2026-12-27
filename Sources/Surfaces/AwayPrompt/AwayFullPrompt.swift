@@ -47,6 +47,8 @@ private struct FullPromptView: View {
                                              style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel + 4.zoomed, style: .continuous)
                 .strokeBorder(Tokens.Colour.attention.opacity(0.42), lineWidth: 1))
+            // One shadow for the card, not one for everything on it.
+            .compositingGroup()
             .shadow(color: .black.opacity(0.25), radius: 30.zoomed, y: 12.zoomed)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Away decision")

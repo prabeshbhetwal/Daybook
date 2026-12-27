@@ -27,6 +27,7 @@ final class FirstRunCoach: ObservableObject {
         guard progress == nil else { return }
         var start = FirstRunProgress()
         if let chapter { start.jump(to: chapter) }
+        start.observe(lastSignals)
         progress = start
     }
 
@@ -72,7 +73,11 @@ final class FirstRunCoach: ObservableObject {
 
     /// However the welcome ends — read through, stepped past or skipped — it is
     /// written down as answered. Skip is an answer, not a postponement.
-    private func apply(_ next: FirstRunProgress) {
+    private func apply(_ moved: FirstRunProgress) {
+        // A card reached by moving asks about what is already true: a step done
+        // before the card appeared is ticked, not asked for again.
+        var next = moved
+        next.observe(lastSignals)
         guard next != progress else { return }
         if next.isFinished {
             progress = nil
@@ -234,6 +239,9 @@ struct WelcomeCoachCard: View {
                     .accessibilityHidden(true)
             }
         }
+        // One shadow for the card. Without the group every line of text and
+        // button casts its own, which reads as a halo.
+        .compositingGroup()
         .shadow(color: .black.opacity(0.20), radius: 24.zoomed, x: 0, y: 12.zoomed)
         .storyRenderEvidence(.firstRun(progress.chapter))
         .accessibilityElement(children: .contain)

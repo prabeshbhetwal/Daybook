@@ -115,6 +115,7 @@ final class PersistenceStore {
         static let backupFolderBookmark = "fc.backupFolderBookmark"
         static let backupLog = "fc.backupLog"
         static let backupOfferPending = "fc.backupOfferPending"
+        static let loginOfferPending = "fc.loginOfferPending"
         static let activePomodoro = "fc.activePomodoro"
         static let pomodoroPreset = "fc.pomodoroPreset"
         static let pomodoroCustom = "fc.pomodoroCustom"
@@ -1084,6 +1085,19 @@ final class PersistenceStore {
         backupOfferPending = true
     }
 
+    /// Whether the one-time offer to open at login is still to be answered.
+    var loginOfferPending: Bool {
+        get { defaults.bool(forKey: Key.loginOfferPending) }
+        set { defaults.set(newValue, forKey: Key.loginOfferPending) }
+    }
+
+    /// Decided once. Open at login stays off until the reader turns it on;
+    /// the tour can be skipped, so it is offered once more on the Today page.
+    func settleLoginOffer() {
+        guard defaults.object(forKey: Key.loginOfferPending) == nil else { return }
+        loginOfferPending = true
+    }
+
     var backupLog: BackupLog {
         get { decode(BackupLog.self, forKey: Key.backupLog) ?? BackupLog() }
         set {
@@ -1396,7 +1410,7 @@ final class PersistenceStore {
                     Key.paceWindowDays, Key.suggestionWindowDays, Key.breakTiersDisabled,
                     Key.quietFold, Key.looseGapBridge, Key.welcomeLeftAt, Key.globalShortcut, Key.appShortcuts, Key.skippedConfirmations,
                     Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupFolderBookmark, Key.backupLog,
-                    Key.backupOfferPending, Key.recentActivities, Key.onboarded,
+                    Key.backupOfferPending, Key.loginOfferPending, Key.recentActivities, Key.onboarded,
                     Key.activePomodoro, Key.pomodoroPreset, Key.pomodoroCustom, Key.pomodoroCycleMode,
                     Key.pomodoroMenuBarMode, Key.pomodoroMenuBarFormat, Key.pomodoroMenuBarIcon,
                     Key.pomodoroOvertimeDisplay, Key.pomodoroIdleStartBehavior, Key.pomodoroOnSessionStop,

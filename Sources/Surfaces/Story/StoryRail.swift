@@ -89,6 +89,7 @@ struct StoryRail: View {
         VStack(alignment: .leading, spacing: StoryStyle.railSpacing(for: density)) {
             if day == nil {
                 BackupOfferNotice(settings: settings)
+                LoginOfferNotice(settings: settings, hasSession: store.hasRecordedASession)
                 // What today opens with stands above what it adds up to: below
                 // the cards, the briefing was off the bottom of most windows.
                 if store.isToday {
@@ -513,7 +514,7 @@ struct StoryRail: View {
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
             Spacer(minLength: Tokens.Space.xs)
-            Text(value)
+            Text(durations: value)
                 .font(Tokens.Typography.label.monospacedDigit())
                 .foregroundStyle(StoryStyle.supportingInk)
         }
