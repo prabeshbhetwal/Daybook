@@ -176,18 +176,25 @@ struct HistorySessionRow: View {
             // Wraps rather than truncates when the names run past the card.
             ChipFlow(spacing: Tokens.Space.m) {
                 ForEach(top) { app in
-                    legend(Tokens.Palette.appUse, "\(app.appName) \(Self.percent(app.share))")
+                    legend("\(app.appName) \(Self.percent(app.share))") {
+                        AppIcon(bundleID: app.bundleID, size: 12.zoomed, appName: app.appName)
+                    }
                 }
                 if hasRest {
-                    legend(Tokens.Palette.untracked.opacity(0.5), "Others \(Self.percent(restShare))")
+                    legend("Others \(Self.percent(restShare))") {
+                        RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous)
+                            .fill(Tokens.Palette.untracked.opacity(0.5))
+                            .frame(width: 9.zoomed, height: 9.zoomed)
+                    }
                 }
             }
         }
     }
 
-    private func legend(_ colour: Color, _ label: String) -> some View {
+    /// Every app is one blue in the bar, so its key carries its own icon.
+    private func legend<Mark: View>(_ label: String, @ViewBuilder mark: () -> Mark) -> some View {
         HStack(spacing: Tokens.Space.xs) {
-            RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous).fill(colour).frame(width: 9.zoomed, height: 9.zoomed)
+            mark()
             Text(label)
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(StoryStyle.supportingInk)

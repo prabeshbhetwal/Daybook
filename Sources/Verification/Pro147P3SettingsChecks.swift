@@ -15,7 +15,7 @@ enum Pro147P3SettingsChecks: CheckSuite {
     private static func disabledRow() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
-            func drawn(disabled: Bool) -> Data? {
+            @MainActor func drawn(disabled: Bool) -> Data? {
                 let row = PreferenceRow(title: "Strength", detail: "Gentler or firmer pulses.") {
                     EmptyView()
                 }

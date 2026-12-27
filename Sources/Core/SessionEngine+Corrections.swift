@@ -176,7 +176,7 @@ extension SessionEngine {
         sessionStartDate = saved.sessionStart
         totalPausedDuration = saved.totalPaused
         pausedSpans = saved.pausedSpans ?? []
-        lastAgentAppSeenAt = nil
+        agentAppsSeenAt = [:]
         let declaredApp = saved.agentSpans?.last(where: \.isDeclared)?.app
         restoreAgentSpans(saved.agentSpans, savedAt: saved.savedAt)
         restoreHandOff(saved.kind == .running ? saved.handOffSince : nil,

@@ -51,7 +51,7 @@ extension SessionEngine {
         handOffSince = handOffSince.map(moved)
         handOffClosedAt = handOffClosedAt.map(moved)
         handOffUnlockedAt = handOffUnlockedAt.map(moved)
-        lastAgentAppSeenAt = lastAgentAppSeenAt.map(moved)
+        agentAppsSeenAt = agentAppsSeenAt.mapValues(moved)
         persist()
     }
 }

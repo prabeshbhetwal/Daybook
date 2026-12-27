@@ -66,8 +66,7 @@ struct HistoryPeriodRow: View {
             .overlay {
                 if isCurrent {
                     RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous)
-                        .strokeBorder(isOpen ? Tokens.Colour.focus.opacity(0.55) : Tokens.Colour.line,
-                                      lineWidth: isOpen ? 1.5.zoomed : 1)
+                        .strokeBorder(Tokens.Colour.line, lineWidth: 1)
                 }
             }
             .keyboardFocusRing(isFocused, cornerRadius: StoryStyle.entryRadius)
