@@ -143,8 +143,14 @@ enum BreakClockChecks: CheckSuite {
         expect(clock.snooze == nil, "a taken break clears any Later", &problems)
         let eval = BreakReminder.evaluate([stretch(0, 95)], now: at(95), last: nil, clock: clock)
         expect(eval.due == nil, "nothing due after a taken break", &problems)
-        expect(eval.next?.tier == .micro && eval.next?.seconds == 20 * 60,
-               "the eye break is a full 20 minutes away", &problems)
+        // Eyes stays quiet in the block of work after a break the person took (13-04).
+        expect(eval.next?.tier == .cognitive && eval.next?.seconds == 50 * 60,
+               "the next break is a full 50 minutes away, got \(String(describing: eval.next))", &problems)
+        let noMain = BreakReminder.evaluate([stretch(0, 95)], now: at(95), last: nil,
+                                            plan: BreakPlan(tiers: [.micro, .ultradian]), clock: clock)
+        expect(noMain.due == nil && noMain.next?.tier == .micro && noMain.next?.seconds == 20 * 60,
+               "with no main break the eye break is a full 20 minutes away, got \(String(describing: noMain.next))",
+               &problems)
         return problems
     }
 

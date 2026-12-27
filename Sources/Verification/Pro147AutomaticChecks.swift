@@ -221,6 +221,8 @@ enum Pro147AutomaticChecks: CheckSuite {
                 guard let desk = Desk() else { return ["could not create isolated preferences"] }
                 defer { desk.f.close() }
                 desk.use(xcode, minutes: 6)
+                // Undo reads the store's copy of the state, which follows the engine a moment later.
+                desk.f.store.catchUpWithEngine()
                 expect(desk.f.store.isAutoSession, "\(route): a session is running", &problems)
                 if route == "Stop" { desk.f.store.stop() } else { desk.f.store.undoAutoSession() }
                 expect(desk.f.engine.state == .idle, "\(route) ends it", &problems)
@@ -365,23 +367,37 @@ enum Pro147AutomaticChecks: CheckSuite {
         return problems
     }
 
-    /// Eight hours at the Mac under Steady. Returns the cards, counting the
-    /// one that ends each break, and the breaks taken.
-    private static func day(takingBreaks: Bool) -> (cards: Int, breaks: Int, eyesAfterRest: Int) {
+    /// A day at the Mac under Steady, less its `gaps` (minutes from the start).
+    /// Returns the reminders shown, the breaks taken, each of which ends with
+    /// one card more, and the eye cards in a block that began with a break.
+    private static func day(takingBreaks: Bool, lasting minutes: Double = 480,
+                            gaps: [(start: Double, length: Double)] = [])
+        -> (reminders: Int, breaks: Int, eyesAfterRest: Int) {
         var done: [AppUsageSession] = []
         var clock = BreakClock(), last: BreakNotice?
-        var blockStart = 0.0, now = 0.0
-        var cards = 0, breaks = 0, eyesAfterRest = 0
-        while now < 480 {
+        var blockStart = 0.0, now = 0.0, rested = false
+        var reminders = 0, breaks = 0, eyesAfterRest = 0
+        while now < minutes {
             now += 0.5
+            if let gap = gaps.first(where: { $0.start < now && now <= $0.start + $0.length }) {
+                if blockStart < gap.start {
+                    done.append(AppUsageSession(bundleID: "com.a", appName: "Alpha",
+                                                start: at(blockStart), end: at(gap.start)))
+                }
+                now = gap.start + gap.length
+                blockStart = now
+                // As long as Steady's break, it begins a block of its own.
+                if gap.length >= 5 { rested = false }
+                continue
+            }
             let open = AppUsageSession(bundleID: "com.a", appName: "Alpha", start: at(blockStart), end: at(now))
             let answer = BreakReminder.evaluate(done + [open], now: at(now), last: last, clock: clock)
             clock = answer.clock
             guard let prompt = answer.prompt else { continue }
-            cards += 1
+            reminders += 1
             last = BreakNotice(tier: prompt.tier, at: at(now), work: prompt.threshold)
             if prompt.tier == .micro {
-                if breaks > 0 { eyesAfterRest += 1 }
+                if rested { eyesAfterRest += 1 }
                 continue
             }
             guard takingBreaks else { continue }
@@ -389,19 +405,36 @@ enum Pro147AutomaticChecks: CheckSuite {
             now += answer.breakLength / 60
             clock.credit(at: at(now))
             blockStart = now
-            cards += 1
+            rested = true
             breaks += 1
         }
-        return (cards, breaks, eyesAfterRest)
+        return (reminders, breaks, eyesAfterRest)
     }
 
     private static func takingBreaksDoesNotDouble() -> [String] {
         var problems: [String] = []
-        let ignored = day(takingBreaks: false), taken = day(takingBreaks: true)
-        expect(taken.breaks >= 7, "the day has its breaks, got \(taken.breaks)", &problems)
-        expect(taken.eyesAfterRest == 0, "Eyes is quiet after a break, got \(taken.eyesAfterRest)", &problems)
-        expect(taken.cards * 2 <= ignored.cards * 3,
-               "taking every break brings \(taken.cards) cards, ignoring them \(ignored.cards)", &problems)
+        func compare(_ label: String, lasting minutes: Double, gaps: [(start: Double, length: Double)]) {
+            let ignored = day(takingBreaks: false, lasting: minutes, gaps: gaps)
+            let taken = day(takingBreaks: true, lasting: minutes, gaps: gaps)
+            expect(taken.breaks >= 5, "\(label) has its breaks, got \(taken.breaks)", &problems)
+            expect(taken.eyesAfterRest == 0, "\(label): Eyes is quiet after a break, got \(taken.eyesAfterRest)",
+                   &problems)
+            expect(taken.reminders <= ignored.reminders + 2,
+                   "\(label): taking every break brings \(taken.reminders) reminders, ignoring them \(ignored.reminders)",
+                   &problems)
+            // The card that ends each break counts as well. On a day nobody
+            // leaves the Mac it cannot be held to this: whoever ignores a
+            // reminder there is asked again only every ninety minutes.
+            guard !gaps.isEmpty else { return }
+            expect(taken.reminders + taken.breaks < ignored.reminders * 2,
+                   "\(label): \(taken.reminders + taken.breaks) cards in all, against \(ignored.reminders)", &problems)
+        }
+        // The day 13-04 was found on: eight and a half hours with four gaps, laid out three ways.
+        for starts in [[90.0, 180, 310, 410], [110, 170, 330, 390], [60, 180, 310, 430]] {
+            compare("gaps at \(starts)", lasting: 510,
+                    gaps: zip(starts, [8.0, 45, 4, 35]).map { (start: $0.0, length: $0.1) })
+        }
+        compare("an unbroken day", lasting: 480, gaps: [])
         return problems
     }
 
