@@ -423,49 +423,16 @@ struct SettingsPrivacyDisclosure {
             )
         ]
 
-        #if MAS_BUILD
         result.append(
             Section(
                 id: "leaves-this-mac",
                 title: "What can leave this Mac",
-                subtitle: "Two things only",
-                items: [
-                    Item(
-                        id: "icloud-backups",
-                        lead: "iCloud Drive backups",
-                        text: "Backups kept in iCloud Drive, which iCloud uploads to your own account "
-                            + "on the schedule set under Backups."),
-                    Item(
-                        id: "dictation",
-                        lead: "Dictation",
-                        text: "Uses Apple's speech recognition and may send the audio to Apple when "
-                            + "this Mac cannot recognise your language itself.")
-                ]
+                subtitle: PrivacyWords.leavingSubtitle,
+                items: PrivacyWords.leaving.map { Item(id: $0.id, lead: $0.lead, text: $0.text) }
             )
         )
-        #else
+        #if !MAS_BUILD
         result.append(contentsOf: [
-            Section(
-                id: "leaves-this-mac",
-                title: "What can leave this Mac",
-                subtitle: "Three things only",
-                items: [
-                    Item(
-                        id: "icloud-backups",
-                        lead: "iCloud Drive backups",
-                        text: "Backups kept in iCloud Drive, which iCloud uploads to your own account "
-                            + "on the schedule set under Backups."),
-                    Item(
-                        id: "update-check",
-                        lead: "Update check",
-                        text: "Asks GitHub for the latest version and sends the app's own."),
-                    Item(
-                        id: "dictation",
-                        lead: "Dictation",
-                        text: "Uses Apple's speech recognition and may send the audio to Apple when "
-                            + "this Mac cannot recognise your language itself.")
-                ]
-            ),
             Section(
                 id: "site-signal",
                 title: "Site signal",

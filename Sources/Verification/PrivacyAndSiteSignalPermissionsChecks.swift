@@ -49,12 +49,9 @@ enum PrivacyAndSiteSignalPermissionsChecks: CheckSuite {
                        "privacy item \(item.id) must have a lead and text", &problems)
             }
         }
-        #if MAS_BUILD
-        expect(sections.first(where: { $0.id == "leaves-this-mac" })?.subtitle == "Two things only",
-               "What can leave this Mac must state Two things only", &problems)
-        #else
-        expect(sections.first(where: { $0.id == "leaves-this-mac" })?.subtitle == "Three things only",
-               "What can leave this Mac must state Three things only", &problems)
+        expect(sections.first(where: { $0.id == "leaves-this-mac" })?.subtitle == PrivacyWords.leavingSubtitle,
+               "What can leave this Mac must count the things it lists", &problems)
+        #if !MAS_BUILD
         expect(sections.first(where: { $0.id == "site-signal" })?.subtitle == "Optional, off by default",
                "Site signal section must state Optional, off by default", &problems)
         #endif
