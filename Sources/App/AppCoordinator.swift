@@ -231,7 +231,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             purposeOverrides: engine.store.purposeOverrides,
             allowQuietFocusedApps: engine.store.autoSessionsIncludeQuietReading,
             watchedApps: store.currentWatchedApps)
-        let score = scorer.score(segments: usageSnapshot.sessions, activity: density.activity, window: window)
+        let score = scorer.score(segments: usageSnapshot.sessions, activity: density.activity, window: window,
+                                 endOrdered: usageSnapshot.isEndOrdered)
 
         // Rebuilt each pass so a break length or start wait changed in settings
         // takes effect rather than being frozen at whatever it was on first use.
@@ -279,7 +280,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                     segments: usageSnapshot.sessions, activity: density.activity, at: moment,
                     lookBack: detector.startDwell + FocusConstants.focusWindow,
                     notBefore: resuming ? nil : store.recordedUntil(moment),
-                    resumingUnder: resuming ? rules : nil)
+                    resumingUnder: resuming ? rules : nil, endOrdered: usageSnapshot.isEndOrdered)
                 detector.startThreshold = learner.startThreshold(for: decisionScore.signals.dominantApp)
             }
             lastScoredApp = decisionScore.signals.dominantApp

@@ -62,17 +62,19 @@ struct FocusScorer {
     /// work on its own. The app before it said nothing about this work, and
     /// measuring both together kept a session from starting for ten minutes.
     /// Zero when no work is going on. `earliest` is where evidence already
-    /// used by a record ends.
+    /// used by a record ends. `endOrdered` as in `score`.
     func startScore(segments: [AppUsageSession], activity: InputActivity, at moment: Date,
                     lookBack: TimeInterval, notBefore earliest: Date? = nil,
-                    resumingUnder rules: ActivityRuleInput? = nil) -> FocusScore {
+                    resumingUnder rules: ActivityRuleInput? = nil, endOrdered: Bool = false) -> FocusScore {
         let from = max(moment.addingTimeInterval(-lookBack), earliest ?? .distantPast)
         guard from < moment else { return .zero }
-        let whole = score(segments: segments, activity: activity, window: (from, moment), resumingUnder: rules)
+        let whole = score(segments: segments, activity: activity, window: (from, moment),
+                          resumingUnder: rules, endOrdered: endOrdered)
         guard let began = whole.signals.workBegan, began < moment else {
             return FocusScore(value: 0, signals: whole.signals, explanation: whole.explanation)
         }
-        return score(segments: segments, activity: activity, window: (began, moment), resumingUnder: rules)
+        return score(segments: segments, activity: activity, window: (began, moment),
+                     resumingUnder: rules, endOrdered: endOrdered)
     }
 
     /// The stretch of work running up to `end`, from its visits oldest first.
@@ -99,8 +101,11 @@ struct FocusScorer {
         return run.began
     }
 
+    /// `endOrdered`: whether the segments are stored in the order they ended (`AppUsageSnapshot.isEndOrdered`).
+    /// A changed clock can leave them out of it, and then they are put in order first.
     func score(segments: [AppUsageSession], activity: InputActivity,
-               window: (start: Date, end: Date), resumingUnder rules: ActivityRuleInput? = nil) -> FocusScore {
+               window: (start: Date, end: Date), resumingUnder rules: ActivityRuleInput? = nil,
+               endOrdered: Bool = false) -> FocusScore {
         var excluded = Set<String>()
         if let rules {
             excluded = ActivityRule.excludedApps(in: rules.rules)
@@ -121,7 +126,9 @@ struct FocusScorer {
         // holds weeks of history and this runs on every app switch; scanning
         // all of it to find the last fifteen minutes is work for nothing.
         var clipped: [Clipped] = []
-        for segment in segments.reversed() {
+        let newestLast: [AppUsageSession] = endOrdered ? segments
+            : segments.filter { $0.end >= window.start }.sorted { $0.end < $1.end }
+        for segment in newestLast.reversed() {
             if segment.end < window.start { break }
             if !excluded.isEmpty, let id = ActivityRule.normalisedBundleID(segment.bundleID),
                excluded.contains(id) { continue }

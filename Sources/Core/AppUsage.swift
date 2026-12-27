@@ -529,33 +529,51 @@ final class AppUsageArchive {
     func clockMoved(by delta: TimeInterval, during stretch: DateInterval?) {
         guard !isReadOnly else { return }
         var moved = Set<UUID>()
-        // Announced once, not for every record.
-        let announce = onDidChange
-        onDidChange = nil
-        defer {
-            settledBeforeClockChange = Set(cache.map(\.id)).subtracting(moved)
-            onDidChange = announce
-            if !moved.isEmpty { announce?() }
-        }
-        guard let stretch else { return }
-        let inside = cache.filter {
-            $0.end > stretch.start && $0.start < stretch.end && !settledBeforeClockChange.contains($0.id)
-        }
-        for session in inside {
+        var next: [AppUsageSession] = []
+        next.reserveCapacity(cache.count + 1)
+        var earliest: Date?
+        for session in cache {
+            guard let stretch, session.end > stretch.start, session.start < stretch.end,
+                  !settledBeforeClockChange.contains(session.id) else {
+                next.append(session)
+                continue
+            }
             // An app already open when the session began keeps its time before it.
             let began = max(session.start, stretch.start)
             let part = AppUsageSession(id: began > session.start ? UUID() : session.id,
                                        bundleID: session.bundleID, appName: session.appName,
                                        start: began.addingTimeInterval(delta), end: session.end.addingTimeInterval(delta),
                                        endReason: session.endReason)
-            guard checkpoint(part) else { return }
-            moved.insert(part.id)
             if part.id != session.id {
                 var before = session
                 before.end = began
-                guard checkpoint(before) else { return }
+                if before.seconds >= AppUsageConstants.minimumSegment { next.append(before) }
             }
+            if part.seconds >= AppUsageConstants.minimumSegment { next.append(part) }
+            moved.insert(part.id)
+            earliest = min(earliest ?? session.start, min(session.start, part.start))
         }
+        var saved = false
+        if let earliest { saved = replaceAll(with: next, changedFrom: earliest) }
+        settledBeforeClockChange = Set(cache.map(\.id))
+        if saved {
+            settledBeforeClockChange.subtract(moved)
+            onDidChange?()
+        }
+    }
+
+    /// Puts `sessions` in place of the whole history in one write, so a quit or a refused save leaves all of the
+    /// change or none of it. The journal is folded in and cleared first: replayed over the new file, its older
+    /// lines would undo part of the change. False, with nothing changed, when any step is refused.
+    private func replaceAll(with sessions: [AppUsageSession], changedFrom start: Date) -> Bool {
+        if journalEntries > 0 {
+            guard compact(to: cache), journalEntries == 0 else { return false }
+        }
+        guard save(sessions: sessions) else { return false }
+        cache = sessions
+        revision += 1
+        noteChange(from: start)
+        return true
     }
 
     // MARK: - Queries

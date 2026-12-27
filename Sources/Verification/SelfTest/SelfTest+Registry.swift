@@ -332,6 +332,7 @@ extension SelfTest {
             + Pro147AskReviewChecks.tests
             + Pro147SearchReviewChecks.tests
             + Pro147InterfaceReviewChecks.tests
+            + Pro147ClockMoveChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.
