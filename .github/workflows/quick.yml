@@ -33,19 +33,18 @@ jobs:
           MESSAGE: ${{ github.event.head_commit.message }}
           NUMBER: ${{ github.run_number }}
         run: |
-          pools=(macos-26-intel macos-26 xcode-27)
+          pools=(macos-26 xcode-27)
           runner="$(sed -n 's/^Runner: *//p' <<<"$MESSAGE" | tail -1)"
           case "$runner" in
-            macos-26-intel|macos-26|xcode-27) ;;
-            *) runner="${pools[$((NUMBER % 3))]}" ;;
+            macos-26|xcode-27) ;;
+            *) runner="${pools[$((NUMBER % 2))]}" ;;
           esac
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
 
   quick:
     needs: pick
     runs-on: ${{ needs.pick.outputs.runner }}
-    # The Intel pool compiles about half as fast.
-    timeout-minutes: 60
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Select the newest Xcode
@@ -59,6 +58,8 @@ jobs:
           path: .build/vendor/Sparkle-*.tar.xz
           key: sparkle-${{ hashFiles('scripts/fetch-sparkle.sh') }}
       - name: Build without optimisation and run every self-check in parts
+        # About 8 minutes; a stuck check should not cost the whole job.
+        timeout-minutes: 25
         run: |
           mkdir -p .build/quick
           ./build.sh --quick 2>&1 | tee .build/quick/quick.log

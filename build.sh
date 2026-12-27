@@ -817,15 +817,20 @@ ENT
   elif [ "${QUICK}" -eq 1 ]; then
     # Independent parts of the suite side by side. Each run has its own
     # preferences suite and scratch folders, so they do not meet.
+    # Their logs stay outside the staging folder, so a run that is cut off
+    # still shows how far each part got.
     PARTS="$(sysctl -n hw.ncpu)"
     PART_PIDS=()
+    PART_LOGS="${PROMOTION_ROOT}/quick/parts"
+    rm -rf "${PART_LOGS}"
+    mkdir -p "${PART_LOGS}"
     for ((part = 1; part <= PARTS; part++)); do
-      FC_SELFTEST_PART="${part}/${PARTS}" "${BINARY}" --selftest > "${STAGE_ROOT}/selftest-${part}.log" 2>&1 &
+      FC_SELFTEST_PART="${part}/${PARTS}" "${BINARY}" --selftest > "${PART_LOGS}/${part}.log" 2>&1 &
       PART_PIDS+=($!)
     done
     PART_FAILED=0
     for pid in "${PART_PIDS[@]}"; do wait "${pid}" || PART_FAILED=1; done
-    cat "${STAGE_ROOT}"/selftest-*.log
+    cat "${PART_LOGS}"/*.log
     [ "${PART_FAILED}" -eq 0 ] || exit 1
   else
     "${BINARY}" --selftest

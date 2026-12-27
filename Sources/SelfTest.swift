@@ -75,6 +75,8 @@ enum SelfTest: CheckSuite {
         let part = requestedPart()
         var ran = 0
 
+        // A part writes to a file; line by line, a run cut off shows its last check.
+        if part != nil { setvbuf(stdout, nil, _IOLBF, 0) }
         print("Daybook self-test")
         for (index, test) in tests.enumerated() {
             if let part, index % part.of != part.number - 1 { continue }
