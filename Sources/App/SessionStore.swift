@@ -468,6 +468,17 @@ final class SessionStore: ObservableObject {
     var historyAppLensCache: (key: HistoryLensKey, lens: HistoryAppLens)?
     /// The apps in a search's matched sessions, held as the journal is.
     var historySearchAppsCache: (key: SearchJournalKey, apps: [AppRank])?
+    /// Every session-day a search looks through, prepared once and held until
+    /// the record changes, so a letter typed only looks for words.
+    var historySearchIndex: HistorySearchIndex?
+    var historySearchMatchesCache: (key: SearchJournalKey, matches: [HistorySearchMatch])?
+    /// How many times the session-days were gathered, how many had their words
+    /// and their apps read, and how many times a search looked through them.
+    /// Verification reads these to prove typing and a ticking clock repeat none of it.
+    var historySearchIndexBuildCount = 0
+    var historySearchTextBuildCount = 0
+    var historySearchAppReadCount = 0
+    var historySearchMatchCount = 0
     var reviewEvidenceRevision: EvidenceRevision?
     /// Explicit-date Story projections are immutable read models. Historical
     /// values survive ticker frames; current or running dates deliberately

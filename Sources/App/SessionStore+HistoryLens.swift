@@ -91,8 +91,7 @@ extension SessionStore {
     /// Every app in front during the sessions a search matched, busiest
     /// first; shares are of all app use in them.
     func historySearchApps() -> [AppRank] {
-        let key = SearchJournalKey(filter: historyFilter, evidence: evidenceRevision,
-                                   indexGeneration: historyIndexGeneration)
+        let key = searchJournalKey
         if let cached = historySearchAppsCache, cached.key == key { return cached.apps }
         let apps = searchApps()
         historySearchAppsCache = (key, apps)
@@ -100,25 +99,20 @@ extension SessionStore {
     }
 
     private func searchApps() -> [AppRank] {
-        let calendar = periodCalendar
-        let hits = historySearchHits(limit: .max)
-        guard !hits.isEmpty else { return [] }
-        let recordsByID = Dictionary(engine.archive.records.map { ($0.id, $0) },
-                                     uniquingKeysWith: { first, _ in first })
-        var spans: [DateInterval] = []
-        for hit in hits {
-            guard let bounds = SessionRecord.dayBounds(hit.day, calendar: calendar) else { continue }
-            for id in hit.recordIDs {
-                guard let record = recordsByID[id], record.workType.countsAsFocus else { continue }
-                let start = max(record.start, bounds.start)
-                let end = min(record.end, bounds.end)
-                if end > start {
-                    spans.append(DateInterval(start: start, end: end))
+        var usage = historySearchUsage()
+        var totals: [String: (name: String, total: TimeInterval, longest: TimeInterval)] = [:]
+        // Newest day first, each day's sessions together.
+        var rest = historySearchMatches().map(\.entry)[...]
+        while let day = rest.first?.day {
+            let entries = rest.prefix { $0.day == day }
+            rest = rest.dropFirst(entries.count)
+            for use in appUse(in: entries, from: &usage) {
+                for (bundleID, app) in use {
+                    let sum = totals[bundleID]
+                    totals[bundleID] = (app.name, (sum?.total ?? 0) + app.total, max(sum?.longest ?? 0, app.longest))
                 }
             }
         }
-        // Each second once, as the app's own story counts it.
-        let totals = historySortedUsage().uniqueUse(within: spans)
         let overall = totals.values.reduce(0) { $0 + $1.total }
         var ranks: [AppRank] = []
         for (bundleID, entry) in totals {
@@ -126,5 +120,22 @@ extension SessionStore {
                                  share: overall > 0 ? entry.total / overall : 0, longest: entry.longest))
         }
         return ranks.sorted { $0.total == $1.total ? $0.bundleID < $1.bundleID : $0.total > $1.total }
+    }
+
+    /// The apps in front during one day's matched focus, each second once, as
+    /// the app's own story counts it. Sessions that ran apart are added up from
+    /// what the search already holds; ones that overlap are read together.
+    private func appUse(in entries: ArraySlice<HistorySearchEntry>, from usage: inout HistorySearchUsage)
+        -> [[String: (name: String, total: TimeInterval, longest: TimeInterval)]] {
+        guard let bounds = entries.first?.bounds else { return [] }
+        let spans: [[DateInterval]] = entries.map { entry in
+            zip(entry.records, entry.spans).filter { $0.0.workType.countsAsFocus && $0.1.duration > 0 }.map { $0.1 }
+        }
+        let together = HistoryAppLens.merged(spans.flatMap { $0 })
+        if zip(entries, spans).allSatisfy({ $0.0.spans.count == $0.1.count }),
+           together.count == spans.reduce(0, { $0 + HistoryAppLens.merged($1).count }) {
+            return entries.map { searchApps(of: $0, from: &usage).byApp }
+        }
+        return together.isEmpty ? [] : [usage.day(bounds).uniqueUse(within: together)]
     }
 }

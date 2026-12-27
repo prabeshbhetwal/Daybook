@@ -222,7 +222,7 @@ extension SessionStore {
                                        worked: dayWorked,
                                        focusWorked: dayCounting.isEmpty ? nil : dayCounting.reduce(0, +),
                                        day: day,
-                                       noteSnippet: nil, matchedApps: [],
+                                       noteSnippet: nil,
                                        recordIDs: records.map(\.id))
             clips.append(AskClip(hit: hit, worked: worked,
                                  focusWorked: counting.reduce(0) { $0 + $1.workSeconds(in: (clipped.start, clipped.end)) },

@@ -16,11 +16,15 @@ struct HistorySearchHit: Identifiable, Equatable {
     let day: Date
     /// The note's text when the note matched, trimmed to a line.
     let noteSnippet: String?
-    /// Names of apps used in the session that held a query word.
-    let matchedApps: [String]
     /// Every record folded into this result. A break lists as its records'
     /// rows, so the journal finds it by these rather than by its thread.
     var recordIDs: [UUID] = []
+}
+
+/// A result and the prepared session-day it was found in.
+struct HistorySearchMatch {
+    let entry: HistorySearchEntry
+    let hit: HistorySearchHit
 }
 
 extension SessionStore {
@@ -43,139 +47,105 @@ extension SessionStore {
     /// search field does, unless `listingAll` asks for every session.
     func historySearchHits(matching filter: HistoryFilter, limit: Int = 200,
                            listingAll: Bool = false) -> [HistorySearchHit] {
+        historySearchMatches(filter, limit: limit, listingAll: listingAll).map(\.hit)
+    }
+
+    /// What History is showing the matches of, found once while the search and
+    /// the evidence behind it stay the same: the days, their count and the
+    /// apps beside them are all read from the one list.
+    func historySearchMatches() -> [HistorySearchMatch] {
+        let key = searchJournalKey
+        if let cached = historySearchMatchesCache, cached.key == key { return cached.matches }
+        historySearchMatchCount &+= 1
+        let matches = historySearchMatches(historyFilter, limit: .max, listingAll: false)
+        historySearchMatchesCache = (key, matches)
+        return matches
+    }
+
+    private func historySearchMatches(_ filter: HistoryFilter, limit: Int,
+                                      listingAll: Bool) -> [HistorySearchMatch] {
         let calendar = periodCalendar
         let words = SearchWords.words(in: filter.query)
         guard !filter.noOverlap else { return [] }
         guard listingAll || !words.isEmpty || filter.appBundleID != nil || filter.workType != nil
                 || filter.hasPhrases else { return [] }
-        let formats = ["EEEE d MMMM yyyy", "d/M/yyyy", "h:mm a", "HH:mm"].map { DateFormats.australian($0) }
-        let stable = DateFormats.isoDay(in: calendar.timeZone)
-        let usage = historySortedUsage()
+        let needles = words.map(SearchNeedle.init)
+        let entries = historySearchEntries(.init(workType: filter.workType,
+                                                 everyStretch: filter.appBundleID != nil || listingAll))
         let today = calendar.startOfDay(for: now())
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
-        let formerNames = formerSessionNames()
+        var relativeDays: [(day: Date, text: SearchText)] = [(today, SearchText("today"))]
+        if let yesterday { relativeDays.append((yesterday, SearchText("yesterday"))) }
+        let formerNames = needles.isEmpty ? [:]
+            : formerSessionNames().mapValues { SearchText($0.joined(separator: " ")) }
+        var usage = historySearchUsage()
+        var dates: (day: Date, text: String)?
 
-        // Stretches of one session on one day are one result, as they are
-        // one card in the story, and are searched as one: a name in one
-        // stretch and a word in another's note still find the session.
-        // Cross-midnight stretches are attributed to every local day they
-        // contribute work to, matching HistoryStats and Story.
-        struct ThreadDay: Hashable { let thread: UUID; let day: Date }
-        struct DayGroup {
-            let day: Date
-            var records: [SessionRecord]
-            var newestClippedStart: Date
-        }
-        var groups: [DayGroup] = []
-        var groupIndex: [ThreadDay: Int] = [:]
-        for record in engine.archive.records.sorted(by: { $0.start > $1.start }) {
-            if let type = filter.workType, record.workType != type { continue }
-            let startDay = calendar.startOfDay(for: record.start)
-            let duration = record.end.timeIntervalSince(record.start)
-            let probe = duration > 0 ? record.end.addingTimeInterval(-min(0.001, duration / 2)) : record.end
-            let endDay = max(startDay, calendar.startOfDay(for: probe))
-            var cursor = startDay
-            var steps = 0
-            while cursor <= endDay && steps < HistoryStats.maximumCalendarDaysPerRecord {
-                steps += 1
-                let dayWork = record.workSeconds(on: cursor, calendar: calendar)
-                let include = dayWork > 0 || (duration <= 0 && cursor == startDay)
-                    || filter.appBundleID != nil || listingAll
-                if include, let bounds = SessionRecord.dayBounds(cursor, calendar: calendar) {
-                    let clippedStart = max(record.start, bounds.start)
-                    let key = ThreadDay(thread: record.threadID, day: cursor)
-                    if let index = groupIndex[key] {
-                        groups[index].records.append(record)
-                        if clippedStart > groups[index].newestClippedStart {
-                            groups[index].newestClippedStart = clippedStart
-                        }
-                    } else {
-                        groupIndex[key] = groups.count
-                        groups.append(DayGroup(day: cursor, records: [record], newestClippedStart: clippedStart))
-                    }
-                }
-                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
-                let nextDay = calendar.startOfDay(for: next)
-                if nextDay <= cursor { break }
-                cursor = nextDay
-            }
-        }
-        groups.sort {
-            $0.day == $1.day ? $0.newestClippedStart > $1.newestClippedStart : $0.day > $1.day
-        }
-
-        var hits: [HistorySearchHit] = []
-        for group in groups {
-            let records = group.records
-            let first = records[0]
-            let day = group.day
-            guard let bounds = SessionRecord.dayBounds(day, calendar: calendar) else { continue }
-            let isBreak = first.workType.isBreak
+        var matches: [HistorySearchMatch] = []
+        for entry in entries {
+            let first = entry.records[0]
+            let day = entry.day
             guard filter.holds(day: day, in: calendar) else { continue }
-            let worked = records.reduce(0) { $0 + $1.workSeconds(on: day, calendar: calendar) }
+            if let hours = filter.hours, !Self.isUnderWay(entry.spans, in: hours, calendar: calendar) { continue }
             if filter.minLength != nil || filter.maxLength != nil {
-                if isBreak || worked < filter.minLength ?? 0 || worked > filter.maxLength ?? .infinity { continue }
+                if entry.isBreak || entry.worked < filter.minLength ?? 0
+                    || entry.worked > filter.maxLength ?? .infinity { continue }
             }
-            if isBreak, words.isEmpty, filter.workType != first.workType { continue }
-            let clippedSpans: [DateInterval] = records.map {
-                let start = max($0.start, bounds.start)
-                let end = max(start, min($0.end, bounds.end))
-                return DateInterval(start: start, end: end)
-            }
-            let used = filter.appBundleID != nil || (!words.isEmpty && !isBreak)
-                ? usage.uniqueUse(within: clippedSpans)
-                    .mapValues { $0.total }.filter { $0.value >= HistoryAppLens.minimumUse }
-                : [:]
-            if let app = filter.appBundleID, used[app] == nil { continue }
+            if entry.isBreak, needles.isEmpty, filter.workType != first.workType { continue }
+            if let app = filter.appBundleID, !searchApps(of: entry, from: &usage).counts(app) { continue }
             var noteSnippet: String?
-            var matchedApps: [String] = []
-            if !words.isEmpty {
-                let notes = records.compactMap { metadataArchive.metadata(for: $0.id)?.note }
-                let apps = isBreak ? [] : used.keys.sorted().map(historyAppName(for:))
-                var text = [first.workType.sessionTitle(named: first.name), first.workType.displayName]
-                text += records.map(\.name) + (formerNames[first.threadID] ?? []) + notes + apps
-                text += records.compactMap(\.detectedApp).map(historyAppName(for:))
-                for (record, span) in zip(records, clippedSpans) {
-                    text += formats.map { $0.string(from: span.start) }
-                    text += [stable.string(from: span.start), Self.timeOfDay(span.start, calendar: calendar)]
-                    if let power = metadataArchive.metadata(for: record.id)?.power, !power.isEmpty,
-                       let summary = PowerContextSummary.make(observations: power, interval: span) {
-                        text += [summary.headline, summary.detail ?? ""]
-                    }
+            if !needles.isEmpty {
+                let relative = relativeDays.first { $0.day == day }?.text
+                // The apps last: they are the dearest to read, and most words are found before them.
+                let isKnown = needles.allSatisfy { needle in
+                    if searchWords(of: entry, calendar: calendar, dates: &dates).holds(needle) { return true }
+                    if relative?.holds(needle) == true { return true }
+                    if searchExtras(of: entry).text.holds(needle) { return true }
+                    if formerNames[first.threadID]?.holds(needle) == true { return true }
+                    return !entry.isBreak && searchApps(of: entry, from: &usage).names.holds(needle)
                 }
-                if day == today { text.append("today") }
-                if day == yesterday { text.append("yesterday") }
-                if records.contains(where: \.isAuto) { text.append("automatic auto-started") }
-                guard SearchWords.all(words, in: SearchWords.fold(text.joined(separator: " "))) else { continue }
-                func holdsAWord(_ text: String) -> Bool {
-                    let folded = SearchWords.fold(text)
-                    return words.contains { folded.contains($0) }
+                guard isKnown else { continue }
+                let (notes, extras) = searchExtras(of: entry)
+                if !notes.isEmpty, needles.contains(where: extras.holds) {
+                    noteSnippet = notes.lazy.flatMap { $0.split(whereSeparator: \.isNewline) }
+                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                        .first { line in
+                            let line = SearchText(line)
+                            return needles.contains(where: line.holds)
+                        }
                 }
-                noteSnippet = notes.lazy.flatMap { $0.split(whereSeparator: \.isNewline) }
-                    .map { $0.trimmingCharacters(in: .whitespaces) }
-                    .first(where: holdsAWord)
-                matchedApps = apps.filter(holdsAWord)
             }
-            let counting = records.filter(\.workType.countsAsFocus)
-                .map { $0.workSeconds(on: day, calendar: calendar) }
-                .filter { $0 > 0 }
-            let hitStart = clippedSpans.map(\.start).min() ?? day
-            let hitEnd = clippedSpans.map(\.end).max() ?? hitStart
-            let hitID = calendar.isDate(first.start, inSameDayAs: day)
+            let hitStart = entry.spans.map(\.start).min() ?? day
+            let hitID = entry.bounds.start <= first.start && first.start < entry.bounds.end
                 ? first.id : Self.deterministicDayHitID(recordID: first.id, day: day)
-            hits.append(HistorySearchHit(id: hitID, threadID: first.threadID,
-                                         name: first.workType.sessionTitle(named: first.name),
-                                         workType: first.workType,
-                                         start: hitStart,
-                                         end: hitEnd,
-                                         worked: worked,
-                                         focusWorked: counting.isEmpty ? nil : counting.reduce(0, +),
-                                         day: day,
-                                         noteSnippet: noteSnippet, matchedApps: matchedApps,
-                                         recordIDs: records.map(\.id)))
-            if hits.count >= limit { break }
+            let hit = HistorySearchHit(id: hitID, threadID: first.threadID,
+                                       name: first.workType.sessionTitle(named: first.name),
+                                       workType: first.workType,
+                                       start: hitStart,
+                                       end: entry.spans.map(\.end).max() ?? hitStart,
+                                       worked: entry.worked,
+                                       focusWorked: entry.focusWorked,
+                                       day: day,
+                                       noteSnippet: noteSnippet,
+                                       recordIDs: entry.records.map(\.id))
+            matches.append(HistorySearchMatch(entry: entry, hit: hit))
+            if matches.count >= limit { break }
         }
-        return hits
+        return matches
+    }
+
+    /// Whether any part of the session ran inside one of the clock hours.
+    private static func isUnderWay(_ spans: [DateInterval], in hours: Set<Int>, calendar: Calendar) -> Bool {
+        spans.contains { span in
+            var at = span.start
+            // A day has at most 25 clock hours; the count only bounds a calendar that will not move on.
+            for _ in 0..<26 {
+                if hours.contains(calendar.component(.hour, from: at)) { return true }
+                guard let next = calendar.dateInterval(of: .hour, for: at)?.end, next > at, next < span.end else { break }
+                at = next
+            }
+            return false
+        }
     }
 
     /// The names each thread carried before a rename, so a session is still

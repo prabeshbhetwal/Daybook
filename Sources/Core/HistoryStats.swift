@@ -87,8 +87,65 @@ enum SearchWords {
 
     /// True when every word is in `text`. `text` must already be folded.
     static func all(_ words: [String], in text: String) -> Bool {
-        words.allSatisfy(text.contains)
+        let text = SearchText(folded: text)
+        return words.allSatisfy { text.holds(SearchNeedle($0)) }
     }
+
+    /// The ways a time of day is typed: "9:13 am", "9:13am" and "09:13".
+    static func clockText(hour: Int, minute: Int) -> String {
+        let minutes = minute < 10 ? "0\(minute)" : "\(minute)"
+        let short = "\(hour % 12 == 0 ? 12 : hour % 12):\(minutes)"
+        let half = hour < 12 ? "am" : "pm"
+        return "\(short) \(half) \(short)\(half) \(hour < 10 ? "0" : "")\(hour):\(minutes)"
+    }
+}
+
+/// A folded word of a search, ready to be looked for in many texts.
+struct SearchNeedle {
+    fileprivate let bytes: ContiguousArray<UInt8>
+    /// A date or a time is found only from its first figure: "1/9" is not in
+    /// "11/9/2026", nor "1:30" in "11:30".
+    fileprivate let isFigure: Bool
+
+    /// `word` must already be folded, as `SearchWords.words` returns it.
+    init(_ word: String) {
+        bytes = ContiguousArray(word.precomposedStringWithCanonicalMapping.utf8)
+        isFigure = bytes.first.map(SearchText.isDigit) ?? false && word.contains { $0 == "/" || $0 == ":" }
+    }
+}
+
+/// Folded text kept as bytes. A search looks through every session for each
+/// letter typed, and reading the characters out of a `String` each time was
+/// most of what that cost.
+struct SearchText {
+    private let bytes: ContiguousArray<UInt8>
+
+    init(_ text: String) { self.init(folded: SearchWords.fold(text)) }
+
+    /// `text` must already be folded.
+    init(folded text: String) {
+        bytes = ContiguousArray(text.precomposedStringWithCanonicalMapping.utf8)
+    }
+
+    func holds(_ needle: SearchNeedle) -> Bool {
+        bytes.withUnsafeBytes { text in
+            needle.bytes.withUnsafeBytes { word in
+                guard let base = text.baseAddress, let sought = word.baseAddress, !word.isEmpty else {
+                    return word.isEmpty
+                }
+                var from = 0
+                while from + word.count <= text.count,
+                      let found = memmem(base + from, text.count - from, sought, word.count) {
+                    let at = base.distance(to: UnsafeRawPointer(found))
+                    if !needle.isFigure || at == 0 || !Self.isDigit(text[at - 1]) { return true }
+                    from = at + 1
+                }
+                return false
+            }
+        }
+    }
+
+    fileprivate static func isDigit(_ byte: UInt8) -> Bool { (0x30...0x39).contains(byte) }
 }
 
 /// Every non-nil condition must match. A query searches the date plus the
@@ -103,23 +160,30 @@ struct HistoryFilter: Equatable {
     /// are focused seconds, both ends included. Disjoint periods set
     /// `noOverlap`: nothing matches.
     var span: DateInterval?
+    /// The parts of `span` that were named, when they leave a gap between
+    /// them: "October and December". Nil when all of `span` was.
+    var pieces: [DateInterval]?
     var noOverlap = false
     var weekdays: Set<Int>?
+    /// Clock hours, 0 to 23, a session was under way in. A session's figure,
+    /// as length is.
+    var hours: Set<Int>?
     var minLength: TimeInterval?
     var maxLength: TimeInterval?
 
-    /// Whether a typed period, weekday or length narrows the search.
+    /// Whether a typed period, weekday, hour or length narrows the search.
     var hasPhrases: Bool {
-        span != nil || noOverlap || weekdays != nil || minLength != nil || maxLength != nil
+        span != nil || noOverlap || weekdays != nil || hours != nil || minLength != nil || maxLength != nil
     }
 
     /// Whether a day, in `calendar`, is in the periods and on the weekdays asked for.
     func holds(day: Date, in calendar: Calendar) -> Bool {
         !noOverlap && (span?.holds(day) ?? true)
+            && (pieces?.contains { $0.holds(day) } ?? true)
             && (weekdays?.contains(calendar.component(.weekday, from: day)) ?? true)
     }
 
-    /// Length is a session's figure, so days do not take it.
+    /// Length and the hour are a session's figures, so days do not take them.
     func apply(to days: [HistoryDay], appNamesByBundleID: [String: String] = [:],
                calendar: Calendar = .current) -> [HistoryDay] {
         let words = SearchWords.words(in: query)
