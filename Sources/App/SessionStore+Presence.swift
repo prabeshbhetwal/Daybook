@@ -521,11 +521,14 @@ extension SessionStore {
         guard let readClocks, let jump = clockWatch.read(readClocks()) else { return }
         withRefreshTransaction {
             if jump.moved != 0 {
+                let last = jump.lastSeen.addingTimeInterval(-jump.moved)
+                let began = engine.state == .idle ? last : engine.sessionStartDate
                 engine.clockMoved(by: jump.moved)
                 presenceGate.clockMoved(by: jump.moved)
                 quietSampler.clockMoved(by: jump.moved)
                 pomodoroEngine.clockMoved(by: jump.moved)
-                tracker?.clockMoved(after: jump.lastSeen.addingTimeInterval(-jump.moved))
+                tracker?.clockMoved(after: last)
+                usage?.clockMoved(by: jump.moved, during: began < last ? DateInterval(start: began, end: last) : nil)
                 watchingCache = nil
                 lastTrafficRead = nil
             }

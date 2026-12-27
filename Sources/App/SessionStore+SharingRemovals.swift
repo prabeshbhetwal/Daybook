@@ -45,23 +45,28 @@ extension SessionStore {
     func expireSharingRemovals() {
         guard let held = sharingRemovals,
               now().timeIntervalSince(held.appliedAt) >= SessionStoreCorrectionState.removalUndoPeriod,
-              !hasPendingImport else { return }
+              !hasPendingImport, engine.mayErase,
+              // Listed first: with the receipt gone, nothing else says what every other file must be cleared of.
+              engine.beginErasing(held.ids) else { return }
         do {
             try SharingWorkspaceFiles.saveUndo(nil, to: sharingDataDirectory)
-            engine.archive.eraseFromSetAsideCopies(held.ids)
-            dropSharingUndo(naming: held.ids)
         } catch {
             Diagnostics.log("an import's removed sessions could not be erased yet: \(error)")
         }
-        // Either way asked again at the next launch, not on every refresh.
         sharingRemovals = nil
     }
 
     /// Takes erased sessions out of the import receipts: the last import's Undo, which could no longer be
-    /// applied, goes whole, and a receipt that was set aside keeps the rest of what it holds.
-    func dropSharingUndo(naming erased: Set<UUID>) {
-        guard !erased.isEmpty else { return }
+    /// applied, goes whole, and a receipt that was set aside keeps the rest of what it holds. Returns whether
+    /// no receipt names them now.
+    func dropSharingUndo(naming erased: Set<UUID>) -> Bool {
+        guard !erased.isEmpty else { return true }
         let folder = sharingDataDirectory
+        // An import that has not finished keeps its receipt whole until it does.
+        if hasPendingImport {
+            let pending = try? SharingWorkspaceFiles.loadPending(from: folder)
+            guard let pending, pending.without(erased) == pending else { return false }
+        }
         do {
             if let undo = try SharingWorkspaceFiles.loadUndo(from: folder), undo.without(erased) != undo {
                 try SharingWorkspaceFiles.saveUndo(nil, to: folder)
@@ -79,8 +84,10 @@ extension SessionStore {
                     if kept != undo { try JSONEncoder().encode(kept).write(to: file, options: .atomic) }
                 }
             }
+            return true
         } catch {
             Diagnostics.log("an import receipt still names an erased session: \(error)")
+            return false
         }
     }
 }

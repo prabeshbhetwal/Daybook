@@ -77,6 +77,9 @@ final class DecisionHistory {
         /// Work owed by corrections whose records are written, until the store says it is done. Missing in
         /// journals written before it, and ignored by a build that does not know it.
         var owed: [OwedWork]?
+        /// Removed sessions whose Undo has run out, until every file that held one is known to be clear of it.
+        /// Missing in journals written before it.
+        var erasing: Set<UUID>?
     }
     private let url: URL
     private let writeOverride: (() -> String?)?
@@ -230,12 +233,15 @@ final class DecisionHistory {
 
     /// Saves receipts that were dated or erased, changing nothing they describe: the generation stays, so the
     /// live session is untouched. Refused while a change is unfinished, whose records decide what is kept.
+    /// `erasing` names the sessions whose receipts go with this, in the same write: with the receipt gone,
+    /// nothing else would say that another file still holds one.
     func replaceReceipts(fields: [SessionStoreCorrectionState],
-                         awayDecisions: [AwayDecisionReceipt]? = nil) -> String? {
+                         awayDecisions: [AwayDecisionReceipt]? = nil, erasing: Set<UUID> = []) -> String? {
         if let error { return error }
         guard document.pending == nil else { return "An unfinished change comes first." }
         var next = document
         next.fields = fields
+        if !erasing.isEmpty { next.erasing = erasing.union(next.erasing ?? []) }
         if let awayDecisions {
             next.metadataCheckpoint = next.metadataCheckpoint?.replacing(awayDecisions)
             if let checkpoint = next.checkpoint {
@@ -245,6 +251,15 @@ final class DecisionHistory {
                 next.checkpoint?.awayDecision = held.last
             }
         }
+        return save(next)
+    }
+
+    /// Nothing holds the sessions being erased any more.
+    func finishErasing() -> String? {
+        if let error { return error }
+        guard document.erasing != nil else { return nil }
+        var next = document
+        next.erasing = nil
         return save(next)
     }
 

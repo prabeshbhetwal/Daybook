@@ -7,10 +7,8 @@ extension SessionEngine {
     /// version made first, so those get the whole period too. Empty while the history or its journal could
     /// not be read whole, or while a change is unfinished: what may go is then not known.
     func removalsPastUndo() -> [SessionStoreCorrectionState] {
-        guard decisionHistory.error == nil, decisionHistory.document.pending == nil,
-              !archive.isDegraded else { return [] }
+        guard mayErase else { return [] }
         let moment = now()
-        if let failed = lastEraseFailure, moment >= failed, moment.timeIntervalSince(failed) < 3600 { return [] }
         var fields = decisionHistory.document.fields
         var dated = false
         for index in fields.indices where fields[index].restructure == .removal
@@ -30,10 +28,20 @@ extension SessionEngine {
         }
     }
 
+    /// Whether erasing can be tried now: the history and its journal are whole, no change is unfinished, and
+    /// the last refusal is an hour old.
+    var mayErase: Bool {
+        guard decisionHistory.error == nil, decisionHistory.document.pending == nil,
+              !archive.isDegraded else { return false }
+        guard let failed = lastEraseFailure else { return true }
+        let moment = now()
+        return moment < failed || moment.timeIntervalSince(failed) >= 3600
+    }
+
     /// Sessions the person removed, joined away or replaced, and has not put back: a file that still holds
     /// one must not bring it back.
     var removedSessionIDs: Set<UUID> {
-        var removed = Set<UUID>()
+        var removed = decisionHistory.document.erasing ?? []
         for field in decisionHistory.document.fields.sorted(by: { $0.sequence < $1.sequence }) {
             removed.formUnion((field.removedRecords ?? []).map(\.id))
             removed.subtract((field.addedRecords ?? []).map(\.id))
@@ -41,25 +49,51 @@ extension SessionEngine {
         return removed
     }
 
-    /// Erases `removals` from the journal and the saved state, and their records from set-aside copies of
-    /// the history. Returns the records that are gone for good; nil when it could not be saved, and nothing
-    /// was erased from the journal.
-    func eraseRemovals(_ removals: [SessionStoreCorrectionState]) -> Set<UUID>? {
-        guard !removals.isEmpty else { return [] }
+    /// Erases `removals` from the journal and the saved state, and leaves in their place which sessions every
+    /// other file must still be cleared of (`sessionsBeingErased`). False when it could not be saved, and
+    /// nothing was erased.
+    func eraseRemovals(_ removals: [SessionStoreCorrectionState]) -> Bool {
+        guard !removals.isEmpty else { return true }
         let running = state != .idle
         let result = CorrectionRetention.erasing(
             Set(removals.map(\.id)), fields: decisionHistory.document.fields, awayDecisions: awayDecisions,
             archive: archive.records + pendingRests,
             activeRecordID: running ? activeRecordID : nil, activeThreadID: running ? activeThreadID : nil)
-        archive.eraseFromSetAsideCopies(result.erasedIDs)
-        if let failure = decisionHistory.replaceReceipts(fields: result.fields, awayDecisions: result.awayDecisions) {
+        if let failure = decisionHistory.replaceReceipts(fields: result.fields, awayDecisions: result.awayDecisions,
+                                                         erasing: result.erasedIDs) {
             noteEraseFailure(failure)
-            return nil
+            return false
         }
         awayDecisions = result.awayDecisions
         persist()
         lastEraseFailure = nil
-        return result.erasedIDs
+        return true
+    }
+
+    /// Takes on erasing sessions whose receipt is kept elsewhere. False when that could not be saved.
+    func beginErasing(_ ids: Set<UUID>) -> Bool {
+        guard let failure = decisionHistory.replaceReceipts(fields: decisionHistory.document.fields,
+                                                            erasing: ids) else { return true }
+        noteEraseFailure(failure)
+        return false
+    }
+
+    /// The sessions every file must still be cleared of. One that is in the history again, or that a newer
+    /// removal can bring back, is somebody's session and is left alone.
+    var sessionsBeingErased: Set<UUID> {
+        guard var ids = decisionHistory.document.erasing else { return [] }
+        ids.subtract(archive.records.map(\.id))
+        ids.subtract(pendingRests.map(\.id))
+        for field in decisionHistory.document.fields { ids.subtract((field.removedRecords ?? []).map(\.id)) }
+        if state != .idle { ids.remove(activeRecordID) }
+        return ids
+    }
+
+    /// Lets go of the list once every file is `cleared`. Until then it stays, across a relaunch too, and is
+    /// tried again after an hour.
+    func finishErasing(cleared: Bool) {
+        guard cleared else { return noteEraseFailure("a file that holds one could not be changed") }
+        if let failure = decisionHistory.finishErasing() { noteEraseFailure(failure) }
     }
 
     /// Held for an hour, so a disk that refuses is not asked again on every refresh.

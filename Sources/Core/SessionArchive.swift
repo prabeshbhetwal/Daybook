@@ -469,13 +469,18 @@ final class SessionArchive {
 
     /// Erases sessions from every copy of damaged history this app set aside, settled ones included. Every
     /// other byte stays as it was, and a copy that is not a list, or cannot be safely read, is left alone:
-    /// nothing in it can be told apart. Returns whether every copy that could be read is clear of them.
-    @discardableResult
+    /// nothing in it can be told apart. Returns whether every copy is clear of them, false too when a folder or
+    /// a copy could not be opened just now.
     func eraseFromSetAsideCopies(_ ids: Set<UUID>) -> Bool {
         guard !ids.isEmpty else { return true }
         var cleared = true, changed = false
         for folder in [directory, SettledCopies.folder(in: directory)] {
-            guard case .opened(let dirFD) = SafeSetAsideScanner.openDirectory(at: folder) else { continue }
+            let dirFD: Int32
+            switch SafeSetAsideScanner.openDirectory(at: folder) {
+            case .opened(let opened): dirFD = opened
+            case .missing: continue
+            case .failed: cleared = false; continue
+            }
             defer { close(dirFD) }
             guard case .entries(let names) = SafeSetAsideScanner.listEntryNames(
                 inDirectoryFD: dirFD, matching: { name in
@@ -483,10 +488,11 @@ final class SessionArchive {
                         || SessionMetadataArchive.setAsidePrefixes.contains { name.starts(with: $0.utf8) }
                 }) else { cleared = false; continue }
             for nameBytes in names {
-                guard case .data(let data) = SafeSetAsideScanner.readSafeRegularFile(
+                let read = SafeSetAsideScanner.readSafeRegularFile(
                     inDirectoryFD: dirFD, nameBytes: nameBytes,
-                    maxBytes: SafeSetAsideScanner.maxDedupSingleFileBytes),
-                    let name = String(bytes: nameBytes, encoding: .utf8),
+                    maxBytes: SafeSetAsideScanner.maxDedupSingleFileBytes)
+                if case .unreadable = read { cleared = false }
+                guard case .data(let data) = read, let name = String(bytes: nameBytes, encoding: .utf8),
                     let kept = name.hasSuffix(".jsonl") ? Self.erasingLines(ids, from: data)
                         : Self.erasing(ids, from: data) else { continue }
                 do {
@@ -502,14 +508,24 @@ final class SessionArchive {
         return cleared
     }
 
-    /// A journal's lines without the ones that name any of `ids`; nil when none does.
+    /// A journal without what its lines say about any of `ids`; nil when they say nothing. One line can hold
+    /// changes to several sessions, and the others keep theirs. A damaged line that names one goes whole:
+    /// nothing in it can be told apart.
     private static func erasingLines(_ ids: Set<UUID>, from data: Data) -> Data? {
-        let lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
-        let kept = lines.filter { line in
+        var changed = false
+        var kept: [Data] = []
+        for slice in data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) {
+            let line = Data(slice)
             let text = String(decoding: line, as: UTF8.self).uppercased()
-            return !ids.contains { text.contains($0.uuidString) }
+            guard ids.contains(where: { text.contains($0.uuidString) }) else {
+                kept.append(line)
+                continue
+            }
+            let rest = SessionMetadataArchive.journalLine(line, without: ids)
+            if rest != line { changed = true }
+            if let rest { kept.append(rest) }
         }
-        return kept.count == lines.count ? nil : Data(kept.joined(separator: [UInt8(ascii: "\n")]))
+        return changed ? Data(kept.joined(separator: [UInt8(ascii: "\n")])) : nil
     }
 
     /// Nil when nothing in `data` names any of `ids`, or when it is not a list.

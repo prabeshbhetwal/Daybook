@@ -767,7 +767,7 @@ enum DataBackup {
         }
 
         func sessions(in url: URL) -> Int {
-            manifests[url]?.sessionCount ?? BackupIntegrity.sessionCount(in: url) ?? 0
+            BackupIntegrity.sessionCount(in: url, claimed: manifests[url]?.sessionCount)
         }
         // The fullest expired backup that is whole, found when one is first about to go.
         var fullestExpired: (url: URL, sessions: Int)?
