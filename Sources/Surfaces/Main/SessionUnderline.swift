@@ -83,6 +83,9 @@ struct ActivityQuietChoiceView: View {
         }
         .padding(Tokens.Space.m)
         .background(StoryStyle.well, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested))
+        // The well alone is nearly the panel's own colour in light.
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested)
+            .strokeBorder(StoryStyle.line, lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Choose activity for recorded app use")
         .storyRenderEvidence(.activityQuietChoice)

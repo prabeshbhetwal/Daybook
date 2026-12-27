@@ -26,7 +26,7 @@ struct FocusBreakButtons: View {
             .help(shortcuts.tooltip(
                 store.isIdle ? "Ends the break" : "Ends the break and goes back to your session",
                 for: .takeBreak))
-        FocusActionButton(title: BreakChoice.extend.title, symbol: "clock.badge.plus",
+        FocusActionButton(title: BreakChoice.extend.title, symbol: nil,
                           spoken: BreakChoice.extend.spoken, fillsWidth: fillsWidth) {
             store.extendBreak()
         }
@@ -48,7 +48,8 @@ struct FocusTakeBreakMenu: View {
     var body: some View {
         let _ = shortcuts
         HStack(spacing: Tokens.Space.xs) {
-            FocusActionButton(title: "Take a Break", symbol: "cup.and.saucer", iconOnly: compact) {
+            FocusActionButton(title: "Take a Break", symbol: "cup.and.saucer", iconOnly: compact,
+                              edged: !compact) {
                 store.startBreak()
             }
             .help(shortcuts.tooltip("Starts \(BreakChoice.startPhrase(minutes: minutes)) break", for: .takeBreak))
@@ -74,6 +75,8 @@ struct FocusTakeBreakMenu: View {
                            minHeight: AccessibilityMetrics.minimumTargetSize)
                     .background(Tokens.Colour.elevated,
                                 in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+                        .strokeBorder(compact ? Color.clear : StoryStyle.line, lineWidth: 1))
                     .foregroundStyle(.primary)
                     .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
             }
