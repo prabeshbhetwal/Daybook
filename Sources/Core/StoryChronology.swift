@@ -72,8 +72,9 @@ enum StoryMoment: Identifiable, Equatable {
 
     var id: String {
         switch self {
-        case .entry(.session(let session)):
-            return (session.isRunning ? "live-" : "record-") + session.id.uuidString
+        // One id for the session's whole life: ending it must not look like a
+        // new row, which would shut its card and drop what is being typed.
+        case .entry(.session(let session)): return "session-" + session.id.uuidString
         case .entry(.rest(let rest)): return "rest-" + rest.id.uuidString
         case .appUse(let span, _): return "app-\(span.start.timeIntervalSince1970)"
         case .unrecorded(let span, _): return "gap-\(span.start.timeIntervalSince1970)"

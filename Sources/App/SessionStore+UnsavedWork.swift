@@ -236,6 +236,20 @@ extension SessionStore {
                 }
             }
         }
+        // A half-typed next step is saved as a half-typed note is.
+        let steps = inlineDrafts.nextSteps.sorted { $0.key.recordID.uuidString < $1.key.recordID.uuidString }
+        for (place, draft) in steps {
+            guard let typed = draft.unsavedText else { continue }
+            if sessionMetadata(for: place.recordID)?.nextStep?.text == typed { draft.close(); continue }
+            switch changeNextStep(.save(typed), for: place.recordID, expecting: draft.original) {
+            case .saved:
+                draft.close()
+            case .failed(let message):
+                failedCount += 1
+                draft.error = message
+                if firstError == nil { firstError = message }
+            }
+        }
         return QuitNoteSaveAttempt(
             allSaved: failedCount == 0,
             failedCount: failedCount,

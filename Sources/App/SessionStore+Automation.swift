@@ -218,19 +218,26 @@ extension SessionStore {
         engine.wouldAdopt(workType: SessionNaming.resolve(name: draftIntent, workType: draftWorkType).workType)
     }
 
-    func applyAutomaticSessionCorrection(intent draftIntent: String, workType draftWorkType: WorkType) {
+    /// False when nothing was saved. The Start field and its category are put
+    /// back, so a refused name does not turn up there later.
+    @discardableResult
+    func applyAutomaticSessionCorrection(intent draftIntent: String, workType draftWorkType: WorkType) -> Bool {
+        let before = (intent, workType)
         intent = draftIntent
         workType = draftWorkType
-        applyAutomaticSessionCorrection()
+        let saved = applyAutomaticSessionCorrection()
+        if !saved { (intent, workType) = before }
+        return saved
     }
 
     /// The Focus correction controls sit at the App boundary because declared
     /// Away owns a coordinator side effect as well as an engine transition.
     /// Resume tracking first, exactly as `I'm back` does, then preserve the
     /// existing adopt/reclassify semantics of `start()`.
-    func applyAutomaticSessionCorrection() {
-        guard isAutoSession, !hasUnresolvedAwayDecision else { return }
-        isNamingAutomaticSession = false
+    /// The naming row closes only once the change is made.
+    @discardableResult
+    func applyAutomaticSessionCorrection() -> Bool {
+        guard isAutoSession, !hasUnresolvedAwayDecision else { return false }
         // A name spelled like a category is that category (see SessionNaming).
         (intent, workType) = SessionNaming.resolve(name: intent, workType: workType)
         if isAway {
@@ -249,11 +256,13 @@ extension SessionStore {
         if engine.wouldAdopt(workType: workType) {
             engine.adopt(intent: intent)
         } else {
-            guard replaceSession(workType: workType, intent: intent) else { return }
+            guard replaceSession(workType: workType, intent: intent) else { return false }
         }
+        isNamingAutomaticSession = false
         engine.store.rememberActivity(name: intent, workType: workType)
         intent = ""
         refresh()
+        return true
     }
 
     /// Undo rejects the app's detected session wholesale. Applying

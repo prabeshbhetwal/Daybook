@@ -36,6 +36,8 @@ final class SessionStore: ObservableObject {
     @Published var isNamingAutomaticSession = false
     /// The pinned-activity panel's form and the break-name fields.
     let openForms = OpenForms()
+    /// Text being written in the day's rows (`InlineDrafts`).
+    let inlineDrafts = InlineDrafts()
     /// What is being written in Projects, kept while the sheet is closed.
     let projectHistoryForm = ProjectHistoryFormDraft()
     var lastPowerState: SessionState = .idle

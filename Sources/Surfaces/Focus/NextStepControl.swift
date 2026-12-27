@@ -21,16 +21,9 @@ struct FocusNextSteps: View {
     }
 }
 
-private final class NextStepDraft: ObservableObject, FormDraft {
-    @Published var isOpen = false
-    @Published var text = ""
-    @Published var error: String?
-    @Published var confirmingClear = false
-    var original: SessionNextStep?
-}
-
-/// Drafts stay in the editor that opened them. Another window sees only the
-/// last successful save. The text is never a tooltip or an announcement.
+/// Drafts stay with the surface that opened them (`InlineDrafts`). Another one
+/// sees only the last successful save. The text is never a tooltip or an
+/// announcement.
 struct NextStepControl: View {
     @ObservedObject var store: SessionStore
     let recordID: UUID
@@ -39,9 +32,21 @@ struct NextStepControl: View {
     var offer: FocusNextStep?
     var compact = false
 
-    @StateObject private var draft = NextStepDraft()
+    @ObservedObject private var draft: NextStepDraft
     @FocusState private var fieldFocused: Bool
     @FocusState private var buttonFocused: Bool
+
+    init(store: SessionStore, recordID: UUID, title: String, prompt: Bool = false,
+         offer: FocusNextStep? = nil, compact: Bool = false) {
+        self.store = store
+        self.recordID = recordID
+        self.title = title
+        self.prompt = prompt
+        self.offer = offer
+        self.compact = compact
+        draft = store.inlineDrafts.nextStep(NextStepPlace(recordID: recordID, isPrompt: prompt,
+                                                          isOffer: offer != nil, compact: compact))
+    }
 
     private var saved: SessionNextStep? { store.sessionMetadata(for: recordID)?.nextStep }
     private var isSession: Bool { !prompt && offer == nil }
@@ -79,8 +84,8 @@ struct NextStepControl: View {
                                 .buttonStyle(StoryActionStyle(tint: StoryStyle.ink(.blue)))
                                 .accessibilityLabel("\(offer.action.rawValue) \(title)")
                                 .accessibilityHint(offer.action == .continueThread
-                                    ? "Adds a stretch to the same thread from now"
-                                    : "Starts a new thread from now")
+                                    ? "Adds a stretch to the same session from now"
+                                    : "Starts a new session from now")
                                 .help(ContinuationPolicy.explanation)
                         }
                         editButton
@@ -197,10 +202,7 @@ struct NextStepControl: View {
     }
 
     private func finish() {
-        draft.isOpen = false
-        draft.text = ""
-        draft.original = nil
-        draft.error = nil
+        draft.close()
         DispatchQueue.main.async {
             if !draft.isOpen && !store.hasUnresolvedAwayDecision { buttonFocused = true }
         }
