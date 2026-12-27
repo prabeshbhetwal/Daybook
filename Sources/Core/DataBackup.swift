@@ -785,7 +785,7 @@ enum DataBackup {
             }
             guard let fullest = fullestExpired, fullest.url == url else { return false }
             // A few fewer is a person tidying up; a fifth fewer is not.
-            return Double(sessions(in: keeper)) < Double(fullest.sessions) * 0.8
+            return sessions(in: keeper) * 5 < fullest.sessions * 4
         }
 
         // Walk newest first. Once an intact or legacy keeper is pinned,
