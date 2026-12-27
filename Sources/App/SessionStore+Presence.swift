@@ -75,15 +75,50 @@ extension SessionStore {
         deferredAutomationPending = true
     }
 
+    /// Whether `bundleID` names an external user application eligible to be
+    /// queued as the pending wake/resume candidate (matching
+    /// `AppUsageTracker.prepareToResume` and `noteBeatActivation`, which ignore
+    /// Daybook itself and macOS system processes).
+    private static func isEligibleResumeCandidate(_ bundleID: String?) -> Bool {
+        guard let bundleID, bundleID != FocusConstants.bundleIdentifier else { return false }
+        return !AppUsageArchive.systemProcesses.contains(bundleID)
+    }
+
     /// Captures the current frontmost app without delivering an activation. A
     /// later unlock may reveal a newer app than an earlier workspace notice, so
     /// both pending candidates are updated together before confirmation.
     func prepareTrackingResume(bundleID: String?, name: String) {
         withRefreshTransaction {
             tracker?.prepareToResume(bundleID: bundleID, name: name)
-            if presenceGate.isAwaitingConfirmation || screenLocked || !readDisplayAwake() {
+            if (presenceGate.isAwaitingConfirmation || screenLocked || !readDisplayAwake()),
+               Self.isEligibleResumeCandidate(bundleID) {
                 pendingWakeActivation = (bundleID, name)
             }
+        }
+    }
+
+    /// Arms presence confirmation after cold launch restores an unattended
+    /// pause (Step Away or idle pause) so machine-generated app activations
+    /// with zero human input cannot bypass the unattended guard.
+    ///
+    /// - During Step Away (`.paused(.away)`): suspends tracking and keeps
+    ///   `pendingWakeActivation` nil so launch-time frontmost state is never
+    ///   replayed on minor pointer movement to exit Step Away silently.
+    /// - During an idle pause (`.paused(.idle)`): prepares both the tracker and
+    ///   `pendingWakeActivation` with `frontmost` so genuine human input in an
+    ///   already-frontmost app keeps engine, tracker and beats aligned.
+    func prepareRestoredUnattendedPause(frontmost: (bundleID: String?, name: String)? = nil) {
+        withRefreshTransaction {
+            presenceGate.noteRestoredUnattendedPause(inputCount: idle.inputCount(), at: now())
+            if isAway {
+                tracker?.suspend()
+                pendingWakeActivation = nil
+            } else if engine.state == .paused(reason: .idle), let frontmost {
+                prepareTrackingResume(bundleID: frontmost.bundleID, name: frontmost.name)
+            } else {
+                pendingWakeActivation = nil
+            }
+            updateTicker()
         }
     }
 
@@ -147,13 +182,16 @@ extension SessionStore {
             let screenUnavailable = screenLocked || !readDisplayAwake()
             if presenceGate.isAwaitingConfirmation || screenUnavailable || unattended {
                 tracker?.prepareToResume(bundleID: bundleID, name: name)
-                pendingWakeActivation = (bundleID, name)
+                if Self.isEligibleResumeCandidate(bundleID) {
+                    pendingWakeActivation = (bundleID, name)
+                }
                 // Only a sample can deliver it, so the ticker runs while it waits,
                 // with app-use recording off and in a manual pause too.
                 updateTicker()
             } else {
                 // Delivered now, so it replaces any that was waiting: the
                 // first input must not replay an older app over this one.
+                let wasAway = isAway
                 pendingWakeActivation = nil
                 engine.transition(on: .appActivated(bundleID: bundleID, name: name))
                 _ = applyLongAwayResult()
@@ -163,8 +201,13 @@ extension SessionStore {
                 if isOnBreak || isAway {
                     tracker?.prepareToResume(bundleID: bundleID, name: name)
                 } else {
+                    let moment = now()
                     tracker?.appActivated(bundleID: bundleID, name: name)
-                    noteBeatActivation(bundleID: bundleID, at: now())
+                    // If a work-app activation just ended Step Away while the
+                    // tracker was waiting after an earlier neutral activation,
+                    // confirm the updated candidate so recording resumes now.
+                    if wasAway { tracker?.confirmPresence(at: moment) }
+                    noteBeatActivation(bundleID: bundleID, at: moment)
                 }
                 delivered = true
             }

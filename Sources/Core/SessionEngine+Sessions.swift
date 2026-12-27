@@ -191,8 +191,9 @@ extension SessionEngine {
     @discardableResult
     func startAutomatically(action: ActivityAutomaticAction) -> Bool {
         let evidence = action.evidence
+        let moment = now()
         guard state == .idle, evidence.duration.isFinite, evidence.duration >= 0,
-              evidence.start <= evidence.end, evidence.end <= now() else { return false }
+              evidence.start <= evidence.end, evidence.end <= moment else { return false }
         // Time already written to a record is owned. An evidence window that
         // begins inside archived work would credit those seconds twice, so it
         // is refused outright rather than trimmed — a trimmed window would
@@ -211,8 +212,8 @@ extension SessionEngine {
         activeProvenance = .rule(action)
         store.sessionName = action.ruleName
         sessionStartDate = evidence.start
-        totalPausedDuration = max(0, now().timeIntervalSince(evidence.end))
-        pausedSpans = totalPausedDuration > 0 ? [DateInterval(start: evidence.end, end: now())] : []
+        totalPausedDuration = max(0, moment.timeIntervalSince(evidence.end))
+        pausedSpans = totalPausedDuration > 0 ? [DateInterval(start: evidence.end, end: moment)] : []
         agentSpans = []
         pauseStartDate = nil
         awayInterval = nil

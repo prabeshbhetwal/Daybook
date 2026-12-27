@@ -1,12 +1,282 @@
+import AppKit
 import Foundation
 
+/// What the user chooses when quitting tries to save written session notes or
+/// recorded app usage and persistence fails (e.g. disk full or read-only storage).
+enum QuitNoteSaveChoice: Equatable {
+    /// Cancel the quit and keep the app running with unsaved work intact.
+    case cancelQuit
+    /// Retry saving the unsaved session note drafts and recorded app usage.
+    case retrySave
+    /// Discard the failed writes and quit anyway.
+    case quitAnyway
+}
+
+/// Details of unsaved session note and/or recorded app-usage writes that failed
+/// during termination.
+struct QuitNoteSaveFailure: Equatable {
+    let failedCount: Int
+    let firstError: String?
+    let usageSaveFailed: Bool
+
+    init(failedCount: Int = 0, firstError: String? = nil, usageSaveFailed: Bool = false) {
+        self.failedCount = failedCount
+        self.firstError = firstError
+        self.usageSaveFailed = usageSaveFailed
+    }
+}
+
+/// Coordinates quit-time note draft persistence, usage flushing and interactive
+/// recovery when saving notes or usage fails. Pure decision helpers let headless
+/// checks verify every branch without opening a modal `NSAlert`.
+enum QuitTerminationGuard {
+    /// Whether a previously observed `NSWorkspace.willPowerOffNotification` is
+    /// still active at `now` (within `MachineEventRecorder.powerOffGrace`, and
+    /// not in the future after a backwards clock step).
+    static func isPowerOffAnnounced(since announcedAt: Date?, at now: Date) -> Bool {
+        guard let announcedAt else { return false }
+        let elapsed = now.timeIntervalSince(announcedAt)
+        return elapsed >= 0 && elapsed <= MachineEventRecorder.powerOffGrace
+    }
+
+    /// System shutdown, restart or log-out Apple events (as well as loginwindow
+    /// quits and an active `NSWorkspace.willPowerOffNotification` fallback)
+    /// must never be blocked by a modal alert.
+    static func isSystemQuit(_ quit: MachineEventRecorder.QuitRequest?,
+                             powerOffAnnounced: Bool = false) -> Bool {
+        MachineEventRecorder.confirmedNextLaunch.contains(
+            MachineEventRecorder.exit(for: quit, powerOffAnnounced: powerOffAnnounced).kind)
+    }
+
+    /// Whether launch arguments disable interactive quit prompts. Verification
+    /// launch modes (`--selftest`, `--snapshot`, `--gallery`, `--fixture-window`)
+    /// exist only in `DAYBOOK_VERIFICATION` builds (matching `Entry.main` in
+    /// `DaybookApp.swift`), so shipping release builds never recognise them as
+    /// an exemption.
+    static func suppressesInteractivePrompt(forArguments arguments: [String]) -> Bool {
+        #if DAYBOOK_VERIFICATION
+        return arguments.contains("--selftest") || arguments.contains("--snapshot")
+            || arguments.contains("--gallery") || arguments.contains("--fixture-window")
+        #else
+        return false
+        #endif
+    }
+
+    /// True only when running as an interactive desktop app on the main thread
+    /// (never during headless `--selftest`, `--snapshot`, `--gallery`, or
+    /// `--fixture-window` runs in verification builds).
+    static var isInteractiveSession: Bool {
+        guard Thread.isMainThread else { return false }
+        if suppressesInteractivePrompt(forArguments: CommandLine.arguments) {
+            return false
+        }
+        guard NSApp?.isRunning == true else { return false }
+        return NSApp?.activationPolicy() != .prohibited
+    }
+
+    static func alertCopy(for failure: QuitNoteSaveFailure) -> (title: String, message: String) {
+        let hasNoteFailures = failure.failedCount > 0
+        let title: String
+        let recovery: String
+        switch (hasNoteFailures, failure.usageSaveFailed) {
+        case (true, true):
+            title = failure.failedCount == 1
+                ? "Your session note and recorded app usage couldn’t be saved."
+                : "\(failure.failedCount) session notes and recorded app usage couldn’t be saved."
+            recovery = "Quitting now will lose the unsaved note text and app usage. "
+                + "You can try saving again, cancel quitting to keep Daybook running, or quit anyway."
+        case (true, false):
+            title = failure.failedCount == 1
+                ? "Your session note couldn’t be saved."
+                : "\(failure.failedCount) session notes couldn’t be saved."
+            recovery = "Quitting now will lose the unsaved note text. "
+                + "You can try saving again, cancel quitting to keep your draft open, or quit anyway."
+        case (false, true):
+            title = "Your recorded app usage couldn’t be saved."
+            recovery = "Quitting now will lose the unsaved app usage. "
+                + "You can try saving again, cancel quitting to keep Daybook running, or quit anyway."
+        case (false, false):
+            title = "Unsaved work couldn’t be saved."
+            recovery = "Quitting now will lose unsaved work. "
+                + "You can try saving again, cancel quitting to keep Daybook running, or quit anyway."
+        }
+        if let error = failure.firstError?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !error.isEmpty {
+            return (title, "\(error)\n\n\(recovery)")
+        }
+        return (title, recovery)
+    }
+
+    static func choice(for response: NSApplication.ModalResponse) -> QuitNoteSaveChoice {
+        switch response {
+        case .alertFirstButtonReturn: return .retrySave
+        case .alertSecondButtonReturn: return .cancelQuit
+        case .alertThirdButtonReturn: return .quitAnyway
+        default: return .cancelQuit
+        }
+    }
+
+    static func presentSaveFailureAlert(_ failure: QuitNoteSaveFailure) -> QuitNoteSaveChoice {
+        let copy = alertCopy(for: failure)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = copy.title
+        alert.informativeText = copy.message
+        _ = alert.addButton(withTitle: "Try Again")
+        let cancelButton = alert.addButton(withTitle: "Cancel Quit")
+        cancelButton.keyEquivalent = "\u{1b}"
+        let quitButton = alert.addButton(withTitle: "Quit Anyway")
+        quitButton.hasDestructiveAction = true
+        NSApp?.activate(ignoringOtherApps: true)
+        return choice(for: alert.runModal())
+    }
+
+    /// Flushes any pending usage closes and checkpoints the active stretch
+    /// without suspending live tracking. Returns `true` when there is nothing
+    /// to persist or persistence succeeded, and `false` when durable writes
+    /// failed.
+    @discardableResult
+    static func flushUsage(_ tracker: AppUsageTracker?) -> Bool {
+        guard let tracker else { return true }
+        return tracker.flush()
+    }
+
+    /// Runs the termination pre-flight: flush usage and save written note drafts.
+    /// If either fails during an interactive non-system quit, prompt for
+    /// Retry / Cancel / Quit Anyway instead of silently losing notes or usage.
+    static func evaluate(
+        quit: MachineEventRecorder.QuitRequest?,
+        powerOffAnnounced: Bool = false,
+        isInteractive: Bool = isInteractiveSession,
+        saveNotes: () -> (allSaved: Bool, failedCount: Int, firstError: String?),
+        flushUsage: () -> (saved: Bool, error: String?),
+        prompt: ((QuitNoteSaveFailure) -> QuitNoteSaveChoice)? = nil
+    ) -> NSApplication.TerminateReply {
+        func attemptPersistence() -> QuitNoteSaveFailure? {
+            let usage = flushUsage()
+            let notes = saveNotes()
+            if usage.saved && notes.allSaved {
+                return nil
+            }
+            let failedNoteCount = notes.allSaved ? 0 : max(1, notes.failedCount)
+            let noteError = notes.allSaved ? nil : notes.firstError
+            let firstError = noteError ?? (usage.saved ? nil : usage.error)
+            return QuitNoteSaveFailure(
+                failedCount: failedNoteCount,
+                firstError: firstError,
+                usageSaveFailed: !usage.saved)
+        }
+
+        guard var failure = attemptPersistence() else {
+            return .terminateNow
+        }
+        guard isInteractive, !isSystemQuit(quit, powerOffAnnounced: powerOffAnnounced) else {
+            Diagnostics.log(
+                "Quit persistence failed (notes=\(failure.failedCount), usageFailed=\(failure.usageSaveFailed)) during non-interactive or system quit; continuing termination")
+            return .terminateNow
+        }
+        let ask = prompt ?? presentSaveFailureAlert
+        while true {
+            switch ask(failure) {
+            case .cancelQuit:
+                return .terminateCancel
+            case .quitAnyway:
+                _ = flushUsage()
+                return .terminateNow
+            case .retrySave:
+                guard let nextFailure = attemptPersistence() else {
+                    return .terminateNow
+                }
+                failure = nextFailure
+            }
+        }
+    }
+}
+
 extension SessionStore {
+    /// Result of attempting to save all dirty non-blank note drafts during one
+    /// quit pre-flight pass. Only drafts that failed in this attempt are
+    /// counted, ignoring stale errors from earlier unrelated or restored drafts.
+    struct QuitNoteSaveAttempt: Equatable {
+        let allSaved: Bool
+        let failedCount: Int
+        let firstError: String?
+    }
+
     /// Something a relaunch would lose: a note being written, the away
     /// question being answered, an automatic session being named, a pinned
-    /// activity or a break's name being written. An update's countdown waits
-    /// for it rather than restart the app under the reader.
+    /// activity, a break's name or an unsaved project history draft being
+    /// written. An update's countdown waits for it rather than restart the
+    /// app under the reader.
     var holdsUnsavedWork: Bool {
         !sessionNoteDrafts.isEmpty || !expandedNoteEditorIDs.isEmpty
             || hasUnresolvedAwayDecision || isNamingAutomaticSession || openForms.anyOpen
+    }
+
+    /// Saves every open note draft that differs from its saved text and is not
+    /// blank, in deterministic `UUID` order, reporting only failures from this
+    /// attempt. Leaves `saveNoteDraftsBeforeQuit()` unchanged for existing callers.
+    func saveNoteDraftsForQuit() -> QuitNoteSaveAttempt {
+        let draftIDs = sessionNoteDrafts.keys.sorted { $0.uuidString < $1.uuidString }
+        var failedCount = 0
+        var firstError: String?
+        for recordID in draftIDs {
+            guard let draft = sessionNoteDrafts[recordID] else { continue }
+            let saved = metadataArchive.metadata(for: recordID)?.note ?? ""
+            guard draft != saved,
+                  !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                continue
+            }
+            if !saveNote(for: recordID) {
+                failedCount += 1
+                if firstError == nil,
+                   let error = sessionNoteErrors[recordID]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !error.isEmpty {
+                    firstError = error
+                }
+            }
+        }
+        return QuitNoteSaveAttempt(
+            allSaved: failedCount == 0,
+            failedCount: failedCount,
+            firstError: firstError)
+    }
+
+    /// Flushes pending usage closes and checkpoints the live stretch before
+    /// termination, leaving tracking active if quit is later cancelled.
+    /// Returns `true` when there is nothing to persist or persistence succeeded.
+    @discardableResult
+    func flushUsageBeforeQuit(tracker overrideTracker: AppUsageTracker? = nil) -> Bool {
+        QuitTerminationGuard.flushUsage(overrideTracker ?? tracker)
+    }
+
+    /// Termination pre-flight for `applicationShouldTerminate`: flushes
+    /// pending usage closes and saves written note drafts before allowing the
+    /// app to quit, prompting on note or usage save failure during interactive
+    /// non-system quits.
+    func prepareForTermination(
+        quit: MachineEventRecorder.QuitRequest?,
+        powerOffAnnounced: Bool = false,
+        tracker overrideTracker: AppUsageTracker? = nil,
+        isInteractive: Bool = QuitTerminationGuard.isInteractiveSession,
+        prompt: ((QuitNoteSaveFailure) -> QuitNoteSaveChoice)? = nil
+    ) -> NSApplication.TerminateReply {
+        let activeTracker = overrideTracker ?? tracker
+        return QuitTerminationGuard.evaluate(
+            quit: quit,
+            powerOffAnnounced: powerOffAnnounced,
+            isInteractive: isInteractive,
+            saveNotes: {
+                let attempt = self.saveNoteDraftsForQuit()
+                return (attempt.allSaved, attempt.failedCount, attempt.firstError)
+            },
+            flushUsage: {
+                let saved = self.flushUsageBeforeQuit(tracker: activeTracker)
+                let error = (!saved && activeTracker?.isArchiveReadOnly == true)
+                    ? "App usage history is read-only right now."
+                    : nil
+                return (saved, error)
+            },
+            prompt: prompt)
     }
 }

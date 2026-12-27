@@ -1,5 +1,158 @@
 import SwiftUI
 
+/// Owns the unsaved text drafts of `ProjectHistoryView` and registers with
+/// `SessionStore.openForms`, so automatic updates wait rather than relaunch
+/// and drop unsaved project write-ups.
+final class ProjectHistoryFormDraft: ObservableObject, FormDraft {
+    @Published var selectedProjectID: UUID?
+    @Published var newProjectName = ""
+    @Published private(set) var drafts = ProjectHistoryDraftBag()
+
+    private weak var store: SessionStore?
+    private var trackedProjectIDs: Set<UUID> = []
+    private var savedProjectNames: [UUID: String] = [:]
+    private var isActive = true
+
+    var draft: ProjectHistoryDraft {
+        drafts.draft(for: selectedProjectID)
+    }
+
+    /// True while this sheet is active and any field holds unsaved text:
+    /// `newProjectName`, or a dirty rename, dated work, note or accomplishment
+    /// on any project in `drafts`.
+    var isOpen: Bool {
+        isActive && hasUnsavedEdits
+    }
+
+    var hasUnsavedEdits: Bool {
+        if Self.hasText(newProjectName) { return true }
+        for id in trackedProjectIDs where isDirty(projectID: id) {
+            return true
+        }
+        return false
+    }
+
+    func draft(for projectID: UUID?) -> ProjectHistoryDraft {
+        drafts.draft(for: projectID)
+    }
+
+    func isDirty(projectID: UUID) -> Bool {
+        let entry = drafts.draft(for: projectID)
+        if Self.hasText(entry.workTitle) || Self.hasText(entry.workDetail)
+            || Self.hasText(entry.note) || Self.hasText(entry.accomplishment) {
+            return true
+        }
+        let trimmedRename = entry.rename.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedRename.isEmpty else { return false }
+        guard let saved = savedName(for: projectID) else { return true }
+        return trimmedRename != saved
+    }
+
+    func attach(to store: SessionStore) {
+        self.store = store
+        isActive = true
+        store.openForms.track(self)
+        syncProjects(store.projectHistoryArchive.projects,
+                     pruneRemoved: !store.projectHistoryArchive.isReadOnly)
+    }
+
+    func syncProjects(_ projects: [ProjectHistoryProject], pruneRemoved: Bool = true) {
+        let previousNames = savedProjectNames
+        var names: [UUID: String] = [:]
+        names.reserveCapacity(projects.count)
+        for project in projects {
+            names[project.id] = project.name
+        }
+        savedProjectNames = names
+        for (id, newName) in names where trackedProjectIDs.contains(id) {
+            if let oldName = previousNames[id], oldName != newName {
+                let current = drafts.draft(for: id).rename
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if current.isEmpty || current == oldName {
+                    drafts.update(id) { $0.rename = newName }
+                }
+            }
+        }
+        guard pruneRemoved else { return }
+        let liveIDs = Set(names.keys)
+        let stale = trackedProjectIDs.subtracting(liveIDs)
+        for id in stale {
+            drafts.remove(id)
+            trackedProjectIDs.remove(id)
+        }
+        if let selected = selectedProjectID, !liveIDs.contains(selected) {
+            selectedProjectID = nil
+        }
+    }
+
+    func select(_ id: UUID?, projects: [ProjectHistoryProject], now: Date) {
+        syncProjects(projects, pruneRemoved: false)
+        selectedProjectID = id
+        let name = projects.first { $0.id == id }?.name ?? ""
+        drafts.select(id, seed: ProjectHistoryDraft(
+            rename: name, workDate: now, noteDate: now, accomplishmentDate: now))
+        if let id {
+            trackedProjectIDs.insert(id)
+            if drafts.draft(for: id).rename.isEmpty {
+                drafts.update(id) { $0.rename = name }
+            }
+        }
+    }
+
+    func updateDraft(for projectID: UUID? = nil, _ change: (inout ProjectHistoryDraft) -> Void) {
+        guard let id = projectID ?? selectedProjectID else { return }
+        trackedProjectIDs.insert(id)
+        drafts.update(id, change)
+    }
+
+    func remove(_ id: UUID) {
+        drafts.remove(id)
+        trackedProjectIDs.remove(id)
+        savedProjectNames.removeValue(forKey: id)
+        if selectedProjectID == id { selectedProjectID = nil }
+    }
+
+    /// Aligns the draft and saved name after a rename succeeds so the saved
+    /// rename no longer counts as unsaved work.
+    func markRenamed(projectID: UUID, to savedName: String) {
+        savedProjectNames[projectID] = savedName
+        if trackedProjectIDs.contains(projectID) {
+            drafts.update(projectID) { $0.rename = savedName }
+        }
+    }
+
+    /// Clears every unsaved draft across `newProjectName` and all projects.
+    func clear() {
+        newProjectName = ""
+        drafts = ProjectHistoryDraftBag()
+        trackedProjectIDs.removeAll()
+        if let id = selectedProjectID, let saved = savedName(for: id) {
+            let now = store?.now() ?? Date()
+            drafts.select(id, seed: ProjectHistoryDraft(
+                rename: saved, workDate: now, noteDate: now, accomplishmentDate: now))
+            trackedProjectIDs.insert(id)
+        }
+    }
+
+    /// Marks the surface closed and deregisters from `SessionStore.openForms`.
+    func disappear() {
+        isActive = false
+        store?.openForms.untrack(self)
+        store = nil
+    }
+
+    private func savedName(for id: UUID) -> String? {
+        if let project = store?.projectHistoryArchive.project(id: id) {
+            return project.name
+        }
+        return savedProjectNames[id]
+    }
+
+    private static func hasText(_ value: String) -> Bool {
+        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 /// Standalone scrollable project history. The coordinator wires this into a
 /// sheet; this view owns no surrounding chrome and no navigation of its own.
 struct ProjectHistoryView: View {
@@ -8,9 +161,7 @@ struct ProjectHistoryView: View {
     }
 
     @ObservedObject var store: SessionStore
-    @State private var selectedProjectID: UUID?
-    @State private var newProjectName = ""
-    @State private var drafts = ProjectHistoryDraftBag()
+    @StateObject private var form = ProjectHistoryFormDraft()
     @State private var confirmingDelete = false
     @State private var pendingRemoval: PendingRemoval?
     @State private var model = ProjectHistorySnapshot(
@@ -31,11 +182,16 @@ struct ProjectHistoryView: View {
     }
 
     private func refresh() {
-        model = store.projectHistorySnapshot(selectedProjectID: selectedProjectID)
+        model = store.projectHistorySnapshot(selectedProjectID: form.selectedProjectID)
+        form.syncProjects(model.projects, pruneRemoved: !model.isReadOnly)
+    }
+
+    private var selectedProjectID: UUID? {
+        form.selectedProjectID
     }
 
     private var draft: ProjectHistoryDraft {
-        drafts.draft(for: selectedProjectID)
+        form.draft
     }
 
     var body: some View {
@@ -64,15 +220,19 @@ struct ProjectHistoryView: View {
         .background(Tokens.Colour.ground)
         .zoomRoot()
         .onAppear {
+            form.attach(to: store)
             refresh()
-            if selectedProjectID == nil {
+            if form.selectedProjectID == nil {
                 select(model.projects.first(where: { !$0.archived })?.id ?? model.projects.first?.id,
                        projects: model.projects)
             }
         }
+        .onDisappear {
+            form.disappear()
+        }
         .onChange(of: [store.projectHistoryArchive.lastWriteError,
                        store.projectHistoryArchive.integrityFailure]) { _, _ in refresh() }
-        .onChange(of: selectedProjectID) { _, _ in refresh() }
+        .onChange(of: form.selectedProjectID) { _, _ in refresh() }
         .onChange(of: [store.engine.archive.revision, store.metadataArchive.revision,
                        store.projectHistoryArchive.revision]) { _, _ in refresh() }
         .onExitCommand {
@@ -127,7 +287,7 @@ struct ProjectHistoryView: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Tokens.Space.s) {
-                TextField("New project name", text: $newProjectName)
+                TextField("New project name", text: $form.newProjectName)
                     .textFieldStyle(.roundedBorder)
                     .font(Tokens.Typography.control)
                     .focused($focus, equals: .newProject)
@@ -135,7 +295,7 @@ struct ProjectHistoryView: View {
                     .onSubmit(createProject)
                 Button("Create project", action: createProject)
                     .keyboardShortcut("n", modifiers: [.command])
-                    .disabled(model.isReadOnly || ProjectHistoryText.cleaned(newProjectName, limit: ProjectHistoryLimits.name) == nil)
+                    .disabled(model.isReadOnly || ProjectHistoryText.cleaned(form.newProjectName, limit: ProjectHistoryLimits.name) == nil)
                     .accessibilityLabel("Create project")
                 if model.canUndo {
                     Button(model.undoTitle ?? "Undo", action: { _ = store.undoProjectHistory(); refresh() })
@@ -143,7 +303,7 @@ struct ProjectHistoryView: View {
                         .accessibilityLabel(model.undoTitle ?? "Undo last project history change")
                 }
             }
-            if ProjectHistoryText.exceeds(newProjectName, limit: ProjectHistoryLimits.name) {
+            if ProjectHistoryText.exceeds(form.newProjectName, limit: ProjectHistoryLimits.name) {
                 errorText("A project name can be at most \(ProjectHistoryLimits.name) characters.")
             }
         }
@@ -245,8 +405,8 @@ struct ProjectHistoryView: View {
                 .font(Tokens.Typography.control)
                 .focused($focus, equals: .rename)
                 .accessibilityLabel("Project name")
-                .onSubmit { _ = store.renameProject(id: project.id, to: draft.rename) }
-            Button("Rename") { _ = store.renameProject(id: project.id, to: draft.rename) }
+                .onSubmit { renameProject(project) }
+            Button("Rename") { renameProject(project) }
                 .disabled(readOnly || ProjectHistoryText.cleaned(draft.rename, limit: ProjectHistoryLimits.name) == nil)
                 .accessibilityLabel("Rename project")
         }
@@ -546,17 +706,27 @@ struct ProjectHistoryView: View {
     }
 
     private func createProject() {
-        guard let created = store.createProject(named: newProjectName) else { return }
-        newProjectName = ""
+        guard let created = store.createProject(named: form.newProjectName) else { return }
+        form.newProjectName = ""
         refresh()
         select(created.id, projects: model.projects)
         focus = nil
     }
 
+    private func renameProject(_ project: ProjectHistoryProject) {
+        let candidate = draft.rename
+        guard store.renameProject(id: project.id, to: candidate) else { return }
+        let saved = store.projectHistoryArchive.project(id: project.id)?.name
+            ?? ProjectHistoryText.cleaned(candidate, limit: ProjectHistoryLimits.name)
+            ?? candidate
+        form.markRenamed(projectID: project.id, to: saved)
+        refresh()
+    }
+
     private func confirmDelete() {
         guard let id = selectedProjectID else { return }
         if store.deleteProject(id: id) {
-            drafts.remove(id)
+            form.remove(id)
             refresh()
             select(model.projects.first(where: { !$0.archived })?.id ?? model.projects.first?.id,
                    projects: model.projects)
@@ -583,20 +753,12 @@ struct ProjectHistoryView: View {
     }
 
     private func select(_ id: UUID?, projects: [ProjectHistoryProject]) {
-        selectedProjectID = id
+        form.select(id, projects: projects, now: store.now())
         refresh()
-        let now = store.now()
-        let name = projects.first { $0.id == id }?.name ?? ""
-        drafts.select(id, seed: ProjectHistoryDraft(
-            rename: name, workDate: now, noteDate: now, accomplishmentDate: now))
-        if let id, drafts.draft(for: id).rename.isEmpty {
-            drafts.update(id) { $0.rename = name }
-        }
     }
 
     private func updateDraft(_ change: (inout ProjectHistoryDraft) -> Void) {
-        guard let id = selectedProjectID else { return }
-        drafts.update(id, change)
+        form.updateDraft(change)
     }
 
     private var renameBinding: Binding<String> {

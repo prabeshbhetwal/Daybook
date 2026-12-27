@@ -101,6 +101,23 @@ struct PresenceGate {
         if let inputCount { lastInputCount = inputCount }
     }
 
+    /// Cold-launch restoration into an unattended pause (Step Away or idle
+    /// pause) starts with no prior tick history. Establishes the live counted-
+    /// input baseline and arms presence confirmation so a machine-generated
+    /// activation with zero human input cannot bypass the unattended guard.
+    mutating func noteRestoredUnattendedPause(inputCount: UInt64?, at moment: Date) {
+        suppressingWakeReset = true
+        lastPostWakeIdle = nil
+        wakeDropAwaitingCount = false
+        if let inputCount {
+            lastInputCount = inputCount
+            if lastInputMovedAt == nil {
+                lastInputMovedAt = moment.addingTimeInterval(-Self.activeThreshold)
+            }
+        }
+        latestQuiet = max(latestQuiet, Self.activeThreshold)
+    }
+
     mutating func confirm(at moment: Date) {
         lastConfirmedActive = moment
         lastInputMovedAt = moment

@@ -1,7 +1,8 @@
 import Foundation
 
 /// A form whose draft a relaunch would lose while it is open: an activity
-/// rule, a category, a pinned activity or a break's name being written.
+/// rule, a category, a pinned activity, a break's name or an unsaved project
+/// history draft being written.
 protocol FormDraft: AnyObject {
     var isOpen: Bool { get }
 }
@@ -13,6 +14,9 @@ final class OpenForms {
 
     /// Tracking a form twice keeps it once.
     func track(_ form: FormDraft) { forms.add(form) }
+
+    /// Stops tracking a form once its surface closes or tears down.
+    func untrack(_ form: FormDraft) { forms.remove(form) }
 
     var anyOpen: Bool {
         forms.allObjects.contains { ($0 as? FormDraft)?.isOpen == true }

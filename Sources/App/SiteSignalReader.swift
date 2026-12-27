@@ -60,6 +60,12 @@ final class SiteSignalReader {
         return true
     }
 
+    /// Cancels pending and in-flight reads while preserving per-browser timeout
+    /// breakers (for break starts and mid-session signal configuration changes).
+    func cancelPending() {
+        bumpNewest()
+    }
+
     /// Recording ended: breakers reset, pending and in-flight results are dropped.
     func reset() {
         timeouts = [:]
