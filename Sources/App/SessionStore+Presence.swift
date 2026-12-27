@@ -514,7 +514,6 @@ extension SessionStore {
     func stopTicker() {
         ticker?.invalidate()
         ticker = nil
-        clockWatch.forget()
     }
 
     /// Finds what no notice told of since the last tick. A changed clock moves

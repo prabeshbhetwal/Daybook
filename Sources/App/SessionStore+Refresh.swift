@@ -98,6 +98,9 @@ extension SessionStore {
     func updateTicker() {
         if schedulesTicker && ticks { return startTicker() }
         stopTicker()
+        // Ticks that begin again later must not take the time between for a sleep. One that is still ticking,
+        // by hand in a check, goes on watching the clock.
+        if !ticks { clockWatch.forget() }
         // The tick that would have ended recording is not coming (the setting went off, the session
         // stopped with nothing else to watch), so it ends here, and the next start names the app in
         // front again. A store whose ticks a check drives by hand ends it on its next tick.
