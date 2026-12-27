@@ -46,7 +46,7 @@ extension SessionStore {
         // never rescans the full multi-year archives or thrashes DayIndex.
         var recordsByDay: [Date: [SessionRecord]] = [:]
         var longest: (seconds: TimeInterval, day: Date)?
-        for record in engine.archive.records where record.workType.countsAsFocus {
+        for record in engine.archive.records where record.countsAsFocus {
             if record.hasPossibleWork, record.workSeconds > (longest?.seconds ?? 0) {
                 longest = (record.workSeconds, calendar.startOfDay(for: record.start))
             }
@@ -119,6 +119,7 @@ extension SessionStore {
 
         let goalMinutes = (DurationText.wholeSeconds(dailyGoal) ?? 0) / 60
         let resolvedUsageNames = usageAppNames.mapValues(\.name)
+        let focusDays = self.focusDays(calendar: calendar)
         let computedGoalAwards = computeGoalAwards(
             results: results,
             items: items,
@@ -127,6 +128,7 @@ extension SessionStore {
                 let seconds = creditByDay[key] ?? credit(on: key)
                 return ((DurationText.wholeSeconds(seconds) ?? 0) / 60) >= goalMinutes
             } : nil,
+            isDayOff: { GoalDayResults.isDayOff($0, focusDays: focusDays, calendar: calendar) },
             appNames: resolvedUsageNames,
             calendar: calendar)
 
