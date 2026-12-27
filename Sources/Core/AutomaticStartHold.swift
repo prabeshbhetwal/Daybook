@@ -3,7 +3,9 @@ import Foundation
 /// What Stop and Undo ask of automatic sessions: nothing starts by itself
 /// until the person has clearly moved on, which is ten minutes in a row
 /// without a work app in front (`FocusConstants.automaticStartHold`). Time in
-/// other apps, on a break, away, asleep or with Daybook closed all count.
+/// other apps, on a break, away, asleep or with Daybook closed all count. A work
+app left in front without typing does not: the store moves `since` on for it
+(`SessionStore.keepHoldForWorkAppInFront`).
 enum AutomaticStartHold {
     /// The rule, as it is said wherever Stop and Undo are explained.
     static let rule = "Nothing starts by itself until you have been away from your work apps for 10 minutes."

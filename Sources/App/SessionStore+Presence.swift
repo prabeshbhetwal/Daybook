@@ -182,6 +182,8 @@ extension SessionStore {
     func handleApplicationActivation(bundleID: String?, name: String) -> Bool {
         var delivered = false
         withRefreshTransaction {
+            // The app being left was in front until now.
+            keepHoldForWorkAppInFront()
             // A pause with nobody here ends with a person, and an app coming to
             // the front by itself is not one: it waits, like an activation
             // after a wake, for the first counted input. When the ticker is
@@ -500,6 +502,7 @@ extension SessionStore {
         // this feature exists for. Every few seconds is enough for a
         // countdown shown in minutes, and keeps the archive walk off 1 Hz.
         if tick % SessionStore.breakCheckSeconds == 0 { refreshBreak() }
+        if tick % SessionStore.automationHeartbeatSeconds == 0 { keepHoldForWorkAppInFront() }
         if tick % SessionStore.automationHeartbeatSeconds == 0,
            engine.store.usesFocusDetector,
            tracker?.currentBundleID != nil || (engine.state == .paused(reason: .manual) && engine.activeIsAuto) {

@@ -161,16 +161,37 @@ extension SessionStore {
             engine.store.automaticStartsHeldSince = moment
             return true
         }
+        guard AutomaticStartHold.isOver(since: since, at: moment, usage: usage.sessions,
+                                        endOrdered: usage.isEndOrdered, isWork: canStartSessions()) else { return true }
+        engine.store.automaticStartsHeldSince = nil
+        return false
+    }
+
+    /// Whether an app could start a session, by guess or by rule.
+    private func canStartSessions() -> (String) -> Bool {
         let overrides = engine.store.purposeOverrides
         let inRules = engine.store.activityRuleAutomationEnabled
             ? Set(engine.store.activityRules.filter(\.isEnabled).flatMap(\.bundleIDs)) : []
-        guard AutomaticStartHold.isOver(since: since, at: moment, usage: usage.sessions,
-                                        endOrdered: usage.isEndOrdered, isWork: { app in
+        return { app in
             PurposeMap.purpose(for: app, activity: .active, overrides: overrides).isFocused
                 || ActivityRule.normalisedBundleID(app).map(inRules.contains) == true
-        }) else { return true }
-        engine.store.automaticStartsHeldSince = nil
-        return false
+        }
+    }
+
+    /// A work app left in front is not time away from it, whether or not
+    /// anyone types: recorded app use ends at the last input, so by that alone
+    /// ten minutes of reading passed for ten minutes elsewhere. While the
+    /// screen is in use the hold counts from the last moment one was in front.
+    func keepHoldForWorkAppInFront() {
+        guard engine.store.automaticStartsHeldSince != nil,
+              !screenLocked, readDisplayAwake(), !presenceGate.isAwaitingConfirmation,
+              !isOnBreak, !isAway, engine.state != .paused(reason: .idle),
+              let app = engine.currentAppBundleID, canStartSessions()(app),
+              let usage = effectiveUsageSnapshot else { return }
+        let moment = now()
+        // Asked first: whoever is only now back at that app has been away.
+        guard automaticStartsHeld(at: moment, usage: usage) else { return }
+        engine.store.automaticStartsHeldSince = moment
     }
 
     /// Where the records that began before `moment` end: evidence before it
