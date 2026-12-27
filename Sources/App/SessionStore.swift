@@ -399,6 +399,10 @@ final class SessionStore: ObservableObject {
                       appPurposeGeneration: UInt64, historyAppNamesCount: Int,
                       minute: Int, live: LiveSessionKey,
                       facts: AwardFacts, goalAwards: [Award])?
+    /// The awards' finished days, held apart so new app use today works out
+    /// today alone, and how many times they were worked out.
+    var awardPastCache: AwardPast?
+    var awardPastComputeCount = 0
     /// How many times the reading was actually built. Verification reads it to
     /// prove a ticking clock no longer rebuilds an unchanged page.
     var insightReadingComputeCount = 0
