@@ -396,8 +396,8 @@ enum PonytailAuditChecks: CheckSuite {
         // (d) BreakLog & AmbientPowerLog do not mutate memory when loadFailure != nil.
         let badDir = SelfTest.scratchDirectory()
         try? FileManager.default.createDirectory(at: badDir, withIntermediateDirectories: true)
-        try? Data("not json".utf8).write(to: badDir.appendingPathComponent(BreakLog.fileName))
-        try? Data("not json".utf8).write(to: badDir.appendingPathComponent("ambient-power.json"))
+        try? Data(#"{"version":2,"prompts":[],"days":[]}"#.utf8).write(to: badDir.appendingPathComponent(BreakLog.fileName))
+        try? Data(#"{"version":2,"observations":[]}"#.utf8).write(to: badDir.appendingPathComponent("ambient-power.json"))
         let badBreakLog = BreakLog(directory: badDir)
         _ = badBreakLog.recordShown(BreakPromptEntry(id: UUID(), kind: .main,
                                                      due: SelfTest.base, shown: SelfTest.base))

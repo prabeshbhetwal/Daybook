@@ -511,20 +511,20 @@ enum PomodoroChecks: CheckSuite {
         let h = makeHarness(suite: "fc-selftest-pomo-log")
         defer { h.cleanUp() }
 
-        // Corrupt file protection: refuses writes instead of overwriting.
+        // A newer version's file refuses writes instead of being overwritten.
         let badDir = SelfTest.scratchDirectory()
         defer { try? FileManager.default.removeItem(at: badDir) }
         try? FileManager.default.createDirectory(at: badDir, withIntermediateDirectories: true)
         let badURL = badDir.appendingPathComponent(PomodoroLog.fileName)
-        try? Data("{corrupt".utf8).write(to: badURL)
+        try? Data(#"{"version":2,"entries":[]}"#.utf8).write(to: badURL)
         let corruptLog = PomodoroLog(directory: badDir)
-        expect(corruptLog.loadFailure != nil, "corrupt pomodoro-log.json sets loadFailure", &problems)
+        expect(corruptLog.loadFailure != nil, "a newer pomodoro-log.json sets loadFailure", &problems)
         let dummyEntry = PomodoroRoundEntry(
             id: UUID(), start: h.clock.value, end: h.clock.value.addingTimeInterval(1_500),
             plannedDuration: 1_500, actualWorkSeconds: 1_500, outcome: .completed,
             roundInCycle: 1, cycleMode: .repeating, preset: .classic, threadID: nil, isStandalone: false
         )
-        expect(!corruptLog.record(dummyEntry), "corrupt PomodoroLog refuses overwrites", &problems)
+        expect(!corruptLog.record(dummyEntry), "a PomodoroLog from a newer version refuses overwrites", &problems)
 
         // Indefinite retention (> 400 days old survives writes!).
         let oldStart = h.calendar.date(byAdding: .day, value: -500, to: h.clock.value)!

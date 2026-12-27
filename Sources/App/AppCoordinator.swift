@@ -725,6 +725,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         settings.updater = updater
         #endif
         settings.aiCategories = AICategorySource(setting: AIAssignSetting(defaults: .standard), labels: store.aiLabelStore)
+        settings.readDiagnostics = { [weak self] in
+            guard let self else { return .unavailable }
+            return .live(usage: self.usage, sessions: self.engine.archive, troubles: self.store.recordTroubles)
+        }
+        settings.bringBackSetAside = { [weak self] in self?.store.bringBackSetAsideCopies() ?? "" }
         settings.readAppCategorySuggestions = { [weak self] in self?.store.appCategorySuggestions() ?? [] }
         // New or not by the welcome's own rule: recorded app use alone makes
         // an install an existing one, so its history is not uploaded unasked.

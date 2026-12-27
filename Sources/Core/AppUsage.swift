@@ -371,6 +371,7 @@ final class AppUsageArchive {
 
     static let corruptSnapshotPrefix = "app-usage-corrupt-"
     static let corruptJournalPrefix = "app-usage-journal-corrupt-"
+    private static let schemaVersion = 2
 
     private static let corruptSnapshotPrefixBytes = Array(corruptSnapshotPrefix.utf8)
     private static let corruptJournalPrefixBytes = Array(corruptJournalPrefix.utf8)
@@ -546,7 +547,7 @@ final class AppUsageArchive {
         do {
             let envelope = try JSONDecoder().decode(Envelope.self, from: data)
             metadata = envelope.metadata
-            guard envelope.metadata.schemaVersion == 2 else {
+            guard envelope.metadata.schemaVersion == Self.schemaVersion else {
                 isReadOnly = true
                 Diagnostics.log("app usage schema \(envelope.metadata.schemaVersion) is unsupported; opened read-only")
                 return envelope.sessions
@@ -561,7 +562,7 @@ final class AppUsageArchive {
         do {
             legacy = try JSONDecoder().decode([AppUsageSession].self, from: data)
         } catch {
-            return preserveCorruptFile(after: "as v2: \(envelopeError); as v1: \(error)")
+            return preserveCorruptFile(data, after: "as v2: \(envelopeError); as v1: \(error)")
         }
 
         let stamp = Int(now().timeIntervalSince1970)
@@ -583,8 +584,37 @@ final class AppUsageArchive {
         return legacy
     }
 
-    private func preserveCorruptFile(after decodeError: Any) -> [AppUsageSession] {
+    /// What a file that does not read whole still holds: every record that reads by itself.
+    private static func readableRecords(_ data: Data) -> [AppUsageSession] {
+        JSONArrayScan.valueStart(of: "sessions", in: data) == nil
+            ? SalvagedList<AppUsageSession>(list: data).records
+            : SalvagedList<AppUsageSession>("sessions", in: data).records
+    }
+
+    private func preserveCorruptFile(_ data: Data, after decodeError: Any) -> [AppUsageSession] {
         hadUnreadableRecords = true
+        let found = JSONArrayScan.value(of: "metadata", in: data)
+            .flatMap { try? JSONDecoder().decode(AppUsageMetadata.self, from: $0) }
+        let readable = Self.readableRecords(data)
+        if let found, found.schemaVersion > Self.schemaVersion {
+            metadata = found
+            isReadOnly = true
+            Diagnostics.log("app usage schema \(found.schemaVersion) is unsupported; opened read-only")
+            return readable
+        }
+        // One damaged record costs that record alone: the file is kept whole
+        // beside a fresh one that holds the rest.
+        if !readable.isEmpty {
+            if let found { metadata = found }
+            let failure = UnreadableFile.recover(fileURL, prefix: Self.corruptSnapshotPrefix, at: now()) {
+                save(sessions: readable) ? nil : "What could be read was not saved."
+            }
+            if let failure {
+                isReadOnly = true
+                Diagnostics.log("app usage damaged and not repaired; source kept read-only: \(failure)")
+            }
+            return readable
+        }
         if let aside = UnreadableFile.setAside(fileURL, prefix: Self.corruptSnapshotPrefix,
                                                pathExtension: "json", at: now()) {
             Diagnostics.log("app usage unreadable, moved to \(aside.lastPathComponent): \(decodeError)")
@@ -804,33 +834,26 @@ final class AppUsageArchive {
                 nameBytes: candidate.bytes,
                 maxBytes: limit
             ) else {
+                Diagnostics.log("set-aside app usage \(candidate.name) was too large or not safe to read; left as it is")
                 continue
             }
             remainingBudget -= data.count
             let recovered: [AppUsageSession]
             if let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
-               envelope.metadata.schemaVersion == 2 {
+               envelope.metadata.schemaVersion == Self.schemaVersion {
                 recovered = envelope.sessions
             } else if let legacy = try? JSONDecoder().decode([AppUsageSession].self, from: data) {
                 recovered = legacy
             } else {
                 continue
             }
-            let known = Set(cache.map(\.id))
-            let missing = recovered.filter { !known.contains($0.id) }
-            if !missing.isEmpty {
-                let merged = (cache + missing).sorted {
-                    ($0.start, $0.end) < ($1.start, $1.end)
-                }
-                guard compact(to: merged) else {
-                    recoveryFailure = .compaction
-                    Diagnostics.log("could not save recovered app usage records from \(candidate.name)")
-                    return
-                }
-                cache = merged
-                revision += 1
-                noteChange(from: missing.map(\.start).min())
-                Diagnostics.log("recovered \(missing.count) app usage records from \(candidate.name)", level: .info)
+            guard let returned = mergeMissing(recovered) else {
+                recoveryFailure = .compaction
+                Diagnostics.log("could not save recovered app usage records from \(candidate.name)")
+                return
+            }
+            if returned > 0 {
+                Diagnostics.log("recovered \(returned) app usage records from \(candidate.name)", level: .info)
             }
             let suffix = ".json"
             let withoutPrefix = candidate.name.dropFirst(Self.corruptSnapshotPrefix.count)
@@ -847,6 +870,60 @@ final class AppUsageArchive {
                 Diagnostics.log(error)
             }
         }
+    }
+
+    /// Adds the records this history does not have, by id. How many there were, or nil when they could
+    /// not be saved.
+    private func mergeMissing(_ recovered: [AppUsageSession]) -> Int? {
+        var known = Set(cache.map(\.id))
+        let missing = recovered.filter { known.insert($0.id).inserted }
+        guard !missing.isEmpty else { return 0 }
+        let merged = (cache + missing).sorted { ($0.start, $0.end) < ($1.start, $1.end) }
+        guard compact(to: merged) else { return nil }
+        cache = merged
+        revision += 1
+        noteChange(from: missing.map(\.start).min())
+        return missing.count
+    }
+
+    /// Brings back every record the set-aside copies still hold whole, then moves the copies to
+    /// `SettledCopies`, so what waited for a complete history goes on without the rest. The readable lines
+    /// of a set-aside journal were applied before it was moved, so it holds nothing more.
+    func settleSetAsideCopies() -> (broughtBack: Int, error: String?) {
+        guard hasSetAsideCopies else { return (0, nil) }
+        guard !isReadOnly else {
+            return (0, "App use is read-only right now, so nothing was changed. Reopen Daybook to try again.")
+        }
+        guard case .opened(let dirFD) = SafeSetAsideScanner.openDirectory(at: directory) else {
+            return (0, "The data folder couldn't be opened. Nothing was changed.")
+        }
+        defer { close(dirFD) }
+        guard case .entries(let found) = SafeSetAsideScanner.listEntryNames(
+            inDirectoryFD: dirFD, matching: Self.isSetAsideCopyName(_:)) else {
+            return (0, "The data folder couldn't be read. Nothing was changed.")
+        }
+        var broughtBack = 0
+        var settled: [String] = []
+        for bytes in found {
+            guard let name = String(bytes: bytes, encoding: .utf8) else { continue }
+            if name.hasPrefix(Self.corruptSnapshotPrefix),
+               case .data(let data) = SafeSetAsideScanner.readSafeRegularFile(
+                   inDirectoryFD: dirFD, nameBytes: bytes, maxBytes: SafeSetAsideScanner.maxDedupSingleFileBytes) {
+                guard let returned = mergeMissing(Self.readableRecords(data)) else {
+                    return (broughtBack, "App use couldn't be saved. Check free space and folder access, then try again.")
+                }
+                broughtBack += returned
+            }
+            settled.append(name)
+        }
+        let failure = SettledCopies.move(settled, from: directory)
+        hasSetAsideCopies = Self.hasSetAsideCopies(in: directory)
+        if !hasSetAsideCopies {
+            hadUnreadableRecords = false
+            recoveryFailure = nil
+        }
+        if broughtBack > 0 { onDidChange?() }
+        return (broughtBack, failure)
     }
 
     /// Renames a recovered `app-usage-corrupt-<stem>.json` file inside `dirFD`

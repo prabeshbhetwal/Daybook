@@ -241,7 +241,13 @@ private struct DiagnosticsDisclosurePanel: View {
                             .help(backup.path)
                     }
                     groups.rowDivider
+                    if let result = model.recoveryResult { groups.explanation(result) }
                     HStack {
+                        if model.diagnostics.canBringBack {
+                            Button("Bring Back What Can Be Read") { model.bringBackWhatCanBeRead() }
+                                .buttonStyle(.bordered)
+                                .accessibilityHint("Adds what the set-aside files still hold to your history, then keeps the files in a folder of their own")
+                        }
                         Button(copiedDiagnostics ? "Copied Diagnostics" : "Copy Diagnostics") {
                             let pasteboard = NSPasteboard.general
                             pasteboard.clearContents()
@@ -274,6 +280,7 @@ private struct DiagnosticsDisclosurePanel: View {
                 }
             }
         }
+        .onAppear { model.refreshDiagnostics() }
         .onChange(of: highlightedPanel, initial: true) { _, panel in
             if panel == "Diagnostics" { isExpanded = true }
         }

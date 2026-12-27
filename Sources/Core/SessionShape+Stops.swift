@@ -119,7 +119,7 @@ extension SessionShape {
 
     /// "a", "a and b", "a, b and c". Not `ListFormatter`, whose words and
     /// commas follow the reader's region; the rest of the sentence is English.
-    private static func listed(_ items: [String]) -> String {
+    static func listed(_ items: [String]) -> String {
         guard let last = items.last, items.count > 1 else { return items.first ?? "" }
         return items.dropLast().joined(separator: ", ") + " and " + last
     }
