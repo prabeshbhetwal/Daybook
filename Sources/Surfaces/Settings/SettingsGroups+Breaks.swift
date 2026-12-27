@@ -205,7 +205,7 @@ extension SettingsGroups {
 
     @ViewBuilder private var addOnRows: some View {
         toggleRow("Eyes",
-                  detail: "Look far away every 20 minutes. Skipped near a break.",
+                  detail: "Look far away every 20 minutes. Skipped near a break and after one you took.",
                   isOn: $model.breakEyes)
         rowDivider
         toggleRow("Long-stretch guard",

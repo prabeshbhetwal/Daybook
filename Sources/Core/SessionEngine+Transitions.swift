@@ -68,15 +68,10 @@ extension SessionEngine {
         case (.idle, .launch):
             beginFreshSession(keepingIdentity: true)
         case (.idle, .appActivated(let bundleID, let name)):
+            // An app in front is not a session. Automatic starts wait for
+            // sustained work (`AutoSessionDetector`, `ActivityRuleDetector`),
+            // so a glance at a work app records app use and nothing else.
             recordApp(bundleID: bundleID, name: name)
-            // Only the explicitly enabled legacy heuristic owns activation-
-            // based starts. Rule automation waits for its evidenced deadline;
-            // all-off records foreground use without starting focus. A break
-            // with no session is not an absence: nothing starts under it.
-            if store.automationMode == .legacyHeuristic, activeBreak == nil,
-               categories.category(for: bundleID) == .work {
-                beginWorkAppSession()
-            }
         case (.idle, .resetSession):
             beginFreshSession()
             forceEmit = true

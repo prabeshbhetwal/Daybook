@@ -23,7 +23,10 @@ extension SessionStore {
         let origin = (engine.activeThreadID, engine.sessionStartDate)
         let endingID = engine.state == .idle ? nil : engine.activeRecordID
         let stopped = engine.stop()
-        if stopped { nextStepPromptID = endingID }
+        if stopped {
+            nextStepPromptID = endingID
+            if endingID != nil { holdAutomaticStarts() }
+        }
         let finalisationPending = stopped && engine.awayDecisionError != nil
         if !stopped || finalisationPending { retainEndingRetry(origin: origin) }
         if stopped && wasAway && !isAway { onAwayEnded?() }
@@ -173,6 +176,7 @@ extension SessionStore {
         let endingID = engine.state == .idle ? nil : engine.activeRecordID
         let stopped = engine.stop()
         if stopped { nextStepPromptID = endingID }
+        if stopped, endingID != nil { holdAutomaticStarts() }
         if let error = engine.awayDecisionError {
             publishCorrectionError(error)
             correctionRetry = .ending(threadID: thread, sessionStart: start)

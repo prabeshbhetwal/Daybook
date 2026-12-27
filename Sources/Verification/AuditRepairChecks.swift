@@ -258,7 +258,7 @@ enum AuditRepairChecks: CheckSuite {
                 WorkTypeDefinition(id: calls.rawValue, name: "Calls", symbolName: "phone.fill", hue: .green)
             ])
             store.workType = calls
-            // The last session ran as Deep work, the kind the legacy start reuses.
+            // The last session ran as Deep work, the kind such a start reuses.
             machine.engine.start(workType: .deepWork, intent: "Writing")
             machine.clock.advance(600)
             machine.engine.stop()
@@ -274,11 +274,11 @@ enum AuditRepairChecks: CheckSuite {
             deep.isRetired = true
             WorkTypeCatalog.shared.apply(customisations: [retiredCalls, deep])
             let offered = WorkType.startable
-            // The legacy heuristic starts from a work app under the last kind.
-            machine.engine.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
-            expect(machine.engine.state != .idle, "the legacy work-app start should still start", &problems)
+            // A start that names no kind begins under the last one.
+            machine.engine.transition(on: .launch)
+            expect(machine.engine.state != .idle, "a start that names no kind should still start", &problems)
             expect(offered.contains(machine.engine.activeWorkType),
-                   "a work-app start should begin under a category still offered, got \(machine.engine.activeWorkType.rawValue)",
+                   "it should begin under a category still offered, got \(machine.engine.activeWorkType.rawValue)",
                    &problems)
             machine.clock.advance(600)
             machine.engine.stop()

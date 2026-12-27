@@ -42,6 +42,7 @@ a historical day never substitutes today's data.
 | `Option-Command-A` | Step Away |
 | `Option-Command-S` | Stop the session |
 | `Option-Command-B` | Take a Break, or End Break |
+| `Option-Command-L`, `Option-Command-K` | Put off, or skip, the break that is due |
 | `Control-Option-Space` | From any app: start a session, end the running one, or bring up a waiting away card. Record a different chord in Settings › General, or turn it off there; a chord needs Control or Option, and one another app already holds is refused with the old one kept. Control-Option chords are released while VoiceOver is on, because that is VoiceOver's own modifier |
 | `Command-]`, `Command-[` | Next and previous card in the welcome tour |
 | Escape | Dismiss a native sheet/app detail or cancel an inline rename |
@@ -103,6 +104,22 @@ activity you started is never relabelled. Every automatic start says
 why it happened and offers **Undo**; the application picker lists installed
 apps from the standard application folders and apps already observed, with
 **Add application…** for anything missed.
+
+With rules off, Daybook can guess instead (on by default). A session starts
+after about 5 minutes of steady work in work apps (Coding, Writing & AI and
+Design) and is counted back to when that work began. A glance at a work app
+starts nothing. When you leave your work apps, the session pauses from the
+moment you left. An app that only calls itself a productivity app is not
+counted as work until you say so in App Categories.
+
+After you press **Stop** or **Undo**, nothing starts by itself, by guess or by
+rule, until you have been away from your work apps for 10 minutes. Time in
+other apps, on a break, away or asleep all counts.
+
+Break reminders, praise and the Pomodoro notice wait while you are in a call:
+while another app is using the microphone or a camera, or a calling app is
+keeping the display awake. A macOS Focus does not hold them. The menu bar panel
+offers the same answers as a break reminder for as long as the break is due.
 
 ## Correcting a session
 

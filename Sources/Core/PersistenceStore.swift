@@ -75,7 +75,8 @@ final class PersistenceStore {
         static let activityRuleAutomationEnabled = "fc.activityRuleAutomationEnabled"
         static let activityRuleVersion = "fc.activityRuleVersion"
         static let automaticActivityRecord = "fc.automaticActivityRecord"
-        static let activityRuleCooldownUntil = "fc.activityRuleCooldownUntil"
+        static let retiredRuleCooldown = "fc.activityRuleCooldownUntil"
+        static let automaticStartsHeldSince = "fc.automaticStartsHeldSince"
         static let workTypes = "fc.workTypes"
         static let savedActivities = "fc.savedActivities"
         static let categoryChoices = "fc.categoryChoices"
@@ -518,9 +519,11 @@ final class PersistenceStore {
         }
     }
 
-    var activityRuleCooldownUntil: Date? {
-        get { defaults.object(forKey: Key.activityRuleCooldownUntil) as? Date }
-        set { defaults.set(newValue, forKey: Key.activityRuleCooldownUntil) }
+    /// When Stop or Undo last asked for quiet; nil once the person has moved
+    /// on (`AutomaticStartHold`). Kept across a relaunch, which is not moving on.
+    var automaticStartsHeldSince: Date? {
+        get { defaults.object(forKey: Key.automaticStartsHeldSince) as? Date }
+        set { defaults.set(newValue, forKey: Key.automaticStartsHeldSince) }
     }
 
     var rewardsEnabled: Bool {
@@ -1386,7 +1389,7 @@ final class PersistenceStore {
                     Key.pendingPowerMetadataError, Key.activityRules,
                     Key.dailyGoalItems, Key.goalResultsByDay, Key.goalSnapshotsByDay, Key.goalsMigratedVersion,
                     Key.activityRuleAutomationEnabled, Key.guessUnassignedApps, Key.activityRuleVersion,
-                    Key.automaticActivityRecord, Key.activityRuleCooldownUntil,
+                    Key.automaticActivityRecord, Key.retiredRuleCooldown, Key.automaticStartsHeldSince,
                     Key.workTypes, Key.savedActivities, Key.categoryChoices,
                     Key.idlePauseThreshold, Key.agentQuietPolicy, Key.agentUnattendedLimit, Key.labsHandOff, Key.labsHandOffSurvivesLock, Key.countsAgentAppInFront,
                     Key.noticesAppsAtWork, Key.countsKeepAwake,

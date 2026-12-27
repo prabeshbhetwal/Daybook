@@ -41,7 +41,7 @@ problems. Daybook was built around them.
    inside the app.
 2. **A session is a stretch of work you declare.** You start one with a name
    and a category, such as Deep work or Meetings. If you prefer, Daybook starts
-   one by itself when you settle into your work apps, says why it did, and
+   one by itself once you have worked steadily in your work apps, says why it did, and
    offers Undo.
 3. **Every half minute becomes evidence.** Daybook sorts each app into a kind
    of activity (Coding, Writing & AI, Design, Chat & email, Browsing & research,
@@ -97,8 +97,10 @@ Behind those choices is one rule: evidence comes before interpretation.
   Stop ends the session. A session you stopped can be continued later as the
   same thread, even on another day.
 - Unless you turn it off, Daybook starts a session by itself after about 5
-  minutes in work apps such as a code editor, and pauses it when you move to a
-  break app such as a video player.
+  minutes of work in work apps such as a code editor, counted back to when that
+  work began, and pauses it when you leave them for email, a video or anything
+  else. After Stop or Undo, nothing starts by itself until you have been away
+  from your work apps for 10 minutes.
 - Activity rules, which you turn on in Settings, let you say which apps belong
   to which activity, such as Coding, and how long to wait before a session
   starts (30 seconds to 30 minutes). Choose **Use rules only** or keep
