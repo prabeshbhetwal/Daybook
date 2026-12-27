@@ -806,8 +806,9 @@ enum Pro147AwayChecks: CheckSuite {
                 moved += move
                 slept += sleep
                 for _ in 0..<5 { tick() }
-                let kept = r.engine.archive.records.filter { !$0.workType.isBreak }.reduce(r.engine.elapsed) { $0 + $1.workSeconds }
-                // A night asleep ends the session at the tick before it.
+                // A night asleep ends the session at the tick before it, and `elapsed` runs on with none running.
+                let running = r.engine.state == .idle ? 0 : r.engine.elapsed
+                let kept = r.engine.archive.records.filter { !$0.workType.isBreak }.reduce(running) { $0 + $1.workSeconds }
                 let should = hour + (sleep > 0 ? 5 : 10)
                 expect(abs(kept - should) <= 2, "\(name): \(should)s are kept, got \(kept)", &problems)
             }

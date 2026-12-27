@@ -45,12 +45,13 @@ enum StoryAccountingChecks: CheckSuite {
                 fixture.store.refreshReview(period: .month)
                 let generation = fixture.store.historyIndexGeneration
                 for tick in 1...3 {
-                    clock.advance(1)
+                    // History's open day moves with the minute.
+                    clock.advance(60)
                     fixture.store.updateTimeDrivenFigures()
                     let days = fixture.store.historyDays
                     expect(days.count == 2 && Set(days.map(\.date)).count == 2,
                            "tick \(tick): overnight data duplicated or lost a History date", &problems)
-                    let expected = Double(1_200 + tick + (includesStoredSpan ? 3_300 : 0))
+                    let expected = Double(1_200 + 60 * tick + (includesStoredSpan ? 3_300 : 0))
                     expectClose(days.reduce(0) { $0 + $1.focused }, expected,
                                 "History does not contain each running contribution exactly once", &problems)
                     expect(fixture.store.historyIndexGeneration == generation,
@@ -60,6 +61,10 @@ enum StoryAccountingChecks: CheckSuite {
                 fixture.store.refreshReview()
                 expect(partial == fixture.store.historyDays,
                        "partial overnight evidence differs from a full rebuild", &problems)
+                clock.advance(1)
+                fixture.store.updateTimeDrivenFigures()
+                expect(partial == fixture.store.historyDays,
+                       "a second inside the minute moved History's open day", &problems)
             }
             return problems
         }
