@@ -56,7 +56,11 @@ extension SessionStore {
     /// Reads the text and sets the filter: the unread words search; the typed
     /// app or category stands for the menu's while it is typed.
     private func foldHistorySearch() {
-        let parsed = parsedHistoryQuery(historySearchText)
+        var parsed = parsedHistoryQuery(historySearchText)
+        if !parsed.phrases.isEmpty, isSessionName(historySearchText, parsed) {
+            let words = historySearchText.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            parsed = ParsedSearch(leftover: words, phrases: [], isName: true)
+        }
         let filter = historyFilter(for: parsed)
         if historyParsedSearch != parsed { historyParsedSearch = parsed }
         if historyFilter != filter { historyFilter = filter }
@@ -75,6 +79,34 @@ extension SessionStore {
         filter.appBundleID = parsed.appBundleID ?? historyMenuApp
         filter.workType = parsed.workType ?? historyMenuWorkType
         return filter
+    }
+
+    /// Whether the text, phrases and all, is what a session is called: its
+    /// whole name ("October"), part of one with other words in it ("October
+    /// invoices"), or the words of one when the phrases leave nothing to show.
+    /// An app or a category typed on its own stays one: its name is the
+    /// commonest thing to look for it by.
+    private func isSessionName(_ text: String, _ parsed: ParsedSearch) -> Bool {
+        let typed = SearchWords.fold(text.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+        let isNameOfOne = parsed.leftover.isEmpty && parsed.phrases.count == 1
+        if isNameOfOne, [.app, .category].contains(parsed.phrases[0].kind) { return false }
+        let names = foldedSessionNames()
+        if names.contains(where: { $0 == typed || (!parsed.leftover.isEmpty && $0.contains(typed)) }) { return true }
+        let words = SearchWords.words(in: text)
+        guard names.contains(where: { SearchWords.all(words, in: $0) }) else { return false }
+        return historySearchHits(matching: historyFilter(for: parsed), limit: 1).isEmpty
+    }
+
+    /// Every name in the record once, folded, held until the record changes.
+    private func foldedSessionNames() -> Set<String> {
+        let revision = evidenceRevision.sessions
+        if let held = historySearchNames, held.revision == revision { return held.names }
+        var names = Set<String>()
+        for name in Set(engine.archive.records.map(\.name)) where !name.isEmpty {
+            names.insert(SearchWords.fold(name.split(whereSeparator: \.isWhitespace).joined(separator: " ")))
+        }
+        historySearchNames = (revision, names)
+        return names
     }
 
     /// Removes every typed name of a kind. The parser reads only the first, so

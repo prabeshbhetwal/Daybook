@@ -477,6 +477,8 @@ final class SessionStore: ObservableObject {
     /// Every session-day a search looks through, prepared once and held until
     /// the record changes, so a letter typed only looks for words.
     var historySearchIndex: HistorySearchIndex?
+    /// The names in the record, so typed words that are one are searched as words.
+    var historySearchNames: (revision: Int, names: Set<String>)?
     var historySearchMatchesCache: (key: SearchJournalKey, matches: [HistorySearchMatch])?
     /// How many times the session-days were gathered, how many had their words
     /// and their apps read, and how many times a search looked through them.
