@@ -91,9 +91,9 @@ enum Pro147P2PagesChecks: CheckSuite {
 
     private static func averageLine() -> [String] {
         func line(_ hours: [Double]) -> TimeInterval? {
-            let days = hours.enumerated().map { index, hours in
+            let days = hours.enumerated().map { index, worked in
                 WorkPatterns.Charts.Day(date: SelfTest.base.addingTimeInterval(Double(index) * 86_400),
-                                        seconds: hours * 3_600, isToday: index == hours.count - 1)
+                                        seconds: worked * 3_600, isToday: index == hours.count - 1)
             }
             return WorkPatterns.Charts(days: days, categories: [], weekdayHours: [], stretches: []).averageLine
         }
