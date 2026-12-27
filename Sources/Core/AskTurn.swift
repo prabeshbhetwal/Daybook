@@ -40,6 +40,9 @@ struct AskTurn: Identifiable, Equatable {
     var sources: [AskSource]
     /// Confirmed setting-change or Open-Settings action cards attached when finished.
     var offers: [AskSettingOffer]
+    /// Asked before, and answered this time from a lookup of something else.
+    /// What it read is shown, but proves nothing for the next time it is asked.
+    var readSomethingElse = false
 
     init(id: UUID = UUID(), question: String, answer: String = "", state: AskTurnState = .lookingUp(nil),
          provenance: [String] = [], sources: [AskSource] = [], offers: [AskSettingOffer] = []) {

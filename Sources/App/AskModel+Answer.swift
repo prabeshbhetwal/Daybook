@@ -107,15 +107,20 @@ extension AskModel {
             return
         }
         let related = before.isEmpty || !before.isDisjoint(with: now)
-        update(id) { $0.answer = supported && related ? answer : gate.evidence.wording }
+        update(id) {
+            $0.answer = supported && related ? answer : gate.evidence.wording
+            $0.readSomethingElse = !related
+        }
         complete(id, gate: gate)
     }
 
-    /// What today's earlier answers to the same question looked up; nil when none looked anything up.
+    /// What today's earlier answers to the same question looked up, leaving
+    /// out one that read something else; nil when none looked anything up.
     private func earlierLookups(for question: String, before id: UUID) -> [String]? {
         let asked = SearchWords.words(in: question)
         let same = turns.dropFirst(firstTurnToday).filter {
-            $0.id != id && $0.state == .answered && !$0.provenance.isEmpty && SearchWords.words(in: $0.question) == asked
+            $0.id != id && $0.state == .answered && !$0.readSomethingElse && !$0.provenance.isEmpty
+                && SearchWords.words(in: $0.question) == asked
         }
         return same.isEmpty ? nil : same.flatMap(\.provenance)
     }

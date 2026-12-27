@@ -159,6 +159,9 @@ enum Pro147AskReviewChecks: CheckSuite {
             let other = ask("I found no focus.", "focusTotals", ["range": "last week"])
             expect(!other.isEmpty && model.turns.last?.answer == other,
                    "after another week's lookup the answer is “\(model.turns.last?.answer ?? "")”", &problems)
+            let again = ask("I found no focus.", "focusTotals", ["range": "last week"])
+            expect(!again.isEmpty && model.turns.last?.answer == again,
+                   "asked once more, the other week is taken as proof: “\(model.turns.last?.answer ?? "")”", &problems)
             _ = ask("You did well.", "focusTotals", Chat.weekTotals)
             expect(tries == 1 && model.turns.last?.answer == "You did well.",
                    "after the same lookup the answer is “\(model.turns.last?.answer ?? "")”", &problems)
