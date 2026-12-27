@@ -611,8 +611,13 @@ enum WaveA3ClockAwaySiteDraftChecks: CheckSuite {
             form.disappear()
             expect(store.holdsUnsavedWork && wouldLoseWork(),
                    "H-20(projects): a draft kept after closing must still hold updates", &problems)
+            clock.advance(3 * 86_400)
             form.attach(to: store)
             form.select(form.selectedProjectID, projects: store.projectHistoryArchive.projects, now: clock.value)
+            expect(form.unsavedPlaces == ["Alpha Revised"],
+                   "H-20(projects): the kept draft must be named, got \(form.unsavedPlaces)", &problems)
+            expect(form.draft.workDate == clock.value && form.draft.noteDate < clock.value,
+                   "H-20(projects): an empty section starts today and the kept note keeps its day", &problems)
             expect(form.draft.note == "Leaving sheet with text",
                    "H-20(projects): reopening must bring the draft back, got \(form.draft.note)", &problems)
             form.updateDraft { $0.note = "" }

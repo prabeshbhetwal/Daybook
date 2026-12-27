@@ -10,6 +10,9 @@ struct ProjectHistoryView: View {
     @ObservedObject var store: SessionStore
     @ObservedObject private var form: ProjectHistoryFormDraft
     @State private var confirmingDelete = false
+    /// Projects opened on text left unsaved last time.
+    @State private var openedOnDraft = false
+    @State private var confirmingDiscard = false
     @State private var sessionQuery = ""
     @State private var sessionLimit = ProjectHistorySessionList.pageSize
     @State private var pendingRemoval: PendingRemoval?
@@ -72,6 +75,7 @@ struct ProjectHistoryView: View {
         .onAppear {
             form.attach(to: store)
             refresh()
+            openedOnDraft = form.hasUnsavedEdits
             select(form.selectedProjectID ?? model.projects.first(where: { !$0.archived })?.id
                        ?? model.projects.first?.id,
                    projects: model.projects)
@@ -136,6 +140,7 @@ struct ProjectHistoryView: View {
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
+            if openedOnDraft, form.hasUnsavedEdits { keptDraftNote }
             HStack(spacing: Tokens.Space.s) {
                 TextField("New project name", text: $form.newProjectName)
                     .textFieldStyle(.roundedBorder)
@@ -156,6 +161,24 @@ struct ProjectHistoryView: View {
             if ProjectHistoryText.exceeds(form.newProjectName, limit: ProjectHistoryLimits.name) {
                 errorText("A project name can be at most \(ProjectHistoryLimits.name) characters.")
             }
+        }
+    }
+
+    private var keptDraftNote: some View {
+        HStack(spacing: Tokens.Space.s) {
+            Label("Unsaved text kept from last time: \(form.unsavedPlaces.joined(separator: ", "))",
+                  systemImage: "pencil.line")
+                .font(Tokens.Typography.body)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Tokens.Space.s)
+            Button("Discard…") { confirmingDiscard = true }
+        }
+        .padding(Tokens.Space.m)
+        .background(Tokens.Colour.elevated,
+                    in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+        .confirmationDialog("Discard your unsaved project text?", isPresented: $confirmingDiscard) {
+            Button("Discard", role: .destructive) { form.clear() }
+            Button("Keep", role: .cancel) {}
         }
     }
 

@@ -550,7 +550,8 @@ enum WorkPatterns {
                      calendar: Calendar) -> Rate {
         var pauses = 0
         var focus: TimeInterval = 0
-        var trusted = Set<UUID>()
+        var counted: [(record: SessionRecord, focus: TimeInterval, spans: [DateInterval])] = []
+        var untrusted = Set<UUID>()
         var sessions = Set<UUID>()
         let daySet = Set(days)
         for record in records where record.workType.countsAsFocus {
@@ -565,18 +566,25 @@ enum WorkPatterns {
             }
             guard sessionCounted, sessionFocus > 0 else { continue }
             sessions.insert(record.threadID)
-            guard let spans = trustedSpans(record) else { continue }
-            trusted.insert(record.threadID)
-            focus += sessionFocus
-            for span in spans {
-                if pauseBelongs(span, record: record, days: daySet, hourRange: hourRange,
+            guard let spans = trustedSpans(record) else {
+                untrusted.insert(record.threadID)
+                continue
+            }
+            counted.append((record, sessionFocus, spans))
+        }
+        // One stretch with unknown pauses leaves its whole session out, as
+        // the coverage line counts it.
+        for item in counted where !untrusted.contains(item.record.threadID) {
+            focus += item.focus
+            for span in item.spans {
+                if pauseBelongs(span, record: item.record, days: daySet, hourRange: hourRange,
                                 excluding: excluding, calendar: calendar) {
                     pauses += 1
                 }
             }
         }
         return Rate(interruptionCount: pauses, focusSeconds: focus,
-                    trustedSessionCount: trusted.count, sessionCount: sessions.count)
+                    trustedSessionCount: sessions.count - untrusted.count, sessionCount: sessions.count)
     }
 
     private static func clippedFocus(_ record: SessionRecord,
@@ -643,7 +651,7 @@ enum WorkPatterns {
                             calendar: Calendar) -> Suggestions {
         var stretches: [TimeInterval] = []
         var breaks: [TimeInterval] = []
-        var excluded = 0
+        var excludedSessions = Set<UUID>()
         var seenBreaks = Set<UUID>()
         var seenFocus = Set<UUID>()
         for record in records {
@@ -668,11 +676,12 @@ enum WorkPatterns {
             }
             guard record.workType.countsAsFocus, seenFocus.insert(record.id).inserted else { continue }
             if trustedSpans(record) == nil {
-                excluded += 1
+                excludedSessions.insert(record.threadID)
                 continue
             }
             stretches.append(contentsOf: uninterruptedStretches(record, days: days, bounds: bounds, calendar: calendar))
         }
+        let excluded = excludedSessions.count
         let medianStretch = median(stretches)
         let medianBreak = median(breaks)
         if stretches.count < minimumStretchesForSuggestion {

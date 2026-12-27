@@ -875,6 +875,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// buttons.
     @MainActor private func showBreakReminder(_ prompt: BreakPrompt) {
         if prompt.tier == .micro {
+            // The same card may be offering Undo for an automatic session.
+            guard !hud.offersUndo else {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(FocusConstants.hudDisplaySeconds))
+                    self?.showBreakReminder(prompt)
+                }
+                return
+            }
             let copy = BreakHUDCopy.reminder(prompt)
             hud.show(title: copy.title, detail: copy.detail + " " + prompt.tier.reason,
                      symbolName: prompt.tier.symbolName,

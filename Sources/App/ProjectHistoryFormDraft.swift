@@ -94,6 +94,11 @@ final class ProjectHistoryFormDraft: ObservableObject, FormDraft {
             rename: name, workDate: now, noteDate: now, accomplishmentDate: now))
         if let id {
             trackedProjectIDs.insert(id)
+            drafts.update(id) { draft in
+                if draft.workDate == .distantPast { draft.workDate = now }
+                if draft.noteDate == .distantPast { draft.noteDate = now }
+                if draft.accomplishmentDate == .distantPast { draft.accomplishmentDate = now }
+            }
             if drafts.draft(for: id).rename.isEmpty {
                 drafts.update(id) { $0.rename = name }
             }
@@ -135,6 +140,13 @@ final class ProjectHistoryFormDraft: ObservableObject, FormDraft {
         }
     }
 
+    /// Where unsaved text is waiting, for the note Projects shows when it
+    /// opens on a draft from before.
+    var unsavedPlaces: [String] {
+        let projects = trackedProjectIDs.filter(isDirty(projectID:)).compactMap(savedName(for:)).sorted()
+        return projects + (Self.hasText(newProjectName) ? ["New project name"] : [])
+    }
+
     /// The sheet closed. Unsaved text stays, and still holds an update; what
     /// was never written goes, so its dates start from today next time. With
     /// nothing left to save the form leaves `SessionStore.openForms`.
@@ -142,6 +154,15 @@ final class ProjectHistoryFormDraft: ObservableObject, FormDraft {
         for id in trackedProjectIDs where !isDirty(projectID: id) {
             drafts.remove(id)
             trackedProjectIDs.remove(id)
+        }
+        // A section with nothing written starts from the day it is next
+        // opened, not the day its neighbour's draft was left.
+        for id in trackedProjectIDs {
+            drafts.update(id) { draft in
+                if !Self.hasText(draft.workTitle), !Self.hasText(draft.workDetail) { draft.workDate = .distantPast }
+                if !Self.hasText(draft.note) { draft.noteDate = .distantPast }
+                if !Self.hasText(draft.accomplishment) { draft.accomplishmentDate = .distantPast }
+            }
         }
         guard !hasUnsavedEdits else { return }
         store?.openForms.untrack(self)

@@ -85,6 +85,22 @@ enum WorkPatternsChecks: CheckSuite {
                "three records of one session should count once, got \(snapshot.coverage.focusSessionCount)", &problems)
         expect(snapshot.interruptions.recentWorkingDays.perFocusHour == nil,
                "one session is not enough for a rate", &problems)
+
+        // Two stretches of another session, one with unknown pauses.
+        let mixed = UUID()
+        for (hour, spans) in [(13, nil), (14, nil), (15, [])] as [(Int, [DateInterval]?)] {
+            let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
+            _ = harness.archive.append(SessionRecord(name: "", workType: .deepWork,
+                                                     start: start, end: start.addingTimeInterval(1_800),
+                                                     workSeconds: spans == nil ? 1_200 : 1_800, threadID: mixed, pausedSpans: spans))
+        }
+        let second = harness.store.workPatternsSnapshot(calendar: calendar)
+        let rate = second.interruptions.recentWorkingDays
+        expect(second.coverage.trustedPauseSessionCount == 1 && second.coverage.untrustedPauseSessionCount == 1
+               && rate.trustedSessionCount == 1 && rate.sessionCount == 2 && rate.focusSeconds == 5_400,
+               "coverage and rate disagree on a session with one unknown stretch: \(second.coverage), \(rate)", &problems)
+        expect(second.suggestions.excludedUnknownPauseSessions == 1,
+               "one session left out, got \(second.suggestions.excludedUnknownPauseSessions)", &problems)
         return problems
     }
 
