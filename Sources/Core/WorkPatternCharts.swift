@@ -71,6 +71,12 @@ extension WorkPatterns {
             guard !focused.isEmpty else { return nil }
             return focused.reduce(0) { $0 + $1.seconds } / Double(focused.count)
         }
+
+        /// The average worth drawing across the days: one day's average is
+        /// that day again.
+        var averageLine: TimeInterval? {
+            days.filter { !$0.isToday && $0.seconds > 0 }.count >= 2 ? focusPerDay : nil
+        }
     }
 
     /// Upper edges, in minutes, of the stretch chart's columns.

@@ -83,23 +83,23 @@ extension SessionEngine {
     func noteAgentAlongside(signal: Date, lastInput: Date, app: String) {
         guard state == .running, handOffSince == nil, store.agentQuietPolicy.keepsSessionRunning,
               var spans = agentSpans, signal <= now(), signal >= sessionStartDate else { return }
-        let app = store.isUsageTrackingEnabled ? app : nil
         // Refuse to bridge across time the person spent directly inside the agent's own app.
-        let blocked = lastAgentAppSeenAt
+        let blocked = agentAppsSeenAt[app]
+        let kept = store.isUsageTrackingEnabled ? app : nil
         if let blocked, signal < blocked { return }
-        if let last = spans.last, last.isAlongside, last.app == app,
+        if let last = spans.last, last.isAlongside, last.app == kept,
            signal.timeIntervalSince(last.end) <= AgentPresence.window,
            blocked.map({ $0 <= last.end }) ?? true {
             spans[spans.count - 1].end = max(last.end, signal)
             spans[spans.count - 1].since = max(last.since, lastInput)
         } else if spans.last.map({ signal > $0.end }) ?? true {
-            spans.append(AgentSpan(start: signal, end: signal, since: lastInput, app: app, alongside: true))
+            spans.append(AgentSpan(start: signal, end: signal, since: lastInput, app: kept, alongside: true))
         }
         agentSpans = spans
     }
 
-    /// Marks that the person is currently working directly inside the agent's own app.
-    func noteInAgentApp(at moment: Date) {
-        lastAgentAppSeenAt = max(lastAgentAppSeenAt ?? moment, moment)
+    /// Marks that the person is currently working directly inside `app`, an agent's own.
+    func noteInAgentApp(_ app: String, at moment: Date) {
+        agentAppsSeenAt[app] = max(agentAppsSeenAt[app] ?? moment, moment)
     }
 }

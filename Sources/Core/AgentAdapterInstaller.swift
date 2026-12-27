@@ -498,6 +498,24 @@ struct AgentAdapterInstaller {
             }
             return (remaining, changed)
         }
+
+        /// Swaps the earlier handler for the current one where it stands, so
+        /// an edited matcher and the handlers beside it stay as they are.
+        func renewing(_ entries: [Any]) -> (list: [Any], changed: Bool) {
+            var changed = false
+            func renewed(_ item: Any) -> Any {
+                guard sameJSON(item, earlier) else { return item }
+                changed = true
+                return handler
+            }
+            let list = entries.map { entry -> Any in
+                guard nested else { return renewed(entry) }
+                guard var group = entry as? Object, let handlers = group["hooks"] as? [Any] else { return entry }
+                group["hooks"] = handlers.map { renewed($0) }
+                return group
+            }
+            return (list, changed)
+        }
     }
 
     // Unlike NSNumber equality, JSON distinguishes false from 0 and true from 1.
@@ -590,7 +608,11 @@ struct AgentAdapterInstaller {
                     let kept = entry.removing(entry.earlier, from: list)
                     let present = entry.removing(entry.handler, from: list).changed
                     guard kept.changed || !present else { continue }
-                    list = present ? kept.list : kept.list + [entry.item]
+                    if present {
+                        list = kept.list
+                    } else {
+                        list = kept.changed ? entry.renewing(list).list : list + [entry.item]
+                    }
                 } else {
                     let cleaned = entry.removingOwned(from: list)
                     guard cleaned.changed else { continue }

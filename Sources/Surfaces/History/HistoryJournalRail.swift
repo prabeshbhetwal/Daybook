@@ -281,7 +281,7 @@ struct HistoryPeriodRail: View {
                 }
                 if stats.stoppedEarlyCount > 0 {
                     Text(stats.stoppedEarlyCount == 1 ? "1 ended early" : "\(stats.stoppedEarlyCount) ended early")
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                 }
             }
@@ -387,7 +387,7 @@ struct HistorySessionRail: View {
                 Button {
                     navigation.navigateHistory(to: navigation.historyOpen.last)
                 } label: {
-                    Label("Back to search summary", systemImage: "chevron.left")
+                    Label("Back to Search Summary", systemImage: "chevron.left")
                 }
                 .buttonStyle(StoryLinkStyle())
                 .help("Return to search summary (Esc)")
@@ -395,14 +395,17 @@ struct HistorySessionRail: View {
             HistoryRailHeading(title: session.workType.sessionTitle(named: session.name),
                                detail: DateFormats.longDate(day, in: SessionStore.historyCalendar.timeZone))
             ChipFlow(spacing: Tokens.Space.m) {
-                Button("Open day in History") {
-                    if store.historyFilter.isActive { store.clearHistoryFilters() }
-                    navigation.openHistory(day: day)
+                // With no search on, the day is already open beside this.
+                if store.historyFilter.isActive {
+                    Button("Open Day in History") {
+                        store.clearHistoryFilters()
+                        navigation.openHistory(day: day)
+                    }
+                    .buttonStyle(StoryLinkStyle())
+                    .help("Open \(DateFormats.longDate(day, in: SessionStore.historyCalendar.timeZone)) in History")
                 }
-                .buttonStyle(StoryLinkStyle())
-                .help("Open \(DateFormats.longDate(day, in: SessionStore.historyCalendar.timeZone)) in History")
                 if let openSessionReport {
-                    Button("See full report") { openSessionReport(session) }
+                    Button("See Full Report") { openSessionReport(session) }
                         .buttonStyle(StoryLinkStyle())
                         .help("Open the full report for this session")
                 }
@@ -425,7 +428,7 @@ struct HistorySessionRail: View {
                     .foregroundStyle(StoryStyle.supportingInk)
                 if let pomoSummary = pomodoroSummary {
                     Label(pomoSummary, systemImage: "timer")
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                 }
                 if session.spans.count > 1 {
