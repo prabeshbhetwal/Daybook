@@ -16,7 +16,7 @@ extension AppCoordinator {
 
     /// Whether a reminder shown now would be seen by the person: the three
     /// states of the machine, and the store's own word on whether they are
-    /// away or have yet to show they are back after a wake.
+    /// away, in a call, or have yet to show they are back after a wake.
     static func breakReminderReachesScreen(store: SessionStore,
                                            screenLocked: Bool,
                                            displayAsleep: Bool,
@@ -29,6 +29,7 @@ extension AppCoordinator {
         return breakReminderReachesScreen(screenLocked: screenLocked, displayAsleep: displayAsleep,
                                           machineSleeping: machineSleeping, away: absent,
                                           awaitingPresence: store.isAwaitingPresence)
+            && !store.isInCall
     }
 
     /// The HUD for a reminder that answers with buttons (every tier but

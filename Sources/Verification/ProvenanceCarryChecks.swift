@@ -80,20 +80,14 @@ enum ProvenanceCarryChecks: CheckSuite {
         expect(longAway.state == .running && longAway.activeProvenance == .manual,
                "a new session after a long absence read \(longAway.activeProvenance)", &problems)
 
-        let legacy = SelfTest.makeEngine(clock)
-        legacy.store.activityRuleAutomationEnabled = false
-        legacy.store.autoSessionsEnabled = true
-        legacy.transition(on: .appActivated(bundleID: "com.t3tools.t3code", name: "Example IDE"))
-        expect(legacy.state == .running && legacy.activeProvenance == .automatic(nameByApp: false) && !legacy.activeIsAuto
-               && legacy.activeDetectedApp == "com.t3tools.t3code",
-               "the legacy work-app start read \(legacy.activeProvenance)", &problems)
-        clock.advance(600)
-        legacy.transition(on: .manualPause)
-        clock.advance(legacy.store.longAwayCap + 60)
-        legacy.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
-        expect(legacy.state == .running && legacy.activeProvenance == .automatic(nameByApp: false)
-               && !legacy.activeIsAuto && legacy.activeDetectedApp == "com.apple.dt.Xcode",
-               "a fresh work-app start after a long pause needs the new app and automatic origin", &problems)
+        // A work app in front after a long pause ends the old session and begins none.
+        let guessing = automaticEngine(clock)
+        guessing.store.activityRuleAutomationEnabled = false
+        guessing.store.autoSessionsEnabled = true
+        guessing.transition(on: .manualPause)
+        clock.advance(guessing.store.longAwayCap + 60)
+        guessing.transition(on: .appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode"))
+        expect(guessing.state == .idle, "one look at a work app after a long pause read \(guessing.state)", &problems)
         return problems
     }
 

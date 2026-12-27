@@ -30,7 +30,7 @@ extension SettingsGroups {
                                  options: FocusConstants.streakMinimumOptions)
             }
             rowDivider
-            toggleRow("Celebrate milestones", detail: "Goal, streak and pace.", isOn: $model.rewardsEnabled)
+            toggleRow("Celebrate milestones", detail: "Goal, streak, pace, and time with music or video.", isOn: $model.rewardsEnabled)
         }
     }
 
@@ -70,14 +70,14 @@ extension SettingsGroups {
                 } else {
                     toggleRow("Guess sessions from the app in front",
                               detail: guessingOn
-                                ? "Work apps can start sessions. Your saved activity rules are off."
+                                ? "Steady work in your work apps starts a session. Your saved activity rules are off."
                                 : "Manual sessions only. Start sessions yourself or turn on activity rules below.",
                               isOn: $model.autoSessionsEnabled)
                 }
                 rowDivider
                 Group {
                     preferenceRow("Start automatic session after",
-                                  detail: "Sustained focused use before a session starts, backdated to when you began.") {
+                                  detail: "Steady work before a session starts, counted back to when that work began.") {
                         ThresholdControl(label: "Start automatic session after",
                                          selection: $model.autoStartDwell,
                                          options: FocusConstants.autoStartDwellOptions)
@@ -108,7 +108,7 @@ extension SettingsGroups {
     var tracking: some View {
         SurfacePanel(title: "App use", layout: layout) {
             toggleRow("Record app use",
-                      detail: "Off, Story shows sessions only. Daily goals, break reminders and activity rules need recorded app use.",
+                      detail: "Off, Story shows sessions only. Daily goals, break reminders, activity rules and automatic sessions need recorded app use.",
                       isOn: $model.isTrackingEnabled)
         }
     }

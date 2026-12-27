@@ -168,7 +168,7 @@ extension BreakTakingChecks {
         expect(engine.state == .idle, "no session starts by itself during a break", &problems)
         engine.endBreak()
         engine.transition(on: workApp)
-        expect(engine.state == .running, "the same work app starts one once the break is over", &problems)
+        expect(engine.state == .idle, "nor by one look at a work app once it is over", &problems)
         return problems
     }
 

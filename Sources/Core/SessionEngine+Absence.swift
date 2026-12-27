@@ -65,8 +65,6 @@ extension SessionEngine {
         if outcome.applied {
             switch intent {
             case .endOnly: break
-            case .beginFreshSession:
-                beginWorkAppSession()
             case .resumeOnSameThread:
                 activeThreadID = previousThread
                 beginFreshSession(keepingIdentity: true)

@@ -176,6 +176,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// The app whose behaviour justified the running automatic session. Kept so
     /// the outcome — kept or undone — can be credited to the right app.
     private var autoStartedFor: String?
+    /// The rules were edited and a session one of them started is still to
+    /// be checked against them.
+    private var rulesEdited = false
     private var lastScoredApp: String?
 
     /// Set from the players' own distributed notifications. Both are broadcast
@@ -252,7 +255,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // declared Hand-Off.
         let absentFromDesk = screenLocked || machineSleeping || store.isAwaitingPresence
             || store.isAway || engine.isHandedOff
+        endSessionOfDeletedRuleIfNeeded(absent: absentFromDesk)
+        let held = engine.state == .idle && store.automaticStartsHeld(at: moment, usage: usageSnapshot)
         let mayEvaluate = engine.store.usesFocusDetector && !decisionPending && !store.isOnBreak && !absentFromDesk
+            && !held
         if mayEvaluate, let rules, engine.state == .idle {
             lastScoredApp = rules.foregroundBundleID
             let decision = detector.evaluateUnassigned(
@@ -264,9 +270,15 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             // detector paused is still its session, and reporting it as gone
             // would make the detector discard the pause it is timing.
             var decisionScore = score
-            if let rules, engine.activeIsAuto, engine.state == .paused(reason: .manual) {
-                decisionScore = scorer.score(segments: usageSnapshot.sessions, activity: density.activity,
-                                             window: window, resumingUnder: rules)
+            // A start or a resume is decided on the current stretch of work
+            // alone; the app before it would dilute it for ten minutes.
+            let resuming = engine.activeIsAuto && engine.state == .paused(reason: .manual)
+            if engine.state == .idle || resuming {
+                decisionScore = scorer.startScore(
+                    segments: usageSnapshot.sessions, activity: density.activity, at: moment,
+                    lookBack: detector.startDwell + FocusConstants.focusWindow,
+                    notBefore: resuming ? nil : store.recordedUntil(moment),
+                    resumingUnder: resuming ? rules : nil)
                 detector.startThreshold = learner.startThreshold(for: decisionScore.signals.dominantApp)
             }
             lastScoredApp = decisionScore.signals.dominantApp
@@ -287,7 +299,19 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         evaluateRewards(score: score, at: moment, usageSnapshot: usageSnapshot)
     }
 
+    /// Ends the session of a rule the person has just deleted, once there is
+    /// someone to tell. Asked only after an edit to the rules.
+    @MainActor private func endSessionOfDeletedRuleIfNeeded(absent: Bool) {
+        guard rulesEdited, !absent, !store.automationWaits else { return }
+        rulesEdited = false
+        guard let name = store.endSessionOfDeletedRule() else { return }
+        hud.show(title: name.isEmpty ? "Session ended" : "\(name) session ended",
+                 detail: "You deleted the rule that started it.",
+                 symbolName: "stop.circle.fill", undo: nil)
+    }
+
     private func ruleConfigurationChanged() {
+        rulesEdited = true
         if engine.store.usesFocusDetector { detector.cancelQualification() }
         else { detector.suspend() }
         activityAutomation.cancel()
@@ -338,14 +362,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let coverage = Self.recentCoverage(snapshot.sessions, endingAt: moment, endOrdered: snapshot.isEndOrdered)
         let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let controlsAreForeground = frontmost == FocusConstants.bundleIdentifier
-        let cooldownAllows = engine.store.activityRuleCooldownUntil.map { moment >= $0 } ?? true
+        let held = store.automaticStartsHeld(at: moment, usage: snapshot)
         return ActivityRuleInput(timestamp: moment,
             foregroundBundleID: tracker.currentBundleID,
             foregroundIsActive: frontmost == tracker.currentBundleID,
             controlsAreForeground: controlsAreForeground,
             foregroundGeneration: foregroundGeneration,
             presence: presence, trackingEnabled: tracker.isEnabled,
-            automationEnabled: engine.store.automationMode == .activityRules && cooldownAllows,
+            automationEnabled: engine.store.automationMode == .activityRules && !held,
             ruleVersion: engine.store.activityRuleVersion,
             rules: engine.store.activityRules, ownership: store.activityOwnership,
             pendingManualState: decisionPending || store.hasPendingManualActivityState,
@@ -401,14 +425,15 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                      symbolName: "play.circle.fill",
                      undo: { [weak self] in self?.store.undoAutoSession() })
             haptics.play(.notice)
-        case .pause(let because):
-            guard engine.state == .running && !engine.isHandedOff else { return }
-            engine.transition(on: .manualPause)
+        case .pause(let stopped, let because):
+            store.pauseAutomatically(from: stopped)
             Diagnostics.log("auto-paused: \(because)", level: .info)
         case .resume:
-            guard engine.state == .paused(reason: .manual) else { return }
-            engine.transition(on: .manualResume)
-        case .end(let at, let because):
+            store.resumeAutomatically()
+        case .end(let stopped, let because):
+            // The pause can be later than the work: a Resume pressed in
+            // between is where it began again.
+            let at = max(stopped, engine.currentNonCountingStart ?? stopped)
             // A refused save leaves the session running: neither kept nor
             // over yet, so the learner and the detector hear nothing.
             guard store.stopAutomatically(endingAt: at) else {
@@ -460,7 +485,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             musicPairing: musicPairingSince.map { moment.timeIntervalSince($0) },
             isSessionRunning: engine.state != .idle)
 
-        guard let reward = rewards.next(for: context) else { return }
+        // Praise waits for the end of a call, like the break cards.
+        guard let reward = rewards.next(for: context), !store.isInCall else { return }
         engine.store.rewardLog = rewards.recording(reward)
         hud.show(title: reward.title, detail: reward.detail,
                  symbolName: reward.symbolName, undo: nil)
@@ -664,6 +690,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         store.readWatching = { [weak engine] in
             WatchDetector.read(overrides: engine?.store.purposeOverrides ?? [:])
         }
+        store.readCall = { [weak engine] in
+            CallDetector.read(overrides: engine?.store.purposeOverrides ?? [:])
+        }
         #if !MAS_BUILD
         store.readWorkTraffic = WorkTrafficReader.read
         #endif
@@ -674,8 +703,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         PurposeMap.declaredCategory = { AppCategoryReader.shared.category(for: $0) }
         store.attach(tracker: tracker, usage: usage)
 
-        // Restore still precedes frontmost activation: from idle, a work app
-        // could otherwise overwrite the snapshot with a fresh session.
+        // Restore still precedes frontmost activation, so the app in front
+        // is told to the session that was running rather than to none.
         // Launched behind a lock, asleep, on a break, during Step Away, or in
         // an idle pause, launch-time frontmost state is not proof of presence:
         // never record usage during Step Away or bypass the unattended guard.
@@ -778,9 +807,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                 signals: self.engine.store.autoStartLearning)
                 .recordingUndone(self.autoStartedFor)
             self.autoStartedFor = nil
-            self.detector.suppressStarts(
-                until: Date().addingTimeInterval(FocusConstants.defaultWorkInterval))
+            self.detector.cancelQualification()
         }
+        store.onAnnounce = { Announcement.post($0) }
         // Declaring yourself away stops background recording too. Nothing should
         // accrue while nobody is there, and saying so is more reliable than the
         // idle trim, which only notices three minutes after the fact.
@@ -802,6 +831,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 self?.showingPomodoroHUD = false
                 self?.breakHUD.dismiss()
+            }
+        }
+        store.onBreakPromptAnswered = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.showingPomodoroHUD else { return }
+                self.breakHUD.dismiss()
             }
         }
         // Shown only where it would be seen. Away from the screen nothing is

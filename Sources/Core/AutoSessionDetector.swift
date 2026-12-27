@@ -6,7 +6,9 @@ import Foundation
 enum AutoDecision: Equatable {
     case none
     case start(workType: WorkType, name: String, backdatedTo: Date, because: String)
-    case pause(because: String)
+    /// `from`: when a work app was last in front. What came after it is not
+    /// this session's work, however long the score took to say so.
+    case pause(from: Date, because: String)
     case resume
     case end(at: Date, because: String)
 }
@@ -49,15 +51,17 @@ struct AutoSessionDetector {
     /// as opposed to genuinely ended.
     private var isPaused = false
 
-    /// When the current pause began. `.end` reports this moment, not `now`,
-    /// so the idle tail sitting inside the break allowance is never counted
-    /// as work.
+    /// When the current pause was made: the pause limit counts from here.
     private var pauseStartedAt: Date?
 
-    /// No automatic start before this moment. Set when the user rejects one:
-    /// the conditions that justified it are still true a second later, so
-    /// without this the same session reappears and the "no" means nothing.
-    private var suppressedUntil: Date?
+    /// Where that pause was dated from. `.end` reports this moment, not
+    /// `now`, so neither the minutes that led to the pause nor the idle tail
+    /// inside the break allowance are counted as work.
+    private var workStoppedAt: Date?
+
+    /// The last moment an agent's turn kept the session running: that work
+    /// counts, so a pause never reaches back before it.
+    private var agentWorkedAt: Date?
 
     init(autoSessionPauseLimit: TimeInterval) {
         self.autoSessionPauseLimit = autoSessionPauseLimit
@@ -69,23 +73,13 @@ struct AutoSessionDetector {
     }
 
     /// Once observation stops, a later pause need not be the one we made.
-    /// Forget its timer as well as any unfinished dwell, but honour Undo.
+    /// Forget its timer as well as any unfinished dwell.
     mutating func suspend() {
         cancelQualification()
         clearRunningState()
     }
 
-    mutating func reset() {
-        suspend()
-        suppressedUntil = nil
-    }
-
-    /// Refuses to start anything until `moment`. Used when the user undoes an
-    /// automatic session.
-    mutating func suppressStarts(until moment: Date) {
-        suppressedUntil = moment
-        qualifyingRunStart = nil
-    }
+    mutating func reset() { suspend() }
 
     mutating func evaluate(score: FocusScore, at moment: Date,
                            sessionRunning: Bool,
@@ -98,7 +92,7 @@ struct AutoSessionDetector {
             // from a prior auto session is stale — the engine already
             // considers that session over.
             clearRunningState()
-            return evaluateForStart(score: score, at: moment,
+            return evaluateForStart(score: score, at: moment, workBegan: score.signals.workBegan,
                                     holdQualifyingRun: holdQualifyingRun)
         }
 
@@ -121,6 +115,7 @@ struct AutoSessionDetector {
         if isPaused && !enginePaused {
             isPaused = false
             pauseStartedAt = nil
+            workStoppedAt = nil
         }
 
         // Never override, re-pause, resume, or time out a pause this detector
@@ -147,7 +142,10 @@ struct AutoSessionDetector {
         }
         // A confirmed working turn can outlast the keyboard input window.
         // Do not turn that silence into a manual pause, which stops observation.
-        if agentKeepsRunning { return .none }
+        if agentKeepsRunning {
+            agentWorkedAt = moment
+            return .none
+        }
         return evaluateWhileRunning(score: score, at: moment, startedAt: startedAt)
     }
 
@@ -186,22 +184,21 @@ struct AutoSessionDetector {
 
     // MARK: - Not running: watching for a start
 
-    private mutating func evaluateForStart(score: FocusScore, at moment: Date,
+    /// `workBegan`: when the work being scored began, where that is known. The
+    /// wait and the credit count from there, not from the first reading that
+    /// happened to pass.
+    private mutating func evaluateForStart(score: FocusScore, at moment: Date, workBegan: Date? = nil,
                                            holdQualifyingRun: Bool = false) -> AutoDecision {
-        if let suppressedUntil {
-            guard moment >= suppressedUntil else {
-                qualifyingRunStart = nil
-                return .none
-            }
-            self.suppressedUntil = nil
-        }
         guard score.value >= startThreshold else {
             if !holdQualifyingRun { qualifyingRunStart = nil }
             return .none
         }
 
-        let runStart = qualifyingRunStart ?? moment
+        let runStart = workBegan ?? qualifyingRunStart ?? moment
         qualifyingRunStart = runStart
+        // On a short trip to another app: the start waits for the work.
+        if workBegan != nil, let left = score.signals.lastWorkEnd,
+           moment.timeIntervalSince(left) > FocusConstants.awayDebounce { return .none }
 
         guard moment.timeIntervalSince(runStart) >= startDwell else {
             return .none
@@ -231,17 +228,27 @@ struct AutoSessionDetector {
             // drifting through it must never read as a stop.
             return .none
         }
+        // Back at work after a while in something else, which still fills
+        // most of the window: the work in front decides, not that.
+        if score.signals.workBegan != nil, score.signals.activity != .absent { return .none }
+        let stopped = min(moment, max(score.signals.lastWorkEnd ?? moment, agentWorkedAt ?? .distantPast))
         isPaused = true
         pauseStartedAt = moment
-        return .pause(because: score.explanation)
+        workStoppedAt = stopped
+        return .pause(from: stopped, because: score.explanation)
     }
 
     // MARK: - Paused: watching for a resume or a timeout into end
 
     private mutating func evaluateWhilePaused(score: FocusScore, at moment: Date) -> AutoDecision {
-        if score.value >= startThreshold {
+        // A glance is not a return: work has to hold for a moment first.
+        let settled = score.signals.workBegan.map {
+            moment.timeIntervalSince($0) >= FocusConstants.autoWorkInterruption
+        } ?? true
+        if score.value >= startThreshold, settled {
             isPaused = false
             pauseStartedAt = nil
+            workStoppedAt = nil
             return .resume
         }
 
@@ -254,7 +261,7 @@ struct AutoSessionDetector {
             return .none
         }
 
-        let endedAt = pausedAt
+        let endedAt = workStoppedAt ?? pausedAt
         clearRunningState()
         return .end(at: endedAt, because: score.explanation)
     }
@@ -262,6 +269,8 @@ struct AutoSessionDetector {
     private mutating func clearRunningState() {
         isPaused = false
         pauseStartedAt = nil
+        workStoppedAt = nil
+        agentWorkedAt = nil
         autoStartedAt = nil
     }
 

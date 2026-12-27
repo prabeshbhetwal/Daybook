@@ -13,6 +13,10 @@ struct BreakReminder {
     /// levels as a gap ages past one tier's reset length but not another's.
     static let minimumSpacing: TimeInterval = 60
 
+    /// The least time between two cards that each ask for a real break: the
+    /// main one and the long-stretch guard.
+    static let largeSpacing: TimeInterval = 15 * 60
+
     /// Everything the surfaces need, from one sort of the archive.
     ///
     /// The pieces below are each cheap once the stretches are ordered — every
@@ -132,6 +136,13 @@ struct BreakReminder {
         if let eyesLeft = left[.micro], tiers.contains(where: {
             $0 != .micro && (left[$0] ?? .infinity) - eyesLeft <= BreakPlan.eyesQuietBefore + 1e-9
         }) {
+            live.removeAll { $0 == .micro }
+        }
+        // Nor does it speak in a block of work that began with a break the
+        // person took, until that block's own break. Taking every break used
+        // to bring twice the cards that ignoring them all did.
+        if tiers.contains(.cognitive), let rested = clock.floors[.cognitive], clock.credits.contains(rested),
+           (counted[.cognitive]?.start).map({ $0.timeIntervalSince(rested) < plan.rest(.cognitive) }) ?? true {
             live.removeAll { $0 == .micro }
         }
         let due = live.reversed().first { left[$0] == 0 }

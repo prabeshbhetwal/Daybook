@@ -83,7 +83,7 @@ extension SelfTest {
         let paused = running.evaluate(score: mediaScore, at: pauseMoment,
                                       sessionRunning: true, sessionWasAutoStarted: true,
                                        enginePaused: false)
-        if case .pause(let because) = paused {
+        if case .pause(_, let because) = paused {
             expect(because == mediaScore.explanation, "pause explanation carries the score's reason", &problems)
         } else {
             problems.append("expected .pause once the score dropped and min run dwell had passed, got \(paused)")

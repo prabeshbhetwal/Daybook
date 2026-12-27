@@ -744,6 +744,8 @@ extension SessionStore {
         if engine.store.pomodoroAutoStartBreak && canTakeBreak && !engine.isHandedOff {
             onPomodoroWorkDoneAutoBreak?()
             startPomodoroBreak()
+            // Nothing is shown for this one, so it is said.
+            if isOnBreak { onAnnounce?("Pomodoro complete. Your break has started.") }
             return
         }
         deliverPomodoroWorkDonePrompt(pomo)

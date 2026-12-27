@@ -66,7 +66,8 @@ struct DayStorySessionPresentation: Equatable {
         return DayStorySessionPresentation(
             liveStatus: showsLiveState
                 ? (store.pendingAway != nil ? "awaiting your decision"
-                    : store.isPaused ? "paused" : "running now") : nil,
+                    : store.isPaused ? "paused"
+                    : store.isHandedOff ? "handed off" : "running now") : nil,
             threadSummary: showsLiveState && isActiveThread ? store.threadSummaryLine : nil,
             pauseTitle: store.isAway ? "I'm Back" : store.isPaused ? "Resume" : "Pause",
             canControl: canControl)

@@ -64,14 +64,12 @@ extension SelfTest {
                     problems.append("\(label) + \(event): negative totalPaused")
                 }
                 if before == .idle, engine.state != .idle {
-                    // Only launch, a work activation, or an explicit reset may
-                    // start a session from idle.
+                    // Only launch or an explicit reset may start a session
+                    // from idle. One look at a work app may not.
                     let allowed: Bool
                     switch event {
                     case .launch, .resetSession:
                         allowed = true
-                    case .appActivated(let bundleID, _):
-                        allowed = engine.categories.category(for: bundleID) == .work
                     default:
                         allowed = false
                     }
