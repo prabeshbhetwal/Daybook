@@ -6,6 +6,7 @@ enum Pro147AgentsChecks: CheckSuite {
     static var tests: [(String, () -> [String])] {
         var checks: [(String, () -> [String])] = [
             ("A connected tool at work in another app counts as time at once with you", connectedToolAlongside),
+            ("A second agent still counts while another's app is in front", twoAgentsAtOnce),
             ("A resumed coding session is followed again; late events still are not", resumedSession),
             ("Once a hook says the agent works, only three quiet minutes stay yours", shortQuietIsYours),
             ("Count with my time leaves no minute of an agent run to nobody", countedQuietIsWhole),
@@ -46,8 +47,8 @@ enum Pro147AgentsChecks: CheckSuite {
         let model: AgentActivityModel
 
         /// One hook event from a connected tool, stamped now.
-        func hook(_ type: AgentEventType) {
-            model.ingest(Pro147AgentsChecks.event(type, at: rig.clock.value))
+        func hook(_ type: AgentEventType, session: String = "session-1") {
+            model.ingest(Pro147AgentsChecks.event(type, at: rig.clock.value, session: session))
         }
     }
 
@@ -106,6 +107,42 @@ enum Pro147AgentsChecks: CheckSuite {
             }
             let inside = AgentLane.together(rig.engine.runningAgentSpans ?? [])
             expect(inside == together, "time inside the agent's own app stays yours, got \(inside - together) s more",
+                   &problems)
+            return problems
+        }
+    }
+
+    /// Two connected tools at once: only the one whose app is in front is yours.
+    private static func twoAgentsAtOnce() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            guard let desk = makeDesk() else { return ["could not create isolated preferences"] }
+            let rig = desk.rig
+            defer { rig.close() }
+            rig.activate(terminal)
+            desk.hook(.working, session: "terminal-run")
+            rig.run(10)
+            rig.activate(editor)
+            desk.hook(.working, session: "editor-run")
+            // The editor's own tool nearly always has the newest event.
+            rig.run(600) { second in
+                if second % 30 == 0 { desk.hook(.working, session: "terminal-run") }
+                if second % 30 == 1 { desk.hook(.working, session: "editor-run") }
+            }
+            let first = AgentLane.together(rig.engine.runningAgentSpans ?? [])
+            expect((510...600).contains(first),
+                   "ten minutes in one tool's app with another at work is about ten minutes at once, got \(first) s", &problems)
+
+            // Both in the background now, taking turns.
+            rig.activate(browser)
+            rig.run(300) { second in
+                if second.isMultiple(of: 60) { desk.hook(.working, session: "terminal-run") }
+                if second % 60 == 30 { desk.hook(.working, session: "editor-run") }
+            }
+            let spans = rig.engine.runningAgentSpans ?? []
+            let more = AgentLane.together(spans) - first
+            expect((240...340).contains(more), "agents taking turns leave no gaps, got \(more) s of 300 more", &problems)
+            expect(Set(spans.map(\.app)) == [terminal], "one run stays under the app it began in, got \(spans.map(\.app))",
                    &problems)
             return problems
         }
