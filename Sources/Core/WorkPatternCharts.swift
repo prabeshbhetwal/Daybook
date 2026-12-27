@@ -40,10 +40,10 @@ extension WorkPatterns {
         var weekdayHours: [[TimeInterval]]
         var stretches: [StretchBin]
 
-        /// Focus on a typical day that has any. Finished days only, unless
-        /// today is all there is.
+        /// Focus on a typical finished day that has any. nil until there is
+        /// one: part of a day is not an average.
         var focusPerDay: TimeInterval? {
-            Self.average(days.filter { !$0.isToday }) ?? Self.average(days)
+            Self.average(days.filter { !$0.isToday })
         }
 
         /// How the last five finished working days compare with the five

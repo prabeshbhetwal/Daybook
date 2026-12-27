@@ -335,6 +335,9 @@ struct WeekFocusMap: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Self.weekday(index, short: false))
                     .accessibilityValue(DurationText.spoken(in: Self.reading(seconds)))
+                    // The hours are on hover for a pointer; VoiceOver reads
+                    // them from More Content.
+                    .accessibilityCustomContent("By hour", DurationText.spoken(in: Self.hourReading(seconds)))
                 }
                 HStack(spacing: Tokens.Space.s) {
                     Color.clear.frame(width: Self.nameWidth, height: 1)
@@ -373,6 +376,13 @@ struct WeekFocusMap: View {
             return "No focus recorded"
         }
         return "\(DurationText.compact(seconds.reduce(0, +))) focus, most at \(WorkPatterns.clockHourLabel(hour))"
+    }
+
+    private static func hourReading(_ seconds: [TimeInterval]) -> String {
+        let hours = seconds.indices.filter { seconds[$0] > 0 }
+        guard !hours.isEmpty else { return "No focus recorded" }
+        return hours.map { "\(WorkPatterns.clockHourLabel($0)) \(DurationText.compact(seconds[$0]))" }
+            .joined(separator: ", ")
     }
 
     /// The name of Monday (0) to Friday (4). 1 January 2001 was a Monday.

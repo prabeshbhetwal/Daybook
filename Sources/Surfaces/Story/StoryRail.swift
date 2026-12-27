@@ -110,8 +110,8 @@ struct StoryRail: View {
         .onChange(of: day == nil ? TodayNoteOffers.cause(store: store, usable: notesUsable) : nil, initial: true) {
             if day == nil { noteOffers = TodayNoteOffers(store: store, usable: notesUsable) }
         }
-        .onChange(of: day == nil && store.isToday ? store.evidenceRevision : nil, initial: true) { _, revision in
-            if revision != nil { bestHours = store.workPatternsSnapshot().windows.strongest }
+        .onChange(of: day == nil && store.isToday ? store.bestHoursCause : nil, initial: true) { _, cause in
+            if cause != nil { bestHours = store.workPatternsSnapshot().windows.strongest }
         }
         .onAppear { arrangement.synchronise(settings.storyTileOrder) }
         .onChange(of: shownTiles.count) { _, count in

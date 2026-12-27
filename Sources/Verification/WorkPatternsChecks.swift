@@ -47,6 +47,8 @@ enum WorkPatternsChecks: CheckSuite {
         ("One long evening is not named as the best hours", oneEveningIsNotAHabit),
         ("A continued session counts once, as History counts it", threadsCountOnce),
         ("A break length needs several chosen breaks", breakLengthNeedsBreaks),
+        ("A stretch or break over midnight counts once", midnightSplitsNothing),
+        ("An experiment leaves out the same sessions as the pause rate", experimentUsesTheRateRule),
     ]
 
     private static func oneEveningIsNotAHabit() -> [String] {
@@ -124,6 +126,47 @@ enum WorkPatternsChecks: CheckSuite {
         return problems
     }
 
+    private static func midnightSplitsNothing() -> [String] {
+        var problems: [String] = []
+        let days = recentWorkingDays(count: 3, now: calendar.date(from: DateComponents(
+            year: 2023, month: 11, day: 15, hour: 16))!)
+        let bounds = WorkPatterns.dayBounds(for: days, calendar: calendar)
+        let start = days[1].addingTimeInterval(-20 * 60), end = days[1].addingTimeInterval(20 * 60)
+        let focus = SessionRecord(name: "", workType: .deepWork, start: start, end: end,
+                                  workSeconds: 2_400, pausedSpans: [])
+        let rest = SessionRecord(name: "Break", workType: .breakTime, start: start, end: end,
+                                 workSeconds: 0, breakOrigin: .started)
+        let stretches = WorkPatterns.uninterruptedStretches(focus, days: Set(days), bounds: bounds, calendar: calendar)
+        expect(stretches == [2_400], "one 40-minute stretch, got \(stretches)", &problems)
+        let suggestion = WorkPatterns.suggestions(records: [focus, rest], days: Set(days), bounds: bounds, calendar: calendar)
+        expect(suggestion.recordedBreakCount == 1 && suggestion.medianBreakSeconds == 2_400,
+               "one 40-minute break, got \(suggestion.recordedBreakCount) of \(String(describing: suggestion.medianBreakSeconds))", &problems)
+        let clipped = WorkPatterns.uninterruptedStretches(focus, days: Set([days[0]]), bounds: bounds, calendar: calendar)
+        expect(clipped == [1_200], "a day outside the span is left out, got \(clipped)", &problems)
+        return problems
+    }
+
+    private static func experimentUsesTheRateRule() -> [String] {
+        var problems: [String] = []
+        let days = recentWorkingDays(count: 2, now: calendar.date(from: DateComponents(
+            year: 2023, month: 11, day: 15, hour: 16))!)
+        let bounds = WorkPatterns.dayBounds(for: days, calendar: calendar)
+        let mixed = UUID()
+        func record(_ hour: Int, thread: UUID, known: Bool) -> SessionRecord {
+            let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: days[0])!
+            return SessionRecord(name: "", workType: .deepWork, start: start, end: start.addingTimeInterval(1_800),
+                                 workSeconds: known ? 1_800 : 1_200, threadID: thread, pausedSpans: known ? [] : nil)
+        }
+        let records = [record(9, thread: mixed, known: true), record(10, thread: mixed, known: false),
+                       record(11, thread: UUID(), known: true)]
+        let rate = WorkPatterns.rate(records: records, days: days, bounds: bounds, hourRange: nil, calendar: calendar)
+        let metrics = WorkPatterns.metrics(records: records, days: days, calendar: calendar)
+        expect(metrics.trustedFocusSeconds == rate.focusSeconds && metrics.trustedThreads == rate.trustedSessionCount
+               && metrics.trustedPauseCount == rate.interruptionCount && rate.focusSeconds == 1_800,
+               "experiment \(metrics) and rate \(rate) should count the same sessions", &problems)
+        return problems
+    }
+
     private static func chartsAddUp() -> [String] {
         var problems: [String] = []
         guard let harness = makeHarness() else { return ["memory defaults suite failed"] }
@@ -164,7 +207,7 @@ enum WorkPatternsChecks: CheckSuite {
         let idle = charts([day(0, 4), day(1, 0), day(2, 1, today: true)])
         expect(idle.focusPerDay == 4 * 3_600, "a day without focus is not averaged in, got \(String(describing: idle.focusPerDay))", &problems)
         expect(idle.focusPerDayChange == nil, "two days are not a trend", &problems)
-        expect(charts([day(0, 1, today: true)]).focusPerDay == 3_600, "today counts when it is all there is", &problems)
+        expect(charts([day(0, 1, today: true)]).focusPerDay == nil, "part of a day is not an average", &problems)
         expect(charts([day(0, 0)]).focusPerDay == nil, "no focus has no average", &problems)
         return problems
     }

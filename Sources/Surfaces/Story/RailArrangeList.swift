@@ -39,17 +39,39 @@ struct RailArrangeList: View {
     static var rowHeight: CGFloat { 46.zoomed }
     private static var stride: CGFloat { rowHeight + Tokens.Space.s }
 
-    private var landing: Int? {
-        held.map {
-            StoryTileKind.landing(from: $0.start, offset: Double($0.offset),
-                                  stride: Double(Self.stride), count: kinds.count)
-        }
+    private func landing(from start: Int, offset: CGFloat) -> Int {
+        StoryTileKind.landing(from: start, offset: Double(offset),
+                              stride: Double(Self.stride), count: kinds.count)
     }
 
     var body: some View {
-        let landing = self.landing
+        ScrollViewReader { scroller in
+            list
+                // On a short window the next place can be out of sight, and a
+                // held card cannot be let go to scroll to it.
+                .onChange(of: held.map { landing(from: $0.start, offset: $0.offset) }) { old, new in
+                    guard let new, let from = old ?? held?.start, new != from else { return }
+                    let next = min(max(new + (new > from ? 1 : -1), 0), kinds.count - 1)
+                    withAnimation(settle) { scroller.scrollTo(Place(index: next)) }
+                }
+        }
+    }
+
+    /// Names a place in the list, whichever card is in it.
+    private struct Place: Hashable { let index: Int }
+
+    private var list: some View {
+        let landing = held.map { self.landing(from: $0.start, offset: $0.offset) }
         let order = held.map { StoryTileKind.placing($0.kind, at: landing ?? $0.start, among: kinds, in: kinds) } ?? kinds
-        ZStack(alignment: .top) {
+        return ZStack(alignment: .top) {
+            // The cards are drawn at an offset, which scrolling cannot find,
+            // so each place also has a clear mark in the layout.
+            VStack(spacing: Tokens.Space.s) {
+                ForEach(kinds.indices, id: \.self) { index in
+                    Color.clear.frame(height: Self.rowHeight).id(Place(index: index))
+                }
+            }
+            .accessibilityHidden(true)
             if let landing {
                 RoundedRectangle(cornerRadius: StoryStyle.tileRadius, style: .continuous)
                     .fill(StoryStyle.action.opacity(0.12))
@@ -196,9 +218,12 @@ struct RailArrangeList: View {
                 }
                 NSCursor.closedHand.set()
             }
-            .onEnded { _ in
+            .onEnded { value in
                 NSCursor.openHand.set()
-                guard !isCancelled, let held, held.kind == kind, let landing else { return }
+                guard !isCancelled, let held, held.kind == kind else { return }
+                // Where it was let go, not the last movement before that: a
+                // quick drop can cross into another place in between.
+                let landing = self.landing(from: held.start, offset: value.translation.height)
                 self.held = nil
                 guard landing != held.start else { return }
                 place(kind, landing)

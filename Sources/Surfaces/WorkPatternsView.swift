@@ -123,7 +123,8 @@ struct WorkPatternsView: View {
         return [
             Figure(symbol: "target", title: "Focus per day",
                    value: charts.focusPerDay.map(DurationText.compact) ?? "–",
-                   note: charts.focusPerDayChange.map(changeNote) ?? "on days with focus"),
+                   note: charts.focusPerDay == nil ? "after your first full day"
+                       : charts.focusPerDayChange.map(changeNote) ?? "on days with focus"),
             Figure(symbol: "sun.max", title: "Best hours",
                    value: snapshot.windows.strongest?.title ?? "Not yet",
                    note: snapshot.windows.strongest.map {
@@ -186,7 +187,8 @@ struct WorkPatternsView: View {
         let window = snapshot.windows.strongest
         return InsightCard(title: "Time of Day", help: [
             HelpEntry("Bars", "All the focus recorded in each clock hour over these \(Self.span) working days."),
-            HelpEntry("Best hours", "The two neighbouring hours with the most focus. "
+            HelpEntry("Best hours", "Your busiest two hours in a row with focus on at least "
+                      + "\(WorkPatterns.minimumWorkingDaysWithFocus) working days. "
                       + (window?.sentence ?? snapshot.windows.withheldReason ?? ""))
         ]) {
             Self.hourBars(snapshot.windows.hourFocusSeconds,
@@ -408,7 +410,8 @@ struct WorkPatternsView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(DurationText.spoken(in: review.sentence))
+        .accessibilityLabel(DurationText.spoken(
+            in: "Typical stretch \(stretch(before)) before, \(stretch(during)) during. \(review.sentence)"))
     }
 
     private static func lengthsAtStart(_ baseline: WorkPatterns.SettingsBaseline) -> String {

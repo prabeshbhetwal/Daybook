@@ -667,11 +667,12 @@ enum WorkPatterns {
                 guard seenBreaks.insert(record.id).inserted else { continue }
                 let length = record.end.timeIntervalSince(record.start)
                 guard length.isFinite, length > 0, length <= 86_400 else { continue }
-                for day in days {
-                    guard let bound = bounds[day] else { continue }
-                    let clipped = min(record.end, bound.end).timeIntervalSince(max(record.start, bound.start))
-                    if clipped > 0 { breaks.append(clipped) }
+                // A break over midnight is still one break.
+                let taken = days.reduce(TimeInterval(0)) { total, day in
+                    guard let bound = bounds[day] else { return total }
+                    return total + max(0, min(record.end, bound.end).timeIntervalSince(max(record.start, bound.start)))
                 }
+                if taken > 0 { breaks.append(taken) }
                 continue
             }
             guard record.workType.countsAsFocus, seenFocus.insert(record.id).inserted else { continue }
@@ -724,16 +725,18 @@ enum WorkPatterns {
             cursor = max(cursor, span.end)
         }
         if record.end > cursor { ranges.append((cursor, record.end)) }
-        return ranges.flatMap { start, end -> [TimeInterval] in
+        return ranges.compactMap { start, end -> TimeInterval? in
             let low = max(start, interval?.start ?? start)
             let high = min(end, interval?.end ?? end)
-            guard high > low else { return [] }
-            guard let days else { return [high.timeIntervalSince(low)] }
-            return days.sorted().compactMap { day in
-                guard let bound = bounds[day] else { return nil }
-                let seconds = min(high, bound.end).timeIntervalSince(max(low, bound.start))
-                return seconds > 0 ? seconds : nil
+            guard high > low else { return nil }
+            guard let days else { return high.timeIntervalSince(low) }
+            // Only the days in the span count, but midnight between two of
+            // them does not end a stretch.
+            let seconds = days.reduce(TimeInterval(0)) { total, day in
+                guard let bound = bounds[day] else { return total }
+                return total + max(0, min(high, bound.end).timeIntervalSince(max(low, bound.start)))
             }
+            return seconds > 0 ? seconds : nil
         }
     }
 
@@ -755,11 +758,19 @@ enum WorkPatterns {
         var breakIDs = Set<UUID>()
         var stretches: [TimeInterval] = []
         var seenFocus = Set<UUID>()
-        for day in days {
-            guard let dayBounds = bounds[day] else { continue }
-            let clipStart = max(dayBounds.start, interval?.start ?? dayBounds.start)
-            let clipEnd = min(dayBounds.end, interval?.end ?? dayBounds.end)
-            guard clipEnd > clipStart else { continue }
+        let clips = days.compactMap { day -> (start: Date, end: Date)? in
+            guard let dayBounds = bounds[day] else { return nil }
+            let start = max(dayBounds.start, interval?.start ?? dayBounds.start)
+            let end = min(dayBounds.end, interval?.end ?? dayBounds.end)
+            return end > start ? (start, end) : nil
+        }
+        // The same rule as `rate`: one stretch with unknown pauses leaves its
+        // whole session out.
+        let untrusted = Set(relevant.filter { record in
+            record.workType.countsAsFocus && trustedSpans(record) == nil
+                && clips.contains { record.workSeconds(in: $0) > 0 }
+        }.map(\.threadID))
+        for (clipStart, clipEnd) in clips {
             var dayFocus: TimeInterval = 0
             for record in relevant where record.end > clipStart && record.start < clipEnd {
                 if record.workType.isBreak {
@@ -769,12 +780,10 @@ enum WorkPatterns {
                 guard record.workType.countsAsFocus else { continue }
                 let seconds = record.workSeconds(in: (clipStart, clipEnd))
                 dayFocus += seconds
-                if trustedSpans(record) != nil {
+                if let spans = trustedSpans(record), !untrusted.contains(record.threadID) {
                     if seconds > 0 { trustedThreads.insert(record.threadID) }
                     trustedFocus += seconds
-                    trustedPauses += trustedSpans(record)?.filter {
-                        $0.start >= clipStart && $0.start < clipEnd
-                    }.count ?? 0
+                    trustedPauses += spans.filter { $0.start >= clipStart && $0.start < clipEnd }.count
                 }
                 if seenFocus.insert(record.id).inserted {
                     stretches.append(contentsOf: uninterruptedStretches(
