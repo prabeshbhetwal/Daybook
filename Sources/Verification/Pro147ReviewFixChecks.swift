@@ -407,7 +407,7 @@ enum Pro147ReviewFixChecks: CheckSuite {
         MainActor.assumeIsolated {
             var problems: [String] = []
             /// The Mac's clock set by hand: only the wall moves.
-            func run(_ label: String, _ body: (ActivityEvidenceStoreChecks.Rig, (Int) -> Void, (TimeInterval) -> Void) -> Void) {
+            @MainActor func run(_ label: String, _ body: (ActivityEvidenceStoreChecks.Rig, (Int) -> Void, (TimeInterval) -> Void) -> Void) {
                 guard let r = ActivityEvidenceStoreChecks.rig(session: true, tracker: true, countsInput: true) else {
                     problems.append("could not create isolated preferences")
                     return

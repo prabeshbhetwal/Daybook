@@ -78,7 +78,7 @@ enum Pro147AutomaticReviewChecks: CheckSuite {
     private static func readingKeepsTheHold() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
-            func stoppedInXcode() -> BreakStoreChecks.Fixture? {
+            @MainActor func stoppedInXcode() -> BreakStoreChecks.Fixture? {
                 guard let f = BreakStoreChecks.make(prepare: BreakStoreChecks.autoRunning) else { return nil }
                 f.engine.transition(on: .appActivated(bundleID: xcode, name: "Xcode"))
                 f.store.stop()
