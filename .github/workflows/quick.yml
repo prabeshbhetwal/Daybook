@@ -44,7 +44,8 @@ jobs:
   quick:
     needs: pick
     runs-on: ${{ needs.pick.outputs.runner }}
-    timeout-minutes: 40
+    # The Intel pool compiles about half as fast.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Select the newest Xcode
