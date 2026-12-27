@@ -34,7 +34,9 @@ struct StoryQuietRun: Equatable {
         return DateInterval(start: earliest, end: max(earliest, latest))
     }
 
-    var id: String { moments.first?.id ?? "quiet" }
+    /// The oldest stretch names the run. The newest changes as today's run
+    /// grows, and an opened run folded itself shut each time it did.
+    var id: String { moments.min { $0.start < $1.start }?.id ?? "quiet" }
 
     /// What the collapsed row says. States each part only when it happened, so
     /// a run of pure gaps never claims app use and vice versa.

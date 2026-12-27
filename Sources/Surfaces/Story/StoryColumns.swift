@@ -165,10 +165,11 @@ struct ProjectedDayStoryColumn: View {
     }
 
     var body: some View {
-        // Expand all includes the measurement disclosure.
-        let expandable = (projection.summaryFacts.isEmpty ? [] : [Self.summaryKey])
-            + DayStory.expandableIDs(in: projection.chronology, fold: store.engine.store.quietFold,
-                                     hasMacAccount: store.macAccount(on: projection.date) != nil)
+        // Expand All opens the day's own cards. How it was measured is help
+        // text, and opens only from its own button.
+        let expandable = DayStory.expandableIDs(in: projection.chronology, fold: store.engine.store.quietFold,
+                                                hasMacAccount: store.macAccount(on: projection.date) != nil,
+                                                isExplained: { store.gapAnatomy(of: $0).isExplained })
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
             if let note = projection.integrityNote { IntegrityNotice(note) }
             if !store.isTrackingEnabled, Calendar.current.isDateInToday(projection.date) {

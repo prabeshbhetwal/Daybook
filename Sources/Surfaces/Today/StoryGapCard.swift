@@ -13,17 +13,18 @@ struct StoryGapCard: View {
     let onToggle: () -> Void
     @Environment(\.focusInterfaceDensity) private var density
 
-    /// Only a hole an event names unfolds, a rule Expand all can apply
-    /// without reading the log.
-    static func unfolds(_ reason: StoryGapReason) -> Bool {
+    /// A hole an event names unfolds, and so does an idle one that carries
+    /// lock or display events. The card and Expand All share the rule, so
+    /// neither can open a card the other leaves shut. `isExplained` is read
+    /// only for an idle hole, the one case that needs the Mac's log.
+    static func unfolds(_ reason: StoryGapReason, isExplained: @autoclosure () -> Bool) -> Bool {
         if case .machine = reason { return true }
-        return false
+        return reason == .idle && isExplained()
     }
 
     /// Even a piece of a hole an away answer split keeps its name and so
-    /// unfolds, though its own stretch may be nothing recorded. An idle hole
-    /// that also carries lock or display events unfolds to show that anatomy.
-    private var canUnfold: Bool { Self.unfolds(reason) || (reason == .idle && anatomy.isExplained) }
+    /// unfolds, though its own stretch may be nothing recorded.
+    private var canUnfold: Bool { Self.unfolds(reason, isExplained: anatomy.isExplained) }
 
     var body: some View {
         let insets = StoryStyle.entryInsets(for: density)
