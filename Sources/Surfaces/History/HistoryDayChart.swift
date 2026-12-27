@@ -50,6 +50,23 @@ struct HistoryResultChart: View {
         return result
     }
 
+    /// The bars and their scale, both from the days drawn: a search can reach
+    /// back past the first bar.
+    struct Drawing {
+        let days: [Date]
+        let values: [Date: Value]
+        let peak: TimeInterval
+        let scale: String?
+    }
+
+    var drawing: Drawing {
+        let days = self.days
+        var drawn: [Date: Value] = [:]
+        for day in days { drawn[day] = values[day] }
+        return Drawing(days: days, values: drawn, peak: max(drawn.values.map(\.total).max() ?? 0, 1),
+                       scale: Self.scaleLabel(drawn))
+    }
+
     private var lastDay: Date { Self.lastDay(firstDay: firstDay, today: today, searched: searchedSpan) }
 
     /// A period's end is the start of the day after it.
@@ -71,15 +88,15 @@ struct HistoryResultChart: View {
     private var primaryColour: Color { Tokens.Palette.appUse }
 
     var body: some View {
-        let days = self.days
-        let peak = max(values.values.map(\.total).max() ?? 0, 1)
+        let drawing = self.drawing
+        let days = drawing.days
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Each day")
                     .font(Tokens.Typography.label)
                     .foregroundStyle(StoryStyle.supportingInk)
                 Spacer(minLength: Tokens.Space.s)
-                if let scale = Self.scaleLabel(values) {
+                if let scale = drawing.scale {
                     Text(durations: scale)
                         .font(Tokens.Typography.body.monospacedDigit())
                         .foregroundStyle(StoryStyle.supportingInk)
@@ -87,7 +104,7 @@ struct HistoryResultChart: View {
                 }
             }
             HStack(alignment: .bottom, spacing: days.count > 240 ? 0 : days.count > 120 ? 1 : 2.zoomed) { // zoom: fixed
-                ForEach(days, id: \.self) { day in bar(day, peak: peak) }
+                ForEach(days, id: \.self) { day in bar(day, peak: drawing.peak) }
             }
             .frame(height: Self.height, alignment: .bottom)
             HStack {
@@ -116,7 +133,7 @@ struct HistoryResultChart: View {
             .strokeBorder(Tokens.Colour.line, lineWidth: 1))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Each day")
-        .accessibilityValue(DurationText.spoken(in: spokenSummary))
+        .accessibilityValue(DurationText.spoken(in: spokenSummary(drawing.values)))
         // The bars are tap-only, so each day with a figure is also a button
         // of its own under the summary, reachable without a pointer.
         .accessibilityChildren {
@@ -199,7 +216,7 @@ struct HistoryResultChart: View {
         }
     }
 
-    private var spokenSummary: String {
+    private func spokenSummary(_ values: [Date: Value]) -> String {
         let used = values.filter { $0.value.total > 0 }
         guard let best = used.max(by: { $0.value.total < $1.value.total }) else { return "nothing recorded" }
         let count = used.count == 1 ? "1 day" : "\(used.count) days"
