@@ -230,10 +230,9 @@ extension SessionStore {
 
     // MARK: - Presentation helpers
 
-    var activeIntent: String {
-        let name = engine.sessionName
-        return name.allSatisfy(\.isWhitespace) ? "Focus session" : name
-    }
+    /// The running session's title: its name, or its category while it has
+    /// none, as its card on the timeline reads.
+    var activeIntent: String { activeWorkType.sessionTitle(named: engine.sessionName) }
 
     var isIdle: Bool { state == .idle }
     var isPaused: Bool { state.isPaused }

@@ -371,7 +371,9 @@ struct FocusHero: View {
                 .font(Tokens.Typography.rowTitle)
                 .fixedSize()
         }
-        ActivityChooser(store: store, intentFocused: intentFocused, compact: true) {
+        // The height of Start beside them; the panel's stacked form is taller.
+        ActivityChooser(store: store, intentFocused: intentFocused, compact: true,
+                        height: AccessibilityMetrics.minimumTargetSize) {
             performPrimaryAction()
         }
         // A text field's ideal width is not its placeholder's, so the row
@@ -383,7 +385,7 @@ struct FocusHero: View {
         // No visible "Work type" caption: between the activity and Start, a
         // named work type with its own symbol reads as what it is, and the
         // caption was the only 10pt step in the row.
-        WorkTypePicker(selection: $store.workType)
+        WorkTypePicker(selection: $store.workType, height: AccessibilityMetrics.minimumTargetSize)
         StartButton(title: "Start Focus", fills: false) { performPrimaryAction() }
             .fixedSize()
             .matchedGeometryEffect(id: "primary", in: primaryPill)
@@ -414,18 +416,16 @@ struct FocusHero: View {
             .transition(Tokens.Motion.transition(.opacity, reduceMotion: reduceMotion))
     }
 
-    private var liveSubtitle: String { Self.liveSubtitle(mode: mode, store: store) }
+    private var liveSubtitle: String { Self.liveSubtitle(store: store) }
 
     /// A running clock says "running" without a caption. A stopped one is
-    /// ambiguous, so paused, away and watching name themselves. The day's
+    /// ambiguous, so any other state names itself, in the words the session's
+    /// card uses (`SessionStatus`). The day's
     /// total for the activity is not here: this one-line row cut it short in
     /// a narrow window, so it sits on the running card in the story, which wraps.
-    static func liveSubtitle(mode: FocusSurfaceMode, store: SessionStore) -> String {
-        var parts: [String] = []
-        if mode == .paused || mode == .watching { parts.append(store.isAway ? "Away" : mode.primaryPrompt) }
-        if mode == .awaitingDecision { parts.append("Away question below") }
-        parts.append(store.activeWorkType.displayName)
-        return parts.joined(separator: " · ")
+    static func liveSubtitle(store: SessionStore) -> String {
+        let status = store.sessionStatus
+        return (status == .running ? "" : status.words + " · ") + store.activeSessionDetail
     }
 
     /// Labs: hand the session to the agent, or take it back. Only when the
@@ -671,7 +671,7 @@ struct FocusHero: View {
                     .lineLimit(2)
                     .multilineTextAlignment(compact ? .leading : .center)
                     .help(store.activeIntent)
-                Label(store.activeWorkType.displayName, systemImage: store.activeWorkType.symbolName)
+                Label(store.activeSessionDetail, systemImage: store.activeWorkType.symbolName)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                 LiveHeroThreadSummary(store: store, clock: store.clock, compact: compact)
@@ -1166,6 +1166,7 @@ private struct LiveHeroDisplayClock<Trailing: View>: View {
                         .accessibilityLabel(DurationText.spoken(in: lanes.replacingOccurrences(of: "<", with: "less than ")))
                     InfoMark(title: "Agent time",
                              entries: [HelpEntry("You, Agent and at once", AgentPresence.timeBreakdownExplanation)])
+                        .heldInTitleLine()
                 }
             }
             if !quiet, clock.isT3Working, clock.agentElapsed < 60 {

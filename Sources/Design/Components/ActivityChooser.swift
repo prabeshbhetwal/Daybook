@@ -14,6 +14,8 @@ struct ActivityChooser: View {
     @ObservedObject var store: SessionStore
     var intentFocused: FocusState<Bool>.Binding
     var compact = false
+    /// The field's height where a row sets one; nil takes the form's own.
+    var height: CGFloat? = nil
     /// When already presented inside a transient popover (such as the menu bar's
     /// New session popover or idle HeroCard), expand the chooser inline instead
     /// of stacking a second transient popover on top.
@@ -173,7 +175,7 @@ struct ActivityChooser: View {
         .onKeyPress(.return) { selectHighlighted() ? .handled : .ignored }
     }
 
-    private var fieldHeight: CGFloat { compact ? Tokens.Control.compactHeight : 38.zoomed }
+    private var fieldHeight: CGFloat { height ?? (compact ? Tokens.Control.compactHeight : 38.zoomed) }
 
     private func stepHighlight(by delta: Int) -> KeyPress.Result {
         let list = entries

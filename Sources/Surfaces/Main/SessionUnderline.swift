@@ -8,6 +8,7 @@ import SwiftUI
 struct SessionUnderline: View {
     @ObservedObject var store: SessionStore
     @FocusState private var intentFocused: Bool
+    @Environment(\.focusInterfaceDensity) private var density
 
     static func hasContent(_ store: SessionStore) -> Bool {
         FocusHero.underlineHasContent(store)
@@ -39,7 +40,7 @@ struct SessionUnderline: View {
                 }
             }
         }
-        .padding(.horizontal, Tokens.Space.xl)
+        .padding(.horizontal, StoryStyle.columnInsets(for: density).leading)
         .padding(.vertical, Tokens.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(StoryStyle.rail)
