@@ -407,8 +407,9 @@ enum Pro147AwayChecks: CheckSuite {
             }
         }
         // A driver that never reached a case would prove nothing about it.
-        expect(answers > 100 && laterAnswers > 20 && undos > 20 && relaunches > 100 && follows > 5
-               && ended > 10 && nights > 30,
+        let reached: [(Int, Int)] = [(answers, 100), (laterAnswers, 20), (undos, 20), (relaunches, 100),
+                                     (follows, 5), (ended, 10), (nights, 30)]
+        expect(reached.allSatisfy { $0.0 > $0.1 },
                "the days reach every case: \(answers) answers, \(laterAnswers) later, \(undos) undone, "
                + "\(relaunches) relaunches, \(follows) followed up, \(ended) ended asking, \(nights) past a day",
                &problems)
