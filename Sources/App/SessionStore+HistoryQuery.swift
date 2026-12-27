@@ -50,24 +50,31 @@ extension SessionStore {
     /// rescue, which checks its rebuilt text against it before committing.
     func parsedHistoryQuery(_ text: String) -> ParsedSearch {
         SearchQuery.parse(text, now: now(), calendar: periodCalendar, apps: historyAppNames,
-                          categories: WorkType.allCases)
+                          categories: WorkType.allCases, dayFirst: DateFormats.dayComesFirst())
     }
 
     /// Reads the text and sets the filter: the unread words search; the typed
     /// app or category stands for the menu's while it is typed.
     private func foldHistorySearch() {
         let parsed = parsedHistoryQuery(historySearchText)
+        let filter = historyFilter(for: parsed)
+        if historyParsedSearch != parsed { historyParsedSearch = parsed }
+        if historyFilter != filter { historyFilter = filter }
+    }
+
+    private func historyFilter(for parsed: ParsedSearch) -> HistoryFilter {
         var filter = HistoryFilter()
         filter.query = parsed.leftover
         filter.span = parsed.span
+        filter.pieces = parsed.pieces
         filter.noOverlap = parsed.noOverlap
         filter.weekdays = parsed.weekdays
         filter.minLength = parsed.minLength
         filter.maxLength = parsed.maxLength
+        filter.hours = parsed.hours
         filter.appBundleID = parsed.appBundleID ?? historyMenuApp
         filter.workType = parsed.workType ?? historyMenuWorkType
-        if historyParsedSearch != parsed { historyParsedSearch = parsed }
-        if historyFilter != filter { historyFilter = filter }
+        return filter
     }
 
     /// Removes every typed name of a kind. The parser reads only the first, so

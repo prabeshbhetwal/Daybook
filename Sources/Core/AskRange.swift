@@ -119,7 +119,7 @@ enum AskRange: Equatable, Sendable {
     }
 
     private static let weekdayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
-    private static let monthNames = ["january", "february", "march", "april", "may", "june", "july", "august",
+    static let monthNames = ["january", "february", "march", "april", "may", "june", "july", "august",
                                      "september", "october", "november", "december"]
 
     /// The name a word begins, at three letters or more: "aug", "sept", "tues".

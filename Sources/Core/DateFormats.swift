@@ -187,7 +187,7 @@ enum DateFormats {
     }
 
     /// Whether `locale` writes the day before the month in a short date.
-    private static func dayComesFirst(_ locale: Locale) -> Bool {
+    static func dayComesFirst(_ locale: Locale = .current) -> Bool {
         let pattern: String = localized("dMMM", locale: locale).dateFormat
         guard let day = pattern.firstIndex(of: "d"), let month = pattern.firstIndex(of: "M") else { return false }
         return day < month
