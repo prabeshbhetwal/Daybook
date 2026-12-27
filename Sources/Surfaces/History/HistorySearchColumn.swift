@@ -92,7 +92,7 @@ enum HistorySearchText {
     static func searchFacts(_ entries: [JournalEntry], runningMatches: Bool = false) -> [String] {
         let tally = HistoryTree.tally(entries)
         var facts: [String] = []
-        if tally.sessions > 0 { facts.append(tally.sessions == 1 ? "1 session" : "\(tally.sessions) sessions") }
+        if tally.sessions > 0 { facts.append(tally.sessions == 1 ? "1 session" : "\(DurationText.hoursText(tally.sessions)) sessions") }
         if tally.sessions > 1, tally.worked > 0 {
             facts.append("\(Tokens.duration(tally.worked / Double(tally.sessions))) per session")
         }
@@ -129,7 +129,7 @@ struct HistorySearchColumn: View {
             headline
             HistoryResultChart(firstDay: store.historyTop().firstDay, today: store.now(),
                                values: chartValues, isLens: lens != nil, appBundleID: lens?.bundleID,
-                               calendar: store.periodCalendar,
+                               calendar: store.periodCalendar, searchedSpan: store.historyFilter.span,
                                onPick: { day in navigation.revealHistory(target: JournalEntry.dayID(day), focus: nil) })
             HistorySearchList(store: store, navigation: navigation, entries: entries, lens: lens,
                               appName: appName, onTakeFocus: onTakeFocus)
