@@ -45,7 +45,8 @@ enum DayRecapChecks: CheckSuite {
     private static func peak() -> [String] {
         var problems: [String] = []
         let afternoon = DayRecap(input([], parts: [.morning: 3_600, .afternoon: 17_340])).peak
-        expect((afternoon?.label ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ") == "Afternoon, noon–5 pm" && afternoon?.focused == 17_340, "peak is \(String(describing: afternoon))", &problems)
+        let spoken = NoteDayPart.afternoon.label(locale: Locale(identifier: "en_AU")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        expect(afternoon?.label == NoteDayPart.afternoon.label() && spoken == "Afternoon, noon – 5 pm" && afternoon?.focused == 17_340, "peak is \(String(describing: afternoon))", &problems)
         expect(DayRecap(input([], parts: [.morning: 3_000, .afternoon: 3_100, .evening: 3_000, .night: 3_000])).peak == nil,
                "a part under 40% of the day is no peak", &problems)
         expect(DayRecap(input([], parts: [.morning: 30])).peak == nil, "under a minute is no peak", &problems)

@@ -478,16 +478,16 @@ enum Pro147GoalsChecks: CheckSuite {
         }
         let segments = [TimelineSegment(id: UUID(), bundleID: "a.player", appName: "Player", start: at(12), end: at(13, 30)),
                         TimelineSegment(id: UUID(), bundleID: "a.editor", appName: "Editor", start: at(13, 30), end: at(14, 30))]
-        func headline(_ spans: [DateInterval]) -> String? {
-            TimeOfDayChart.headline(Rhythm.blocks(segments: segments, day: midnight, now: at(23), calendar: calendar,
-                                                  focusSpans: spans) { block in
+        func blocks(_ spans: [DateInterval]) -> [RhythmBlock] {
+            Rhythm.blocks(segments: segments, day: midnight, now: at(23), calendar: calendar, focusSpans: spans) { block in
                 spans.reduce(0) { $0 + ($1.intersection(with: block)?.duration ?? 0) }
-            })
+            }
         }
-        let focused = headline([DateInterval(start: at(13, 30), end: at(14, 30))])
-        expect(focused?.hasPrefix("Most focus") == true && focused?.hasSuffix("Editor") == true,
-               "the headline read \(focused ?? "nothing")", &problems)
-        expect(headline([])?.hasSuffix("Player") == true, "with no focus the busiest app is not named", &problems)
+        let focused = blocks([DateInterval(start: at(13, 30), end: at(14, 30))])
+        expect(TimeOfDayChart.headline(focused)?.hasPrefix("Most focus") == true
+               && TimeOfDayChart.topApp(focused) == "Top app: Editor",
+               "the headline read \(TimeOfDayChart.headline(focused) ?? "nothing"), \(TimeOfDayChart.topApp(focused) ?? "no app")", &problems)
+        expect(TimeOfDayChart.topApp(blocks([])) == "Top app: Player", "with no focus the busiest app is not named", &problems)
         return problems
     }
 

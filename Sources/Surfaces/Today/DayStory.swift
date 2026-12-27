@@ -8,6 +8,10 @@ private struct FocusExpandsEntryDetailsKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct PickedSessionThreadKey: EnvironmentKey {
+    static let defaultValue: UUID? = nil
+}
+
 /// Which story rows are open. Owned by the column so the header's Expand all
 /// and the rows' own chevrons move the same set.
 final class StoryDisclosureState: ObservableObject {
@@ -53,6 +57,8 @@ struct DayStorySessionPresentation: Equatable {
     let threadSummary: String?
     let pauseTitle: String
     let canControl: Bool
+    /// The clock is running: the halo around the session's dot says so.
+    let clockRuns: Bool
 
     static func make(session: DaySession,
                      isCurrentStoryDay: Bool,
@@ -63,18 +69,23 @@ struct DayStorySessionPresentation: Equatable {
             && store.engine.state != .idle
             && isActiveThread
             && !store.hasUnresolvedAwayDecision
+        let status = store.sessionStatus
         return DayStorySessionPresentation(
-            liveStatus: showsLiveState
-                ? (store.pendingAway != nil ? "awaiting your decision"
-                    : store.isPaused ? "paused"
-                    : store.isHandedOff ? "handed off" : "running now") : nil,
+            liveStatus: showsLiveState ? status.words : nil,
             threadSummary: showsLiveState && isActiveThread ? store.threadSummaryLine : nil,
             pauseTitle: store.isAway ? "I'm Back" : store.isPaused ? "Resume" : "Pause",
-            canControl: canControl)
+            canControl: canControl,
+            clockRuns: showsLiveState && status == .running)
     }
 }
 
 extension EnvironmentValues {
+    /// The session the sidebar describes, so the day can mark its cards.
+    var pickedSessionThread: UUID? {
+        get { self[PickedSessionThreadKey.self] }
+        set { self[PickedSessionThreadKey.self] = newValue }
+    }
+
     /// Opens session entries on appearance. Carries the reader's preference,
     /// and the snapshot harness sets it to show an opened entry.
     var storyEntryInitiallyOpen: Bool {
@@ -111,6 +122,8 @@ struct DayStory: View {
     @Environment(\.storyEntryInitiallyOpen) private var entryInitiallyOpen
     @Environment(\.focusExpandsEntryDetails) private var expandsDetails
     @Environment(\.focusShowsTimelineLabels) private var showsTimes
+    @Environment(\.focusInterfaceDensity) private var density
+    @Environment(\.pickedSessionThread) private var pickedThread
 
     /// The gutter that carries the clock times, and the rule beside it.
     private var timeColumn: CGFloat { 62.zoomed }
@@ -264,7 +277,7 @@ struct DayStory: View {
                              isFirst: isFirst, isLast: isLast, bottomPadding: Tokens.Space.xs) {
                         Text(showsTimes ? change.title : time + " · " + change.title)
                             .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
-                            .padding(.vertical, 10.zoomed)
+                            .padding(.vertical, StoryStyle.openRowPadding(for: density))
                             .timingTip(time + " · " + change.title, change.reading.spoken)
                             .accessibilityLabel(time + ", " + change.title + ", " + change.reading.spoken)
                     }
@@ -328,12 +341,10 @@ struct DayStory: View {
                     }
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                     Spacer(minLength: Tokens.Space.xs)
-                    Image(systemName: "chevron.right")
-                        .font(Tokens.Typography.caption)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    StoryRowDuration(text: nil, isOpen: isOpen)
                 }
-                .padding(.vertical, 10.zoomed)
+                .padding(.vertical, StoryStyle.openRowPadding(for: density))
+                .padding(.trailing, StoryStyle.entryInsets(for: density).trailing)
                 .contentShape(Rectangle())
             }
             .buttonStyle(StoryPressStyle(hovers: true))
@@ -474,6 +485,7 @@ struct DayStory: View {
             let canStartNew = store.canStartNewSession(session)
             let canContinueSession = store.canContinue(session)
             let (origin, aiMark) = store.rowMarks(for: session)
+            let isPicked = session.threadID == pickedThread
             let isAnalysing = SessionEntryCard.isAnalysing(
                 session: session, isRunningLive: live.liveStatus != nil, phases: detail?.phases,
                 isPaused: store.isPaused, hasPendingAway: store.pendingAway != nil)
@@ -489,7 +501,8 @@ struct DayStory: View {
                 nextSteps: isOpen ? recordIDs.map { store.sessionMetadata(for: $0)?.nextStep } : [],
                 nextStepsBlocked: store.hasUnresolvedAwayDecision,
                 editorsOpen: noteFacts.editorsOpen, metadataError: noteFacts.error,
-                isHistory: isHistory, canRemove: canRemove, removeBlockReason: removeBlockReason,
+                isHistory: isHistory, isPicked: isPicked,
+                canRemove: canRemove, removeBlockReason: removeBlockReason,
                 pauseTitle: live.pauseTitle, canControl: live.canControl,
                 minimumRecorded: store.engine.store.minimumRecordedSession, origin: origin, aiMark: aiMark,
                 purposeOverrides: overrides,
@@ -506,7 +519,8 @@ struct DayStory: View {
                                   onManageAppCategory: manageAppCategory) { treeState, hasBranches in
                 storyRow(time: session.start,
                          tint: Tokens.Palette.workType(session.workType),
-                         dotSize: session.isRunning ? 13.zoomed : 11.zoomed,
+                         dotSize: live.clockRuns ? 13.zoomed : 11.zoomed,
+                         halo: session.isRunning ? live.clockRuns : nil,
                          isFirst: isFirst, isLast: isLast,
                          bottomPadding: hasBranches ? 2.zoomed : Tokens.Space.m) {
                     // Only rebuild a card when its visible facts change.
@@ -523,6 +537,7 @@ struct DayStory: View {
                                          // nor started again: it is already going.
                                          canStartNewSession: canStartNew,
                                          isOpen: isOpen,
+                                         isPicked: isPicked,
                                          liveStatus: live.liveStatus,
                                          isAnalysing: isAnalysing,
                                          threadSummary: live.threadSummary,
@@ -563,6 +578,7 @@ struct DayStory: View {
     private func storyRow<Content: View>(time: Date,
                                          tint: Color,
                                          dotSize: CGFloat,
+                                         halo: Bool? = nil,
                                          pin: StoryPin? = nil,
                                          isFirst: Bool,
                                          isLast: Bool,
@@ -576,10 +592,13 @@ struct DayStory: View {
               Text(Tokens.timeOfDayOnly(time))
                 .font(Tokens.Typography.body.monospacedDigit())
                 .foregroundStyle(StoryStyle.supportingInk)
-                .frame(width: timeColumn, height: DayStory.dotCentre * 2, alignment: .trailing)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.trailing, 6.zoomed)
+                .frame(width: timeColumn, height: rowCentre * 2, alignment: .trailing)
                 .accessibilityHidden(true)
             }
-            rail(tint: tint, dotSize: dotSize, pin: pin, isFirst: isFirst, isLast: isLast)
+            rail(tint: tint, dotSize: dotSize, halo: halo, pin: pin, isFirst: isFirst, isLast: isLast)
                 .frame(width: railColumn)
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -592,12 +611,14 @@ struct DayStory: View {
     /// rather than running into the page.
     /// Where every dot's centre sits below the row's top, and the line the
     /// time label is centred on.
-    static var dotCentre: CGFloat { 19.zoomed }
+    private var rowCentre: CGFloat { StoryStyle.rowCentre(for: density) }
 
-    private func rail(tint: Color, dotSize: CGFloat, pin: StoryPin? = nil,
+    /// `halo` is the ring around a session's dot while its clock runs: false
+    /// once it stops, nil for a row that never has one.
+    private func rail(tint: Color, dotSize: CGFloat, halo: Bool? = nil, pin: StoryPin? = nil,
                       isFirst: Bool, isLast: Bool) -> some View {
         GeometryReader { geometry in
-            let dotCentre = DayStory.dotCentre
+            let dotCentre = rowCentre
             ZStack(alignment: .top) {
                 Rectangle()
                     .fill(Tokens.Colour.line)
@@ -621,12 +642,15 @@ struct DayStory: View {
                         .background(Circle().fill(StoryStyle.canvas)
                             .frame(width: dotSize + 6.zoomed, height: dotSize + 6.zoomed))
                         .background {
-                            if dotSize >= 13.zoomed {
+                            if let halo {
                                 Circle().fill(tint.opacity(0.16))
                                     .frame(width: dotSize + 12.zoomed, height: dotSize + 12.zoomed)
+                                    .opacity(halo ? 1 : 0)
                             }
                         }
                         .offset(y: dotCentre - dotSize / 2)
+                        .animation(Tokens.Motion.animation(Tokens.Motion.swap, reduceMotion: reduceMotion),
+                                   value: halo)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -640,10 +664,11 @@ struct DayStory: View {
         if !isHistory && (projection?.isCurrentDay ?? store.isToday) {
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
                 Text(store.isTrackingEnabled
-                     ? "Start a focus session. App use is recorded either way."
+                     ? "Your day will appear here as you work. App use is recorded with or without a session."
                      : "No sessions yet today.")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
                 if store.state == .idle, !store.hasUnresolvedAwayDecision {
                     Button("Start Focus") { store.start() }
                         .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
@@ -686,6 +711,8 @@ struct SessionEntryCard: View {
     var canContinue = false
     var canStartNewSession = false
     let isOpen: Bool
+    /// The sidebar describes this session.
+    var isPicked = false
     var liveStatus: String?
     var isAnalysing = false
     var threadSummary: String?
@@ -731,7 +758,7 @@ struct SessionEntryCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onToggle) {
-                HStack(alignment: .top, spacing: Tokens.Space.s) {
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
                     VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                         Text(session.workType.sessionTitle(named: session.name))
                             .font(Tokens.Typography.rowTitle)
@@ -763,15 +790,16 @@ struct SessionEntryCard: View {
                         }
                         if let threadSummary {
                             Text(threadSummary)
-                                .font(Tokens.Typography.caption)
+                                .font(Tokens.Typography.body)
                                 .foregroundStyle(StoryStyle.supportingInk)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     Spacer(minLength: Tokens.Space.s)
-                    // The toolbar owns the live clock. Ended sessions keep their duration.
                     VStack(alignment: .trailing, spacing: Tokens.Space.xs) {
-                        duration
+                        // The toolbar owns the live clock: a live card keeps the slot alone.
+                        StoryRowDuration(text: liveStatus == nil ? Tokens.preciseDuration(session.worked) : nil,
+                                         isSession: true, isOpen: isOpen)
                         if let powerSummary, let reading = powerSummary.lastReading {
                             ViewThatFits(in: .horizontal) {
                                 Label(reading.spoken, systemImage: reading.symbolName)
@@ -831,8 +859,9 @@ struct SessionEntryCard: View {
         .background(StoryStyle.card,
                     in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous)
-            .strokeBorder(liveStatus != nil ? tint.opacity(0.30) : Tokens.Colour.line,
-                          lineWidth: liveStatus != nil ? 1.5.zoomed : 1))
+            .strokeBorder(isPicked ? Tokens.Colour.focus.opacity(0.55)
+                              : liveStatus != nil ? tint.opacity(0.30) : Tokens.Colour.line,
+                          lineWidth: isPicked || liveStatus != nil ? 1.5.zoomed : 1))
         .overlay(alignment: .leading) {
             Capsule()
                 .fill(tint)
@@ -842,6 +871,7 @@ struct SessionEntryCard: View {
                 .accessibilityHidden(true)
         }
         .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
         .contextMenu { RowContextMenu(items: menuItems, perform: perform) }
         // On the card, not the Remove button: the menu removes a closed card
         // too, and the button is not drawn until the card opens.
@@ -912,30 +942,13 @@ struct SessionEntryCard: View {
         }
     }
 
-    private var duration: some View {
-        HStack(alignment: .center, spacing: Tokens.Space.s) {
-            if liveStatus == nil {
-                Text(durations: Tokens.preciseDuration(session.worked))
-                    .contentTransition(.numericText())
-                    .font(Tokens.Typography.body.monospacedDigit())
-                    .foregroundStyle(StoryStyle.supportingInk)
-            }
-            // One glyph turned, as History's rows do: the two
-            // glyphs differ in width and moved the time beside them.
-            Image(systemName: "chevron.right")
-                .font(Tokens.Typography.caption)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .rotationEffect(.degrees(isOpen ? 90 : 0))
-        }
-    }
-
     /// Everything the closed card shows, in one sentence: the hidden duration
     /// button's figures are said here instead.
     private var accessibilityLabel: String {
         var parts = [session.workType.sessionTitle(named: session.name),
                      Self.spokenCategory(session.workType, aiMark: aiMark)]
         parts.append(session.isRunning
-                     ? "\(liveStatus ?? "running"), started \(Tokens.timeOfDayOnly(session.start))"
+                     ? "\((liveStatus ?? SessionStatus.running.words).lowercased()), started \(Tokens.timeOfDayOnly(session.start))"
                      : Tokens.timeRange(session.start, session.end))
         if let threadSummary { parts.append(threadSummary) }
         if liveStatus == nil { parts.append(Tokens.spent(session.worked)) }
@@ -947,6 +960,7 @@ struct SessionEntryCard: View {
     }
 
     @ViewBuilder private var detail: some View {
+        let insets = StoryStyle.entryInsets(for: density)
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if rename.isEditing, onRename != nil || onWorkType != nil {
                 inlineEditor
@@ -956,7 +970,7 @@ struct SessionEntryCard: View {
                 OriginMark(text: origin)
                 if let tree = chronologyTree, tree.categories.count > 1 {
                     Text("The rule names the session. The categories below show the apps you used.")
-                        .font(Tokens.Typography.caption)
+                        .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -988,8 +1002,8 @@ struct SessionEntryCard: View {
             }
             metadataDetail
         }
-        .padding(.horizontal, 15.zoomed)
-        .padding(.bottom, 13.zoomed)
+        .padding(.horizontal, insets.leading)
+        .padding(.bottom, insets.bottom)
     }
 
     /// The card's apps by category, when the store is there to name them.
@@ -1088,16 +1102,17 @@ struct SessionEntryCard: View {
                     Button("Add Note") {
                         metadataStore.beginNoteEditing(for: recordID)
                     }
-                    .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                    .buttonStyle(StoryLinkStyle())
                 }
                 if showsContinue, let onContinue {
+                    // It starts the clock, so it is a button among the links.
                     Button("Continue", action: onContinue)
-                        .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                        .buttonStyle(StoryActionStyle())
                         .help(ContinuationPolicy.explanation)
                         .accessibilityHint("Adds a stretch to the same session from now")
                 } else if canStartNewSession, let onStartNewSession {
                     Button("Start Again", action: onStartNewSession)
-                        .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                        .buttonStyle(StoryActionStyle())
                         .help("Starts a new session from now. The gap is not counted.")
                         .accessibilityHint("Starts a new session from now")
                 }
@@ -1197,34 +1212,14 @@ struct SessionEntryCard: View {
     private func workTypeChoices(_ pick: @escaping (WorkType) -> Bool) -> some View {
         ChipFlow(spacing: Tokens.Space.xs) {
             ForEach(WorkType.allCases) { type in
-                let isCurrent = type == session.workType
-                Button {
-                    guard !isCurrent else { return }
+                SessionCategoryChip(type: type, isCurrent: type == session.workType) {
                     if pick(type) {
                         rename.error = ""
                         rename.appliedCategory = true
                     } else {
                         rename.error = metadataStore?.correctionError ?? "Could not change category."
                     }
-                } label: {
-                    // The current kind is marked by a tick as well as its
-                    // tint, and drawn in the darker ink that reads on it.
-                    Label(type.displayName, systemImage: isCurrent ? "checkmark" : type.symbolName)
-                        .font(Tokens.Typography.caption)
-                        .padding(.horizontal, Tokens.Space.s)
-                        .padding(.vertical, Tokens.Space.xs)
-                        .background(isCurrent ? Tokens.Palette.workType(type).opacity(0.18)
-                                              : Tokens.Colour.elevated,
-                                    in: Capsule())
-                        .foregroundStyle(isCurrent ? AnyShapeStyle(StoryStyle.workTypeInk(type))
-                                                   : AnyShapeStyle(StoryStyle.supportingInk))
-                        .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.capsule))
-                .help(isCurrent ? "Current category: \(type.displayName)" : "Record this as \(type.displayName)")
-                .accessibilityLabel("Record this as \(type.displayName)")
-                .accessibilityAddTraits(isCurrent ? .isSelected : [])
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -187,12 +187,12 @@ enum ReviewNoteFactsChecks: CheckSuite {
     private static func figuresLine() -> [String] {
         var problems: [String] = []
         let met = NoteFacts.figuresLine(focused: 15_000, sessions: 3, goal: 14_400, goalCredit: 14_400)
-        expect(met == "4h 10m focus · goal met · 3 sessions", "met line wrong: \(met)", &problems)
+        expect(met == "4h 10m focus · 3 sessions\nGoal met", "met line wrong: \(met)", &problems)
         let missed = NoteFacts.figuresLine(focused: 5_400, sessions: 2, goal: 7_200, goalCredit: 5_400)
-        expect(missed == "1h 30m focus · 1h 30m towards 2h goal · 2 sessions", "missed line wrong: \(missed)", &problems)
+        expect(missed == "1h 30m focus · 2 sessions\n1h 30m towards 2h goal", "missed line wrong: \(missed)", &problems)
         // More focus than the goal, missed: the goal counts only focus with hands-on use.
         let short = NoteFacts.figuresLine(focused: 20_400, sessions: 4, goal: 14_400, goalCredit: 14_340)
-        expect(short == "5h 40m focus · 3h 59m towards 4h goal · 4 sessions", "short line wrong: \(short)", &problems)
+        expect(short == "5h 40m focus · 4 sessions\n3h 59m towards 4h goal", "short line wrong: \(short)", &problems)
         let none = NoteFacts.figuresLine(focused: 3_600, sessions: 1, goal: 0, goalCredit: 0)
         expect(none == "1h focus · 1 session", "no-goal line wrong: \(none)", &problems)
         return problems

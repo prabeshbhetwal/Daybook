@@ -21,7 +21,7 @@ enum ToolbarTitleFitChecks: CheckSuite {
                 return ["a second stretch should give the activity a day's total, got none"]
             }
 
-            let subtitle = FocusHero.liveSubtitle(mode: .running, store: store)
+            let subtitle = FocusHero.liveSubtitle(store: store)
             expect(!subtitle.contains(summary),
                    "the toolbar's one-line subtitle should not carry the day's total, got '\(subtitle)'",
                    &problems)

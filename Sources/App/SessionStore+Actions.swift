@@ -234,11 +234,9 @@ extension SessionStore {
 
     // MARK: - Presentation helpers
 
-    /// The running session's title, as its card in the day names it: its own
-    /// name, or its category.
-    var activeIntent: String {
-        engine.activeWorkType.sessionTitle(named: engine.sessionName)
-    }
+    /// The running session's title: its name, or its category while it has
+    /// none, as its card on the timeline reads.
+    var activeIntent: String { activeWorkType.sessionTitle(named: engine.sessionName) }
 
     var isIdle: Bool { state == .idle }
     var isPaused: Bool { state.isPaused }

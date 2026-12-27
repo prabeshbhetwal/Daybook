@@ -34,6 +34,8 @@ struct SessionCardSignature: Equatable {
     var editorsOpen: [Bool]
     var metadataError: String?
     var isHistory: Bool
+    /// The sidebar describes this session.
+    var isPicked = false
     var canRemove: Bool
     var removeBlockReason: String?
     var pauseTitle: String

@@ -42,6 +42,7 @@ struct StoryBreakRow: View, Equatable {
     @FocusState private var nameFocused: Bool
     @FocusState private var nameButtonFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.focusInterfaceDensity) private var density
 
     init(store: SessionStore, rest: RestEntry, receipt: AwayDecisionReceipt? = nil) {
         self.store = store
@@ -64,8 +65,13 @@ struct StoryBreakRow: View, Equatable {
             && lhs.renameUndoID == rhs.renameUndoID
     }
 
-    /// An unnamed break is already called one; only a name the user gave is
-    /// worth putting before the explanation.
+    /// The second line: when it happened and what it counts as.
+    static func detail(_ rest: RestEntry) -> String {
+        Tokens.timeRange(rest.start, rest.end) + " · Not counted as focus"
+    }
+
+    /// What VoiceOver reads. An unnamed break is already called one; only a
+    /// name the user gave is worth putting before the explanation.
     static func label(_ name: String) -> String {
         name.allSatisfy(\.isWhitespace) || name == "Break"
             ? "Recorded break, not counted as focus"
@@ -84,30 +90,38 @@ struct StoryBreakRow: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            HStack(spacing: Tokens.Space.m) {
-                Text(Self.label(rest.name))
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
+                VStack(alignment: .leading, spacing: 2.zoomed) {
+                    Text(name ?? "Break")
+                        .font(Tokens.Typography.label)
+                        .lineLimit(2)
+                    Text(Self.detail(rest))
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
+                .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Tokens.Space.s)
-                Text(durations: Tokens.preciseDuration(rest.length))
-                    .font(Tokens.Typography.body.monospacedDigit())
-                    .foregroundStyle(StoryStyle.supportingInk)
-                if canName, !nameDraft.isEditing { nameButton }
-                changeMenu
-                if receipt != nil { undoButton }
-                if let renameUndoID, !nameDraft.isEditing { renameUndoButton(renameUndoID) }
+                // Before the length, which ends in the column every row's does;
+                // held in, so their click areas do not push the title down.
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
+                    if canName, !nameDraft.isEditing { nameButton }
+                    changeMenu
+                    if receipt != nil { undoButton }
+                    if let renameUndoID, !nameDraft.isEditing { renameUndoButton(renameUndoID) }
+                }
+                .fixedSize()
+                .padding(.vertical, -Tokens.Space.s)
+                StoryRowDuration(text: Tokens.preciseDuration(rest.length))
             }
             if nameDraft.isEditing {
                 nameField
                     .transition(Tokens.Motion.transition(Tokens.Motion.unfold, reduceMotion: reduceMotion))
             }
         }
-        .padding(.horizontal, Tokens.Space.m)
-        .padding(.vertical, Tokens.Space.s)
+        .padding(StoryStyle.entryInsets(for: density))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Tokens.Colour.elevated,
-                    in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+        .background(StoryStyle.quietCard,
+                    in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
         .contextMenu { breakContextMenu }
         .onExitCommand { if nameDraft.isEditing { closeNameField() } }
         .accessibilityElement(children: .contain)
@@ -152,7 +166,7 @@ struct StoryBreakRow: View, Equatable {
                     .font(Tokens.Typography.label)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .accessibilityHidden(true)
-                TextField("Name it: dinner, a call, a walk", text: $nameDraft.text)
+                TextField("Name the break: dinner, a walk", text: $nameDraft.text)
                     .textFieldStyle(.plain)
                     .font(Tokens.Typography.body)
                     .onChange(of: nameDraft.text) { nameDraft.error = nil }

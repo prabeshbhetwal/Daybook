@@ -9,6 +9,7 @@ struct SessionUnderline: View {
     @ObservedObject var store: SessionStore
     var asksAwayQuestion = true
     @FocusState private var intentFocused: Bool
+    @Environment(\.focusInterfaceDensity) private var density
 
     static func hasContent(_ store: SessionStore, asksAwayQuestion: Bool = true) -> Bool {
         FocusHero.underlineHasContent(store, asksAwayQuestion: asksAwayQuestion)
@@ -40,7 +41,7 @@ struct SessionUnderline: View {
                 }
             }
         }
-        .padding(.horizontal, Tokens.Space.xl)
+        .padding(.horizontal, StoryStyle.columnInsets(for: density).leading)
         .padding(.vertical, Tokens.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(StoryStyle.rail)

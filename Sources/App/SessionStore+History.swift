@@ -182,9 +182,7 @@ extension SessionStore {
             if usage.containsUsage(in: DateInterval(start: selectedBounds.start,
                                                     end: selectedBounds.end),
                                                     before: accuracyEpoch) {
-                selectedDayIntegrityNote = "App use from before "
-                    + "\(Tokens.longDate(accuracyEpoch)) was kept as it was "
-                    + "and may include time when nobody was at the Mac."
+                selectedDayIntegrityNote = Self.olderAppUseNote(before: accuracyEpoch, onSameDay: false)
             } else {
                 selectedDayIntegrityNote = nil
             }

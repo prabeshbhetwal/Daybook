@@ -192,7 +192,7 @@ struct StoryLooseAppUse: View {
                     }
                 }
             } label: {
-                HStack {
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
                     VStack(alignment: .leading, spacing: 2.zoomed) {
                         Text("App use outside a session").font(Tokens.Typography.label)
                         Text(durations: subtitle)
@@ -205,12 +205,7 @@ struct StoryLooseAppUse: View {
                         }
                     }
                     Spacer(minLength: Tokens.Space.s)
-                    Text(durations: Tokens.preciseDuration(seconds))
-                        .font(Tokens.Typography.body.monospacedDigit())
-                    Image(systemName: "chevron.right")
-                        .font(Tokens.Typography.caption).foregroundStyle(StoryStyle.supportingInk)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .accessibilityHidden(true)
+                    StoryRowDuration(text: Tokens.preciseDuration(seconds), isOpen: open)
                 }
                 .padding(insets)
                 .contentShape(Rectangle())
@@ -253,7 +248,7 @@ struct StoryLooseAppUse: View {
                 .padding(.bottom, insets.bottom)
             }
         }
-        .background(StoryStyle.well.opacity(0.6),
+        .background(StoryStyle.quietCard,
                     in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
     }
 

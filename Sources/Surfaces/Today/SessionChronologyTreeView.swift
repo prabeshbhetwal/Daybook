@@ -123,8 +123,15 @@ struct SessionSpineTreeView: View {
     @ObservedObject var state: SessionTreeState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.focusInterfaceDensity) private var density
+
+    /// One indent for every level.
     private var branchColumn: CGFloat { 16.zoomed }
-    private var subBranchColumn: CGFloat { 14.zoomed }
+    /// From a category's row to its apps, so an app's icon stands under the
+    /// category's name and not left of its icon.
+    private var appIndent: CGFloat { 22.zoomed }
+    /// Every time in the tree ends where the session card's content does.
+    private var trailingInset: CGFloat { StoryStyle.entryInsets(for: density).trailing }
 
     var body: some View {
         let showChapters = state.filter == .all && tree.usesChapters
@@ -133,7 +140,7 @@ struct SessionSpineTreeView: View {
                 let entries = tree.chapterEntries
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                     let isLastEntry = index == entries.count - 1
-                    spineFrame(isLastBranch: isLastEntry) {
+                    spineFrame(isFirstBranch: index == 0, isLastBranch: isLastEntry) {
                         switch entry {
                         case .chapter(let chapter):
                             chapterSection(chapter)
@@ -146,14 +153,12 @@ struct SessionSpineTreeView: View {
                 let nodes = tree.filteredNodes(by: state.filter)
                 ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
                     let isLastBranch = index == nodes.count - 1
-                    spineFrame(isLastBranch: isLastBranch) {
+                    spineFrame(isFirstBranch: index == 0, isLastBranch: isLastBranch) {
                         nodeContent(node)
                     }
                 }
             }
         }
-        .padding(.top, 2.zoomed)
-        .padding(.bottom, Tokens.Space.m)
         .onAppear { state.seedIfNeeded(tree: tree, isHistory: isHistory) }
         .onChange(of: store.purposeOverrides, initial: true) { _, choices in
             state.reconcile(tree, choices: choices)
@@ -166,7 +171,10 @@ struct SessionSpineTreeView: View {
     /// Aligns one top-level tree row under the parent session card. In History,
     /// when no outer day spine continues below this session, drop the empty
     /// left clock/rail columns so deeply nested History days keep generous width.
-    private func spineFrame<Content: View>(isLastBranch: Bool, @ViewBuilder content: () -> Content) -> some View {
+    ///
+    /// The space above the first branch and below the last is inside their
+    /// frames, so the day's line runs through it unbroken.
+    private func spineFrame<Content: View>(isFirstBranch: Bool, isLastBranch: Bool, @ViewBuilder content: () -> Content) -> some View {
         let compactHistoryGutter = isHistory && !continuesOuterSpine
         return HStack(alignment: .top, spacing: 0) {
             if !compactHistoryGutter {
@@ -178,7 +186,7 @@ struct SessionSpineTreeView: View {
                 ZStack {
                     if continuesOuterSpine {
                         Rectangle()
-                            .fill(Tokens.Colour.line.opacity(0.75))
+                            .fill(Tokens.Colour.line)
                             .frame(width: 2.zoomed)
                     }
                 }
@@ -191,16 +199,19 @@ struct SessionSpineTreeView: View {
                     .accessibilityHidden(true)
             }
 
-            TreeBranchConnector(isLast: isLastBranch, elbowY: 15.zoomed,
-                                stroke: Tokens.Colour.line.opacity(0.6))
-                .frame(width: branchColumn)
-                .frame(maxHeight: .infinity)
-                .accessibilityHidden(true)
+            HStack(alignment: .top, spacing: 0) {
+                TreeBranchConnector(isLast: isLastBranch, elbowY: 15.zoomed)
+                    .frame(width: branchColumn)
+                    .frame(maxHeight: .infinity)
+                    .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 0) {
-                content()
+                VStack(alignment: .leading, spacing: 0) {
+                    content()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, isFirstBranch ? 2.zoomed : 0)
+            .padding(.bottom, isLastBranch ? Tokens.Space.m : 0)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -253,7 +264,8 @@ struct SessionSpineTreeView: View {
                         .foregroundStyle(.primary)
                 }
             }
-            .padding(.horizontal, 6.zoomed)
+            .padding(.leading, 6.zoomed)
+            .padding(.trailing, trailingInset)
             .padding(.vertical, 5.zoomed)
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
             .contentShape(Rectangle())
@@ -269,9 +281,8 @@ struct SessionSpineTreeView: View {
                 ForEach(Array(chapter.nodes.enumerated()), id: \.element.id) { idx, node in
                     let isLast = idx == chapter.nodes.count - 1
                     HStack(alignment: .top, spacing: 0) {
-                        TreeBranchConnector(isLast: isLast, elbowY: 15.zoomed,
-                                            stroke: Tokens.Colour.line.opacity(0.5))
-                            .frame(width: subBranchColumn)
+                        TreeBranchConnector(isLast: isLast, elbowY: 15.zoomed)
+                            .frame(width: branchColumn)
                             .frame(maxHeight: .infinity)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 0) {
@@ -361,7 +372,8 @@ struct SessionSpineTreeView: View {
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(.primary)
             }
-            .padding(.horizontal, 6.zoomed)
+            .padding(.leading, 6.zoomed)
+            .padding(.trailing, trailingInset)
             .padding(.vertical, 5.zoomed)
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
             .contentShape(Rectangle())
@@ -422,7 +434,8 @@ struct SessionSpineTreeView: View {
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
             }
-            .padding(.horizontal, 6.zoomed)
+            .padding(.leading, 6.zoomed)
+            .padding(.trailing, trailingInset)
             .padding(.vertical, 3.zoomed)
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
             .contentShape(Rectangle())
@@ -445,6 +458,7 @@ struct SessionSpineTreeView: View {
                 briefSwitchesBranch(for: block)
             }
         }
+        .padding(.leading, appIndent)
         .padding(.bottom, 4.zoomed)
     }
 
@@ -452,16 +466,15 @@ struct SessionSpineTreeView: View {
         let timing = Self.formatAppTiming(app)
         let duration = Tokens.preciseDuration(app.seconds)
         return HStack(alignment: .center, spacing: 0) {
-            TreeBranchConnector(isLast: isLast, elbowY: 13.zoomed,
-                                stroke: Tokens.Colour.line.opacity(isGlance ? 0.4 : 0.5))
-                .frame(width: subBranchColumn)
+            TreeBranchConnector(isLast: isLast, elbowY: 13.zoomed)
+                .frame(width: branchColumn)
                 .frame(maxHeight: .infinity)
                 .accessibilityHidden(true)
             HStack(spacing: Tokens.Space.xs) {
                 AppIcon(bundleID: app.bundleID, size: isGlance ? 14.zoomed : 15.zoomed, appName: app.appName)
                     .opacity(isGlance ? 0.85 : 1)
                 Text(app.appName)
-                    .font(isGlance ? Tokens.Typography.caption : Tokens.Typography.label)
+                    .font(Tokens.Typography.body)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: Tokens.Space.xs)
@@ -469,7 +482,8 @@ struct SessionSpineTreeView: View {
                     .font(Tokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
             }
-            .padding(.horizontal, 4.zoomed)
+            .padding(.leading, 4.zoomed)
+            .padding(.trailing, trailingInset)
             .padding(.vertical, isGlance ? 2.zoomed : 3.zoomed)
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
             .contentShape(Rectangle())
@@ -494,8 +508,8 @@ struct SessionSpineTreeView: View {
         let headerTitle = count == 1 ? "Quick glance" : "Quick glances · \(count) apps"
         let preview = Self.formatBriefSwitchPreview(allApps)
         return HStack(alignment: .top, spacing: 0) {
-            TreeBranchConnector(isLast: true, elbowY: 14.zoomed, stroke: Tokens.Colour.line.opacity(0.45))
-                .frame(width: subBranchColumn)
+            TreeBranchConnector(isLast: true, elbowY: 14.zoomed)
+                .frame(width: branchColumn)
                 .frame(maxHeight: .infinity)
                 .accessibilityHidden(true)
 
@@ -529,7 +543,8 @@ struct SessionSpineTreeView: View {
                             .font(Tokens.Typography.caption.monospacedDigit())
                             .foregroundStyle(StoryStyle.supportingInk)
                     }
-                    .padding(.horizontal, 4.zoomed)
+                    .padding(.leading, 4.zoomed)
+                    .padding(.trailing, trailingInset)
                     .padding(.vertical, 3.zoomed)
                     .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                     .contentShape(Rectangle())
@@ -572,8 +587,8 @@ struct SessionSpineTreeView: View {
         let total = glances.reduce(0) { $0 + $1.seconds }
         let title = glances.count == 1 ? "1 more app" : "\(glances.count) more apps"
         return HStack(alignment: .top, spacing: 0) {
-            TreeBranchConnector(isLast: true, elbowY: 12.zoomed, stroke: Tokens.Colour.line.opacity(0.35))
-                .frame(width: subBranchColumn)
+            TreeBranchConnector(isLast: true, elbowY: 12.zoomed)
+                .frame(width: branchColumn)
                 .frame(maxHeight: .infinity)
                 .accessibilityHidden(true)
             DisclosureGroup {
@@ -588,7 +603,7 @@ struct SessionSpineTreeView: View {
                 }
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(StoryStyle.supportingInk)
-                .padding(.trailing, 6.zoomed)
+                .padding(.trailing, trailingInset)
                 .padding(.vertical, 2.zoomed)
                 .contentShape(Rectangle())
                 .timingTip(title, Self.formatBriefSwitchPreview(glances))
@@ -613,7 +628,8 @@ struct SessionSpineTreeView: View {
                 .frame(height: 1) // zoom: fixed
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 6.zoomed)
+        .padding(.leading, 6.zoomed)
+        .padding(.trailing, trailingInset)
         .padding(.vertical, 6.zoomed)
         .timingTip("\(Tokens.preciseDuration(length)) not recorded", Self.formatSpan(start, end))
         .accessibilityElement(children: .ignore)
@@ -687,7 +703,6 @@ struct SessionSpineTreeView: View {
 private struct TreeBranchConnector: View {
     let isLast: Bool
     let elbowY: CGFloat
-    let stroke: Color
 
     var body: some View {
         GeometryReader { geo in
@@ -704,7 +719,7 @@ private struct TreeBranchConnector: View {
                                   control: CGPoint(x: x, y: y))
                 path.addLine(to: CGPoint(x: geo.size.width - 2.zoomed, y: y))
             }
-            .stroke(stroke, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round)) // zoom: fixed
+            .stroke(Tokens.Colour.line, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round)) // zoom: fixed
         }
     }
 }

@@ -56,7 +56,9 @@ struct PopoverPomodoroSection: View {
             Spacer(minLength: Tokens.Space.xs)
             HStack(spacing: Tokens.Space.xs) {
                 ZStack {
-                    FocusActionButton(title: "Start \(workMinutes)m", symbol: "play.fill") {
+                    // The length is in the line beside it.
+                    FocusActionButton(title: "Start", symbol: "play.fill",
+                                      spoken: "Start \(workMinutes)-minute Pomodoro") {
                         store.startPomodoro()
                     }
                     .disabled(!store.canStartPomodoro)

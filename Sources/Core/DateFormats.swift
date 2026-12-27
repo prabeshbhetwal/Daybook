@@ -100,6 +100,17 @@ enum DateFormats {
         return clock(hasDayPeriod(hourOnly.dateFormat) ? hourOnly : localized("jmm", locale: locale, in: .gmt), date)
     }
 
+    /// A window of whole hours in a sentence, a headline or a tip: "9 am – 11 am",
+    /// "5 am – noon", or "09:00 – 11:00" on a 24-hour clock. The one spelling
+    /// everywhere; `hourLabel`'s tight "9am" is for a chart's axis only.
+    static func wholeHourRange(_ start: Int, _ end: Int, locale: Locale = .current) -> String {
+        func edge(_ hour: Int) -> String {
+            let twelveHour = hasDayPeriod(localized("j", locale: locale, in: .gmt).dateFormat)
+            return hour == 12 && twelveHour ? "noon" : wholeHour(hour, locale: locale)
+        }
+        return "\(edge(start)) – \(edge(end))"
+    }
+
     /// "8:44 am – 3:56 pm", each time kept whole by `clockTime`.
     static func clockRange(_ start: Date, _ end: Date, locale: Locale = .current,
                            in timeZone: TimeZone? = nil) -> String {
@@ -122,9 +133,12 @@ enum DateFormats {
 
     // MARK: Days
 
-    /// "Wed, 11 Nov": a day in a list or on a chart.
+    /// "Wed 11 Nov": a day in a list or on a chart. A region that puts the
+    /// month first keeps its comma, "Wed, Nov 11".
     static func shortDay(_ date: Date, locale: Locale = .current, in timeZone: TimeZone? = nil) -> String {
-        localized("EEEdMMM", locale: locale, in: timeZone).string(from: date)
+        let text = localized("EEEdMMM", locale: locale, in: timeZone).string(from: date)
+        guard dayComesFirst(locale), let comma = text.range(of: ", ") else { return text }
+        return text.replacingCharacters(in: comma, with: " ")
     }
 
     /// "Saturday 22 August", for a title that names the day.

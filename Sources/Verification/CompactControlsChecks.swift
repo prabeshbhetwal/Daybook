@@ -641,7 +641,7 @@ enum CompactControlsChecks {
                 return ["Hosted Away grid did not expose its two editors and four native answers"]
             }
             let search = textFields.first { $0.placeholderString == "History search" } ?? textFields[0]
-            let reason = textFields.first { $0.placeholderString?.contains("Name it") == true }
+            let reason = textFields.first { $0.placeholderString?.contains("Name the break") == true }
                 ?? textFields[1]
             window.makeFirstResponder(search)
             dispatch(36, characters: "\r")

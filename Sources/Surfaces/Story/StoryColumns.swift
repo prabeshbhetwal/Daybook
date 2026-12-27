@@ -171,7 +171,7 @@ struct ProjectedDayStoryColumn: View {
                                                 hasMacAccount: store.macAccount(on: projection.date) != nil,
                                                 isExplained: { store.gapAnatomy(of: $0).isExplained })
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
-            if let note = projection.integrityNote { IntegrityNotice(note) }
+            if let note = projection.integrityNote { IntegrityNotice(note, isInformation: true) }
             if !store.isTrackingEnabled, Calendar.current.isDateInToday(projection.date) {
                 // Sessions are still logged, but nothing says which apps they
                 // were in. Said here, once, rather than left to be inferred
@@ -202,7 +202,7 @@ struct ProjectedDayStoryColumn: View {
                         .font(Tokens.Typography.body)
                         .fixedSize(horizontal: false, vertical: true)
                     if let openSettingsSection {
-                        Button("Review automation") { openSettingsSection(.activities) }
+                        Button("Review Automation") { openSettingsSection(.activities) }
                             .buttonStyle(StoryLinkStyle())
                     }
                 }

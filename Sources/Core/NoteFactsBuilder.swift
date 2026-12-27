@@ -139,19 +139,17 @@ extension NoteFacts {
                          namedSessions: min(input.sessionTotals.count, namedTotalLimit))
     }
 
-    /// "4h 10m focus · goal met · 3 sessions", or "5h 40m focus · 3h 59m
-    /// towards 4h goal · 4 sessions" when the goal was missed: the goal counts
+    /// "4h 10m focus · 3 sessions", then "Goal met" on a line of its own, or
+    /// "3h 59m towards 4h goal" when it was missed: the goal counts
     /// only focus with hands-on use, so a day can hold more focus than its goal
     /// and still miss it, and "goal missed" beside the larger figure read as a
-    /// fault. The goal part is left out when there is no goal.
+    /// fault. In one line it broke inside the goal's figures. The second line
+    /// is left out when there is no goal.
     static func figuresLine(focused: TimeInterval, sessions: Int, goal: TimeInterval,
                             goalCredit: TimeInterval) -> String {
-        var parts = ["\(DurationText.compact(focused)) focus"]
-        if goal > 0 {
-            parts.append(goalCredit >= goal ? "goal met"
-                         : "\(DurationText.compact(goalCredit)) towards \(DurationText.compact(goal)) goal")
-        }
-        parts.append(counted(sessions, "session"))
-        return parts.joined(separator: " · ")
+        let first = "\(DurationText.compact(focused)) focus · \(counted(sessions, "session"))"
+        guard goal > 0 else { return first }
+        return first + "\n" + (goalCredit >= goal ? "Goal met"
+            : "\(DurationText.compact(goalCredit)) towards \(DurationText.compact(goal)) goal")
     }
 }

@@ -88,7 +88,7 @@ enum WorkPatterns {
         var id: String { "\(startHour)-\(endHour)" }
 
         var title: String {
-            "\(WorkPatterns.clockHourLabel(startHour))–\(WorkPatterns.clockHourLabel(endHour))"
+            DateFormats.wholeHourRange(startHour, endHour)
         }
 
         var sentence: String {

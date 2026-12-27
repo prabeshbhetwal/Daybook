@@ -212,6 +212,16 @@ extension SessionStore {
         storyTimelineItems(on: selectedDay)
     }
 
+    /// A saved change says what it changed, so Undo is not pressed blind.
+    static func renamedTitle(_ name: String) -> String {
+        name.allSatisfy(\.isWhitespace) ? "Session name removed" : "Renamed to “\(name)”"
+    }
+
+    static func recategorisedTitle(_ name: String, to type: WorkType) -> String {
+        name.allSatisfy(\.isWhitespace) ? "Changed to \(type.displayName)"
+            : "“\(name)” changed to \(type.displayName)"
+    }
+
     func storyTimelineItems(on selectedDate: Date) -> [StoryTimelineItem] {
         guard let day = Calendar.current.dateInterval(of: .day, for: selectedDate) else { return [] }
         func clipped(_ range: DateInterval) -> DateInterval? {
@@ -294,7 +304,7 @@ extension SessionStore {
                 }
                 let title: String
                 switch correction.correction {
-                case .rename: title = "Session renamed"
+                case .rename(let name): title = Self.renamedTitle(name)
                 case .workType(.breakTime):
                     // The row replaces the break's own entry, so it carries the name.
                     if case .rest(let rest) = entry, !rest.name.isEmpty, rest.name != "Break" {
@@ -302,7 +312,10 @@ extension SessionStore {
                     } else {
                         title = "Recorded as a break"
                     }
-                case .workType(let type): title = "Changed to \(type.displayName)"
+                case .workType(let type):
+                    var name = ""
+                    if case .session(let session) = entry { name = session.name }
+                    title = Self.recategorisedTitle(name, to: type)
                 case .removed: title = correction.restructureTitle
                 }
                 // A session's notice stands when the correction was made. A

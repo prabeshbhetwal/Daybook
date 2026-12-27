@@ -517,13 +517,13 @@ enum Pro147AutomaticChecks: CheckSuite {
                 }
                 return nil
             }
-            expect(!FocusHero.liveSubtitle(mode: .running, store: store).contains("Handed off")
-                   && liveStatus() == "running now", "nothing says so before", &problems)
+            expect(!FocusHero.liveSubtitle(store: store).contains("Handed off")
+                   && liveStatus() == "Running now", "nothing says so before", &problems)
             store.engine.store.offersHandOff = true
             store.handOffToAgent()
-            let subtitle = FocusHero.liveSubtitle(mode: .running, store: store)
+            let subtitle = FocusHero.liveSubtitle(store: store)
             expect(subtitle.hasPrefix("Handed off · "), "the title bar names it, got \(subtitle)", &problems)
-            expect(liveStatus() == "handed off", "and the running card, got \(liveStatus() ?? "none")", &problems)
+            expect(liveStatus() == "Handed off", "and the running card, got \(liveStatus() ?? "none")", &problems)
             expect(SessionCommandState.Snapshot(store).isHandedOff, "and the Session menu knows", &problems)
             return problems
         }
