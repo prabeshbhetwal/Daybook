@@ -291,8 +291,11 @@ final class SessionStore: ObservableObject {
 
     /// Undo for an auto-started session: it stops and its record is discarded,
     /// because the app inventing a session is not a thing worth keeping.
-    /// Set by the coordinator so an undone session cannot immediately return.
+    /// Set by the coordinator, which learns from it.
     var onAutoSessionUndone: (() -> Void)?
+    /// Something changed by itself with no card to show it: the sentence a
+    /// screen reader should say. Set by the coordinator.
+    var onAnnounce: ((String) -> Void)?
 
     /// Time until the next break nudge, and whether one is overdue.
     var breakCountdown: TimeInterval {
@@ -355,6 +358,12 @@ final class SessionStore: ObservableObject {
     /// rolls back Pomodoro work credit, round resets, and log mutations cleanly.
     var pomodoroAwayUndoSnapshots: [UUID: PomodoroAwayUndoSnapshot] = [:]
     var pomodoroAwayUndoOrder: [UUID] = []
+    /// The reminder last shown, while its break is still due and it has no
+    /// answer. Its card leaves by itself; the menu bar goes on offering the
+    /// same answers.
+    @Published var pendingBreakPrompt: BreakPrompt?
+    /// It was answered somewhere, so its card can go.
+    var onBreakPromptAnswered: (() -> Void)?
     /// The planned time is up. True when the break-over HUD reached the
     /// screen; until then it is offered again each second.
     var onBreakOver: ((ActiveBreak) -> Bool)?
@@ -514,6 +523,10 @@ final class SessionStore: ObservableObject {
     /// call, a presentation — or a keep-awake app. Set by the coordinator from
     /// powerd's assertion list; the default is neither.
     var readWatching: () -> WatchDetector.Reading = { WatchDetector.Reading() }
+    /// Whether the person is in a call. Set by the coordinator from the
+    /// microphones and cameras in use; the default is no.
+    var readCall: () -> Bool = { false }
+    var callCache: (at: Date, value: Bool)?
     /// One reading for `workTraffic` and `workLoad`. Set by the coordinator;
     /// the default reads nothing, so checks never run `nettop`.
     var readWorkTraffic: (@escaping @MainActor (WorkTrafficReader.Reading?) -> Void) -> Void = { _ in }

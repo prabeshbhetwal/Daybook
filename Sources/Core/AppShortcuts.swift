@@ -32,6 +32,8 @@ enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
     case pauseOrResume
     case stepAway
     case takeBreak
+    case laterBreak
+    case skipBreak
     case stopSession
 
     // Pomodoro
@@ -59,7 +61,7 @@ enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
 
     var group: AppShortcutGroup {
         switch self {
-        case .startFocus, .pauseOrResume, .stepAway, .takeBreak, .stopSession:
+        case .startFocus, .pauseOrResume, .stepAway, .takeBreak, .laterBreak, .skipBreak, .stopSession:
             return .session
         case .togglePomodoro, .pausePomodoro:
             return .pomodoro
@@ -77,6 +79,8 @@ enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
         case .pauseOrResume: return "Pause or Resume"
         case .stepAway: return "Step Away"
         case .takeBreak: return "Take a Break, or End It"
+        case .laterBreak: return "Put Off the Break That Is Due"
+        case .skipBreak: return "Skip the Break That Is Due"
         case .stopSession: return "Stop"
         case .togglePomodoro: return "Start or End Pomodoro"
         case .pausePomodoro: return "Pause or Resume Pomodoro"
@@ -105,6 +109,8 @@ enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
         case .pauseOrResume: return AppShortcut(key: "p", modifiers: opt | cmd)
         case .stepAway: return AppShortcut(key: "a", modifiers: opt | cmd)
         case .takeBreak: return AppShortcut(key: "b", modifiers: opt | cmd)
+        case .laterBreak: return AppShortcut(key: "l", modifiers: opt | cmd)
+        case .skipBreak: return AppShortcut(key: "k", modifiers: opt | cmd)
         case .stopSession: return AppShortcut(key: "s", modifiers: opt | cmd)
         case .togglePomodoro: return AppShortcut(key: "t", modifiers: opt | cmd)
         case .pausePomodoro: return AppShortcut(key: "t", modifiers: shift | opt | cmd)
