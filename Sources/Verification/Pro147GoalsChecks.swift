@@ -44,9 +44,10 @@ enum Pro147GoalsChecks: CheckSuite {
         }
     }
 
-    /// A store whose app recording began `daysAgo` days before now.
+    /// A store whose app recording began `daysAgo` days before now, and held `recorded` when it opened.
     static func makeHarness(recordingSince daysAgo: Int = 0,
-                                    persistence existing: PersistenceStore? = nil) -> Harness? {
+                            persistence existing: PersistenceStore? = nil,
+                            recorded: [AppUsageSession] = []) -> Harness? {
         let suite = "fc-selftest-pro147-goals-\(UUID().uuidString)"
         guard let defaults = MemoryDefaults.suite(named: suite) else { return nil }
         let persistence = existing ?? PersistenceStore(defaults: defaults)
@@ -56,6 +57,7 @@ enum Pro147GoalsChecks: CheckSuite {
         let archive = SessionArchive(directory: directory, now: { clock.value })
         let usage = AppUsageArchive(directory: directory, now: { clock.value })
         clock.value = now
+        for session in recorded { _ = usage.record(session) }
         let engine = SessionEngine(store: persistence, archive: archive,
                                    ownBundleID: "com.example.self", schedulesDwell: false, now: { clock.value })
         let tracker = AppUsageTracker(archive: usage, ownBundleID: "com.example.self",
@@ -143,8 +145,10 @@ enum Pro147GoalsChecks: CheckSuite {
     private static func closedLimitsAreJudgedAgainOnce() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
-            guard let harness = makeHarness(recordingSince: 5) else { return ["could not create isolated defaults"] }
-            defer { harness.cleanUp() }
+            let suite = "fc-selftest-pro147-limits-\(UUID().uuidString)"
+            guard let defaults = MemoryDefaults.suite(named: suite) else { return ["could not create isolated defaults"] }
+            defer { MemoryDefaults.remove(named: suite) }
+            let persistence = PersistenceStore(defaults: defaults)
             func stored(_ target: DailyGoalTarget, _ kind: DailyGoalKind, _ met: Bool) -> DailyGoalResult {
                 DailyGoalResult(goalID: UUID(), target: target, kind: kind, amount: 600, counted: 0, met: met)
             }
@@ -152,11 +156,17 @@ enum Pro147GoalsChecks: CheckSuite {
                          stored(.app("com.example.unused"), .limit, true),
                          stored(.category("deepWork"), .target, false)]
             // Two days recorded whole, and the day recording began, which is not.
-            for offset in [-2, -3, -5] {
-                harness.usage.record(use("com.Example.Video", "Video", day(offset).addingTimeInterval(10 * 3_600), minutes: 45))
+            let recorded = [-2, -3, -5].map {
+                use("com.Example.Video", "Video", day($0).addingTimeInterval(10 * 3_600), minutes: 45)
             }
             let before = [key(-2): wrong, key(-3): Array(wrong.dropFirst()), key(-5): wrong]
-            harness.persistence.goalResultsByDay = before
+            // All of it is there before the store opens, as it is on the first launch after an update:
+            // opening is when the days are judged again.
+            persistence.goalResultsByDay = before
+            guard let harness = makeHarness(recordingSince: 5, persistence: persistence, recorded: recorded) else {
+                return ["could not open the store"]
+            }
+            defer { harness.cleanUp() }
             harness.store.recordGoalResultsIfNewDay()
 
             let after = harness.persistence.goalResultsByDay
@@ -171,11 +181,10 @@ enum Pro147GoalsChecks: CheckSuite {
 
             // A relaunch never looks again, whatever the days hold by then.
             harness.persistence.goalResultsByDay = before
-            guard let relaunched = makeHarness(recordingSince: 5, persistence: harness.persistence) else {
+            guard let relaunched = makeHarness(recordingSince: 5, persistence: persistence, recorded: recorded) else {
                 return problems + ["could not relaunch"]
             }
             defer { MemoryDefaults.remove(named: relaunched.suite) }
-            relaunched.usage.record(use("com.Example.Video", "Video", day(-2).addingTimeInterval(10 * 3_600), minutes: 45))
             relaunched.store.recordGoalResultsIfNewDay()
             expect(harness.persistence.goalResultsByDay == before, "closed days were judged a second time", &problems)
             expect(harness.persistence.goalResultsBeforeCorrection == [key(-2): wrong],
