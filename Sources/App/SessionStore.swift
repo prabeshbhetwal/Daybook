@@ -522,6 +522,8 @@ final class SessionStore: ObservableObject {
     /// How many session-days those searches looked at, and how many days' apps were added up.
     var historySearchLookCount = 0
     var historySearchDayUseCount = 0
+    /// How many days' and months' figures were put into those apps' totals.
+    var historySearchTotalsAddCount = 0
     /// The newest run of `warmHistorySearch`; an older one stops when it sees another.
     var historySearchWarmPass = 0
     var reviewEvidenceRevision: EvidenceRevision?

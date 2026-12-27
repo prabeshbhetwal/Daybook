@@ -6,6 +6,8 @@ import Foundation
 extension SessionStore {
     /// Sessions read in one go.
     static let historySearchWarmSlice = 25
+    /// Sessions looked at in one go, read already or not.
+    static let historySearchWarmReach = 250
     /// Between slices, so clicks and typing come first.
     private static let historySearchWarmPause: TimeInterval = 0.02
 
@@ -34,7 +36,7 @@ extension SessionStore {
         var dates: (day: Date, text: String)?
         var next = index
         var read = 0
-        while next < entries.count, read < Self.historySearchWarmSlice {
+        while next < entries.count, next - index < Self.historySearchWarmReach, read < Self.historySearchWarmSlice {
             let entry = entries[next]
             let before = historySearchTextBuildCount &+ historySearchAppReadCount
             _ = searchWords(of: entry, calendar: calendar, dates: &dates)
