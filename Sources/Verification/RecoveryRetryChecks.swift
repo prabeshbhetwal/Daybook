@@ -41,10 +41,12 @@ enum RecoveryRetryChecks: CheckSuite {
         let directory = SelfTest.scratchDirectory()
         let snapshot = directory.appendingPathComponent("app-usage.json")
         let journal = directory.appendingPathComponent("app-usage-journal.jsonl")
-        // A snapshot holding Gamma: recorded as a journal line, then compacted
-        // into the snapshot by the next launch.
-        AppUsageArchive(directory: directory, now: { base }).record(stretch(1_200, "Gamma"))
-        _ = AppUsageArchive(directory: directory, now: { base })
+        // A snapshot holding Gamma, with no journal beside it. A launch leaves a
+        // short journal where it is, so the snapshot is written here.
+        let envelope = SelfTest.UsageEnvelopeFixture(metadata: AppUsageMetadata(accurateFrom: base),
+                                                     sessions: [stretch(1_200, "Gamma")])
+        try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(envelope).write(to: snapshot)
         // Real journal lines for Alpha and Beta, written by the archive itself.
         let source = SelfTest.scratchDirectory()
         let writer = AppUsageArchive(directory: source, now: { base })
