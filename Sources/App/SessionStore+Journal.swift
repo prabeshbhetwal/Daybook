@@ -175,6 +175,11 @@ struct SearchJournalKey: Equatable {
     /// Without the beats, which say how an app was used and match no word.
     let evidence: SessionStore.EvidenceRevision
     let indexGeneration: Int
+
+    /// Equal while nothing but app use has moved.
+    var withoutAppUse: SearchJournalKey {
+        SearchJournalKey(filter: filter, evidence: evidence.withoutAppUse, indexGeneration: indexGeneration)
+    }
 }
 
 extension SessionStore {

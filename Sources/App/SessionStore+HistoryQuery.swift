@@ -37,10 +37,11 @@ extension SessionStore {
     }
 
     /// Reads the typed text again with the day, zone and app names as they are
-    /// now. A typed "today" or "yesterday", a zone change and an app name typed
-    /// before the names loaded all mean something else than when they were read.
-    /// Nothing is published when the reading is unchanged. Not for the ticker:
-    /// History's own hooks (opening, midnight, a zone change, names loading).
+    /// now. A typed "today" or "yesterday", a zone change, an app name typed
+    /// before the names loaded and a session since given the typed name all mean
+    /// something else than when they were read. Nothing is published when the
+    /// reading is unchanged. Not for the ticker: History's own hooks (opening,
+    /// midnight, a zone change, names loading, a change to the record).
     func refoldHistorySearch() {
         guard !historySearchText.isEmpty else { return }
         foldHistorySearch()
@@ -85,7 +86,8 @@ extension SessionStore {
     /// whole name ("October"), part of one with other words in it ("October
     /// invoices"), or the words of one when the phrases leave nothing to show.
     /// An app or a category typed on its own stays one: its name is the
-    /// commonest thing to look for it by.
+    /// commonest thing to look for it by. A month or a weekday that is also a
+    /// session's whole name loses nothing as words: every date's text holds them.
     private func isSessionName(_ text: String, _ parsed: ParsedSearch) -> Bool {
         let typed = SearchWords.fold(text.split(whereSeparator: \.isWhitespace).joined(separator: " "))
         let isNameOfOne = parsed.leftover.isEmpty && parsed.phrases.count == 1
@@ -124,7 +126,8 @@ extension SessionStore {
         }
         guard let hours = filter.hours else { return true }
         let span = DateInterval(start: engine.sessionStartDate, end: max(engine.sessionStartDate, now()))
-        return Self.isUnderWay([span], in: hours, calendar: periodCalendar)
+        let active = HistorySearchEntry.active(span, paused: engine.runningPausedSpans)
+        return Self.isUnderWay(active, in: hours, calendar: periodCalendar)
     }
 
     /// Removes every typed name of a kind. The parser reads only the first, so

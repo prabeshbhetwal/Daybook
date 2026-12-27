@@ -52,8 +52,8 @@ extension SessionStore {
         let day: Date
         let sessions: Int
         let usageID: ObjectIdentifier?
-        let usage: Int
-        let overlay: Int
+        var usage: Int
+        var overlay: Int
         let metadata: Int
         var beats: Int
         /// The category catalogue, whose edit in Settings changes what counts toward focus with no record written.
@@ -64,6 +64,14 @@ extension SessionStore {
         var withoutBeats: EvidenceRevision {
             var revision = self
             revision.beats = 0
+            return revision
+        }
+
+        /// For what can say by itself which days new app use reached.
+        var withoutAppUse: EvidenceRevision {
+            var revision = withoutBeats
+            revision.usage = 0
+            revision.overlay = 0
             return revision
         }
 
