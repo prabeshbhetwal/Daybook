@@ -88,6 +88,8 @@ enum Pro147AskReviewChecks: CheckSuite {
                     show(words)
                 }
                 Chat.ask(model, words)
+                expect(model.turns.last?.state == .answered && model.turns.last?.question == words,
+                       "“\(words)” ended as \(String(describing: model.turns.last?.state))", &problems)
                 return (model.turns.last?.answer, fact)
             }
             let month = ["range": "this month"]
