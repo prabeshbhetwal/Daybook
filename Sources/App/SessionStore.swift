@@ -399,6 +399,12 @@ final class SessionStore: ObservableObject {
                       appPurposeGeneration: UInt64, historyAppNamesCount: Int,
                       minute: Int, live: LiveSessionKey,
                       facts: AwardFacts, goalAwards: [Award])?
+    /// A day's holes before its away answers split them, from the last time
+    /// its story was built: a piece of one is named by the whole hole.
+    var storyHoles: [Date: [DateInterval]] = [:]
+    /// How many times a hole had to be found by building the day again.
+    /// Verification reads it to prove a redraw does not.
+    var storyHoleSearchCount = 0
     /// The awards' finished days, held apart so new app use today works out
     /// today alone, and how many times they were worked out.
     var awardPastCache: AwardPast?

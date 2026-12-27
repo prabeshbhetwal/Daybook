@@ -211,6 +211,7 @@ extension SessionStore {
             return end > start ? DateInterval(start: start, end: end) : nil
         }
         var moments = storyMoments(on: selectedDate)
+        keepStoryHoles(of: moments, on: day.start)
         var notices: [StoryTimelineItem] = []
         for receipt in engine.awayDecisions {
             guard let range = clipped(receipt.range) else { continue }
