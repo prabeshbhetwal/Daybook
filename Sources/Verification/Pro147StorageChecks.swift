@@ -19,8 +19,12 @@ enum Pro147StorageChecks: CheckSuite {
         ("Backup clean-up leaves another Mac's backups alone", pruneKeepsOtherMacs),
         ("A history past two megabytes goes to the other Mac whole, in files earlier versions can open", largeSync),
         ("A sync folder still copying shows what has arrived and says more is coming", partialSync),
+        ("A long send that fails or does not fit leaves the last one whole", failedSendKeepsLast),
         ("A session removed on one Mac stays removed, and is offered for removal on the other", removalTravels),
+        ("Removing the last session can be sent, and takes its name out of the folder", lastRemovalIsSent),
+        ("A removal from another Mac names the note it takes, and spares a session that is running again", removalAsksAboutNote),
         ("A synced category keeps its name and stays out of focus", categoryTravels),
+        ("A category's dated focus rule travels, and a different one here is asked about", focusRulesTravel),
         ("A settled sync conflict does not return, and keeping both makes one copy", conflictsSettle),
         ("A preview made again after history changed keeps every choice", choicesSurvive),
         ("One bad sync file or link does not hide the good ones", badFileIsSkipped),
@@ -596,23 +600,142 @@ enum Pro147StorageChecks: CheckSuite {
             try SharingWorkspaceFiles.writePersonal(full(clockStart), chosenFolder: shared)
             let parts = names(in: root)
             guard parts.count > 2 else { return ["the fixture takes \(parts.count) files"] }
-            // The next send has got as far as its second part, and another part has not arrived.
+            // Daybook 1.17 reads what this filter lets through as other Macs' history, all but its own first file.
+            let read = parts.filter { $0.hasPrefix("personal-") && $0.hasSuffix(".json") }
+            expect(read == [SharingWorkspace.personalFileName(writerID: writer)] && parts.count <= 40,
+                   "an earlier version would read \(read) of \(parts.count) files", &problems)
+            func look() throws -> SharingWorkspace.ImportPreview {
+                SharingWorkspace.previewPersonalImport(
+                    localRecords: [], localNotes: [:],
+                    payloads: try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil).files,
+                    archiveRevision: 0, metadataRevision: 0, includeNotes: false)
+            }
+            // The next send has got as far as its second file: the send before still counts, whole.
             let next = try SharingWorkspace.files(for: full(clockStart.addingTimeInterval(60)))
             try next[1].data.write(to: root.appendingPathComponent(next[1].name))
-            let mixed = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil)
-            let both = SharingWorkspace.previewPersonalImport(localRecords: [], localNotes: [:], payloads: mixed.files,
-                                                              archiveRevision: 0, metadataRevision: 0, includeNotes: false)
-            expect(both.items.count == records.count && both.problems.isEmpty && both.notices.count == 1,
-                   "half of a send gave \(both.items.count) sessions, \(both.problems), \(both.notices)", &problems)
-            try FileManager.default.removeItem(at: root.appendingPathComponent(next[2].name))
-            let short = SharingWorkspace.previewPersonalImport(
-                localRecords: [], localNotes: [:],
-                payloads: try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil).files,
-                archiveRevision: 0, metadataRevision: 0, includeNotes: false)
+            let before = try look()
+            expect(before.items.count == records.count && before.problems.isEmpty && before.notices.isEmpty,
+                   "a send not finished gave \(before.items.count) sessions, \(before.problems), \(before.notices)", &problems)
+            // Its first file is here, and its last is not.
+            try next[0].data.write(to: root.appendingPathComponent(next[0].name))
+            let short = try look()
             expect(!short.items.isEmpty && short.items.count < records.count && short.problems.isEmpty && short.notices.count == 1,
                    "a missing part gave \(short.items.count) sessions, \(short.problems), \(short.notices)", &problems)
+            for file in next.dropFirst(2) { try file.data.write(to: root.appendingPathComponent(file.name)) }
+            let after = try look()
+            expect(after.items.count == records.count && after.problems.isEmpty && after.notices.isEmpty,
+                   "a finished send gave \(after.items.count) sessions, \(after.problems), \(after.notices)", &problems)
         } catch { problems.append("the fixture failed: \(error)") }
         return problems
+    }
+
+    private static func failedSendKeepsLast() -> [String] {
+        var problems: [String] = []
+        let (records, notes) = longHistory()
+        let writer = UUID(), shared = folder()
+        let root = SharingWorkspaceFiles.personalRoot(in: shared)
+        let sessions = records.map(SharingWorkspace.portable)
+        let first = payload(sessions, notes: records.map { .init(recordID: $0.id, text: notes[$0.id] ?? "") }, writer: writer)
+        // Without the newest half of its notes the next send moves sessions from one file to another.
+        let second = payload(sessions, notes: Array(first.notes.suffix(3_000)), writer: writer, at: clockStart.addingTimeInterval(60))
+        func state() -> [String: Data] {
+            Dictionary(uniqueKeysWithValues: names(in: root).map { ($0, (try? Data(contentsOf: root.appendingPathComponent($0))) ?? Data()) })
+        }
+        do {
+            try SharingWorkspaceFiles.writePersonal(first, chosenFolder: shared)
+            let sent = state()
+            let size = sent.values.reduce(0) { $0 + $1.count }
+            guard sent.count > 2 else { return ["the fixture takes \(sent.count) files"] }
+
+            // A second name for the first file makes the last write of the next send refuse.
+            let lead = root.appendingPathComponent(SharingWorkspace.personalFileName(writerID: writer))
+            let link = folder().appendingPathComponent("held.json")
+            try FileManager.default.linkItem(at: lead, to: link)
+            let failed = (try? SharingWorkspaceFiles.writePersonal(second, chosenFolder: shared)) == nil
+            try FileManager.default.removeItem(at: link)
+            expect(failed && state() == sent, "a send that failed changed the folder: \(names(in: root))", &problems)
+            let found = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil)
+            let preview = SharingWorkspace.previewPersonalImport(localRecords: [], localNotes: [:], payloads: found.files,
+                                                                 archiveRevision: 0, metadataRevision: 0, includeNotes: true)
+            expect(preview.items.count == records.count && preview.notes.count == records.count && preview.notices.isEmpty,
+                   "after a failed send \(preview.items.count) sessions and \(preview.notes.count) notes read, \(preview.notices)", &problems)
+
+            // More than another Mac reads at once is refused before a file is touched, other Macs' files counted.
+            do {
+                try SharingWorkspaceFiles.writePersonal(second, chosenFolder: shared, budget: 2_500_000)
+                problems.append("a send past the limit went out")
+            } catch {
+                expect(error.localizedDescription.contains("Nothing was sent") && error.localizedDescription.contains("without notes"),
+                       "the refusal reads “\(error.localizedDescription)”", &problems)
+            }
+            let other = payload([sessions[0]])
+            expect((try? SharingWorkspaceFiles.writePersonal(other, chosenFolder: shared, budget: size)) == nil,
+                   "another Mac's send took the folder past the limit", &problems)
+            expect(state() == sent, "a refused send changed the folder: \(names(in: root))", &problems)
+
+            try SharingWorkspaceFiles.writePersonal(second, chosenFolder: shared)
+            let left = Set(names(in: root)).intersection(sent.keys)
+            expect(left == [lead.lastPathComponent], "files of the send before stayed: \(left)", &problems)
+        } catch { problems.append("the fixture failed: \(error)") }
+        return problems
+    }
+
+    private static func lastRemovalIsSent() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let only = session("Zebra interview", hour: 5)
+            let a = makeMac([only], notes: [only.id: "Private zebra remark"]), b = makeMac([only])
+            defer { a.cleanup(); b.cleanup() }
+            let shared = folder()
+            expect(!SharingWorkspace.PersonalExportPreview(destinationPath: "", destinationIdentity: "", includeNotes: false, payload: payload([]),
+                                                           sessionLines: [], noteCount: 0, excluded: [], warnings: []).canSend,
+                   "a history with nothing in it can be sent", &problems)
+            if let failure = send(a, to: shared) { return ["the first send failed: \(failure)"] }
+            expect(a.store.removeSession(ActivitySnapshotChecks.daySession([only])), "not removed: \(a.store.correctionError ?? "")", &problems)
+            if let failure = send(a, to: shared) { problems.append("removing the last session could not be sent: \(failure)") }
+            for text in ["Zebra interview", "Private zebra remark"] {
+                expect(files(under: shared, holding: text).isEmpty, "“\(text)” is still in the folder", &problems)
+            }
+            let rows = look(b, in: shared)?.items.map(\.kind)
+            expect(rows == [.removeLocal], "the other Mac was offered \(String(describing: rows))", &problems)
+            return problems
+        }
+    }
+
+    private static func removalAsksAboutNote() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let gone = session("Zebra interview", hour: 0.75), kept = session("Kept", hour: 5)
+            let a = makeMac([gone, kept]), b = makeMac([gone, kept])
+            defer { a.cleanup(); b.cleanup() }
+            let shared = folder()
+            expect(a.store.removeSession(ActivitySnapshotChecks.daySession([gone])), "not removed: \(a.store.correctionError ?? "")", &problems)
+            if let failure = send(a, to: shared) { return ["the send failed: \(failure)"] }
+            guard var ticked = look(b, in: shared), let index = ticked.items.firstIndex(where: { $0.kind == .removeLocal }) else {
+                return problems + ["the removal was not offered"]
+            }
+            expect(ticked.items[index].alsoRemoves == nil, "a note nobody wrote was named", &problems)
+            ticked.items[index].choice = .keepBoth
+
+            // A note written here since is named, and has to be agreed to.
+            _ = b.store.metadataArchive.saveNote("Written on B later", for: gone.id)
+            expect(b.store.whyStale(ticked) != nil, "a note added since left the preview as it was", &problems)
+            guard let fresh = look(b, in: shared) else { return problems + ["B could not look again"] }
+            var asked = SharingWorkspace.carryingChoices(from: ticked, to: fresh)
+            guard let row = asked.items.firstIndex(where: { $0.kind == .removeLocal }) else { return problems + ["the removal went away"] }
+            expect(asked.items[row].choice == .skip && asked.items[row].alsoRemoves == "its note" && asked.items[row].reason.contains("the note it has on this Mac"),
+                   "a removal that takes a note reads “\(asked.items[row].reason)”, \(asked.items[row].choice)", &problems)
+
+            // Continued since the preview: the session is one again with the stretch being removed.
+            asked.items[row].choice = .keepBoth
+            expect(b.store.whyStale(asked) == nil, "the preview was stale before anything changed", &problems)
+            b.store.continueSession(ActivitySnapshotChecks.daySession([gone]))
+            expect(b.store.engine.state != .idle && b.store.engine.activeThreadID == gone.threadID, "the fixture could not continue the session", &problems)
+            expect(b.store.applyPersonalImport(asked) != nil && b.store.engine.archive.records.contains(gone),
+                   "an open preview removed a stretch of the running session", &problems)
+            expect(look(b, in: shared)?.items.contains { $0.kind == .removeLocal } == false, "a running session was offered for removal", &problems)
+            return problems
+        }
     }
 
     private static func removalTravels() -> [String] {
@@ -702,6 +825,64 @@ enum Pro147StorageChecks: CheckSuite {
                    && definitions.contains(own), "the category arrived as \(String(describing: arrived))", &problems)
             let focused = b.store.engine.archive.records.filter(\.workType.countsAsFocus)
             expect(focused.map(\.name) == ["Design"], "counted as focus: \(focused.map(\.name))", &problems)
+            return problems
+        }
+    }
+
+    private static func focusRulesTravel() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            defer { WorkTypeCatalog.shared.apply(customisations: []) }
+            // Both stopped counting this morning, so what was done yesterday still counts.
+            let today = Calendar.current.startOfDay(for: clockStart)
+            let change = [FocusRuleChange(from: today, countedBefore: true)]
+            var errands = WorkTypeDefinition(id: "custom-\(UUID().uuidString)", name: "Errands", symbolName: "cart", hue: .teal,
+                                             countsTowardFocus: false)
+            errands.focusRuleChanges = change
+            guard var learning = WorkTypeCatalog.builtInDefinitions.first(where: { $0.id == WorkType.learning.rawValue }) else { return ["no Learning"] }
+            learning.countsTowardFocus = false
+            learning.focusRuleChanges = change
+            let type = WorkType(rawValue: errands.id)
+            let a = makeMac([session("Yesterday", hour: 30, type: type), session("Course", hour: 3, type: .learning),
+                             session("Today", hour: 1, type: type)])
+            let b = makeMac()
+            defer { a.cleanup(); b.cleanup() }
+            @MainActor func focused() -> [String] { b.store.engine.archive.records.filter(\.countsAsFocus).map(\.name).sorted() }
+            let shared = folder()
+            a.store.engine.store.workTypeDefinitions = [errands, learning]
+            if let failure = send(a, to: shared) { return ["the send failed: \(failure)"] }
+
+            // The catalogue is one for the process: each Mac's own goes in before that Mac is asked.
+            b.store.engine.store.workTypeDefinitions = []
+            guard let preview = look(b, in: shared) else { return problems + ["B could not look"] }
+            expect(preview.newCategories.map(\.name) == ["Errands"] && preview.focusRules.map(\.name) == ["Learning"]
+                   && !preview.focusRules.contains(where: \.isAccepted),
+                   "the first import asks about \(preview.focusRules.map(\.name)), adds \(preview.newCategories.map(\.name))", &problems)
+            if let failure = b.store.applyPersonalImport(preview) { problems.append("the import failed: \(failure)") }
+            expect(focused() == ["Course", "Yesterday"], "after the first import these count: \(focused())", &problems)
+
+            // Errands counts every day again on the first Mac; the other one knows it by now.
+            let mine = b.store.engine.store.workTypeDefinitions
+            errands.countsTowardFocus = true
+            errands.focusRuleChanges = nil
+            a.clock.advance(60)
+            a.store.engine.store.workTypeDefinitions = [errands, learning]
+            if let failure = send(a, to: shared) { problems.append("the second send failed: \(failure)") }
+            b.store.engine.store.workTypeDefinitions = mine
+            guard var second = look(b, in: shared) else { return problems + ["B could not look again"] }
+            expect(Set(second.focusRules.map(\.name)) == ["Errands", "Learning"] && !second.canApply,
+                   "the second import asks about \(second.focusRules.map(\.name))", &problems)
+            for index in second.focusRules.indices { second.focusRules[index].isAccepted = true }
+            expect(SharingWorkspace.carryingChoices(from: second, to: second).focusRules == second.focusRules && second.canApply,
+                   "an accepted rule was not kept", &problems)
+            if let failure = b.store.applyPersonalImport(second) { problems.append("the rules were not taken: \(failure)") }
+            expect(focused() == ["Today", "Yesterday"], "after taking the rules these count: \(focused())", &problems)
+            expect(look(b, in: shared)?.focusRules.isEmpty == true, "a rule both Macs have was asked about again", &problems)
+
+            // A category changed after the preview is not sent as it was.
+            guard let out = b.store.previewPersonalExport(includeNotes: false).0 else { return problems + ["B has no export preview"] }
+            b.store.engine.store.workTypeDefinitions = mine
+            expect(b.store.sendPersonalSync(out)?.contains("category changed") == true, "an old category rule was sent", &problems)
             return problems
         }
     }
@@ -912,7 +1093,9 @@ enum Pro147StorageChecks: CheckSuite {
             expect(three.hasPrefix("3 days, 5 – 9 Oct, "), "a summary reads “\(three)”", &problems)
             let one = detail(["2026-10-05"])
             expect(one.contains("5 October") && !one.contains("–"), "one day reads “\(one)”", &problems)
-            expect(SharingWorkspaceModel.whoCanRead(DataBackup.iCloudDriveRoot.path).contains("until you share")
+            // The folder may be shared already, and Daybook cannot see that.
+            let cloud = SharingWorkspaceModel.whoCanRead(DataBackup.iCloudDriveRoot.path)
+            expect(cloud.contains("already shared with") && !cloud.contains("Only you")
                    && !SharingWorkspaceModel.whoCanRead(folder().path).contains("iCloud"), "the text on who can read a summary is wrong", &problems)
             return problems
         }

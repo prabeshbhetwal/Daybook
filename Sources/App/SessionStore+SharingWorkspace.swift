@@ -150,6 +150,9 @@ extension SessionStore {
               current.payload.writerID == preview.payload.writerID else {
             return "History or notes changed after this preview. Preview the export again."
         }
+        guard current.payload.categories == preview.payload.categories else {
+            return "A category changed after this preview. Preview the export again."
+        }
         do {
             try SharingWorkspaceFiles.writePersonal(preview.payload, chosenFolder: folder, expectedIdentity: preview.destinationIdentity)
             return nil
@@ -197,12 +200,22 @@ extension SessionStore {
             removedHere: sharingTombstones,
             settled: sharingMemory.settled,
             runningThread: engine.state == .idle ? nil : engine.activeThreadID,
+            nextSteps: Set(engine.archive.records.map(\.id).filter { id in
+                guard let details = metadataArchive.metadata(for: id) else { return false }
+                return details.hasUnreadableNextStep || details.nextStep?.dismissed == false
+            }),
             skippedFiles: skippedFiles)
     }
 
     /// Why `preview` can no longer be applied as it is; nil while history and notes are as they were.
     func whyStale(_ preview: SharingWorkspace.ImportPreview) -> String? {
-        SharingWorkspace.previewStillCurrent(preview,
+        // Continuing a session changes neither until it ends, and its earlier stretches are part of it.
+        if engine.state != .idle, let continued = preview.items.first(where: {
+            $0.kind == .removeLocal && $0.choice != .skip && $0.local?.threadID == engine.activeThreadID
+        }) {
+            return "“\(continued.local?.name ?? "")” is running again, so it stays. Look for updates again."
+        }
+        return SharingWorkspace.previewStillCurrent(preview,
                                              records: engine.archive.records,
                                              notes: sharingNotes(),
                                              archiveRevision: engine.archive.revision,
@@ -229,6 +242,24 @@ extension SessionStore {
         var all = engine.store.workTypeDefinitions
         for category in wanted where !all.contains(where: { $0.id == category.id }) {
             all.append(category.definition(among: WorkTypeCatalog.shared.allDefinitions + all))
+        }
+        engine.store.workTypeDefinitions = all
+    }
+
+    /// Gives the categories whose other rule was accepted that rule, for the days before today too.
+    private func takeFocusRules(_ offers: [SharingWorkspace.FocusRuleOffer]) {
+        let accepted = offers.filter(\.isAccepted)
+        guard !accepted.isEmpty else { return }
+        var all = engine.store.workTypeDefinitions
+        for offer in accepted {
+            let shipped = WorkTypeCatalog.builtInDefinitions.first { $0.id == offer.id }
+            if let index = all.firstIndex(where: { $0.id == offer.id }) {
+                all[index] = offer.category.givingFocusRule(to: all[index])
+                // A built-in category back as it shipped is not an edited one.
+                if all[index] == shipped { all.remove(at: index) }
+            } else if let shipped {
+                all.append(offer.category.givingFocusRule(to: shipped))
+            }
         }
         engine.store.workTypeDefinitions = all
     }
@@ -272,6 +303,7 @@ extension SessionStore {
                    undo: plan.undo, archiveApplied: false, notesApplied: false)) {
                 return failure
             }
+            takeFocusRules(preview.focusRules)
             settleConflicts(in: preview)
             refresh()
             return nil

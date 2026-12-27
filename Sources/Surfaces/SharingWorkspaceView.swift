@@ -173,6 +173,17 @@ struct SharingWorkspaceView: View {
                     .font(Tokens.Typography.body)
             }
 
+            ForEach(preview.focusRules) { offer in
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    Text(SharingWorkspaceModel.focusRuleLine(offer))
+                        .font(Tokens.Typography.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Toggle("Use that rule on this Mac too", isOn: model.focusRuleBinding(for: offer.id))
+                        .toggleStyle(.checkbox)
+                        .accessibilityLabel("Use that rule on this Mac too, \(offer.name)")
+                }
+            }
+
             if preview.includeNotes {
                 Text("Selected notes to import: \(preview.selectedNotes().count). Existing local notes are kept.")
                     .font(Tokens.Typography.body)
@@ -244,7 +255,7 @@ struct SharingWorkspaceView: View {
         case .add: return "Import this session"
         case .addNote: return "Add this note"
         case .overlap: return "Keep both sessions"
-        case .removeLocal: return "Remove it here too"
+        case .removeLocal: return item.alsoRemoves.map { "Remove it and \($0) here too" } ?? "Remove it here too"
         case .conflict, .duplicate, .incomingDisagreement, .rejected: return nil
         }
     }
@@ -652,7 +663,7 @@ final class SharingWorkspaceModel: ObservableObject {
     /// Saving a summary does not show it to anyone: the folder's own sharing does.
     static func whoCanRead(_ path: String) -> String {
         SharingWorkspaceFiles.isICloudDrive(URL(fileURLWithPath: path, isDirectory: true))
-            ? "Only you can open it in your iCloud Drive until you share the “\(SharingWorkspace.teamFolderName)” folder with your teammates in Finder."
+            ? "Anyone the “\(SharingWorkspace.teamFolderName)” folder in your iCloud Drive is already shared with can open it. To add a teammate, share that folder with them in Finder."
             : "Teammates can read it once they can open this folder."
     }
 
@@ -762,6 +773,31 @@ final class SharingWorkspaceModel: ObservableObject {
                 self.importPreview = preview
             }
         )
+    }
+
+    func focusRuleBinding(for id: String) -> Binding<Bool> {
+        Binding(
+            get: { self.importPreview?.focusRules.first(where: { $0.id == id })?.isAccepted ?? false },
+            set: { accepted in
+                guard var preview = self.importPreview,
+                      let index = preview.focusRules.firstIndex(where: { $0.id == id }) else { return }
+                preview.focusRules[index].isAccepted = accepted
+                self.importPreview = preview
+            }
+        )
+    }
+
+    /// How the other Mac counts a category, how this one does, and what taking its rule would change.
+    static func focusRuleLine(_ offer: SharingWorkspace.FocusRuleOffer) -> String {
+        let counts = offer.category.countsTowardFocus
+        let other = counts ? "counts as focus" : "does not count as focus"
+        let here = offer.countsHere == counts ? "This Mac agrees now, but not for every earlier day."
+            : offer.countsHere ? "Here it counts." : "Here it does not."
+        return "On your other Mac, \(offer.name) \(other)\(since(offer.category)). \(here) Using that rule here changes earlier days’ totals too, and Undo Last Import does not bring this Mac’s rule back."
+    }
+
+    private static func since(_ category: SharingWorkspace.PersonalCategory) -> String {
+        category.focusRuleChanges?.last.map { " from \(DateFormats.shortDay($0.from))" } ?? ""
     }
 
     private func invalidateExportAndTeam() {

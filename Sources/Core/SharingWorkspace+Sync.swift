@@ -1,9 +1,9 @@
 import CryptoKit
 import Foundation
 
-/// What personal sync carries beside the sessions, and how a long history is cut into files. Each file is a
-/// whole version 1 file: Daybook 1.17 and earlier read the sessions in it and pass over the keys added
-/// since, up to the size they allow, past which they say so.
+/// What personal sync carries beside the sessions, and how a long history is cut into files. The first file is
+/// a whole version 1 file under the name every version has used: Daybook 1.17 and earlier read the newest
+/// sessions in it and pass over the keys added since. The others have names those versions pass over.
 extension SharingWorkspace {
     /// A session taken out of one Mac's history. The fingerprint says which version was taken out, so a copy
     /// that was edited since is never treated as the removed one.
@@ -34,6 +34,8 @@ extension SharingWorkspace {
         var countsWhileWatching: Bool
         var remindsBreaks: Bool
         var isRetired: Bool
+        /// Earlier settings of `countsTowardFocus`, oldest first, so a day counts the same on both Macs.
+        var focusRuleChanges: [FocusRuleChange]? = nil
 
         init(_ definition: WorkTypeDefinition) {
             id = definition.id
@@ -44,6 +46,34 @@ extension SharingWorkspace {
             countsWhileWatching = definition.countsWhileWatching
             remindsBreaks = definition.remindsBreaks
             isRetired = definition.isRetired
+            focusRuleChanges = PersonalCategory.rules(definition.focusRuleChanges, now: definition.countsTowardFocus)
+        }
+
+        /// The changes that make a difference, oldest first and to the second; nil when there are none.
+        private static func rules(_ changes: [FocusRuleChange]?, now countsNow: Bool) -> [FocusRuleChange]? {
+            var counts = countsNow
+            var kept: [FocusRuleChange] = []
+            for change in (changes ?? []).sorted(by: { $0.from > $1.from }) where change.countedBefore != counts {
+                let from = Date(timeIntervalSince1970: change.from.timeIntervalSince1970.rounded())
+                kept.append(FocusRuleChange(from: from, countedBefore: change.countedBefore))
+                counts = change.countedBefore
+            }
+            return kept.isEmpty ? nil : Array(kept.reversed())
+        }
+
+        /// Whether every day counts, or does not, as it does under `definition`.
+        func countsLike(_ definition: WorkTypeDefinition) -> Bool {
+            countsTowardFocus == definition.countsTowardFocus
+                && PersonalCategory.rules(focusRuleChanges, now: countsTowardFocus)
+                    == PersonalCategory.rules(definition.focusRuleChanges, now: definition.countsTowardFocus)
+        }
+
+        /// `definition` with this category's focus rule, for earlier days too, and everything else its own.
+        func givingFocusRule(to definition: WorkTypeDefinition) -> WorkTypeDefinition {
+            var next = definition
+            next.countsTowardFocus = countsTowardFocus
+            next.focusRuleChanges = PersonalCategory.rules(focusRuleChanges, now: countsTowardFocus)
+            return next
         }
 
         /// The category as this Mac keeps it: under the same identifier, with a name none of `existing` has.
@@ -58,12 +88,21 @@ extension SharingWorkspace {
                 number += 1
             }
             let symbols = Set(WorkTypeSymbols.groups.flatMap(\.symbols))
-            return WorkTypeDefinition(id: id, name: free,
-                                      symbolName: symbols.contains(symbolName) ? symbolName : WorkTypeSymbols.fallback,
-                                      hue: WorkTypeHue(rawValue: hue) ?? .blue,
-                                      countsWhileWatching: countsWhileWatching, isRetired: isRetired,
-                                      remindsBreaks: remindsBreaks, countsTowardFocus: countsTowardFocus)
+            return givingFocusRule(to: WorkTypeDefinition(
+                id: id, name: free, symbolName: symbols.contains(symbolName) ? symbolName : WorkTypeSymbols.fallback,
+                hue: WorkTypeHue(rawValue: hue) ?? .blue, countsWhileWatching: countsWhileWatching, isRetired: isRetired,
+                remindsBreaks: remindsBreaks, countsTowardFocus: countsTowardFocus))
         }
+    }
+
+    /// A category both Macs have and count toward focus differently. This Mac's rule stays unless it is accepted.
+    struct FocusRuleOffer: Equatable, Identifiable {
+        var category: PersonalCategory
+        /// What this Mac calls it, and whether it counts here now.
+        var name: String
+        var countsHere: Bool
+        var isAccepted = false
+        var id: String { category.id }
     }
 
     // MARK: - Categories
@@ -72,9 +111,10 @@ extension SharingWorkspace {
         Set(WorkTypeCatalog.builtInDefinitions.map(\.id) + [WorkType.unsorted.rawValue])
     }
 
-    /// The person's own categories among the ones these sessions carry.
+    /// The categories these sessions carry, but for the two that are the same everywhere. The built-in ones go
+    /// too: what they are called stays with each Mac, and whether they count toward focus is compared.
     static func categories(usedBy sessions: [PersonalSession]) -> [PersonalCategory] {
-        let used = Set(sessions.map(\.workType)).subtracting(categoriesOfThisVersion)
+        let used = Set(sessions.map(\.workType)).subtracting([WorkType.breakTime.rawValue, WorkType.unsorted.rawValue])
         return WorkTypeCatalog.shared.allDefinitions.filter { used.contains($0.id) }
             .prefix(maxCategories).map(PersonalCategory.init)
     }
@@ -89,6 +129,18 @@ extension SharingWorkspace {
                 && !WorkTypeCatalog.shared.definition(for: WorkType(rawValue: category.id)).isUnkeptAILabel
                 && seen.insert(category.id).inserted
         }
+    }
+
+    /// The categories in `payloads` this Mac has too and counts by another rule, as the latest send has them.
+    static func focusRuleOffers(in payloads: [PersonalPayload]) -> [FocusRuleOffer] {
+        let known = Dictionary(WorkTypeCatalog.shared.allDefinitions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        return payloads.sorted { $0.exportedAt > $1.exportedAt }.flatMap { $0.categories ?? [] }
+            .compactMap { category -> FocusRuleOffer? in
+                guard seen.insert(category.id).inserted, let here = known[category.id],
+                      !here.isHidden, !here.workType.isBreak, !category.countsLike(here) else { return nil }
+                return FocusRuleOffer(category: category, name: here.name, countsHere: here.countsTowardFocus)
+            }
     }
 
     // MARK: - Fingerprints
@@ -133,6 +185,8 @@ extension SharingWorkspace {
     /// The files `payload` is written as: one when it fits, as every version has written it, and otherwise
     /// as many as it takes, each small enough for every version to open. The first holds everything that is
     /// not a session or its note.
+    ///
+    /// The others are named for this send alone, so writing them touches nothing of the send before.
     static func files(for payload: PersonalPayload) throws -> [(name: String, data: Data)] {
         let encoder = encoder()
         if payload.sessions.count <= maxSessions, payload.notes.count <= maxNotes {
@@ -141,15 +195,18 @@ extension SharingWorkspace {
                 return [(personalFileName(writerID: payload.writerID), whole)]
             }
         }
+        let send = String(UUID().uuidString.lowercased().filter { $0 != "-" }.prefix(16))
         var head = payload
         head.sessions = []
         head.notes = []
+        head.send = send
         head.part = maxFilesInFolder
         head.parts = maxFilesInFolder
         let notes = Dictionary(payload.notes.map { ($0.recordID, $0) }, uniquingKeysWith: { first, _ in first })
         var groups: [(sessions: [PersonalSession], notes: [PersonalNote])] = [([], [])]
         var size = try encoder.encode(head).count
-        for session in payload.sessions {
+        // Newest first, so a version that reads only the first file has the days people look at.
+        for session in payload.sessions.sorted(by: { $0.start > $1.start }) {
             let note = notes[session.id]
             var cost = try encoder.encode(session).count + 1
             if let note { cost += try encoder.encode(note).count + 1 }
@@ -162,12 +219,13 @@ extension SharingWorkspace {
             groups[groups.count - 1].sessions.append(session)
             if let note { groups[groups.count - 1].notes.append(note) }
         }
-        guard groups.count <= maxFilesInFolder else { throw SharingWorkspaceError.tooLarge }
+        guard groups.count <= maxFilesInFolder else { throw tooMuchForOneFolder(hasNotes: !payload.notes.isEmpty) }
         return try groups.enumerated().map { index, group in
             var part = PersonalPayload(format: payload.format, version: payload.version, writerID: payload.writerID,
                                        exportedAt: payload.exportedAt, sessions: group.sessions, notes: group.notes)
             part.part = index + 1
             part.parts = groups.count
+            part.send = send
             part.machine = payload.machine
             if index == 0 {
                 part.categories = payload.categories
@@ -176,57 +234,50 @@ extension SharingWorkspace {
             if let problem = validatePersonal(part) { throw SharingWorkspaceError.invalid(problem) }
             let data = try encoder.encode(part)
             guard data.count <= maxFileBytes else { throw SharingWorkspaceError.tooLarge }
-            return (personalFileName(writerID: payload.writerID, part: index + 1), data)
+            let name = index == 0 ? personalFileName(writerID: payload.writerID)
+                : partPrefix(writerID: payload.writerID, send: send) + "\(index + 1)" + fileSuffix
+            return (name, data)
         }
     }
 
-    /// One history per Mac out of the files found. A folder still copying can hold parts of two sends: when
-    /// the newest is all there the rest is passed over, and until then the newest version of each session
-    /// counts and the notice says that more is coming.
+    static func tooMuchForOneFolder(hasNotes: Bool) -> SharingWorkspaceError {
+        .invalid("With this send the folder would hold more than another Mac can read (\(maxAggregateReadBytes / 1_000_000) MB). Nothing was sent, and the last send is still there."
+                 + (hasNotes ? " Try again without notes." : ""))
+    }
+
+    /// One send per Mac out of the files found: the one its first file names. While some of that send's files
+    /// are missing, the notice says that more is coming.
     static func resolvingParts(_ files: [(file: String, payload: PersonalPayload)])
         -> (files: [(file: String, payload: PersonalPayload)], notices: [String]) {
-        var result: [Int: PersonalPayload] = [:]
+        var used = Set<Int>()
         var isArriving = false
         for (_, indices) in Dictionary(grouping: files.indices, by: { files[$0].payload.writerID }) {
-            let latest = indices.map { files[$0].payload.exportedAt }.max()
-            let current = indices.filter { files[$0].payload.exportedAt == latest }
-            let count = files[current[0]].payload.parts ?? 1
+            let firsts = indices.filter { (files[$0].payload.part ?? 1) == 1 }
+            guard let lead = (firsts.isEmpty ? indices : firsts)
+                .max(by: { files[$0].payload.exportedAt < files[$1].payload.exportedAt }) else { continue }
+            let head = files[lead].payload
+            let current = indices.filter {
+                files[$0].payload.exportedAt == head.exportedAt && files[$0].payload.send == head.send
+            }
+            let count = head.parts ?? 1
             let found = Set(current.map { files[$0].payload.part ?? 1 })
-            if (1...maxFilesInFolder).contains(count), found.isSuperset(of: 1...count) {
-                for index in current { result[index] = files[index].payload }
-                continue
-            }
-            isArriving = true
-            var seen = Set<UUID>()
-            let newestFirst = indices.sorted {
-                (files[$0].payload.exportedAt, files[$1].file) > (files[$1].payload.exportedAt, files[$0].file)
-            }
-            for index in newestFirst {
-                var payload = files[index].payload
-                payload.sessions = payload.sessions.filter { seen.insert($0.id).inserted }
-                let kept = Set(payload.sessions.map(\.id))
-                payload.notes = payload.notes.filter { kept.contains($0.recordID) }
-                if payload.exportedAt != latest { payload.removed = nil }
-                result[index] = payload
-            }
+            if !(1...maxFilesInFolder).contains(count) || !found.isSuperset(of: 1...count) { isArriving = true }
+            used.formUnion(current)
         }
         let notices = isArriving
             ? ["Another Mac’s history is still arriving in this folder, so some of its sessions aren’t listed yet. Look for updates again later."]
             : []
-        return (files.indices.compactMap { index in result[index].map { (files[index].file, $0) } }, notices)
+        return (files.indices.filter(used.contains).map { files[$0] }, notices)
     }
 
-    static func personalFileName(writerID: UUID, part: Int) -> String {
-        part == 1 ? personalFileName(writerID: writerID)
-            : personalFilePrefix + writerID.uuidString.lowercased() + "-\(part)" + fileSuffix
+    /// What the names of `writerID`'s files after the first start with. Not `personal-`: Daybook 1.17 and
+    /// earlier read every file named so, and would take one of their own Mac's for another's.
+    static func partPrefix(writerID: UUID, send: String? = nil) -> String {
+        extraFilePrefix + writerID.uuidString.lowercased() + "-" + (send.map { $0 + "-" } ?? "")
     }
 
-    /// Which part of `writerID`'s history a file name is for; nil for another Mac's file.
-    static func part(named name: String, writerID: UUID) -> Int? {
-        if name == personalFileName(writerID: writerID) { return 1 }
-        let stem = personalFilePrefix + writerID.uuidString.lowercased() + "-"
-        guard name.hasPrefix(stem), name.hasSuffix(fileSuffix),
-              let part = Int(name.dropFirst(stem.count).dropLast(fileSuffix.count)), part > 1 else { return nil }
-        return part
+    /// Whether a file name is one of `writerID`'s.
+    static func isPersonalFile(_ name: String, of writerID: UUID) -> Bool {
+        name == personalFileName(writerID: writerID) || name.hasPrefix(partPrefix(writerID: writerID))
     }
 }
