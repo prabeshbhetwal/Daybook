@@ -10,6 +10,29 @@ import AppKit
 final class AppCategoryReader {
     static let shared = AppCategoryReader()
     private var cache: [String: String?] = [:]
+    private var browsers: [String: Bool] = [:]
+    private var linkApps: (ids: Set<String>, readAt: Date)?
+
+    /// Whether an app the rules do not list is a browser: macOS offers it for web links, and what it declares
+    /// about itself does not name another kind of app (a download manager or a player can open links too).
+    func isBrowser(_ bundleID: String) -> Bool {
+        let key = bundleID.lowercased()
+        if let known = browsers[key] { return known }
+        let ids: Set<String>
+        // Read again for an app first seen later, which may have been installed since.
+        if let read = linkApps, Date().timeIntervalSince(read.readAt) < 60 {
+            ids = read.ids
+        } else {
+            ids = Set(WebLinkApps.current().map { $0.bundleID.lowercased() })
+            linkApps = (ids, Date())
+        }
+        var isBrowser = ids.contains(key)
+        if isBrowser, let declared = PurposeMap.categoryFallback(category(for: bundleID)) {
+            isBrowser = declared == .writingAI || declared == .research
+        }
+        browsers[key] = isBrowser
+        return isBrowser
+    }
 
     func category(for bundleID: String) -> String? {
         if let cached = cache[bundleID] { return cached }
