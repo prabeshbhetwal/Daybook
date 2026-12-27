@@ -39,6 +39,11 @@ enum AgentPresence {
     /// goes quiet between steps while it thinks or a command runs.
     static let window: TimeInterval = 5 * 60
 
+    /// How much quiet stays the person's once an agent's own hooks say it is at
+    /// work: as much as app use allows them. Weaker evidence waits for the
+    /// idle threshold instead.
+    static let shortQuiet = AppUsageTracker.idleCutoff
+
     /// Maximum quiet duration that passive network/CPU heuristics (`WorkTraffic`)
     /// may hold a session open without explicit agent hooks or Hand Off. Past
     /// this ceiling with zero input, Daybook treats the stretch as an absence

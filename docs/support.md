@@ -72,6 +72,11 @@ Backups are off until you opt in under **Settings › Privacy & Data › Backups
 - Trackpad haptic feedback uses Apple's built-in Force Touch trackpad (`NSHapticFeedbackManager`) and is felt only while a finger rests on the trackpad.
 - Check **Settings › Haptics** to toggle haptic cues or adjust strength, style, and length.
 
+### 7. Uninstalling Daybook
+1. If you connected AI coding tools, turn off **Settings › AI & Agents › Watch AI coding tools** first. This takes Daybook's entries out of those tools. If a tool's file can't be changed, Daybook says which one.
+2. Quit Daybook and move it from **Applications** to the Trash.
+3. To delete your history too, delete the folder that **Settings › Privacy & Data › Reveal Data Folder** opens. A tool that still has a Daybook entry then skips it and carries on. **Codex** entries added by version 1.17 or earlier are the exception: disconnect and connect Codex once to renew them.
+
 ---
 
 ## Reporting a Bug or Requesting Help

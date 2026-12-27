@@ -402,11 +402,7 @@ struct FocusHero: View {
                 .font(Tokens.Typography.rowTitle)
                 .lineLimit(1)
                 .help(store.activeIntent)
-            Text(liveSubtitle)
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .lineLimit(1)
-                .help([liveSubtitle, store.threadSummaryLine].compactMap { $0 }.joined(separator: " · "))
+            LiveRowSubtitle(clock: store.clock, subtitle: liveSubtitle, thread: store.threadSummaryLine)
         }
         .layoutPriority(1)
         .transition(Tokens.Motion.transition(
@@ -1145,6 +1141,29 @@ private struct LiveHeroRowClock: View {
             .foregroundStyle(isQuiet ? AnyShapeStyle(StoryStyle.supportingInk) : AnyShapeStyle(.primary))
             .fixedSize()
             .elapsedClockAccessibility(clock.elapsed)
+    }
+}
+
+/// The row's second line. Agent time joins it once the agent has a minute.
+struct LiveRowSubtitle: View {
+    @ObservedObject var clock: SessionClockModel
+    let subtitle: String
+    let thread: String?
+
+    var body: some View {
+        let line = Self.line(subtitle, clock: clock)
+        Text(line)
+            .font(Tokens.Typography.body.monospacedDigit())
+            .foregroundStyle(StoryStyle.supportingInk)
+            .lineLimit(1)
+            .help([line, thread].compactMap { $0 }.joined(separator: " · "))
+            .accessibilityLabel(DurationText.spoken(in: line))
+    }
+
+    static func line(_ subtitle: String, clock: SessionClockModel) -> String {
+        let lanes = clock.showsAgentLane
+            ? Tokens.laneSplit(worked: clock.elapsed, agent: clock.agentElapsed, together: clock.agentTogether) : nil
+        return [subtitle, lanes].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

@@ -102,7 +102,7 @@ enum AgentHistoryChecks: CheckSuite {
         expect(invented.isEmpty, "history invents no wait the adapter did not prove, got \(invented)", &problems)
 
         let history = AgentHistory.rows(laneSpans: [observed, declared], intervals: [confirmed, uncertain], in: bounds)
-        expect(history.contains { $0.evidence == .declared && $0.title.contains("Declared") },
+        expect(history.contains { $0.evidence == .declared && $0.title.contains("handed off") },
                "declared lane rows stay labelled declared", &problems)
         expect(history.contains { $0.evidence == .unknown && $0.detail == "End not observed" },
                "unknown adapter rows say the end was not observed", &problems)
@@ -551,7 +551,7 @@ enum AgentHistoryChecks: CheckSuite {
         let calendar = SelfTest.gregorian.forPeriods
         let row = AgentHistoryRow(
             id: "lane|0", start: at(0), end: at(10),
-            title: "Observed agent time", detail: "10m", evidence: .observed)
+            title: "Agent time", detail: "10m", evidence: .observed)
         let unknown = AgentHistoryRow(
             id: "adapter|1", start: at(12), end: at(18),
             title: "Codex · Waiting for approval", detail: "End not observed", evidence: .unknown)

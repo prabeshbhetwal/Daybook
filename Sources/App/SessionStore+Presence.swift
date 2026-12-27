@@ -22,11 +22,19 @@ extension SessionStore {
         guard engine.store.agentQuietPolicy != .ignore,
               !screenLocked, readDisplayAwake(), !presenceGate.isAwaitingConfirmation else { return false }
         let moment = now()
-        if agentActivity?.hasFreshT3Work(at: moment) == true { return true }
+        if agentKeepsSession, agentActivity?.hasFreshT3Work(at: moment) == true { return true }
         // A cached working label can survive a disconnected agent.
         return [lastAgentPing, agentActivity?.engine.latestWorkingObservation].contains { ping in
             guard let ping else { return false }
             return (0..<AgentPresence.window).contains(moment.timeIntervalSince(ping))
+        }
+    }
+
+    /// A session an agent's work can still keep going or bring back.
+    var agentKeepsSession: Bool {
+        switch engine.state {
+        case .running, .paused(reason: .watching), .awaitingUserDecision: return true
+        default: return false
         }
     }
 
@@ -267,14 +275,14 @@ extension SessionStore {
         let quiet = applyPresenceObservation(observation)
         let screenInUse = displayAwake && !screenLocked && !presenceGate.isAwaitingConfirmation
         let policy = engine.store.agentQuietPolicy
-        let canObserveT3: Bool
-        switch engine.state {
-        case .running, .paused(reason: .watching), .awaitingUserDecision:
-            canObserveT3 = !engine.isHandedOff && screenInUse && policy != .ignore && quiet < engine.store.longAwayCap
-        default:
-            canObserveT3 = false
-        }
-        let t3Since = agentActivity?.t3WorkingSince(at: now, observe: canObserveT3)
+        let canObserveAgents = !engine.isHandedOff && screenInUse && policy != .ignore
+            && quiet < engine.store.longAwayCap
+        let t3Observed = agentActivity?.t3WorkingSince(at: now, observe: canObserveAgents)
+        // With no session running, the work goes to Agent History and changes
+        // nothing here: only a session's own agent may keep it going.
+        agentActivity?.noteWorkOutsideSession(ping: lastAgentPing, t3Working: t3Observed != nil,
+                                              recording: canObserveAgents && engine.state != .running, at: now)
+        let t3Since = agentKeepsSession ? t3Observed : nil
         observeStandalonePomodoroIdle(quiet: quiet, now: now)
         let lastInput: Date
         switch observation {
@@ -321,6 +329,7 @@ extension SessionStore {
             noteBeatReading(quiet < 5 ? .input : .quiet, watched: nil)
             return
         }
+        noteInsideAgentApp(at: now)
         let holders: WatchDetector.Reading
         if !screenInUse {
             holders = WatchDetector.Reading()
@@ -379,7 +388,8 @@ extension SessionStore {
         engine.transition(on: reading.event)
         if case .watchingObserved(_, true) = reading.event, let agentSeen {
             noteAgentAtWork(signal: agentSeen, lastInput: now.addingTimeInterval(-quiet),
-                            liveSince: t3Since, app: t3Since == nil ? nil : AgentPresence.t3CodeBundleID)
+                            liveSince: t3Since, app: t3Since == nil ? nil : AgentPresence.t3CodeBundleID,
+                            exact: agentIsExplicit)
         }
         if case .watchingObserved(_, let byAgent) = reading.event {
             noteBeatReading(byAgent ? .agent : .watched, watched: holders.watchedApps)

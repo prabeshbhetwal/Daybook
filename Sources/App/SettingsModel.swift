@@ -524,8 +524,8 @@ struct SettingsPrivacyDisclosure {
 
     static let agentActivityDetail = " Optional AI coding tool tracking is off by default; when you connect a tool,"
         + " Daybook adds a small read-only observer to that tool's local config (removed when turned off), listens"
-        + " privately on this Mac, and stores only the tool name, anonymous session markers, status times and"
-        + " optional workspace names locally for 90 days (excluded from backups), discarding prompts, commands, tool"
+        + " privately on this Mac, and stores only the tool name, times, project names and scrambled markers in place"
+        + " of session IDs and folder paths, for 90 days (excluded from backups). It discards prompts, commands, tool"
         + " inputs or outputs, transcripts, screenshots and credentials."
 }
 

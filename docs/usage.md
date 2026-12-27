@@ -242,6 +242,16 @@ An agent's window in front, or a keep-awake app such as Amphetamine, Caffeine,
 KeepingYouAwake or `caffeinate` holding the screen on, is never a sign of work:
 both stay exactly so after you walk away.
 
+Once an agent itself says it is working, through a hook, a connected tool or
+T3 Code, the first three minutes without a key or click stay yours and the rest
+is the agent's. Work Daybook only notices waits for **Pause after no input
+for**. With **Count with my time**, the agent's time starts at your last key or
+click, so none of it is lost.
+
+With no session running, or on a break, work an agent reports is kept in
+**Agent History** instead, which shows your time and the agent's for today, this
+week, last week or the last 90 days, and by project for connected tools.
+
 Signs of work up to five minutes apart are one stretch. A single step that
 runs longer than **Pause after no input for** with no sign can still pause the
 session. Once a session has paused for quiet, later work does not resume it;

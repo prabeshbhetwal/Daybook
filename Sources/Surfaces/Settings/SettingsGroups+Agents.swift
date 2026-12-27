@@ -228,6 +228,9 @@ private struct AgentAdaptersPanel: View {
                 "Watch AI coding tools",
                 detail: agentActivity.masterStatusText,
                 isOn: masterBinding)
+            ForEach(agentActivity.failedDisconnects) { descriptor in
+                failedDisconnectRow(descriptor)
+            }
 
             if agentActivity.isMasterEnabled {
                 groups.rowDivider
@@ -356,7 +359,7 @@ private struct AgentAdaptersPanel: View {
                     get: { agentActivity.isAdapterEnabled(descriptor.id) },
                     set: { enabled in
                         if !enabled {
-                            disconnectTool(descriptor)
+                            agentActivity.disconnect(descriptor.id)
                         }
                     }
                 ))
@@ -377,12 +380,18 @@ private struct AgentAdaptersPanel: View {
         }
     }
 
-    private func disconnectTool(_ descriptor: AgentAdapterDescriptor) {
-        if descriptor.supportsAutomaticSetup {
-            _ = agentActivity.installer?.uninstall(adapterID: descriptor.id)
+    /// A tool that is off here but still holds Daybook's entry.
+    private func failedDisconnectRow(_ descriptor: AgentAdapterDescriptor) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
+            Text("\(descriptor.plainTitle): \(agentActivity.installErrors[descriptor.id] ?? "")")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.attentionInk)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Tokens.Space.s)
+            Button("Try Again") { agentActivity.disconnect(descriptor.id) }
+                .buttonStyle(StoryLinkStyle())
+                .help("Remove Daybook’s entry from \(descriptor.plainTitle) again")
         }
-        agentActivity.setAdapterEnabled(false, id: descriptor.id)
-        agentActivity.refreshDetectedTools()
     }
 
     private func manualToolRow(_ descriptor: AgentAdapterDescriptor) -> some View {
