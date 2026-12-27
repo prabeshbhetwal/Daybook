@@ -27,6 +27,13 @@ final class DecisionHistory {
             generation = state.correctionGeneration ?? 0
             awayDecisions = state.awayDecisions ?? state.awayDecision.map { [$0] } ?? []
         }
+        private init(generation: Int, awayDecisions: [AwayDecisionReceipt]) {
+            self.generation = generation
+            self.awayDecisions = awayDecisions
+        }
+        func replacing(_ awayDecisions: [AwayDecisionReceipt]) -> MetadataCheckpoint {
+            MetadataCheckpoint(generation: generation, awayDecisions: awayDecisions)
+        }
         func applying(to state: PersistedState) -> PersistedState {
             var result = state
             result.correctionGeneration = generation
@@ -208,6 +215,26 @@ final class DecisionHistory {
         var next = document
         let rest = held.filter { !ids.contains($0.id) }
         next.owed = rest.isEmpty ? nil : rest
+        return save(next)
+    }
+
+    /// Saves receipts that were dated or erased, changing nothing they describe: the generation stays, so the
+    /// live session is untouched. Refused while a change is unfinished, whose records decide what is kept.
+    func replaceReceipts(fields: [SessionStoreCorrectionState],
+                         awayDecisions: [AwayDecisionReceipt]? = nil) -> String? {
+        if let error { return error }
+        guard document.pending == nil else { return "An unfinished change comes first." }
+        var next = document
+        next.fields = fields
+        if let awayDecisions {
+            next.metadataCheckpoint = next.metadataCheckpoint?.replacing(awayDecisions)
+            if let checkpoint = next.checkpoint {
+                let ids = Set(awayDecisions.map(\.id))
+                let held = MetadataCheckpoint(checkpoint).awayDecisions.filter { ids.contains($0.id) }
+                next.checkpoint?.awayDecisions = held
+                next.checkpoint?.awayDecision = held.last
+            }
+        }
         return save(next)
     }
 

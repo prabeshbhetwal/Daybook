@@ -55,8 +55,80 @@ enum CorrectionRetention {
                 correction: field.correction, archiveSnapshot: snapshot, originalFields: field.originalFields,
                 archiveRecordIDs: remaining, removedRecords: field.removedRecords, addedRecords: field.addedRecords,
                 madeAt: field.madeAt, remembered: field.remembered,
-                previousThreadID: field.previousThreadID, targetRecordIDs: field.targetRecordIDs)
+                previousThreadID: field.previousThreadID, targetRecordIDs: field.targetRecordIDs,
+                removedAt: field.removedAt)
         }
         return (result, retainedFields)
+    }
+
+    /// What the journal keeps once the removals in `expired` can no longer be undone.
+    struct Erasure {
+        var fields: [SessionStoreCorrectionState]
+        var awayDecisions: [AwayDecisionReceipt]
+        /// Records no part of the app can bring back any more.
+        var erasedIDs: Set<UUID>
+    }
+
+    /// Takes out the removals in `expired` and everything else that still copies their records: an earlier
+    /// split or join of the same session holds it whole, and a rename or an away answer holds its name. A
+    /// record that is in the archive, or that a newer removal can still bring back, keeps all of its own.
+    static func erasing(_ expired: Set<UUID>, fields: [SessionStoreCorrectionState],
+                        awayDecisions: [AwayDecisionReceipt], archive: [SessionRecord],
+                        activeRecordID: UUID?, activeThreadID: UUID?) -> Erasure {
+        func records(_ field: SessionStoreCorrectionState) -> [SessionRecord] {
+            (field.removedRecords ?? []) + (field.addedRecords ?? [])
+        }
+        var kept = fields.filter { !expired.contains($0.id) }
+        let undoable = kept.filter { $0.restructure == .removal }.flatMap { $0.removedRecords ?? [] }
+        var alive = Set((archive + undoable).map(\.id))
+        if let activeRecordID { alive.insert(activeRecordID) }
+        var aliveThreads = Set((archive + undoable).map(\.threadID))
+        if let activeThreadID { aliveThreads.insert(activeThreadID) }
+
+        var gone = fields.filter { expired.contains($0.id) }.flatMap(records)
+        var erased = Set(gone.map(\.id)).subtracting(alive)
+        while true {
+            let touched = kept.filter { field in
+                field.restructure != nil && records(field).contains { erased.contains($0.id) }
+            }
+            guard !touched.isEmpty else { break }
+            let ids = Set(touched.map(\.id))
+            kept.removeAll { ids.contains($0.id) }
+            let more = touched.flatMap(records)
+            gone += more
+            erased.formUnion(Set(more.map(\.id)).subtracting(alive))
+        }
+        let erasedThreads = Set(gone.map(\.threadID)).subtracting(aliveThreads)
+
+        let remaining = kept.compactMap { field -> SessionStoreCorrectionState? in
+            guard field.restructure == nil,
+                  !field.archiveRecordIDs.isDisjoint(with: erased) || erasedThreads.contains(field.threadID)
+            else { return field }
+            guard !erasedThreads.contains(field.threadID) else { return nil }
+            let snapshot = field.archiveSnapshot.map { old in
+                SessionArchiveCorrectionSnapshot(threadID: old.threadID, correction: old.correction,
+                                                 fields: old.fields.filter { !erased.contains($0.recordID) })
+            }
+            return SessionStoreCorrectionState(id: field.id, sequence: field.sequence, threadID: field.threadID,
+                correction: field.correction, archiveSnapshot: snapshot, originalFields: field.originalFields,
+                archiveRecordIDs: field.archiveRecordIDs.subtracting(erased), removedRecords: field.removedRecords,
+                addedRecords: field.addedRecords, madeAt: field.madeAt, remembered: field.remembered,
+                previousThreadID: field.previousThreadID, targetRecordIDs: field.targetRecordIDs,
+                removedAt: field.removedAt)
+        }
+        let answers = awayDecisions.compactMap { original -> AwayDecisionReceipt? in
+            // A question still waiting for its answer is never dropped.
+            guard original.isResolved else { return original }
+            var receipt = original
+            if erasedThreads.contains(receipt.threadID) { return nil }
+            if let inserted = receipt.insertedRecord, erased.contains(inserted.id) { return nil }
+            if let legacy = receipt.legacyOriginalRecord, erased.contains(legacy.id) { return nil }
+            if let credit = receipt.expectedCreditRecord, erased.contains(credit.id) {
+                if receipt.creditedSeconds > 0 || receipt.insertedRecord == nil { return nil }
+                receipt.expectedCreditRecord = nil
+            }
+            return receipt
+        }
+        return Erasure(fields: remaining, awayDecisions: answers, erasedIDs: erased)
     }
 }
