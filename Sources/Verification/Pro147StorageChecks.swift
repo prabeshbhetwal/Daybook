@@ -1,0 +1,917 @@
+import Foundation
+
+/// Saved history, backups and sync: a removed session is really gone, damage costs only what is damaged,
+/// and two Macs that share a folder neither lose nor bring back each other's work.
+enum Pro147StorageChecks: CheckSuite {
+    static let tests: [(String, () -> [String])] = [
+        ("A removed session, its name and its note are erased from every file once Undo has run out", removalIsErased),
+        ("A removed session that cannot be erased yet can still be brought back, and is erased later", eraseWaitsForDisk),
+        ("With app use not recorded, no session saves which app was in front", noAppWhenNotRecorded),
+        ("One damaged app-use record costs that record alone, and a large set-aside file is recovered", usageSalvage),
+        ("A cut sessions file keeps every session before the cut", cutHistoryIsRead),
+        ("A missing sessions file is not a new install, and a link to a missing disk is not written over", missingHistory),
+        ("What set-aside copies hold comes back on request, without the sessions removed since", copiesAreSettled),
+        ("Set-aside copies stay where they are when what they hold cannot be kept", settlingStopsOnFailure),
+        ("One damaged line of notes does not lock the notes, and a newer version's line still does", notesJournalSalvage),
+        ("Damaged Pomodoro, break and power logs keep what reads and go on saving", logsSalvage),
+        ("One day of goal results that does not read costs that day alone", goalDaySalvage),
+        ("Backup clean-up keeps the last full backup when history has shrunk", pruneKeepsFullest),
+        ("Backup clean-up leaves another Mac's backups alone", pruneKeepsOtherMacs),
+        ("A history past two megabytes goes to the other Mac whole, in files earlier versions can open", largeSync),
+        ("A sync folder still copying shows what has arrived and says more is coming", partialSync),
+        ("A session removed on one Mac stays removed, and is offered for removal on the other", removalTravels),
+        ("A synced category keeps its name and stays out of focus", categoryTravels),
+        ("A settled sync conflict does not return, and keeping both makes one copy", conflictsSettle),
+        ("A preview made again after history changed keeps every choice", choicesSurvive),
+        ("One bad sync file or link does not hide the good ones", badFileIsSkipped),
+        ("A name or note too long to send stays behind alone", longNoteStaysBehind),
+        ("A Mac set up from another takes a sync identity of its own", copiedMacGetsIdentity),
+        ("Sync and team folders may share iCloud Drive, and a personal folder inside the team's is refused", iCloudFolders),
+        ("Teammates can open what is saved for the team, and nobody else's personal sync", teamPermissions),
+        ("A teammate's summary says which days it covers, and iCloud Drive text says who can read it", teamWords),
+    ]
+
+    // MARK: - Fixtures
+
+    private static let clockStart = SelfTest.base
+
+    private struct Mac {
+        let store: SessionStore
+        let clock: TestClock
+        let suite: String
+        var folder: URL { store.engine.archive.dataDirectoryURL }
+        func cleanup() { MemoryDefaults.remove(named: suite) }
+    }
+
+    @MainActor
+    private static func makeMac(_ records: [SessionRecord] = [], notes: [UUID: String] = [:], in directory: URL? = nil,
+                                journal: (() -> String?)? = nil) -> Mac {
+        let suite = "fc-selftest-storage-\(UUID().uuidString)"
+        let clock = TestClock(clockStart)
+        let folder = directory ?? Self.folder()
+        if directory == nil { write(records, in: folder) }
+        let archive = SessionArchive(directory: folder, calendar: SelfTest.gregorian, now: { clock.value })
+        let engine = SessionEngine(store: PersistenceStore(defaults: MemoryDefaults.suite(named: suite) ?? .standard),
+                                   archive: archive, ownBundleID: FocusConstants.bundleIdentifier,
+                                   schedulesDwell: false, correctionWriteOverride: journal, now: { clock.value })
+        let metadata = SessionMetadataArchive(directory: folder)
+        for (id, text) in notes { _ = metadata.saveNote(text, for: id) }
+        let store = SessionStore(engine: engine, schedulesTicker: false, metadataArchive: metadata,
+                                 now: { clock.value })
+        return Mac(store: store, clock: clock, suite: suite)
+    }
+
+    private static func folder() -> URL {
+        let directory = SelfTest.scratchDirectory()
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    private static func write(_ records: [SessionRecord], in folder: URL, as name: String = "sessions.json") {
+        try? JSONEncoder().encode(records).write(to: folder.appendingPathComponent(name))
+    }
+
+    /// Half an hour of work, `hour` hours before the fixture's now.
+    private static func session(_ name: String, hour: Double, type: WorkType = .deepWork) -> SessionRecord {
+        let start = clockStart.addingTimeInterval(-hour * 3_600)
+        return SessionRecord(id: UUID(), name: name, workType: type, start: start, end: start.addingTimeInterval(1_800),
+                             workSeconds: 1_800, detectedApp: nil, threadID: UUID())
+    }
+
+    private static func names(in folder: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+    }
+
+    /// Every file under `folder` that holds `text`.
+    private static func files(under folder: URL, holding text: String) -> [String] {
+        guard let all = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil) else { return [] }
+        return all.compactMap { $0 as? URL }.filter { url in
+            (try? Data(contentsOf: url)).map { String(decoding: $0, as: UTF8.self).contains(text) } ?? false
+        }.map(\.lastPathComponent)
+    }
+
+    /// Adds one record nothing can read to the list `key` of the JSON object in `file`.
+    private static func damage(_ file: URL, list key: String) -> Bool {
+        guard let data = try? Data(contentsOf: file),
+              var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              var list = object[key] as? [Any] else { return false }
+        list.append(["bad": true])
+        object[key] = list
+        guard let changed = try? JSONSerialization.data(withJSONObject: object) else { return false }
+        return (try? changed.write(to: file)) != nil
+    }
+
+    private static func payload(_ sessions: [SharingWorkspace.PersonalSession], notes: [SharingWorkspace.PersonalNote] = [],
+                                writer: UUID = UUID(), at moment: Date = clockStart) -> SharingWorkspace.PersonalPayload {
+        SharingWorkspace.PersonalPayload(format: SharingWorkspace.personalFormat, version: SharingWorkspace.formatVersion,
+                                         writerID: writer, exportedAt: moment, sessions: sessions, notes: notes)
+    }
+
+    /// Sends everything `mac` has to `folder`; the reason when it could not.
+    @MainActor
+    private static func send(_ mac: Mac, to folder: URL, notes: Bool = true) -> String? {
+        if let refused = mac.store.chooseSharingFolder(folder, personal: true) { return refused }
+        let (preview, failure) = mac.store.previewPersonalExport(includeNotes: notes)
+        guard let preview else { return failure ?? "no preview" }
+        guard preview.canSend else { return "the preview cannot be sent: \(preview.warnings)" }
+        return mac.store.sendPersonalSync(preview)
+    }
+
+    @MainActor
+    private static func look(_ mac: Mac, in folder: URL, notes: Bool = true) -> SharingWorkspace.ImportPreview? {
+        guard mac.store.chooseSharingFolder(folder, personal: true) == nil else { return nil }
+        return mac.store.previewPersonalImport(includeNotes: notes).0
+    }
+
+    // MARK: - Removed sessions
+
+    private static func removalIsErased() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let gone = session("Zebra interview", hour: 5), kept = session("Kept work", hour: 3)
+            let mac = makeMac([gone, kept], notes: [gone.id: "Private zebra remark", kept.id: "Kept remark"])
+            defer { mac.cleanup() }
+            // An older damaged copy the person already settled holds both sessions too.
+            let settled = mac.folder.appendingPathComponent("Set-aside copies", isDirectory: true)
+            try? FileManager.default.createDirectory(at: settled, withIntermediateDirectories: true)
+            write([gone, kept], in: settled, as: "sessions-unreadable-1.json")
+
+            expect(mac.store.removeSession(ActivitySnapshotChecks.daySession([gone])),
+                   "the session was not removed: \(mac.store.correctionError ?? "no reason")", &problems)
+            mac.clock.advance(6 * 86_400)
+            mac.store.refresh()
+            expect(mac.store.canUndoCorrection && !files(under: mac.folder, holding: "Zebra interview").isEmpty,
+                   "a removal six days old can no longer be undone", &problems)
+            mac.clock.advance(2 * 86_400)
+            mac.store.refresh()
+            for text in ["Zebra interview", "Private zebra remark", gone.id.uuidString] {
+                let holding = files(under: mac.folder, holding: text)
+                expect(holding.isEmpty, "“\(text)” is still in \(holding) after Undo ran out", &problems)
+            }
+            let state = (try? JSONEncoder().encode(mac.store.engine.snapshot())).map { String(decoding: $0, as: UTF8.self) }
+            expect(state?.contains("Zebra interview") == false, "the saved state still names the removed session", &problems)
+            expect(!mac.store.undoLastCorrection(), "an erased session was still offered for Undo", &problems)
+            expect(mac.store.engine.archive.records == [kept]
+                   && mac.store.metadataArchive.metadata(for: kept.id)?.note == "Kept remark"
+                   && files(under: settled, holding: "Kept work") == ["sessions-unreadable-1.json"],
+                   "erasing one session touched another", &problems)
+            return problems
+        }
+    }
+
+    private final class Disk { var refuses = false }
+
+    private static func eraseWaitsForDisk() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let disk = Disk()
+            let gone = session("Zebra interview", hour: 5)
+            let mac = makeMac([gone], notes: [gone.id: "Private zebra remark"],
+                              journal: { disk.refuses ? "The disk refused it." : nil })
+            defer { mac.cleanup() }
+            guard mac.store.removeSession(ActivitySnapshotChecks.daySession([gone])) else {
+                return ["the session was not removed: \(mac.store.correctionError ?? "no reason")"]
+            }
+            disk.refuses = true
+            mac.clock.advance(8 * 86_400)
+            mac.store.refresh()
+            expect(mac.store.metadataArchive.metadata(for: gone.id)?.note == "Private zebra remark"
+                   && mac.store.engine.decisionHistory.document.fields.contains { $0.removedRecords == [gone] },
+                   "an erase that was refused took part of the session with it", &problems)
+            disk.refuses = false
+            mac.clock.advance(7_200)
+            mac.store.refresh()
+            expect(mac.store.engine.decisionHistory.document.fields.isEmpty
+                   && mac.store.metadataArchive.metadata(for: gone.id)?.note == nil,
+                   "the session was not erased once the disk was well", &problems)
+            return problems
+        }
+    }
+
+    // MARK: - App use off
+
+    private static func noAppWhenNotRecorded() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let mac = makeMac()
+            defer { mac.cleanup() }
+            let engine = mac.store.engine
+            func saved() -> String {
+                let state = (try? JSONEncoder().encode(engine.snapshot())) ?? Data()
+                let records = (try? JSONEncoder().encode(engine.archive.records)) ?? Data()
+                return String(decoding: state + records, as: UTF8.self)
+            }
+            engine.store.isUsageTrackingEnabled = true
+            engine.transition(on: .appActivated(bundleID: "com.example.diary", name: "Diary"))
+            engine.start(workType: .deepWork, intent: "First")
+            expect(saved().contains("com.example.diary"), "the fixture never had an app to leave out", &problems)
+            mac.store.setTrackingEnabled(false)
+            mac.clock.advance(1_200)
+            expect(!saved().contains("com.example.diary"), "turning the setting off left the app on the running session", &problems)
+            engine.stop()
+            engine.transition(on: .appActivated(bundleID: "com.example.journal", name: "Journal"))
+            engine.start(workType: .deepWork, intent: "Second")
+            mac.clock.advance(1_200)
+            engine.transition(on: .manualPause)
+            mac.clock.advance(60)
+            engine.transition(on: .manualResume)
+            mac.clock.advance(1_200)
+            engine.stop()
+            expect(engine.archive.records.count == 2 && engine.archive.records.allSatisfy { $0.detectedApp == nil },
+                   "sessions saved \(engine.archive.records.map(\.detectedApp)) with app use not recorded", &problems)
+            expect(!saved().contains("com.example."), "the saved state still names an app", &problems)
+            return problems
+        }
+    }
+
+    // MARK: - Damaged files
+
+    private struct UsageFile: Codable {
+        let metadata: AppUsageMetadata
+        let sessions: [AppUsageSession]
+    }
+
+    private static func usage(_ app: String, hour: Double) -> AppUsageSession {
+        let start = clockStart.addingTimeInterval(-hour * 3_600)
+        return AppUsageSession(bundleID: "com.example.\(app)", appName: app, start: start, end: start.addingTimeInterval(600))
+    }
+
+    private static func usageSalvage() -> [String] {
+        var problems: [String] = []
+        let directory = folder()
+        let file = directory.appendingPathComponent("app-usage.json")
+        let good = [usage("a", hour: 5), usage("b", hour: 4)], older = usage("c", hour: 9)
+        let metadata = AppUsageMetadata(accurateFrom: clockStart.addingTimeInterval(-40_000))
+        try? JSONEncoder().encode(UsageFile(metadata: metadata, sessions: good)).write(to: file)
+        guard damage(file, list: "sessions") else { return ["could not damage the fixture"] }
+        let archive = AppUsageArchive(directory: directory, now: { clockStart })
+        expect(archive.sessions.map(\.id) == good.map(\.id) && !archive.isReadOnly,
+               "one bad record left \(archive.sessions.count) of 2 app-use records", &problems)
+        expect(archive.metadata.accurateFrom == metadata.accurateFrom, "the day app use began moved", &problems)
+        let copies = names(in: directory).filter { $0.hasPrefix(AppUsageArchive.corruptSnapshotPrefix) }
+        expect(copies.count == 1 && files(under: directory, holding: "\"bad\"") == copies,
+               "the damaged file was not kept whole, there are \(names(in: directory))", &problems)
+        expect(AppUsageArchive(directory: directory, now: { clockStart }).sessions.count == 2,
+               "the records that read were not saved again", &problems)
+
+        // Seventeen megabytes, past what used to be looked at.
+        let large = folder()
+        try? JSONEncoder().encode(UsageFile(metadata: metadata, sessions: good)).write(to: large.appendingPathComponent("app-usage.json"))
+        if var data = try? JSONEncoder().encode(UsageFile(metadata: metadata, sessions: [older])) {
+            data.append(Data(repeating: UInt8(ascii: " "), count: 17 * 1_024 * 1_024))
+            try? data.write(to: large.appendingPathComponent("\(AppUsageArchive.corruptSnapshotPrefix)1.json"))
+        }
+        expect(AppUsageArchive(directory: large, now: { clockStart }).sessions.contains { $0.id == older.id },
+               "a set-aside app-use file past 16 MB was not recovered", &problems)
+        return problems
+    }
+
+    private static func cutHistoryIsRead() -> [String] {
+        var problems: [String] = []
+        let directory = folder()
+        let records = [session("One", hour: 9), session("Two \"quoted\" ] }", hour: 7), session("Three", hour: 5)]
+        guard let whole = try? JSONEncoder().encode(records) else { return ["could not encode the fixture"] }
+        let file = directory.appendingPathComponent("sessions.json")
+        try? whole.prefix(whole.count - 40).write(to: file)
+        let archive = SessionArchive(directory: directory, now: { clockStart })
+        expect(archive.records == Array(records.prefix(2)), "a cut file gave \(archive.records.map(\.name))", &problems)
+        expect(!archive.isReadOnly && archive.hasSetAsideCopies, "the cut file was not kept beside a new one", &problems)
+        let copies = names(in: directory).filter { $0.hasPrefix(SessionArchive.setAsidePrefix) }
+        expect(copies.count == 1 && (try? Data(contentsOf: directory.appendingPathComponent(copies[0]))) == whole.prefix(whole.count - 40),
+               "the kept copy is not the file as it was", &problems)
+        expect(archive.append(session("Four", hour: 2)) == nil
+               && SessionArchive(directory: directory, now: { clockStart }).records.count == 3,
+               "work after the damage was not saved", &problems)
+        return problems
+    }
+
+    private static func missingHistory() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let fresh = folder()
+            expect(!SessionArchive(directory: fresh, now: { clockStart }).isHistoryIncomplete, "a new install reads as a loss", &problems)
+
+            let directory = folder()
+            let metadata = SessionMetadataArchive(directory: directory)
+            let owners = [UUID(), UUID()]
+            for id in owners { _ = metadata.saveNote("Still wanted", for: id) }
+            let mac = makeMac(in: directory)
+            defer { mac.cleanup() }
+            mac.store.refresh()
+            expect(mac.store.engine.archive.isHistoryIncomplete, "a sessions file that is gone reads as a new install", &problems)
+            expect(owners.allSatisfy { mac.store.metadataArchive.metadata(for: $0)?.note == "Still wanted" },
+                   "the notes of the missing sessions were let go of", &problems)
+            let report = SettingsDiagnostics.live(usage: AppUsageArchive(directory: directory, now: { clockStart }),
+                                                  sessions: mac.store.engine.archive, dataDirectory: directory)
+            expect(report.recoverySummary.contains("missing when Daybook opened") && report.canBringBack,
+                   "Settings says “\(report.recoverySummary)”", &problems)
+            _ = mac.store.bringBackSetAsideCopies()
+            expect(!SessionArchive(directory: directory, now: { clockStart }).isHistoryIncomplete,
+                   "going on without the missing file did not last", &problems)
+            expect(files(under: directory.appendingPathComponent("Set-aside copies"), holding: "Still wanted").count == 1,
+                   "the notes of the missing sessions were not kept", &problems)
+
+            let linked = folder()
+            let link = linked.appendingPathComponent("sessions.json")
+            let target = linked.appendingPathComponent("disk/sessions.json")
+            try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+            let away = SessionArchive(directory: linked, now: { clockStart })
+            expect(away.isLinkBroken && away.append(session("Lost", hour: 2)) != nil,
+                   "a session was saved in place of a link to a disk that is not there", &problems)
+            expect((try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil, "the link was replaced", &problems)
+            try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let there = session("On the disk", hour: 4)
+            write([there], in: target.deletingLastPathComponent())
+            let back = SessionArchive(directory: linked, now: { clockStart })
+            expect(back.append(session("New", hour: 2)) == nil && back.records.count == 2
+                   && (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil,
+                   "a save with the disk back replaced the link", &problems)
+            return problems
+        }
+    }
+
+    private static func copiesAreSettled() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let kept = session("Kept", hour: 3), removed = session("Removed", hour: 5), lost = session("Lost", hour: 9)
+            let directory = folder()
+            write([kept, removed], in: directory)
+            write([lost, removed], in: directory, as: "\(SessionArchive.setAsidePrefix)1.json")
+            let oldUse = usage("a", hour: 8)
+            try? JSONEncoder().encode([oldUse]).write(to: directory.appendingPathComponent("\(AppUsageArchive.corruptJournalPrefix)1.jsonl"))
+            let mac = makeMac(in: directory)
+            defer { mac.cleanup() }
+            _ = mac.store.metadataArchive.saveNote("Lost remark", for: lost.id)
+            mac.store.usage = AppUsageArchive(directory: directory, now: { clockStart })
+            guard mac.store.removeSession(ActivitySnapshotChecks.daySession([removed])) else {
+                return ["the session was not removed: \(mac.store.correctionError ?? "no reason")"]
+            }
+            expect(mac.store.engine.archive.isHistoryIncomplete, "the fixture has no copy waiting", &problems)
+            let said = mac.store.bringBackSetAsideCopies()
+            expect(mac.store.engine.archive.records.map(\.id) == [lost.id, kept.id],
+                   "bringing back gave \(mac.store.engine.archive.records.map(\.name)): \(said)", &problems)
+            expect(!mac.store.engine.archive.isHistoryIncomplete && mac.store.usage?.isHistoryIncomplete == false,
+                   "a settled copy still holds up closing goal days and sync: \(said)", &problems)
+            expect(mac.store.metadataArchive.metadata(for: lost.id)?.note == "Lost remark", "the note went", &problems)
+            expect(names(in: directory.appendingPathComponent("Set-aside copies")).count == 2,
+                   "the original files were not kept", &problems)
+            return problems
+        }
+    }
+
+    private static func settlingStopsOnFailure() -> [String] {
+        var problems: [String] = []
+        let kept = session("Kept", hour: 3), lost = session("Lost", hour: 9)
+        for step in ["the notes", "the history"] {
+            let directory = folder()
+            write([kept], in: directory)
+            write([lost], in: directory, as: "\(SessionArchive.setAsidePrefix)1.json")
+            let archive = SessionArchive(directory: directory, now: { clockStart },
+                                         writeOverride: { _ in step == "the history" ? "The disk is full." : nil })
+            let (done, failure) = archive.settleSetAsideCopies(leaving: []) { _ in step == "the notes" ? "The disk is full." : nil }
+            expect(failure != nil && done.broughtBack == 0 && archive.records == [kept] && archive.hasSetAsideCopies
+                   && names(in: directory).contains("\(SessionArchive.setAsidePrefix)1.json"),
+                   "\(step) could not be saved, and the copy was moved or its sessions shown anyway", &problems)
+        }
+        return problems
+    }
+
+    private static func notesJournalSalvage() -> [String] {
+        var problems: [String] = []
+        for (label, line, locks) in [("damaged", "{\"upserts\":[{\"rec\n", false), ("newer", "{\"future\":true}\n", true)] {
+            let directory = folder()
+            let ids = (0..<3).map { _ in UUID() }
+            let first = SessionMetadataArchive(directory: directory)
+            for (index, id) in ids.enumerated() { _ = first.saveNote("Note \(index)", for: id) }
+            let journal = directory.appendingPathComponent("session-metadata-journal.jsonl")
+            guard let lines = try? Data(contentsOf: journal), let last = lines.split(separator: UInt8(ascii: "\n")).last else {
+                return problems + ["the fixture wrote no journal"]
+            }
+            // Between the second note and the third.
+            let changed = lines.prefix(lines.count - last.count - 1) + Data(line.utf8) + last + Data("\n".utf8)
+            try? changed.write(to: journal)
+            let opened = SessionMetadataArchive(directory: directory)
+            expect(opened.metadata(for: ids[0])?.note == "Note 0", "\(label): an earlier note is gone", &problems)
+            expect(opened.isReadOnly == locks, "\(label): notes locked is \(opened.isReadOnly)", &problems)
+            let asides = names(in: directory).filter { $0.hasPrefix(SessionMetadataArchive.journalAsidePrefix) }
+            if locks {
+                expect(asides.isEmpty && (try? Data(contentsOf: journal)) == changed, "a newer version's notes were changed", &problems)
+            } else {
+                expect(asides.count == 1 && (try? Data(contentsOf: directory.appendingPathComponent(asides[0]))) == changed,
+                       "the damaged notes were not kept whole", &problems)
+                expect(opened.saveNote("Again", for: ids[2]) == .saved
+                       && SessionMetadataArchive(directory: directory).metadata(for: ids[2])?.note == "Again",
+                       "a note after the damage was not kept", &problems)
+            }
+        }
+        return problems
+    }
+
+    private static func logsSalvage() -> [String] {
+        var problems: [String] = []
+        let directory = folder()
+        let prompt = BreakPromptEntry(id: UUID(), kind: .main, due: clockStart, shown: clockStart)
+        let round = PomodoroRoundEntry(id: UUID(), start: clockStart, end: clockStart.addingTimeInterval(1_500),
+                                       plannedDuration: 1_500, actualWorkSeconds: 1_500, outcome: .completed, roundInCycle: 1,
+                                       cycleMode: .repeating, preset: .classic, threadID: nil, isStandalone: false)
+        let reading = PowerObservation(timestamp: clockStart, source: .battery, percentage: 60, charging: .notCharging)
+        _ = BreakLog(directory: directory).recordShown(prompt)
+        _ = PomodoroLog(directory: directory).record(round)
+        _ = AmbientPowerLog(directory: directory).append(reading, now: clockStart)
+        let power = directory.appendingPathComponent("ambient-power.json")
+        guard damage(directory.appendingPathComponent(BreakLog.fileName), list: "prompts"),
+              damage(directory.appendingPathComponent(PomodoroLog.fileName), list: "entries"),
+              damage(power, list: "observations") else { return ["could not damage the fixtures"] }
+
+        let breaks = BreakLog(directory: directory), rounds = PomodoroLog(directory: directory)
+        let readings = AmbientPowerLog(directory: directory)
+        expect(breaks.prompts.map(\.id) == [prompt.id] && breaks.trouble == nil, "break reminders: \(breaks.trouble ?? "lost")", &problems)
+        expect(rounds.entry(id: round.id) != nil && rounds.trouble == nil, "Pomodoro rounds: \(rounds.trouble ?? "lost")", &problems)
+        let span = DateInterval(start: clockStart.addingTimeInterval(-60), duration: 3_600)
+        expect(readings.observations(in: span).count == 1 && readings.trouble == nil, "power readings: \(readings.trouble ?? "lost")", &problems)
+
+        let later = clockStart.addingTimeInterval(1_800)
+        expect(breaks.recordShown(BreakPromptEntry(id: UUID(), kind: .main, due: later, shown: later)) == nil
+               && BreakLog(directory: directory).prompts.count == 2, "a break reminder after the damage was not saved", &problems)
+        expect(readings.append(PowerObservation(timestamp: later, source: .battery, percentage: 50, charging: .notCharging), now: later) == .saved
+               && AmbientPowerLog(directory: directory).observations(in: span).count == 2, "a reading after the damage was not saved", &problems)
+        let kept = names(in: directory)
+        for prefix in [BreakLog.setAsidePrefix, PomodoroLog.setAsidePrefix, AmbientPowerLog.setAsidePrefix] {
+            expect(kept.contains { $0.hasPrefix(prefix) }, "no \(prefix) copy was kept: \(kept)", &problems)
+        }
+
+        // A save that is refused says so.
+        let refused = PomodoroLog(directory: folder(), writeOverride: { _ in "The disk is full." })
+        expect(!refused.record(round) && refused.trouble != nil, "Pomodoro rounds stopped saving without a word", &problems)
+        return problems
+    }
+
+    private static func goalDaySalvage() -> [String] {
+        var problems: [String] = []
+        let suite = "fc-selftest-storage-goals-\(UUID().uuidString)"
+        defer { MemoryDefaults.remove(named: suite) }
+        guard let defaults = MemoryDefaults.suite(named: suite) else { return ["no preferences"] }
+        let store = PersistenceStore(defaults: defaults)
+        let result = DailyGoalResult(goalID: UUID(), target: .category("deepWork"), kind: .target, amount: 3_600, counted: 4_000, met: true)
+        store.goalResultsByDay = ["2026-08-03": [result], "2026-08-04": [result]]
+        let key = "fc.goalResultsByDay"
+        guard let data = defaults.data(forKey: key),
+              var days = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ["no results saved"] }
+        days["2026-08-05"] = [["bad": true]]
+        guard let changed = try? JSONSerialization.data(withJSONObject: days) else { return ["could not damage the fixture"] }
+        defaults.set(changed, forKey: key)
+        let opened = PersistenceStore(defaults: defaults)
+        expect(opened.goalResultsByDay == ["2026-08-03": [result], "2026-08-04": [result]],
+               "one bad day left \(opened.goalResultsByDay.keys.sorted())", &problems)
+        expect(defaults.dictionaryRepresentation().contains { $0.key.hasPrefix(key + ".unreadable.") && ($0.value as? Data) == changed },
+               "the bad day was not kept aside", &problems)
+        return problems
+    }
+
+    // MARK: - Backups
+
+    private static func backup(_ count: Int, age: Double, into root: URL, machine: String?) -> URL? {
+        let data = folder()
+        write((0..<count).map { session("Work \($0)", hour: 100 + Double($0)) }, in: data)
+        return try? DataBackup.make(from: data, preferences: nil, into: root, at: clockStart.addingTimeInterval(-age * 86_400),
+                                    automatic: true, machineID: machine)
+    }
+
+    private static func prune(_ root: URL, as machine: String?) -> [String] {
+        let bin = folder()
+        return DataBackup.pruneAutomatic(in: root, before: clockStart.addingTimeInterval(-7 * 86_400), machineID: machine,
+                                         trash: { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) })
+            .map(\.lastPathComponent)
+    }
+
+    private static func pruneKeepsFullest() -> [String] {
+        var problems: [String] = []
+        let root = folder()
+        let older = backup(20, age: 30, into: root, machine: "a"), full = backup(40, age: 20, into: root, machine: "a")
+        let empty = backup(1, age: 2, into: root, machine: "a")
+        guard let older, let full, let empty else { return ["no backups were made"] }
+        let moved = prune(root, as: "a")
+        expect(moved == [older.lastPathComponent] && FileManager.default.fileExists(atPath: full.path)
+               && FileManager.default.fileExists(atPath: empty.path),
+               "after the history shrank, clean-up moved \(moved)", &problems)
+        let healthy = folder()
+        guard let old = backup(40, age: 20, into: healthy, machine: "a"),
+              backup(38, age: 2, into: healthy, machine: "a") != nil else { return problems + ["no backups were made"] }
+        expect(prune(healthy, as: "a") == [old.lastPathComponent], "an ordinary expired backup was kept", &problems)
+        return problems
+    }
+
+    private static func pruneKeepsOtherMacs() -> [String] {
+        var problems: [String] = []
+        let root = folder()
+        let mine = backup(5, age: 30, into: root, machine: "a"), theirs = backup(5, age: 25, into: root, machine: "b")
+        let unnamed = backup(5, age: 20, into: root, machine: nil)
+        _ = backup(5, age: 2, into: root, machine: "a")
+        guard let mine, let theirs, let unnamed else { return ["no backups were made"] }
+        let moved = prune(root, as: "a")
+        expect(moved == [mine.lastPathComponent] && FileManager.default.fileExists(atPath: theirs.path)
+               && FileManager.default.fileExists(atPath: unnamed.path),
+               "clean-up on one of two Macs moved \(moved)", &problems)
+        return problems
+    }
+
+    // MARK: - Sync
+
+    /// Six thousand sessions with notes, about four and a half megabytes.
+    private static func longHistory() -> (records: [SessionRecord], notes: [UUID: String]) {
+        let records = (0..<6_000).map { index -> SessionRecord in
+            let start = clockStart.addingTimeInterval(-Double(index + 1) * 900)
+            return SessionRecord(id: UUID(), name: "Work \(index)", workType: .deepWork, start: start,
+                                 end: start.addingTimeInterval(600), workSeconds: 600, detectedApp: nil, threadID: UUID())
+        }
+        let text = String(repeating: "What was done and what is next. ", count: 14)
+        return (records, Dictionary(uniqueKeysWithValues: records.map { ($0.id, text + $0.name) }))
+    }
+
+    /// The shape 1.17.0 reads: whatever it does not know is passed over.
+    private struct EarlierPayload: Decodable {
+        let format: String
+        let version: Int
+        let sessions: [SharingWorkspace.PersonalSession]
+        let notes: [SharingWorkspace.PersonalNote]
+    }
+
+    private static func largeSync() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let (records, notes) = longHistory()
+            let shared = folder(), sender = folder()
+            write(records, in: sender)
+            let a = makeMac(in: sender)
+            defer { a.cleanup() }
+            let seed = notes.map { SharingWorkspace.UndoNote(recordID: $0.key, previous: nil, applied: $0.value) }
+            expect(a.store.metadataArchive.applySyncNotes(seed, reversing: false) == .saved, "the fixture has no notes", &problems)
+            if let failure = send(a, to: shared) { return ["a long history was not sent: \(failure)"] }
+            let root = SharingWorkspaceFiles.personalRoot(in: shared)
+            let files = names(in: root)
+            expect(files.count > 1, "the fixture fits one file", &problems)
+            var seen = 0
+            for name in files {
+                guard let data = try? Data(contentsOf: root.appendingPathComponent(name)),
+                      let part = try? SharingWorkspace.decoder().decode(EarlierPayload.self, from: data) else {
+                    problems.append("\(name) does not open as an earlier version opens it"); continue
+                }
+                seen += part.sessions.count
+                let ids = Set(part.sessions.map(\.id))
+                expect(data.count <= 2_000_000 && part.version == 1 && part.notes.allSatisfy { ids.contains($0.recordID) },
+                       "\(name) is not whole by itself: \(data.count) bytes, version \(part.version)", &problems)
+            }
+            expect(seen == records.count, "\(seen) of \(records.count) sessions were written", &problems)
+
+            let b = makeMac()
+            defer { b.cleanup() }
+            guard let preview = look(b, in: shared) else { return problems + ["the other Mac could not read it"] }
+            expect(preview.items.count == records.count && preview.notices.isEmpty, "the other Mac saw \(preview.items.count) sessions, \(preview.notices)", &problems)
+            if let failure = b.store.applyPersonalImport(preview) { problems.append("a long history was not imported: \(failure)") }
+            expect(b.store.engine.archive.records.count == records.count
+                   && records.allSatisfy { b.store.metadataArchive.metadata(for: $0.id)?.note == notes[$0.id] },
+                   "sessions or notes were lost on the way", &problems)
+            expect(b.store.undoPersonalImport() == nil && b.store.engine.archive.records.isEmpty, "a long import cannot be undone", &problems)
+
+            // A shorter history later leaves none of the old parts behind.
+            _ = a.store.engine.archive.edit(removing: Array(records.dropFirst(10)))
+            expect(send(a, to: shared) == nil && names(in: root).count == 1, "old parts stayed: \(names(in: root))", &problems)
+            return problems
+        }
+    }
+
+    private static func partialSync() -> [String] {
+        var problems: [String] = []
+        let (records, notes) = longHistory()
+        let writer = UUID(), shared = folder()
+        let root = SharingWorkspaceFiles.personalRoot(in: shared)
+        func full(_ at: Date) -> SharingWorkspace.PersonalPayload {
+            payload(records.map(SharingWorkspace.portable), notes: records.map { .init(recordID: $0.id, text: notes[$0.id] ?? "") },
+                    writer: writer, at: at)
+        }
+        do {
+            try SharingWorkspaceFiles.writePersonal(full(clockStart), chosenFolder: shared)
+            let parts = names(in: root)
+            guard parts.count > 2 else { return ["the fixture takes \(parts.count) files"] }
+            // The next send has got as far as its second part, and another part has not arrived.
+            let next = try SharingWorkspace.files(for: full(clockStart.addingTimeInterval(60)))
+            try next[1].data.write(to: root.appendingPathComponent(next[1].name))
+            let mixed = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil)
+            let both = SharingWorkspace.previewPersonalImport(localRecords: [], localNotes: [:], payloads: mixed.files,
+                                                              archiveRevision: 0, metadataRevision: 0, includeNotes: false)
+            expect(both.items.count == records.count && both.problems.isEmpty && both.notices.count == 1,
+                   "half of a send gave \(both.items.count) sessions, \(both.problems), \(both.notices)", &problems)
+            try FileManager.default.removeItem(at: root.appendingPathComponent(next[2].name))
+            let short = SharingWorkspace.previewPersonalImport(
+                localRecords: [], localNotes: [:],
+                payloads: try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil).files,
+                archiveRevision: 0, metadataRevision: 0, includeNotes: false)
+            expect(!short.items.isEmpty && short.items.count < records.count && short.problems.isEmpty && short.notices.count == 1,
+                   "a missing part gave \(short.items.count) sessions, \(short.problems), \(short.notices)", &problems)
+        } catch { problems.append("the fixture failed: \(error)") }
+        return problems
+    }
+
+    private static func removalTravels() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let gone = session("Zebra interview", hour: 5), edited = session("Report", hour: 3), kept = session("Kept", hour: 1)
+            let a = makeMac([gone, edited, kept]), b = makeMac([gone, edited, kept], notes: [gone.id: "Remark on B"])
+            defer { a.cleanup(); b.cleanup() }
+            let shared = folder()
+            if let failure = send(a, to: shared) ?? send(b, to: shared) { return ["the first sends failed: \(failure)"] }
+            for record in [gone, edited] {
+                expect(a.store.removeSession(ActivitySnapshotChecks.daySession([record])), "not removed: \(a.store.correctionError ?? "")", &problems)
+            }
+            func row(_ id: UUID, on mac: Mac) -> SharingWorkspace.ImportItem? { look(mac, in: shared)?.items.first { $0.sessionID == id } }
+
+            // B's older copy must not put it back, now or once A has let go of the session itself.
+            expect(row(gone.id, on: a)?.choice == .skip, "a removed session came back ticked", &problems)
+            a.clock.advance(8 * 86_400)
+            a.store.refresh()
+            expect(files(under: a.folder, holding: "Zebra interview").isEmpty, "the removed session was not erased", &problems)
+            let later = row(gone.id, on: a)
+            expect(later?.choice == .skip && later?.reason.contains("You removed this session") == true,
+                   "eight days later the removed session was \(String(describing: later?.choice)): \(later?.reason ?? "no row")", &problems)
+
+            // B changed the other one since, which is newer than the removal.
+            var changed = edited
+            changed.name = "Report, second draft"
+            expect(b.store.engine.archive.edit(removing: [edited], adding: [changed]) == nil, "the fixture could not edit", &problems)
+            if let failure = send(a, to: shared) { problems.append("sending after a removal failed: \(failure)") }
+            let holding = files(under: SharingWorkspaceFiles.personalRoot(in: shared), holding: "Zebra interview")
+            expect(holding.count == 1, "the Mac that removed the session still sends its name: \(holding)", &problems)
+            guard var preview = look(b, in: shared) else { return problems + ["B could not look"] }
+            expect(!preview.items.contains { $0.kind == .removeLocal && $0.sessionID == edited.id },
+                   "a removal elsewhere was offered against a newer edit", &problems)
+            guard let index = preview.items.firstIndex(where: { $0.sessionID == gone.id }), preview.items[index].kind == .removeLocal else {
+                return problems + ["the removal was not offered on the other Mac: \(preview.items.map(\.kind))"]
+            }
+            expect(preview.items[index].choice == .skip && !preview.canApply, "a removal was ticked without being asked for", &problems)
+            preview.items[index].choice = .keepBoth
+            if let failure = b.store.applyPersonalImport(preview) { problems.append("the removal was refused: \(failure)") }
+            expect(Set(b.store.engine.archive.records.map(\.id)) == [edited.id, kept.id], "the removal left \(b.store.engine.archive.records.map(\.name))", &problems)
+            if let failure = b.store.undoPersonalImport() { problems.append("the removal could not be undone: \(failure)") }
+            expect(b.store.engine.archive.records.contains(gone) && b.store.metadataArchive.metadata(for: gone.id)?.note == "Remark on B",
+                   "undoing a synced removal lost the session or its note", &problems)
+
+            // Taken again, it goes for good a week later.
+            guard var again = look(b, in: shared), let at = again.items.firstIndex(where: { $0.kind == .removeLocal }) else {
+                return problems + ["the removal was not offered again after Undo"]
+            }
+            again.items[at].choice = .keepBoth
+            expect(b.store.applyPersonalImport(again) == nil, "the removal was refused the second time", &problems)
+            b.clock.advance(8 * 86_400)
+            b.store.refresh()
+            for text in ["Zebra interview", "Remark on B"] {
+                expect(files(under: b.folder, holding: text).isEmpty,
+                       "“\(text)” is still in \(files(under: b.folder, holding: text)) on the other Mac", &problems)
+            }
+            return problems
+        }
+    }
+
+    private static func categoryTravels() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            defer { WorkTypeCatalog.shared.apply(customisations: []) }
+            let errands = WorkTypeDefinition(id: "custom-\(UUID().uuidString)", name: "Errands", symbolName: "cart", hue: .teal,
+                                             remindsBreaks: false, countsTowardFocus: false)
+            let type = WorkType(rawValue: errands.id)
+            let a = makeMac([session("Shopping", hour: 5, type: type), session("Design", hour: 3)])
+            defer { a.cleanup() }
+            a.store.engine.store.workTypeDefinitions = [errands]
+            let shared = folder()
+            if let failure = send(a, to: shared) { return ["the send failed: \(failure)"] }
+
+            // The catalogue is one for the process: the second Mac starts with its own, where the name is taken.
+            let b = makeMac()
+            defer { b.cleanup() }
+            let own = WorkTypeDefinition(id: "custom-own", name: "Errands", symbolName: "house", hue: .red)
+            b.store.engine.store.workTypeDefinitions = [own]
+            expect(type.countsAsFocus, "the fixture already knows the category", &problems)
+            guard let preview = look(b, in: shared) else { return problems + ["B could not look"] }
+            expect(preview.newCategories.map(\.name) == ["Errands"], "the preview names \(preview.newCategories.map(\.name))", &problems)
+            if let failure = b.store.applyPersonalImport(preview) { problems.append("the import failed: \(failure)") }
+            let definitions = b.store.engine.store.workTypeDefinitions
+            let arrived = definitions.first { $0.id == errands.id }
+            expect(arrived?.name == "Errands 2" && arrived?.countsTowardFocus == false && arrived?.remindsBreaks == false
+                   && definitions.contains(own), "the category arrived as \(String(describing: arrived))", &problems)
+            let focused = b.store.engine.archive.records.filter(\.workType.countsAsFocus)
+            expect(focused.map(\.name) == ["Design"], "counted as focus: \(focused.map(\.name))", &problems)
+            return problems
+        }
+    }
+
+    private static func conflictsSettle() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let first = session("Plan", hour: 5), second = session("Draft", hour: 3)
+            let mac = makeMac([first, second])
+            defer { mac.cleanup() }
+            _ = mac.store.chooseSharingFolder(folder(), personal: true)
+            var theirs = [first, second].map(SharingWorkspace.portable)
+            theirs[0].name = "Plan B"
+            theirs[1].name = "Draft B"
+            func preview() -> SharingWorkspace.ImportPreview {
+                mac.store.previewPersonalImport(payloads: [("other.json", payload(theirs))], includeNotes: false)
+            }
+            var asked = preview()
+            expect(asked.items.map(\.kind) == [.conflict, .conflict] && !asked.canApply && asked.settlesConflict,
+                   "the fixture gave \(asked.items.map(\.kind))", &problems)
+            guard let both = asked.items.firstIndex(where: { $0.sessionID == second.id }) else { return problems + ["no second row"] }
+            asked.items[both].choice = .keepBoth
+            if let failure = mac.store.applyPersonalImport(asked) { problems.append("keeping both failed: \(failure)") }
+            expect(mac.store.engine.archive.records.count == 3, "keeping both made \(mac.store.engine.archive.records.count) sessions of 2", &problems)
+            var again = preview()
+            expect(!again.items.contains { $0.kind == .conflict }, "a settled conflict returned: \(again.items.map(\.reason))", &problems)
+            for index in again.items.indices { again.items[index].choice = .keepBoth }
+            _ = mac.store.applyPersonalImport(again)
+            expect(mac.store.engine.archive.records.count == 3, "keeping both again added another copy", &problems)
+
+            // A change on either side asks again, and says which is newer when both are known.
+            theirs[0].name = "Plan C"
+            theirs[0].editedAt = clockStart
+            expect(preview().items.first { $0.sessionID == first.id }?.kind == .conflict, "a newer version was never shown", &problems)
+            expect(SharingMemory(directory: mac.folder).settled.count == 2, "the choices would not outlive a relaunch", &problems)
+            return problems
+        }
+    }
+
+    private static func choicesSurvive() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let ours = session("Plan", hour: 5), mac = makeMac([ours])
+            defer { mac.cleanup() }
+            let shared = folder()
+            var theirs = SharingWorkspace.portable(ours)
+            theirs.name = "Plan, theirs"
+            let extra = session("Extra", hour: 9)
+            do {
+                try SharingWorkspaceFiles.writePersonal(payload([SharingWorkspace.portable(extra), theirs]), chosenFolder: shared)
+            } catch { return ["the fixture failed: \(error)"] }
+            guard mac.store.chooseSharingFolder(shared, personal: true) == nil else { return ["no folder"] }
+            let model = SharingWorkspaceModel(store: mac.store)
+            model.reloadSettings()
+            model.lookForPersonalUpdates()
+            let deadline = Date().addingTimeInterval(10)
+            while model.isBusy, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            guard model.importPreview?.items.count == 2 else { return ["no preview: \(model.status ?? "no reason")"] }
+            model.choiceBinding(for: ours.id).wrappedValue = .takeIncoming
+            model.includeBinding(for: extra.id).wrappedValue = false
+
+            // A session ends while the preview is open.
+            expect(mac.store.engine.archive.append(session("Just ended", hour: 1)) == nil, "the fixture could not add", &problems)
+            model.confirmImport()
+            let choices = Dictionary(uniqueKeysWithValues: (model.importPreview?.items ?? []).map { ($0.sessionID, $0.choice) })
+            expect(choices == [ours.id: .takeIncoming, extra.id: .skip] && !model.statusIsError,
+                   "the choices became \(choices): \(model.status ?? "")", &problems)
+            expect(mac.store.engine.archive.records.contains(ours), "a preview that was out of date was applied", &problems)
+            model.confirmImport()
+            expect(mac.store.engine.archive.records.first { $0.id == ours.id }?.name == "Plan, theirs"
+                   && mac.store.engine.archive.records.count == 2,
+                   "the second press did not apply it: \(model.status ?? "")", &problems)
+            return problems
+        }
+    }
+
+    private static func badFileIsSkipped() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let shared = folder(), outside = folder()
+            let root = SharingWorkspaceFiles.personalRoot(in: shared)
+            do {
+                try SharingWorkspaceFiles.writePersonal(payload([SharingWorkspace.portable(session("Good", hour: 3))]), chosenFolder: shared)
+                try Data("[[[[ not a payload".utf8).write(to: root.appendingPathComponent("personal-0.json"))
+                try Data(repeating: UInt8(ascii: " "), count: SharingWorkspace.maxFileBytes + 1).write(to: root.appendingPathComponent("personal-1.json"))
+                try Data(#"{"format":"daybook-personal-sync","version":1,"writerID":"x","exportedAt":1e400,"sessions":[],"notes":[]}"#.utf8)
+                    .write(to: root.appendingPathComponent("personal-2.json"))
+                let secret = outside.appendingPathComponent("secret.json")
+                let planted = payload([SharingWorkspace.portable(session("From outside", hour: 4))])
+                try SharingWorkspace.encoder().encode(planted).write(to: secret)
+                try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("personal-3.json"), withDestinationURL: secret)
+                let found = try SharingWorkspaceFiles.readPersonalFiles(chosenFolder: shared, excludingWriter: nil)
+                expect(found.files.flatMap(\.payload.sessions).map(\.name) == ["Good"], "the good file was lost, or a link was followed: \(found.files.count)", &problems)
+                expect(found.skipped.count == 4 && zip(found.skipped, 0..<4).allSatisfy { $0.contains("personal-\($1).json") },
+                       "the message does not name the files: \(found.skipped)", &problems)
+            } catch { problems.append("a bad file stopped the good one: \(error.localizedDescription)") }
+            let mac = makeMac()
+            defer { mac.cleanup() }
+            let preview = look(mac, in: shared)
+            expect(preview?.items.map(\.kind) == [.add] && preview?.notices.count == 4 && preview?.canApply == true,
+                   "the preview shows \(preview?.items.count ?? 0) sessions, \(preview?.notices ?? [])", &problems)
+            return problems
+        }
+    }
+
+    private static func longNoteStaysBehind() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let talker = session("Talker", hour: 5), named = session(String(repeating: "n", count: 300), hour: 3), plain = session("Plain", hour: 1)
+            let mac = makeMac([talker, named, plain], notes: [talker.id: String(repeating: "word ", count: 2_000), plain.id: "Short"])
+            defer { mac.cleanup() }
+            let shared = folder()
+            guard mac.store.chooseSharingFolder(shared, personal: true) == nil,
+                  let preview = mac.store.previewPersonalExport(includeNotes: true).0 else { return ["no preview"] }
+            expect(preview.canSend, "one long note stops the whole send: \(preview.excluded)", &problems)
+            expect(preview.excluded.count == 2 && preview.excluded.contains { $0.contains("“Talker”") },
+                   "the preview does not say which: \(preview.excluded)", &problems)
+            expect(Set(preview.payload.sessions.map(\.id)) == [talker.id, plain.id] && preview.payload.notes.map(\.recordID) == [plain.id],
+                   "sent \(preview.payload.sessions.map(\.name)) with \(preview.payload.notes.count) notes", &problems)
+            if let failure = mac.store.sendPersonalSync(preview) { problems.append("the rest was not sent: \(failure)") }
+            return problems
+        }
+    }
+
+    private static func copiedMacGetsIdentity() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let mac = makeMac([session("Here", hour: 3)])
+            defer { mac.cleanup() }
+            guard var settings = mac.store.sharingSettings().0, let machine = settings.machine else { return ["no sync settings, or no machine"] }
+            expect(mac.store.sharingSettings().0?.personalWriterID == settings.personalWriterID, "the identity does not last", &problems)
+            let copied = settings.personalWriterID
+            settings.machine = "0123456789abcdef"
+            expect(mac.store.saveSharingSettings(settings) == nil, "the fixture could not save", &problems)
+            let own = mac.store.sharingSettings().0
+            expect(own?.personalWriterID != copied && own?.machine == machine, "a copied data folder kept the other Mac's identity", &problems)
+
+            // From before Macs were named: the other one's file is under this one's name.
+            settings.machine = nil
+            expect(mac.store.saveSharingSettings(settings) == nil, "the fixture could not save", &problems)
+            let shared = folder()
+            var theirs = payload([SharingWorkspace.portable(session("There", hour: 6))], writer: copied)
+            theirs.machine = "0123456789abcdef"
+            do { try SharingWorkspaceFiles.writePersonal(theirs, chosenFolder: shared) } catch { return problems + ["\(error)"] }
+            expect(look(mac, in: shared)?.items.map(\.incoming?.name) == ["There"], "the other Mac's file was passed over as this one's own", &problems)
+            expect(send(mac, to: shared) == nil, "the send failed", &problems)
+            expect(names(in: SharingWorkspaceFiles.personalRoot(in: shared)).count == 2, "one Mac wrote over the other's file", &problems)
+            return problems
+        }
+    }
+
+    private static func iCloudFolders() -> [String] {
+        var problems: [String] = []
+        let cloud = folder(), data = folder()
+        let other = cloud.appendingPathComponent("Office", isDirectory: true)
+        let inTeam = cloud.appendingPathComponent(SharingWorkspace.teamFolderName, isDirectory: true)
+        for url in [other, inTeam] { try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        func refused(_ url: URL, personal: Bool, beside: URL) -> SharingWorkspaceError? {
+            SharingWorkspaceFiles.validateChosenFolder(url, personal: personal, dataDirectory: data, otherFolder: beside, iCloudRoot: cloud)
+        }
+        expect(refused(other, personal: false, beside: cloud) == nil, "personal sync in iCloud Drive blocks a team folder in it", &problems)
+        expect(refused(other, personal: true, beside: cloud) == nil, "team sharing in iCloud Drive blocks a personal folder in it", &problems)
+        expect(refused(cloud, personal: true, beside: cloud) == nil, "both cannot use iCloud Drive itself", &problems)
+        expect(refused(inTeam, personal: true, beside: cloud) != nil, "personal sync may sit inside the folder the team sees", &problems)
+        expect(refused(other, personal: true, beside: other) == .sameFolder, "both may use one shared folder", &problems)
+        return problems
+    }
+
+    private static func teamPermissions() -> [String] {
+        var problems: [String] = []
+        let shared = folder()
+        func mode(_ url: URL) -> Int {
+            ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o775], ofItemAtPath: shared.path)
+        let team = SharingWorkspace.teamPayload(records: [session("Work", hour: 3)], displayName: "Alex", calendar: SelfTest.gregorian,
+                                                exportedAt: clockStart, includeCategories: false)
+        do {
+            let key = UUID()
+            try SharingWorkspaceFiles.writeTeam(team, shareKey: key, chosenFolder: shared)
+            try SharingWorkspaceFiles.writePersonal(payload([SharingWorkspace.portable(session("Mine", hour: 3))]), chosenFolder: shared)
+            let root = SharingWorkspaceFiles.teamRoot(in: shared)
+            expect(mode(root) == 0o775, "the team folder is \(String(mode(root), radix: 8))", &problems)
+            let file = root.appendingPathComponent(SharingWorkspace.teamFileName(shareKey: key))
+            expect(mode(file) & 0o644 == 0o644, "the team file is \(String(mode(file), radix: 8))", &problems)
+            let personal = SharingWorkspaceFiles.personalRoot(in: shared)
+            expect(mode(personal) == 0o700 && names(in: personal).allSatisfy { mode(personal.appendingPathComponent($0)) == 0o600 },
+                   "personal sync is open to others", &problems)
+        } catch { problems.append("the fixture failed: \(error)") }
+        return problems
+    }
+
+    private static func teamWords() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let calendar = SelfTest.gregorian
+            func summary(_ days: [String]) -> SharingWorkspace.TeamPayload {
+                SharingWorkspace.TeamPayload(format: SharingWorkspace.teamFormat, version: 1, displayName: "Alex", exportedAt: clockStart,
+                                             includeCategories: false, days: days.map {
+                    SharingWorkspace.TeamDaySummary(day: $0, focusedSeconds: 3_600, restSeconds: 0, otherSeconds: 0, sessionCount: 1, categories: [])
+                })
+            }
+            guard let now = SharingWorkspace.day("2026-10-20", calendar: calendar) else { return ["a day did not read"] }
+            func detail(_ days: [String]) -> String {
+                SharingWorkspaceModel.contributionDetail(summary(days), now: now, calendar: calendar, locale: Locale(identifier: "en_AU"))
+            }
+            let three = detail(["2026-10-09", "2026-10-05", "2026-10-07"])
+            expect(three.hasPrefix("3 days, 5 – 9 Oct, "), "a summary reads “\(three)”", &problems)
+            let one = detail(["2026-10-05"])
+            expect(one.contains("5 October") && !one.contains("–"), "one day reads “\(one)”", &problems)
+            expect(SharingWorkspaceModel.whoCanRead(DataBackup.iCloudDriveRoot.path).contains("until you share")
+                   && !SharingWorkspaceModel.whoCanRead(folder().path).contains("iCloud"), "the text on who can read a summary is wrong", &problems)
+            return problems
+        }
+    }
+}
