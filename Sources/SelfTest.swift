@@ -66,6 +66,9 @@ enum SelfTest: CheckSuite {
         // Earlier runs' suites that cfprefsd emptied after those runs ended.
         removeEmptiedPreferenceFiles()
         Diagnostics.writesUnifiedLog = false
+        // Checks that read NSApp must not depend on an earlier one making it:
+        // in a run of parts, that one may belong to another part.
+        _ = NSApplication.shared
         var failures: [String] = []
         var passed = 0
         let tests = registeredTests
