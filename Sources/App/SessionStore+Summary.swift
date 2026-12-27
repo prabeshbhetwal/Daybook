@@ -10,7 +10,7 @@ extension SessionStore {
     static func storyDaySummaryFacts(entries: [DayEntry], apps: [AppRank]) -> [String] {
         let sessions = entries.compactMap { entry -> DaySession? in
             if case .session(let session) = entry,
-               session.workType.countsAsFocus, session.worked > 0 { return session }
+               session.countsAsFocus, session.worked > 0 { return session }
             return nil
         }
         let breaks = entries.compactMap { entry -> RestEntry? in

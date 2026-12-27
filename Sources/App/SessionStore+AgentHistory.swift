@@ -21,7 +21,7 @@ extension SessionStore {
             pending = (range.start, range.end)
         }
         for receipt in engine.awayDecisions where receipt.isResolved && receipt.creditedSeconds == 0
-            && receipt.insertedRecord?.workType.countsAsFocus != true {
+            && receipt.insertedRecord?.countsAsFocus != true {
             consider(receipt.range)
         }
         var lanes: [(start: Date, end: Date, spans: [AgentSpan]?)] = []

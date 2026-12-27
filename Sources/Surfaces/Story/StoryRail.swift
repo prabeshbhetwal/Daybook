@@ -446,7 +446,7 @@ struct StoryRail: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(DurationText.spoken(in: spoken))
-        .help(help ?? "Counts all the time \(item.name) was in front \(isShowingToday ? "today" : "that day"), in a session or not")
+        .help(help ?? "Counts all the time \(item.name) was in front or being watched \(isShowingToday ? "today" : "that day"), in a session or not")
     }
 
     // MARK: - The day shown

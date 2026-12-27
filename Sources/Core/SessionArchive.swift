@@ -722,7 +722,7 @@ final class SessionArchive {
     /// be counted.
     func workSeconds(on date: Date) -> TimeInterval {
         records(on: date).reduce(0) { total, record in
-            guard record.workType.countsAsFocus else { return total }
+            guard record.countsAsFocus else { return total }
             return total + record.workSeconds(on: date, calendar: calendar)
         }
     }
@@ -741,7 +741,7 @@ final class SessionArchive {
     /// so "7 sessions" and "1 session · 7 stretches" can no longer share a
     /// screen.
     func threadCount(on date: Date) -> Int {
-        Set(records(on: date).filter { $0.workType.countsAsFocus }.map(\.threadID)).count
+        Set(records(on: date).filter { $0.countsAsFocus }.map(\.threadID)).count
     }
 
     /// The thread that contributed most work to a day, with the day's seconds
@@ -750,7 +750,7 @@ final class SessionArchive {
     func longestThread(on date: Date)
         -> (threadID: UUID, name: String, workType: WorkType, seconds: TimeInterval)? {
         var totals: [UUID: (name: String, workType: WorkType, seconds: TimeInterval, first: Date)] = [:]
-        for record in records(on: date) where record.workType.countsAsFocus {
+        for record in records(on: date) where record.countsAsFocus {
             let name = record.name.allSatisfy(\.isWhitespace) ? "" : record.name
             var entry = totals[record.threadID] ?? (name, record.workType, 0, record.start)
             entry.seconds += record.workSeconds(on: date, calendar: calendar)
@@ -769,7 +769,7 @@ final class SessionArchive {
     /// One thread's archived work on a day — what its running stretch adds to.
     func threadWork(_ threadID: UUID, on date: Date) -> TimeInterval {
         records(on: date).reduce(0) { total, record in
-            guard record.threadID == threadID, record.workType.countsAsFocus else { return total }
+            guard record.threadID == threadID, record.countsAsFocus else { return total }
             return total + record.workSeconds(on: date, calendar: calendar)
         }
     }
@@ -781,7 +781,7 @@ final class SessionArchive {
         derived.dropIfCatalogueChanged()
         if let cached = derived.dailyTotals { return cached }
         var totals: [Date: TimeInterval] = [:]
-        for record in cache where record.workType.countsAsFocus {
+        for record in cache where record.countsAsFocus {
             var cursor = calendar.startOfDay(for: record.start)
             let last = calendar.startOfDay(for: record.end)
             // Bounded so a single corrupt record with a wild end date cannot

@@ -21,7 +21,7 @@ extension SessionStore {
         let moment = now()
         let range = DateInterval(start: bounds.start, end: bounds.end)
         let allRecords = engine.archive.records(on: day)
-        let records = allRecords.filter { $0.workType.countsAsFocus }
+        let records = allRecords.filter { $0.countsAsFocus }
         let snapshot = effectiveUsageSnapshot?.restricted(to: day)
         let current = runningThread()
         let live = storyRunningSpan == nil ? nil : current

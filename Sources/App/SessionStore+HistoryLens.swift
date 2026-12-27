@@ -109,7 +109,7 @@ extension SessionStore {
         for hit in hits {
             guard let bounds = SessionRecord.dayBounds(hit.day, calendar: calendar) else { continue }
             for id in hit.recordIDs {
-                guard let record = recordsByID[id], record.workType.countsAsFocus else { continue }
+                guard let record = recordsByID[id], record.countsAsFocus else { continue }
                 let start = max(record.start, bounds.start)
                 let end = min(record.end, bounds.end)
                 if end > start {

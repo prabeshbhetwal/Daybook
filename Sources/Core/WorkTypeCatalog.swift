@@ -27,6 +27,12 @@ enum WorkTypeHue: String, Codable, CaseIterable, Hashable {
     static let selectable: [WorkTypeHue] = allCases.filter { $0 != .grey }
 }
 
+/// A change to whether a category counts toward focus: days before `from` keep the rule they had.
+struct FocusRuleChange: Codable, Hashable {
+    let from: Date
+    let countedBefore: Bool
+}
+
 /// Everything a category is, apart from its identity: what it is called, how
 /// it is drawn, what colour it wears and whether watching counts as doing it.
 struct WorkTypeDefinition: Codable, Hashable, Identifiable {
@@ -52,6 +58,11 @@ struct WorkTypeDefinition: Codable, Hashable, Identifiable {
     /// streaks. Every category did before this was stored, so a list written
     /// without the key reads true; Break never does.
     var countsTowardFocus: Bool
+    /// Earlier settings of `countsTowardFocus`, oldest first; nil when it has not changed since they were kept.
+    var focusRuleChanges: [FocusRuleChange]? = nil
+    /// The app category (`AppPurpose` raw value) this one stood for by name when last saved, so matching apps
+    /// still fill its goal after a rename.
+    var linkedPurpose: String? = nil
     /// A label an AI proposed that the person has not kept. Hidden everywhere
     /// and never stored with the person's categories, so it is deliberately
     /// not a coding key.
@@ -75,6 +86,7 @@ struct WorkTypeDefinition: Codable, Hashable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, symbolName, hue, countsWhileWatching, isRetired, dailyGoal, remindsBreaks, countsTowardFocus
+        case focusRuleChanges, linkedPurpose
     }
 
     init(from decoder: Decoder) throws {
@@ -90,6 +102,9 @@ struct WorkTypeDefinition: Codable, Hashable, Identifiable {
         remindsBreaks = try container.decodeIfPresent(Bool.self, forKey: .remindsBreaks) ?? true
         countsTowardFocus = try container.decodeIfPresent(Bool.self, forKey: .countsTowardFocus)
             ?? (id != WorkType.breakTime.rawValue)
+        // Neither may cost the person the category itself.
+        focusRuleChanges = (try? container.decodeIfPresent([FocusRuleChange].self, forKey: .focusRuleChanges)) ?? nil
+        linkedPurpose = (try? container.decodeIfPresent(String.self, forKey: .linkedPurpose)) ?? nil
         isUnkeptAILabel = false
     }
 
@@ -242,6 +257,12 @@ final class WorkTypeCatalog: ObservableObject {
         return resolved[type.rawValue]?.countsTowardFocus ?? true
     }
 
+    /// The same for time on `date`, which keeps the rule it was recorded under.
+    func countsTowardFocus(_ type: WorkType, on date: Date) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return resolved[type.rawValue]?.countsTowardFocus(on: date) ?? true
+    }
+
     /// A fresh identifier for a category the user is making. Prefixed so it
     /// can never collide with a built-in, however the built-ins grow.
     static func newCustomID() -> String { "custom." + UUID().uuidString.lowercased() }
@@ -266,6 +287,8 @@ final class WorkTypeCatalog: ObservableObject {
                     definition.dailyGoal = edit.dailyGoal
                     definition.remindsBreaks = edit.remindsBreaks
                     definition.countsTowardFocus = edit.countsTowardFocus
+                    definition.focusRuleChanges = edit.focusRuleChanges
+                    definition.linkedPurpose = edit.linkedPurpose
                     // A built-in can be retired like any other category;
                     // its records keep it, the pickers drop it. Break stays.
                     definition.isRetired = edit.isRetired

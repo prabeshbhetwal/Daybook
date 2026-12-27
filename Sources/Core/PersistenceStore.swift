@@ -71,6 +71,7 @@ final class PersistenceStore {
         static let goalsMigratedVersion = "fc.goalsMigratedVersion"
         static let goalResultsByDay = "fc.goalResultsByDay"
         static let goalSnapshotsByDay = "fc.goalSnapshotsByDay"
+        static let goalResultsBeforeCorrection = "fc.goalResultsBeforeCorrection"
         static let guessUnassignedApps = "fc.guessUnassignedApps"
         static let activityRuleAutomationEnabled = "fc.activityRuleAutomationEnabled"
         static let activityRuleVersion = "fc.activityRuleVersion"
@@ -447,6 +448,13 @@ final class PersistenceStore {
     var goalSnapshotsByDay: [String: [DailyGoalItem]] {
         get { decodeDays([DailyGoalItem].self, forKey: Key.goalSnapshotsByDay) ?? [:] }
         set { _ = encodeAndStore(newValue, forKey: Key.goalSnapshotsByDay) }
+    }
+
+    /// The results of the days whose app limits were judged again, as they were before; empty once that was
+    /// looked at and no day needed it, nil until then. Written once, and kept so the change can be undone.
+    var goalResultsBeforeCorrection: [String: [DailyGoalResult]]? {
+        get { decode([String: [DailyGoalResult]].self, forKey: Key.goalResultsBeforeCorrection) }
+        set { _ = encodeAndStore(newValue ?? [:], forKey: Key.goalResultsBeforeCorrection) }
     }
 
     /// What each goal came to on each day, keyed by `DailyGoalList.dayKey`.
@@ -1407,7 +1415,7 @@ final class PersistenceStore {
                     Key.pendingPowerTransfers,
                     Key.pendingAmbientPowerOwners,
                     Key.pendingPowerMetadataError, Key.activityRules,
-                    Key.dailyGoalItems, Key.goalResultsByDay, Key.goalSnapshotsByDay, Key.goalsMigratedVersion,
+                    Key.dailyGoalItems, Key.goalResultsByDay, Key.goalSnapshotsByDay, Key.goalResultsBeforeCorrection, Key.goalsMigratedVersion,
                     Key.activityRuleAutomationEnabled, Key.guessUnassignedApps, Key.activityRuleVersion,
                     Key.automaticActivityRecord, Key.retiredRuleCooldown, Key.automaticStartsHeldSince,
                     Key.workTypes, Key.savedActivities, Key.categoryChoices,

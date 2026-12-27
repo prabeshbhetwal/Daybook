@@ -702,6 +702,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // Apps the purpose rules do not know fall back to what they declare
         // about themselves.
         PurposeMap.declaredCategory = { AppCategoryReader.shared.category(for: $0) }
+        PurposeMap.opensWebLinks = { AppCategoryReader.shared.isBrowser($0) }
         store.attach(tracker: tracker, usage: usage)
 
         // Restore still precedes frontmost activation, so the app in front

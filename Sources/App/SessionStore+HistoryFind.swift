@@ -156,7 +156,7 @@ extension SessionStore {
                     .first(where: holdsAWord)
                 matchedApps = apps.filter(holdsAWord)
             }
-            let counting = records.filter(\.workType.countsAsFocus)
+            let counting = records.filter(\.countsAsFocus)
                 .map { $0.workSeconds(on: day, calendar: calendar) }
                 .filter { $0 > 0 }
             let hitStart = clippedSpans.map(\.start).min() ?? day

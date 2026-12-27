@@ -318,6 +318,7 @@ extension SelfTest {
             + Pro147AwayChecks.tests
             + Pro147AutomaticChecks.tests
             + Pro147AgentsChecks.tests
+            + Pro147GoalsChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

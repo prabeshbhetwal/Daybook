@@ -119,11 +119,13 @@ struct TimeOfDayChart: View {
         "\(DateFormats.hourLabel(block.start))–\(DateFormats.hourLabel(block.end))"
     }
 
-    /// "Most focus 12 am–3 am · Claude"; with no focus, the busiest block.
+    /// "Most focus 12 am–3 am · Claude", the app used most during that focus;
+    /// with no focus, the busiest block and its top app.
     static func headline(_ blocks: [RhythmBlock]) -> String? {
         guard let standout = Rhythm.standout(blocks) else { return nil }
         let lead = standout.isFocus ? "Most focus" : "Most app use"
-        return "\(lead) \(range(standout.block))" + (standout.block.topAppName.map { " · \($0)" } ?? "")
+        let app = standout.isFocus ? standout.block.focusAppName : standout.block.topAppName
+        return "\(lead) \(range(standout.block))" + (app.map { " · \($0)" } ?? "")
     }
 
     static let help: [HelpEntry] = [

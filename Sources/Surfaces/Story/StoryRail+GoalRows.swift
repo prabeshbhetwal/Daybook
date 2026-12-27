@@ -18,7 +18,7 @@ extension StoryRail {
                        achieved: TimeInterval, help: String) -> some View {
         let share = goal > 0 ? min(1, achieved / goal) : 0
         let detail = isShowingToday
-            ? DailyGoalList.targetStatus(achieved: achieved, goal: goal).detail
+            ? DailyGoalList.targetDetail(achieved: achieved, goal: goal, isRecording: store.isTrackingEnabled)
             : nil
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.xs) {

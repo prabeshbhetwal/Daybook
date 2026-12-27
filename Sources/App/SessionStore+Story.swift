@@ -66,7 +66,7 @@ extension SessionStore {
         guard let bounds = SessionRecord.dayBounds(day, calendar: calendar) else { return [:] }
         let interval = (start: bounds.start, end: bounds.end)
         var seconds: [WorkType: TimeInterval] = [:]
-        for record in engine.archive.records where record.end >= interval.start && record.start < interval.end && record.workType.countsAsFocus {
+        for record in engine.archive.records where record.end >= interval.start && record.start < interval.end && record.countsAsFocus {
             let worked = record.workSeconds(in: interval)
             if worked > 0 { seconds[record.workType, default: 0] += worked }
         }
@@ -84,7 +84,7 @@ extension SessionStore {
         let calendar = Calendar.current
         guard let bounds = SessionRecord.dayBounds(day, calendar: calendar) else { return 0 }
         var threadIDs = Set(engine.archive.records.compactMap { record -> UUID? in
-            guard record.end >= bounds.start, record.start < bounds.end, record.workType.countsAsFocus,
+            guard record.end >= bounds.start, record.start < bounds.end, record.countsAsFocus,
                   record.workSeconds(in: bounds) > 0 else { return nil }
             return record.threadID
         })
@@ -143,7 +143,7 @@ extension SessionStore {
             ?? usage?.sessions.filter { $0.end > interval.start && $0.start < interval.end } ?? []
         let running = storyRunningSpan
         let runningWork = storyRunningFocusSeconds(in: interval)
-        let focusRecords = records.filter { $0.workType.countsAsFocus }
+        let focusRecords = records.filter { $0.countsAsFocus }
         let focused = focusRecords.reduce(0) { $0 + $1.workSeconds(in: (start: interval.start, end: interval.end)) }
             + runningWork
         let credited = storyCreditedFocusSeconds(in: interval,
@@ -298,7 +298,7 @@ extension SessionStore {
 
     func storyFocusedSeconds(in interval: DateInterval, records: [SessionRecord]? = nil) -> TimeInterval {
         let archived = (records ?? engine.archive.records).reduce(0) { total, record in
-            guard record.end >= interval.start, record.start < interval.end, record.workType.countsAsFocus else { return total }
+            guard record.end >= interval.start, record.start < interval.end, record.countsAsFocus else { return total }
             return total + record.workSeconds(in: (start: interval.start, end: interval.end))
         }
         return archived + storyRunningFocusSeconds(in: interval)
@@ -370,7 +370,7 @@ extension SessionStore {
     func storyLongestFocusStretch(in interval: DateInterval)
         -> (seconds: TimeInterval, name: String, start: Date)? {
         var candidates: [(seconds: TimeInterval, name: String, start: Date)] = []
-        for record in engine.archive.records where record.end >= interval.start && record.start < interval.end && record.workType.countsAsFocus {
+        for record in engine.archive.records where record.end >= interval.start && record.start < interval.end && record.countsAsFocus {
             let seconds = record.workSeconds(in: (start: interval.start, end: interval.end))
             guard seconds > 0 else { continue }
             candidates.append((seconds: seconds,

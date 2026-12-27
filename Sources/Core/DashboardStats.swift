@@ -369,7 +369,7 @@ struct DashboardStats {
         guard let bounds = SessionRecord.dayBounds(day, calendar: calendar) else { return [] }
         return sessions.records.compactMap { record in
             let work = record.workSeconds(in: bounds)
-            guard work > 0, record.workType.countsAsFocus else { return nil }
+            guard work > 0, record.countsAsFocus else { return nil }
             var clipped = record
             clipped.start = max(record.start, bounds.start)
             clipped.end = min(record.end, bounds.end)
@@ -498,7 +498,7 @@ struct DashboardStats {
         var byType: [WorkType: TimeInterval] = [:]
         var threadIDs: Set<UUID> = []
         var rangesByThread: [UUID: [DateInterval]] = [:]
-        for record in sessions.records where record.workType.countsAsFocus {
+        for record in sessions.records where record.countsAsFocus {
             for bounds in dayIntervals {
                 let worked = record.workSeconds(in: (start: bounds.start, end: bounds.end))
                 guard worked > 0 else { continue }

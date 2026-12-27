@@ -80,11 +80,12 @@ extension AppPurpose {
     }
 
     /// The `AppPurpose` bridged by `workType`, either by raw identifier or by
-    /// canonical display name.
+    /// canonical display name, or by the link a renamed category keeps.
     static func matching(workType: WorkType) -> AppPurpose? {
         if let direct = AppPurpose(rawValue: workType.rawValue) { return direct }
         guard !workType.isBreak, workType != .unsorted else { return nil }
-        return matching(categoryName: workType.displayName)
+        let definition = workType.definition
+        return matching(categoryName: definition.name) ?? definition.linkedPurpose.flatMap(AppPurpose.init(rawValue:))
     }
 
     /// The first category in `types` that corresponds to this purpose,
@@ -126,7 +127,8 @@ extension PurposeMap {
         Dictionary(rules.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first })
 
     static func rule(for bundleID: String) -> PurposeRule? {
-        rules[bundleID] ?? rulesByLowercase[bundleID.lowercased()]
+        if let known = rules[bundleID] ?? rulesByLowercase[bundleID.lowercased()] { return known }
+        return opensWebLinks(bundleID) ? .ambiguous(active: .research, passive: .media) : nil
     }
 
     /// Normalise older or restored preferences once, before computing totals.

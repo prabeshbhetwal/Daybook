@@ -215,6 +215,10 @@ enum PurposeMap {
     /// declare nothing at all (Dia and Chrome among them).
     static var declaredCategory: (String) -> String? = { _ in nil }
 
+    /// Set once by the App layer: whether an app the rules do not list is a browser, as macOS sees it (it opens
+    /// web links and says nothing more specific about itself). Such an app is read by behaviour like any browser.
+    static var opensWebLinks: (String) -> Bool = { _ in false }
+
     /// An app whose purpose is behaviour-decided — in practice, a browser or
     /// an AI client. Named work in one of these is "Browsing", not the tool.
     static func isAmbiguous(_ bundleID: String?) -> Bool {

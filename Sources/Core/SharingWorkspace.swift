@@ -498,7 +498,7 @@ enum SharingWorkspace {
                     var day = days[key] ?? DayBucket()
                     if record.workType.isBreak {
                         day.rest += worked
-                    } else if record.workType.countsAsFocus {
+                    } else if record.countsAsFocus {
                         day.focused += worked
                         day.threads.insert(record.threadID)
                     } else {

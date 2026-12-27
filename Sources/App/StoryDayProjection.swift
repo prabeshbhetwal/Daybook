@@ -48,7 +48,7 @@ struct StoryDayProjection: Identifiable {
     var focusSessionCount: Int {
         Set(sessions.compactMap { entry -> UUID? in
             if case .session(let session) = entry,
-               session.workType.countsAsFocus, session.worked > 0 { return session.threadID }
+               session.countsAsFocus, session.worked > 0 { return session.threadID }
             return nil
         }).count
     }

@@ -148,7 +148,7 @@ extension SessionStore {
     /// projection keyed by its real thread identity and is never persisted.
     private func reviewFocusEntries(in interval: DateInterval) -> [ReviewFocusEntry] {
         var entries = engine.archive.records.compactMap { record -> ReviewFocusEntry? in
-            guard record.workType.countsAsFocus else { return nil }
+            guard record.countsAsFocus else { return nil }
             let seconds = record.workSeconds(in: (start: interval.start, end: interval.end))
             guard seconds > 0 else { return nil }
             return ReviewFocusEntry(

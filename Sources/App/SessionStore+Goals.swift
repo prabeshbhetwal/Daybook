@@ -55,20 +55,22 @@ extension SessionStore {
     /// sessions unioned with matching apps inside any focus session, capped at
     /// the ring). Empty when no category has a goal.
     func categoryGoals(on day: Date) -> [CategoryGoalStatus] {
-        let calendar = Calendar.current
-        let isPastDay = calendar.startOfDay(for: day) < calendar.startOfDay(for: now())
-        let saved = isPastDay
-            ? engine.store.goalResultsByDay[DailyGoalList.dayKey(day, calendar: calendar)] ?? []
-            : []
+        if let past = pastGoals(on: day) {
+            // A category retired since still names what its day came to.
+            return WorkTypeCatalog.shared.allDefinitions.map(\.workType).compactMap { type in
+                let target = DailyGoalTarget.category(type.rawValue)
+                if let result = past.results.first(where: { $0.target == target && $0.kind == .target }) {
+                    guard result.paused != true else { return nil }
+                    return CategoryGoalStatus(type: type, goal: result.amount, achieved: result.counted)
+                }
+                guard let goal = past.waiting.first(where: { $0.target == target }),
+                      type.countsAsFocus(on: day) else { return nil }
+                return CategoryGoalStatus(type: type, goal: goal.seconds,
+                                          achieved: storyRailDay(on: day).creditByCategory[type.rawValue] ?? 0)
+            }
+        }
         var cachedCredit: [String: TimeInterval]?
         return WorkType.startable.compactMap { type in
-            if let result = saved.first(where: {
-                if case .category(let id) = $0.target, $0.kind == .target { return id == type.rawValue }
-                return false
-            }) {
-                guard result.paused != true else { return nil }
-                return CategoryGoalStatus(type: type, goal: result.amount, achieved: result.counted)
-            }
             guard let goal = type.dailyGoal, goal > 0 else { return nil }
             let credit = cachedCredit ?? {
                 let value = storyRailDay(on: day).creditByCategory
@@ -77,6 +79,16 @@ extension SessionStore {
             }()
             return CategoryGoalStatus(type: type, goal: goal, achieved: credit[type.rawValue] ?? 0)
         }
+    }
+
+    /// The goals a past day is shown with: what was recorded for them, or, until the day is judged, the goals
+    /// that stood on it. Never today's, which may have been added since. Nil for today and later.
+    func pastGoals(on day: Date) -> (results: [DailyGoalResult], waiting: [DailyGoalItem])? {
+        let calendar = Calendar.current
+        guard calendar.startOfDay(for: day) < calendar.startOfDay(for: now()) else { return nil }
+        let key = DailyGoalList.dayKey(day, calendar: calendar)
+        if let results = engine.store.goalResultsByDay[key] { return (results, []) }
+        return ([], DailyGoalList.active(engine.store.goalSnapshotsByDay[key] ?? []))
     }
 
     /// Every active goal row for `day` (category targets, activity targets,
@@ -158,19 +170,48 @@ extension SessionStore {
         return result
     }
 
-    /// The app limits that count today, with the day's recorded use of each,
-    /// in the person's order. Use is all foreground time on the day, in a
-    /// session or out of one: leisure is never focus.
+    /// What limits count on `day`: `apps`' recorded use, plus what was watched with nobody at the keyboard.
+    private func limitUse(_ apps: [AppRank], on day: Date) -> [(bundleID: String, total: TimeInterval)] {
+        let recorded = apps.map { (bundleID: $0.bundleID, total: $0.total) }
+        let watched = browserBeatClassification(on: day).watched
+        guard !watched.isEmpty, let bounds = SessionRecord.dayBounds(day, calendar: Calendar.current) else { return recorded }
+        let used = effectiveUsageSnapshot?.restricted(to: day).sessions ?? usage?.sessions ?? []
+        return DailyGoalList.adding(watched: watched, to: recorded,
+                                    recorded: used.filter { $0.end > $0.start }
+                                        .map { DateInterval(start: $0.start, end: $0.end) },
+                                    in: DateInterval(start: bounds.start, end: bounds.end))
+    }
+
+    /// The app limits that count today, with the day's use of each, in the
+    /// person's order. Use is all the time the app was in front or being
+    /// watched, in a session or out of one: leisure is never focus.
     func appLimits(ranked apps: [AppRank]) -> [(bundleID: String, name: String,
                                                            limit: TimeInterval, used: TimeInterval)] {
-        let totals = Dictionary(apps.map { ($0.bundleID, $0.total) }, uniquingKeysWith: +)
-        let names = Dictionary(apps.map { ($0.bundleID, $0.appName) }, uniquingKeysWith: { first, _ in first })
-        return DailyGoalList.active(goalItems).compactMap { item in
+        let limits = DailyGoalList.active(goalItems).compactMap { item -> (bundleID: String, limit: TimeInterval)? in
             guard case .app(let bundleID) = item.target, item.kind == .limit else { return nil }
-            let known = names[bundleID] ?? historyAppName(for: bundleID)
-            let name = known == bundleID ? DailyGoalList.fallbackAppName(bundleID) : known
-            return (bundleID, name, item.seconds, totals[bundleID] ?? 0)
+            return (bundleID, item.seconds)
         }
+        guard !limits.isEmpty else { return [] }
+        let totals = DailyGoalList.useByApp(limitUse(apps, on: now()))
+        let names = namesByAppKey(apps.map { ($0.bundleID, $0.appName) })
+        let history = limits.allSatisfy { names[DailyGoalList.appKey($0.bundleID)] != nil }
+            ? [:] : namesByAppKey(historyAppNames.map { ($0.key, $0.value) })
+        return limits.map { item -> (bundleID: String, name: String, limit: TimeInterval, used: TimeInterval) in
+            let (bundleID, limit) = item
+            let key = DailyGoalList.appKey(bundleID)
+            let name = names[key] ?? history[key] ?? DailyGoalList.fallbackAppName(bundleID)
+            return (bundleID, name, limit, totals[key] ?? 0)
+        }
+    }
+
+    /// App names by the spelling a limit is matched on. An app with no name but its identifier has none here.
+    private func namesByAppKey(_ apps: [(String, String)]) -> [String: String] {
+        var names: [String: String] = [:]
+        for (bundleID, name) in apps where !name.isEmpty && name != bundleID {
+            let key = DailyGoalList.appKey(bundleID)
+            if names[key] == nil { names[key] = name }
+        }
+        return names
     }
 
     /// The activity limits that count today, with the day's use of each, from
@@ -178,8 +219,9 @@ extension SessionStore {
     /// judged as the closed day will be.
     func activityLimits(ranked apps: [AppRank], on day: Date? = nil) -> [(id: UUID, purpose: AppPurpose, limit: TimeInterval,
                                                      used: TimeInterval, unjudged: Bool)] {
+        guard !DailyGoalList.activityLimits(goalItems).isEmpty else { return [] }
         let targetDay = day ?? selectedDay
-        return DailyGoalList.activityLimitStatus(goalItems, apps: apps.map { ($0.bundleID, $0.total) },
+        return DailyGoalList.activityLimitStatus(goalItems, apps: limitUse(apps, on: targetDay),
                                                  overrides: engine.store.purposeOverrides,
                                                  browserBeats: browserBeatClassification(on: targetDay))
     }
@@ -229,6 +271,11 @@ extension SessionStore {
         var recorded = engine.store.goalResultsByDay
         var changed = false
         var deferredAny = false
+        if engine.store.goalResultsBeforeCorrection == nil {
+            let before = correctAppLimits(in: &recorded, today: today, calendar: calendar)
+            engine.store.goalResultsBeforeCorrection = before
+            changed = !before.isEmpty
+        }
         for offset in 1...13 {
             guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
             let dayKey = DailyGoalList.dayKey(day, calendar: calendar)
@@ -248,13 +295,13 @@ extension SessionStore {
                 }
             }
             let reading = storyRailDay(on: day)
-            let appUse = Dictionary(reading.apps.map { ($0.bundleID, $0.total) }, uniquingKeysWith: +)
-            let dayApps = reading.apps.map { ($0.bundleID, $0.total) }
+            let dayApps = limitUse(reading.apps, on: day)
+            let appUse = DailyGoalList.useByApp(dayApps)
             let overrides = engine.store.purposeOverrides
             let browserBeats = browserBeatClassification(on: day)
             var byPurpose = DailyGoalList.activityTargets(goals).isEmpty ? [:] : focusByPurpose(on: day)
             for target in DailyGoalList.activityTargets(goals) {
-                if let matched = target.purpose.matchingWorkType(in: WorkType.goalable),
+                if let matched = target.purpose.matchingWorkType(in: WorkType.goalable(on: day)),
                    let unified = reading.creditByCategory[matched.rawValue] {
                     byPurpose[target.purpose.rawValue] = max(byPurpose[target.purpose.rawValue] ?? 0, unified)
                 }
@@ -262,7 +309,7 @@ extension SessionStore {
             if let results = GoalDayResults.close(goals: goals, credit: reading.creditByCategory, appUse: appUse,
                                                   purposeUse: DailyGoalList.purposeUse(apps: dayApps, overrides: overrides, browserBeats: browserBeats),
                                                   unreadUse: DailyGoalList.unreadUse(apps: dayApps, overrides: overrides, browserBeats: browserBeats),
-                                                  focusByPurpose: byPurpose) {
+                                                  focusByPurpose: byPurpose, day: day) {
                 recorded[dayKey] = results
                 changed = true
             }
@@ -272,6 +319,26 @@ extension SessionStore {
             engine.store.goalResultsByDay = recorded
             yesterdayPerfectCache = nil
         }
+    }
+
+    /// Judges again, once after the update that began matching apps in any spelling, the app limits of the last
+    /// closed days that read as unused only because of it, on the app use recorded then. A day the record does
+    /// not wholly cover is left alone. Returns what the changed days held before.
+    private func correctAppLimits(in recorded: inout [String: [DailyGoalResult]], today: Date,
+                                  calendar: Calendar) -> [String: [DailyGoalResult]] {
+        guard let accurateFrom = usage?.metadata.accurateFrom else { return [:] }
+        var before: [String: [DailyGoalResult]] = [:]
+        for offset in 1...13 {
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today), accurateFrom <= day else { continue }
+            let key = DailyGoalList.dayKey(day, calendar: calendar)
+            guard let results = recorded[key], results.contains(where: { if case .app = $0.target { return true } else { return false } })
+            else { continue }
+            let use = Dictionary(storyRailDay(on: day).apps.map { ($0.bundleID, $0.total) }, uniquingKeysWith: +)
+            guard let corrected = GoalDayResults.correctingAppLimits(results, appUse: use) else { continue }
+            before[key] = results
+            recorded[key] = corrected
+        }
+        return before
     }
 
     /// How long after midnight before a closed day is judged: past the idle cutoff
@@ -329,36 +396,43 @@ extension SessionStore {
                 usageNames[session.bundleID] = session.appName
             }
         }
+        let focusDays = self.focusDays(calendar: calendar)
         return computeGoalAwards(results: engine.store.goalResultsByDay,
                                  items: goalItems,
                                  dailyGoalMet: checkDaily,
+                                 isDayOff: { GoalDayResults.isDayOff($0, focusDays: focusDays, calendar: calendar) },
                                  appNames: usageNames,
                                  calendar: calendar)
+    }
+
+    /// The days any focus session touched, to tell a day off from a missed one.
+    func focusDays(calendar: Calendar) -> Set<Date> {
+        var days = Set<Date>()
+        for record in engine.archive.records where record.countsAsFocus && record.workSeconds > 0 {
+            days.insert(calendar.startOfDay(for: record.start))
+            days.insert(calendar.startOfDay(for: record.end))
+        }
+        return days
     }
 
     func computeGoalAwards(results: [String: [DailyGoalResult]],
                            items: [DailyGoalItem],
                            dailyGoalMet: ((Date) -> Bool)?,
+                           isDayOff: (Date) -> Bool = { _ in false },
                            appNames: [String: String] = [:],
                            calendar: Calendar) -> [Award] {
-        let rankedNames = Dictionary(rankedApps.map { ($0.bundleID, $0.appName) },
-                                     uniquingKeysWith: { first, _ in first })
+        var recordedNames: [(String, String)] = historyAppNames.map { ($0.key, $0.value) }
+        recordedNames += appNames.map { ($0.key, $0.value) }
+        recordedNames += rankedApps.map { ($0.bundleID, $0.appName) }
+        let known = namesByAppKey(recordedNames)
         return GoalDayResults.awards(results: results, items: items,
                               dailyGoalMet: dailyGoalMet,
+                              isDayOff: isDayOff,
                               name: { target in
                                   switch target {
                                   case .category(let id): return WorkType(rawValue: id).displayName
                                   case .app(let id):
-                                      if let known = self.historyAppNames[id], !known.isEmpty, known != id {
-                                          return known
-                                      }
-                                      if let known = appNames[id], !known.isEmpty, known != id {
-                                          return known
-                                      }
-                                      if let known = rankedNames[id], !known.isEmpty, known != id {
-                                          return known
-                                      }
-                                      return DailyGoalList.fallbackAppName(id)
+                                      return known[DailyGoalList.appKey(id)] ?? DailyGoalList.fallbackAppName(id)
                                   case .site(let raw): return DailyGoalList.siteGoalName(raw)
                                   case .activity(let raw): return AppPurpose(rawValue: raw)?.displayName ?? raw
                                   default: return "Goal"

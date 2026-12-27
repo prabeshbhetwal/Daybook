@@ -861,6 +861,13 @@ final class SettingsModel: ObservableObject {
            !store.setCategoryGoal(definition.id, seconds: definition.dailyGoal) { return false }
         var definition = definition
         if store.goalsMigrated { definition.dailyGoal = nil }
+        if WorkTypeCatalog.shared.allDefinitions.contains(where: { $0.id == definition.id }) {
+            let previous = WorkType(rawValue: definition.id).definition
+            definition = definition.keepingLinkedPurpose(of: previous)
+                .keepingFocusRule(of: previous, changedOn: Calendar.current.startOfDay(for: currentDate()))
+        } else {
+            definition = definition.keepingLinkedPurpose(of: definition)
+        }
         var definitions = workTypeDefinitions
         if let index = definitions.firstIndex(where: { $0.id == definition.id }) {
             definitions[index] = definition
@@ -895,7 +902,21 @@ final class SettingsModel: ObservableObject {
         // Its goal goes too: the confirmation promises it, and the list would
         // otherwise put the goal back.
         store.setCategoryGoal(id, seconds: nil)
+        let reset = WorkTypeCatalog.builtInDefinitions.first { $0.id == id }?
+            .keepingFocusRule(of: WorkType(rawValue: id).definition,
+                              changedOn: Calendar.current.startOfDay(for: currentDate()))
+        // Days before a focus setting changed keep the rule they had, even once the category is as shipped.
         workTypeDefinitions = workTypeDefinitions.filter { $0.id != id }
+            + [reset].compactMap { $0?.focusRuleChanges == nil ? nil : $0 }
+    }
+
+    /// Whether a built-in differs from how it shipped, for "Reset to Default".
+    func isEditedBuiltIn(_ id: String) -> Bool {
+        guard let base = WorkTypeCatalog.builtInDefinitions.first(where: { $0.id == id }),
+              var kept = workTypeDefinitions.first(where: { $0.id == id }) else { return false }
+        guard kept.focusRuleChanges != nil else { return true }
+        kept.focusRuleChanges = nil
+        return kept != base || WorkType(rawValue: id).dailyGoal != nil
     }
 
     var activityRules: [ActivityRule] {

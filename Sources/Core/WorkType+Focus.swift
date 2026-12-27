@@ -14,6 +14,11 @@ extension WorkType {
     /// say) does not either, though sessions in it are still sessions.
     var countsAsFocus: Bool { !isBreak && WorkTypeCatalog.shared.countsTowardFocus(self) }
 
+    /// The same question about time on `date`: changing the setting today leaves earlier days as they were.
+    func countsAsFocus(on date: Date) -> Bool {
+        !isBreak && WorkTypeCatalog.shared.countsTowardFocus(self, on: date)
+    }
+
     /// Where a record lands when nothing could say what it was. Hidden: no picker, list or Settings shows
     /// it and nothing can be started as it, so it is not in `allCases` and is not focus.
     static let unsorted = WorkType(rawValue: "unsorted")
@@ -27,6 +32,9 @@ extension WorkType {
     /// The categories a daily goal can be set for: those that can be started and count toward focus. A goal
     /// for one that does not count could never be met.
     static var goalable: [WorkType] { startable.filter(\.countsAsFocus) }
+
+    /// The categories a goal could be filled for on `date`.
+    static func goalable(on date: Date) -> [WorkType] { startable.filter { $0.countsAsFocus(on: date) } }
 
     /// What to start under when the wanted category cannot be: Deep work, or
     /// the first category still offered when Deep work is retired too.
@@ -42,7 +50,45 @@ extension WorkType {
     }
 }
 
+extension SessionRecord {
+    /// Whether this session's time is focus, by the rule its category had on the day it began.
+    var countsAsFocus: Bool { workType.countsAsFocus(on: start) }
+}
+
+extension DaySession {
+    /// As its records: by the rule its category had on the day it began.
+    var countsAsFocus: Bool { workType.countsAsFocus(on: start) }
+}
+
 extension WorkTypeDefinition {
+    /// Whether time on `date` counts: the rule before the first change made after it, or today's.
+    func countsTowardFocus(on date: Date) -> Bool {
+        focusRuleChanges?.filter { $0.from > date }.min { $0.from < $1.from }?.countedBefore ?? countsTowardFocus
+    }
+
+    /// This definition saved over `previous` on `day` (the start of a local day), keeping the rule earlier days
+    /// were counted under. Changing it back the same day leaves no trace.
+    func keepingFocusRule(of previous: WorkTypeDefinition, changedOn day: Date) -> WorkTypeDefinition {
+        var next = self
+        var changes = previous.focusRuleChanges ?? []
+        if countsTowardFocus != previous.countsTowardFocus, !changes.contains(where: { $0.from >= day }) {
+            changes.append(FocusRuleChange(from: day, countedBefore: previous.countsTowardFocus))
+        } else if let last = changes.last, last.from >= day, last.countedBefore == countsTowardFocus {
+            changes.removeLast()
+        }
+        next.focusRuleChanges = changes.isEmpty ? nil : changes
+        return next
+    }
+
+    /// The app category this one stands for, kept through a rename: the new name's own if it names one, else
+    /// the one already kept, else the one the old name named.
+    func keepingLinkedPurpose(of previous: WorkTypeDefinition) -> WorkTypeDefinition {
+        var next = self
+        next.linkedPurpose = AppPurpose.matching(categoryName: name)?.rawValue ?? previous.linkedPurpose
+            ?? AppPurpose.matching(categoryName: previous.name)?.rawValue
+        return next
+    }
+
     /// Not Break, and set to count toward focus. Read from the definition in hand, for callers that hold
     /// one (the goal list's migration) rather than looking it up by identifier.
     var countsAsFocus: Bool { !workType.isBreak && countsTowardFocus }

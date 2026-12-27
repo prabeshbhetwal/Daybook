@@ -138,13 +138,13 @@ struct DayFocusBars: View {
             }
             HStack(spacing: 3.zoomed) {
                 ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
-                    // A date under each Monday: twenty of them would not fit.
+                    // A date under each week's first day: twenty of them would not fit.
                     let nearEnd = index > days.count - 3
                     Color.clear
                         .frame(maxWidth: .infinity)
                         .frame(height: Tokens.Space.l)
                         .overlay(alignment: nearEnd ? .topTrailing : .topLeading) {
-                            if Self.startsWeek(day, after: index > 0 ? days[index - 1] : nil) {
+                            if Self.startsWeek(day, after: index > 0 ? days[index - 1] : nil, in: days) {
                                 Text(DateFormats.dayMonth(day.date))
                                     .fixedSize()
                             }
@@ -164,10 +164,16 @@ struct DayFocusBars: View {
         return DurationText.compact(day.seconds) + (day.isToday ? " so far" : "")
     }
 
-    /// The days are working days, so a gap of more than one marks a weekend.
-    private static func startsWeek(_ day: WorkPatterns.Charts.Day, after previous: WorkPatterns.Charts.Day?) -> Bool {
+    /// The days are the weekdays the person works, so a week starts where they
+    /// come round again.
+    static func startsWeek(_ day: WorkPatterns.Charts.Day, after previous: WorkPatterns.Charts.Day?,
+                           in days: [WorkPatterns.Charts.Day], calendar: Calendar = .current) -> Bool {
         guard let previous else { return false }
-        return day.date.timeIntervalSince(previous.date) > 36 * 3_600
+        func weekday(_ day: WorkPatterns.Charts.Day) -> Int { calendar.component(.weekday, from: day.date) }
+        let order = WorkPatterns.weekOrder(Set(days.map(weekday)))
+        guard let here = order.firstIndex(of: weekday(day)),
+              let before = order.firstIndex(of: weekday(previous)) else { return false }
+        return here <= before
     }
 }
 
@@ -273,11 +279,12 @@ struct FocusShareRing: View {
     }
 }
 
-/// Monday to Friday against the clock: the darker the square, the more focus
+/// The working weekdays against the clock: the darker the square, the more focus
 /// that hour of that weekday held.
 struct WeekFocusMap: View {
-    /// Monday first, each with 24 clock hours.
+    /// Each working weekday with 24 clock hours, and the weekdays they are.
     let weekdayHours: [[TimeInterval]]
+    var weekdays: [Int] = [2, 3, 4, 5, 6]
     private static var nameWidth: CGFloat { 30.zoomed }
 
     /// The hours worth drawing, in whole three-hour groups so each hour label
@@ -311,7 +318,7 @@ struct WeekFocusMap: View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             VStack(alignment: .leading, spacing: 3.zoomed) {
                 ForEach(Array(weekdayHours.enumerated()), id: \.offset) { index, seconds in
-                    let name = Self.weekday(index, short: true)
+                    let name = self.name(index, short: true)
                     HStack(spacing: Tokens.Space.s) {
                         Text(name)
                             .font(Tokens.Typography.caption)
@@ -332,7 +339,7 @@ struct WeekFocusMap: View {
                         }
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Self.weekday(index, short: false))
+                    .accessibilityLabel(self.name(index, short: false))
                     .accessibilityValue(DurationText.spoken(in: Self.reading(seconds)))
                     // The hours are on hover for a pointer; VoiceOver reads
                     // them from More Content.
@@ -384,10 +391,15 @@ struct WeekFocusMap: View {
             .joined(separator: ", ")
     }
 
-    /// The name of Monday (0) to Friday (4). 1 January 2001 was a Monday.
-    private static func weekday(_ index: Int, short: Bool) -> String {
+    private func name(_ index: Int, short: Bool) -> String {
+        weekdays.indices.contains(index) ? Self.weekday(weekdays[index], short: short) : ""
+    }
+
+    /// The name of a weekday as `Calendar` numbers it, Sunday being 1.
+    /// 1 January 2001 was a Monday.
+    static func weekday(_ number: Int, short: Bool) -> String {
         DateFormats.localized(short ? "EEE" : "EEEE", in: .gmt)
-            .string(from: Date(timeIntervalSinceReferenceDate: TimeInterval(index) * 86_400))
+            .string(from: Date(timeIntervalSinceReferenceDate: TimeInterval((number + 5) % 7) * 86_400))
     }
 }
 
