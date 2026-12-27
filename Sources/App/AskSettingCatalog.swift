@@ -366,18 +366,18 @@ enum AskSettingCatalog {
 
         if matches(key, ["timeline label", "story timestamp", "timestamp"]) {
             guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "Show Story timestamps supports On or Off.", links: [settingsLink(.story, "Story & History")])
+                return AskLookupResult(text: "Show timestamps supports On or Off.", links: [settingsLink(.story, "Today & History")])
             }
-            return propose(idKey: "showsTimelineLabels", title: "Show Story timestamps", section: .story, sectionTitle: "Story & History",
+            return propose(idKey: "showsTimelineLabels", title: "Show timestamps", section: .story, sectionTitle: "Today & History",
                            currentRaw: flagRaw(prefs.showsTimelineLabels), proposedRaw: flagRaw(flag),
                            currentLabel: flagLabel(prefs.showsTimelineLabels), proposedLabel: flagLabel(flag))
         }
 
         if matches(key, ["expand entry", "expand detail", "expand by default"]) {
             guard let flag = parseBool(valFold) else {
-                return AskLookupResult(text: "Expand entry details by default supports On or Off.", links: [settingsLink(.story, "Story & History")])
+                return AskLookupResult(text: "Expand entry details by default supports On or Off.", links: [settingsLink(.story, "Today & History")])
             }
-            return propose(idKey: "expandsEntryDetails", title: "Expand entry details by default", section: .story, sectionTitle: "Story & History",
+            return propose(idKey: "expandsEntryDetails", title: "Expand entry details by default", section: .story, sectionTitle: "Today & History",
                            currentRaw: flagRaw(prefs.expandsEntryDetails), proposedRaw: flagRaw(flag),
                            currentLabel: flagLabel(prefs.expandsEntryDetails), proposedLabel: flagLabel(flag))
         }
@@ -385,9 +385,9 @@ enum AskSettingCatalog {
         if matches(key, ["quiet fold", "fold quiet"]) {
             let parsed: Int? = valFold.contains("never") || valFold == "off" || valFold == "0" ? 0 : Int(valFold.filter(\.isNumber))
             guard let parsed, let snapped = nearestInt(parsed, in: quietFoldOptions) else {
-                return AskLookupResult(text: "Fold quiet stretches supports Never, 2, 3, 5, or 8 rows.", links: [settingsLink(.story, "Story & History")])
+                return AskLookupResult(text: "Fold quiet stretches supports Never, 2, 3, 5, or 8 rows.", links: [settingsLink(.story, "Today & History")])
             }
-            return propose(idKey: "quietFold", title: "Fold quiet stretches", section: .story, sectionTitle: "Story & History",
+            return propose(idKey: "quietFold", title: "Fold quiet stretches", section: .story, sectionTitle: "Today & History",
                            currentRaw: "\(prefs.quietFold)", proposedRaw: "\(snapped)",
                            currentLabel: prefs.quietFold == 0 ? "Never" : "After \(prefs.quietFold) rows",
                            proposedLabel: snapped == 0 ? "Never" : "After \(snapped) rows")

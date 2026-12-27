@@ -140,34 +140,34 @@ extension SettingsSearchEngine {
 
         // Story & History
         SettingsSearchEntry(
-            id: "story.timestamps", title: "Show Story timestamps",
-            subtitle: "Show or hide entry timestamps down the left side of Story.",
-            panelTitle: "Story", section: .story,
-            keywords: ["timeline labels", "times", "timestamps", "story"]),
+            id: "story.timestamps", title: "Show timestamps",
+            subtitle: "Show or hide entry timestamps down the left side of Today.",
+            panelTitle: "Today", section: .story,
+            keywords: ["timeline labels", "times", "timestamps", "story", "story timestamps"]),
         SettingsSearchEntry(
             id: "story.expand", title: "Expand entry details by default",
-            subtitle: "Open Story rows with app details already expanded.",
-            panelTitle: "Story", section: .story,
+            subtitle: "Open Today rows with app details already expanded.",
+            panelTitle: "Today", section: .story,
             keywords: ["details", "collapse", "open rows", "story"]),
         SettingsSearchEntry(
             id: "story.fold", title: "Fold quiet stretches after",
             subtitle: "Group consecutive gaps and loose app visits into one line.",
-            panelTitle: "Story", section: .story,
+            panelTitle: "Today", section: .story,
             keywords: ["quiet fold", "gaps", "group", "collapse"]),
         SettingsSearchEntry(
             id: "story.loosebridge", title: "Group loose app use across pauses",
             subtitle: "Bridge short no-input pauses between outside-session stretches without inflating active time.",
-            panelTitle: "Story", section: .story,
+            panelTitle: "Today", section: .story,
             keywords: ["loose app use", "outside a session", "no input", "bridge", "pauses", "group"]),
         SettingsSearchEntry(
             id: "story.cardapps", title: "Apps shown in a card",
-            subtitle: "How many top apps appear in Story and History cards.",
-            panelTitle: "Story", section: .story,
+            subtitle: "How many top apps appear in Today and History cards.",
+            panelTitle: "Today", section: .story,
             keywords: ["top apps", "rail apps", "card", "count"]),
         SettingsSearchEntry(
             id: "story.visits", title: "Recent app visits",
             subtitle: "How many latest visits list when clicking an app.",
-            panelTitle: "Story", section: .story,
+            panelTitle: "Today", section: .story,
             keywords: ["sessions per app", "visits", "history"]),
 
         // Privacy & Data

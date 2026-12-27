@@ -80,7 +80,7 @@ enum AppShortcutAction: String, Codable, CaseIterable, Identifiable {
         case .stopSession: return "Stop"
         case .togglePomodoro: return "Start or End Pomodoro"
         case .pausePomodoro: return "Pause or Resume Pomodoro"
-        case .showStory: return "Story"
+        case .showStory: return "Today"
         case .showHistory: return "History"
         case .findInHistory: return "Find in History"
         case .goToDate: return "Go to Date…"

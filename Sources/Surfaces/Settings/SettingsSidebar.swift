@@ -97,7 +97,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .pomodoro: return "Pomodoro"
         case .aiAgents: return "AI & Agents"
         case .appearance: return "Appearance"
-        case .story: return "Story & History"
+        case .story: return "Today & History"
         case .privacy: return "Privacy & Data"
         case .about:
             #if MAS_BUILD

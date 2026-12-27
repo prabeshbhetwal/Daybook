@@ -9,7 +9,7 @@ enum SettingsHelpText {
         var map: [String: [HelpEntry]] = [
             "Menu bar, Dock and login": menuBar, "Ask Daybook": ask,
             "Global shortcut": globalShortcutHelp, "Window shortcuts": windowShortcutsHelp,
-            "Haptics": haptics, "Confirmations": confirmations, "Interface": interface, "Story": story,
+            "Haptics": haptics, "Confirmations": confirmations, "Interface": interface, "Today": story,
             "Goal": goal, "Starting and ending": startingAndEnding, "Session categories": categories,
             "On-device AI": onDeviceAIPanel, "Automatic sessions": automatic,
             "Activity rules": activityRules, "App categories": appCategories, "Rules": rules, "New rule": ruleForm, "Edit rule": ruleForm,
@@ -126,7 +126,7 @@ enum SettingsHelpText {
     ]
 
     static let story: [HelpEntry] = [
-        HelpEntry("Show Story timestamps", """
+        HelpEntry("Show timestamps", """
             Shows the time of each entry down the left of the Story, the page that tells your day in \
             order. Off hides those times.
             """),

@@ -353,7 +353,7 @@ struct HistoryTree: View {
                 navigation.focusSessionControls()
             }
             .fixedSize()
-            .accessibilityHint("Returns to the story, with the cursor in the activity field")
+            .accessibilityHint("Returns to Today, with the cursor in the activity field")
         }
         .frame(maxWidth: 520.zoomed, alignment: .leading)
     }
