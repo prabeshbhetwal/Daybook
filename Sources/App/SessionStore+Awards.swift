@@ -92,7 +92,7 @@ extension SessionStore {
 
         let goalMinutes = (DurationText.wholeSeconds(dailyGoal) ?? 0) / 60
         let resolvedUsageNames = usageAppNames.mapValues(\.name)
-        let focusDays = self.focusDays(calendar: calendar)
+        let focusDays = GoalDayResults.focusDays(engine.archive.records, calendar: calendar)
         let computedGoalAwards = computeGoalAwards(
             results: results,
             items: items,

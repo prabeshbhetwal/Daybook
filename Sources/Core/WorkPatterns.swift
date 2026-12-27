@@ -466,7 +466,7 @@ enum WorkPatterns {
                 seenFocus.insert(record.threadID)
                 if trustedSpans(record) == nil { untrustedIDs.insert(record.threadID) }
             }
-            if let liveFocus, liveFocus.workType.countsAsFocus {
+            if let liveFocus, liveFocus.workType.countsAsFocus(on: liveFocus.start) {
                 let interval = DateInterval(start: dayBounds.start, end: min(dayBounds.end, now))
                 if interval.end > interval.start {
                     let live = liveFocus.elapsed(interval)
@@ -511,7 +511,7 @@ enum WorkPatterns {
                          work: { record.workSeconds(in: $0) },
                          into: &hourSeconds)
             }
-            if let liveFocus, liveFocus.workType.countsAsFocus {
+            if let liveFocus, liveFocus.workType.countsAsFocus(on: liveFocus.start) {
                 addHours(from: max(liveFocus.start, dayBounds.start),
                          to: min(now, dayBounds.end),
                          calendar: calendar,

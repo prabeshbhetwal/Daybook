@@ -108,7 +108,7 @@ extension SessionStore {
             var set = Set(sourceRecords.filter {
                 $0.workSeconds(in: (start: bounds.start, end: bounds.end)) > 0 && $0.countsAsFocus
             }.map(\.workType))
-            if running != nil, engine.activeWorkType.countsAsFocus { set.insert(engine.activeWorkType) }
+            if running != nil, engine.activeCountsAsFocus { set.insert(engine.activeWorkType) }
             // Include startable focus categories in the catalogue so a user's
             // Coding (or rule-backed) category goal credits matching apps used
             // inside Deep work sessions even when zero sessions were filed directly under it.
@@ -151,7 +151,7 @@ extension SessionStore {
             var ruleSeconds: TimeInterval = 0
             if !ruleBundleIDs.isEmpty {
                 let otherRecords = sourceRecords.filter { $0.countsAsFocus && $0.workType != type }
-                let otherRunning = (running != nil && engine.activeWorkType.countsAsFocus && engine.activeWorkType != type)
+                let otherRunning = (running != nil && engine.activeCountsAsFocus && engine.activeWorkType != type)
                     ? running : nil
                 if !otherRecords.isEmpty || otherRunning != nil {
                     // Exclude only intervals actually credited via `bridgedPurpose`

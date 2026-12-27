@@ -79,7 +79,7 @@ extension SessionEngine {
         let today = now()
         let dayStart = Calendar.current.startOfDay(for: today)
         let archived = archive.threadCount(on: today)
-        guard state != .idle, activeWorkType.countsAsFocus,
+        guard state != .idle, activeCountsAsFocus,
               sessionStartDate >= dayStart || elapsedToday() > 0 else { return archived }
         return archived + (archive.threadWork(activeThreadID, on: today) > 0 ? 0 : 1)
     }
@@ -107,7 +107,7 @@ extension SessionEngine {
     /// Per-day clipped focus seconds for a live session that began before
     /// today's midnight. Empty for same-day, idle, or non-focus sessions.
     private func liveWorkByDay(calendar: Calendar = .current) -> [Date: TimeInterval] {
-        guard state != .idle, activeWorkType.countsAsFocus else { return [:] }
+        guard state != .idle, activeCountsAsFocus else { return [:] }
         let moment = now()
         let today = calendar.startOfDay(for: moment)
         let startDay = calendar.startOfDay(for: sessionStartDate)
@@ -139,6 +139,12 @@ extension SessionEngine {
         state == .idle ? nil : (start: sessionStartDate, end: now())
     }
 
+    /// Whether the session in hand counts as focus, by the rule its category had on the day it began: the rule
+    /// its record is counted by once saved, so ending it moves no figure.
+    var activeCountsAsFocus: Bool {
+        state == .idle ? activeWorkType.countsAsFocus : activeWorkType.countsAsFocus(on: sessionStartDate)
+    }
+
     /// The running session's pauses so far, the open one included, when they
     /// add up to its paused total. Nil when idle or not known exactly.
     var runningPausedSpans: [DateInterval]? {
@@ -165,7 +171,7 @@ extension SessionEngine {
     }
 
     func elapsedToday(calendar: Calendar = .current) -> TimeInterval {
-        guard state != .idle, activeWorkType.countsAsFocus else { return 0 }
+        guard state != .idle, activeCountsAsFocus else { return 0 }
         let moment = now()
         let dayStart = calendar.startOfDay(for: moment)
         guard sessionStartDate < dayStart else { return elapsed }
@@ -173,7 +179,7 @@ extension SessionEngine {
     }
 
     func elapsed(in range: (start: Date, end: Date)) -> TimeInterval {
-        guard state != .idle, activeWorkType.countsAsFocus else { return 0 }
+        guard state != .idle, activeCountsAsFocus else { return 0 }
         return elapsedInStretch(in: range)
     }
 

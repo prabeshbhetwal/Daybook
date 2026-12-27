@@ -95,6 +95,24 @@ enum GoalDayResults {
         return corrected == results ? nil : corrected
     }
 
+    /// `results` after an answer about time away added focus to the day, or took it back: each focus target it
+    /// moved, counted and judged again at its own amount. Nil when it moved none. Limits, paused goals and
+    /// unjudged ones stay as they were.
+    static func movingFocus(in results: [DailyGoalResult], from before: [DailyGoalTarget: TimeInterval],
+                            to after: [DailyGoalTarget: TimeInterval]) -> [DailyGoalResult]? {
+        let minutes = { (DurationText.wholeSeconds($0) ?? 0) / 60 }
+        let moved = results.map { result -> DailyGoalResult in
+            let change = (after[result.target] ?? 0) - (before[result.target] ?? 0)
+            guard result.kind == .target, result.paused != true, result.unjudged != true,
+                  abs(change) >= 1 else { return result }
+            let counted = max(0, result.counted + change)
+            return DailyGoalResult(goalID: result.goalID, target: result.target, kind: result.kind,
+                                   amount: result.amount, counted: counted,
+                                   met: minutes(counted) >= minutes(result.amount))
+        }
+        return moved == results ? nil : moved
+    }
+
     /// The results to record for a closed day, from the goals that stood on it.
     /// Nil when nothing about the day was recorded: with no app use at all the
     /// recording may have been off, and a limit would read as kept and a target
@@ -136,6 +154,25 @@ enum GoalDayResults {
             previous = day
         }
         return best
+    }
+
+    /// The days focus was worked on, to tell a day off from a missed one. A session ending as a day begins,
+    /// or paused through its part of one, worked nothing on it.
+    static func focusDays(_ records: [SessionRecord], calendar: Calendar) -> Set<Date> {
+        var days = Set<Date>()
+        for record in records where record.countsAsFocus && record.workSeconds > 0 {
+            var day = calendar.startOfDay(for: record.start)
+            guard calendar.startOfDay(for: record.end) > day else { days.insert(day); continue }
+            var steps = 0
+            while day < record.end, steps < HistoryStats.maximumCalendarDaysPerRecord {
+                steps += 1
+                if let bounds = SessionRecord.dayBounds(day, calendar: calendar),
+                   record.workSeconds(in: (start: bounds.start, end: bounds.end)) > 0 { days.insert(day) }
+                guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                day = calendar.startOfDay(for: next)
+            }
+        }
+        return days
     }
 
     /// Whether `day` is one the person regularly takes off: no focus on it, and

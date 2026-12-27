@@ -104,7 +104,8 @@ extension SessionStore {
             !recorded.contains { ($0.intersection(with: span)?.duration ?? 0) > 0 }
         }
         let liveType = session.isRunning ? engine.activeWorkType : session.workType
-        let runningCounts = liveType.countsAsFocus && liveType != excludingWorkType
+        let runningCounts = (session.isRunning ? engine.activeCountsAsFocus : session.countsAsFocus)
+            && liveType != excludingWorkType
         let combined = counted + (runningCounts ? unrecorded : [])
         return excludingSpans.isEmpty ? combined : DailyGoalList.subtracting(excludingSpans, from: combined)
     }

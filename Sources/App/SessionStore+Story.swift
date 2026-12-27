@@ -292,7 +292,7 @@ extension SessionStore {
     }
 
     var storyRunningSpan: (start: Date, end: Date)? {
-        guard engine.state != .idle, engine.activeWorkType.countsAsFocus else { return nil }
+        guard engine.state != .idle, engine.activeCountsAsFocus else { return nil }
         return engine.runningSpan
     }
 

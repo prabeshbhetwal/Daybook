@@ -67,7 +67,7 @@ extension SessionStore {
     /// The running session as the app's story sees it, nil with none that
     /// counts as focus.
     private func historyLensRunning() -> HistoryLensRunning? {
-        guard let span = engine.runningSpan, engine.activeWorkType.countsAsFocus else { return nil }
+        guard let span = engine.runningSpan, engine.activeCountsAsFocus else { return nil }
         return HistoryLensRunning(thread: engine.activeThreadID, start: span.start,
                                   minute: Int(span.end.timeIntervalSinceReferenceDate / 60),
                                   workType: engine.activeWorkType)
