@@ -185,6 +185,11 @@ struct SettingsDiagnostics {
     let recoverySummary: String
     let version: String
     let build: String
+    var goalClosureNotice: String? = nil
+
+    var recoveryDescription: String {
+        [recoverySummary, goalClosureNotice].compactMap { $0 }.joined(separator: " ")
+    }
 
     static let cleanRecoverySummary = "Nothing needed recovering."
 
@@ -210,7 +215,7 @@ struct SettingsDiagnostics {
             "Daybook \(versionSubtitle)",
             "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
             "Data folder: \(dataFolderName)",
-            "Recovery: \(recoverySummary)"
+            "Recovery: \(recoveryDescription)"
         ]
         if let epoch = usageAccuracyEpoch {
             lines.append("App use measured precisely since: \(Self.accuracyEpochLabel(epoch))")
@@ -227,6 +232,7 @@ struct SettingsDiagnostics {
         let backup = usage.legacyBackupURL
             ?? latestLegacyBackup(in: dataDirectory, fileManager: fileManager)
         var notes: [String] = []
+        var goalClosureNotice: String?
         // Session history first: when it is missing, it is what the reader
         // notices, and the only explanation is here.
         let reveal = "Reveal Data Folder in Settings › Privacy & Data finds it."
@@ -251,9 +257,41 @@ struct SettingsDiagnostics {
             notes.append("Session history that couldn't be read was kept as "
                 + "\(aside.lastPathComponent) and isn't shown. " + reveal)
         }
+        if sessions?.isHistoryIncomplete == true {
+            if notes.isEmpty {
+                notes.append("Session history has unresolved set-aside copies or couldn't be verified whole, "
+                    + "so closing past goal days and pending recovery wait until it is resolved. " + reveal)
+            } else if !usage.isHistoryIncomplete {
+                goalClosureNotice = "Closing past goal days is paused until session history can be verified."
+            }
+        }
         if usage.isReadOnly {
             notes.append("App use is read-only because its saved history couldn't be read "
-                + "or safely rewritten. " + reveal)
+                + "or safely rewritten. Closing past goal days is paused until it is resolved. " + reveal)
+        } else if usage.recoveryFailure == .compaction {
+            notes.append("Daybook couldn't save older app use to the current history. The original copy was kept. "
+                + "Closing past goal days is paused until recovery succeeds. " + reveal)
+        } else if usage.recoveryFailure == .rename {
+            notes.append("App use recovered older history, but couldn't finish renaming a set-aside copy, "
+                + "so closing past goal days is paused until it is resolved. " + reveal)
+        } else if usage.isDegraded || usage.hasSetAsideCopies {
+            let corruptJournalName = ((try? fileManager.contentsOfDirectory(
+                at: dataDirectory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
+                .map(\.lastPathComponent)
+                .filter { $0.hasPrefix(AppUsageArchive.corruptJournalPrefix) && $0.hasSuffix(".jsonl") }
+                .sorted()
+                .last
+            if let aside = latestSetAside(prefix: AppUsageArchive.corruptSnapshotPrefix, in: dataDirectory,
+                                          fileManager: fileManager) {
+                notes.append("App use history had unreadable data that was kept as \(aside.lastPathComponent), "
+                    + "so closing past goal days is paused until it is resolved. " + reveal)
+            } else if let corruptJournalName {
+                notes.append("App use history had unreadable journal data that was kept as \(corruptJournalName), "
+                    + "so closing past goal days is paused until it is resolved. " + reveal)
+            } else {
+                notes.append("App use history had unreadable or set-aside data, "
+                    + "so closing past goal days is paused until it is resolved. " + reveal)
+            }
         } else if backup != nil {
             notes.append("Older app use was upgraded only after a copy of the original file was kept.")
         }
@@ -265,7 +303,8 @@ struct SettingsDiagnostics {
             version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString")
                 as? String ?? "",
             build: bundle.object(forInfoDictionaryKey: "CFBundleVersion")
-                as? String ?? "")
+                as? String ?? "",
+            goalClosureNotice: goalClosureNotice)
     }
 
     /// Migration backups intentionally remain ordinary files beside the live
@@ -1402,21 +1441,64 @@ final class SettingsModel: ObservableObject {
         return next <= now ? .due : .at(next)
     }
 
+    /// Where a backup goes, and what to tell the reader when it cannot. A
+    /// saved bookmark that no longer resolves never falls back to the stored
+    /// plain path: the folder at that path may not be the one that was
+    /// chosen, so the reader is asked to choose again. The stored path is
+    /// used only when no bookmark was ever saved, and every destination is
+    /// revalidated by `DataBackup.validateDestination` before anything is
+    /// written into it.
+    private struct ResolvedBackupRoot {
+        let root: URL?
+        let refreshedBookmark: Data?
+        let failure: DataBackup.Failure?
+    }
+
     private static func resolveBackupRoot(
         for destination: BackupDestination,
         explicitICloudRoot: URL?,
         bookmarkData: Data?
-    ) -> (root: URL?, refreshedBookmark: Data?) {
+    ) -> ResolvedBackupRoot {
         switch destination {
         case .iCloudDrive:
             let root = explicitICloudRoot ?? DataBackup.resolveICloudDriveRoot()
-            return (root, nil)
+            return ResolvedBackupRoot(root: root, refreshedBookmark: nil, failure: nil)
         case .folder(let fallback):
-            if let bookmarkData, let resolved = DataBackup.resolveBookmark(bookmarkData) {
-                return (resolved.url, resolved.refreshedData)
+            if let bookmarkData {
+                guard let resolved = DataBackup.resolveBookmark(bookmarkData) else {
+                    return ResolvedBackupRoot(root: nil, refreshedBookmark: nil,
+                                              failure: .folderUnreachable)
+                }
+                return ResolvedBackupRoot(root: resolved.url,
+                                          refreshedBookmark: resolved.refreshedData,
+                                          failure: nil)
             }
-            return (fallback, nil)
+            return ResolvedBackupRoot(root: fallback, refreshedBookmark: nil, failure: nil)
         }
+    }
+
+    /// A stale bookmark may now point to the same folder under a new name.
+    /// Refresh its path without clearing backup history, and never replace
+    /// a choice made while the background work was in flight.
+    @discardableResult
+    private func saveRefreshedBookmark(_ resolved: ResolvedBackupRoot, for destination: BackupDestination,
+                                       replacing bookmark: Data?) -> BackupDestination {
+        guard let refreshed = resolved.refreshedBookmark, let root = resolved.root,
+              destination == store.backupDestination, bookmark == store.backupFolderBookmark else {
+            return destination
+        }
+        do {
+            try DataBackup.withScopedAccess(to: root) { scoped in
+                _ = try DataBackup.validateDestination(scoped, liveDataDirectory: dataDirectoryURL)
+            }
+        } catch {
+            Diagnostics.log("ignored a refreshed bookmark for an unsafe backup folder: \(error)")
+            return destination
+        }
+        objectWillChange.send()
+        store.backupFolderBookmark = refreshed
+        store.backupDestination = .folder(root)
+        return .folder(root)
     }
 
     /// Copies the data folder and preferences to a new dated folder, then
@@ -1438,9 +1520,10 @@ final class SettingsModel: ObservableObject {
             return
         }
         backupRunning = true
-        let destination = backupDestination, retention = backupRetention
+        let destination = backupDestination, retention = backupRetention, schedule = backupSchedule
         let explicitRoot = explicitBackupRoot, bookmarkData = store.backupFolderBookmark
         let preferences = store.backupSnapshot, trash = trashBackup
+        let liveDataDirectory = dataDirectoryURL
         let source: URL?
         do {
             source = try DataBackup.clone(of: dataDirectoryURL)
@@ -1455,17 +1538,25 @@ final class SettingsModel: ObservableObject {
                 bookmarkData: bookmarkData
             )
             let result: Result<URL, Error>
-            if let root = resolved.root {
+            if let failure = resolved.failure {
+                result = .failure(failure)
+            } else if let root = resolved.root {
                 result = DataBackup.withScopedAccess(to: root) { scopedRoot in
                     let made = Result {
                         // No data folder yet: a nil source makes an empty backup
                         // and never reads a folder beside the destination.
                         try DataBackup.make(from: source,
                                             preferences: preferences, into: scopedRoot, at: date, automatic: automatic,
-                                            isICloudDrive: destination == .iCloudDrive)
+                                            isICloudDrive: destination == .iCloudDrive,
+                                            liveDataDirectory: liveDataDirectory)
                     }
-                    if case .success = made, let cutoff = retention.cutoff(at: date, calendar: .current) {
-                        DataBackup.pruneAutomatic(in: scopedRoot, before: cutoff, trash: trash)
+                    // Only the schedule's own keeping period prunes: a manual
+                    // Back Up Now while automatic backups are turned off must
+                    // not remove the automatic backups already there.
+                    if case .success = made, schedule != .off,
+                       let cutoff = retention.cutoff(at: date, calendar: .current) {
+                        DataBackup.pruneAutomatic(in: scopedRoot, before: cutoff,
+                                                  liveDataDirectory: liveDataDirectory, trash: trash)
                     }
                     return made
                 }
@@ -1479,10 +1570,8 @@ final class SettingsModel: ObservableObject {
                 if destination == .iCloudDrive, let root = resolved.root, self.explicitBackupRoot == nil {
                     self.resolvedICloudRoot = root
                 }
-                if let refreshed = resolved.refreshedBookmark, destination == self.store.backupDestination {
-                    self.store.backupFolderBookmark = refreshed
-                }
-                self.finishBackup(result, destination: destination, at: date, automatic: automatic)
+                let current = self.saveRefreshedBookmark(resolved, for: destination, replacing: bookmarkData)
+                self.finishBackup(result, destination: current, at: date, automatic: automatic)
             }
             if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
         }
@@ -1540,7 +1629,8 @@ final class SettingsModel: ObservableObject {
         let bookmarkData = store.backupFolderBookmark
         // Read off the main thread: the backup may sit on a share that has
         // stopped answering, and MAS ubiquity resolution must run off-main.
-        let folder = store.backupLog.folderPath.map { URL(fileURLWithPath: $0) }
+        let folder = store.backupLog.folderPath
+        let live = dataDirectoryURL
         #if !MAS_BUILD
         guard folder != nil else {
             backupUploadState = nil
@@ -1555,16 +1645,21 @@ final class SettingsModel: ObservableObject {
         backupWork { [weak self] in
             let cloudRoot = explicitRoot ?? DataBackup.resolveICloudDriveRoot()
             let cloudIsOn = cloudRoot.map { DataBackup.iCloudDriveIsOn(root: $0) } ?? false
-            let resolvedCustom: (root: URL?, refreshedBookmark: Data?) = destination == .iCloudDrive
-                ? (nil, nil)
+            let resolved: ResolvedBackupRoot = destination == .iCloudDrive
+                ? ResolvedBackupRoot(root: cloudRoot, refreshedBookmark: nil, failure: nil)
                 : Self.resolveBackupRoot(for: destination, explicitICloudRoot: explicitRoot, bookmarkData: bookmarkData)
-            let state: DataBackup.UploadState? = folder.map { target in
-                if let customRoot = resolvedCustom.root {
-                    return DataBackup.withScopedAccess(to: customRoot) { _ in
-                        DataBackup.uploadState(of: target)
-                    }
+            let state: DataBackup.UploadState? = folder.map { path in
+                guard resolved.failure == nil, let root = resolved.root else { return .missing }
+                // A move can leave the original path occupied by a different
+                // folder. For both destinations use only the logged leaf.
+                return DataBackup.withScopedAccess(to: root) { scoped in
+                    let name = (path as NSString).lastPathComponent
+                    guard DataBackup.backupFolderName(name) != nil,
+                          let pin = try? DataBackup.validateDestination(scoped, liveDataDirectory: live),
+                          let parent = try? pin.child(DataBackup.folderName),
+                          let backup = try? parent.child(name) else { return .missing }
+                    return DataBackup.uploadState(of: backup.url)
                 }
-                return DataBackup.uploadState(of: target)
             }
             let publish: () -> Void = {
                 guard let self else { return }
@@ -1572,9 +1667,9 @@ final class SettingsModel: ObservableObject {
                     self.resolvedICloudRoot = cloudRoot
                     self.iCloudDriveIsOn = cloudIsOn
                 }
-                if let refreshed = resolvedCustom.refreshedBookmark, destination == self.store.backupDestination {
-                    self.store.backupFolderBookmark = refreshed
-                }
+                guard self.store.backupDestination == destination, self.store.backupFolderBookmark == bookmarkData,
+                      self.store.backupLog.folderPath == folder else { return }
+                self.saveRefreshedBookmark(resolved, for: destination, replacing: bookmarkData)
                 self.backupUploadState = state
                 guard rereading, state == .waiting || state == .uploading else { return }
                 for delay in [10.0, 60.0] {
@@ -1600,64 +1695,74 @@ final class SettingsModel: ObservableObject {
         chooseBackupFolder(url)
     }
 
-    /// A folder inside the data folder (including via a symlink) would copy into itself; it is refused.
-    func chooseBackupFolder(_ url: URL) {
-        let chosen = url.resolvingSymlinksInPath().standardizedFileURL.path
-        let data = dataDirectoryURL.resolvingSymlinksInPath().standardizedFileURL.path
-        if chosen == data || chosen.hasPrefix(data + "/") {
-            backupStatus = "Choose a folder outside Daybook's own data folder."
-            return
-        }
-        let iCloudRoot = (explicitBackupRoot ?? resolvedICloudRoot)?.resolvingSymlinksInPath().standardizedFileURL.path
-        if let iCloudRoot, chosen == iCloudRoot {
-            store.backupFolderBookmark = nil
-            backupDestination = .iCloudDrive
-            return
-        }
-        let bookmark = try? DataBackup.createBookmark(for: url)
-        if store.backupDestination == .folder(url) {
+    /// Preserve the previous choice if the new folder cannot be safely reopened.
+    func chooseBackupFolder(_ url: URL, createBookmark: (URL) throws -> Data = DataBackup.createBookmark(for:)) {
+        do {
+            let pin = try DataBackup.validateDestination(url, liveDataDirectory: dataDirectoryURL)
+            if let cloud = explicitBackupRoot ?? resolvedICloudRoot, BackupIntegrity.sameFolder(url, cloud) {
+                backupStatus = nil
+                store.backupFolderBookmark = nil
+                backupDestination = .iCloudDrive
+                return
+            }
+            let bookmark: Data
+            do {
+                bookmark = try createBookmark(url)
+            } catch {
+                backupStatus = "Daybook could not save access to this folder. Choose it again or choose another folder."
+                return
+            }
+            try pin.verify()
+            backupStatus = nil
             store.backupFolderBookmark = bookmark
-            refreshBackupState()
-        } else {
-            store.backupFolderBookmark = bookmark
-            backupDestination = .folder(url)
+            if store.backupDestination == .folder(url) {
+                refreshBackupState()
+            } else {
+                backupDestination = .folder(url)
+            }
+        } catch {
+            backupStatus = error.localizedDescription
         }
     }
 
     /// Opens the backups folder in Finder, or its parent while it is empty.
-    func revealBackups() {
+    func revealBackups(open: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }) {
         let destination = backupDestination
         switch destination {
         case .iCloudDrive:
             if let root = explicitBackupRoot ?? resolvedICloudRoot {
-                let folder = root.appendingPathComponent(DataBackup.folderName, isDirectory: true)
-                NSWorkspace.shared.open(FileManager.default.fileExists(atPath: folder.path) ? folder : root)
+                openBackups(in: root, open: open)
             } else {
                 backupWork { [weak self] in
                     let resolved = DataBackup.resolveICloudDriveRoot()
                     DispatchQueue.main.async { [weak self] in
-                        if let resolved {
-                            self?.resolvedICloudRoot = resolved
-                            let folder = resolved.appendingPathComponent(DataBackup.folderName, isDirectory: true)
-                            NSWorkspace.shared.open(FileManager.default.fileExists(atPath: folder.path) ? folder : resolved)
-                        }
+                        guard let self, self.backupDestination == destination, let resolved else { return }
+                        self.resolvedICloudRoot = resolved
+                        self.openBackups(in: resolved, open: open)
                     }
                 }
             }
-        case .folder(let fallback):
-            let resolved = Self.resolveBackupRoot(
-                for: .folder(fallback),
-                explicitICloudRoot: explicitBackupRoot,
-                bookmarkData: store.backupFolderBookmark
-            )
-            if let refreshed = resolved.refreshedBookmark {
-                store.backupFolderBookmark = refreshed
+        case .folder:
+            let bookmark = store.backupFolderBookmark
+            let resolved = Self.resolveBackupRoot(for: destination, explicitICloudRoot: explicitBackupRoot,
+                                                  bookmarkData: bookmark)
+            guard let root = resolved.root else {
+                backupStatus = (resolved.failure ?? .folderUnreachable).localizedDescription
+                return
             }
-            let root = resolved.root ?? fallback
-            DataBackup.withScopedAccess(to: root) { scopedRoot in
-                let folder = scopedRoot.appendingPathComponent(DataBackup.folderName, isDirectory: true)
-                NSWorkspace.shared.open(FileManager.default.fileExists(atPath: folder.path) ? folder : scopedRoot)
-            }
+            saveRefreshedBookmark(resolved, for: destination, replacing: bookmark)
+            DataBackup.withScopedAccess(to: root) { openBackups(in: $0, open: open) }
+        }
+    }
+
+    private func openBackups(in root: URL, open: (URL) -> Bool) {
+        do {
+            let pin = try DataBackup.validateDestination(root, liveDataDirectory: dataDirectoryURL)
+            let folder = try pin.child(DataBackup.folderName) ?? pin
+            try folder.verify()
+            if !open(folder.url) { backupStatus = "Finder could not open the backup folder." }
+        } catch {
+            backupStatus = error.localizedDescription
         }
     }
 

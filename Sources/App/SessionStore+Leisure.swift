@@ -18,7 +18,7 @@ extension SessionStore {
     /// From the heartbeat, after the beats it reads have closed.
     func recordLeisure() {
         guard activityEvidence.enabled, engine.state == .idle, engine.store.automationMode != .off,
-              !engine.archive.isReadOnly else { return }
+              !engine.archive.isHistoryIncomplete else { return }
         let moment = now()
         let kept = leisureStore
         // A store that cannot write is not asked every minute. A block from a clock since set back is no floor.

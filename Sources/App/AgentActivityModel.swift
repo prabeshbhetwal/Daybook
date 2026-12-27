@@ -56,12 +56,24 @@ final class AgentActivityModel: ObservableObject {
         var candidates: [SetupCandidate]
     }
 
+    #if MAS_BUILD
+    static let unavailable = AgentActivityModel(
+        preferences: AgentActivityPreferences(defaults: MemoryDefaults.suite(named: "fc-agent-unavailable") ?? .standard),
+        archive: AgentActivityArchive(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("daybook-agent-unavailable", isDirectory: true)),
+        socketURL: nil,
+        startsReceiver: false,
+        allowsAdapters: false,
+        observesCalendarChanges: false,
+        prunesOnInit: false)
+    #else
     static let unavailable = AgentActivityModel(
         preferences: AgentActivityPreferences(defaults: MemoryDefaults.suite(named: "fc-agent-unavailable") ?? .standard),
         archive: AgentActivityArchive(directory: FileManager.default.temporaryDirectory
             .appendingPathComponent("daybook-agent-unavailable", isDirectory: true)),
         socketURL: nil,
         startsReceiver: false)
+    #endif
 
     let preferences: AgentActivityPreferences
     let archive: AgentActivityArchive
@@ -72,17 +84,39 @@ final class AgentActivityModel: ObservableObject {
     #endif
 
     private let now: () -> Date
+    private let monotonicNow: () -> TimeInterval
     private let calendar: () -> Calendar
     private let startsReceiver: Bool
-    #if !MAS_BUILD
+    #if MAS_BUILD
+    private let allowsAdapters: Bool
+    #else
     private var receiver: AgentEventReceiver?
     private var t3ReadPending = false
+    private var t3ReadStartedAt: Date?
+    private var t3ReadToken = 0
+    private let t3ReadStaleTimeout: TimeInterval = 15
+    private var t3ActiveHandle: T3AgentPresenceReader.ActiveReadHandle?
+    private lazy var t3ReadQueues: [DispatchQueue] = [
+        DispatchQueue(label: "com.prabesh.daybook.t3-presence.0", qos: .utility),
+        DispatchQueue(label: "com.prabesh.daybook.t3-presence.1", qos: .utility),
+    ]
+    private var t3ReadLaneBusy = [false, false]
+    private var t3InFlightCount = 0
+    private let maxConcurrentT3Reads = 2
     private var t3TrackingGeneration = 0
     private var t3LastAttempt: Date?
     private var t3LastConfirmation: Date?
     private var t3WorkSince: Date?
+
+    var t3InFlightReadCount: Int { t3InFlightCount }
     #endif
+    private let clearGenerationLock = NSLock()
+    private var clearGeneration = 0
     private var lastPruneDay: Date?
+    private var lastPruneFailureDay: Date?
+    private var consecutivePruneFailures = 0
+    private var nextPruneRetryMonotonic: TimeInterval?
+    private(set) var pruneAttemptCount = 0
     private var lastTickSecond: Int = 0
     private var calendarObserver: NSObjectProtocol?
 
@@ -99,6 +133,8 @@ final class AgentActivityModel: ObservableObject {
     @Published var setupSession: SetupSession?
     /// True while asking for confirmation before clearing recorded agent history.
     @Published private(set) var pendingClearHistoryConfirmation = false
+    /// Shown when clearing recorded agent history could not delete every file on disk.
+    @Published private(set) var clearHistoryError: String?
     /// Bumped when live or archived agent state changes so `SessionStore` observers
     /// (MenuBarLabelModel, SessionUnderline, PopoverView) stay in sync.
     var onStateChanged: (() -> Void)?
@@ -108,19 +144,28 @@ final class AgentActivityModel: ObservableObject {
          archive: AgentActivityArchive,
          socketURL: URL?,
          startsReceiver: Bool = false,
+         allowsAdapters: Bool = true,
+         observesCalendarChanges: Bool = false,
+         prunesOnInit: Bool = true,
          policy: AgentActivityEngine.Policy = .default,
          now: @escaping () -> Date = Date.init,
-         calendar: @escaping () -> Calendar = { Calendar.current }) {
+         calendar: @escaping () -> Calendar = { Calendar.current },
+         monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.preferences = preferences
         self.archive = archive
-        self.socketURL = socketURL
+        self.socketURL = nil
         self.startsReceiver = false
+        self.allowsAdapters = allowsAdapters
         self.now = now
+        self.monotonicNow = monotonicNow
         self.calendar = calendar
 
-        let enabled = preferences.enabledAdapterIDs
+        let enabled: Set<String> = allowsAdapters ? preferences.enabledAdapterIDs : []
         self.enabledAdapterIDs = enabled
-        self.engine = AgentActivityEngine(now: now, policy: policy, enabledAdapterIDs: enabled.subtracting([AgentAdapterRegistry.t3CodeID]))
+        self.engine = AgentActivityEngine(
+            now: now,
+            policy: policy,
+            enabledAdapterIDs: enabled.subtracting([AgentAdapterRegistry.t3CodeID]))
         self.engine.onIntervalRecorded = { [weak self] interval in
             guard let self else { return }
             do {
@@ -129,11 +174,24 @@ final class AgentActivityModel: ObservableObject {
                 Diagnostics.log("failed to persist agent activity interval: \(error)")
             }
         }
+        if let clearedAt = archive.readClearedAt() {
+            engine.restoreClearBoundary(clearedAt)
+        }
+        if prunesOnInit {
+            pruneOncePerDayIfNeeded()
+        }
         if let bounds = SessionRecord.dayBounds(now(), calendar: calendar()) {
             let todayClosed = archive.intervals(in: DateInterval(start: bounds.start, end: bounds.end))
             engine.loadRecordedIntervals(todayClosed)
         }
         publishState()
+
+        if observesCalendarChanges {
+            calendarObserver = NotificationCenter.default.addObserver(
+                forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+                self?.refresh(pruneIfNeeded: true)
+            }
+        }
     }
     #else
     init(preferences: AgentActivityPreferences,
@@ -143,13 +201,15 @@ final class AgentActivityModel: ObservableObject {
          startsReceiver: Bool = true,
          policy: AgentActivityEngine.Policy = .default,
          now: @escaping () -> Date = Date.init,
-         calendar: @escaping () -> Calendar = { Calendar.current }) {
+         calendar: @escaping () -> Calendar = { Calendar.current },
+         monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.preferences = preferences
         self.archive = archive
         self.socketURL = socketURL
         self.installer = installer
         self.startsReceiver = startsReceiver
         self.now = now
+        self.monotonicNow = monotonicNow
         self.calendar = calendar
 
         let enabled = preferences.enabledAdapterIDs
@@ -164,6 +224,16 @@ final class AgentActivityModel: ObservableObject {
                 Diagnostics.log("failed to persist agent activity interval: \(error)")
             }
         }
+
+        // Restore any durable clear boundary before enforcing retention or
+        // loading intervals so delayed pre-clear events stay fenced after relaunch.
+        if let clearedAt = archive.readClearedAt() {
+            engine.restoreClearBoundary(clearedAt)
+        }
+
+        // Enforce retention on launch even when all adapters are turned off,
+        // before loading today's intervals.
+        pruneOncePerDayIfNeeded()
 
         // Load today's already-recorded intervals so historical agent/wait totals survive relaunch
         // without restoring stale live alerts.
@@ -196,15 +266,34 @@ final class AgentActivityModel: ObservableObject {
             NotificationCenter.default.removeObserver(observer)
         }
         #if !MAS_BUILD
+        t3ActiveHandle?.cancel()
         receiver?.stop()
         #endif
     }
 
+    #if MAS_BUILD
+    static func live(defaults: UserDefaults = .standard,
+                     dataDirectory: URL = SessionArchive.defaultDirectory,
+                     isSelfTest: Bool = ProcessInfo.processInfo.arguments.contains("--selftest")) -> AgentActivityModel {
+        let isSelfTestOnDefaultDirectory =
+            isSelfTest
+            && JournalFile.cleanPath(for: dataDirectory.standardizedFileURL)
+                == JournalFile.cleanPath(for: SessionArchive.defaultDirectory.standardizedFileURL)
+        if isSelfTestOnDefaultDirectory {
+            return .unavailable
+        }
+        return AgentActivityModel(
+            preferences: AgentActivityPreferences(defaults: defaults),
+            archive: AgentActivityArchive(directory: dataDirectory.appendingPathComponent(AgentActivityArchive.folderName)),
+            socketURL: nil,
+            startsReceiver: false,
+            allowsAdapters: false,
+            observesCalendarChanges: true,
+            prunesOnInit: true)
+    }
+    #else
     static func live(defaults: UserDefaults = .standard,
                      dataDirectory: URL = SessionArchive.defaultDirectory) -> AgentActivityModel {
-        #if MAS_BUILD
-        return .unavailable
-        #else
         let installer = AgentAdapterInstaller(
             adaptersRoot: dataDirectory.appendingPathComponent(AgentAdapterInstaller.folderName, isDirectory: true))
         return AgentActivityModel(
@@ -213,12 +302,23 @@ final class AgentActivityModel: ObservableObject {
             socketURL: dataDirectory.appendingPathComponent(AgentAdapterRegistry.socketFileName),
             installer: installer,
             startsReceiver: true)
-        #endif
     }
+    #endif
 
     // MARK: - Plain-English Read Models (Settings & Onboarding)
 
     var isMasterEnabled: Bool { !enabledAdapterIDs.isEmpty }
+
+    /// True when any recorded agent activity remains on disk or in memory,
+    /// including when all adapters are currently turned off.
+    var hasStoredHistory: Bool {
+        archive.hasStoredDays
+            || !engine.intervals(at: now()).isEmpty
+            || todayAccounting.agentWorkingSeconds > 0
+            || todayAccounting.uncertainWorkingSeconds > 0
+            || todayAccounting.confirmedWaitSeconds > 0
+            || todayAccounting.uncertainWaitSeconds > 0
+    }
 
     var connectedDescriptors: [AgentAdapterDescriptor] {
         AgentAdapterRegistry.descriptors.filter { enabledAdapterIDs.contains($0.id) }
@@ -427,6 +527,9 @@ final class AgentActivityModel: ObservableObject {
     }
 
     func setAdapterEnabled(_ enabled: Bool, id: String) {
+        #if MAS_BUILD
+        guard allowsAdapters else { return }
+        #endif
         preferences.setEnabled(enabled, for: id)
         let updated = preferences.enabledAdapterIDs
         if !updated.contains(AgentAdapterRegistry.t3CodeID) { resetT3Presence() }
@@ -496,6 +599,7 @@ final class AgentActivityModel: ObservableObject {
     #endif
 
     func requestClearRecordedActivity() {
+        // A previous error may be the only reason the confirmation host is mounted.
         pendingClearHistoryConfirmation = true
     }
 
@@ -506,17 +610,61 @@ final class AgentActivityModel: ObservableObject {
     func confirmClearRecordedActivity() {
         guard pendingClearHistoryConfirmation else { return }
         pendingClearHistoryConfirmation = false
-        clearRecordedActivity()
+        _ = clearRecordedActivity()
     }
 
-    func clearRecordedActivity() {
+    @discardableResult
+    func clearRecordedActivity() -> Bool {
         pendingClearHistoryConfirmation = false
-        archive.clearAll()
-        engine.clearRecordedIntervals()
-        publishState()
+        let clearMoment = now()
+        let effectiveClearMoment = max(engine.historyClearedAt ?? .distantPast, clearMoment)
+        bumpClearGeneration()
+
+        engine.clearRecordedIntervals(at: effectiveClearMoment)
+        defer {
+            objectWillChange.send()
+            publishState()
+        }
+
+        do {
+            try archive.clearAll(clearedAt: effectiveClearMoment)
+        } catch {
+            Diagnostics.log("failed to clear agent activity history: \(error)")
+            if case AgentActivityArchiveError.deletionFailed = error {
+                clearHistoryError = "Could not delete all recorded agent history. Some files remain on disk."
+            } else {
+                clearHistoryError = "Could not finish clearing recorded agent history on disk."
+            }
+            if let bounds = SessionRecord.dayBounds(clearMoment, calendar: calendar()) {
+                engine.loadRecordedIntervals(archive.intervals(in: DateInterval(start: bounds.start, end: bounds.end)))
+            }
+            return false
+        }
+
+        clearHistoryError = nil
+        lastPruneFailureDay = nil
+        consecutivePruneFailures = 0
+        nextPruneRetryMonotonic = nil
+        return true
     }
 
     // MARK: - Event Ingestion & Lifecycle
+
+    /// Dispatches decoded receiver events onto the main thread fenced by the
+    /// clear generation captured at receive time so in-flight callbacks queued
+    /// before a clear cannot resurrect cleared history.
+    func dispatchReceiverEvents(_ events: [AgentActivityEvent]) {
+        guard !events.isEmpty else { return }
+        let generation = currentClearGeneration()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.currentClearGeneration() == generation else { return }
+            var changed = false
+            for event in events {
+                if self.engine.ingest(event) == .applied { changed = true }
+            }
+            if changed { self.publishState() }
+        }
+    }
 
     @discardableResult
     func ingest(_ event: AgentActivityEvent) -> AgentActivityEngine.IngestOutcome {
@@ -546,13 +694,13 @@ final class AgentActivityModel: ObservableObject {
     /// Called from Daybook's single existing 1 Hz ticker (`SessionStore.runTick`).
     /// Never spawns its own repeating timer.
     func tick(step: Int) {
+        pruneOncePerDayIfNeeded()
         guard !enabledAdapterIDs.isEmpty else { return }
         if step - lastTickSecond >= 5 || step < lastTickSecond {
             lastTickSecond = step
             let expired = engine.expireStale(at: now())
             if expired > 0 { publishState() }
         }
-        pruneOncePerDayIfNeeded()
     }
 
     /// Samples only during a live focus session, using the existing presence
@@ -566,16 +714,39 @@ final class AgentActivityModel: ObservableObject {
             return nil
         }
         if !hasFreshT3Work(at: moment) { setT3WorkSince(nil) }
+        if t3ReadPending {
+            let elapsed = t3ReadStartedAt.map { moment.timeIntervalSince($0) }
+            if elapsed == nil || elapsed! >= t3ReadStaleTimeout || elapsed! < 0 {
+                t3ActiveHandle?.cancel()
+                t3ActiveHandle = nil
+                t3ReadPending = false
+                t3ReadStartedAt = nil
+                t3ReadToken &+= 1
+            }
+        }
         let age = t3LastAttempt.map { moment.timeIntervalSince($0) } ?? .infinity
-        if (age < 0 || age >= 5), !t3ReadPending {
+        if (age < 0 || age >= 5), !t3ReadPending, t3InFlightCount < maxConcurrentT3Reads,
+           let lane = t3ReadLaneBusy.firstIndex(of: false) {
+            let handle = T3AgentPresenceReader.ActiveReadHandle()
+            t3ActiveHandle = handle
+            t3ReadLaneBusy[lane] = true
+            t3InFlightCount += 1
             t3ReadPending = true
+            t3ReadStartedAt = moment
+            t3ReadToken &+= 1
+            let token = t3ReadToken
             t3LastAttempt = moment
             let generation = t3TrackingGeneration
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                let reading = T3AgentPresenceReader.read(in: directory)
+            t3ReadQueues[lane].async { [weak self] in
+                let reading = T3AgentPresenceReader.read(in: directory, handle: handle)
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
+                    self.t3ReadLaneBusy[lane] = false
+                    self.t3InFlightCount = max(0, self.t3InFlightCount - 1)
+                    guard self.t3ReadToken == token else { return }
                     self.t3ReadPending = false
+                    self.t3ReadStartedAt = nil
+                    self.t3ActiveHandle = nil
                     guard self.t3TrackingGeneration == generation,
                           (0...10).contains(self.now().timeIntervalSince(moment)) else { return }
                     switch reading {
@@ -620,10 +791,16 @@ final class AgentActivityModel: ObservableObject {
 
     func resetT3Presence() {
         #if !MAS_BUILD
-        guard t3LastAttempt != nil else { return }
+        t3ActiveHandle?.cancel()
+        let hadPendingRead = t3ReadPending || t3ReadStartedAt != nil || t3ActiveHandle != nil
+        t3ActiveHandle = nil
+        t3ReadPending = false
+        t3ReadStartedAt = nil
+        t3ReadToken &+= 1
+        guard t3LastAttempt != nil || hadPendingRead || t3LastConfirmation != nil || t3WorkSince != nil else { return }
         t3LastAttempt = nil
         t3LastConfirmation = nil
-        t3TrackingGeneration += 1
+        t3TrackingGeneration &+= 1
         setT3WorkSince(nil)
         #endif
     }
@@ -642,6 +819,7 @@ final class AgentActivityModel: ObservableObject {
 
     func shutdown() {
         #if !MAS_BUILD
+        resetT3Presence()
         receiver?.stop()
         #endif
         if isListening { isListening = false }
@@ -683,14 +861,7 @@ final class AgentActivityModel: ObservableObject {
                 socketURL: socketURL,
                 now: now,
                 onEvents: { [weak self] events in
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
-                        var changed = false
-                        for event in events {
-                            if self.engine.ingest(event) == .applied { changed = true }
-                        }
-                        if changed { self.publishState() }
-                    }
+                    self?.dispatchReceiverEvents(events)
                 },
                 onRejected: { [weak self] _ in
                     DispatchQueue.main.async { [weak self] in
@@ -704,12 +875,59 @@ final class AgentActivityModel: ObservableObject {
         #endif
     }
 
+    private func currentClearGeneration() -> Int {
+        clearGenerationLock.lock()
+        defer { clearGenerationLock.unlock() }
+        return clearGeneration
+    }
+
+    private func bumpClearGeneration() {
+        clearGenerationLock.lock()
+        clearGeneration &+= 1
+        clearGenerationLock.unlock()
+    }
+
     private func pruneOncePerDayIfNeeded() {
+        let current = now()
         let cal = calendar()
-        let today = cal.startOfDay(for: now())
+        let today = cal.startOfDay(for: current)
         guard lastPruneDay != today else { return }
-        lastPruneDay = today
-        archive.prune(olderThan: ActivityConstants.defaultBeatRetentionDays, now: now())
+        if lastPruneFailureDay != nil && lastPruneFailureDay != today {
+            consecutivePruneFailures = 0
+            nextPruneRetryMonotonic = nil
+        }
+        let monoNow = monotonicNow()
+        if let retryAt = nextPruneRetryMonotonic {
+            if retryAt - monoNow > 3_600 {
+                nextPruneRetryMonotonic = nil
+            } else if monoNow < retryAt {
+                return
+            }
+        }
+        pruneAttemptCount += 1
+        let outcome = archive.prune(
+            olderThan: ActivityConstants.defaultBeatRetentionDays,
+            now: current)
+        let cutoff = cal.startOfDay(
+            for: cal.date(byAdding: .day, value: -max(1, ActivityConstants.defaultBeatRetentionDays), to: current) ?? current)
+        let memoryRemoved = engine.pruneRecordedIntervals(olderThan: cutoff)
+        if let error = outcome.error {
+            lastPruneFailureDay = today
+            consecutivePruneFailures += 1
+            let exponent = min(consecutivePruneFailures - 1, 6)
+            let cooldown = min(3_600.0, 60.0 * pow(2.0, Double(exponent)))
+            nextPruneRetryMonotonic = monoNow + cooldown
+            Diagnostics.log("failed to prune agent activity archive: \(error)")
+        } else {
+            lastPruneDay = today
+            lastPruneFailureDay = nil
+            consecutivePruneFailures = 0
+            nextPruneRetryMonotonic = nil
+        }
+        if outcome.removed > 0 || memoryRemoved > 0 {
+            objectWillChange.send()
+            publishState()
+        }
     }
 
     private func publishState() {

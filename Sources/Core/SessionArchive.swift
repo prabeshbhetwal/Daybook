@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Local-only session history. A plain Codable JSON file in Application Support —
@@ -34,9 +35,42 @@ final class SessionArchive {
         }
     }
     private(set) var revision = 0
-    /// True when an unreadable archive could not be set aside. Its bytes are
-    /// still in `sessions.json` and may be the only copy, so nothing is written.
+    /// True when an unreadable archive could not be set aside, or when the
+    /// records that still read could not be written back over it. Its bytes
+    /// are still in `sessions.json` and may be the only copy, so nothing is written.
     private(set) var isReadOnly = false
+    /// True for the rest of this launch when `sessions.json` held records that
+    /// could not be read, in part or in whole. `records` is then only what
+    /// survived, so the absence of a record proves nothing: recovery that
+    /// infers an outcome from a missing record (sidecar retention, sync and
+    /// correction receipts, closing past goal days) waits for a launch whose
+    /// history read whole.
+    private(set) var hadUnreadableRecords = false
+    /// Whether `records` may be missing records this launch could not read.
+    /// Anything that would delete or conclude from an absent record checks it.
+    var isDegraded: Bool { isReadOnly || hadUnreadableRecords }
+    /// True when an unresolved set-aside copy (`sessions-unreadable-*.json` or
+    /// `sessions-corrupt-*.json`) is present in the data folder, or when the
+    /// folder could not be inspected. A relaunch after corruption reads the
+    /// replacement `sessions.json` cleanly (`isDegraded == false`), so launch
+    /// recovery checks this too until the set-aside copy is resolved.
+    private(set) var hasSetAsideCopies = false
+    /// Whether `records` may be incomplete either from this launch's load or
+    /// from unresolved set-aside history left by an earlier launch.
+    var isHistoryIncomplete: Bool { isDegraded || hasSetAsideCopies }
+
+    /// Fail-closed outcome of scanning set-aside session history copies for
+    /// record identities that sidecar metadata retention must preserve.
+    enum SetAsideScanResult: Equatable {
+        case ids(Set<UUID>)
+        case holdAll
+    }
+
+    /// Record identities named in intact set-aside copies of damaged history,
+    /// or `.holdAll` whenever any set-aside copy or the directory itself
+    /// cannot be safely read and validated as a JSON array of objects carrying
+    /// valid UUID `id` strings. Read once, on first use.
+    private(set) lazy var setAsideRecordIDs: SetAsideScanResult = Self.scanSetAsideRecordIDs(in: directory)
     private var cachedDayRecords: [Date: [SessionRecord]] = [:]
     /// The totals and streaks, emptied by a record change and by a catalogue change (`dailyTotals` checks it).
     private var derived = ArchiveTotalsCache()
@@ -54,6 +88,7 @@ final class SessionArchive {
         self.writeOverride = writeOverride
         self.cache = []
         self.cache = load()
+        self.hasSetAsideCopies = Self.hasSetAsideCopies(in: directory)
     }
 
     private func invalidateIfTimeZoneChanged() {
@@ -258,6 +293,9 @@ final class SessionArchive {
                 Diagnostics.log("archive could not be read; kept read-only: \(error)")
                 return []
             }
+            // Whatever happens below, this launch sees only part of the
+            // history at most, so nothing may be concluded from a gap in it.
+            hadUnreadableRecords = true
             // Never wedge launch and never silently destroy history: move the bad
             // file aside so it can be inspected, and keep every record that
             // still reads. A file that is not a list of records at all (garbage,
@@ -273,11 +311,7 @@ final class SessionArchive {
             let manager = FileManager.default
             // A run that stopped after setting its copy aside, or whose write
             // keeps failing, already left this copy; one per launch would pile up.
-            var aside = data.flatMap { original in
-                (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil))?
-                    .first { $0.lastPathComponent.hasPrefix(Self.setAsidePrefix)
-                        && (try? Data(contentsOf: $0)) == original }
-            }
+            var aside = data.flatMap { Self.existingSetAsideCopy(in: directory, matching: $0) }
             let staging = directory.appendingPathComponent(".sessions-unreadable.partial")
             try? manager.removeItem(at: staging)
             if aside == nil, (try? manager.copyItem(at: fileURL, to: staging)) != nil {
@@ -293,9 +327,13 @@ final class SessionArchive {
             Diagnostics.log("archive unreadable, copied to \(aside.lastPathComponent), "
                             + "\(readable.count) records still read: \(error)")
             // Written now, so a relaunch before the next save still shows them.
-            // A refusal leaves the original in place, and that save retries it.
+            // A refusal leaves the original in place, and nothing is written
+            // over it this launch: a later save of the cache would replace the
+            // original with a list it was never checked against. The next
+            // launch reads the original again and retries.
             if case .failure(let detail) = write(readable) {
-                Diagnostics.log("readable records not written back: \(detail)")
+                isReadOnly = true
+                Diagnostics.log("readable records not written back; kept read-only: \(detail)")
             }
             return readable
         }
@@ -318,11 +356,135 @@ final class SessionArchive {
     /// and kept none, so the Recovery note can tell the two apart.
     static let setAsidePrefix = "sessions-unreadable-"
 
+    /// Copies an earlier build set aside, keeping none of their records.
+    static let legacySetAsidePrefix = "sessions-corrupt-"
+
+    private static let setAsidePrefixBytes = Array(setAsidePrefix.utf8)
+    private static let legacySetAsidePrefixBytes = Array(legacySetAsidePrefix.utf8)
+    private static let jsonSuffixBytes = Array(".json".utf8)
+
+    private static func isSetAsideCopyName(_ name: [UInt8]) -> Bool {
+        SafeSetAsideScanner.matches(name, prefix: setAsidePrefixBytes, suffix: jsonSuffixBytes)
+            || SafeSetAsideScanner.matches(name, prefix: legacySetAsidePrefixBytes, suffix: jsonSuffixBytes)
+    }
+
+    /// True when any unresolved `sessions-unreadable-*.json` or
+    /// `sessions-corrupt-*.json` file exists in `directory`, or when the
+    /// directory cannot be safely opened and read (failing closed on any error
+    /// other than `ENOENT`).
+    static func hasSetAsideCopies(in directory: URL) -> Bool {
+        SafeSetAsideScanner.hasMatchingEntry(in: directory, matching: isSetAsideCopyName(_:))
+    }
+
+    /// Fails closed (`.holdAll`) whenever the directory cannot be safely
+    /// inspected (other than `ENOENT`), any matching set-aside copy fails
+    /// regular-file/ownership/hardlink/size/count checks or cannot be read, or
+    /// any matching copy is not an intact JSON array whose every element is a
+    /// JSON object carrying a valid UUID `"id"` string.
+    static func scanSetAsideRecordIDs(in directory: URL) -> SetAsideScanResult {
+        switch SafeSetAsideScanner.openDirectory(at: directory) {
+        case .missing:
+            return .ids([])
+        case .failed:
+            return .holdAll
+        case .opened(let dirFD):
+            defer { close(dirFD) }
+            guard case .entries(let matchingNames) = SafeSetAsideScanner.listEntryNames(
+                inDirectoryFD: dirFD,
+                maxMatches: SafeSetAsideScanner.maxCandidateFiles + 1,
+                matching: isSetAsideCopyName(_:)
+            ) else {
+                return .holdAll
+            }
+            guard !matchingNames.isEmpty else { return .ids([]) }
+            guard matchingNames.count <= SafeSetAsideScanner.maxCandidateFiles else { return .holdAll }
+            var ids = Set<UUID>()
+            var remainingBudget = SafeSetAsideScanner.maxTotalBytes
+            for nameBytes in matchingNames {
+                let limit = min(SafeSetAsideScanner.maxSingleFileBytes, remainingBudget)
+                guard case .data(let data) = SafeSetAsideScanner.readSafeRegularFile(
+                    inDirectoryFD: dirFD,
+                    nameBytes: nameBytes,
+                    maxBytes: limit
+                ) else {
+                    return .holdAll
+                }
+                remainingBudget -= data.count
+                guard let fileIDs = validatedRecordIDs(in: data) else {
+                    return .holdAll
+                }
+                ids.formUnion(fileIDs)
+            }
+            return .ids(ids)
+        }
+    }
+
+    private static func validatedRecordIDs(in data: Data) -> Set<UUID>? {
+        guard let json = try? JSONSerialization.jsonObject(with: data, options: []),
+              let array = json as? [Any] else {
+            return nil
+        }
+        var ids = Set<UUID>()
+        ids.reserveCapacity(array.count)
+        for element in array {
+            guard let object = element as? [String: Any],
+                  let idString = object["id"] as? String,
+                  let id = UUID(uuidString: idString) else {
+                return nil
+            }
+            ids.insert(id)
+        }
+        return ids
+    }
+
+    static func existingSetAsideCopy(
+        in directory: URL,
+        matching original: Data,
+        dedupSingleFileLimit: Int = SafeSetAsideScanner.maxDedupSingleFileBytes,
+        dedupTotalLimit: Int = SafeSetAsideScanner.maxDedupTotalBytes
+    ) -> URL? {
+        guard original.count <= dedupSingleFileLimit else { return nil }
+        guard case .opened(let dirFD) = SafeSetAsideScanner.openDirectory(at: directory) else { return nil }
+        defer { close(dirFD) }
+        guard case .entries(let matchingNames) = SafeSetAsideScanner.listEntryNames(
+            inDirectoryFD: dirFD,
+            maxMatches: SafeSetAsideScanner.maxCandidateFiles,
+            matching: { SafeSetAsideScanner.matches($0, prefix: setAsidePrefixBytes, suffix: jsonSuffixBytes) }
+        ) else {
+            return nil
+        }
+        guard !matchingNames.isEmpty else { return nil }
+        let originalDigest = SHA256.hash(data: original)
+        var remainingBudget = dedupTotalLimit
+        for nameBytes in matchingNames {
+            guard remainingBudget >= original.count else { break }
+            guard case .digest(let candidateDigest) = SafeSetAsideScanner.sha256SafeRegularFile(
+                inDirectoryFD: dirFD,
+                nameBytes: nameBytes,
+                expectedSize: original.count,
+                remainingBudget: &remainingBudget
+            ) else {
+                continue
+            }
+            if candidateDigest == originalDigest, let name = String(bytes: nameBytes, encoding: .utf8) {
+                return directory.appendingPathComponent(name)
+            }
+        }
+        return nil
+    }
+
     /// How many of a set-aside archive's records could not be read, so the
     /// Recovery note can say so; nil when it was not a list of records at all.
     static func unreadableRecords(inSetAside url: URL) -> (unreadable: Int, total: Int)? {
-        guard let data = try? Data(contentsOf: url),
-              let elements = readableRecords(data) else { return nil }
+        let parent = url.deletingLastPathComponent()
+        let nameBytes = Array(url.lastPathComponent.utf8)
+        guard case .opened(let dirFD) = SafeSetAsideScanner.openDirectory(at: parent) else { return nil }
+        defer { close(dirFD) }
+        guard case .data(let data) = SafeSetAsideScanner.readSafeRegularFile(
+            inDirectoryFD: dirFD,
+            nameBytes: nameBytes,
+            maxBytes: SafeSetAsideScanner.maxSingleFileBytes
+        ), let elements = readableRecords(data) else { return nil }
         return (elements.filter { $0.record == nil }.count, elements.count)
     }
 
@@ -582,5 +744,254 @@ final class SessionArchive {
             .sorted { $0.count == $1.count ? $0.last > $1.last : $0.count > $1.count }
             .prefix(limit)
             .map(\.item)
+    }
+}
+
+/// Hardened POSIX directory enumeration and bounded regular-file reading for
+/// set-aside recovery files (`SessionArchive` and `AppUsageArchive`).
+/// Never follows symlinks, never blocks on FIFOs/devices, enforces owner-only
+/// single-link regular files, and bounds file count and byte budgets.
+enum SafeSetAsideScanner {
+    static let maxCandidateFiles = 32
+    static let maxSingleFileBytes = 16 * 1024 * 1024
+    static let maxTotalBytes = 32 * 1024 * 1024
+    static let maxDedupSingleFileBytes = 256 * 1024 * 1024
+    static let maxDedupTotalBytes = 512 * 1024 * 1024
+    static let streamChunkBytes = 64 * 1024
+
+    enum DirectoryOpenResult {
+        case opened(Int32)
+        case missing
+        case failed
+    }
+
+    enum EntriesResult {
+        case entries([[UInt8]])
+        case failed
+    }
+
+    enum FileReadResult {
+        case data(Data)
+        case rejected
+        case tooLarge
+        case unreadable
+    }
+
+    enum FileHashResult: Equatable {
+        case digest(SHA256Digest)
+        case rejected
+        case tooLarge
+        case unreadable
+    }
+
+    static func retryEINTR<T: SignedInteger>(_ call: () -> T) -> T {
+        while true {
+            let result = call()
+            if result >= 0 || errno != EINTR { return result }
+        }
+    }
+
+    static func matches(_ name: [UInt8], prefix: [UInt8], suffix: [UInt8]) -> Bool {
+        guard name.count >= prefix.count + suffix.count else { return false }
+        return name.starts(with: prefix) && name.suffix(suffix.count).elementsEqual(suffix)
+    }
+
+    private static func normalizedDirectoryPath(_ url: URL) -> String {
+        var path = url.path
+        while path.count > 1 && path.hasSuffix("/") {
+            path.removeLast()
+        }
+        return path
+    }
+
+    static func openDirectory(at directory: URL) -> DirectoryOpenResult {
+        let path = normalizedDirectoryPath(directory)
+        let fd = retryEINTR { open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+        guard fd >= 0 else {
+            return errno == ENOENT ? .missing : .failed
+        }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else {
+            close(fd)
+            return .failed
+        }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        return .opened(fd)
+    }
+
+    static func hasMatchingEntry(in directory: URL, matching predicate: ([UInt8]) -> Bool) -> Bool {
+        switch openDirectory(at: directory) {
+        case .missing:
+            return false
+        case .failed:
+            return true
+        case .opened(let dirFD):
+            defer { close(dirFD) }
+            let dupFD = retryEINTR { fcntl(dirFD, F_DUPFD_CLOEXEC, 0) }
+            guard dupFD >= 0 else { return true }
+            guard let stream = fdopendir(dupFD) else {
+                close(dupFD)
+                return true
+            }
+            defer { closedir(stream) }
+            while true {
+                errno = 0
+                guard let entry = readdir(stream) else {
+                    if errno == 0 { return false }
+                    if errno == EINTR { continue }
+                    return true
+                }
+                let raw = entryNameBytes(entry.pointee)
+                if raw == [0x2E] || raw == [0x2E, 0x2E] { continue }
+                if predicate(raw) { return true }
+            }
+        }
+    }
+
+    static func listEntryNames(inDirectoryFD dirFD: Int32,
+                               maxMatches: Int? = nil,
+                               matching predicate: ([UInt8]) -> Bool) -> EntriesResult {
+        let dupFD = retryEINTR { fcntl(dirFD, F_DUPFD_CLOEXEC, 0) }
+        guard dupFD >= 0 else { return .failed }
+        guard let stream = fdopendir(dupFD) else {
+            close(dupFD)
+            return .failed
+        }
+        defer { closedir(stream) }
+        var names: [[UInt8]] = []
+        while true {
+            errno = 0
+            guard let entry = readdir(stream) else {
+                if errno == 0 { return .entries(names) }
+                if errno == EINTR { continue }
+                return .failed
+            }
+            let raw = entryNameBytes(entry.pointee)
+            if raw == [0x2E] || raw == [0x2E, 0x2E] { continue }
+            guard predicate(raw) else { continue }
+            names.append(raw)
+            if let maxMatches, names.count >= maxMatches {
+                return .entries(names)
+            }
+        }
+    }
+
+    static func readSafeRegularFile(inDirectoryFD dirFD: Int32,
+                                    nameBytes: [UInt8],
+                                    maxBytes: Int,
+                                    expectedSize: Int? = nil) -> FileReadResult {
+        guard maxBytes >= 0, !nameBytes.isEmpty, !nameBytes.contains(0) else { return .rejected }
+        var cName = nameBytes.map { CChar(bitPattern: $0) }
+        cName.append(0)
+        let fd = cName.withUnsafeBufferPointer { buf -> Int32 in
+            guard let base = buf.baseAddress else { return -1 }
+            return retryEINTR { openat(dirFD, base, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) }
+        }
+        guard fd >= 0 else {
+            return errno == ELOOP ? .rejected : .unreadable
+        }
+        defer { close(fd) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { return .unreadable }
+        guard (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_uid == geteuid(),
+              info.st_nlink == 1 else {
+            return .rejected
+        }
+        guard info.st_size >= 0 else { return .unreadable }
+        let fileSize = UInt64(info.st_size)
+        if fileSize > UInt64(maxBytes) { return .tooLarge }
+        if let expectedSize, fileSize != UInt64(expectedSize) { return .rejected }
+
+        let readCap = maxBytes + 1
+        var collected = Data()
+        collected.reserveCapacity(min(Int(fileSize), maxBytes))
+        var chunk = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let remaining = readCap - collected.count
+            guard remaining > 0 else { return .tooLarge }
+            let request = min(chunk.count, remaining)
+            let count: Int = chunk.withUnsafeMutableBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return -1 }
+                return retryEINTR { read(fd, base, request) }
+            }
+            if count > 0 {
+                collected.append(contentsOf: chunk[..<count])
+                if collected.count > maxBytes { return .tooLarge }
+            } else if count == 0 {
+                if let expectedSize, collected.count != expectedSize { return .rejected }
+                return .data(collected)
+            } else {
+                return .unreadable
+            }
+        }
+    }
+
+    static func sha256SafeRegularFile(inDirectoryFD dirFD: Int32,
+                                      nameBytes: [UInt8],
+                                      expectedSize: Int,
+                                      remainingBudget: inout Int,
+                                      readChunk: (Int32, UnsafeMutableRawPointer, Int) -> Int = read) -> FileHashResult {
+        guard expectedSize >= 0, !nameBytes.isEmpty, !nameBytes.contains(0) else { return .rejected }
+        guard expectedSize <= remainingBudget else { return .tooLarge }
+        var cName = nameBytes.map { CChar(bitPattern: $0) }
+        cName.append(0)
+        let fd = cName.withUnsafeBufferPointer { buf -> Int32 in
+            guard let base = buf.baseAddress else { return -1 }
+            return retryEINTR { openat(dirFD, base, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) }
+        }
+        guard fd >= 0 else {
+            return errno == ELOOP ? .rejected : .unreadable
+        }
+        defer { close(fd) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { return .unreadable }
+        guard (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_uid == geteuid(),
+              info.st_nlink == 1 else {
+            return .rejected
+        }
+        guard info.st_size == expectedSize else { return .rejected }
+
+        var hasher = SHA256()
+        var totalRead = 0
+        var chunk = [UInt8](repeating: 0, count: streamChunkBytes)
+        while totalRead < expectedSize {
+            let request = min(chunk.count, expectedSize - totalRead)
+            let count: Int = chunk.withUnsafeMutableBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return -1 }
+                return retryEINTR { readChunk(fd, base, request) }
+            }
+            guard count > 0 else { return count == 0 ? .rejected : .unreadable }
+            // Charge each read immediately, even if the next one fails.
+            remainingBudget -= count
+            totalRead += count
+            chunk.withUnsafeBytes { rawBuf in
+                hasher.update(bufferPointer: UnsafeRawBufferPointer(start: rawBuf.baseAddress, count: count))
+            }
+        }
+        // Catch growth without an extra byte beyond the aggregate budget.
+        guard retryEINTR({ fstat(fd, &info) }) == 0 else { return .unreadable }
+        guard info.st_size == expectedSize, info.st_nlink == 1, info.st_uid == geteuid() else { return .rejected }
+        return .digest(hasher.finalize())
+    }
+
+    private static func entryNameBytes(_ entry: dirent) -> [UInt8] {
+        var copy = entry
+        let maxLen = MemoryLayout.size(ofValue: copy.d_name)
+        let len = min(Int(copy.d_namlen), maxLen)
+        return withUnsafePointer(to: &copy.d_name) { ptr in
+            ptr.withMemoryRebound(to: UInt8.self, capacity: maxLen) { buf in
+                let slice = UnsafeBufferPointer(start: buf, count: len)
+                if let nul = slice.firstIndex(of: 0) {
+                    return Array(slice[..<nul])
+                }
+                return Array(slice)
+            }
+        }
     }
 }

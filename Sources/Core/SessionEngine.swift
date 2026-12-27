@@ -71,6 +71,16 @@ final class SessionEngine {
     /// paused a session (`.paused(.onBreak)`) or began with none running
     /// (`.idle`). Only `SessionEngine+Break` sets it.
     var activeBreak: ActiveBreak?
+    /// Identity of an `activeBreak` restored while `archive.isHistoryIncomplete`,
+    /// so automatic cap-expiry and input-driven completion wait until history
+    /// is whole or the person explicitly acts on the break.
+    var deferredRestoredBreakID: UUID?
+    /// True while the current `activeBreak` was restored under an incomplete
+    /// archive history (`archive.isHistoryIncomplete`).
+    var isActiveBreakProtectedByIncompleteHistory: Bool {
+        guard let id = activeBreak?.id, let deferredID = deferredRestoredBreakID else { return false }
+        return id == deferredID && archive.isHistoryIncomplete
+    }
     /// The break that ended last, from this launch. Set wherever a break ends,
     /// so the store can tell each end from the others by its id.
     var lastEndedBreak: EndedBreak?

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// A copy of everything Daybook keeps: the data folder, plus the preferences
@@ -66,12 +67,15 @@ enum DataBackup {
     }
 
     /// Resolves a persisted backup folder bookmark, regenerating fresh bookmark
-    /// data whenever macOS reports `isStale`.
+    /// data whenever macOS reports `isStale`. Resolution never mounts an
+    /// offline volume and never shows blocking UI: this runs on background
+    /// jobs and on the main thread, and a disk that is not connected is the
+    /// caller's problem to report, not macOS's to wait on.
     static func resolveBookmark(_ data: Data) -> ResolvedBookmark? {
         var isStale = false
         let resolved: URL?
         if let scoped = try? URL(resolvingBookmarkData: data,
-                                 options: [.withSecurityScope],
+                                 options: [.withSecurityScope, .withoutMounting, .withoutUI],
                                  relativeTo: nil,
                                  bookmarkDataIsStale: &isStale) {
             resolved = scoped
@@ -81,7 +85,7 @@ enum DataBackup {
             #else
             isStale = false
             resolved = try? URL(resolvingBookmarkData: data,
-                                options: [],
+                                options: [.withoutMounting, .withoutUI],
                                 relativeTo: nil,
                                 bookmarkDataIsStale: &isStale)
             #endif
@@ -89,7 +93,11 @@ enum DataBackup {
         guard let url = resolved else { return nil }
         var refreshed: Data?
         if isStale {
-            refreshed = withScopedAccess(to: url) { try? createBookmark(for: $0) }
+            do {
+                refreshed = try withScopedAccess(to: url) { try createBookmark(for: $0) }
+            } catch {
+                Diagnostics.log("could not refresh a stale backup folder bookmark: \(error)")
+            }
         }
         return ResolvedBookmark(url: url, refreshedData: refreshed)
     }
@@ -104,6 +112,13 @@ enum DataBackup {
     }
 
     static let folderName = "Daybook Backups"
+    #if MAS_BUILD
+    // The store build can export data copied from an older installation,
+    // but the migration code itself is excluded from that build.
+    static let legacyFolderName = "FocusContinuity Backups"
+    #else
+    static let legacyFolderName = NameMigration.legacyBackupFolderName
+    #endif
     static let preferencesFile = "preferences.plist"
     /// Marks a backup the schedule made, the only kind ever pruned.
     static let automaticMark = "(automatic)"
@@ -111,6 +126,14 @@ enum DataBackup {
     enum Failure: LocalizedError {
         case noDestination
         case folderMissing(String)
+        /// A saved bookmark that no longer resolves. The stored plain path is
+        /// never used in its place: the folder at that path may not be the
+        /// one that was chosen, so the reader picks the folder again.
+        case folderUnreachable
+        case folderIsLink
+        case folderInTrash
+        case folderOverlapsData
+        case notAFolder
 
         var errorDescription: String? {
             switch self {
@@ -118,8 +141,214 @@ enum DataBackup {
             case .folderMissing(let name):
                 return "The backup folder “\(name)” is not available, so nothing was backed up. "
                     + "If it is on another disk, connect it."
+            case .folderUnreachable:
+                return "The backup folder could not be opened, so nothing was backed up. "
+                    + "If it is on a disk that is not connected, connect it, or choose the folder again in Settings."
+            case .folderIsLink:
+                return "The backup folder is a symbolic link, so nothing was backed up. "
+                    + "Choose the folder itself, not a link to it."
+            case .folderInTrash:
+                return "The backup folder is in the Trash, so nothing was backed up. Choose a folder outside the Trash."
+            case .folderOverlapsData:
+                return "The backup folder overlaps Daybook's own data folder, so nothing was backed up. "
+                    + "Choose a folder outside it."
+            case .notAFolder:
+                return "The backup destination is not a folder, so nothing was backed up. Choose a folder."
             }
         }
+    }
+
+    /// Revalidated before every backup, prune and export: the folder itself,
+    /// reached without a symbolic link, outside the Trash and clear of the
+    /// live data folder. Choosing a folder refuses such a destination when
+    /// it is picked; this catches one that changed since, or a bookmark
+    /// that resolves somewhere new, before anything is written or removed.
+    @discardableResult
+    static func validateDestination(_ root: URL, liveDataDirectory: URL?,
+                                    fileManager: FileManager = .default) throws -> PinnedDirectory {
+        let checked = try checkedDirectory(root)
+        guard let resolved = realPath(of: root) else { throw Failure.folderIsLink }
+        if isTrashLocation(resolved) { throw Failure.folderInTrash }
+        if let liveDataDirectory {
+            let live = realPath(of: liveDataDirectory)
+                ?? liveDataDirectory.resolvingSymlinksInPath().standardizedFileURL
+            if BackupIntegrity.isInsideOrSame(resolved, as: live)
+                || BackupIntegrity.isInsideOrSame(live, as: resolved) {
+                throw Failure.folderOverlapsData
+            }
+        }
+        let pin = try PinnedDirectory(root, path: checked.path, expected: checked.info)
+        try pin.verify()
+        return pin
+    }
+
+    /// Check the spelling the caller supplied. Resolving or standardizing
+    /// first would hide a linked ancestor or a trailing "/.".
+    private static func checkedDirectory(_ url: URL) throws -> (path: String, info: stat) {
+        let host = url.host ?? ""
+        guard url.isFileURL, host.isEmpty || host.caseInsensitiveCompare("localhost") == .orderedSame,
+              url.path.hasPrefix("/"), !url.path.contains("\0") else {
+            throw Failure.notAFolder
+        }
+        let parts = url.path.split(separator: "/")
+        guard !parts.contains("."), !parts.contains(".."),
+              !url.relativePath.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
+            throw Failure.folderIsLink
+        }
+        var info = stat()
+        var prefix = ""
+        if parts.isEmpty && lstat("/", &info) != 0 { throw Failure.folderUnreachable }
+        for (index, part) in parts.enumerated() {
+            prefix += "/" + part
+            guard lstat(prefix, &info) == 0 else {
+                if errno == ENOENT { throw Failure.folderMissing(url.lastPathComponent) }
+                throw Failure.folderUnreachable
+            }
+            if info.st_mode & S_IFMT == S_IFLNK {
+                guard index == 0, ["/tmp", "/var", "/etc"].contains(prefix) else { throw Failure.folderIsLink }
+                let expected = ("private" + prefix).utf8CString.dropLast()
+                var bytes = [CChar](repeating: 0, count: expected.count + 1)
+                guard readlink(prefix, &bytes, expected.count + 1) == expected.count,
+                      bytes.dropLast().elementsEqual(expected),
+                      lstat("/private" + prefix, &info) == 0 else { throw Failure.folderIsLink }
+                prefix = "/private" + prefix
+            }
+            guard info.st_mode & S_IFMT == S_IFDIR else { throw Failure.notAFolder }
+        }
+        // Open the checked spelling without repeated or trailing slashes.
+        return (prefix.isEmpty ? "/" : prefix, info)
+    }
+
+    /// Hold the opened directory across a mutation. Descriptor-relative
+    /// creates and renames cannot be redirected by replacing its pathname.
+    /// For Foundation operations that require a URL, check the entire chain
+    /// still names those same directories immediately before use.
+    final class PinnedDirectory {
+        let url: URL
+        let fd: Int32
+        private let parent: PinnedDirectory?
+        fileprivate struct Identity: Equatable {
+            let device: dev_t
+            let inode: ino_t
+        }
+        fileprivate let identity: Identity
+
+        fileprivate init(_ url: URL, path: String, expected: stat, parent: PinnedDirectory? = nil) throws {
+            let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+            let descriptor = openat(parent?.fd ?? AT_FDCWD, path, flags)
+            guard descriptor >= 0 else { throw Failure.folderUnreachable }
+            var opened = stat()
+            guard fstat(descriptor, &opened) == 0, opened.st_dev == expected.st_dev,
+                  opened.st_ino == expected.st_ino else {
+                close(descriptor)
+                throw BackupIntegrity.Failure.destinationChanged
+            }
+            self.url = url
+            self.parent = parent
+            self.fd = descriptor
+            self.identity = Identity(device: opened.st_dev, inode: opened.st_ino)
+        }
+
+        deinit { close(fd) }
+
+        func verify() throws {
+            var current = stat()
+            if let parent {
+                try parent.verify()
+                guard lstat(url.path, &current) == 0 else { throw BackupIntegrity.Failure.destinationChanged }
+            } else {
+                current = try checkedDirectory(url).info
+            }
+            guard current.st_mode & S_IFMT == S_IFDIR,
+                  current.st_dev == identity.device, current.st_ino == identity.inode else {
+                throw BackupIntegrity.Failure.destinationChanged
+            }
+        }
+
+        private func verifyChildName(_ name: String) throws {
+            guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
+                throw BackupIntegrity.Failure.destinationUnsafe
+            }
+            try verify()
+        }
+
+        /// Only absence permits a fallback to the parent or a new directory.
+        func child(_ name: String) throws -> PinnedDirectory? {
+            try verifyChildName(name)
+            let child = url.appendingPathComponent(name, isDirectory: true)
+            var info = stat()
+            guard lstat(child.path, &info) == 0 else {
+                if errno == ENOENT { return nil }
+                throw Failure.folderUnreachable
+            }
+            if info.st_mode & S_IFMT == S_IFLNK { throw Failure.folderIsLink }
+            guard info.st_mode & S_IFMT == S_IFDIR else { throw Failure.notAFolder }
+            return try PinnedDirectory(child, path: name, expected: info, parent: self)
+        }
+
+        /// A dangling link occupies its name just as a file or folder does.
+        func availableName(_ base: String) throws -> String {
+            try verifyChildName(base)
+            var info = stat()
+            var name = base
+            var copy = 1
+            while fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+                copy += 1
+                name = "\(base) \(copy)"
+            }
+            guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            return name
+        }
+
+        /// Publish a single entry relative to the two opened directories.
+        /// Some volumes lack exclusive rename. Only then check the name
+        /// immediately before renameat. That fallback cannot atomically
+        /// exclude a competing creator between the two calls.
+        func publish(_ source: String, from sourceFD: Int32, as destination: String,
+                     exclusiveRename: (Int32, String, Int32, String) -> Int32 = {
+                         renameatx_np($0, $1, $2, $3, UInt32(RENAME_EXCL))
+                     }) throws {
+            try verifyChildName(source)
+            if source != destination { try verifyChildName(destination) }
+            if exclusiveRename(sourceFD, source, fd, destination) == 0 { return }
+            let failure = errno
+            guard failure == ENOTSUP else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+            var info = stat()
+            if fstatat(fd, destination, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+                throw POSIXError(.EEXIST)
+            }
+            let lookupFailure = errno
+            guard lookupFailure == ENOENT else {
+                throw POSIXError(POSIXErrorCode(rawValue: lookupFailure) ?? .EIO)
+            }
+            guard renameat(sourceFD, source, fd, destination) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
+
+        func create(_ name: String) throws -> PinnedDirectory {
+            try verifyChildName(name)
+            guard mkdirat(fd, name, 0o700) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            guard let directory = try child(name) else { throw BackupIntegrity.Failure.destinationChanged }
+            return directory
+        }
+    }
+
+    /// The folder's real path, every link resolved, or nil when it cannot
+    /// be resolved (it is missing, or a link in it points nowhere).
+    private static func realPath(of url: URL) -> URL? {
+        guard let real = url.path.withCString({ realpath($0, nil) }) else { return nil }
+        defer { free(real) }
+        guard let path = String(cString: real, encoding: .utf8) else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// Whether `url` is the Trash or inside it: the reader's own `~/.Trash`,
+    /// or a volume's `.Trashes`, where macOS puts what it trashes from that
+    /// disk. Judged on the resolved path, so a link into the Trash counts.
+    static func isTrashLocation(_ url: URL) -> Bool {
+        let resolved = (realPath(of: url) ?? url.resolvingSymlinksInPath()).standardizedFileURL
+        return resolved.pathComponents.contains { [".trash", ".trashes"].contains($0.lowercased()) }
     }
 
     /// Whether iCloud Drive is on for this Mac: signed in to iCloud with
@@ -131,60 +360,73 @@ enum DataBackup {
     /// Copies `dataDirectory` and `preferences` into
     /// `<root>/Daybook Backups/<yyyy-MM-dd HHmm>` and returns that
     /// folder. A folder already taken gets " 2", " 3" and so on. An automatic
-    /// backup's name ends in "(automatic)".
+    /// backup's name ends in "(automatic)". `liveDataDirectory` is the real
+    /// data folder (the copy is a clone of it); the destination is refused if
+    /// it overlaps it.
     static func make(from dataDirectory: URL?, preferences: [String: Any]?,
                      into root: URL, at date: Date, automatic: Bool = false,
                      isICloudDrive: Bool = true, portable: Bool = false,
+                     liveDataDirectory: URL? = nil,
                      fileManager: FileManager = .default) throws -> URL {
         // When the root is iCloud Drive itself and it is missing, iCloud Drive
         // is off, and creating it would make an ordinary folder that never
         // syncs. A chosen folder that is missing is a disk not connected.
-        guard fileManager.fileExists(atPath: root.path) else {
-            throw isICloudDrive ? Failure.noDestination
-                : Failure.folderMissing(fileManager.displayName(atPath: root.path))
+        let rootPin: PinnedDirectory
+        do {
+            rootPin = try validateDestination(root, liveDataDirectory: liveDataDirectory, fileManager: fileManager)
+        } catch Failure.folderMissing where isICloudDrive {
+            throw Failure.noDestination
         }
-        let parent = root.appendingPathComponent(folderName, isDirectory: true)
-        #if !MAS_BUILD
-        if !portable {
-        // Backups made before the rename join the new ones here, not at
-        // launch: launch never reaches into iCloud Drive.
-        NameMigration.carryFolder(from: root.appendingPathComponent(NameMigration.legacyBackupFolderName,
-                                                                    isDirectory: true),
-                                  to: parent, fileManager: fileManager)
+        let current = try rootPin.child(folderName)
+        let parentPin: PinnedDirectory?
+        #if MAS_BUILD
+        parentPin = current
+        #else
+        // Migration may remove an empty current folder and rename the old
+        // one. Check both before allowing either mutation, then pin the result.
+        if !portable, let legacy = try rootPin.child(legacyFolderName) {
+            try current?.verify()
+            try legacy.verify()
+            NameMigration.carryFolder(from: legacy.url, to: root.appendingPathComponent(folderName, isDirectory: true),
+                                      fileManager: fileManager)
+            parentPin = try rootPin.child(folderName)
+        } else {
+            parentPin = current
         }
         #endif
-        guard !BackupIntegrity.isSymbolicLink(parent, fileManager: fileManager) else {
-            throw BackupIntegrity.Failure.destinationUnsafe
-        }
-        try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
+        let directory = try parentPin ?? rootPin.create(folderName)
+        let parent = directory.url
+        try directory.verify()
         // A stage left by a copy that did not live to finish (a quit, a
         // crash, a shutdown). The folder may be shared with another Mac, in
         // iCloud Drive or on a network disk, whose copy is still being
         // written, so only a stage begun over a day ago counts as abandoned.
-        // It is a part copy, not a backup. Its start is in its name: a copy
-        // keeps its source's dates.
+        // It is a part copy, not a backup. Only a folder named exactly as
+        // this app names its stages, and a real directory rather than a
+        // link, is ours to remove; anything else in the folder is not.
         let now = Int(Date().timeIntervalSince1970)
-        for name in (try? fileManager.contentsOfDirectory(atPath: parent.path)) ?? []
-        where !portable && name.hasPrefix(".") && name.hasSuffix(stageSuffix) {
-            if stageStart(name, otherwise: now) < now - 86_400 {
-                try? fileManager.removeItem(at: parent.appendingPathComponent(name, isDirectory: true))
+        if !portable {
+            for name in (try? fileManager.contentsOfDirectory(atPath: parent.path)) ?? [] {
+                guard name.hasPrefix("."), let start = stagingStart(name),
+                      start < now - 86_400 else { continue }
+                var stage = try? directory.child(name)
+                removeStage(&stage, in: directory, fileManager: fileManager)
             }
         }
 
+        try directory.verify()
         let stamp = stampFormatter.string(from: date) + (automatic ? " " + automaticMark : "")
-        var destination = parent.appendingPathComponent(stamp, isDirectory: true)
-        var copy = 1
-        while fileManager.fileExists(atPath: destination.path) {
-            copy += 1
-            destination = parent.appendingPathComponent("\(stamp) \(copy)", isDirectory: true)
-        }
+        let name = try directory.availableName(stamp)
+        let destination = parent.appendingPathComponent(name, isDirectory: true)
 
         // Copied under a hidden name and renamed once whole, so a copy that
         // fails part-way never stands as a backup or counts as the newest
         // when old ones are pruned. The part is this copy's own, not the
         // reader's data, so it is removed.
-        let stage = parent.appendingPathComponent(
-            ".\(destination.lastPathComponent).\(now)-\(UUID().uuidString.prefix(8))\(stageSuffix)", isDirectory: true)
+        let stageName = ".\(destination.lastPathComponent).\(now)-\(UUID().uuidString.prefix(8))\(stageSuffix)"
+        let stage = parent.appendingPathComponent(stageName, isDirectory: true)
+        var stagePin: PinnedDirectory? = try directory.create(stageName)
+        let stageIdentity = stagePin?.identity
         do {
             if let dataDirectory {
                 guard fileManager.fileExists(atPath: dataDirectory.path),
@@ -193,26 +435,47 @@ enum DataBackup {
                 }
                 try copyDirectoryContents(from: dataDirectory, to: stage,
                                           excluding: excludedEntries.union([BackupIntegrity.manifestFile]),
-                                          fileManager: fileManager)
-            } else {
-                try fileManager.createDirectory(at: stage, withIntermediateDirectories: false)
+                                          pin: stagePin, fileManager: fileManager)
             }
             if let preferences {
                 let data = try PropertyListSerialization.data(fromPropertyList: preferences,
                                                               format: .xml, options: 0)
+                try stagePin?.verify()
                 try data.write(to: stage.appendingPathComponent(preferencesFile), options: .atomic)
             }
+            try stagePin?.verify()
             try BackupIntegrity.writeManifest(in: stage, createdAt: date, fileManager: fileManager)
             let preview = BackupIntegrity.inspect(stage, fileManager: fileManager)
             guard preview.status == .intact else {
                 throw BackupIntegrity.Failure.copyFailed("The backup did not match its hashes.")
             }
-            try fileManager.moveItem(at: stage, to: destination)
+            try stagePin?.verify()
+            // Some shares prohibit renaming an open directory. Keep its
+            // parent pinned, and retain the stage identity for cleanup.
+            stagePin = nil
+            try directory.publish(stageName, from: directory.fd, as: name)
         } catch {
-            try? fileManager.removeItem(at: stage)
+            if stagePin == nil { stagePin = try? directory.child(stageName) }
+            if stagePin?.identity == stageIdentity {
+                removeStage(&stagePin, in: directory, fileManager: fileManager)
+            }
             throw error
         }
+        try directory.verify()
         return destination
+    }
+
+    private static func removeStage(_ stage: inout PinnedDirectory?, in parent: PinnedDirectory,
+                                    fileManager: FileManager) {
+        guard let url = stage?.url else { return }
+        do {
+            try stage?.verify()
+            stage = nil
+            try parent.verify()
+            try fileManager.removeItem(at: url)
+        } catch {
+            Diagnostics.log("could not safely remove a backup stage: \(error)")
+        }
     }
 
     /// A copy of the data folder in the temporary folder, taken where the
@@ -275,9 +538,9 @@ enum DataBackup {
     /// links (never followed) and any special file (UNIX domain socket, FIFO,
     /// device node) at any depth.
     private static func copyDirectoryContents(from source: URL, to destination: URL,
-                                              excluding: Set<String>,
+                                              excluding: Set<String>, pin: PinnedDirectory? = nil,
                                               fileManager: FileManager) throws {
-        try fileManager.createDirectory(at: destination, withIntermediateDirectories: false)
+        if pin == nil { try fileManager.createDirectory(at: destination, withIntermediateDirectories: false) }
         let entries = try fileManager.contentsOfDirectory(
             at: source,
             includingPropertiesForKeys: [.fileResourceTypeKey, .isSymbolicLinkKey],
@@ -285,7 +548,11 @@ enum DataBackup {
         )
         for item in entries {
             let name = item.lastPathComponent
-            if excluding.contains(name) || name.hasPrefix(".daybook-recovery-")
+            // Neither current nor legacy backups belong in another backup,
+            // including copies nested several folders below the data root.
+            if name.caseInsensitiveCompare(folderName) == .orderedSame
+                || name.caseInsensitiveCompare(legacyFolderName) == .orderedSame
+                || excluding.contains(name) || name.hasPrefix(".daybook-recovery-")
                 || (name.hasPrefix(".") && name.hasSuffix(".partial")) { continue }
             if BackupIntegrity.isIgnoredMetadata(name) { continue }
             if BackupIntegrity.isSymbolicLink(item, fileManager: fileManager) {
@@ -296,8 +563,10 @@ enum DataBackup {
             let target = destination.appendingPathComponent(name)
             let itemType = (try? fileManager.attributesOfItem(atPath: item.path)[.type] as? FileAttributeType)
             if itemType == .typeDirectory {
-                try copyDirectoryContents(from: item, to: target, excluding: [], fileManager: fileManager)
+                try copyDirectoryContents(from: item, to: target, excluding: [],
+                                          pin: pin?.create(name), fileManager: fileManager)
             } else {
+                try pin?.verify()
                 try fileManager.copyItem(at: item, to: target)
             }
         }
@@ -326,37 +595,193 @@ enum DataBackup {
     private static let stageSuffix = ".partial"
 
     /// When a stage named `.<backup>.<seconds>-<id>.partial` was begun, or
-    /// `otherwise` for a name without one.
+    /// `otherwise` for a name Daybook would never write.
     static func stageStart(_ name: String, otherwise: Int) -> Int {
-        let tag = name.dropLast(stageSuffix.count).split(separator: ".").last ?? ""
-        return Int(tag.prefix { $0 != "-" }) ?? otherwise
+        stagingStart(name) ?? otherwise
+    }
+
+    /// The unix time a staging folder of ours was named with, or nil for a
+    /// name Daybook would never write. A stage is named
+    /// `.<backup name>.<seconds>-<id>.partial`: the backup name is one
+    /// `make` would create, the seconds say when the copy began, and the id
+    /// is the first eight hex digits of a UUID. Nothing else — an unrelated
+    /// dotfile that happens to end in `.partial`, a stage name with an
+    /// extra part — is ever treated as one of ours.
+    static func stagingStart(_ name: String) -> Int? {
+        guard name.hasPrefix("."), name.hasSuffix(stageSuffix),
+              name.count > 1 + stageSuffix.count else { return nil }
+        let stem = name.dropFirst().dropLast(stageSuffix.count)
+        let parts = stem.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 2, backupFolderName(String(parts[0])) != nil else { return nil }
+        let tag = parts[1]
+        guard let dash = tag.firstIndex(of: "-"), dash != tag.startIndex else { return nil }
+        let seconds = tag[..<dash]
+        let id = tag[tag.index(after: dash)...]
+        guard !seconds.isEmpty, seconds.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let start = Int(seconds) else { return nil }
+        let hexDigits = Set("0123456789ABCDEF")
+        guard id.count == 8, id.allSatisfy({ hexDigits.contains($0) }) else { return nil }
+        return start
+    }
+
+    /// A folder name `make` writes — `<stamp>`, optionally ` (automatic)`,
+    /// then only when the name was already taken ` 2`, ` 3` and so on — with
+    /// the time it names. Anything else (a reader's annotation such as
+    /// `... (automatic) - KEEP`, another app's folder, a name with the wrong
+    /// stamp) is not one of ours.
+    static func backupFolderName(_ name: String) -> (made: Date?, automatic: Bool, copy: Int)? {
+        guard name.count >= 15 else { return nil }
+        let stamp = String(name.prefix(15))
+        // Another Mac can write a minute skipped by our own DST change.
+        // Validate in UTC, retaining local wall time for ordinary cutoffs.
+        guard let valid = validStamp(stamp) else { return nil }
+        let made = localBackupTime(stamp, utcWallTime: valid)
+        var rest = name.dropFirst(15)
+        var automatic = false
+        let marked = " " + automaticMark
+        if rest.hasPrefix(marked) {
+            automatic = true
+            rest = rest.dropFirst(marked.count)
+        }
+        if !rest.isEmpty {
+            // A copy number from a name collision: " 2", " 3", …
+            let copy = rest.dropFirst()
+            guard rest.hasPrefix(" "), !copy.isEmpty, copy.first != "0",
+                  copy.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let number = Int(copy), number > 1 else { return nil }
+            return (made, automatic, number)
+        }
+        return (made, automatic, 1)
+    }
+
+    /// `yyyy-MM-dd HHmm` in western digits, naming a real date: the exact
+    /// shape `stampFormatter` writes, whatever the reader's locale.
+    private static func validStamp(_ text: String) -> Date? {
+        guard text.count == 15 else { return nil }
+        let characters = Array(text)
+        for (index, character) in characters.enumerated() {
+            switch index {
+            case 4, 7:
+                guard character == "-" else { return nil }
+            case 10:
+                guard character == " " else { return nil }
+            default:
+                guard character.isASCII, character.isNumber else { return nil }
+            }
+        }
+        guard let date = utcStampFormatter.date(from: text),
+              utcStampFormatter.string(from: date) == text else { return nil }
+        return date
+    }
+
+    private static func localBackupTime(_ stamp: String, utcWallTime: Date) -> Date? {
+        if let local = stampFormatter.date(from: stamp), stampFormatter.string(from: local) == stamp {
+            return local
+        }
+        guard let zone = stampFormatter.timeZone else { return nil }
+        let searchStart = utcWallTime.addingTimeInterval(-48 * 3_600)
+        if let transition = zone.nextDaylightSavingTimeTransition(after: searchStart) {
+            let before = zone.secondsFromGMT(for: transition.addingTimeInterval(-1))
+            let after = zone.secondsFromGMT(for: transition)
+            let gapStart = transition.addingTimeInterval(TimeInterval(before))
+            let gapEnd = transition.addingTimeInterval(TimeInterval(after))
+            // A skipped wall minute sorts between the real times on either side of the gap.
+            if utcWallTime >= gapStart, utcWallTime < gapEnd { return transition }
+        }
+        // Keep a recognized backup when its local time cannot be determined safely.
+        return nil
     }
 
     /// Moves automatic backups in `<root>/Daybook Backups` made before
-    /// `cutoff` to the Trash, and returns them. The newest automatic backup
-    /// always stays, and a backup made on request is never touched. One the
-    /// Trash will not take (a network share has none) is left where it is:
-    /// a backup is never deleted outright.
+    /// `cutoff` to the Trash, and returns them. Only a folder named exactly
+    /// as Daybook names an automatic backup, that is a real directory (not a
+    /// link, not a file wearing the name) and still reads as a Daybook
+    /// backup — its manifest matches, or it is an older one that holds
+    /// recognizable Daybook files — is ever taken; a reader's annotation, a
+    /// file or a link with a similar name is never touched. The newest
+    /// automatic backup always stays, and a backup made on request is never
+    /// touched. One the Trash will not take (a network share has none) is
+    /// left where it is: a backup is never deleted outright.
     @discardableResult
     static func pruneAutomatic(in root: URL, before cutoff: Date,
+                               liveDataDirectory: URL? = nil,
                                fileManager: FileManager = .default,
-                               trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
-        -> [URL] {
-        let parent = root.appendingPathComponent(folderName, isDirectory: true)
-        let names = (try? fileManager.contentsOfDirectory(atPath: parent.path)) ?? []
-        let automatic = names.compactMap { name -> (url: URL, made: Date)? in
-            guard !name.hasPrefix("."), name.contains(automaticMark),
-                  let made = stampFormatter.date(from: String(name.prefix(15)))
-            else { return nil }
-            return (parent.appendingPathComponent(name, isDirectory: true), made)
-        }.sorted { $0.made < $1.made }
+                               trash: ((URL) throws -> Void)? = nil) -> [URL] {
+        let parent: PinnedDirectory
+        let names: [String]
+        do {
+            let pin = try validateDestination(root, liveDataDirectory: liveDataDirectory, fileManager: fileManager)
+            guard let folder = try pin.child(folderName) else { return [] }
+            parent = folder
+            try parent.verify()
+            names = try fileManager.contentsOfDirectory(atPath: parent.url.path)
+        } catch {
+            Diagnostics.log("automatic backups were left alone: \(error)")
+            return []
+        }
+
+        // Names and directory identities are cheap. Do not open or hash the
+        // contents of even one backup unless something has expired.
+        struct Candidate {
+            let url: URL
+            let made: Date
+            let stamp: String
+            let copy: Int
+            let info: stat
+        }
+        let candidates = names.compactMap { name -> Candidate? in
+            guard let parsed = backupFolderName(name), parsed.automatic, let made = parsed.made else { return nil }
+            let url = parent.url.appendingPathComponent(name, isDirectory: true)
+            var info = stat()
+            guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+            return Candidate(url: url, made: made, stamp: String(name.prefix(15)),
+                             copy: parsed.copy, info: info)
+        }.sorted {
+            ($0.made, $0.stamp, $0.copy) > ($1.made, $1.stamp, $1.copy)
+        }
+        guard let oldest = candidates.last, oldest.made < cutoff else { return [] }
+
+        // Walk newest first. Once an intact or legacy keeper is pinned,
+        // skip the other unexpired folders. Macs in different time zones
+        // can name folders out of order, so prefer actual manifest times
+        // whenever both inspected backups have them.
+        struct Verified {
+            let pin: PinnedDirectory
+            let made: Date
+            let createdAt: Date?
+        }
+        var keeper: Verified?
         var moved: [URL] = []
-        for backup in automatic.dropLast() where backup.made < cutoff {
+        for candidate in candidates {
+            if keeper != nil && candidate.made >= cutoff { continue }
             do {
-                try trash(backup.url)
-                moved.append(backup.url)
+                try parent.verify()
+                let pin = try PinnedDirectory(candidate.url, path: candidate.url.lastPathComponent,
+                                              expected: candidate.info, parent: parent)
+                try pin.verify()
+                let preview = BackupIntegrity.inspect(candidate.url, fileManager: fileManager)
+                guard preview.status == .intact || preview.status == .legacy else { continue }
+                try pin.verify()
+                var expired = Verified(pin: pin, made: candidate.made, createdAt: preview.createdAt)
+                guard let newest = keeper else {
+                    keeper = expired
+                    continue
+                }
+                if let last = newest.createdAt, let current = expired.createdAt, current > last {
+                    keeper = expired
+                    expired = newest
+                }
+                guard expired.made < cutoff, (expired.createdAt ?? expired.made) < cutoff else { continue }
+                try keeper?.pin.verify()
+                try expired.pin.verify()
+                if let trash {
+                    try trash(expired.pin.url)
+                } else {
+                    try fileManager.trashItem(at: expired.pin.url, resultingItemURL: nil)
+                }
+                moved.append(expired.pin.url)
             } catch {
-                Diagnostics.log("old automatic backup left in place, the Trash refused it: \(error)")
+                Diagnostics.log("old automatic backup left in place: \(error)")
             }
         }
         return moved
@@ -393,10 +818,18 @@ enum DataBackup {
     }
 
     /// Western digits whatever the user's locale, so folder names sort by date.
-    private static let stampFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HHmm"
+    private static let stampFormatter = makeStampFormatter()
+    private static let utcStampFormatter: DateFormatter = {
+        let formatter = makeStampFormatter()
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
         return formatter
     }()
+
+    static func makeStampFormatter(locale: Locale = Locale(identifier: "en_US_POSIX")) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyy-MM-dd HHmm"
+        return formatter
+    }
 }

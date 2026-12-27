@@ -1,4 +1,5 @@
 import Combine
+import Darwin
 import SwiftUI
 
 /// Entry point. A separate `@main` type is required: defining `static func main()`
@@ -27,8 +28,18 @@ enum Entry {
         }
         #endif
         #if !MAS_BUILD
+        // Before anything moves or picks a data folder:
+        // `InstanceLock.acquireAuthoritative` takes a non-blocking exclusive
+        // lock (`LOCK_EX | LOCK_NB`), falling back to a verified user-private
+        // temp lock only on benign unavailability, so a second copy starting
+        // at the same time immediately hands off and exits instead of racing
+        // on a folder the first is about to move or open.
+        guard holdLaunchLock() else { return }
         quitLegacyApp()
-        NameMigration.run()
+        guard NameMigration.run(legacyAppIsRunning: { legacyAppIsRunning() }) else {
+            reportMigrationBlocked(legacyRunning: legacyAppIsRunning())
+            return
+        }
         #endif
         guard holdInstanceLock() else { return }
         DaybookApp.main()
@@ -36,29 +47,205 @@ enum Entry {
 
     /// Held, never closed, for the life of the process.
     private static var instanceLock: Int32 = -1
+    #if !MAS_BUILD
+    /// Held for the life of the process while starting or running, so no later
+    /// copy runs the migration while this one is using a data folder; released
+    /// before any blocking pre-launch modal so a relaunch is never wedged.
+    private static var launchLock: Int32 = -1
+
+    private static func releaseLaunchLock() {
+        if launchLock >= 0 {
+            close(launchLock)
+            launchLock = -1
+        }
+    }
+
+    private static func holdLaunchLock() -> Bool {
+        let outcome = InstanceLock.acquireAuthoritative(
+            in: SessionArchive.supportDirectory,
+            fileName: InstanceLock.launchFileName
+        )
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let checkPeers = needsPeerCheck(outcome)
+        let selfStartTime = checkPeers
+            ? processStartTime(pid: ownPID, fallbackLaunchDate: NSRunningApplication.current.launchDate)
+            : nil
+        let peers = checkPeers ? livePeers() : []
+        let decision = InstanceLock.decideLaunch(
+            outcome: outcome,
+            ownPID: ownPID,
+            selfStartTime: selfStartTime,
+            livePeers: peers,
+            legacyAppIsRunning: outcome == .unavailable ? legacyAppIsRunning() : false
+        )
+        switch decision {
+        case .proceedWithLock(let descriptor):
+            launchLock = descriptor
+            return true
+        case .handOff(let targetPID):
+            closeIfAcquired(outcome)
+            handOffToRunningCopy(targetPID: targetPID)
+            return false
+        case .deferToLegacyApp:
+            closeIfAcquired(outcome)
+            reportMigrationBlocked(legacyRunning: true)
+            return false
+        case .refuseUnsafe:
+            closeIfAcquired(outcome)
+            Diagnostics.log("refusing to launch: the launch lock path is unsafe")
+            return false
+        case .refuseUnavailable:
+            closeIfAcquired(outcome)
+            Diagnostics.log("refusing to launch: neither the primary nor fallback launch lock could be acquired")
+            return false
+        }
+    }
+    #endif
 
     /// A second copy, from any folder, brings the running one's window
     /// forward and quits before it reads or writes anything.
     private static func holdInstanceLock() -> Bool {
-        switch InstanceLock.acquire(in: SessionArchive.defaultDirectory) {
-        case .acquired(let descriptor):
+        let outcome = InstanceLock.acquireAuthoritative(in: SessionArchive.defaultDirectory)
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let checkPeers = needsPeerCheck(outcome)
+        let selfStartTime = checkPeers
+            ? processStartTime(pid: ownPID, fallbackLaunchDate: NSRunningApplication.current.launchDate)
+            : nil
+        let peers = checkPeers ? livePeers() : []
+        let legacyRunning: Bool
+        #if !MAS_BUILD
+        legacyRunning = outcome == .unavailable ? legacyAppIsRunning() : false
+        #else
+        legacyRunning = false
+        #endif
+        let decision = InstanceLock.decideLaunch(
+            outcome: outcome,
+            ownPID: ownPID,
+            selfStartTime: selfStartTime,
+            livePeers: peers,
+            legacyAppIsRunning: legacyRunning
+        )
+        switch decision {
+        case .proceedWithLock(let descriptor):
             instanceLock = descriptor
             return true
-        case .unavailable:
-            Diagnostics.log("could not open the instance lock; starting anyway")
-            return true
-        case .heldElsewhere:
-            DistributedNotificationCenter.default().postNotificationName(
-                InstanceLock.reopenNotification, object: nil, userInfo: nil, deliverImmediately: true)
-            NSRunningApplication.runningApplications(withBundleIdentifier: FocusConstants.bundleIdentifier)
-                .first { $0 != .current }?.activate()
+        case .handOff(let targetPID):
+            closeIfAcquired(outcome)
+            #if !MAS_BUILD
+            releaseLaunchLock()
+            #endif
+            handOffToRunningCopy(targetPID: targetPID)
+            return false
+        case .deferToLegacyApp:
+            closeIfAcquired(outcome)
+            #if !MAS_BUILD
+            reportMigrationBlocked(legacyRunning: true)
+            #endif
+            return false
+        case .refuseUnsafe:
+            closeIfAcquired(outcome)
+            #if !MAS_BUILD
+            releaseLaunchLock()
+            #endif
+            Diagnostics.log("refusing to launch: the instance lock path is unsafe")
+            return false
+        case .refuseUnavailable:
+            closeIfAcquired(outcome)
+            #if !MAS_BUILD
+            releaseLaunchLock()
+            #endif
+            Diagnostics.log("refusing to launch: neither the primary nor fallback instance lock could be acquired")
             return false
         }
+    }
+
+    private static func needsPeerCheck(_ outcome: InstanceLock.Outcome) -> Bool {
+        switch outcome {
+        case .acquired, .acquiredFallback, .unavailable:
+            return true
+        case .heldElsewhere, .unsafe:
+            return false
+        }
+    }
+
+    private static func closeIfAcquired(_ outcome: InstanceLock.Outcome) {
+        if let descriptor = outcome.acquiredDescriptor, descriptor >= 0 {
+            close(descriptor)
+        }
+    }
+
+    /// Reads the process start timestamp from Darwin's `PROC_PIDTBSDINFO` on
+    /// Direct builds, falling back to `NSRunningApplication.launchDate` (and
+    /// using only public `NSRunningApplication.launchDate` on MAS builds).
+    private static func processStartTime(pid: pid_t, fallbackLaunchDate: Date?) -> TimeInterval? {
+        #if !MAS_BUILD
+        if pid > 0 {
+            var info = proc_bsdinfo()
+            let expectedSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
+            let actualSize = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, expectedSize)
+            if actualSize == expectedSize,
+               (info.pbi_start_tvsec > 0 || info.pbi_start_tvusec > 0),
+               info.pbi_start_tvusec < 1_000_000 {
+                let timestamp = TimeInterval(info.pbi_start_tvsec)
+                    + (TimeInterval(info.pbi_start_tvusec) / 1_000_000.0)
+                if timestamp.isFinite {
+                    return timestamp
+                }
+            }
+        }
+        #else
+        _ = pid
+        #endif
+        if let fallback = fallbackLaunchDate?.timeIntervalSince1970, fallback.isFinite {
+            return fallback
+        }
+        return nil
+    }
+
+    /// Live copies matching this bundle identifier (excluding terminated
+    /// copies), from any folder, paired with their start timestamps.
+    private static func livePeers() -> [InstanceLock.LivePeer] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: FocusConstants.bundleIdentifier)
+            .filter { !$0.isTerminated }
+            .map { app in
+                InstanceLock.LivePeer(
+                    pid: app.processIdentifier,
+                    startTime: processStartTime(pid: app.processIdentifier, fallbackLaunchDate: app.launchDate)
+                )
+            }
+    }
+
+    private static func handOffToRunningCopy(targetPID: pid_t? = nil) {
+        DistributedNotificationCenter.default().postNotificationName(
+            InstanceLock.reopenNotification, object: nil, userInfo: nil, deliverImmediately: true)
+        let own = ProcessInfo.processInfo.processIdentifier
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: FocusConstants.bundleIdentifier)
+            .filter { $0.processIdentifier != own && !$0.isTerminated }
+        if let targetPID, let target = running.first(where: { $0.processIdentifier == targetPID }) {
+            target.activate()
+            return
+        }
+        let preferred = running.min { lhs, rhs in
+            let lhsStart = processStartTime(pid: lhs.processIdentifier, fallbackLaunchDate: lhs.launchDate)
+            let rhsStart = processStartTime(pid: rhs.processIdentifier, fallbackLaunchDate: rhs.launchDate)
+            switch (lhsStart, rhsStart) {
+            case let (a?, b?) where a != b:
+                return a < b
+            case (.some, .none):
+                return true
+            case (.none, .some):
+                return false
+            default:
+                return lhs.processIdentifier < rhs.processIdentifier
+            }
+        }
+        preferred?.activate()
     }
 
     #if !MAS_BUILD
     /// A copy still running under the old name writes the same history, so it
     /// is asked to quit before the folder moves, and stopped if it will not.
+    /// `NameMigration.run` checks again that it is gone before moving anything.
     private static func quitLegacyApp() {
         guard NameMigration.legacyDomain != FocusConstants.bundleIdentifier else { return }
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: NameMigration.legacyDomain)
@@ -67,6 +254,27 @@ enum Entry {
         waitUntilGone(running, seconds: 10)
         running.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
         waitUntilGone(running, seconds: 2)
+    }
+
+    private static func legacyAppIsRunning() -> Bool {
+        guard NameMigration.legacyDomain != FocusConstants.bundleIdentifier else { return false }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: NameMigration.legacyDomain)
+            .contains { !$0.isTerminated }
+    }
+
+    /// Said once, before quitting, rather than starting a second writer.
+    private static func reportMigrationBlocked(legacyRunning: Bool) {
+        releaseLaunchLock()
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = legacyRunning ? NameMigration.legacyStillRunningTitle : "Daybook couldn't verify the history folder"
+        alert.informativeText = legacyRunning ? NameMigration.legacyStillRunningDetail
+            : "The folder may be in use or may have changed during migration. Quit any other copy and reopen Daybook."
+        alert.window.level = .floating
+        app.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     private static func waitUntilGone(_ apps: [NSRunningApplication], seconds: TimeInterval) {

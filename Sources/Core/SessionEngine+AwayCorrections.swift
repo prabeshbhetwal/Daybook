@@ -249,6 +249,12 @@ extension SessionEngine {
             lastAwayDecision = receipt
             return true
         }
+        // Everything below concludes an Undo from what the archive no longer
+        // holds, or holds changed. A history this launch could not read, read
+        // only in part, or left beside an unresolved set-aside copy proves
+        // neither, and a cleared receipt would be saved over the answer it
+        // records.
+        guard !archive.isHistoryIncomplete else { return false }
         var completedUndo = false
         if receipt.isResolved, let record = receipt.insertedRecord,
            !archive.records.contains(where: { $0.id == record.id }) {

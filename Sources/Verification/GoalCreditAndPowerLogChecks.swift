@@ -93,6 +93,24 @@ enum GoalCreditAndPowerLogChecks: CheckSuite {
                 let setAside = goalRead.reading(store: store, day: clock.value, target: dayGoal, includeSources: false)
                 expect(store.usage?.isReadOnly == false && setAside?.detail.hasUsageArchive == false,
                        "setting corrupt app data aside must not imply verified zero focus", &problems)
+                let unreadableJournal = SelfTest.scratchDirectory()
+                try FileManager.default.createDirectory(
+                    at: unreadableJournal.appendingPathComponent("app-usage-journal.jsonl"),
+                    withIntermediateDirectories: true
+                )
+                let stored = AppUsageSession(bundleID: "example.editor", appName: "Editor",
+                                             start: clock.value.addingTimeInterval(-300),
+                                             end: clock.value, endReason: .appSwitch)
+                try JSONEncoder().encode([stored]).write(
+                    to: unreadableJournal.appendingPathComponent("app-usage.json")
+                )
+                let partial = AppUsageArchive(directory: unreadableJournal, now: { clock.value })
+                store.usage = partial
+                let incomplete = DailyProgressSnapshot().reading(
+                    store: store, day: clock.value, target: dayGoal, includeSources: false
+                )
+                expect(partial.isReadOnly && partial.hasSessions && incomplete?.detail.hasUsageArchive == false,
+                       "readable snapshot entries must not hide an unreadable journal", &problems)
             } catch {
                 problems.append("could not make the unreadable usage fixture: \(error)")
             }

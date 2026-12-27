@@ -58,9 +58,11 @@ extension SessionStore {
             + (live?.workSeconds(in: bounds, now: moment) ?? 0)
         let dayUsage = snapshot?.sessions ?? []
         let hasUsageArchive = usage.map { archive in
-            !archive.snapshotWasUnreadable && (!archive.isReadOnly || archive.sessions.contains {
+            guard !archive.hadUnreadableRecords, !archive.hasSetAsideCopies,
+                  archive.recoveryFailure == nil else { return false }
+            return !archive.isReadOnly || archive.sessions.contains {
                 $0.start < range.end && $0.end > range.start
-            })
+            }
         } ?? false
         let counted = credit(records, dayUsage, true, rule)
         let handsOn = rule.policy == .countAsWork ? credit(records, dayUsage, true, .youOnly) : counted

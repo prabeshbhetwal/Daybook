@@ -101,15 +101,17 @@ extension SessionStore {
         activityEvidence.aiLabels = assistant.labels
         activityEvidence.assistantSeen = nil
         activityEvidence.assistantSince = nil
-        let kept = Set(engine.store.workTypeDefinitions.map(\.id)), moment = now(), records = engine.archive.records
-        updateAILabels { book in
-            let settled = Set(book.labels.map(\.id)).intersection(kept)
-            book.labels.removeAll { settled.contains($0.id) }
-            // Counted as the Keep that crashed would have counted its records (`keepAILabel`).
-            for record in records where settled.contains(record.workType.rawValue) {
-                book.recordChoice(recordID: record.id, chosen: record.workType.rawValue)
+        if !engine.archive.isHistoryIncomplete {
+            let kept = Set(engine.store.workTypeDefinitions.map(\.id)), moment = now(), records = engine.archive.records
+            updateAILabels { book in
+                let settled = Set(book.labels.map(\.id)).intersection(kept)
+                book.labels.removeAll { settled.contains($0.id) }
+                // Counted as the Keep that crashed would have counted its records (`keepAILabel`).
+                for record in records where settled.contains(record.workType.rawValue) {
+                    book.recordChoice(recordID: record.id, chosen: record.workType.rawValue)
+                }
+                book.archiveStale(now: moment)
             }
-            book.archiveStale(now: moment)
         }
         noteEndedRecordsForAssistant()
     }
