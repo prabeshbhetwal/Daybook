@@ -25,6 +25,10 @@ struct AskGoalLine: Equatable {
     /// A goal to reach; otherwise a limit to stay under.
     let isTarget: Bool
     let isMet: Bool
+    /// A limit Daybook cannot judge: some use had no known activity and could have broken it.
+    var isUnjudged = false
+    /// A past day's limit whose day has not been worked out yet.
+    var isWaiting = false
 }
 
 /// What `goals` says, all read by the store: the goal and today's goal credit
@@ -87,6 +91,10 @@ extension AskFacts {
     /// `Deep work 1h of 2h, not met yet`, `Safari 40m of a 30m limit, over`.
     private static func goalText(_ line: AskGoalLine, over: Bool) -> String {
         let used = DurationText.compact(line.achieved), goal = DurationText.compact(line.goal)
+        if line.isWaiting { return "\(line.name) has a \(goal) limit, not worked out yet" }
+        if line.isUnjudged {
+            return "\(line.name) \(used) known of a \(goal) limit, and Daybook cannot tell whether it \(over ? "was" : "is") kept"
+        }
         guard line.isTarget else { return "\(line.name) \(used) of a \(goal) limit, \(line.isMet ? "within it" : "over it")" }
         return "\(line.name) \(used) of \(goal), \(line.isMet ? "met" : over ? "not met" : "not met yet")"
     }

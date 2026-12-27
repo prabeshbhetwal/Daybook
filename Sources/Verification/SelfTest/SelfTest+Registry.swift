@@ -325,6 +325,7 @@ extension SelfTest {
             + Pro147InterfaceChecks.tests
             + Pro147P1TodayChecks.tests
             + Pro147P3SettingsChecks.tests
+            + Pro147AskReviewChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

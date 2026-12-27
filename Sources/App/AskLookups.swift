@@ -167,8 +167,8 @@ enum AskLookups {
     private static let goals = AskLookup(
         spec: AskLookupSpec(
             name: "goals",
-            description: "Returns the daily goal, progress towards it today, the days a period met it, the current "
-                + "and longest streak, and the awards earned and still to earn.",
+            description: "Returns the daily goal, progress towards it today, the days a period met it, the other goals "
+                + "and the limits on apps, the current and longest streak, and the awards earned and still to earn.",
             parameters: [AskParameter(name: "range", description: rangeGuide + "; leave out for all time",
                                       required: false)]),
         read: { arguments, period in

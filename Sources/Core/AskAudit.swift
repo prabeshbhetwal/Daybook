@@ -8,12 +8,16 @@ import Foundation
 /// lookup of that same answer returned, compared by what it means and not by
 /// its digits (`NoteFigure`), or the lookups' own wording is shown instead. The
 /// question and today's date lend the answer dates and nothing more: a figure
-/// the reader typed is not a fact.
+/// the reader typed is not a fact. A time beside a name or a period must also be
+/// one the lookups give to it, when they give that time to another.
 struct AskEvidence {
     private(set) var texts: [String] = []
     /// What the lookups hold, and what the question and today's date may lend.
     private var figures: Set<NoteFigure>
     private var words: Set<String>
+    /// The times the lookups give each session, app and category, and each period, by how an answer may write it.
+    private var names: [String: Set<Double>] = [:]
+    private var periods: [String: Set<Double>] = [:]
 
     /// `today` as the model is told it: `Wednesday 15 November 2023`.
     init(question: String = "", today: String = "") {
@@ -36,11 +40,22 @@ struct AskEvidence {
         return said.joined(separator: "\n")
     }
 
-    mutating func add(_ text: String) {
+    mutating func add(_ text: String, named: [AskNamedTime] = []) {
         guard !text.isEmpty else { return }
         texts.append(text)
         figures.formUnion(NoteFigure.held(in: Self.dayFirst(text)))
         words.formUnion(Self.words(in: text))
+        for entry in named {
+            // As the text shows them, in whole minutes.
+            let shown = entry.seconds.compactMap { NoteFigure.duration(DurationText.compact($0)) }
+            for spelling in entry.spellings where spelling.count > 1 {
+                if entry.isPeriod {
+                    periods[spelling, default: []].formUnion(shown)
+                } else {
+                    names[spelling, default: []].formUnion(shown)
+                }
+            }
+        }
         // The sessions of a whole list may be counted, as its lines are.
         let lines = text.split(separator: "\n").filter { $0.contains(" \u{00B7} ") }.count
         if lines > 0, !text.contains("Newest ") {
@@ -63,6 +78,24 @@ struct AskEvidence {
             Self.weekdays.contains(word) && !words.contains { $0.count >= 3 && word.hasPrefix($0) }
         }
         return strays.map { $0.map(\.description).sorted().joined(separator: " or ") } + days.sorted()
+            + misplaced(in: answer)
+    }
+
+    /// The names and periods the answer gives another's time. A sentence that
+    /// names a session or an app is about its time, not the whole period's.
+    private func misplaced(in answer: String) -> [String] {
+        guard !names.isEmpty || !periods.isEmpty else { return [] }
+        func strays(_ held: [String: Set<Double>], in sentence: String) -> [String] {
+            NamedFigures.pairs(of: Array(held.keys), in: sentence).filter { pair in
+                held[pair.name]?.contains(pair.seconds) != true && held.values.contains { $0.contains(pair.seconds) }
+            }.map { "\($0.name) beside another's time" }
+        }
+        return NamedFigures.sentences(answer).flatMap { sentence -> [String] in
+            guard NamedFigures.places(of: Array(names.keys), in: sentence.lowercased()).isEmpty else {
+                return strays(names, in: sentence)
+            }
+            return strays(periods, in: Self.dayFirst(sentence))
+        }
     }
 
     private func isClockHour(_ figure: NoteFigure) -> Bool {

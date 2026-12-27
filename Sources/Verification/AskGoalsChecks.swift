@@ -151,8 +151,8 @@ enum AskGoalsChecks: CheckSuite {
         let order = ["focusTotals", "compareFocus", "bestHours", "findSessions", "appTime", "dayEvents",
                      "sessionDetail", "goals", "daybookGuide", "proposeSettingChange"]
         expect(names == order, "the catalogue lists \(names), not \(order)", &problems)
-        let description = "Returns the daily goal, progress towards it today, the days a period met it, the current "
-            + "and longest streak, and the awards earned and still to earn."
+        let description = "Returns the daily goal, progress towards it today, the days a period met it, the other goals "
+            + "and the limits on apps, the current and longest streak, and the awards earned and still to earn."
         let guide = AskLookups.all[0].spec.parameters[0].description + "; leave out for all time"
         let want = AskLookupSpec(name: "goals", description: description,
                                  parameters: [AskParameter(name: "range", description: guide, required: false)])
