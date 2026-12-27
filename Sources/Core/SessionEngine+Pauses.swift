@@ -35,7 +35,7 @@ extension SessionEngine {
         totalPausedDuration = 0
         pausedSpans = []
         agentSpans = []
-        lastAgentAppSeenAt = nil
+        agentAppsSeenAt = [:]
         pauseStartDate = nil
         awayInterval = nil
         shadowAway = 0

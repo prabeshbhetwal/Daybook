@@ -6,6 +6,7 @@ enum Pro147AgentsChecks: CheckSuite {
     static var tests: [(String, () -> [String])] {
         var checks: [(String, () -> [String])] = [
             ("A connected tool at work in another app counts as time at once with you", connectedToolAlongside),
+            ("A second agent still counts while another's app is in front", twoAgentsAtOnce),
             ("A resumed coding session is followed again; late events still are not", resumedSession),
             ("Once a hook says the agent works, only three quiet minutes stay yours", shortQuietIsYours),
             ("Count with my time leaves no minute of an agent run to nobody", countedQuietIsWhole),
@@ -28,6 +29,7 @@ enum Pro147AgentsChecks: CheckSuite {
             ("A failed disconnect says so and can be tried again", failedDisconnect),
             ("A hook whose helper is gone answers quietly and succeeds", missingHelper),
             ("Hooks from an earlier version are renewed in place", earlierHooks),
+            ("Renewing a hook keeps an edited matcher and the hooks beside it", narrowedHooks),
         ]
         #endif
         return checks
@@ -45,8 +47,8 @@ enum Pro147AgentsChecks: CheckSuite {
         let model: AgentActivityModel
 
         /// One hook event from a connected tool, stamped now.
-        func hook(_ type: AgentEventType) {
-            model.ingest(Pro147AgentsChecks.event(type, at: rig.clock.value))
+        func hook(_ type: AgentEventType, session: String = "session-1") {
+            model.ingest(Pro147AgentsChecks.event(type, at: rig.clock.value, session: session))
         }
     }
 
@@ -105,6 +107,42 @@ enum Pro147AgentsChecks: CheckSuite {
             }
             let inside = AgentLane.together(rig.engine.runningAgentSpans ?? [])
             expect(inside == together, "time inside the agent's own app stays yours, got \(inside - together) s more",
+                   &problems)
+            return problems
+        }
+    }
+
+    /// Two connected tools at once: only the one whose app is in front is yours.
+    private static func twoAgentsAtOnce() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            guard let desk = makeDesk() else { return ["could not create isolated preferences"] }
+            let rig = desk.rig
+            defer { rig.close() }
+            rig.activate(terminal)
+            desk.hook(.working, session: "terminal-run")
+            rig.run(10)
+            rig.activate(editor)
+            desk.hook(.working, session: "editor-run")
+            // The editor's own tool nearly always has the newest event.
+            rig.run(600) { second in
+                if second % 30 == 0 { desk.hook(.working, session: "terminal-run") }
+                if second % 30 == 1 { desk.hook(.working, session: "editor-run") }
+            }
+            let first = AgentLane.together(rig.engine.runningAgentSpans ?? [])
+            expect((510...600).contains(first),
+                   "ten minutes in one tool's app with another at work is about ten minutes at once, got \(first) s", &problems)
+
+            // Both in the background now, taking turns.
+            rig.activate(browser)
+            rig.run(300) { second in
+                if second.isMultiple(of: 60) { desk.hook(.working, session: "terminal-run") }
+                if second % 60 == 30 { desk.hook(.working, session: "editor-run") }
+            }
+            let spans = rig.engine.runningAgentSpans ?? []
+            let more = AgentLane.together(spans) - first
+            expect((240...340).contains(more), "agents taking turns leave no gaps, got \(more) s of 300 more", &problems)
+            expect(Set(spans.map(\.app)) == [terminal], "one run stays under the app it began in, got \(spans.map(\.app))",
                    &problems)
             return problems
         }
@@ -611,6 +649,47 @@ enum Pro147AgentsChecks: CheckSuite {
             expect(hooks["Interrupt"] != nil, "and the new event is added", &problems)
             try installer.uninstall(adapterID: "claude-code").get()
             expect(!installer.mentionsHelper("claude-code"), "disconnecting then removes every entry", &problems)
+        }
+    }
+
+    /// Every tool whose hooks sit in groups. Codex is renewed only when the
+    /// person connects it again.
+    private static func narrowedHooks() -> [String] {
+        installed { installer, _, problems in
+            let own = AgentAdapterInstaller.antigravityHookKey
+            for (tool, event) in [("claude-code", "PreToolUse"), ("codex-cli", "PreToolUse"),
+                                  ("gemini-cli", "BeforeTool"), ("antigravity", "PreToolUse")] {
+                guard let config = installer.configURL(for: tool) else {
+                    problems.append("\(tool) has no settings file")
+                    continue
+                }
+                let named: String? = tool == "antigravity" ? event : nil
+                let command = installer.hookCommand(for: tool) + (named.map { " --event \($0)" } ?? "")
+                var handler: [String: Any] = ["type": "command", "command": command, "timeout": 5]
+                if tool == "gemini-cli" {
+                    handler["timeout"] = 5_000
+                    handler["name"] = own
+                }
+                let before: [String: Any] = ["type": "command", "command": "echo before"]
+                let after: [String: Any] = ["type": "command", "command": "echo after"]
+                let group: [String: Any] = ["matcher": "only_this_tool", "note": "mine", "hooks": [before, handler, after]]
+                let key = tool == "antigravity" ? own : "hooks"
+                try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONSerialization.data(withJSONObject: [key: [event: [group]]]).write(to: config)
+                if tool == "codex-cli" {
+                    try installer.install(adapterID: tool).get()
+                } else {
+                    try installer.upgradeEarlierHooks(adapterID: tool).get()
+                }
+                let root = try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any]
+                let groups = (root?[key] as? [String: Any])?[event] as? [[String: Any]] ?? []
+                expect(groups.count == 1, "\(tool): no second group is added, got \(groups.count)", &problems)
+                expect(groups.first?["matcher"] as? String == "only_this_tool" && groups.first?["note"] as? String == "mine",
+                       "\(tool): the group keeps its matcher and other fields", &problems)
+                let commands = (groups.first?["hooks"] as? [[String: Any]] ?? []).compactMap { $0["command"] as? String }
+                expect(commands == ["echo before", installer.guardedHookCommand(for: tool, event: named), "echo after"],
+                       "\(tool): only Daybook's hook changes, in its place, got \(commands)", &problems)
+            }
         }
     }
     #endif

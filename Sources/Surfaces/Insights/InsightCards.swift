@@ -52,6 +52,9 @@ struct InsightRow<Content: View>: View {
 
 /// A headline figure: its name, the figure, and one line that gives it scale.
 struct InsightFigure: View {
+    /// The one sign for a figure the record cannot give yet.
+    static let notYet = "Not yet"
+
     let symbol: String
     let title: String
     let value: String
@@ -69,6 +72,8 @@ struct InsightFigure: View {
             .font(Tokens.Typography.label)
             Text(value)
                 .font(Tokens.Typography.figure)
+                .foregroundStyle(value == Self.notYet ? AnyShapeStyle(StoryStyle.supportingInk)
+                                                      : AnyShapeStyle(.primary))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(note)
@@ -76,7 +81,7 @@ struct InsightFigure: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(Tokens.Space.m)
+        .padding(Tokens.Space.l)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(StoryStyle.card, in: shape)
         .overlay(shape.strokeBorder(StoryStyle.line, lineWidth: 1))
@@ -113,7 +118,7 @@ struct DayFocusBars: View {
             HStack(alignment: .bottom, spacing: 3.zoomed) {
                 ForEach(days) { day in
                     ChartColumn(fill: day.seconds > 0 ? StoryStyle.focus.opacity(day.isToday ? 0.45 : 1)
-                                                      : StoryStyle.line,
+                                                      : StoryStyle.emptyMark,
                                 height: max(2.zoomed, height * CGFloat(day.seconds / peak)))
                         .frame(height: height, alignment: .bottom)
                         .contentShape(Rectangle())
@@ -125,10 +130,14 @@ struct DayFocusBars: View {
             }
             .overlay(alignment: .bottom) {
                 if let average {
+                    // An edge of the card's own colour above and below: on a
+                    // tall bar the line alone was under 2:1 in dark mode.
                     Rectangle()
                         .fill(StoryStyle.supportingInk)
                         .frame(height: 1)
-                        .offset(y: -height * CGFloat(min(1, average / peak)))
+                        .padding(.vertical, 1)
+                        .background(StoryStyle.card)
+                        .offset(y: 1 - height * CGFloat(min(1, average / peak)))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -147,6 +156,9 @@ struct DayFocusBars: View {
                             if Self.startsWeek(day, after: index > 0 ? days[index - 1] : nil, in: days) {
                                 Text(DateFormats.dayMonth(day.date))
                                     .fixedSize()
+                            } else if index == 0, Self.datesFirstDay(days) {
+                                Text(DateFormats.dayMonth(day.date))
+                                    .fixedSize()
                             }
                         }
                 }
@@ -157,6 +169,14 @@ struct DayFocusBars: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Focus by working day")
+    }
+
+    /// Whether the first bar has room for its date: none of the next two may
+    /// start a week and carry one of its own.
+    static func datesFirstDay(_ days: [WorkPatterns.Charts.Day], calendar: Calendar = .current) -> Bool {
+        !days.isEmpty && !(1..<max(1, min(3, days.count))).contains {
+            startsWeek(days[$0], after: days[$0 - 1], in: days, calendar: calendar)
+        }
     }
 
     private static func reading(_ day: WorkPatterns.Charts.Day) -> String {
@@ -256,6 +276,11 @@ struct FocusShareRing: View {
                     .inset(by: line / 2)
                     .trim(from: min(slice.from + gap, slice.to), to: max(slice.from, slice.to - gap))
                     .stroke(Self.fill(slice, at: index), lineWidth: line)
+                    .contentShape(Circle()
+                        .inset(by: line / 2)
+                        .trim(from: slice.from, to: slice.to)
+                        .stroke(lineWidth: line))
+                    .timingTip(slice.name, "\(DurationText.compact(slice.seconds)) · \(DurationText.percent(slice.share))")
                     .rotationEffect(.degrees(-90))
             }
             VStack(spacing: 0) {
@@ -418,14 +443,15 @@ struct StretchBars: View {
                     VStack(spacing: Tokens.Space.xs) {
                         Text("\(bin.count)")
                             .font(Tokens.Typography.label.monospacedDigit())
-                        ChartColumn(fill: bin.count == 0 ? StoryStyle.line
+                        ChartColumn(fill: bin.count == 0 ? StoryStyle.emptyMark
                                         : StoryStyle.focus.opacity(median.map(bin.contains) ?? true ? 1 : 0.45),
                                     height: max(2.zoomed, height * CGFloat(bin.count) / CGFloat(peak)))
                     }
+                    .contentShape(Rectangle())
+                    .timingTip(Self.range(bin), Self.count(bin))
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(bin.upperMinutes.map { "\(bin.lowerMinutes) to \($0) minutes" }
-                                        ?? "Over \(bin.lowerMinutes) minutes")
-                    .accessibilityValue(bin.count == 1 ? "1 stretch" : "\(bin.count) stretches")
+                    .accessibilityLabel(Self.range(bin))
+                    .accessibilityValue(Self.count(bin))
                 }
             }
             .overlay(alignment: .bottom) { Rectangle().fill(StoryStyle.line).frame(height: 1) }
@@ -444,6 +470,14 @@ struct StretchBars: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Length of focus stretches")
+    }
+
+    private static func range(_ bin: WorkPatterns.Charts.StretchBin) -> String {
+        bin.upperMinutes.map { "\(bin.lowerMinutes) to \($0) minutes" } ?? "Over \(bin.lowerMinutes) minutes"
+    }
+
+    private static func count(_ bin: WorkPatterns.Charts.StretchBin) -> String {
+        bin.count == 1 ? "1 stretch" : "\(bin.count) stretches"
     }
 }
 
@@ -491,7 +525,7 @@ struct ComparisonBars: View {
                     }
                 }
                 .contentShape(Rectangle())
-                .help(row.detail)
+                .timingTip(row.name, row.detail)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(row.name)
                 .accessibilityValue(DurationText.spoken(in: row.detail))

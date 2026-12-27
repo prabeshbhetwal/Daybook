@@ -17,7 +17,7 @@ struct DayRecapView: View {
                     Spacer(minLength: Tokens.Space.xs)
                     Text(durations: "\(peak.label) · \(DurationText.compact(peak.focused))")
                 }
-                .font(Tokens.Typography.caption.monospacedDigit())
+                .font(Tokens.Typography.body.monospacedDigit())
                 .accessibilityElement(children: .combine)
             }
         }
@@ -42,11 +42,11 @@ struct DayRecapView: View {
     @ViewBuilder private func group(_ title: String, rows: [DayRecap.Row], more: Int, noun: String) -> some View {
         if let longest = rows.first?.worked, longest > 0 {
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                Text(title).font(Tokens.Typography.caption).foregroundStyle(StoryStyle.supportingInk)
+                Text(title).font(Tokens.Typography.label).foregroundStyle(StoryStyle.supportingInk)
                 ForEach(rows.indices, id: \.self) { row(rows[$0], longest: longest) }
                 if more > 0 {
                     Text("+ \(more) more \(noun)\(more == 1 ? "" : "s")")
-                        .font(Tokens.Typography.caption).foregroundStyle(StoryStyle.supportingInk)
+                        .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                 }
             }
         }
@@ -65,8 +65,11 @@ struct DayRecapView: View {
             }
             .font(Tokens.Typography.body)
             GeometryReader { bar in
-                Capsule().fill(StoryStyle.action.opacity(0.55))
-                    .frame(width: max(3.zoomed, bar.size.width * row.worked / longest))
+                Capsule().fill(StoryStyle.line)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Tokens.Palette.appUse)
+                            .frame(width: max(3.zoomed, bar.size.width * row.worked / longest))
+                    }
             }
             .frame(height: 3.zoomed)
             .accessibilityHidden(true)

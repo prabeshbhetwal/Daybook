@@ -327,8 +327,12 @@ final class AgentActivityEngine {
 
     /// The session still working whose event arrived last.
     var latestWorkingSession: AgentSessionSnapshot? {
-        sessions.values.lazy.map(\.snapshot).filter { $0.state.isWorking }
-            .max { $0.lastObservedAt < $1.lastObservedAt }
+        workingSessions.max { $0.lastObservedAt < $1.lastObservedAt }
+    }
+
+    /// Every session still working, in no order.
+    var workingSessions: [AgentSessionSnapshot] {
+        sessions.values.map(\.snapshot).filter { $0.state.isWorking }
     }
 
     /// Last event timestamp observed for a given adapter ID (for Settings status).

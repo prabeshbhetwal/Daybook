@@ -151,7 +151,7 @@ final class EscapeKeyMonitor: ObservableObject {
 
 /// The full account of a session: clean top summary, stretches with notes,
 /// and every app in the session by default. The raw visit-by-visit timeline
-/// stays tucked behind an explicit "Go deeper" disclosure control.
+/// stays tucked behind a disclosure control of its own.
 struct SessionReportView: View {
     let report: SessionReport
     /// The Recorded activity rows and their column widths, worked out once
@@ -172,7 +172,7 @@ struct SessionReportView: View {
         let noun = entryCount == 1 ? "entry" : "entries"
         return isExpanded
             ? "Hide visit-by-visit timeline"
-            : "Go deeper · Visit-by-visit timeline (\(entryCount) \(noun))"
+            : "Visit-by-visit timeline · \(DurationText.hoursText(entryCount)) \(noun)"
     }
 
     var body: some View {
@@ -187,8 +187,10 @@ struct SessionReportView: View {
 
     // MARK: Sections
 
+    /// The figures stand 16 points from what is above and below them; the
+    /// lines under them are 4 apart.
     private var header: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(alignment: .top, spacing: Tokens.Space.m) {
                 WorkTypeMark(workType: session.workType, size: 44.zoomed)
                 VStack(alignment: .leading, spacing: Tokens.Space.xs) {
@@ -222,6 +224,7 @@ struct SessionReportView: View {
                     metricsRow
                 }
             }
+            .padding(.vertical, Tokens.Space.m)
             if let origin = report.origin { OriginMark(text: origin, stacked: true) }
             if let pomodoroSummary = report.detail.pomodoroSummary {
                 Label(pomodoroSummary, systemImage: "timer")
@@ -282,7 +285,7 @@ struct SessionReportView: View {
             Text(durations: value)
                 .font(Tokens.Typography.heading.monospacedDigit())
             Text(label)
-                .font(Tokens.Typography.caption)
+                .font(Tokens.Typography.meta)
                 .foregroundStyle(StoryStyle.supportingInk)
         }
         .accessibilityElement(children: .combine)
@@ -310,7 +313,7 @@ struct SessionReportView: View {
                             Button(liveNote == nil ? "Add Note" : "Edit") {
                                 store.beginNoteEditing(for: stretch.id)
                             }
-                            .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                            .buttonStyle(StoryLinkStyle())
                             .help(liveNote == nil ? "Add a note to stretch \(index + 1)" : "Edit note for stretch \(index + 1)")
                             .accessibilityLabel(liveNote == nil ? "Add note for stretch \(index + 1)" : "Edit note for stretch \(index + 1)")
                         }
@@ -368,10 +371,10 @@ struct SessionReportView: View {
                     }
             }
             if let openAppCategories {
-                Button("Manage app categories in Settings") {
+                Button("Manage App Categories in Settings…") {
                     openAppCategories(nil)
                 }
-                .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                .buttonStyle(StoryLinkStyle())
                 .padding(.top, Tokens.Space.xs)
                 .help("Open Settings to assign categories for your apps")
                 .accessibilityHint("Opens Settings to assign categories for your apps")

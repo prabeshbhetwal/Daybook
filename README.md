@@ -163,7 +163,7 @@ Daybook keeps these measures apart and names each one on screen:
 - Open any session to see its category proportion bar and chronological tree,
   with interleaved work shown as peer category branches rather than buried
   under one dominant app, and the full report (summary, stretches, every app,
-  and an expandable Go deeper visit-by-visit timeline) one click away.
+  and an expandable visit-by-visit timeline) one click away.
 - Each session also records how it began: whether you started it, one of
   your Activity Rules did or Daybook did, and where its category came from.
   When the activity contradicts the label, the report says so in one line.
