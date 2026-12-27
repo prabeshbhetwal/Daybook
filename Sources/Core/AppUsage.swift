@@ -519,6 +519,45 @@ final class AppUsageArchive {
         return persistMutation(.upsert(session)) { $0.append(session) }
     }
 
+    /// Records written before the clock was last changed, other than the ones that moved with it. Their times are
+    /// the old clock's, so a later change must not take them for the running stretch's.
+    private var settledBeforeClockChange: Set<UUID> = []
+
+    /// The Mac's clock was changed by `delta` while the session over `stretch`, in the old clock's terms, was
+    /// running. The session moves with the clock, and the app use inside it goes along: focus time is where the
+    /// two meet, and left behind it would count for nothing. Nil when no session was running.
+    func clockMoved(by delta: TimeInterval, during stretch: DateInterval?) {
+        guard !isReadOnly else { return }
+        var moved = Set<UUID>()
+        // Announced once, not for every record.
+        let announce = onDidChange
+        onDidChange = nil
+        defer {
+            settledBeforeClockChange = Set(cache.map(\.id)).subtracting(moved)
+            onDidChange = announce
+            if !moved.isEmpty { announce?() }
+        }
+        guard let stretch else { return }
+        let inside = cache.filter {
+            $0.end > stretch.start && $0.start < stretch.end && !settledBeforeClockChange.contains($0.id)
+        }
+        for session in inside {
+            // An app already open when the session began keeps its time before it.
+            let began = max(session.start, stretch.start)
+            let part = AppUsageSession(id: began > session.start ? UUID() : session.id,
+                                       bundleID: session.bundleID, appName: session.appName,
+                                       start: began.addingTimeInterval(delta), end: session.end.addingTimeInterval(delta),
+                                       endReason: session.endReason)
+            guard checkpoint(part) else { return }
+            moved.insert(part.id)
+            if part.id != session.id {
+                var before = session
+                before.end = began
+                guard checkpoint(before) else { return }
+            }
+        }
+    }
+
     // MARK: - Queries
 
     /// Whether any ordinary app usage intersects `interval` before `cutoff`.
