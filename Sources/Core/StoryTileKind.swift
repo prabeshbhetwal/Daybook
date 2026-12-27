@@ -8,7 +8,7 @@ enum StoryTileKind: String, CaseIterable, Codable {
 
     var title: String {
         switch self {
-        case .focus: return "Today's goals"
+        case .focus: return "Today’s goals"
         case .pomodoro: return "Pomodoro"
         case .mac: return "On this Mac"
         case .apps: return "Top apps"

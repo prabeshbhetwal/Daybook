@@ -16,7 +16,7 @@ struct PopoverGoalsCard: View {
         let rows = store.unifiedGoalRows(on: store.now())
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
-                SectionHeader(title: "Today's goals", compact: true)
+                SectionHeader(title: "Today’s goals", compact: true)
                 ForEach(rows) { PopoverGoalRow(row: $0, trackingEnabled: store.isTrackingEnabled) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -85,7 +85,7 @@ struct WorkPatternsView: View {
         return HStack(spacing: Tokens.Space.xs) {
             Text("Last \(Self.span) working days")
                 .font(Tokens.Typography.rowTitle)
-            Text("· focus on \(coverage.workingDaysWithFocus)")
+            Text("· focus on \(coverage.workingDaysWithFocus) of them")
                 .font(Tokens.Typography.control)
                 .foregroundStyle(StoryStyle.supportingInk)
             InfoMark(title: "These Figures", entries: help)
@@ -156,7 +156,8 @@ struct WorkPatternsView: View {
     }
 
     private static func changeNote(_ change: TimeInterval) -> String {
-        guard abs(change) >= 60 else { return "steady over the last \(compared * 2) days" }
+        // A few minutes either way is not a change worth reading.
+        guard abs(change) >= 5 * 60 else { return "steady over the last \(compared * 2) days" }
         return "\(DurationText.compact(abs(change))) \(change > 0 ? "more" : "less") than the \(compared) days before"
     }
 
@@ -321,7 +322,7 @@ struct WorkPatternsView: View {
                 Image(systemName: "cup.and.saucer")
                     .foregroundStyle(StoryStyle.supportingInk)
                     .accessibilityHidden(true)
-                Text("\(reading.recordedBreaksRecent) \(reading.recordedBreaksRecent == 1 ? "break" : "breaks") in the last \(Self.compared) days so far, \(reading.recordedBreaksPrevious) in the \(Self.compared) before")
+                Text("Breaks: \(reading.recordedBreaksRecent) in the last \(Self.compared) days so far, \(reading.recordedBreaksPrevious) in the \(Self.compared) days before")
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(Tokens.Typography.body)

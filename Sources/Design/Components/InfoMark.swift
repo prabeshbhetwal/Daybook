@@ -48,6 +48,14 @@ struct InfoMark: View {
     }
 }
 
+extension InfoMark {
+    /// Keeps the mark's full click area without letting it make a title line
+    /// taller, so a card with one starts level with a card without.
+    func heldInTitleLine() -> some View {
+        padding(.vertical, -Tokens.Space.s)
+    }
+}
+
 private struct InfoMarkButton: View {
     let title: String
     let entries: [HelpEntry]

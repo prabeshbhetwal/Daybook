@@ -261,7 +261,7 @@ struct StoryRail: View {
     /// Card heading for the goals tile: "Today's goals" only when showing
     /// today, and "Daily goals" beside the date when reading a past day.
     static func goalsTileTitle(isToday: Bool) -> String {
-        isToday ? "Today's goals" : "Daily goals"
+        isToday ? "Today’s goals" : "Daily goals"
     }
 
     /// Label for the goal-accounting line inside the goals info popover.
@@ -690,7 +690,7 @@ struct StoryTile<Content: View>: View {
                         .foregroundStyle(StoryStyle.supportingInk)
                         .lineLimit(1)
                 }
-                if !info.isEmpty { InfoMark(title: title, entries: info) }
+                if !info.isEmpty { InfoMark(title: title, entries: info).heldInTitleLine() }
             }
             content
         }

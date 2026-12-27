@@ -161,9 +161,13 @@ enum WorkPatternsChecks: CheckSuite {
                        record(11, thread: UUID(), known: true)]
         let rate = WorkPatterns.rate(records: records, days: days, bounds: bounds, hourRange: nil, calendar: calendar)
         let metrics = WorkPatterns.metrics(records: records, days: days, calendar: calendar)
-        expect(metrics.trustedFocusSeconds == rate.focusSeconds && metrics.trustedThreads == rate.trustedSessionCount
-               && metrics.trustedPauseCount == rate.interruptionCount && rate.focusSeconds == 1_800,
-               "experiment \(metrics) and rate \(rate) should count the same sessions", &problems)
+        expect(rate.focusSeconds == 1_800, "only the wholly known session counts, got \(rate.focusSeconds)", &problems)
+        expect(metrics.trustedFocusSeconds == rate.focusSeconds,
+               "the experiment counts \(metrics.trustedFocusSeconds), the rate \(rate.focusSeconds)", &problems)
+        expect(metrics.trustedThreads == rate.trustedSessionCount,
+               "the experiment counts \(String(describing: metrics.trustedThreads)) sessions, the rate \(rate.trustedSessionCount)", &problems)
+        expect(metrics.trustedPauseCount == rate.interruptionCount,
+               "the experiment counts \(String(describing: metrics.trustedPauseCount)) pauses, the rate \(rate.interruptionCount)", &problems)
         return problems
     }
 
@@ -176,16 +180,22 @@ enum WorkPatternsChecks: CheckSuite {
         let charts = snapshot.charts
         let total = snapshot.coverage.focusSeconds
         expect(total > 0, "the fixture should hold focus", &problems)
-        let sums = [("days", charts.days.reduce(0) { $0 + $1.seconds }),
-                    ("categories", charts.categories.reduce(0) { $0 + $1.seconds }),
-                    ("hours", snapshot.windows.hourFocusSeconds.reduce(0, +)),
-                    ("weekday hours", charts.weekdayHours.flatMap { $0 }.reduce(0, +))]
-        for (name, sum) in sums {
+        // One typed list at a time: as a single expression this took a slow
+        // machine's compiler too long to work out.
+        let days: [TimeInterval] = charts.days.map(\.seconds)
+        let categories: [TimeInterval] = charts.categories.map(\.seconds)
+        let weekdayHours: [TimeInterval] = charts.weekdayHours.flatMap { $0 }
+        let parts: [(String, [TimeInterval])] = [
+            ("days", days), ("categories", categories),
+            ("hours", snapshot.windows.hourFocusSeconds), ("weekday hours", weekdayHours)
+        ]
+        for (name, values) in parts {
+            let sum: TimeInterval = values.reduce(0, +)
             expect(abs(sum - total) < 1, "\(name) add up to \(sum), not \(total)", &problems)
         }
         expect(charts.days.count == WorkPatterns.lookbackWorkingDays, "got \(charts.days.count) days", &problems)
         expect(charts.days.filter(\.isToday).count == 1, "exactly one day is today", &problems)
-        expect(charts.stretches.reduce(0) { $0 + $1.count } == snapshot.suggestions.stretchCount,
+        expect(charts.stretches.map(\.count).reduce(0, +) == snapshot.suggestions.stretchCount,
                "the columns should hold every stretch, got \(charts.stretches.map(\.count)) of \(snapshot.suggestions.stretchCount)",
                &problems)
         return problems

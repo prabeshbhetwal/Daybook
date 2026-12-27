@@ -19,9 +19,8 @@ struct InsightCard<Content: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                if !help.isEmpty { InfoMark(title: title, entries: help) }
+                if !help.isEmpty { InfoMark(title: title, entries: help).heldInTitleLine() }
             }
-            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
             content
         }
         .padding(Tokens.Space.l)
