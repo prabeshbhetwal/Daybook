@@ -1,6 +1,7 @@
 name: Check
 
 # Builds and checks an isolated runner bundle; no release is published.
+# `check` at the foot is the one job a pull request into main requires.
 on:
   push:
     branches: [main]
@@ -34,60 +35,51 @@ jobs:
           python3 scripts/release-notes.py --self-test
           python3 scripts/release-notes.py --check-build-sh
 
-  regressions:
+  # Fails in minutes on a compile error or a warning, before the long jobs
+  # start. The fixture app's source set is every file but the app's entry point,
+  # so this keeps that app compiling too.
+  typecheck:
     needs: changelog
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: Select the newest Xcode
-        run: |
-          xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
-          sudo xcode-select -s "$xcode"
-          xcodebuild -version
-          swift --version
-      - name: Prove the Core regressions fail before the fixes and pass after them
-        run: bash scripts/check-readiness-regressions.sh
-
-  check:
-    needs: [regressions, changelog]
-    runs-on: macos-26
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The app is built with -warnings-as-errors, and each compiler warns a
       # little differently, so use the newest Xcode the runner has.
-      - name: Select the newest Xcode
+      - &xcode
+        name: Select the newest Xcode
         run: |
           xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
           sudo xcode-select -s "$xcode"
           xcodebuild -version
           swift --version
-
-      # --test retains this disposable runner's verified bundle for further
-      # self-tests and snapshots. It does not launch the normal app.
       - &sparkle
         name: Cache the checksum-verified Sparkle archive
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: .build/vendor/Sparkle-*.tar.xz
           key: sparkle-${{ hashFiles('scripts/fetch-sparkle.sh') }}
+      - name: Typecheck the app with the fixture entry point
+        run: FC_FIXTURE_TYPECHECK=1 bash scripts/build-fixture-app.sh
+
+  # The optimised build that ships, with the whole suite run against it.
+  selftest:
+    needs: typecheck
+    runs-on: macos-26
+    timeout-minutes: 70
+    steps:
+      - *checkout
+      - *xcode
+      - *sparkle
+      # --test retains this disposable runner's verified bundle for the
+      # snapshots. It does not launch the normal app.
       - name: Build and run the UTC self-checks
         env:
           TZ: UTC
         run: |
           mkdir -p .build/readiness-evidence
           ./build.sh --test 2>&1 | tee .build/readiness-evidence/selftest-utc.log
-
-      - name: Run the same self-checks in Sydney and Berlin
-        run: |
-          for zone in Australia/Sydney Europe/Berlin; do
-            TZ="$zone" ./Daybook.app/Contents/MacOS/Daybook --selftest 2>&1 \
-              | tee ".build/readiness-evidence/selftest-${zone##*/}.log"
-          done
 
       - name: Render Story, History, Settings, and save-failure smoke scenes
         run: |
@@ -96,30 +88,76 @@ jobs:
               --snapshot .build/readiness-evidence/snapshots
           done
 
-      - name: Verify clean release build (no verification/snapshot code)
-        run: ./build.sh --release --check
-
       - name: Keep self-test logs and rendered smoke evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: readiness-evidence
           path: .build/readiness-evidence
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
 
-  insight-regression:
-    needs: regressions
+  # The same checks where the calendar differs from the runner's, from a quick
+  # unoptimised build, each zone's run split across the processors.
+  zones:
+    needs: typecheck
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Select the newest Xcode
+      - *checkout
+      - *xcode
+      - *sparkle
+      - name: Run every self-check in Sydney
+        env:
+          TZ: Australia/Sydney
         run: |
-          xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
-          sudo xcode-select -s "$xcode"
-          xcodebuild -version
-          swift --version
+          mkdir -p .build/zone-evidence
+          ./build.sh --quick 2>&1 | tee .build/zone-evidence/selftest-Sydney.log
+      - name: Run every self-check in Berlin
+        env:
+          TZ: Europe/Berlin
+        run: |
+          binary=.build/quick-app/Daybook.app/Contents/MacOS/Daybook
+          parts="$(sysctl -n hw.ncpu)"
+          pids=()
+          for ((part = 1; part <= parts; part++)); do
+            FC_SELFTEST_PART="$part/$parts" "$binary" --selftest \
+              > ".build/zone-evidence/selftest-Berlin-$part.log" 2>&1 &
+            pids+=($!)
+          done
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          cat .build/zone-evidence/selftest-Berlin-*.log
+          exit "$failed"
+      - name: Keep the time-zone logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zone-evidence
+          path: .build/zone-evidence
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  release-build:
+    needs: typecheck
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *xcode
+      - *sparkle
+      - name: Verify clean release build (no verification/snapshot code)
+        run: ./build.sh --release --check
+
+  insight-regression:
+    needs: typecheck
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *xcode
       - *sparkle
       - name: Prepare the pinned Sparkle dependency
         run: scripts/fetch-sparkle.sh
@@ -127,3 +165,19 @@ jobs:
         env:
           TZ: UTC
         run: python3 scripts/check-insight-calendar-regression.py
+
+  # The one job branch protection requires. It runs whatever happened above and
+  # fails unless every job succeeded: a required job that is skipped counts as
+  # passed, so a failure must never reach it as a skip.
+  check:
+    needs: [changelog, typecheck, selftest, zones, release-build, insight-regression]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to have succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e 'all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null

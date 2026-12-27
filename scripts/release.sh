@@ -175,6 +175,9 @@ BUILT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' 
 BUILT_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${APP}/Contents/Info.plist")"
 [ "${BUILT_VERSION}" = "${VERSION}" ] && [ "${BUILT_BUILD}" = "${NEW_BUILD}" ] \
   || fail "the built app says ${BUILT_VERSION} (${BUILT_BUILD}), not ${VERSION} (${NEW_BUILD})"
+# README, the support page and the release text all say Apple silicon only.
+BUILT_ARCHS="$(lipo -archs "${APP}/Contents/MacOS/${APP_NAME}")"
+[ "${BUILT_ARCHS}" = "arm64" ] || fail "the built app is for '${BUILT_ARCHS}', not Apple silicon (arm64) alone"
 
 ZIP_NAME="${APP_NAME}-${VERSION}.zip"
 ZIP="${STAGE}/${ZIP_NAME}"
@@ -211,6 +214,14 @@ else
   NOTES_HTML="$(python3 "${ROOT}/scripts/release-notes.py" --version "${VERSION}" --format html \
     --changelog "${ROOT}/CHANGELOG.md")"
 fi
+# For someone downloading from the release page. Added after NOTES_HTML, so the
+# update window, shown only to people already running Daybook, leaves it out.
+cat >> "${NOTES}" <<NOTE
+
+---
+
+For a new install: Daybook needs a Mac with Apple silicon and macOS 14 or later. It is not notarised by Apple, so macOS stops it the first time you open it. [How to open it](https://github.com/${REPO}#install-and-update).
+NOTE
 
 cat > "${STAGE}/appcast.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
@@ -265,7 +276,7 @@ PR_URL="$(gh pr create --repo "${REPO}" --base main --head "${BRANCH}" \
 echo "Waiting for the required check on ${PR_URL}…"
 # The required check is listed only once it starts, after the jobs it
 # waits on, so poll for it rather than guess how long that takes.
-DEADLINE=$((SECONDS + 1800))
+DEADLINE=$((SECONDS + 7200))
 # `gh` exits nonzero while none is listed, so read its words, not its status.
 while [[ "$(gh pr checks "${PR_URL}" --required 2>&1 || true)" == *"no required checks reported"* ]]; do
   (( SECONDS < DEADLINE )) || fail "the required check never started on ${PR_URL}"
