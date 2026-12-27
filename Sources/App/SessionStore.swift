@@ -342,6 +342,8 @@ final class SessionStore: ObservableObject {
     /// Fired when Pomodoro ends or starts a break, letting the coordinator dismiss
     /// any visible Pomodoro completion HUD.
     var onPomodoroHUDDismiss: (() -> Void)?
+    /// A round ended with nobody at the Mac, so its automatic break waits.
+    var pomodoroAutoBreakHeld = false
     /// Fired when Pomodoro preferences mutate from a quick menu (e.g. popover/chrome)
     /// so an open Settings window redraws in sync.
     var onPomodoroPreferenceChanged: (() -> Void)?

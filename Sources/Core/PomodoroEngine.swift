@@ -164,6 +164,25 @@ struct ActivePomodoro: Codable, Equatable {
         return max(0, span.duration - paused)
     }
 
+    /// The most work one round is logged with: a round left open in overtime
+    /// after its card was missed takes one more work length and no more.
+    var longestLoggedWork: TimeInterval { targetDuration + config.workLength }
+
+    /// When the round's work first came to `seconds`, no later than `moment`.
+    func instant(ofWork seconds: TimeInterval, by moment: Date) -> Date {
+        var at = phaseStartedAt.addingTimeInterval(seconds)
+        var edge = phaseStartedAt
+        var pauses = pausedSpans.map { ($0.start, $0.end) }
+        if let pauseStart { pauses.append((pauseStart, max(pauseStart, moment))) }
+        for (start, end) in pauses.sorted(by: { $0.0 < $1.0 }) {
+            let low = max(start, edge)
+            guard end > low, low < at else { continue }
+            at = at.addingTimeInterval(end.timeIntervalSince(low))
+            edge = end
+        }
+        return min(at, moment)
+    }
+
     /// Remaining seconds in `.working`; 0 in other phases.
     func remaining(at moment: Date) -> TimeInterval {
         guard phase == .working else { return 0 }
@@ -297,6 +316,7 @@ final class PomodoroEngine {
         }
         current.pauseStart = clampedAt
         current.pauseReason = reason
+        reopenRoundLeftEarly(&current, at: moment)
         current.savedAt = moment
         active = current
         persist()
@@ -813,6 +833,32 @@ final class PomodoroEngine {
         return true
     }
 
+    /// A pause dated back to before 0:00 means the person had already left when
+    /// the round ran out: it is not finished, and goes on when they return.
+    private func reopenRoundLeftEarly(_ current: inout ActivePomodoro, at moment: Date) {
+        guard current.phase == .workOvertime, let leftAt = current.pauseStart,
+              let reachedZeroAt = current.workReachedZeroAt, leftAt < reachedZeroAt else { return }
+        let worked = current.elapsedWork(at: moment)
+        guard worked < current.targetDuration else { return }
+        current.phase = .working
+        current.workReachedZeroAt = nil
+        current.workDoneNoticed = false
+        guard let entryID = current.currentRoundEntryID else { return }
+        if worked >= current.config.workLength {
+            // Finished once already, before "+5 min": only its figures go back.
+            if var entry = log?.entry(id: entryID) {
+                entry.end = leftAt
+                entry.actualWorkSeconds = worked
+                log?.record(entry)
+            }
+            return
+        }
+        // An entry the file will not let go of is kept, and completed later.
+        if let log, log.entry(id: entryID) != nil, !log.remove(id: entryID) { return }
+        current.currentRoundEntryID = nil
+        current.completedRounds = max(0, current.completedRounds - 1)
+    }
+
     private func logCompletedAtBoundary(_ current: inout ActivePomodoro,
                                         at moment: Date,
                                         worked: TimeInterval) {
@@ -844,7 +890,9 @@ final class PomodoroEngine {
                                        outcomeIfWorking: PomodoroRoundOutcome) {
         let worked = current.elapsedWork(at: moment)
         if let entryID = current.currentRoundEntryID {
-            log?.update(id: entryID, end: moment, actualWorkSeconds: worked, outcome: .completed)
+            let longest = current.longestLoggedWork
+            log?.update(id: entryID, end: worked > longest ? current.instant(ofWork: longest, by: moment) : moment,
+                        actualWorkSeconds: min(worked, longest), outcome: .completed)
         } else if worked >= PomodoroLog.minimumEarlyLogSeconds {
             log?.record(PomodoroRoundEntry(
                 id: UUID(),

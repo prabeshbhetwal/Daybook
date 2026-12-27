@@ -38,7 +38,7 @@ struct PresenceGate {
     var isAwaitingConfirmation: Bool { suppressingWakeReset }
 
     /// The quiet the latest sample reported; 0 after a person.
-    private var latestQuiet: TimeInterval = 0
+    private(set) var latestQuiet: TimeInterval = 0
     /// Minimum quiet before an automatic display sleep or lock backdates the
     /// absence to the last confirmed input. Manual locks (`Cmd+Ctrl+Q`, Apple
     /// menu → Sleep) move input counters or reset HID idle under this threshold.
