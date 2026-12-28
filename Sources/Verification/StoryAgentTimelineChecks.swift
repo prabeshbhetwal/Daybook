@@ -113,8 +113,7 @@ enum StoryAgentTimelineChecks: CheckSuite {
             let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
             let archive = AgentActivityArchive(directory: directory.appendingPathComponent(AgentActivityArchive.folderName))
             let model = AgentActivityModel(preferences: AgentActivityPreferences(defaults: defaults), archive: archive,
-                                           socketURL: nil, startsReceiver: false, prunesOnInit: false,
-                                           now: { clock.value })
+                                           socketURL: nil, startsReceiver: false, now: { clock.value })
             defer { model.shutdown() }
             store.attach(agentActivity: model)
             _ = store.storyDayProjection(on: today, calendar: calendar)

@@ -19,7 +19,7 @@ extension FixtureFactory {
         let agentArchive = AgentActivityArchive(directory: directory.appendingPathComponent(AgentActivityArchive.folderName))
         let model = AgentActivityModel(preferences: AgentActivityPreferences(defaults: defaults),
                                        archive: agentArchive, socketURL: nil, startsReceiver: false,
-                                       prunesOnInit: false, now: { moment })
+                                       now: { moment })
         let store = SessionStore(engine: engine, schedulesTicker: false, now: { moment })
         store.attach(tracker: tracker, usage: usage)
         store.attach(agentActivity: model)
