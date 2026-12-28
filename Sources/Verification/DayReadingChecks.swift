@@ -11,7 +11,8 @@ enum DayReadingChecks: CheckSuite {
         ("The comparison mark and bar lengths agree at low app switching rates", comparisonMarks),
         ("Ribbon actions open the selected entry, including inside a folded run", ribbonActions),
         ("Second ticks reuse the ribbon and recap, and minute ticks reuse earlier comparisons", readingCost),
-        ("Day Review writing survives reopening and protects the new project history fields", savedWriting)
+        ("Day Review writing survives reopening and protects the new project history fields", savedWriting),
+        ("A session with unknown pause times keeps its category colour on the ribbon", unknownPauses)
     ]
 
     private static func cardChanges() -> [String] {
@@ -122,6 +123,25 @@ enum DayReadingChecks: CheckSuite {
             expect(past?.span.start == first && past?.span.end == last,
                    "the past ribbon did not stop at its first and last activity", &problems)
             expect(past?.pace?.byNow == false, "past pace did not use full days", &problems)
+            return problems
+        }
+    }
+
+    private static func unknownPauses() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let time = TestClock(SelfTest.base.addingTimeInterval(7_200))
+            let engine = SelfTest.makeEngine(time)
+            let store = SessionStore(engine: engine, schedulesTicker: false, now: { time.value })
+            // Ninety minutes holding eighty of work, with no record of when it paused.
+            engine.archive.append(SessionRecord(name: "Proofread", workType: .deepWork, start: SelfTest.base,
+                                                end: SelfTest.base.addingTimeInterval(5_400), workSeconds: 4_800))
+            let segments = store.dayRibbon(for: store.storyDayProjection(on: time.value))?.segments ?? []
+            let session = segments.filter { $0.title.hasPrefix("Proofread") }
+            expect(session.map(\.kind) == [.focus(.deepWork)] && session.first?.span.duration == 5_400,
+                   "the session should be one focus mark over its whole span, got \(session)", &problems)
+            expect(session.first?.title.contains("unknown times") == true,
+                   "the mark did not say its pause times are unknown", &problems)
             return problems
         }
     }

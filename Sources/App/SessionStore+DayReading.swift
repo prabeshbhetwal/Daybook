@@ -177,7 +177,8 @@ extension SessionStore {
             let pauses = session.isRunning ? live?.pausedSpans : record?.exactPausedSpans
             let name = session.workType.sessionTitle(named: session.name)
             let kind: DayRibbon.Segment.Kind = session.countsAsFocus ? .focus(session.workType) : .quiet
-            // Older records can give a paused total without telling us when.
+            // Older records can give a paused total without telling us when. The
+            // session keeps its colour; its label says the pauses are inside it.
             let ranges = pauses == nil && session.worked < span.duration - 1
                 ? [] : AgentLane.subtracting(pauses ?? [], from: [span])
             let work = ranges.map { DayRibbon.Segment(span: $0, kind: kind, title: name, target: item.id) }
@@ -186,7 +187,7 @@ extension SessionStore {
                 return DayRibbon.Segment(span: clipped, kind: .quiet, title: "Paused", target: item.id)
             }
             let uncertain = ranges.isEmpty && pauses == nil
-                ? [DayRibbon.Segment(span: span, kind: .quiet, title: name + " · pause times unavailable", target: item.id)]
+                ? [DayRibbon.Segment(span: span, kind: kind, title: name + " · includes pauses at unknown times", target: item.id)]
                 : []
             let lane = session.isRunning
                 ? AgentLane.counted(live?.agentSpans ?? [], in: span, paused: pauses ?? [])
