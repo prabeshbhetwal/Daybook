@@ -16,7 +16,7 @@ defaults:
     shell: bash
 
 concurrency:
-  group: quick-${{ github.ref }}
+  group: history-xcode-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,9 +44,11 @@ jobs:
   quick:
     needs: pick
     runs-on: ${{ needs.pick.outputs.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - name: Select the newest Xcode
         run: |
           xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
@@ -57,12 +59,39 @@ jobs:
         with:
           path: .build/vendor/Sparkle-*.tar.xz
           key: sparkle-${{ hashFiles('scripts/fetch-sparkle.sh') }}
+      - name: Check the original History on this Mac
+        timeout-minutes: 25
+        run: |
+          baseline="$RUNNER_TEMP/history-baseline"
+          git worktree add --detach "$baseline" c70b7e2ba77df78d32d07e9c17020c084231968e
+          mkdir -p .build/quick "$baseline/.build"
+          if [ -d .build/vendor ]; then
+            cp -R .build/vendor "$baseline/.build/"
+          fi
+          cp Sources/Verification/HistoryGridPerformanceChecks.swift "$baseline/Sources/Verification/"
+          cp Sources/Verification/SelfTest/SelfTest+Registry.swift "$baseline/Sources/Verification/SelfTest/"
+          if (cd "$baseline" && ./build.sh --quick) 2>&1 | tee .build/quick/history-before-checks.txt; then
+            echo "::error::The original grid passed the new work-count checks"
+          fi
+          test -x "$baseline/.build/quick-app/Daybook.app/Contents/MacOS/Daybook"
       - name: Build without optimisation and run every self-check in parts
         # About 8 minutes; a stuck check should not cost the whole job.
         timeout-minutes: 25
         run: |
           mkdir -p .build/quick
           ./build.sh --quick 2>&1 | tee .build/quick/quick.log
+      - name: Compare History on the same Mac
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          after=.build/quick-app/Daybook.app/Contents/MacOS/Daybook
+          [ -x "$after" ] || exit 0
+          before="$RUNNER_TEMP/history-baseline/.build/quick-app/Daybook.app/Contents/MacOS/Daybook"
+          "$before" --history-performance | tee .build/quick/history-before.txt
+          "$after" --history-performance | tee .build/quick/history-after.txt
+          for scene in historyFrontMonths historyRail; do
+            FC_SNAPSHOT_ONLY="$scene" "$before" --snapshot .build/quick/snapshots-before
+          done
       # A line "Snapshots: storyDay settingsGeneral" in the commit message
       # renders those scenes; "Snapshots: all" renders every one.
       - name: Render the snapshots the commit message names
@@ -86,6 +115,18 @@ jobs:
               FC_SNAPSHOT_ZOOM="$zoom" FC_SNAPSHOT_ONLY="$scene" "$binary" --snapshot "$folder"
             done
           done
+      - name: Compare History snapshots
+        if: ${{ !cancelled() }}
+        run: |
+          [ -d .build/quick/snapshots-before ] && [ -d .build/quick/snapshots ] || exit 0
+          for before in .build/quick/snapshots-before/*.png; do
+            name="$(basename "$before")"
+            if cmp -s "$before" ".build/quick/snapshots/$name"; then
+              echo "Identical $name"
+            else
+              echo "Different $name"
+            fi
+          done | tee .build/quick/history-snapshot-comparison.txt
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
