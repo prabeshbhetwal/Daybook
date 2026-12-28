@@ -138,7 +138,7 @@ enum Pro147HWordsCIChecks: CheckSuite {
         var problems: [String] = []
         let pages = SettingsPage.allCases.map(\.title) + ["About"]
         let menu = ["Today", "History", "Find in History", "Go to Date", "Ask Daybook", "Previous Day",
-                    "Next Day", "Awards", "Session Controls", "Settings"]
+                    "Next Day", "Awards", "Session Controls", "Settings", "Projects", "Agent History"]
             + StorySheetKind.readingPanels.map(\.title)
         let guides = ["README.md", "DESIGN.md", "docs/usage.md", "docs/privacy-policy.md",
                       "docs/support.md", "docs/agent-adapter-recipe.md"]

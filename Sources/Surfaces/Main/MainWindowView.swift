@@ -222,10 +222,8 @@ struct MainWindowView: View {
             StoryCanvas(store: store, navigation: navigation, settings: settings,
                         scrolls: reviewScrolls)
             case .history:
-                HistoryWorkspace(store: store, navigation: navigation, settings: settings,
-                                 scrolls: insightsScrolls)
-                    .onAppear { store.setReviewVisible(true) }
-                    .onDisappear { store.setReviewVisible(false) }
+                HistoryPages(store: store, navigation: navigation, settings: settings,
+                             timelineScrolls: insightsScrolls)
             }
         }
         .transition(Tokens.Motion.transition(Tokens.Motion.unfold, reduceMotion: reduceMotion))
@@ -273,12 +271,8 @@ struct MainWindowView: View {
                 case .dailyReview:
                     DailyReviewView(store: store, navigation: navigation, date: navigation.dayReviewDate,
                                     onFinish: navigation.closeSheet, onLeave: navigation.closeSheet)
-                case .projects:
-                    ProjectHistoryView(store: store)
                 case .patterns:
                     WorkPatternsView(store: store, settings: settings)
-                case .agents:
-                    AgentHistoryView(store: store)
                 case .ask:
                     if let ask = navigation.askModel { AskSheet(model: ask, navigation: navigation) }
                 }

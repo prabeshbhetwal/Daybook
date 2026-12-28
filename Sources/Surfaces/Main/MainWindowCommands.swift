@@ -18,6 +18,14 @@ struct MainWindowCommands: Commands {
             .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showStory))
             Button("History") { route(to: .review) }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .showHistory))
+            Button("Projects") {
+                navigation.showHistory(.projects)
+                revealMainWindow()
+            }
+            Button("Agent History") {
+                navigation.showHistory(.agents)
+                revealMainWindow()
+            }
             Button("Find in History") {
                 if navigation.performFindCommand(settingsWindowIsKey: SettingsWindow.isKeyWindow()) {
                     revealMainWindow()

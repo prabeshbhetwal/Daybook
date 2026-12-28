@@ -23,6 +23,7 @@ final class ProjectHistoryArchive {
         /// Absent in files from before offers could be taken together.
         var undoBatch: ProjectHistoryUndoBatch?
         var dayAccomplishments: [DayReviewAccomplishment]?
+        var addedSuggestedProject: UUID?
     }
 
     private struct VersionStamp: Codable {
@@ -107,6 +108,7 @@ final class ProjectHistoryArchive {
     }
 
     var undoTitle: String? {
+        if document.addedSuggestedProject != nil { return "Undo project addition" }
         let steps = undoSteps
         guard let last = steps.last else { return nil }
         guard steps.count > 1 else { return last.title }
@@ -130,6 +132,36 @@ final class ProjectHistoryArchive {
         var next = document
         next.projects.append(project)
         return commit(next) ? project : nil
+    }
+
+    /// Creates the project and files its matching sessions in one write.
+    func addSuggestedProject(name: String, sessions: [ProjectHistorySessionFact]) -> Bool {
+        guard let name = ProjectHistoryText.cleaned(name, limit: ProjectHistoryLimits.name),
+              !projects.contains(where: { ProjectHistoryText.folded($0.name) == ProjectHistoryText.folded(name) }),
+              sessions.allSatisfy({ assignment(threadID: $0.threadID) == nil
+                  && assignment(containing: $0.recordIDs) == nil }) else {
+            lastWriteError = "This suggestion changed. Choose it again to use the latest sessions."
+            return false
+        }
+        let project = ProjectHistoryProject(name: name, createdAt: now())
+        var next = document
+        next.projects.append(project)
+        next.assignments.append(contentsOf: sessions.map {
+            ProjectHistoryAssignment(threadID: $0.threadID, projectID: project.id,
+                                     assignedAt: project.createdAt, recordIDs: $0.recordIDs)
+        })
+        next.lastUndo = nil
+        next.undoBatch = nil
+        next.addedSuggestedProject = project.id
+        return commit(next, keepingSuggestedProjectUndo: true)
+    }
+
+    func undoSuggestedProject() -> Bool? {
+        guard let id = document.addedSuggestedProject else { return nil }
+        var next = document
+        next.projects.removeAll { $0.id == id }
+        next.assignments.removeAll { $0.projectID == id }
+        return commit(next)
     }
 
     @discardableResult
@@ -613,6 +645,7 @@ final class ProjectHistoryArchive {
             return copy
         }
         let ids = Set(next.projects.map(\.id))
+        if let added = next.addedSuggestedProject, !ids.contains(added) { next.addedSuggestedProject = nil }
         next.assignments = decoded.assignments.filter { ids.contains($0.projectID) }
         next.work = decoded.work.filter { ids.contains($0.projectID) }
         next.notes = decoded.notes.filter { ids.contains($0.projectID) }
@@ -646,7 +679,7 @@ final class ProjectHistoryArchive {
     }
 
     @discardableResult
-    private func commit(_ candidate: Document) -> Bool {
+    private func commit(_ candidate: Document, keepingSuggestedProjectUndo: Bool = false) -> Bool {
         guard loadFailure == nil else {
             lastWriteError = loadFailure
             return false
@@ -655,6 +688,8 @@ final class ProjectHistoryArchive {
         // Version 1 apps discard unknown fields on rewrite. Stamp the added
         // day data as version 2, which makes those apps keep the file intact.
         if sanitised.dayAccomplishments != nil { sanitised.version = Self.version }
+        if !keepingSuggestedProjectUndo { sanitised.addedSuggestedProject = nil }
+
         // A newer action replaces what Undo takes back, the batch with it.
         if sanitised.lastUndo != document.lastUndo, sanitised.undoBatch == document.undoBatch {
             sanitised.undoBatch = nil
