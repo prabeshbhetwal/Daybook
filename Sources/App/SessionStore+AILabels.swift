@@ -204,7 +204,7 @@ extension SessionStore {
     private func rewrite(_ changed: [SessionRecord], remembering filings: [RememberedFiling] = []) -> Bool {
         if !changed.isEmpty {
             guard canRewrite(changed) else { return false }
-            let done = engine.rewriteRecords(changed, remembering: filings)
+            let done = rejudgingClosedGoals(of: changed) { engine.rewriteRecords(changed, remembering: filings) }
             publishCorrectionError(done ? nil : engine.awayDecisionError)
             correctionRetry = nil
             // Landed with only the journal save refused: the change stands and the error says so.

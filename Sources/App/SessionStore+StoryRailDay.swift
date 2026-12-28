@@ -93,6 +93,7 @@ extension SessionStore {
     func categoryCredit(on day: Date, usage: [AppUsageSession],
                         records: [SessionRecord]? = nil,
                         onlyTypes: [WorkType]? = nil,
+                        including named: [WorkType] = [],
                         cacheActivity: Bool = true) -> [String: TimeInterval] {
         guard let bounds = SessionRecord.dayBounds(day, calendar: Calendar.current) else { return [:] }
         let interval = DateInterval(start: bounds.start, end: bounds.end)
@@ -113,6 +114,7 @@ extension SessionStore {
             // Coding (or rule-backed) category goal credits matching apps used
             // inside Deep work sessions even when zero sessions were filed directly under it.
             set.formUnion(WorkType.goalable(on: day))
+            set.formUnion(named)
             types = Array(set)
         }
 

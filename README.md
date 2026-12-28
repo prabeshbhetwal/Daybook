@@ -229,7 +229,8 @@ Daybook keeps these measures apart and names each one on screen:
   day when every goal is kept is a Perfect day, and an award a goal earned
   stays after the goal is paused or removed.
 - A closed day is judged by its own goals, and only when something was
-  recorded.
+  recorded. Changing a session's category later judges that day's focus goals
+  again.
 
 ### Filing without the effort
 

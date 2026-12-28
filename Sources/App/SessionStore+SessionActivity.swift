@@ -168,7 +168,12 @@ extension SessionStore {
                 partlyRecorded = true
             }
         }
-        let kept = session.recordIDs.compactMap { metadataArchive.metadata(for: $0)?.activityShape }
+        // A summary a split or a join owes is read from its journal, so the row reads the same before it is saved.
+        let owed = engine.decisionHistory.owedSummaries(of: session.recordIDs, in: engine.archive)
+        let kept = session.recordIDs.compactMap { id -> SessionActivityShape? in
+            if let shape = owed[id] { return shape }
+            return metadataArchive.metadata(for: id)?.activityShape
+        }
         let recorded = apps ?? RecordedActivity(
             segments: timelineSegments(of: session, on: session.start, dayTimeline: dayTimeline, dayUsage: dayUsage),
             spans: session.spans)

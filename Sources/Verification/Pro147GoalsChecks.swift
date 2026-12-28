@@ -44,17 +44,36 @@ enum Pro147GoalsChecks: CheckSuite {
         }
     }
 
-    /// A store whose app recording began `daysAgo` days before now, and held `recorded` when it opened.
+    /// Refuses what it is told to, for a store made over it.
+    final class Disk {
+        var refusesSessions = false
+        var refusesMetadata = false
+    }
+
+    /// A store whose app recording began `daysAgo` days before now, and held `recorded` when it opened. With
+    /// `setAside`, a damaged copy of older history or app use by that name waits beside it.
     static func makeHarness(recordingSince daysAgo: Int = 0,
                             persistence existing: PersistenceStore? = nil,
-                            recorded: [AppUsageSession] = []) -> Harness? {
+                            recorded: [AppUsageSession] = [], disk: Disk? = nil,
+                            setAside: String? = nil) -> Harness? {
         let suite = "fc-selftest-pro147-goals-\(UUID().uuidString)"
         guard let defaults = MemoryDefaults.suite(named: suite) else { return nil }
         let persistence = existing ?? PersistenceStore(defaults: defaults)
         let now = SelfTest.anchoredNow()
         let clock = TestClock(day(-daysAgo).addingTimeInterval(9 * 3_600))
         let directory = SelfTest.scratchDirectory()
-        let archive = SessionArchive(directory: directory, now: { clock.value })
+        if let setAside {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? Data("{".utf8).write(to: directory.appendingPathComponent(setAside))
+        }
+        let refusal: (([SessionRecord]) -> String?)? = disk.map { disk in
+            return { (_: [SessionRecord]) -> String? in disk.refusesSessions ? "The disk refused it." : nil }
+        }
+        let archive = SessionArchive(directory: directory, now: { clock.value }, writeOverride: refusal)
+        let metadata = disk.map { disk in
+            SessionMetadataArchive(directory: directory,
+                                   writeOverride: { _ in disk.refusesMetadata ? "The disk refused it." : nil })
+        }
         let usage = AppUsageArchive(directory: directory, now: { clock.value })
         clock.value = now
         for session in recorded { _ = usage.record(session) }
@@ -62,7 +81,7 @@ enum Pro147GoalsChecks: CheckSuite {
                                    ownBundleID: "com.example.self", schedulesDwell: false, now: { clock.value })
         let tracker = AppUsageTracker(archive: usage, ownBundleID: "com.example.self",
                                       idle: .disabled, now: { clock.value })
-        let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
+        let store = SessionStore(engine: engine, schedulesTicker: false, metadataArchive: metadata, now: { clock.value })
         store.attach(tracker: tracker, usage: usage)
         let settings = SettingsModel(store: persistence, isTrackingEnabled: true,
                                      onChange: {}, onTrackingChanged: { _ in },
