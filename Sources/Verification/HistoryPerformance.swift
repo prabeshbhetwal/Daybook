@@ -117,7 +117,10 @@ enum HistoryPerformance {
         for trial in 0..<3 {
             let suite = "fc-selftest-history-performance-\(trial)"
             defer { MemoryDefaults.remove(named: suite) }
-            let preferences = PersistenceStore(defaults: MemoryDefaults.suite(named: suite))
+            guard let defaults = MemoryDefaults.suite(named: suite) else {
+                throw Failure(message: "could not create isolated preferences")
+            }
+            let preferences = PersistenceStore(defaults: defaults)
             clock = TestClock(now.addingTimeInterval(-900))
             let trialClock = clock!
             store = nil
@@ -153,7 +156,10 @@ enum HistoryPerformance {
                 navigation.open(tab: .review)
                 window.contentView = NSHostingView(
                     rootView: HistoryWorkspace(store: store, navigation: navigation, settings: settings)
-                        .environment(\.accessibilityReduceMotion, true))
+                        .transaction { transaction in
+                            transaction.disablesAnimations = true
+                            transaction.animation = nil
+                        })
                 window.orderFront(nil)
                 if let content = window.contentView { settle(content) }
             }
@@ -230,6 +236,7 @@ enum HistoryPerformance {
         }
     }
 
+    @MainActor
     static func settle(_ host: NSView) {
         for _ in 0..<3 {
             host.layoutSubtreeIfNeeded()
@@ -247,6 +254,7 @@ enum HistoryPerformance {
         return String(format: "%.2f/%.2f", median, sorted.last!)
     }
 
+    @MainActor
     private static func scrollViews(in view: NSView) -> [NSScrollView] {
         (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews(in:))
     }
