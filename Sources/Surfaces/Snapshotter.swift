@@ -162,6 +162,10 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
+    var appearances: [SnapshotAppearance] {
+        self == .awardsOLED ? [.dark] : SnapshotAppearance.allCases
+    }
+
     /// Internal rather than fileprivate: the visual-matrix test asserts that
     /// every global tab owns a rendered surface.
     var tab: AppTab? {
@@ -290,7 +294,7 @@ enum Snapshotter {
 
     static let matrix: [SnapshotRender] = SnapshotScenario.allCases.flatMap { scenario in
         scenario.presentations.flatMap { presentation in
-            SnapshotAppearance.allCases.map { appearance in
+            scenario.appearances.map { appearance in
                 SnapshotRender(scenario: scenario,
                                appearance: appearance,
                                presentation: presentation)

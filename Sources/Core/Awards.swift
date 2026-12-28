@@ -51,6 +51,7 @@ struct Award: Identifiable, Equatable, Codable {
     let isEarned: Bool
     var progress: Double = 0
     var target: String = ""
+    var canBeEarned = true
     var earning: AwardEarning?
 
     var earnedDayLabel: String {
@@ -94,8 +95,10 @@ enum Awards {
         hours == 100 ? "focused-hours" : "focused-hours-\(hours)"
     }
 
+    static func isFocusTier(_ id: String) -> Bool { tierHours.contains { tierID($0) == id } }
+
     static func nearest(in awards: [Award]) -> Award? {
-        let eligible = awards.filter { !$0.isEarned && !$0.target.isEmpty }
+        let eligible = awards.filter { !$0.isEarned && $0.canBeEarned && !$0.target.isEmpty }
         if let nearest = eligible.max(by: { $0.progress < $1.progress }), nearest.progress > 0 { return nearest }
         return eligible.first { $0.id == tierID(10) } ?? eligible.first
     }
@@ -193,7 +196,8 @@ enum Awards {
                      symbolName: "target",
                      paletteRank: 0, isEarned: earned,
                      progress: fraction(Double(run.length), Double(goalRunTarget)),
-                     target: facts.goal > 0 ? "7 days at \(DurationText.compact(facts.goal)) of goal credit" : "",
+                     target: facts.goal > 0 ? "7 days at \(DurationText.compact(facts.goal)) of goal credit" : "7 days at a daily goal",
+                     canBeEarned: facts.goal > 0,
                      earning: evidence.earning.map {
                          AwardEarning(day: $0.day, firstDay: $0.firstDay, amount: facts.goalCreditByDay[$0.day])
                      })

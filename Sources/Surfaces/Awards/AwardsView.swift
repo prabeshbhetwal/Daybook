@@ -38,9 +38,6 @@ struct AwardsView: View {
             ? medals.filter(\.isEarned) + medals.filter { !$0.isEarned && $0.id != nearest?.id }
             : medals.filter(selection.includes)
         return VStack(alignment: .leading, spacing: Tokens.Space.l) {
-            Text("Awards")
-                .font(Tokens.Typography.title)
-                .accessibilityAddTraits(.isHeader)
             if let nearest {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: Tokens.Space.m) {
@@ -201,13 +198,14 @@ private struct FocusTierPath: View {
         }
         .frame(maxWidth: .infinity, minHeight: 104.zoomed, alignment: .leading)
         .railCard()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(DurationText.spoken(in: "\(current) of logged focus. \(added) \(next)"))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(DurationText.spoken(in: "Focus tier path. \(next)"))
     }
 
     private func step(hours: Int, previous: Int) -> some View {
         let progress = Awards.tierProgress(total: facts.totalFocused, tier: hours, previous: previous)
         let label = "\(Awards.hoursLabel(hours))h"
+        let spoken = DurationText.spoken(in: "\(label) tier. " + (progress >= 1 ? "Reached." : "\(Int(progress * 100))% of this step."))
         return VStack(alignment: .trailing, spacing: Tokens.Space.xs) {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
@@ -226,6 +224,8 @@ private struct FocusTierPath: View {
             }
             .foregroundStyle(StoryStyle.supportingInk)
         }
-        .help(DurationText.spoken(in: "\(label) tier. " + (progress >= 1 ? "Reached." : "\(Int(progress * 100))% of this step.")))
+        .help(spoken)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
     }
 }

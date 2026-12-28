@@ -97,7 +97,7 @@ extension SessionStore {
         let usageAppNames = past.days.appNames.merging(recent.appNames) { $1.end >= $0.end ? $1 : $0 }
         let totalFocused = days.reduce(0) { $0 + $1.focused }
 
-        let week = calendar.dateInterval(of: .weekOfYear, for: reference)
+        let week = calendar.forPeriods.dateInterval(of: .weekOfYear, for: reference)
         let facts = AwardFacts(
             goal: dailyGoal,
             goalCreditByDay: creditByDay,
@@ -222,7 +222,7 @@ extension SessionStore {
 
     /// Evaluate from saved sessions even on launch with a restored running
     /// session. Live totals can fill the path, but only saved work earns a medal.
-    func observeEarnedAwards(force: Bool = false) {
+    func observeEarnedAwards(force: Bool = false, backfill: Bool = false) {
         let moment = now()
         let calendar = Calendar.current
         let enabled = engine.store.rewardsEnabled
@@ -240,9 +240,18 @@ extension SessionStore {
         let candidates = Awards.all(from: cached.facts) + cached.goalAwards
         let existing = earnedAwardArchive.entries
         let discovered = candidates.filter { $0.id != "longest-stretch" && $0.isEarned && existing[$0.id] == nil }
+            .filter { usage?.isHistoryIncomplete != true || Awards.isFocusTier($0.id) }
             .map { withAwardStory($0, days: cached.facts.days) }
         guard !engine.archive.isHistoryIncomplete else { return }
-        earnedAwardArchive.record(discovered, today: calendar.startOfDay(for: moment), celebrationsEnabled: enabled)
+        let today = calendar.startOfDay(for: moment)
+        // A just-saved session may have crossed midnight. Its award can
+        // have been earned on that session's first day, before Stop.
+        let recentWork = engine.archive.records.last.flatMap { record in
+            record.countsAsFocus && calendar.isDate(record.end, inSameDayAs: moment)
+                ? calendar.startOfDay(for: record.start) : nil
+        }
+        earnedAwardArchive.record(discovered, eligibleSince: min(today, recentWork ?? today),
+                                  celebrationsEnabled: enabled, backfill: backfill)
         if existing.count != earnedAwardArchive.entries.count { objectWillChange.send() }
     }
 

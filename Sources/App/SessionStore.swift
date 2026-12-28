@@ -635,6 +635,7 @@ final class SessionStore: ObservableObject {
     /// Periodic heartbeat from the existing 1 Hz ticker so single-app stretches
     /// and auto-pause timeouts evaluate without waiting for an app switch.
     var onAutomationHeartbeat: (() -> Void)?
+    var onRewardHeartbeat: (() -> Void)?
 
     // Internal for SessionStore+Dashboard.swift; views still never touch this.
     let engine: SessionEngine

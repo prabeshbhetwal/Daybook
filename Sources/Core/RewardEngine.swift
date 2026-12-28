@@ -26,7 +26,6 @@ struct RewardContext {
     let goal: GoalProgress
     let endedMedia: (appName: String, seconds: TimeInterval)?
     let musicPairing: TimeInterval?
-    let isSessionRunning: Bool
 }
 
 /// Picks at most one reward per call from a fixed priority list, gated by data
@@ -69,22 +68,29 @@ struct RewardEngine {
     }
 
     func goalMoment(_ goal: GoalProgress) -> Reward? {
-        guard goal.isMet, !firedToday(.goalReached) else { return nil }
+        goalMoment(on: now(), goal: goal.goal, credit: goal.achieved)
+    }
+
+    func goalMoment(on day: Date, goal: TimeInterval, credit: TimeInterval) -> Reward? {
+        guard goal > 0, credit >= goal, !fired(.goalReached, on: day) else { return nil }
+        let when = calendar.isDate(day, inSameDayAs: now()) ? "today" : "on \(DateFormats.dayMonth(day))"
         return Reward(kind: .goalReached, title: "Daily goal reached",
-                      detail: "You earned \(DurationText.compact(goal.achieved)) of goal credit today.",
+                      detail: "You earned \(DurationText.compact(credit)) of goal credit \(when).",
                       symbolName: "checkmark.seal.fill")
     }
 
     func next(for context: RewardContext) -> Reward? {
         guard !dailyCapReached(), !inCooldown() else { return nil }
-        return candidates(for: context).first { !firedToday($0.kind) }
+        return candidates(for: context).first { !fired($0.kind, on: now()) }
     }
 
     /// The engine holds no state of its own; the caller persists whatever this
     /// returns and passes it back into the next `RewardEngine` it constructs.
-    func recording(_ reward: Reward) -> [String: Date] {
+    func recording(_ reward: Reward, earnedOn day: Date? = nil) -> [String: Date] {
         var updated = log
-        updated[reward.kind.rawValue] = now()
+        let moment = now()
+        updated[reward.kind.rawValue] = day ?? moment
+        if let day, !calendar.isDate(day, inSameDayAs: moment) { updated[Self.awardLogKey] = moment }
         return updated
     }
 
@@ -116,10 +122,8 @@ struct RewardEngine {
         // The comparison is only ever printed when there is a real number behind
         // it — a hidden fallback like "last week" without a value would look
         // like a comparison while being none.
-        if let lastWeek = context.sameWeekdayLastWeek {
-            let delta = context.focusedToday - lastWeek
-            let direction = delta >= 0 ? "more" : "less"
-            detail = "\(todayPhrase) focused today, \(DurationText.compact(abs(delta))) \(direction) "
+        if let lastWeek = context.sameWeekdayLastWeek, context.focusedToday - lastWeek >= 60 {
+            detail = "\(todayPhrase) focused today, \(DurationText.compact(context.focusedToday - lastWeek)) more "
                    + "than by this time last week"
         } else {
             detail = "\(todayPhrase) focused today"
@@ -180,8 +184,8 @@ struct RewardEngine {
         return abs(now().timeIntervalSince(mostRecent)) < FocusConstants.rewardCooldown
     }
 
-    private func firedToday(_ kind: RewardKind) -> Bool {
+    private func fired(_ kind: RewardKind, on day: Date) -> Bool {
         guard let firedAt = log[kind.rawValue] else { return false }
-        return calendar.isDate(firedAt, inSameDayAs: now())
+        return calendar.isDate(firedAt, inSameDayAs: day)
     }
 }

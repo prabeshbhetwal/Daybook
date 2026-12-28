@@ -72,12 +72,12 @@ final class AwardArchive {
         return document
     }
 
-    func record(_ awards: [Award], today: Date, celebrationsEnabled: Bool) {
+    func record(_ awards: [Award], eligibleSince: Date, celebrationsEnabled: Bool, backfill: Bool = false) {
         var updated = entries
         for award in awards where updated[award.id] == nil {
             guard award.isEarned, let earning = award.earning else { continue }
             updated[award.id] = Entry(award: award, celebrationSettled:
-                !hasBaseline || !celebrationsEnabled || earning.day < today)
+                !hasBaseline || backfill || !celebrationsEnabled || earning.day < eligibleSince)
         }
         if !celebrationsEnabled {
             for id in updated.keys { updated[id]?.celebrationSettled = true }

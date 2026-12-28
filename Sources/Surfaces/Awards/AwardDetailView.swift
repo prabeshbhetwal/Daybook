@@ -14,7 +14,7 @@ struct AwardDetailView: View {
             VStack(alignment: .leading, spacing: Tokens.Space.m) {
                 if let earning = award.earning {
                     if let first = earning.firstDay, first != earning.day {
-                        evidence("Qualifying days", value: "\(date(first)) to \(date(earning.day))")
+                        evidence("First and final qualifying days", value: "\(date(first)) to \(date(earning.day))")
                     }
                     if let session = earning.session {
                         evidence(award.id == "longest-stretch" ? "Session" : "Session on the day",

@@ -89,9 +89,9 @@ enum AwardEarningChecks: CheckSuite {
         let directory = SelfTest.scratchDirectory()
         let archive = AwardArchive(directory: directory, now: now)
         let day = Calendar.current.startOfDay(for: now)
-        archive.record([], today: day, celebrationsEnabled: true)
+        archive.record([], eligibleSince: day, celebrationsEnabled: true)
         let award = fixtureAward(day: day)
-        archive.record([award], today: day, celebrationsEnabled: true)
+        archive.record([award], eligibleSince: day, celebrationsEnabled: true)
         expect(archive.pending == [award], "new earnings should wait in the archive, got \(archive.pending)", &problems)
         expect(archive.settleCelebration(for: award), "the announcement must settle before showing", &problems)
         let primary = directory.appendingPathComponent(AwardArchive.fileName)
@@ -104,12 +104,12 @@ enum AwardEarningChecks: CheckSuite {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         expect(files.contains { $0.hasPrefix(AwardArchive.corruptPrefix) } && !files.contains(AwardArchive.fileName),
                "the corrupt primary should be preserved beside the recovery copy, got \(files)", &problems)
-        repaired.record([], today: day, celebrationsEnabled: true)
+        repaired.record([], eligibleSince: day, celebrationsEnabled: true)
         let unknownVersion = Data("{\"version\":99}".utf8)
         do { try unknownVersion.write(to: primary, options: .atomic) }
         catch { return problems + ["could not write a version fixture: \(error)"] }
         let newer = AwardArchive(directory: directory, now: now)
-        newer.record([], today: day, celebrationsEnabled: true)
+        newer.record([], eligibleSince: day, celebrationsEnabled: true)
         expect((try? Data(contentsOf: primary)) == unknownVersion && newer.entries[award.id]?.award == award,
                "a newer primary stays untouched while the recovery copy keeps the medal", &problems)
         return problems
@@ -123,7 +123,7 @@ enum AwardEarningChecks: CheckSuite {
         let archive = AwardArchive(directory: live, now: now)
         let day = Calendar.current.startOfDay(for: now)
         let award = fixtureAward(day: day)
-        archive.record([award], today: day, celebrationsEnabled: true)
+        archive.record([award], eligibleSince: day, celebrationsEnabled: true)
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             try JSONEncoder().encode([SessionRecord]()).write(to: live.appendingPathComponent("sessions.json"))
@@ -149,10 +149,25 @@ enum AwardEarningChecks: CheckSuite {
         }
         let now = SelfTest.base
         let day = Calendar.current.startOfDay(for: now)
+        if let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: day) {
+            let rewards = RewardEngine(log: [:], now: { now })
+            expect(rewards.goalMoment(on: yesterday, goal: 3_600, credit: 3_599) == nil,
+                   "a stopped session must still prove the earlier goal", &problems)
+            expect(rewards.goalMoment(on: day, goal: 0, credit: 0) == nil,
+                   "an unset goal must not celebrate", &problems)
+            if let earlier = rewards.goalMoment(on: yesterday, goal: 3_600, credit: 3_600) {
+                let settled = RewardEngine(log: rewards.recording(earlier, earnedOn: yesterday), now: { now })
+                expect(settled.goalMoment(on: yesterday, goal: 3_600, credit: 3_600) == nil
+                       && settled.goalMoment(on: day, goal: 3_600, credit: 3_600) != nil,
+                       "last day's announcement should leave today's goal eligible", &problems)
+            } else {
+                problems.append("a proved goal should still qualify after midnight")
+            }
+        }
         let archive = AwardArchive(directory: SelfTest.scratchDirectory(), now: now)
-        archive.record([], today: day, celebrationsEnabled: true)
-        archive.record([fixtureAward(day: day)], today: day, celebrationsEnabled: false)
-        archive.record([fixtureAward(day: day)], today: day, celebrationsEnabled: true)
+        archive.record([], eligibleSince: day, celebrationsEnabled: true)
+        archive.record([fixtureAward(day: day)], eligibleSince: day, celebrationsEnabled: false)
+        archive.record([fixtureAward(day: day)], eligibleSince: day, celebrationsEnabled: true)
         expect(archive.entries.count == 1 && archive.pending.isEmpty,
                "turning celebrations back on should keep the award without a delayed announcement", &problems)
         return problems
