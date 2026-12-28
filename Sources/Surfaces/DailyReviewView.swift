@@ -173,23 +173,26 @@ struct DailyReviewView: View {
         } else {
             accomplishmentRow(item.title)
                 .contextMenu {
-                    Button("Edit Accomplishment") {
-                        editingAccomplishment = item
-                        editedTitle = item.title
-                        accomplishmentError = ""
-                    }
+                    Button("Edit Accomplishment") { beginAccomplishmentEdit(item) }
                     .disabled(editingAccomplishment != nil)
                     Button("Remove Accomplishment", role: .destructive) {
                         saveAccomplishmentChange(store.changeDayReviewAccomplishment(item, title: nil))
                     }
                 }
-                .accessibilityAction(named: "Edit accomplishment") {
-                    guard editingAccomplishment == nil else { return }
-                    editingAccomplishment = item
-                    editedTitle = item.title
-                    accomplishmentError = ""
+                .accessibilityAction(named: Text("Edit accomplishment")) {
+                    beginAccomplishmentEdit(item)
+                }
+                .accessibilityAction(named: Text("Remove accomplishment")) {
+                    saveAccomplishmentChange(store.changeDayReviewAccomplishment(item, title: nil))
                 }
         }
+    }
+
+    private func beginAccomplishmentEdit(_ item: DayReviewAccomplishment) {
+        guard editingAccomplishment == nil else { return }
+        editingAccomplishment = item
+        editedTitle = item.title
+        accomplishmentError = ""
     }
 
     private func cancelAccomplishmentEdit() {
@@ -319,17 +322,18 @@ struct DailyReviewView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var cardEdge: some View {
-        RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
-            .strokeBorder(StoryStyle.line, lineWidth: 1) // zoom: fixed, hairline border
-    }
-
     /// The same name field Story's inline editor uses, scoped to this row's
     /// record IDs through `renameSession`.
     private func unnamedEditor(_ item: DailyReviewUnanswered, session: DaySession) -> some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            Text(item.title)
-                .font(Tokens.Typography.rowTitle)
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                    renameTitle(item.title, session: session)
+                }
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    renameTitle(item.title, session: session)
+                }
+            }
             Text(durations: "\(Tokens.timeRange(session.start, session.end)) · \(item.detail)")
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
@@ -364,21 +368,21 @@ struct DailyReviewView: View {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Button("Name This Session") {
-                    beginRename(session)
-                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private func renameTitle(_ title: String, session: DaySession) -> some View {
+        Text(title).font(Tokens.Typography.rowTitle)
+        if renaming?.id != session.id {
+            Button("Name This Session") { beginRename(session) }
                 .buttonStyle(StoryLinkStyle())
                 .help("Name this session")
                 .accessibilityLabel("Name session from \(Tokens.timeRange(session.start, session.end))")
                 .accessibilityHint("Opens the name field for this session's stretches")
-            }
         }
-        .padding(Tokens.Space.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(StoryStyle.card, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
-        .overlay(cardEdge)
-        .accessibilityElement(children: .contain)
     }
 
     private func commitRename(_ session: DaySession) {

@@ -329,6 +329,8 @@ enum DayReadingChecks: CheckSuite {
                 let step = SessionNextStep(text: legacy.text, savedAt: legacy.savedAt, dismissed: true, completedAt: SelfTest.base)
                 let decoded = try JSONDecoder().decode(SessionNextStep.self, from: JSONEncoder().encode(step))
                 expect(decoded == step, "the completion timestamp did not round trip", &problems)
+                expect(metadata.saveNote("Marked the route", for: id) == .saved,
+                       "the first write did not migrate the old metadata snapshot", &problems)
                 expect(metadata.update(id) { $0.nextStep = step } == .saved, "the metadata journal refused the step", &problems)
                 let journal = try Data(contentsOf: directory.appendingPathComponent("session-metadata-journal.jsonl"))
                 expect(String(decoding: journal, as: UTF8.self).contains("completedAt"), "the journal omitted the completion", &problems)
