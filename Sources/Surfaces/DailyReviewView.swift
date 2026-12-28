@@ -24,7 +24,7 @@ struct DailyReviewView: View {
     var body: some View {
         let review = store.dailyReviewSnapshot(on: date)
         ScrollView {
-            VStack(alignment: .leading, spacing: Tokens.Space.xl) {
+            VStack(alignment: .leading, spacing: Tokens.Space.m) {
                 header(review)
                 if let recovery = review.recovery { recoveryNotice(recovery) }
                 ViewThatFits(in: .horizontal) {
@@ -295,25 +295,36 @@ struct DailyReviewView: View {
                 }
                 ForEach(review.openSteps) { step in
                     VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                        Text("Next step · \(step.sessionTitle)").font(Tokens.Typography.label)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                                nextStepHeading(step)
+                            }
+                            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                                nextStepHeading(step)
+                            }
+                        }
                         Text(step.value.text).font(Tokens.Typography.body)
                             .fixedSize(horizontal: false, vertical: true)
                             .privacySensitive()
-                        Button("Mark Complete") {
-                            switch store.changeNextStep(.complete, for: step.id, expecting: step.value) {
-                            case .saved:
-                                stepError = ""
-                                Announcement.post("Next step completed")
-                            case .failed(let error): stepError = error
-                            }
-                        }
-                        .buttonStyle(StoryLinkStyle())
-                        .accessibilityLabel("Mark next step complete for \(step.sessionTitle)")
                     }
                 }
                 if !stepError.isEmpty { failure(stepError) }
             }
         }
+    }
+
+    @ViewBuilder private func nextStepHeading(_ step: DailyReviewStep) -> some View {
+        Text("Next step · \(step.sessionTitle)").font(Tokens.Typography.label)
+        Button("Mark Complete") {
+            switch store.changeNextStep(.complete, for: step.id, expecting: step.value) {
+            case .saved:
+                stepError = ""
+                Announcement.post("Next step completed")
+            case .failed(let error): stepError = error
+            }
+        }
+        .buttonStyle(StoryLinkStyle())
+        .accessibilityLabel("Mark next step complete for \(step.sessionTitle)")
     }
 
     private func failure(_ message: String) -> some View {

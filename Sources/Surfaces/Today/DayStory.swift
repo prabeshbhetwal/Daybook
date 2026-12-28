@@ -40,12 +40,9 @@ final class StoryDisclosureState: ObservableObject {
     }
 
     func ribbonEntryMounted(_ id: String) {
-        guard pendingRibbonScroll?.id == id else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let pending = self.pendingRibbonScroll, pending.id == id else { return }
-            self.pendingRibbonScroll = nil
-            pending.scroll(id)
-        }
+        guard let pending = pendingRibbonScroll, pending.id == id else { return }
+        pendingRibbonScroll = nil
+        pending.scroll(id)
     }
 }
 
@@ -389,7 +386,10 @@ struct DayStory: View {
                 timelineRow(.moment(moment), trace: trace, isFirst: false,
                             isLast: isLast && index == run.moments.count - 1)
                     .id(moment.id)
-                    .onAppear { opened.ribbonEntryMounted(moment.id) }
+                    .onAppear {
+                        // The row must be registered with ScrollViewReader before scrolling to it.
+                        DispatchQueue.main.async { opened.ribbonEntryMounted(moment.id) }
+                    }
                     .transition(Tokens.Motion.transition(Tokens.Motion.unfold,
                                                          reduceMotion: reduceMotion))
             }

@@ -193,8 +193,8 @@ enum DayReadingChecks: CheckSuite {
             expect(disclosure.ids.isSuperset(of: [group.id, nested.id]) && scrolled.last == group.id,
                    "the folded button did not open its containing run", &problems)
             disclosure.ribbonEntryMounted(standAlone.id)
+            expect(scrolled.last == group.id, "an unrelated mounted row took the folded target", &problems)
             disclosure.ribbonEntryMounted(nested.id)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
             expect(scrolled == [standAlone.id, group.id, nested.id],
                    "the folded button scrolled to \(scrolled)", &problems)
             return problems
@@ -262,20 +262,25 @@ enum DayReadingChecks: CheckSuite {
             let ribbonBefore = mean { _ = store.dayRibbon(for: past) }
             _ = store.mastheadRibbon(for: past)
             let ribbonAfter = mean { _ = store.mastheadRibbon(for: past) }
+            let benchmarkStart = clock.value
             let cardBefore = mean {
+                clock.advance(60)
                 _ = store.buildTodayCardReading { date in
                     let rhythm = store.dayReviewRhythm(on: date, readsApps: false)
                     return DayReviewRhythm(actual: rhythm.actual,
                                           earlier: store.dayReviewHistory(before: date, readsApps: false))
                 }
             }
+            clock.value = benchmarkStart
+            _ = store.todayCardReading()
             let cardAfter = mean { _ = store.todayCardReading() }
             let minuteAfter = mean {
                 clock.advance(60)
                 _ = store.todayCardReading()
             }
             print(String(format: "Day Reading timing, 320 sessions and 320 visits, mean of 80 reads (ms): "
-                         + "past ribbon %.4f uncached / %.4f cached, recap %.4f uncached / %.4f cached / %.4f new minute",
+                         + "past ribbon %.4f uncached / %.4f cached, "
+                         + "recap %.4f before / %.4f within the same minute / %.4f across new minutes",
                          ribbonBefore, ribbonAfter, cardBefore, cardAfter, minuteAfter))
             return problems
         }
