@@ -17,6 +17,7 @@ struct StoryDayProjection: Identifiable {
     var stretchDetails: [UUID: StorySessionDetail] = [:]
     let integrityNote: String?
     let isCurrentDay: Bool
+    var agentSessions: [UUID: AgentTimeline.Participation] = [:]
 
     var id: String { "story-day-\(date.timeIntervalSince1970)" }
 
@@ -91,6 +92,59 @@ struct StoryDayProjectionCacheKey: Hashable {
     var isTrackingEnabled = true
     /// Pause-bridging threshold for loose outside-session app stretches.
     var looseGapBridgeSeconds: Int = Int(FocusConstants.defaultLooseGapBridge)
+    var agentTimelineGeneration = 0
+}
+
+/// Agent evidence has its own cadence. The timer can still update a live
+/// session's clock without reopening archives or joining the day's lanes.
+final class StoryAgentTimelineCache {
+    struct Key: Equatable {
+        let bounds: DateInterval
+        let sessions: Int
+        let decisions: Int
+        let model: ObjectIdentifier?
+        let archive: Int
+        let working: [AgentWorkingItem]
+        let waiting: [AgentAttentionItem]
+        let outsideStarts: [AgentTimeline.Activity]
+        let minute: Int?
+        let runningID: UUID?
+        let isPaused: Bool
+        let isHandedOff: Bool
+        let runningAgentStarts: [Date]
+    }
+
+    struct Entry {
+        let key: Key
+        let timeline: AgentTimeline.Day
+        let generation: Int
+    }
+
+    private var entries: [DateInterval: Entry] = [:]
+    private var generation = 0
+    private(set) var buildCount = 0
+    var historyDates: (calendar: Calendar, today: Date, model: ObjectIdentifier,
+                       revision: Int, dates: Set<Date>)?
+
+    func read(_ key: Key, build: () -> AgentTimeline.Day) -> Entry {
+        let previous = entries[key.bounds]
+        if let previous, previous.key == key { return previous }
+        buildCount += 1
+        let value = build()
+        let version: Int
+        if value.sessions.isEmpty, value.outside.isEmpty {
+            version = 0
+        } else if let previous, previous.timeline == value {
+            version = previous.generation
+        } else {
+            generation += 1
+            version = generation
+        }
+        let entry = Entry(key: key, timeline: value, generation: version)
+        if entries.count >= 96, previous == nil { entries.removeAll(keepingCapacity: true) }
+        entries[key.bounds] = entry
+        return entry
+    }
 }
 
 struct StoryPeriodProjection: Identifiable {
@@ -121,6 +175,7 @@ extension SessionStore {
         let day = calendar.startOfDay(for: requestedDate)
         let dayBounds = calendar.dateInterval(of: .day, for: day)
         let revision = evidenceRevision
+        let agents = dayBounds.map { storyAgents(in: $0) }
         let key = StoryDayProjectionCacheKey(
             day: day,
             archiveRevision: revision.sessions,
@@ -139,7 +194,8 @@ extension SessionStore {
             appPurposeGeneration: AppPurposeCatalog.shared.generation,
             agentGoalRule: engine.store.agentGoalRule,
             isTrackingEnabled: isTrackingEnabled,
-            looseGapBridgeSeconds: Int(engine.store.looseGapBridge))
+            looseGapBridgeSeconds: Int(engine.store.looseGapBridge),
+            agentTimelineGeneration: agents?.generation ?? 0)
         let runningTouchesDay = dayBounds.map { bounds in
             engine.runningSpan.map { $0.end > bounds.start && $0.start < bounds.end } ?? false
         } ?? false
@@ -178,7 +234,7 @@ extension SessionStore {
         // by that calendar, whatever this projection was asked for.
         let goalCredit = focusedActiveSeconds(
             on: day, usageSnapshot: effectiveUsageSnapshot?.restricted(to: day))
-        let chronology = storyTimelineItems(on: day)
+        let chronology = storyTimelineItems(on: day, calendar: calendar, agents: agents?.timeline)
         let dayTimeline = stats?.timeline(for: day) ?? []
         var details: [UUID: StorySessionDetail] = [:]
         var sessionSpansByID: [UUID: [DateInterval]] = [:]
@@ -214,7 +270,8 @@ extension SessionStore {
             longestFocusStretch: storyLongestStretch(on: day),
             sessions: entries, apps: apps, sessionDetails: details,
             stretchDetails: stretchDetails,
-            integrityNote: integrityNote, isCurrentDay: isCurrent)
+            integrityNote: integrityNote, isCurrentDay: isCurrent,
+            agentSessions: agents?.timeline.sessions ?? [:])
         if !isCurrent, !runningTouchesDay, !overlayTouchesDay, !pendingAwayTouchesDay {
             storyProjectionCache[key] = projection
             storyProjectionCacheOrder.removeAll { $0 == key }

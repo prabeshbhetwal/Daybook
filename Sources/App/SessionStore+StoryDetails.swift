@@ -230,13 +230,15 @@ extension SessionStore {
             : "“\(name)” changed to \(type.displayName)"
     }
 
-    func storyTimelineItems(on selectedDate: Date) -> [StoryTimelineItem] {
-        guard let day = Calendar.current.dateInterval(of: .day, for: selectedDate) else { return [] }
+    func storyTimelineItems(on selectedDate: Date, calendar: Calendar = .current,
+                            agents: AgentTimeline.Day? = nil) -> [StoryTimelineItem] {
+        guard let day = calendar.dateInterval(of: .day, for: selectedDate) else { return [] }
         func clipped(_ range: DateInterval) -> DateInterval? {
             let start = max(day.start, range.start), end = min(day.end, range.end)
             return end > start ? DateInterval(start: start, end: end) : nil
         }
-        var moments = storyMoments(on: selectedDate)
+        var moments = storyMoments(on: selectedDate, calendar: calendar,
+                                  agentRuns: (agents ?? storyAgents(in: day).timeline).outside)
         keepStoryHoles(of: moments, on: day.start)
         var notices: [StoryTimelineItem] = []
         for receipt in engine.awayDecisions {

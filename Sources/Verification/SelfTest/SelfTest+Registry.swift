@@ -335,6 +335,7 @@ extension SelfTest {
             + Pro147ClockMoveChecks.tests
             + GoalCategoryChangeChecks.tests
             + AwardEarningChecks.tests
+            + StoryAgentTimelineChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

@@ -26,6 +26,122 @@ struct StoryUsageBreakdown: Equatable {
 
 extension SessionStore {
 
+    var storyAgentTimelineBuildCount: Int { agentTimelineCache.buildCount }
+
+    func storyAgents(in bounds: DateInterval) -> StoryAgentTimelineCache.Entry {
+        let moment = now()
+        let model = agentActivity
+        let working = model?.workingItems.filter { $0.workingSince < bounds.end } ?? []
+        let waiting = model?.attentionItems.filter { $0.waitingSince < bounds.end } ?? []
+        let outsideStarts = model?.storyOutsideStarts.filter { $0.start < bounds.end } ?? []
+        let running = engine.runningSpan.flatMap { span in
+            span.end >= bounds.start && span.start < bounds.end ? runningThread() : nil
+        }
+        let liveOutside = bounds.holds(moment) && model?.hasOpenOutsideAgentWork == true
+        let key = StoryAgentTimelineCache.Key(
+            bounds: bounds, sessions: evidenceRevision.sessions,
+            decisions: engine.decisionHistoryRevision,
+            model: model.map(ObjectIdentifier.init), archive: model?.archive.revision ?? 0,
+            working: working, waiting: waiting, outsideStarts: outsideStarts,
+            minute: running != nil || liveOutside ? Int(floor(moment.timeIntervalSince1970 / 60)) : nil,
+            runningID: running.map { $0.recordID ?? $0.threadID },
+            isPaused: running != nil && isPaused, isHandedOff: running != nil && engine.isHandedOff,
+            runningAgentStarts: running?.agentSpans?.map(\.start) ?? [])
+        return agentTimelineCache.read(key) {
+            var activity = (model?.storyAgentIntervals(in: bounds).map(AgentTimeline.Activity.recorded) ?? [])
+                + outsideStarts
+            activity += working.map {
+                AgentTimeline.Activity(tool: .init(adapterID: $0.adapterID), kind: .working,
+                                       start: $0.workingSince, end: nil, ongoing: true)
+            }
+            activity += waiting.map {
+                AgentTimeline.Activity(tool: .init(adapterID: $0.adapterID), kind: .waiting($0.primaryWaitKind),
+                                       start: $0.waitingSince, end: nil, ongoing: true)
+            }
+            var sessions: [AgentTimeline.Session] = []
+            func append(id: UUID, start: Date, end: Date, worked: TimeInterval,
+                        pauses: [DateInterval]?, lane: [AgentSpan], live: Bool) {
+                let from = max(start, bounds.start), to = min(end, bounds.end)
+                guard to >= from, worked > 0 || live else { return }
+                let edges = worked > 0
+                    ? SessionDigest.activeBounds(start: from, end: to, pausedSpans: pauses, trimTrailing: !live)
+                    : (start: from, end: to)
+                let visible = DateInterval(start: edges.start, end: edges.end)
+                let human: [DateInterval]
+                if let pauses {
+                    human = AgentLane.subtracting(pauses, from: [visible])
+                } else {
+                    // Older records may have unlocated pause time. Show a
+                    // human track only where the record can place it.
+                    human = worked >= visible.duration && visible.duration > 0 ? [visible]
+                        : lane.filter(\.isAlongside).map { DateInterval(start: $0.start, end: $0.end) }
+                }
+                sessions.append(AgentTimeline.Session(id: id, bounds: visible, humanRanges: human,
+                                                      worked: worked, lane: lane))
+            }
+            let window = (start: bounds.start, end: bounds.end)
+            // A saved decision is drawn in place of its record, without a
+            // session card that could disclose the connected work.
+            let decisionRecords = Set(engine.awayDecisions.compactMap { $0.insertedRecord?.id })
+            for record in engine.archive.records where !record.workType.isBreak
+                && record.end > bounds.start && record.start < bounds.end && !decisionRecords.contains(record.id) {
+                let lane = record.agentLane ?? []
+                if !lane.isEmpty || !activity.isEmpty {
+                    append(id: record.id, start: record.start, end: record.end,
+                           worked: record.workSeconds(in: window), pauses: record.exactPausedSpans,
+                           lane: lane, live: false)
+                }
+            }
+            if let running, !running.workType.isBreak {
+                append(id: running.recordID ?? running.threadID, start: running.start, end: moment,
+                       worked: running.workSeconds(in: window, now: moment), pauses: running.pausedSpans,
+                       lane: running.agentSpans ?? [], live: true)
+            }
+            return AgentTimeline.day(in: bounds, sessions: sessions, activity: activity)
+        }
+    }
+
+    func storyAgentParticipation(for session: DaySession, on day: Date) -> AgentTimeline.Participation? {
+        guard let bounds = Calendar.current.dateInterval(of: .day, for: day) else { return nil }
+        return storyAgents(in: bounds).timeline.sessions[session.id]
+    }
+
+    /// The History tree needs dates with only agent evidence too. These
+    /// zero-figure placeholders live only in its presentation index.
+    func storyAgentHistoryDates(calendar: Calendar) -> Set<Date> {
+        guard let model = agentActivity else { return [] }
+        let today = calendar.startOfDay(for: now())
+        let identity = ObjectIdentifier(model)
+        let revision = model.archive.revision
+        var dates: Set<Date>
+        if let cached = agentTimelineCache.historyDates, cached.calendar == calendar,
+           cached.today == today, cached.model == identity, cached.revision == revision {
+            dates = cached.dates
+        } else {
+            dates = []
+            let bounds = DateInterval(start: min(today, HistoryStats.firstDay(calendar: calendar)),
+                                      end: HistoryTreeBuilder.dayAfter(today, calendar: calendar))
+            for record in model.archive.intervals(in: bounds) {
+                var date = calendar.startOfDay(for: max(bounds.start, record.start))
+                if record.certainty == .uncertainEnded {
+                    if bounds.holds(record.start) { dates.insert(date) }
+                    continue
+                }
+                var visited = 0
+                while date < min(bounds.end, record.end), visited < HistoryStats.maximumCalendarDaysPerRecord {
+                    dates.insert(date)
+                    visited += 1
+                    date = HistoryTreeBuilder.dayAfter(date, calendar: calendar)
+                }
+            }
+            agentTimelineCache.historyDates = (calendar, today, identity, model.archive.revision, dates)
+        }
+        if !model.workingItems.isEmpty || !model.attentionItems.isEmpty || model.hasOpenOutsideAgentWork {
+            dates.insert(today)
+        }
+        return dates
+    }
+
     /// A reversible classification is itself dated History evidence even when
     /// its classified record has been removed. It never contributes fabricated
     /// focus, app use or a session count.

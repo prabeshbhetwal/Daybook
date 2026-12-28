@@ -118,6 +118,7 @@ final class AgentActivityModel: ObservableObject {
     private var nextPruneRetryMonotonic: TimeInterval?
     private(set) var pruneAttemptCount = 0
     private var lastTickSecond: Int = 0
+    private var publishedArchiveRevision = -1
 
     /// Agent work seen while no session runs, one stretch per source.
     private struct OutsideRun {
@@ -151,6 +152,7 @@ final class AgentActivityModel: ObservableObject {
     /// Bumped when live or archived agent state changes so `SessionStore` observers
     /// (MenuBarLabelModel, SessionUnderline, PopoverView) stay in sync.
     var onStateChanged: (() -> Void)?
+    var onOutsideEvidenceChanged: (() -> Void)?
 
     #if MAS_BUILD
     init(preferences: AgentActivityPreferences,
@@ -730,10 +732,17 @@ final class AgentActivityModel: ObservableObject {
 
     private func extendOutsideRun(_ id: String, name: String, to signal: Date) {
         if var run = outsideRuns[id], signal.timeIntervalSince(run.last) <= AgentPresence.window {
-            run.last = max(run.last, signal)
+            guard signal > run.last else { return }
+            let cal = calendar()
+            let previousMinute = cal.dateInterval(of: .minute, for: run.last)?.start
+            run.last = signal
             outsideRuns[id] = run
+            if cal.dateInterval(of: .minute, for: signal)?.start != previousMinute {
+                onOutsideEvidenceChanged?()
+            }
         } else {
             outsideRuns[id] = OutsideRun(name: name, start: signal, last: signal)
+            onOutsideEvidenceChanged?()
         }
     }
 
@@ -745,6 +754,7 @@ final class AgentActivityModel: ObservableObject {
             engine.record(interval(of: run, id: id))
         }
         publishState()
+        onOutsideEvidenceChanged?()
     }
 
     private func interval(of run: OutsideRun, id: String) -> AgentActivityInterval {
@@ -761,6 +771,27 @@ final class AgentActivityModel: ObservableObject {
     func liveIntervals(at moment: Date) -> [AgentActivityInterval] {
         let open = outsideRuns.filter { $0.value.last > $0.value.start }.map { interval(of: $0.value, id: $0.key) }
         return archive.anonymized(engine.intervals(at: moment) + open)
+    }
+
+    /// The timeline needs the observed portion of a run. The other surfaces'
+    /// live intervals project open work and waits all the way to the clock.
+    func storyAgentIntervals(in bounds: DateInterval) -> [AgentActivityInterval] {
+        let outside = outsideRuns.map { interval(of: $0.value, id: $0.key) }
+        var byID: [UUID: AgentActivityInterval] = [:]
+        for item in engine.closedIntervals + outside where item.start < bounds.end && item.end > bounds.start {
+            byID[item.id] = item
+        }
+        for item in archive.intervals(in: bounds) { byID[item.id] = item }
+        return Array(byID.values)
+    }
+
+    var hasOpenOutsideAgentWork: Bool { !outsideRuns.isEmpty }
+
+    var storyOutsideStarts: [AgentTimeline.Activity] {
+        outsideRuns.map { item in
+            AgentTimeline.Activity(tool: .init(adapterID: item.key), kind: .working,
+                                   start: item.value.start, end: nil, ongoing: true)
+        }.sorted { ($0.start, $0.tool.adapterID) < ($1.start, $1.tool.adapterID) }
     }
 
     /// Samples on the existing presence tick, during a session or outside
@@ -998,7 +1029,8 @@ final class AgentActivityModel: ObservableObject {
         let nextWorking = engine.workingItems
         let nextToday = accounting(on: now())
 
-        var changed = false
+        var changed = publishedArchiveRevision != archive.revision
+        publishedArchiveRevision = archive.revision
         if attentionItems != nextAttention {
             attentionItems = nextAttention
             changed = true
