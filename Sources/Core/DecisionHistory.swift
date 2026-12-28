@@ -215,6 +215,23 @@ final class DecisionHistory {
         return Self.owing(document.owed, adding: finished) ?? []
     }
 
+    /// The summaries owed to `records` and not known to be saved yet (nil: it is to keep none), for reading alone.
+    /// A step names its record and carries the whole summary, so unlike `owed(in:)` this answers while the
+    /// history may be missing other records.
+    func owedSummaries(of records: [UUID], in archive: SessionArchive) -> [UUID: SessionActivityShape?] {
+        guard !owedRecordIDs.isDisjoint(with: records) else { return [:] }
+        var work = document.owed ?? []
+        if let pending = document.pending, let owed = pending.owed,
+           pending.added.allSatisfy({ archive.records.contains($0) }) { work += owed }
+        var summaries: [UUID: SessionActivityShape?] = [:]
+        for step in work.flatMap(\.steps) {
+            if case .summary(let record, let shape) = step, records.contains(record) {
+                summaries.updateValue(shape, forKey: record)
+            }
+        }
+        return summaries
+    }
+
     /// The sidecar entries that work still owed must not outlive: retention keeps them.
     var owedRecordIDs: Set<UUID> {
         (document.owed ?? []).reduce(into: Set(document.pending?.owed?.flatMap(\.recordIDs) ?? [])) {

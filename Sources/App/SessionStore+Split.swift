@@ -21,8 +21,10 @@ extension SessionStore {
             publishCorrectionError("That moment is not inside this session's work, so it can't be split there.")
             return false
         }
-        let done = engine.splitRecord(id: recordID, at: moment, tail: choice, tailID: tailID,
-                                      owing: owedWork(cutSteps(of: record, into: cut, at: moment)))
+        let done = rejudgingClosedGoals(of: [record]) {
+            engine.splitRecord(id: recordID, at: moment, tail: choice, tailID: tailID,
+                               owing: owedWork(cutSteps(of: record, into: cut, at: moment)))
+        }
         let landed = done || engine.archive.records.contains { $0.id == tailID }
         return finishRestructure(done: done, landed: landed,
                                  retry: .split(threadID: record.threadID, recordID: recordID, at: moment,
@@ -49,7 +51,9 @@ extension SessionStore {
         guard !waitsForOwedWork(on: [pair.head.id], blocked: blocked) else { return false }
         let steps = [powerStep(head: pair.head.id, tail: pair.tail, toTail: false)]
             + joinSteps(head: pair.head, tail: pair.tail, keepingHead: true)
-        let done = engine.mergeRecords(head: pair.head.id, tail: tailID, owing: owedWork(steps))
+        let done = rejudgingClosedGoals(of: [pair.head, pair.tail]) {
+            engine.mergeRecords(head: pair.head.id, tail: tailID, owing: owedWork(steps))
+        }
         let landed = done || !engine.archive.records.contains { $0.id == tailID }
         return finishRestructure(done: done, landed: landed,
                                  retry: .merge(threadID: pair.head.threadID, tailID: tailID))
@@ -133,8 +137,17 @@ extension SessionStore {
             [powerStep(head: parts.head, tail: parts.tail, toTail: state.restructure == .merge)]
                 + undoSummarySteps(of: state, parts: parts)
         } ?? []
-        let done = engine.commitCorrection(before: before, removing: out, adding: back, fields: corrections.filter { $0.id != state.id },
-                                           owing: owedWork(steps) + owedForgetting(state))
+        // Removing or logging a session changes no category, so a closed day keeps its verdict then, and on Undo.
+        let refiled: [SessionRecord]
+        switch state.restructure {
+        case .split?, .merge?, .rewrite?: refiled = back + out
+        case .removal?, .addition?, nil: refiled = []
+        }
+        let done = rejudgingClosedGoals(of: refiled) {
+            engine.commitCorrection(before: before, removing: out, adding: back,
+                                    fields: corrections.filter { $0.id != state.id },
+                                    owing: owedWork(steps) + owedForgetting(state))
+        }
         let landed = done || (state.restructure == .addition
             ? out.allSatisfy { !engine.archive.records.contains($0) }
             : back.allSatisfy { engine.archive.records.contains($0) })
