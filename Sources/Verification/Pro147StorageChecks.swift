@@ -1117,9 +1117,19 @@ enum Pro147StorageChecks: CheckSuite {
         }
     }
 
+    /// `folder` as this build knows iCloud Drive: the App Store app sees only its own container's Documents.
+    private static func iCloudDrive(at folder: URL) -> URL {
+        #if MAS_BUILD
+        let container = DataBackup.iCloudContainerIdentifier.replacingOccurrences(of: ".", with: "~")
+        return folder.appendingPathComponent(container, isDirectory: true).appendingPathComponent("Documents", isDirectory: true)
+        #else
+        return folder
+        #endif
+    }
+
     private static func iCloudFolders() -> [String] {
         var problems: [String] = []
-        let cloud = folder(), data = folder()
+        let cloud = iCloudDrive(at: folder()), data = folder()
         let other = cloud.appendingPathComponent("Office", isDirectory: true)
         let inTeam = cloud.appendingPathComponent(SharingWorkspace.teamFolderName, isDirectory: true)
         for url in [other, inTeam] { try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
@@ -1177,7 +1187,7 @@ enum Pro147StorageChecks: CheckSuite {
             let one = detail(["2026-10-05"])
             expect(one.contains("5 October") && !one.contains("–"), "one day reads “\(one)”", &problems)
             // The folder may be shared already, and Daybook cannot see that.
-            let cloud = SharingWorkspaceModel.whoCanRead(DataBackup.iCloudDriveRoot.path)
+            let cloud = SharingWorkspaceModel.whoCanRead(iCloudDrive(at: DataBackup.iCloudDriveRoot).path)
             expect(cloud.contains("already shared with") && !cloud.contains("Only you")
                    && !SharingWorkspaceModel.whoCanRead(folder().path).contains("iCloud"), "the text on who can read a summary is wrong", &problems)
             return problems

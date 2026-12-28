@@ -6,7 +6,7 @@ name: Release build
 on:
   push:
     branches: [main]
-    paths: [build.sh]
+    paths: [build.sh, .github/workflows/release-build.yml]
   pull_request:
     paths: [build.sh, .github/workflows/release-build.yml]
   workflow_dispatch:

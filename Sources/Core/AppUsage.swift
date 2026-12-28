@@ -136,8 +136,10 @@ struct AppUsageSnapshot {
     }
 
     /// How many times the span index was built. Verification reads it to prove
-    /// that asking about a month of days walks the history once.
-    var spanIndexBuildCount: Int { spanIndex.builds }
+    /// that asking about a month of days walks the history once. Out of line,
+    /// like `spanEdges`: in an optimised Swift 6.4 build a caller that made the
+    /// view itself read 0 here after asking about 110 days.
+    @inline(never) var spanIndexBuildCount: Int { spanIndex.builds }
 
     init(archive: AppUsageArchive, tracker: AppUsageTracker? = nil) {
         let overlay = tracker?.usageOverlaySessions() ?? []
@@ -300,6 +302,7 @@ struct AppUsageSnapshot {
         return touchingLive.isEmpty ? stored : (stored + touchingLive).sorted()
     }
 
+    @inline(never)
     private func spanEdges(leavingOut live: Set<Int>) -> (latestEnds: [Date], earliestStarts: [Date]) {
         if let edges = spanIndex.edges { return edges }
         var latestEnds: [Date] = []
