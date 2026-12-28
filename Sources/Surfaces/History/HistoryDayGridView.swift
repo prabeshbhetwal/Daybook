@@ -344,6 +344,10 @@ private struct GridFlow: Layout {
     }
 
     private func frames(fitting width: CGFloat?, _ subviews: Subviews) -> [CGRect] {
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("grid.layout")
+        defer { HistoryPerformance.end("grid.layout", measurement) }
+        #endif
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         var frames: [CGRect] = []
         var y: CGFloat = 0
