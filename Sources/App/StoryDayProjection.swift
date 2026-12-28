@@ -101,6 +101,7 @@ final class StoryAgentTimelineCache {
     struct Key: Equatable {
         let bounds: DateInterval
         let sessions: Int
+        let decisions: Int
         let model: ObjectIdentifier?
         let archive: Int
         let working: [AgentWorkingItem]

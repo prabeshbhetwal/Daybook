@@ -95,7 +95,8 @@ enum AgentTimeline {
         var end: Date { ranges.last?.end ?? start }
         var duration: TimeInterval? { ranges.isEmpty ? nil : ranges.reduce(0) { $0 + $1.duration } }
         var id: String {
-            "agent-\(tool.adapterID)-\(kind.waitKind?.rawValue ?? "work")-\(start.timeIntervalSince1970)"
+            let certainty = ranges.isEmpty && !ongoing ? "-unknown" : ""
+            return "agent-\(tool.adapterID)-\(kind.waitKind?.rawValue ?? "work")-\(start.timeIntervalSince1970)\(certainty)"
         }
     }
 
@@ -177,12 +178,14 @@ enum AgentTimeline {
                         grouped.append(Run(tool: tool, kind: kind, start: range.start, ranges: [range]))
                     }
                 }
-                // Point marks can arrive more than once from parallel hooks.
-                // A confirmed interval with the same start already proves it.
+                // Parallel runs can share a tool and start, but one confirmed
+                // end cannot establish another run's unobserved end.
                 for (start, marks) in Dictionary(grouping: pieces.filter { $0.end == nil }, by: \.start) {
-                    let ongoing = marks.contains(where: \.ongoing)
-                    if ongoing || !grouped.contains(where: { $0.ranges.contains { $0.holds(start) } }) {
-                        grouped.append(Run(tool: tool, kind: kind, start: start, ranges: [], ongoing: ongoing))
+                    if marks.contains(where: \.ongoing) {
+                        grouped.append(Run(tool: tool, kind: kind, start: start, ranges: [], ongoing: true))
+                    }
+                    if marks.contains(where: { !$0.ongoing }) {
+                        result.append(Run(tool: tool, kind: kind, start: start, ranges: []))
                     }
                 }
                 // A live mark and a confirmed run can start at the same time.

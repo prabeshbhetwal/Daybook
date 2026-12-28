@@ -39,6 +39,7 @@ extension SessionStore {
         let liveOutside = bounds.holds(moment) && model?.hasOpenOutsideAgentWork == true
         let key = StoryAgentTimelineCache.Key(
             bounds: bounds, sessions: evidenceRevision.sessions,
+            decisions: engine.decisionHistoryRevision,
             model: model.map(ObjectIdentifier.init), archive: model?.archive.revision ?? 0,
             working: working, waiting: waiting,
             minute: running != nil || liveOutside ? Int(floor(moment.timeIntervalSince1970 / 60)) : nil,
@@ -77,8 +78,11 @@ extension SessionStore {
                                                       worked: worked, lane: lane))
             }
             let window = (start: bounds.start, end: bounds.end)
+            // A saved decision is drawn in place of its record, without a
+            // session card that could disclose the connected work.
+            let decisionRecords = Set(engine.awayDecisions.compactMap { $0.insertedRecord?.id })
             for record in engine.archive.records where !record.workType.isBreak
-                && record.end > bounds.start && record.start < bounds.end {
+                && record.end > bounds.start && record.start < bounds.end && !decisionRecords.contains(record.id) {
                 let lane = record.agentLane ?? []
                 if !lane.isEmpty || !activity.isEmpty {
                     append(id: record.id, start: record.start, end: record.end,

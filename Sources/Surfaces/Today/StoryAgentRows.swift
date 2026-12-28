@@ -98,9 +98,7 @@ struct StoryAgentStrip: View {
             }
             GridRow {
                 Text("Agent")
-                lane(detail.agent, tint: StoryStyle.focus, label: "Agent", markers: detail.tools.filter {
-                    $0.kind.isWait || $0.duration == nil || $0.ongoing
-                })
+                lane(detail.agent, tint: StoryStyle.focus, label: "Agent", markers: markers)
             }
         }
         .font(Tokens.Typography.caption)
@@ -119,12 +117,7 @@ struct StoryAgentStrip: View {
                 ForEach(ranges, id: \.start) { range in
                     let start = x(range.start, width: width)
                     let length = max(1.zoomed, x(range.end, width: width) - start)
-                    let names = label == "Agent" ? detail.tools.filter { tool in
-                        !tool.kind.isWait && tool.ranges.contains {
-                            $0.end > range.start && $0.start < range.end
-                        }
-                    }.map(\.tool.name) : []
-                    let name = names.isEmpty ? label : Array(Set(names)).sorted().joined(separator: ", ")
+                    let name = label == "Agent" ? agentLabel(for: range) : label
                     let time = Tokens.timeRange(range.start, range.end)
                     Capsule()
                         .fill(tint)
@@ -157,14 +150,24 @@ struct StoryAgentStrip: View {
         return width * CGFloat(min(1, max(0, share)))
     }
 
+    private var markers: [AgentTimeline.Run] {
+        detail.tools.filter { $0.kind.isWait || $0.duration == nil || $0.ongoing }
+    }
+
+    private func agentLabel(for range: DateInterval) -> String {
+        let names = detail.tools.filter { tool in
+            !tool.kind.isWait && tool.ranges.contains { $0.end > range.start && $0.start < range.end }
+        }.map(\.tool.name)
+        return names.isEmpty ? "Agent" : Set(names).sorted().joined(separator: ", ")
+    }
+
     private var spoken: String {
         let human = detail.you.map { Tokens.timeRange($0.start, $0.end) }
-        let agent = detail.agent.map { Tokens.timeRange($0.start, $0.end) }
         var parts: [String] = []
         if !human.isEmpty { parts.append("You, " + human.joined(separator: ", ")) }
-        if !agent.isEmpty { parts.append("Agent, " + agent.joined(separator: ", ")) }
+        parts += detail.agent.map { agentLabel(for: $0) + ", " + Tokens.timeRange($0.start, $0.end) }
         if detail.hasDeclaredWork { parts.append("Includes time you handed off") }
-        parts += detail.tools.map(\.storySpoken)
+        parts += markers.map(\.storySpoken)
         return parts.joined(separator: ". ")
     }
 }

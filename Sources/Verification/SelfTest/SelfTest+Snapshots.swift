@@ -53,7 +53,7 @@ extension SelfTest {
                 .askEmpty, .askAnswered, .askFailed, .askStopped, .askGoals, .askPanelStory, .askPanelHistory, .askPanelGoals,
                 .reviewNotes, .reviewNotesHistory,
                 .storyDay, .storyDayEntry,
-                .storyShape, .storyMeeting, .storyLive, .storyDecision, .storyReport, .storyNameSuggestion,
+                .storyShape, .storyMeeting, .storyLive, .storyAgents, .storyDecision, .storyReport, .storyNameSuggestion,
                 .storyNameSuggestionEarlier, .welcomeOpening, .welcomeStep,
                 .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,
                 .settingsActivityRules, .settingsAppCategories, .settingsTracking, .settingsAppearance, .settingsData,

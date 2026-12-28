@@ -81,6 +81,9 @@ enum StoryAgentTimelineChecks: CheckSuite {
         expect(row?.storySpoken.contains("End unknown") == true && row?.tool.name == "Cursor"
                && row?.storySpoken.contains("private") == false && row?.id.contains("private") == false,
                "The spoken row names the tool and uncertainty without private labels, got \(row?.storySpoken ?? "")", &problems)
+        let parallel = AgentTimeline.runs([unknown, work(120, 160, tool: tool)])
+        expect(parallel.count == 2 && parallel.compactMap(\.duration) == [40],
+               "A confirmed parallel run cannot give an uncertain run an end, got \(parallel)", &problems)
         return problems
     }
 
