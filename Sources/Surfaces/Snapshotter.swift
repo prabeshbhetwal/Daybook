@@ -445,7 +445,7 @@ enum Snapshotter {
                 DailyReviewView(store: store, navigation: navigation)
             }
             .snapshotAppearance(item.appearance)
-            .frame(width: 520.zoomed, height: 870.zoomed))
+            .frame(width: 520.zoomed, height: 1_120.zoomed))
         case .awayQuick, .awayQuickFailure:
             let view = AwayQuickPanel.snapshotView(
                 away: 22 * 60,

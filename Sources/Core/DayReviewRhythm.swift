@@ -102,11 +102,10 @@ struct DayReviewRhythm: Equatable {
             return "You spent \(category.delta > 0 ? "more" : "less") time on \(category.type.displayName) than usual."
         }
         if actual.focused > 0 {
-            if let start = actual.start, let finish = actual.finish, finish > start,
-               actual.focused >= (finish - start) * 0.8, actual.focused >= 30 * 60 {
-                return "Most of the time between your first and last focus was spent in focus."
+            if let longest = actual.longest {
+                return "Your longest unbroken stretch lasted \(DurationText.precise(longest))."
             }
-            return "You recorded focus without a clear standout in the day."
+            return "Some focus was recorded without exact pause times."
         }
         return isCurrent ? "There's no focus recorded yet today." : "There was no focus recorded on this day."
     }

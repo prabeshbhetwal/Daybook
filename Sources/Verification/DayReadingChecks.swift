@@ -3,6 +3,7 @@ import Foundation
 enum DayReadingChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
         ("The rail changes from Yesterday to no card to an evening review at the recorded time", cardChanges),
+        ("The rail has its morning or evening card on the first frame", firstCardReading),
         ("The evening card updates at the minute boundary while the recorder is idle", idleCardBoundary),
         ("Day Review compares with preceding days and leaves sparse comparisons out", comparisons),
         ("The ribbon separates focus, rest, missing time and observed agent work", ribbon),
@@ -45,6 +46,24 @@ enum DayReadingChecks: CheckSuite {
             let sparse = Snapshotter.dayReadingStore(for: .dailyReviewSparse).dailyReviewSnapshot()
             expect(!sparse.rhythm.hasHistory && sparse.rhythm.pairs.isEmpty,
                    "a single earlier day supplied pairs", &problems)
+            return problems
+        }
+    }
+
+    private static func firstCardReading() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let morning = Snapshotter.dayReadingStore(for: .storyBriefing)
+            let yesterday = TodayBriefing(store: morning, openReview: { _ in }).visibleReading
+            expect(yesterday?.yesterday != nil && yesterday?.ribbon != nil && yesterday?.goal != nil,
+                   "the empty morning frame omitted Yesterday's picture", &problems)
+            let noon = Snapshotter.dayReadingStore(for: .storyDayMidday)
+            expect(TodayBriefing(store: noon, openReview: { _ in }).visibleReading == nil,
+                   "the midday frame added a recap card", &problems)
+            let evening = Snapshotter.dayReadingStore(for: .storyDayEvening)
+            let today = TodayBriefing(store: evening, openReview: { _ in }).visibleReading
+            expect(today?.date == evening.periodCalendar.startOfDay(for: evening.now()) && today?.yesterday == nil,
+                   "the evening frame omitted the current day's recap", &problems)
             return problems
         }
     }

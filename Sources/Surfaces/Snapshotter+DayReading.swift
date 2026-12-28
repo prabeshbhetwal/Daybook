@@ -63,7 +63,8 @@ extension Snapshotter {
             }
         }
         let store = SessionStore(engine: engine, schedulesTicker: false, now: { moment })
-        store.usage = usage
+        store.attach(tracker: AppUsageTracker(archive: usage, ownBundleID: FocusConstants.bundleIdentifier,
+                                              idle: .disabled, now: { moment }), usage: usage)
         if let openStep {
             _ = store.changeNextStep(.save("Ask for the revised elevation notes"), for: openStep.id, expecting: nil)
             store.beginNoteEditing(for: openStep.id)

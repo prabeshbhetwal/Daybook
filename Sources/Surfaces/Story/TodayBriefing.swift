@@ -8,13 +8,20 @@ struct TodayBriefing: View {
     @State private var reading: TodayCardReading?
     @State private var lastCause: TodayCardReading.Cause?
 
+    /// The first frame already knows which card belongs here. Later clock
+    /// and evidence changes update the cached reading.
+    var visibleReading: TodayCardReading? {
+        lastCause == nil ? store.todayCardReading() : reading
+    }
+
     var body: some View {
         Group {
-            if let reading {
+            if let reading = visibleReading {
                 if let yesterday = reading.yesterday {
                     YesterdayNotice(ribbon: reading.ribbon, goal: reading.goal, headline: reading.headline,
                                     onReview: { openReview(yesterday.start) }, onDismiss: {
                         store.dismissYesterdayNote(yesterday)
+                        lastCause = TodayCardReading.cause(store: store)
                         self.reading = nil
                     })
                     .id(yesterday.id)
