@@ -64,7 +64,7 @@ extension SelfTest {
                 .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory,
                 .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .projects, .agentHistory,
                 .syncAndSharing, .storyArrangeCards, .storyBriefing, .workPatternsEmpty, .historyRail,
-                .storyDayMidday, .storyDayEvening, .dailyReviewPast, .dailyReviewSparse
+                .storyDayMidday, .storyDayEvening, .dailyReviewPast, .dailyReviewSparse, .dailyReviewNarrow
             ]
 
             expect(SnapshotScenario.allCases == required,

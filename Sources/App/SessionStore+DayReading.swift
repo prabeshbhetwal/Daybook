@@ -130,7 +130,16 @@ extension SessionStore {
             return [DayRibbon.Segment(span: span, kind: kind, title: title, target: item.id)]
         case .pending(let span), .decision(_, let span):
             guard let clipped = bounds.intersection(with: span), clipped.duration > 0 else { return [] }
-            if case .decision(let receipt, _) = item, receipt.decision == .mergeTime { return [] }
+            if case .decision(let receipt, _) = item, receipt.decision == .mergeTime {
+                guard let id = receipt.insertedRecord?.id, let record = records[id], record.countsAsFocus,
+                      record.end > record.start,
+                      let recorded = DateInterval(start: record.start, end: record.end).intersection(with: clipped)
+                else { return [] }
+                return AgentLane.subtracting(record.exactPausedSpans ?? [], from: [recorded]).map {
+                    DayRibbon.Segment(span: $0, kind: .focus(record.workType),
+                                      title: record.workType.sessionTitle(named: record.name), target: item.id)
+                }
+            }
             let title: String
             if case .decision(let receipt, _) = item, receipt.decision == .tookBreak { title = "Break" }
             else { title = "Time away" }
@@ -180,8 +189,9 @@ extension SessionStore {
             sample.byCategory[type, default: 0] += focused
             let pieces = pauses == nil && focused < clip.duration - 1
                 ? [] : AgentLane.subtracting(pauses ?? [], from: [clip])
-            let longest = pieces.map(\.duration).max() ?? 0
-            sample.longest = max(sample.longest, longest)
+            if let longest = pieces.map(\.duration).max() {
+                sample.longest = max(sample.longest ?? 0, longest)
+            }
             ranges[thread, default: []] += pieces
         }
         for record in records where record.end > max(record.start, bounds.start) && record.start < bounds.end {

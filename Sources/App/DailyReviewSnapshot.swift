@@ -118,7 +118,6 @@ enum DailyReviewNextAction: Equatable, Identifiable {
 struct DailyReviewSnapshot: Equatable {
     let day: Date
     let figuresLine: String
-    let recap: DayRecap?
     let sessionRunning: Bool
     /// A live away question is waiting. Historical unanswered receipts do
     /// not set this, so they leave next actions available.

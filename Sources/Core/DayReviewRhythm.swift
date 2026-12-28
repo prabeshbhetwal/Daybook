@@ -3,7 +3,7 @@ import Foundation
 struct DayReviewRhythm: Equatable {
     struct Sample: Equatable {
         var byCategory: [WorkType: TimeInterval] = [:]
-        var longest: TimeInterval = 0
+        var longest: TimeInterval?
         var switches: Double?
         var start: TimeInterval?
         var finish: TimeInterval?
@@ -64,12 +64,9 @@ struct DayReviewRhythm: Equatable {
 
     var pairs: [Pair] {
         guard hasHistory, actual.focused > 0 else { return [] }
-        var result = [
-            Pair(measure: .focus, actual: actual.focused, usual: earlier.map(\.focused).median),
-            Pair(measure: .longest, actual: actual.longest, usual: earlier.map(\.longest).median)
-        ]
+        var result = [Pair(measure: .focus, actual: actual.focused, usual: earlier.map(\.focused).median)]
         let fields: [(Pair.Measure, KeyPath<Sample, TimeInterval?>)] = [
-            (.switches, \.switches), (.start, \.start), (.finish, \.finish)
+            (.longest, \.longest), (.switches, \.switches), (.start, \.start), (.finish, \.finish)
         ]
         for (measure, key) in fields {
             if let observed = actual[keyPath: key], let baseline = usual(key) {
@@ -94,7 +91,8 @@ struct DayReviewRhythm: Equatable {
     func headline(accomplishment: String?, firstGoalThisWeek: Bool, isCurrent: Bool) -> String {
         if let accomplishment { return "You recorded an accomplishment: \(accomplishment)." }
         if firstGoalThisWeek { return "You reached a focus goal for the first time this week." }
-        if hasHistory, actual.longest >= (earlier.map(\.longest).max() ?? 0) + 60 {
+        if let longest = actual.longest, usual(\.longest) != nil,
+           longest >= (earlier.compactMap(\.longest).max() ?? 0) + 60 {
             return "You made your longest unbroken focus stretch in the past fortnight."
         }
         if let start = actual.start, let usualStart = usual(\.start), start <= usualStart - 45 * 60 {

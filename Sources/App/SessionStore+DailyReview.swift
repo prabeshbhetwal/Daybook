@@ -31,7 +31,6 @@ extension SessionStore {
         return DailyReviewSnapshot(
             day: day,
             figuresLine: hasFocus ? dailyReviewFiguresLine(projection) : "",
-            recap: hasFocus ? noteRecap(for: notePlace(forDayContaining: day), projection: projection) : nil,
             sessionRunning: current && !pending && (sessions.contains(where: \.isRunning) || engine.state != .idle),
             pendingAway: pending,
             dayIsCurrent: current,
@@ -51,7 +50,7 @@ extension SessionStore {
             openSteps: steps.open,
             completedSteps: steps.completed,
             agents: DailyReviewAgents(
-                yours: max(0, projection.focused - sessions.reduce(0) { $0 + $1.agent - $1.together }),
+                yours: sessions.reduce(0) { $0 + max(0, $1.worked - $1.agent + $1.together) },
                 agents: sessions.reduce(0) { $0 + $1.agent },
                 together: sessions.reduce(0) { $0 + $1.together }))
     }
@@ -193,10 +192,16 @@ extension SessionStore {
     private func dailyReviewUnanswered(on day: Date, sessions: [DaySession],
                                        naming: [DaySession], calendar: Calendar) -> [DailyReviewUnanswered] {
         var items: [DailyReviewUnanswered] = []
-        if calendar.isDate(day, inSameDayAs: now()), hasUnresolvedAwayDecision {
-            let range = engine.pendingAwayRange ?? pendingAwayRange
+        let pendingRange = (engine.pendingAwayRange ?? pendingAwayRange).map {
+            DateInterval(start: $0.start, end: max($0.start, $0.end))
+        }
+        let localPendingRange = pendingRange.flatMap { range in
+            calendar.dateInterval(of: .day, for: day)?.intersection(with: range)
+        }
+        if hasUnresolvedAwayDecision,
+           calendar.isDate(day, inSameDayAs: now()) || (localPendingRange?.duration ?? 0) > 0 {
             let detail: String
-            if let range {
+            if let range = localPendingRange ?? pendingRange {
                 detail = "\(Tokens.timeRange(range.start, range.end)) is waiting for an answer."
             } else if let away = pendingAway {
                 detail = "\(DurationText.compact(away)) away is waiting for an answer."
@@ -209,7 +214,7 @@ extension SessionStore {
                 title: "Answer what happened while you were away",
                 detail: detail,
                 link: .story,
-                visibleRange: range))
+                visibleRange: localPendingRange))
         }
         for receipt in engine.awayDecisions where !receipt.isResolved {
             guard dailyReviewDayOverlaps(receipt.range, day: day, calendar: calendar) else { continue }

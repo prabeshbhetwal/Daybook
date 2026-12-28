@@ -22,7 +22,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
 
     case workPatterns, workPatternsDetails, workPatternsSparse, dailyReview, projects, agentHistory, syncAndSharing
     case storyArrangeCards, storyBriefing, workPatternsEmpty, historyRail
-    case storyDayMidday, storyDayEvening, dailyReviewPast, dailyReviewSparse
+    case storyDayMidday, storyDayEvening, dailyReviewPast, dailyReviewSparse, dailyReviewNarrow
 
     var id: String { rawValue }
 
@@ -34,6 +34,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .dailyReview: return "Day Review — today compared with recent days"
         case .dailyReviewPast: return "Day Review — a past day"
         case .dailyReviewSparse: return "Day Review — too little history"
+        case .dailyReviewNarrow: return "Day Review — stacked columns"
         case .storyDayMidday: return "Today — midday with no recap card"
         case .storyDayEvening: return "Today — the evening recap"
         case .projects: return "Projects — project history"
@@ -158,7 +159,8 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision, .focusSaveFailure,
              .focusAutomatic, .focusOnBreak, .focusAgentLane, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
             return [.minimum, .comfortable, .popover]
-        case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases:
+        case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
+             .dailyReviewNarrow:
             return [.compact]
         default:
             return isReviewCard ? [.compact] : [.minimum, .comfortable]
@@ -193,7 +195,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
              .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory, .syncAndSharing:
             return .settings
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
-             .storyOrigin, .storySplit, .storyAI:
+             .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow:
             return nil
         }
     }
@@ -436,6 +438,14 @@ enum Snapshotter {
     private static func compactSurface(for item: SnapshotRender) -> AnyView {
         let reference = Date(timeIntervalSince1970: 1_700_000_000)
         switch item.scenario {
+        case .dailyReviewNarrow:
+            let store = dayReadingStore(for: .dailyReview)
+            let navigation = MainWindowModel(store: store)
+            return AnyView(StorySheet(title: "Review Day", onClose: {}) {
+                DailyReviewView(store: store, navigation: navigation)
+            }
+            .snapshotAppearance(item.appearance)
+            .frame(width: 520.zoomed, height: 870.zoomed))
         case .awayQuick, .awayQuickFailure:
             let view = AwayQuickPanel.snapshotView(
                 away: 22 * 60,

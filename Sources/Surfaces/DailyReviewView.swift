@@ -34,13 +34,6 @@ struct DailyReviewView: View {
                         writingColumn(review)
                     }
                 }
-                HStack {
-                    Spacer(minLength: 0)
-                    Button("Finish", action: onFinish)
-                        .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
-                        .focused($finishFocused)
-                        .help("Close Day Review")
-                }
             }
             .padding(Tokens.Space.xl)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -49,6 +42,16 @@ struct DailyReviewView: View {
         .zoomRoot()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Day Review")
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button("Finish", action: onFinish)
+                .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                .focused($finishFocused)
+                .help("Close Day Review")
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, Tokens.Space.xl)
+                .padding(.vertical, Tokens.Space.s)
+                .background(StoryStyle.canvas)
+        }
         .onAppear { finishFocused = true }
         .transformPreference(OpenInlineFormKey.self) { form in
             if renaming != nil && form == nil {
@@ -98,7 +101,7 @@ struct DailyReviewView: View {
                 }
                 ForEach(review.notes) { note in
                     VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                        Button(note.sessionTitle) { openNote(note, on: review.day) }
+                        Button(note.sessionTitle) { openNote(note) }
                             .buttonStyle(StoryLinkStyle())
                             .help("Open the session for this note")
                         Text(note.text).font(Tokens.Typography.body)
@@ -145,7 +148,7 @@ struct DailyReviewView: View {
         }
     }
 
-    private func openNote(_ note: DailyReviewNote, on day: Date) {
+    private func openNote(_ note: DailyReviewNote) {
         onLeave?()
         navigation.openReport(for: note.session)
     }

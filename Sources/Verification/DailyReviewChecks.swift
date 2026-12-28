@@ -36,7 +36,7 @@ enum DailyReviewChecks: CheckSuite {
     ]
 
     static let comparisonAndNamingTests: [(String, () -> [String])] = [
-        ("Today's review compares logged focus at the same local time, including late starts", byNow),
+        ("Today's note recap compares logged focus at the same local time, including late starts", byNow),
         ("Review names only completed ten-minute stretches, even in a joined row", namingStretches),
     ]
 
@@ -67,21 +67,21 @@ enum DailyReviewChecks: CheckSuite {
                                            pausedSpans: pause > 0 ? [DateInterval(start: start, duration: pause)] : [])
                 expect(engine.archive.append(record) == nil, "could not seed earlier focus", &problems)
                 if index < 2 {
-                    expect(store.dailyReviewSnapshot().recap?.delta == nil, "too few days supplied a comparison", &problems)
+                    let place = store.notePlace(forDayContaining: clock.value)
+                    expect(store.noteRecap(for: place)?.delta == nil, "too few days supplied a comparison", &problems)
                 }
             }
             let place = store.notePlace(forDayContaining: clock.value)
             let day = store.storyDayProjection(on: clock.value, calendar: calendar)
             expect(day.focused == 1_200 && day.goalCredit == 0, "fixture did not separate log and credit", &problems)
-            let delta = store.dailyReviewSnapshot().recap?.delta
+            let delta = store.noteRecap(for: place)?.delta
             expect(delta?.text == "10m above your typical 10m logged by now" && delta?.isAbove == true,
                    "expected logged focus by now, got \(String(describing: delta))", &problems)
-            expect(store.noteRecap(for: place)?.delta == delta, "recap and review differ", &problems)
             engine.stop()
             guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: clock.value) else { return }
             clock.value = tomorrow
             store.refresh()
-            let finished = store.dailyReviewSnapshot(on: place.start).recap?.delta
+            let finished = store.noteRecap(for: place)?.delta
             expect(finished?.text == "40m below your typical 1h logged",
                    "finished day lost its full comparison: \(String(describing: finished))", &problems)
         }
