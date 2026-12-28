@@ -192,8 +192,9 @@ enum StoryAgentTimelineChecks: CheckSuite {
         expect(groups.first?.ranges == [interval(10, 25), interval(36, 41), interval(46, 50)]
                && groups.first?.duration == 24,
                "Overlap, unrecorded gaps, waits and the unknown end add no work, got \(groups.first?.ranges ?? [])", &problems)
-        expect(groups.first?.lanes.flatMap(\.marks).count == 2,
-               "The wait and the unknown start remain in their own lanes, got \(groups.first?.lanes ?? [])", &problems)
+        let marks = groups.first?.lanes.flatMap(\.marks) ?? []
+        expect(marks.count == 2 && marks.first(where: { $0.kind.isWait })?.ranges == [interval(40, 44)],
+               "The wait keeps its observed range and the uncertain start remains a point, got \(marks)", &problems)
         let separated = AgentTimeline.groups(AgentTimeline.runs(activities), bridge: 12, avoiding: [interval(29, 31)])
         expect(separated.count == 2 && separated.first?.end == at(25),
                "A session keeps the groups on its two sides apart, got \(separated)", &problems)

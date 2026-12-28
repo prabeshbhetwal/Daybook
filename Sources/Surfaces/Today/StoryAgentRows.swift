@@ -64,8 +64,8 @@ extension AgentTimeline.Participation {
         let names = participants.map(\.name).joined(separator: ", ")
         let waiting = AgentTimeline.orderedTools(tools.filter { $0.kind.isWait }.map(\.tool))
             .map(\.name).joined(separator: ", ")
-        let people = names.isEmpty ? start : "\(start). Tools: \(names)"
-        return waiting.isEmpty ? people : "\(people). Waiting: \(waiting)"
+        let people = names.isEmpty ? start : "\(start). Tools were \(names)"
+        return waiting.isEmpty ? people : "\(people). Agents waiting were \(waiting)"
     }
 }
 
@@ -150,7 +150,8 @@ struct StoryAgentGroupCard: View {
                                 }
                                 .frame(maxWidth: 120.zoomed, alignment: .leading)
                                 StoryAgentTrack(bounds: bounds, ranges: lane.work, tint: StoryStyle.focus,
-                                                label: { _ in lane.tool.name }, markers: lane.marks)
+                                                label: { _ in lane.tool.name }, markers: lane.marks,
+                                                showsWaitRanges: true)
                             }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(group.runs.filter { $0.tool == lane.tool }
@@ -241,6 +242,7 @@ private struct StoryAgentTrack: View {
     let tint: Color
     let label: (DateInterval) -> String
     let markers: [AgentTimeline.Run]
+    var showsWaitRanges = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -260,6 +262,22 @@ private struct StoryAgentTrack: View {
                         .contentShape(Rectangle())
                         .timingTip(name, time)
                         .offset(x: min(start, max(0, width - length)))
+                }
+                if showsWaitRanges {
+                    ForEach(markers.filter { $0.kind.isWait }) { wait in
+                        ForEach(wait.ranges, id: \.start) { range in
+                            let start = x(range.start, width: width)
+                            let length = x(range.end, width: width) - start
+                            Capsule()
+                                .strokeBorder(StoryStyle.supportingInk,
+                                              style: StrokeStyle(lineWidth: 1, dash: [2.zoomed, 2.zoomed]))
+                                .frame(width: length, height: 6.zoomed)
+                                .frame(height: 15.zoomed)
+                                .contentShape(Rectangle())
+                                .timingTip(wait.tool.name, wait.storySpoken)
+                                .offset(x: start)
+                        }
+                    }
                 }
                 ForEach(markers) { run in
                     Image(systemName: run.kind.isWait ? "pause.circle.fill"
