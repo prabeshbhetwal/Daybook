@@ -227,9 +227,9 @@ enum SettingsHelpText {
             only 20 minutes ends the run.
             """),
         HelpEntry("Celebrate milestones", """
-            Short notes mark moments such as reaching your daily goal, a new streak record, focus with \
-            music playing or the end of a long video. They wait while you are in a call. Off, they no \
-            longer appear.
+            Daybook marks a new medal or a reached daily goal with a short celebration. These moments \
+            wait until your session and any call are over. When off, Daybook still keeps your earned medals \
+            in Awards.
             """)
     ]
 

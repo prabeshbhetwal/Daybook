@@ -30,7 +30,7 @@ extension SettingsGroups {
                                  options: FocusConstants.streakMinimumOptions)
             }
             rowDivider
-            toggleRow("Celebrate milestones", detail: "Goal, streak, pace, and time with music or video.", isOn: $model.rewardsEnabled)
+            toggleRow("Celebrate milestones", detail: "When off, medals and goals are still recorded without a celebration.", isOn: $model.rewardsEnabled)
         }
     }
 

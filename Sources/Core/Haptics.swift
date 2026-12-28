@@ -94,7 +94,7 @@ struct HapticPulseStep: Equatable {
 /// completed; for your information or confirming an action, damp state
 /// change; a small step under your hand, subtle collision.
 enum HapticMoment: CaseIterable, Equatable {
-    case breakDue, breakOver, awayQuestion, goalReached, notice, sessionToggled, zoomStep, tileDropped
+    case breakDue, breakOver, awayQuestion, goalReached, notice, sessionToggled, zoomStep, tileDropped, awardEarned
 
     /// The daily goal has its own pulse; every other reward is a notice.
     init(reward: RewardKind) {
@@ -108,7 +108,7 @@ enum HapticMoment: CaseIterable, Equatable {
         switch self {
         case .breakDue, .breakOver, .awayQuestion, .goalReached, .notice:
             return true
-        case .sessionToggled, .zoomStep, .tileDropped:
+        case .sessionToggled, .zoomStep, .tileDropped, .awardEarned:
             return false
         }
     }
@@ -118,14 +118,14 @@ enum HapticMoment: CaseIterable, Equatable {
         case .breakDue, .breakOver, .awayQuestion: return MouseWaveform.happyAlert
         case .goalReached: return MouseWaveform.completed
         case .notice, .sessionToggled: return MouseWaveform.dampStateChange
-        case .zoomStep, .tileDropped: return MouseWaveform.subtleCollision
+        case .zoomStep, .tileDropped, .awardEarned: return MouseWaveform.subtleCollision
         }
     }
 
     var trackpadPattern: TrackpadPattern {
         switch self {
         case .zoomStep: return .levelChange
-        case .tileDropped: return .alignment
+        case .tileDropped, .awardEarned: return .alignment
         default: return .generic
         }
     }
@@ -147,6 +147,7 @@ enum HapticMoment: CaseIterable, Equatable {
 
     private func interactionWaveform(strength: HapticStrength) -> UInt8 {
         switch (self, strength) {
+        case (.awardEarned, _): return MouseWaveform.subtleCollision
         case (.sessionToggled, .subtle): return MouseWaveform.subtleCollision
         case (.sessionToggled, .medium): return MouseWaveform.dampStateChange
         case (.sessionToggled, .strong): return MouseWaveform.sharpStateChange

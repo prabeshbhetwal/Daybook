@@ -49,7 +49,7 @@ extension SelfTest {
                 .reviewHistorySelection, .historySession, .historySearch, .historyApp, .historySparse,
                 .historyFrontMonths, .historyFrontYears, .historyFrontMonth,
                 .insightsEnough, .insightsEmpty,
-                .awardsEarned, .awardsEmpty,
+                .awardsEarned, .awardsEmpty, .awardsOpened, .awardsOLED,
                 .askEmpty, .askAnswered, .askFailed, .askStopped, .askGoals, .askPanelStory, .askPanelHistory, .askPanelGoals,
                 .reviewNotes, .reviewNotesHistory,
                 .storyDay, .storyDayEntry,
@@ -78,7 +78,7 @@ extension SelfTest {
             let matrix = Set(Snapshotter.matrix)
             let appearances = SnapshotAppearance.allCases
             for scenario in required {
-                for appearance in appearances {
+                for appearance in scenario.appearances {
                     expect(matrix.contains(where: {
                         $0.scenario == scenario && $0.appearance == appearance
                     }), "\(scenario.rawValue) must render in \(appearance.rawValue)",
@@ -102,12 +102,12 @@ extension SelfTest {
             }
 
             let compactScenarios: Set<SnapshotScenario> = [
-                .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
+                .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
                 .storyOrigin, .storySplit, .storyAI
             ]
             let shellScenarios = required.filter { !compactScenarios.contains($0) }
             for scenario in shellScenarios {
-                for appearance in appearances {
+                for appearance in scenario.appearances {
                     for presentation in [SnapshotPresentation.minimum,
                                          SnapshotPresentation.comfortable] {
                         expect(matrix.contains(SnapshotRender(

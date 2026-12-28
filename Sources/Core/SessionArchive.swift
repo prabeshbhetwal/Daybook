@@ -928,12 +928,16 @@ final class SessionArchive {
         return best
     }
 
-    /// Focused seconds on the same weekday a week ago — nil when that day has
-    /// no records, so a comparison is never drawn against a blank.
+    /// Focused seconds by the same local time a week ago. A record later that
+    /// day cannot supply a comparison for the part of the day that's elapsed.
     func focusedSameWeekdayLastWeek() -> TimeInterval? {
         guard let then = calendar.date(byAdding: .day, value: -7, to: now()) else { return nil }
-        guard !records(on: then).isEmpty else { return nil }
-        return workSeconds(on: then)
+        let start = calendar.startOfDay(for: then)
+        let comparable = records(on: then).filter { $0.start < then && $0.end > start }
+        guard !comparable.isEmpty else { return nil }
+        return comparable.filter(\.countsAsFocus).reduce(0) { total, record in
+            total + record.workSeconds(in: (start: start, end: then))
+        }
     }
 
     /// Most-used (work type, intent) pairs from the recent window, most frequent

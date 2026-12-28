@@ -11,6 +11,8 @@ private final class RewardHUDContentModel: ObservableObject {
     @Published var detail: String = ""
     @Published var symbolName: String = "checkmark.circle.fill"
     @Published var undo: (() -> Void)?
+    @Published var medal: MedalDesign?
+    @Published var medalSettled = true
 }
 
 private struct RewardHUDView: View {
@@ -20,14 +22,37 @@ private struct RewardHUDView: View {
     let onHover: (Bool) -> Void
 
     var body: some View {
+        Group {
+            if let medal = model.medal {
+                celebration(medal)
+            } else {
+                notice
+            }
+        }
+        .frame(width: Tokens.popoverWidth, alignment: .leading)
+        .background(Tokens.Colour.surface,
+                    in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
+        .overlay(
+            RoundedRectangle(cornerRadius: Tokens.Radius.panel)
+                .strokeBorder(model.medal == nil ? Tokens.Colour.progress.opacity(0.38) : StoryStyle.line)
+        )
+        // A tap anywhere dismisses. The deepest hit-tested view receives its
+        // own tap first, keeping the notice's Undo button available.
+        .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.panel))
+        .onTapGesture(perform: onBackgroundTapped)
+        .onHover(perform: onHover)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(RewardHUD.spoken(title: model.title, detail: model.detail, hasUndo: false))
+        .accessibilityAction(.escape, onBackgroundTapped)
+        .zoomRoot()
+    }
+
+    private var notice: some View {
         HStack(alignment: .top, spacing: Tokens.Space.m) {
             Image(systemName: model.symbolName)
                 .font(Tokens.Typography.heading)
-                // The ink, not the swatch: system green on the light panel
-                // was about 2:1, under the 3:1 a meaningful symbol needs.
                 .foregroundStyle(StoryStyle.successInk)
                 .frame(width: Tokens.Space.xl)
-                // The card's label already says it.
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                 Text(model.title)
@@ -48,38 +73,43 @@ private struct RewardHUDView: View {
                 }
             }
             Spacer(minLength: 0)
-            Button(action: onBackgroundTapped) {
-                Image(systemName: "xmark")
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .frame(width: AccessibilityMetrics.minimumTargetSize,
-                           height: AccessibilityMetrics.minimumTargetSize)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.capsule))
-            .help("Dismiss")
-            .accessibilityLabel("Dismiss")
+            dismissButton
         }
         .padding(Tokens.Space.m)
-        .frame(width: Tokens.popoverWidth, alignment: .leading)
-        .background(Tokens.Colour.surface,
-                    in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.Radius.panel)
-                .strokeBorder(Tokens.Colour.progress.opacity(0.38), lineWidth: 1)
-        )
-        // A tap anywhere dismisses; the Undo button is the deepest hit-tested
-        // view at its location, so SwiftUI resolves its own tap first and this
-        // background gesture never steals it.
-        .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.panel))
-        .onTapGesture(perform: onBackgroundTapped)
-        .onHover(perform: onHover)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(DurationText.spoken(in: "\(model.title). \(model.detail)"))
-        // The panel can never be focused, but VoiceOver can still reach it
-        // by cursor; Escape is the way out of anything it has entered.
-        .accessibilityAction(.escape, onBackgroundTapped)
-        .zoomRoot()
+    }
+
+    private func celebration(_ medal: MedalDesign) -> some View {
+        VStack(spacing: Tokens.Space.s) {
+            AwardMedal(design: medal, earned: true, size: 112.zoomed)
+                .scaleEffect(model.medalSettled ? 1 : 0.88)
+            Text(model.title)
+                .font(Tokens.Typography.headline)
+                .fixedSize(horizontal: false, vertical: true)
+            if !model.detail.isEmpty {
+                Text(durations: model.detail)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(Tokens.Space.xl)
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .topTrailing) { dismissButton.padding(Tokens.Space.s) }
+    }
+
+    private var dismissButton: some View {
+        Button(action: onBackgroundTapped) {
+            Image(systemName: "xmark")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .frame(width: AccessibilityMetrics.minimumTargetSize,
+                       height: AccessibilityMetrics.minimumTargetSize)
+                .contentShape(Circle())
+        }
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.capsule))
+        .help("Dismiss")
+        .accessibilityLabel("Dismiss")
     }
 }
 
@@ -165,6 +195,7 @@ final class RewardHUD {
     /// Whether the card on screen still offers Undo. A celebration waits for
     /// it to go rather than take the Undo away with it.
     var offersUndo: Bool { model.undo != nil && !answered && !panel.ignoresMouseEvents && panel.isVisible }
+    var isVisible: Bool { panel.isVisible }
     /// Bumped on every `show`/`dismiss`. A fade-out's completion handler is
     /// scheduled up to 0.3s in the future; checking this before it acts on the
     /// panel is what stops a stale fade-out from hiding a panel that a later
@@ -228,10 +259,21 @@ final class RewardHUD {
         model.title = reward.title
         model.detail = reward.detail
         model.symbolName = reward.symbolName
+        model.medal = Self.design(for: reward)
         return RewardHUDView(model: model,
                              onUndoTapped: {},
                              onBackgroundTapped: {},
                              onHover: { _ in })
+    }
+
+    private static func design(for reward: Reward) -> MedalDesign? {
+        if let award = reward.award { return MedalDesign(award: award) }
+        return reward.kind == .goalReached ? .dailyGoal : nil
+    }
+
+    func showCelebration(_ reward: Reward) {
+        show(title: reward.title, detail: reward.detail, symbolName: reward.symbolName,
+             medal: Self.design(for: reward), undo: nil)
     }
 
     /// - Parameter duration: how long it stays up. A break prompt needs longer
@@ -239,6 +281,7 @@ final class RewardHUD {
     ///   not enough to read a reason and act on it.
     func show(title: String, detail: String, symbolName: String,
               duration: TimeInterval = FocusConstants.hudDisplaySeconds,
+              medal: MedalDesign? = nil,
               undo: (() -> Void)?) {
         generation += 1
         let thisGeneration = generation
@@ -248,31 +291,40 @@ final class RewardHUD {
         answered = false
         isHovered = false
         panel.ignoresMouseEvents = false
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let settlesMedal = medal != nil && !reduceMotion
 
         model.title = title
         model.detail = detail
         model.symbolName = symbolName
         model.undo = undo
+        model.medal = medal
+        model.medalSettled = !settlesMedal
 
         reposition()
 
         // Every call restarts the fade from invisible, so a reward that
         // replaces one still on screen gets its own clean 0.2s entrance
         // rather than an ambiguous cross-fade from wherever the old one was.
-        panel.orderFrontRegardless()
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if reduceMotion && medal == nil {
             panel.alphaValue = 1
+            panel.orderFrontRegardless()
         } else {
-            // It drops a few points from the menu bar it came from, so the
-            // moment reads as arriving rather than appearing.
             let rest = panel.frame.origin
             panel.alphaValue = 0
-            panel.setFrameOrigin(NSPoint(x: rest.x, y: rest.y + 8)) // zoom: fixed
+            if medal == nil { panel.setFrameOrigin(NSPoint(x: rest.x, y: rest.y + 8.zoomed)) }
+            panel.orderFrontRegardless()
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.2
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
                 panel.animator().alphaValue = 1
-                panel.animator().setFrameOrigin(rest)
+                if medal == nil { panel.animator().setFrameOrigin(rest) }
+            }
+        }
+        if settlesMedal {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == thisGeneration, self.panel.isVisible else { return }
+                withAnimation(.easeOut(duration: 0.28)) { self.model.medalSettled = true }
             }
         }
         Announcement.post(Self.spoken(title: title, detail: detail, hasUndo: undo != nil))
@@ -310,7 +362,7 @@ final class RewardHUD {
     /// clicked, so a listener is told where the same Undo is: the menu bar
     /// panel lists it for as long as the session runs. Not ⌘7: a rule starts
     /// the session while another app is in front, which would get the key.
-    static func spoken(title: String, detail: String, hasUndo: Bool) -> String {
+    nonisolated static func spoken(title: String, detail: String, hasUndo: Bool) -> String {
         var sentences = [title, detail].filter { !$0.isEmpty }
         if hasUndo {
             sentences.append("To undo it, open Daybook from the menu bar "
@@ -330,6 +382,12 @@ final class RewardHUD {
         dismissWorkItem = nil
         FloatingHUDStack.shared.unregister(panel)
         fadeOutAndOrderOut(generation: generation)
+    }
+
+    func dismissCelebration() {
+        guard model.medal != nil, panel.isVisible else { return }
+        dismiss()
+        panel.orderOut(nil)
     }
 
     private func handleUndo() {

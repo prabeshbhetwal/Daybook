@@ -558,7 +558,7 @@ enum Pro147AutomaticChecks: CheckSuite {
             RewardEngine(log: [:], now: { SelfTest.base }).next(for: RewardContext(
                 focusedToday: 0, sameWeekdayLastWeek: nil, streak: 0, bestStreak: 0,
                 goal: GoalProgress(goal: 14_400, achieved: 0, typical: nil),
-                endedMedia: media, musicPairing: music, isSessionRunning: false))
+                endedMedia: media, musicPairing: music))
         }
         let media = reward(media: ("Music", 1_500)), music = reward(music: FocusConstants.musicPairingDwell)
         expect(media?.title == "\(DurationText.compact(1_500)) in Music", "got \(media?.title ?? "none")", &problems)

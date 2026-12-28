@@ -44,6 +44,7 @@ extension BackupIntegrity {
         "leisure.json",
         "corrections.json",
         "ai-labels.json",
+        AwardArchive.fileName, AwardArchive.recoveryName,
         ProjectHistoryArchive.fileName, WorkPatterns.sidecarFileName,
         SharingWorkspace.sidecarFileName, SharingWorkspace.pendingFileName, SharingWorkspace.undoFileName
     ]
@@ -148,6 +149,11 @@ extension BackupIntegrity {
     private static func validateArchive(name: String, data: Data) -> ArchiveCheck {
         let decoder = JSONDecoder()
         switch name {
+        case AwardArchive.fileName, AwardArchive.recoveryName:
+            if let version = AwardArchive.version(of: data), version != 1 {
+                return .unsupported("Awards were written by a newer Daybook.")
+            }
+            return AwardArchive.decode(data) == nil ? .invalid : .ok
         case "sessions.json":
             return (try? decoder.decode([SessionRecord].self, from: data)) != nil ? .ok : .invalid
         case "app-usage.json":

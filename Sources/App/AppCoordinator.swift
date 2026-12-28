@@ -148,6 +148,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// Lazy because `RewardHUD` is main-actor isolated and this delegate is
     /// not; every access below is already on the main thread.
     @MainActor private lazy var hud = RewardHUD()
+    @MainActor private var pendingGoalMoment: (day: Date, target: TimeInterval)?
     /// Break reminders and the break-over moment, which carry buttons.
     @MainActor private lazy var breakHUD = BreakHUD()
     /// True while `breakHUD` currently shows a Pomodoro work-complete notice,
@@ -473,21 +474,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     @MainActor private func evaluateRewards(score: FocusScore, at moment: Date,
                                             usageSnapshot: AppUsageSnapshot) {
-        guard engine.store.rewardsEnabled else { return }
-
-        // Ask the cheap question first. Building the context below walks the
-        // whole archive twice and fourteen days of history besides; doing that
-        // on every app switch to discover a cooldown was already running cost
-        // real CPU in a menu-bar app that is supposed to be invisible.
-        let rewards = RewardEngine(log: engine.store.rewardLog)
-        guard !rewards.isRateLimited else { return }
-        // An automatic session's card is the one with Undo on it, and this
-        // can run in the same pass that showed it. The moment is not spent:
-        // it is offered again on a later pass.
-        guard !hud.offersUndo else { return }
-        // Enumerating every process on the machine is the most expensive thing
-        // here, so it happens after the gate, not before it.
-        updateMusicPairing(score: score, at: moment)
+        if engine.store.rewardsEnabled { updateMusicPairing(score: score, at: moment) }
+        guard let rewards = evaluateEarnedMoments(at: moment), !rewards.isRateLimited else { return }
 
         let context = RewardContext(
             focusedToday: engine.todayTotal,
@@ -502,15 +490,74 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             goal: store.goal,
             endedMedia: recentlyEndedMedia(before: moment,
                                            usage: usageSnapshot.sessions),
-            musicPairing: musicPairingSince.map { moment.timeIntervalSince($0) },
-            isSessionRunning: engine.state != .idle)
+            musicPairing: musicPairingSince.map { moment.timeIntervalSince($0) })
 
-        // Praise waits for the end of a call, like the break cards.
-        guard let reward = rewards.next(for: context), !store.isInCall else { return }
+        guard let reward = rewards.next(for: context), reward.kind != .goalReached else { return }
         engine.store.rewardLog = rewards.recording(reward)
         hud.show(title: reward.title, detail: reward.detail,
                  symbolName: reward.symbolName, undo: nil)
         haptics.play(HapticMoment(reward: reward.kind))
+    }
+
+    /// The one HUD also carries Undo and break notices. The regular automation
+    /// events and the manual-session heartbeat use the same delivery gate.
+    @MainActor @discardableResult private func evaluateEarnedMoments(at moment: Date) -> RewardEngine? {
+        // An automatic stop can reach the engine before the store has excluded
+        // the backdated tail from its published goal figure.
+        let active = engine.state != .idle || store.state != .idle
+        let enabled = engine.store.rewardsEnabled
+        if !active || !enabled { store.observeEarnedAwards() }
+        let rewards = RewardEngine(log: engine.store.rewardLog, now: { moment })
+        let goal = rewards.goalMoment(store.goal)
+        guard enabled else {
+            if let goal { engine.store.rewardLog = rewards.recording(goal) }
+            pendingGoalMoment = nil
+            hud.dismissCelebration()
+            return nil
+        }
+
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: moment)
+        if goal != nil, pendingGoalMoment == nil { pendingGoalMoment = (today, store.goal.goal) }
+        let present = !screenLocked && !machineSleeping && !store.isAway && !store.isAwaitingPresence
+        let inCall = !active && present && store.isInCall
+        if active || inCall || !present { hud.dismissCelebration() }
+        guard RewardEngine.permitsCelebration(isSessionActive: active, isInCall: inCall,
+                                              hasHUD: hud.isVisible || hud.offersUndo, isPresent: present) else { return nil }
+        guard rewards.canShowEarning else { return nil }
+
+        // A session or call can run past midnight. Confirm that the finished
+        // record still proves the earlier goal before showing its moment.
+        if let pending = pendingGoalMoment, pending.day < today {
+            pendingGoalMoment = nil
+            let credit = store.focusedActiveSeconds(on: pending.day)
+            if let earlier = rewards.goalMoment(on: pending.day, goal: pending.target, credit: credit) {
+                engine.store.rewardLog = rewards.recording(earlier, earnedOn: pending.day)
+                hud.showCelebration(earlier)
+                haptics.play(.awardEarned)
+                return nil
+            }
+        }
+        if let goal {
+            pendingGoalMoment = nil
+            engine.store.rewardLog = rewards.recording(goal)
+            hud.showCelebration(goal)
+            haptics.play(.awardEarned)
+            return nil
+        }
+        if pendingGoalMoment?.day == today { pendingGoalMoment = nil }
+
+        if let award = store.nextAwardCelebration(), store.settleAwardCelebration(award) {
+            var log = engine.store.rewardLog
+            log[RewardEngine.awardLogKey] = moment
+            engine.store.rewardLog = log
+            hud.showCelebration(Reward(kind: .milestone, title: award.title,
+                                       detail: award.earningLine(asOf: moment),
+                                       symbolName: award.symbolName, award: award))
+            haptics.play(.awardEarned)
+            return nil
+        }
+        return rewards
     }
 
     /// Music counts only while a focused app is actually frontmost — a playlist
@@ -723,6 +770,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         PurposeMap.declaredCategory = { AppCategoryReader.shared.category(for: $0) }
         PurposeMap.opensWebLinks = { AppCategoryReader.shared.isBrowser($0) }
         store.attach(tracker: tracker, usage: usage)
+        store.observeEarnedAwards(force: true, backfill: true)
 
         engine.tripUnderWay = { [weak self] in self?.tripUnderWay(at: $0) }
 
@@ -755,6 +803,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             guard let self, !self.screenLocked, !self.machineSleeping, !self.store.isAwaitingPresence else { return }
             self.sampleInput()
             self.scheduleAutomation()
+        }
+        store.onRewardHeartbeat = { [weak self] in
+            Task { @MainActor in _ = self?.evaluateEarnedMoments(at: Date()) }
         }
         store.onActivityChoiceSelected = { [weak self] ruleID in
             guard let self else { return }

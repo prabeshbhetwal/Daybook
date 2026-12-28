@@ -19,12 +19,10 @@ extension SelfTest {
                             streak: Int = 0, bestStreak: Int = 0,
                             goal: GoalProgress = neutralGoal(),
                             endedMedia: (appName: String, seconds: TimeInterval)? = nil,
-                            musicPairing: TimeInterval? = nil,
-                            isSessionRunning: Bool = false) -> RewardContext {
+                            musicPairing: TimeInterval? = nil) -> RewardContext {
             RewardContext(focusedToday: focusedToday, sameWeekdayLastWeek: sameWeekdayLastWeek,
                          streak: streak, bestStreak: bestStreak, goal: goal,
-                         endedMedia: endedMedia, musicPairing: musicPairing,
-                         isSessionRunning: isSessionRunning)
+                         endedMedia: endedMedia, musicPairing: musicPairing)
         }
 
         // No streakRecord when the streak merely equals the best.
@@ -41,7 +39,7 @@ extension SelfTest {
                "goalPace must not fire without a real aheadBy figure", &problems)
 
         // Milestone: comparison omitted when there is no same-weekday figure...
-        let milestoneNoCompare = neutralContext(focusedToday: 3_700, isSessionRunning: true)
+        let milestoneNoCompare = neutralContext(focusedToday: 3_700)
         let milestoneEngine = RewardEngine(log: [:], now: { clock.value })
         if let reward = milestoneEngine.next(for: milestoneNoCompare) {
             expect(reward.kind == .milestone, "expected a milestone reward, got \(reward.kind)",
@@ -50,19 +48,18 @@ extension SelfTest {
                    "detail must not claim a comparison it has no data for: \(reward.detail)",
                    &problems)
         } else {
-            problems.append("an hour of running focus should fire a milestone")
+            problems.append("an hour of recorded focus should qualify for a milestone")
         }
 
         // ...and included when it is present.
-        let milestoneCompare = neutralContext(focusedToday: 3_700, sameWeekdayLastWeek: 2_000,
-                                              isSessionRunning: true)
+        let milestoneCompare = neutralContext(focusedToday: 3_700, sameWeekdayLastWeek: 2_000)
         let milestoneCompareEngine = RewardEngine(log: [:], now: { clock.value })
         if let reward = milestoneCompareEngine.next(for: milestoneCompare) {
-            expect(reward.detail.contains("last week"),
-                   "detail should carry the comparison once real data exists: \(reward.detail)",
+            expect(reward.detail.contains("by this time last week"),
+                   "detail should name the matching part of the day: \(reward.detail)",
                    &problems)
         } else {
-            problems.append("an hour of running focus with a comparison should fire a milestone")
+            problems.append("an hour of recorded focus with a comparison should qualify for a milestone")
         }
 
         // A media stretch under the ten-minute floor produces nothing.

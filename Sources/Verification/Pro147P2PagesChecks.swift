@@ -8,7 +8,7 @@ enum Pro147P2PagesChecks: CheckSuite {
         ("The search field shows each example once, then rests on the general prompt", promptRests),
         ("Counts of a thousand sessions or more are grouped", groupedCounts),
         ("An award not yet earned says how far there is to go", awardTargets),
-        ("The award strip sums up its days", awardStrip),
+        ("The focus path begins and ends each step at its tier thresholds", awardPath),
         ("Insights draws an average from two focus days on", averageLine),
         ("The first day bar has a date unless a week's own date would touch it", firstDate),
         ("Focus and break lengths are written with their names", lengthWords),
@@ -82,11 +82,13 @@ enum Pro147P2PagesChecks: CheckSuite {
         return problems
     }
 
-    private static func awardStrip() -> [String] {
-        MainActor.assumeIsolated {
-            let line = AwardHistoryStrip.summary(recorded: 7, peak: 4_800)
-            return line == "7 of 14 days recorded · best day 1h 20m" ? [] : ["the strip reads “\(line)”"]
-        }
+    private static func awardPath() -> [String] {
+        var problems: [String] = []
+        let before = Awards.tierProgress(total: 50 * 3_600 - 1, tier: 100, previous: 50)
+        let at = Awards.tierProgress(total: 100 * 3_600, tier: 100, previous: 50)
+        let after = Awards.tierProgress(total: 100 * 3_600 + 1, tier: 100, previous: 50)
+        expect(before == 0 && at == 1 && after == 1, "the step should stay within its bounds, got \(before), \(at), \(after)", &problems)
+        return problems
     }
 
     private static func averageLine() -> [String] {

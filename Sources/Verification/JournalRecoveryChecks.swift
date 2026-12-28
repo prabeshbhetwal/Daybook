@@ -193,7 +193,7 @@ enum JournalRecoveryChecks: CheckSuite {
         _ = RewardEngine(log: [:], now: { base }).next(for: RewardContext(
             focusedToday: today, sameWeekdayLastWeek: nil, streak: 1, bestStreak: 1,
             goal: GoalProgress(goal: 3_600, achieved: today, typical: nil),
-            endedMedia: nil, musicPairing: nil, isSessionRunning: true))
+            endedMedia: nil, musicPairing: nil))
         expect(bars.allSatisfy { $0 == 0 }, "the week chart draws \(bars) minutes for it", &problems)
         expect(rail == 0, "the rail shows \(rail) minutes for it", &problems)
         return problems
