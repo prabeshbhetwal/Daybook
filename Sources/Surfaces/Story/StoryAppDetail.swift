@@ -159,7 +159,7 @@ struct StoryAppDetail: View {
         .accessibilityLabel("App visits and focus sessions from midnight to midnight")
     }
 
-    private func lane<Marks: View>(_ label: String, @ViewBuilder marks: (CGFloat) -> Marks) -> some View {
+    private func lane<Marks: View>(_ label: String, @ViewBuilder marks: @escaping (CGFloat) -> Marks) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             Text(label)
                 .font(Tokens.Typography.caption)
