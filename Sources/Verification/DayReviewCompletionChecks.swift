@@ -81,7 +81,9 @@ enum DayReviewCompletionChecks: CheckSuite {
 
     private static func protectedCompletions() -> [String] {
         let directory = SelfTest.scratchDirectory()
-        let archive = SessionMetadataArchive(directory: directory)
+        var canWrite = true
+        let archive = SessionMetadataArchive(directory: directory,
+                                             writeOverride: { _ in canWrite ? nil : "Cannot stamp the snapshot" })
         let file = directory.appendingPathComponent("session-metadata.json")
         struct Stamp: Decodable { let version: Int }
         func version() -> Int? {
@@ -93,6 +95,11 @@ enum DayReviewCompletionChecks: CheckSuite {
         expect(archive.saveNote("Keep the original note", for: id) == .saved && version() == 2,
                "saving an ordinary note made it unreadable to older Daybook", &problems)
         let step = SessionNextStep(text: "Mapped the route", savedAt: SelfTest.base, dismissed: true, completedAt: SelfTest.base)
+        canWrite = false
+        let refused = archive.update(id) { $0.nextStep = step }
+        expect(refused != .saved && archive.metadata(for: id)?.nextStep == nil && version() == 2,
+               "a failed upgrade exposed a completion under the old stamp", &problems)
+        canWrite = true
         expect(archive.update(id) { $0.nextStep = step } == .saved && version() == 3,
                "the completion was written under an older app's writable stamp", &problems)
         let reopened = SessionMetadataArchive(directory: directory)
