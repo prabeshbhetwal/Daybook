@@ -36,7 +36,7 @@ jobs:
           pools=(macos-26 xcode-27)
           runner="$(sed -n 's/^Runner: *//p' <<<"$MESSAGE" | tail -1)"
           case "$runner" in
-            macos-26|xcode-27|macos-26-intel) ;;
+            macos-26|xcode-27) ;;
             *) runner="${pools[$((NUMBER % 2))]}" ;;
           esac
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
@@ -44,7 +44,7 @@ jobs:
   quick:
     needs: pick
     runs-on: ${{ needs.pick.outputs.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Select the newest Xcode
@@ -59,29 +59,10 @@ jobs:
           key: sparkle-${{ hashFiles('scripts/fetch-sparkle.sh') }}
       - name: Build without optimisation and run every self-check in parts
         # About 8 minutes; a stuck check should not cost the whole job.
-        timeout-minutes: 34
-        env:
-          RUNNER_POOL: ${{ needs.pick.outputs.runner }}
+        timeout-minutes: 25
         run: |
           mkdir -p .build/quick
-          if [ "$RUNNER_POOL" = macos-26-intel ]; then
-            # Build the same snapshot binary without starting the full suite,
-            # which stalled on Intel before reaching the rail checks.
-            sed -i '' 's/--quick)   QUICK=1; CHECK=1; TEST=1/--quick)   QUICK=1; CHECK=1; TEST=0/' build.sh
-          fi
           ./build.sh --quick 2>&1 | tee .build/quick/quick.log
-      - name: Run the Story panel self-checks on Intel
-        if: ${{ needs.pick.outputs.runner == 'macos-26-intel' }}
-        timeout-minutes: 5
-        run: |
-          binary=.build/quick-app/Daybook.app/Contents/MacOS/Daybook
-          failed=0
-          for check in {2701..2709}; do
-            if ! FC_SELFTEST_PART="$check/2709" "$binary" --selftest 2>&1 | tee -a .build/quick/story-panel.log; then
-              failed=1
-            fi
-          done
-          exit "$failed"
       # A line "Snapshots: storyDay settingsGeneral" in the commit message
       # renders those scenes; "Snapshots: all" renders every one.
       - name: Render the snapshots the commit message names
