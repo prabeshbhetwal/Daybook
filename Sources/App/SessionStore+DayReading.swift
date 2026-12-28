@@ -56,7 +56,8 @@ extension SessionStore {
         let moment = now()
         let end = min(moment, day.end)
         guard end > day.start else { return nil }
-        let records = Dictionary(uniqueKeysWithValues: engine.archive.records(on: projection.date).map { ($0.id, $0) })
+        let records = Dictionary(engine.archive.records(on: projection.date).map { ($0.id, $0) },
+                                 uniquingKeysWith: { first, _ in first })
         let live = runningThread()
         let bounds = DateInterval(start: day.start, end: end)
         let pieces = projection.chronology.flatMap { item in

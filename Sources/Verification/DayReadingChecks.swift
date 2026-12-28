@@ -3,6 +3,7 @@ import Foundation
 enum DayReadingChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
         ("The rail changes from Yesterday to no card to an evening review at the recorded time", cardChanges),
+        ("The evening card updates at the minute boundary while the recorder is idle", idleCardBoundary),
         ("Day Review compares with preceding days and leaves sparse comparisons out", comparisons),
         ("The ribbon separates focus, rest, missing time and observed agent work", ribbon),
         ("Day Review records accomplishments on the selected date and classifies completed next steps", writing)
@@ -44,6 +45,33 @@ enum DayReadingChecks: CheckSuite {
             let sparse = Snapshotter.dayReadingStore(for: .dailyReviewSparse).dailyReviewSnapshot()
             expect(!sparse.rhythm.hasHistory && sparse.rhythm.pairs.isEmpty,
                    "a single earlier day supplied pairs", &problems)
+            return problems
+        }
+    }
+
+    private static func idleCardBoundary() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let calendar = Calendar.current
+            let day = calendar.startOfDay(for: SelfTest.base)
+            guard let before = calendar.date(bySettingHour: 16, minute: 59, second: 59, of: day),
+                  let start = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: day) else {
+                return ["could not set the local clock for the evening switch"]
+            }
+            let time = TestClock(before)
+            let engine = SelfTest.makeEngine(time)
+            let store = SessionStore(engine: engine, schedulesTicker: false, now: { time.value })
+            engine.archive.append(SessionRecord(name: "Proofread", workType: .deepWork, start: start,
+                                                end: start.addingTimeInterval(7_200), workSeconds: 7_200))
+            store.setDashboardVisible(true)
+            store.updateTimeDrivenFigures()
+            expect(store.state == .idle && store.todayCardReading() == nil,
+                   "the fixture expected an idle store and no card before 5 pm", &problems)
+            let previousMinute = store.clock.storyMinute
+            time.advance(1)
+            store.updateTimeDrivenFigures()
+            expect(store.clock.storyMinute != previousMinute, "the rail was not notified of the new minute", &problems)
+            expect(store.todayCardReading()?.date == day, "the rail did not offer the evening card", &problems)
             return problems
         }
     }

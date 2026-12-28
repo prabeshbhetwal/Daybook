@@ -120,7 +120,7 @@ struct DayStoryColumn: View {
     var nameSuggester: NameSuggester? = nil
     var settings: SettingsModel? = nil
     /// Opens the review of the displayed day.
-    var onReview: (() -> Void)? = nil
+    var onReview: ((Date) -> Void)? = nil
     var scrollToEntry: ((String) -> Void)? = nil
 
     var body: some View {
@@ -149,7 +149,7 @@ struct ProjectedDayStoryColumn: View {
     var settings: SettingsModel? = nil
     /// Offered beside the date: under the timeline it moved further away with
     /// every session.
-    var onReview: (() -> Void)? = nil
+    var onReview: ((Date) -> Void)? = nil
     var scrollToEntry: ((String) -> Void)? = nil
     @StateObject private var disclosure = StoryDisclosureState()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -319,7 +319,7 @@ struct ProjectedDayStoryColumn: View {
             if !projection.summaryFacts.isEmpty { measurementControl(showsTitle: false) }
             if !expandable.isEmpty { expandAll(expandable) }
             if let onReview {
-                Button("Review Day", action: onReview)
+                Button("Review Day") { onReview(projection.date) }
                     .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
                     .help("See what stood out and what is still open")
                     .padding(.leading, Tokens.Space.xs)

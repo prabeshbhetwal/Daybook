@@ -65,9 +65,10 @@ struct NextStepControl: View {
                 let layout = compact
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: Tokens.Space.xs))
                     : AnyLayout(HStackLayout(spacing: Tokens.Space.m))
+                let state = step.completedAt != nil ? " · Completed" : step.dismissed ? " · Dismissed" : ""
                 layout {
                     VStack(alignment: .leading, spacing: 2.zoomed) {
-                        Text(verbatim: step.dismissed ? "Next step · \(title) · Dismissed" : "Next step · \(title)")
+                        Text(verbatim: "Next step · \(title)\(state)")
                             .font(Tokens.Typography.label)
                             .foregroundStyle(StoryStyle.supportingInk)
                             .lineLimit(1)

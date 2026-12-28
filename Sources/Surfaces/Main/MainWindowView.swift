@@ -344,7 +344,7 @@ struct StoryCanvas: View {
     private func column(scrollToEntry: ((String) -> Void)? = nil) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
             DayStoryColumn(store: store, nameSuggester: navigation.nameSuggester, settings: settings,
-                           onReview: { navigation.openDayReview(store.selectedDay) },
+                           onReview: navigation.openDayReview,
                            scrollToEntry: scrollToEntry)
             // A new day is a new reading, so it is a new view: stepping
             // forward nudges it in from the trailing edge, back from the

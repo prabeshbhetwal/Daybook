@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// The one card above the day’s figures, when the record has something to say.
@@ -5,6 +6,7 @@ struct TodayBriefing: View {
     @ObservedObject var store: SessionStore
     var openReview: (Date) -> Void
     @State private var reading: TodayCardReading?
+    @State private var lastCause: TodayCardReading.Cause?
 
     var body: some View {
         Group {
@@ -32,8 +34,17 @@ struct TodayBriefing: View {
                 }
             }
         }
-        .onChange(of: TodayCardReading.cause(store: store), initial: true) {
-            reading = store.todayCardReading()
+        .onChange(of: TodayCardReading.cause(store: store), initial: true) { _, cause in
+            refresh(cause)
         }
+        .onReceive(store.clock.$storyMinute.dropFirst()) { _ in
+            refresh(TodayCardReading.cause(store: store))
+        }
+    }
+
+    private func refresh(_ cause: TodayCardReading.Cause) {
+        guard lastCause != cause else { return }
+        lastCause = cause
+        reading = store.todayCardReading()
     }
 }
