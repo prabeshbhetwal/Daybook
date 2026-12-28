@@ -64,9 +64,11 @@ jobs:
           mkdir -p .build/quick
           ./build.sh --quick 2>&1 | tee .build/quick/quick.log
       - name: Measure History offscreen
+        if: ${{ !cancelled() }}
         timeout-minutes: 3
         run: |
           binary=.build/quick-app/Daybook.app/Contents/MacOS/Daybook
+          [ -x "$binary" ] || exit 0
           "$binary" --history-performance | tee .build/quick/history-performance.txt
       # A line "Snapshots: storyDay settingsGeneral" in the commit message
       # renders those scenes; "Snapshots: all" renders every one.

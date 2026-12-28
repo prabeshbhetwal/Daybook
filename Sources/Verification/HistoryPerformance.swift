@@ -38,6 +38,10 @@ enum HistoryPerformance {
 
     @MainActor
     static func run() -> Bool {
+        let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical],
+                                                             reason: "Daybook History measurement")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
+        setvbuf(stdout, nil, _IOLBF, 0)
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         enabled = true
@@ -96,7 +100,7 @@ enum HistoryPerformance {
         func take(_ name: String, layout: NSView? = nil, _ action: () -> Void) {
             counts.removeAll(keepingCapacity: true)
             times.removeAll(keepingCapacity: true)
-            let builds = store.map { [$0.historyTreeComputeCount, $0.insightReadingComputeCount] }
+            let builds = store.map { ($0.historyTreeComputeCount, $0.historySearchIndexBuildCount) }
             let start = DispatchTime.now().uptimeNanoseconds
             let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             action()
@@ -104,8 +108,8 @@ enum HistoryPerformance {
             let elapsedCPU = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu
             let elapsedWall = DispatchTime.now().uptimeNanoseconds - start
             if let builds, let store {
-                counts["tree.build"] = store.historyTreeComputeCount - builds[0]
-                counts["insight.build"] = store.insightReadingComputeCount - builds[1]
+                counts["tree.build"] = store.historyTreeComputeCount - builds.0
+                counts["search.build"] = store.historySearchIndexBuildCount - builds.1
             }
             samples[name, default: []].append(Sample(wall: Double(elapsedWall) / 1e6,
                                                        cpu: Double(elapsedCPU) / 1e6, work: counts, elapsed: times))
@@ -117,30 +121,36 @@ enum HistoryPerformance {
             clock = TestClock(now.addingTimeInterval(-900))
             let trialClock = clock!
             store = nil
-            take("archive-and-store") {
-                let archive = SessionArchive(directory: directory, calendar: calendar, now: { trialClock.value })
+            var archive: SessionArchive!
+            var usage: AppUsageArchive!
+            take("archive-load") {
+                archive = SessionArchive(directory: directory, calendar: calendar, now: { trialClock.value })
+                usage = AppUsageArchive(directory: directory, calendar: calendar, now: { trialClock.value })
+            }
+            try require(archive.records.count == records.count, "session archive did not load the fixture")
+            try require(usage.sessions.count == visits.count, "app usage archive did not load the fixture")
+            take("store-setup") {
                 let engine = SessionEngine(store: preferences, archive: archive,
                                            ownBundleID: FocusConstants.bundleIdentifier, schedulesDwell: false,
                                            now: { trialClock.value })
                 _ = engine.start(workType: .deepWork, intent: "Live sample")
                 trialClock.value = now
                 store = SessionStore(engine: engine, schedulesTicker: false, now: { trialClock.value })
-                let usage = AppUsageArchive(directory: directory, calendar: calendar, now: { trialClock.value })
                 let tracker = AppUsageTracker(archive: usage, ownBundleID: FocusConstants.bundleIdentifier,
                                               idle: .disabled, now: { trialClock.value })
+                tracker.appActivated(bundleID: "com.apple.TextEdit", name: "TextEdit")
                 store.attach(tracker: tracker, usage: usage)
-                store.setReviewVisible(true)
-                store.refresh()
                 settings = SettingsModel(store: preferences, isTrackingEnabled: true, onChange: {},
                                          onTrackingChanged: { _ in }, dataDirectory: directory, backupRoot: directory)
             }
-            let navigation = MainWindowModel(opening: .review, store: store)
+            let navigation = MainWindowModel(store: store)
             let window = NSWindow(contentRect: NSRect(x: -4_000, y: -4_000, width: 1200, height: 800),
                                   styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             defer { window.close() }
             hoverLink = nil
             take("open") {
+                navigation.open(tab: .review)
                 window.contentView = NSHostingView(
                     rootView: HistoryWorkspace(store: store, navigation: navigation, settings: settings)
                         .environment(\.accessibilityReduceMotion, true))
@@ -149,7 +159,7 @@ enum HistoryPerformance {
             }
             try require((samples["open"]?.last?.work["tree.body", default: 0] ?? 0) > 0, "History did not render")
             let host = window.contentView!
-            let target = calendar.date(byAdding: .day, value: -10 - trial, to: today)!
+            let target = calendar.date(byAdding: .day, value: -40 - trial, to: today)!
             let path = HistoryTreeBuilder.path(to: target, top: store.historyTop(), calendar: calendar)
             for level in [HistoryLevel.month, .week, .day] {
                 guard let place = path.first(where: { $0.level == level }) else {
@@ -184,8 +194,18 @@ enum HistoryPerformance {
                 for cell in block.cells.prefix(12) {
                     take("hover", layout: host) { link.day = cell.day }
                 }
+                for block in grid.blocks.dropFirst() {
+                    take("hover-month", layout: host) {
+                        link.span = block.month
+                        link.day = block.cells.first?.day
+                    }
+                }
                 link.clear()
                 settle(host)
+                if let week = HistoryTreeBuilder.pathToToday(top: store.historyTop(), calendar: calendar).last {
+                    navigation.openHistory(place: week)
+                    settle(host)
+                }
                 let tickStart = Date()
                 for second in 1...10 {
                     RunLoop.main.run(until: tickStart.addingTimeInterval(Double(second)))
@@ -193,6 +213,7 @@ enum HistoryPerformance {
                     take("live", layout: host) { store.runTick() }
                 }
             }
+            store.setReviewVisible(false)
             window.orderOut(nil)
             window.contentView = nil
         }
