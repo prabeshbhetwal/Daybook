@@ -69,7 +69,11 @@ jobs:
         run: |
           binary=.build/quick-app/Daybook.app/Contents/MacOS/Daybook
           [ -x "$binary" ] || exit 0
-          "$binary" --history-performance | tee .build/quick/history-performance.txt
+          {
+            sw_vers
+            uname -m
+            "$binary" --history-performance
+          } | tee .build/quick/history-performance.txt
       # A line "Snapshots: storyDay settingsGeneral" in the commit message
       # renders those scenes; "Snapshots: all" renders every one.
       - name: Render the snapshots the commit message names
