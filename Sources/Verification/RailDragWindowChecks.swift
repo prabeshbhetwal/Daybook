@@ -20,6 +20,7 @@ enum RailDragWindowChecks: CheckSuite {
                 return ["The offscreen rail never measured its first two cards"]
             }
 
+            print("  [NOTE] Sending local AppKit mouse events to the offscreen rail.")
             rail.down(at: origin)
             rail.move(to: next)
             let eventLift = rail.drag.lifted
