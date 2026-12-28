@@ -28,12 +28,15 @@ struct HistoryDayGridView: View {
         var start = 0
         var used: CGFloat = 0
         for (index, blockWidth) in blockWidths.enumerated() {
-            if index > start, index - start >= mostPerRow || used + gap + blockWidth > width {
+            // Measure the same edge as placement. At fractional zoom the
+            // fitted width can also round down by one representable value.
+            let edge = index == start ? blockWidth : used + gap + blockWidth
+            if index > start, index - start >= mostPerRow || edge > width.nextUp {
                 rows.append(start..<index)
                 start = index
                 used = blockWidth
             } else {
-                used += (index > start ? gap : 0) + blockWidth
+                used = edge
             }
         }
         if start < blockWidths.count { rows.append(start..<blockWidths.count) }
@@ -283,7 +286,7 @@ private struct HistoryGridOutline: View {
 
     var body: some View {
         #if DAYBOOK_VERIFICATION
-        let _ = HistoryPerformance.count("grid.outline.body")
+        let _ = HistoryPerformance.drawOutline(cell.day)
         #endif
         let ink: Color
         if cell.isToday {
@@ -348,8 +351,9 @@ private struct GridFlow: Layout {
                                            gap: spacing, mostPerRow: mostPerRow) {
             var x: CGFloat = 0
             for index in row {
-                frames.append(CGRect(origin: CGPoint(x: x, y: y), size: sizes[index]))
-                x += sizes[index].width + spacing
+                let frame = CGRect(origin: CGPoint(x: x, y: y), size: sizes[index])
+                frames.append(frame)
+                x = frame.maxX + spacing
             }
             y += (row.map { sizes[$0].height }.max() ?? 0) + spacing
         }

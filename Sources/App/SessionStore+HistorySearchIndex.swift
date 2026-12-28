@@ -160,6 +160,10 @@ extension SessionStore {
         if historySearchIndex?.key != key { historySearchIndex = HistorySearchIndex(key: key) }
         if let built = historySearchIndex?.entries[shape] { return built }
         historySearchIndexBuildCount &+= 1
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("search.index")
+        defer { HistoryPerformance.end("search.index", measurement) }
+        #endif
 
         struct ThreadDay: Hashable { let thread: UUID; let day: Date }
         struct Group {
@@ -259,6 +263,10 @@ extension SessionStore {
         let stamp = usage.stamp(for: entry.bounds)
         if let apps = entry.apps, apps.stamp == stamp { return apps.use }
         historySearchAppReadCount &+= 1
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("search.apps")
+        defer { HistoryPerformance.end("search.apps", measurement) }
+        #endif
         let byApp = usage.day(entry.bounds).uniqueUse(within: entry.spans)
         let names = byApp.filter { $0.value.total >= HistoryAppLens.minimumUse }.keys.sorted()
             .map(historyAppName(for:))

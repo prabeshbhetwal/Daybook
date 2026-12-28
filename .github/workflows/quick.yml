@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 defaults:
   run:
@@ -72,7 +73,7 @@ jobs:
           {
             sw_vers
             uname -m
-            "$binary" --history-performance
+            "$binary" --history-performance --history-ablation
           } | tee .build/quick/history-performance.txt
       # A line "Snapshots: storyDay settingsGeneral" in the commit message
       # renders those scenes; "Snapshots: all" renders every one.
@@ -95,6 +96,21 @@ jobs:
             for scene in $scenes; do
               [[ "$scene" =~ ^[A-Za-z0-9]+$ ]] || { echo "bad scene name"; exit 1; }
               FC_SNAPSHOT_ZOOM="$zoom" FC_SNAPSHOT_ONLY="$scene" "$binary" --snapshot "$folder"
+            done
+          done
+      - name: Render the baseline History for visual comparison
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/history-baseline"
+          gh run download 52285329331 --name quick --dir "$dir"
+          ditto -x -k "$dir/history-baseline-app.zip" "$dir"
+          binary="$dir/Daybook.app/Contents/MacOS/Daybook"
+          for zoom in 0.8 1 1.4; do
+            for scene in historyFrontMonths historyRail; do
+              FC_SNAPSHOT_ZOOM="$zoom" FC_SNAPSHOT_ONLY="$scene" "$binary" --snapshot ".build/quick/before-$zoom"
             done
           done
       - if: always()

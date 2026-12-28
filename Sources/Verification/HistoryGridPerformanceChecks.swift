@@ -45,6 +45,7 @@ enum HistoryGridPerformanceChecks: CheckSuite {
         defer {
             window.orderOut(nil)
             window.close()
+            HistoryPerformance.outlinedDays = nil
             HistoryPerformance.enabled = false
             HistoryPerformance.counts.removeAll()
         }
@@ -54,6 +55,7 @@ enum HistoryGridPerformanceChecks: CheckSuite {
         var problems: [String] = []
         expect(HistoryPerformance.counts["grid.body", default: 0] > 0, "the grid never drew", &problems)
         HistoryPerformance.counts.removeAll()
+        HistoryPerformance.outlinedDays = []
         if crossesMonth {
             link.span = grid.blocks[1].month
             link.day = grid.blocks[1].cells[0].day
@@ -68,7 +70,10 @@ enum HistoryGridPerformanceChecks: CheckSuite {
             expect(months == 2, "a cross-month move should redraw two shaded blocks: \(work)", &problems)
         } else {
             expect(months == 0, "a move inside a month redrew its cells: \(work)", &problems)
-            expect(work["grid.outline.body", default: 0] == 2, "the two affected outlines should redraw: \(work)", &problems)
+            let affected = Set(grid.blocks[0].cells.prefix(2).map(\.day))
+            expect(HistoryPerformance.outlinedDays == affected,
+                   "only the two affected days should draw outlines: \(String(describing: HistoryPerformance.outlinedDays))",
+                   &problems)
         }
         expect(work["grid.readout.body", default: 0] == 1, "the readout should draw once: \(work)", &problems)
         return problems

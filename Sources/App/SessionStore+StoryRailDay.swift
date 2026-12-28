@@ -22,6 +22,10 @@ extension SessionStore {
     /// turns over: yesterday's goal counts a session still open past midnight,
     /// and discarding that session must not leave its credit behind).
     func storyRailDay(on requested: Date) -> StoryRailDay {
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("story.rail.read")
+        defer { HistoryPerformance.end("story.rail.read", measurement) }
+        #endif
         let calendar = Calendar.current
         let day = calendar.startOfDay(for: requested)
         let isCurrentDay = calendar.isDate(day, inSameDayAs: now())

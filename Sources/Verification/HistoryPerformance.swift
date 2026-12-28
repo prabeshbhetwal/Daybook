@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Darwin
 import SwiftUI
 
@@ -9,13 +10,28 @@ enum HistoryPerformance {
     static var counts: [String: Int] = [:]
     static var times: [String: UInt64] = [:]
     static weak var hoverLink: HistoryGridLink?
+    enum Omission: String { case none, grid, rows }
+    static var omission = Omission.none
+    static var outlinedDays: Set<Date>?
+
+    static func drawOutline(_ day: Date) {
+        count("grid.outline.body")
+        outlinedDays?.insert(day)
+    }
+    private static var monthTrace: [String]?
+    private static let traceEvents: Set<String> = ["nav.publish", "store.publish", "scroll.request",
+                                          "tree.body", "grid.body", "overview.body", "rail.body",
+                                          "flush.layout", "flush.display", "flush.events",
+                                          "scope.insights"]
 
     static func capture(_ link: HistoryGridLink) {
         if enabled { hoverLink = link }
     }
 
     static func count(_ name: String) {
-        if enabled { counts[name, default: 0] += 1 }
+        guard enabled else { return }
+        counts[name, default: 0] += 1
+        if let entries = monthTrace?.count, entries < 120, traceEvents.contains(name) { monthTrace?.append(name) }
     }
 
     static func begin(_ name: String) -> UInt64? {
@@ -45,7 +61,11 @@ enum HistoryPerformance {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         enabled = true
-        defer { enabled = false }
+        defer {
+            enabled = false
+            omission = .none
+            monthTrace = nil
+        }
         do {
             try profile(months: 5, visitsPerDay: 140)
             try profile(months: 36, visitsPerDay: 60)
@@ -115,7 +135,11 @@ enum HistoryPerformance {
             samples[name, default: []].append(Sample(wall: Double(elapsedWall) / 1e6,
                                                        cpu: Double(elapsedCPU) / 1e6, work: counts, elapsed: times))
         }
-        for trial in 0..<3 {
+        var variants: [Omission] = [.none, .none, .none]
+        if CommandLine.arguments.contains("--history-ablation") { variants += [.grid, .rows] }
+        for (trial, variant) in variants.enumerated() {
+            omission = variant
+            let suffix = variant == .none ? "" : "-without-\(variant.rawValue)"
             let suite = "fc-selftest-history-performance-\(trial)"
             defer { MemoryDefaults.remove(named: suite) }
             guard let defaults = MemoryDefaults.suite(named: suite) else {
@@ -148,15 +172,21 @@ enum HistoryPerformance {
                                          onTrackingChanged: { _ in }, dataDirectory: directory, backupRoot: directory)
             }
             let navigation = MainWindowModel(store: store)
+            let publications = [
+                navigation.objectWillChange.sink { Self.count("nav.publish") },
+                store.objectWillChange.sink { Self.count("store.publish") }
+            ]
+            defer { publications.forEach { $0.cancel() } }
             let window = NSWindow(contentRect: NSRect(x: -4_000, y: -4_000, width: 1200, height: 800),
                                   styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             defer { window.close() }
             hoverLink = nil
-            take("open") {
+            take("open" + suffix) {
                 let opening = begin("open.navigation")
                 navigation.open(tab: .review)
                 end("open.navigation", opening)
+                let install = begin("open.host")
                 window.contentView = NSHostingView(
                     rootView: HistoryWorkspace(store: store, navigation: navigation, settings: settings)
                         .transaction { transaction in
@@ -164,9 +194,10 @@ enum HistoryPerformance {
                             transaction.animation = nil
                         })
                 window.orderFront(nil)
+                end("open.host", install)
                 if let content = window.contentView { settle(content) }
             }
-            try require((samples["open"]?.last?.work["tree.body", default: 0] ?? 0) > 0, "History did not render")
+            try require((samples["open" + suffix]?.last?.work["tree.body", default: 0] ?? 0) > 0, "History did not render")
             let host = window.contentView!
             let target = calendar.date(byAdding: .day, value: -40 - trial, to: today)!
             let path = HistoryTreeBuilder.path(to: target, top: store.historyTop(), calendar: calendar)
@@ -174,7 +205,16 @@ enum HistoryPerformance {
                 guard let place = path.first(where: { $0.level == level }) else {
                     throw Failure(message: "missing \(level) in fixture path")
                 }
-                take("open-\(level)", layout: host) { navigation.openHistory(place: place) }
+                if level == .month && trial == 0 { monthTrace = [] }
+                take("open-\(level)" + suffix, layout: host) {
+                    let opening = begin("period.navigation")
+                    navigation.openHistory(place: place)
+                    end("period.navigation", opening)
+                }
+                if let trace = monthTrace {
+                    print("HISTORY \(months)m month trace \(trace.joined(separator: " > "))")
+                    monthTrace = nil
+                }
                 try require(navigation.historyOpen.last == place, "\(level) did not open")
             }
             if trial == 0 {
@@ -245,12 +285,22 @@ enum HistoryPerformance {
     @MainActor
     static func settle(_ host: NSView) {
         for _ in 0..<3 {
-            host.layoutSubtreeIfNeeded()
-            host.displayIfNeeded()
+            flush(host)
+            let events = begin("flush.events")
             RunLoop.main.run(until: Date().addingTimeInterval(0.002))
+            end("flush.events", events)
         }
+        flush(host)
+    }
+
+    @MainActor
+    private static func flush(_ host: NSView) {
+        let layout = begin("flush.layout")
         host.layoutSubtreeIfNeeded()
+        end("flush.layout", layout)
+        let display = begin("flush.display")
         host.displayIfNeeded()
+        end("flush.display", display)
     }
 
     private static func pair(_ samples: [Double]) -> String {

@@ -82,6 +82,9 @@ struct HistoryTree: View {
                         handleEscape(searched: searched)
                     }
                     .onChange(of: navigation.historyScrollRequest) {
+                        #if DAYBOOK_VERIFICATION
+                        HistoryPerformance.count("scroll.request")
+                        #endif
                         treeFocused = true
                         guard let target = navigation.historyScrollTarget else { return }
                         if searched != nil, !target.hasPrefix("day-"), !target.hasPrefix("session-") { return }
@@ -156,9 +159,19 @@ struct HistoryTree: View {
                         // The open day has its own headline and a path back to All History.
                         if navigation.historyOpen.last?.level != .day {
                             headline
+                            #if DAYBOOK_VERIFICATION
+                            if HistoryPerformance.omission != .grid {
+                                HistoryOverviewGrid(store: store, navigation: navigation, link: link)
+                            }
+                            #else
                             HistoryOverviewGrid(store: store, navigation: navigation, link: link)
+                            #endif
                         }
+                        #if DAYBOOK_VERIFICATION
+                        if HistoryPerformance.omission != .rows { tree }
+                        #else
                         tree
+                        #endif
                     }
                 }
                 .padding(EdgeInsets(top: insets.top, leading: insets.leading - HistoryRowLayout.inset,
