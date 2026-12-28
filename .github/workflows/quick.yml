@@ -16,7 +16,7 @@ defaults:
     shell: bash
 
 concurrency:
-  group: quick-${{ github.ref }}
+  group: quick-${{ github.ref }}${{ contains(github.event.head_commit.message, 'Runner: macos-26-intel') && '-intel' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -36,7 +36,7 @@ jobs:
           pools=(macos-26 xcode-27)
           runner="$(sed -n 's/^Runner: *//p' <<<"$MESSAGE" | tail -1)"
           case "$runner" in
-            macos-26|xcode-27) ;;
+            macos-26|xcode-27|macos-26-intel) ;;
             *) runner="${pools[$((NUMBER % 2))]}" ;;
           esac
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
