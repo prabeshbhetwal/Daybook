@@ -16,7 +16,7 @@ struct RailArrangeList<Card: View>: View {
     let finish: () -> Void
     @ViewBuilder let card: (StoryTileKind) -> Card
 
-    private static var space: String { "rail-cards" }
+    private nonisolated static var space: String { "rail-cards" }
     @State private var drag = RailCardDrag()
     @FocusState private var focused: StoryTileKind?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -101,11 +101,11 @@ private struct RailCardPosition<Content: View>: View {
                     if held {
                         RoundedRectangle(cornerRadius: StoryStyle.tileRadius, style: .continuous)
                             .strokeBorder(StoryStyle.action, lineWidth: 1.5.zoomed)
-                            .shadow(color: .black.opacity(0.24), radius: 8.zoomed, y: 4.zoomed)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
                 }
+                .shadow(color: held ? .black.opacity(0.22) : .clear, radius: 8.zoomed, y: 4.zoomed)
                 .offset(y: motion.offset)
                 .animation(held ? nil : settle, value: motion.offset)
         }
@@ -195,9 +195,10 @@ private struct RailCardHandle: View {
                 NSCursor.arrow.set()
                 // Use the release event itself, which can cross another
                 // midpoint after the final movement event.
-                guard let index = drag.drop(kind, travel: value.translation.height) else { return }
-                place(kind, index)
-                haptics(.tileDropped)
+                drag.drop(kind, travel: value.translation.height) { index in
+                    place(kind, index)
+                    haptics(.tileDropped)
+                }
             }
     }
 }
@@ -243,6 +244,8 @@ private struct RailDropWell: View {
     @ObservationIgnored private var kinds: [StoryTileKind] = []
     @ObservationIgnored private var spacing: CGFloat = 0
     @ObservationIgnored private var held: Held?
+    @ObservationIgnored private var completeDrop: ((Int) -> Void)?
+    @ObservationIgnored private var shownLanding: Int?
     @ObservationIgnored private var cancelled: StoryTileKind?
     @ObservationIgnored private var snapshotsHoldCard = false
     @ObservationIgnored weak var reference: NSView?
@@ -254,25 +257,30 @@ private struct RailDropWell: View {
     func configure(_ kinds: [StoryTileKind], spacing: CGFloat) {
         self.kinds = kinds
         self.spacing = spacing
-        if let held, !kinds.contains(held.kind) { _ = cancel() }
+        if let held, !kinds.contains(held.kind) { reset() }
         frames = frames.filter { kinds.contains($0.key) }
-        refresh()
+        refresh(layoutChanged: true)
     }
 
     func measure(_ kind: StoryTileKind, frame: CGRect) {
         frames[kind] = frame
-        refresh()
+        refresh(layoutChanged: true)
     }
 
     func showHeldCard() {
         snapshotsHoldCard = true
-        refresh()
+        refresh(layoutChanged: true)
     }
 
     func update(_ kind: StoryTileKind, travel: CGFloat) -> Bool {
         guard cancelled != kind, let reference, let window = reference.window,
               let frame = frames[kind] else { return false }
-        let point = window.mouseLocationOutsideOfEventStream
+        let event = NSApp.currentEvent
+        let mouse: NSPoint? = event.flatMap { event in
+            event.window == window && [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type)
+                ? event.locationInWindow : nil
+        }
+        let point = mouse ?? window.mouseLocationOutsideOfEventStream
         if held == nil {
             let grab = reference.convert(point, from: nil).y - travel - frame.minY
             held = Held(kind: kind, grab: grab, point: point)
@@ -285,31 +293,33 @@ private struct RailDropWell: View {
         return true
     }
 
-    func drop(_ kind: StoryTileKind, travel: CGFloat) -> Int? {
-        guard held?.kind == kind, update(kind, travel: travel),
-              let start = kinds.firstIndex(of: kind), let top = heldTop,
-              let measured else { return nil }
-        let index = StoryTileKind.landing(from: start, top: top, frames: measured)
-        reset()
-        return index == start ? nil : index
+    func drop(_ kind: StoryTileKind, travel: CGFloat, place: @escaping (Int) -> Void) {
+        guard held?.kind == kind, update(kind, travel: travel) else { return }
+        // If release and a layout change arrive together, use the first
+        // complete set of fresh frames to settle the card.
+        completeDrop = place
+        refresh()
     }
 
     func cancel() -> Bool {
         guard let held else { return false }
+        let mouseStillDown = completeDrop == nil
         reset()
-        cancelled = held.kind
+        if mouseStillDown { cancelled = held.kind }
         NSCursor.arrow.set()
         return true
     }
 
     func reset() {
         held = nil
+        completeDrop = nil
+        shownLanding = nil
         snapshotsHoldCard = false
         clearOffsets()
     }
 
     func release(_ kind: StoryTileKind) {
-        if held?.kind == kind { reset() }
+        if held?.kind == kind, completeDrop == nil { reset() }
         if cancelled == kind { cancelled = nil }
     }
 
@@ -329,7 +339,7 @@ private struct RailDropWell: View {
         return reference.convert(held.point, from: nil).y - held.grab
     }
 
-    private func refresh() {
+    private func refresh(layoutChanged: Bool = false) {
         guard let measured else {
             // Still follow the pointer while SwiftUI measures a new layout.
             if let held, let top = heldTop, let frame = frames[held.kind] {
@@ -338,15 +348,25 @@ private struct RailDropWell: View {
             return
         }
         if let held, let start = kinds.firstIndex(of: held.kind), let top = heldTop {
-            preview(start: start, top: top, frames: measured)
+            let landing = StoryTileKind.landing(from: start, top: top, frames: measured)
+            if let completeDrop {
+                reset()
+                if landing != start { completeDrop(landing) }
+            } else if layoutChanged || shownLanding != landing {
+                preview(start: start, top: top, landing: landing, frames: measured)
+            } else {
+                setPosition(held.kind, offset: top - measured[start].minY, held: true)
+            }
         } else if snapshotsHoldCard, let start = kinds.firstIndex(of: .mac),
                   measured.indices.contains(start + 1) {
-            preview(start: start, top: measured[start + 1].midY - measured[start].height * 0.65, frames: measured)
+            let top = measured[start + 1].midY - measured[start].height * 0.65
+            let landing = StoryTileKind.landing(from: start, top: top, frames: measured)
+            preview(start: start, top: top, landing: landing, frames: measured)
         }
     }
 
-    private func preview(start: Int, top: CGFloat, frames: [CGRect]) {
-        let landing = StoryTileKind.landing(from: start, top: top, frames: frames)
+    private func preview(start: Int, top: CGFloat, landing: Int, frames: [CGRect]) {
+        shownLanding = landing
         var order = Array(kinds.indices)
         order.remove(at: start)
         order.insert(start, at: landing)

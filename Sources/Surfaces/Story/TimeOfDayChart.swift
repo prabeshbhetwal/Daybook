@@ -36,6 +36,19 @@ struct TimeOfDayChart: View {
             .background {
                 if let band = Self.bestHoursBand(bestHours) { bestHoursBackdrop(band) }
             }
+            .overlay(alignment: .top) {
+                if let bestHours, let band = Self.bestHoursBand(bestHours) {
+                    GeometryReader { proxy in
+                        let span = bandSpan(band, width: proxy.size.width)
+                        Color.clear.frame(width: span.upperBound - span.lowerBound)
+                            .contentShape(Rectangle())
+                            .offset(x: span.lowerBound)
+                            .help("Usual best hours · \(bestHours.title)")
+                    }
+                    .frame(height: 7.zoomed)
+                    .accessibilityHidden(true)
+                }
+            }
             .overlay(alignment: .bottom) { Rectangle().fill(Tokens.Colour.line).frame(height: 1) } // zoom: fixed
             if showsIcons {
                 HStack(spacing: Self.gap) {
@@ -101,19 +114,23 @@ struct TimeOfDayChart: View {
 
     private func bestHoursBackdrop(_ band: Range<CGFloat>) -> some View {
         GeometryReader { proxy in
-            let end = proxy.size.width
-            let pitch = end + Self.gap
-            let lower = max(0, pitch * band.lowerBound - Self.gap / 2)
-            let upper = min(end, pitch * band.upperBound - Self.gap / 2)
+            let span = bandSpan(band, width: proxy.size.width)
             let shape = RoundedRectangle(cornerRadius: Tokens.Radius.mark)
             shape.fill(StoryStyle.focus.opacity(contrast == .increased ? 0.23 : 0.13))
                 .overlay(shape.strokeBorder(StoryStyle.focus.opacity(contrast == .increased ? 1 : 0.65),
                                             style: StrokeStyle(lineWidth: 1, dash: [3.zoomed, 2.zoomed])))
-                .frame(width: max(0, upper - lower))
-                .offset(x: lower)
+                .frame(width: span.upperBound - span.lowerBound)
+                .offset(x: span.lowerBound)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func bandSpan(_ band: Range<CGFloat>, width: CGFloat) -> ClosedRange<CGFloat> {
+        let pitch = width + Self.gap
+        let lower = min(width, max(0, pitch * band.lowerBound - Self.gap / 2))
+        let upper = min(width, pitch * band.upperBound - Self.gap / 2)
+        return lower...max(lower, upper)
     }
 
     @ViewBuilder private func column(_ block: RhythmBlock) -> some View {

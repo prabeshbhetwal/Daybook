@@ -169,9 +169,7 @@ struct GoalExplanation: View {
 
     private func ring(_ parts: [Part], totals: GoalAttribution) -> some View {
         let line = 11.zoomed
-        let counted = totals.personal + totals.additionalAgent
-        let amount = reading.hasUsageArchive ? counted : totals.logged
-        let label = reading.hasUsageArchive ? "Counted" : "Logged"
+        let amount = totals.logged
         let arcs = parts.indices.map { index in
             let from = parts.prefix(index).reduce(0) { $0 + $1.seconds } / totals.logged
             return (from: from, to: min(1, from + parts[index].seconds / totals.logged))
@@ -195,13 +193,13 @@ struct GoalExplanation: View {
                     .font(Tokens.Typography.heading.monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
-                Text(label)
+                Text("Logged")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
             }
             .padding(line + Tokens.Space.xs)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(label): \(Tokens.spent(amount))")
+            .accessibilityLabel("Logged: \(Tokens.spent(amount))")
         }
         .frame(width: 104.zoomed, height: 104.zoomed)
     }
