@@ -114,7 +114,7 @@ enum RailDragWindowChecks: CheckSuite {
                &problems)
     }
 
-    @MainActor @Observable private final class Model {
+    @MainActor @Observable fileprivate final class Model {
         var order: [StoryTileKind]
         var finishCount = 0
 
@@ -142,7 +142,7 @@ enum RailDragWindowChecks: CheckSuite {
             }
             .frame(width: 280.zoomed, height: height)
             .environment(\.railDragForVerification, drag)
-            .environment(\.accessibilityReduceMotion, true)
+            .transaction { $0.disablesAnimations = true }
         }
 
         private func heightOfCard(_ kind: StoryTileKind) -> CGFloat {
