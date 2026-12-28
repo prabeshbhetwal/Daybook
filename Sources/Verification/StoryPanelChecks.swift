@@ -155,6 +155,15 @@ enum StoryPanelChecks: CheckSuite {
         expect((3...5).contains(reading.ticks.count) && reading.total == 20 * 60,
                "the strip should have 3–5 labels and retain total app use, got \(reading.ticks.count) and \(reading.total)", &problems)
 
+        let late = AppUsageSession(bundleID: app, appName: "Sample",
+                                   start: ordinaryDay.end.addingTimeInterval(-10 * 60),
+                                   end: ordinaryDay.end.addingTimeInterval(10 * 60))
+        let lateEvidence = StoryAppEvidence.clipped([late], bundleID: app, to: ordinaryDay)
+        let lateReading = StoryAppDay(bounds: ordinaryDay, evidence: lateEvidence, focus: [], calendar: calendar)
+        expect(lateReading.strip.end == ordinaryDay.end && lateReading.strip.duration == 4 * 3_600
+               && lateReading.total == 10 * 60 && lateReading.ticks.last == ordinaryDay.end,
+               "a brief visit across midnight should fill a four-hour strip ending at that day’s midnight", &problems)
+
         let first = longerDay.start.addingTimeInterval(75 * 60)
         let second = first.addingTimeInterval(3_600)
         let repeated = [first, second].map {

@@ -155,9 +155,11 @@ struct GoalExplanation: View {
     }
 
     private var help: [HelpEntry] {
+        let logged = "\(GoalAttribution.panelDuration(reading.totals.logged)) in focus sessions."
+        let rounding = reading.hasUsageArchive ? " The counted parts share the whole minutes shown in the centre." : ""
         var entries = [
             HelpEntry("What counts", "Credit depends on recorded app use and your agent time rule. Time you and an agent work together counts once."),
-            HelpEntry("Logged focus", "\(GoalAttribution.panelDuration(reading.totals.logged)) in focus sessions. The counted parts share the whole minutes shown in the centre."),
+            HelpEntry("Logged focus", logged + rounding),
             HelpEntry("Session bars", "Bar length shows logged focus. The solid part counts towards the goal and the striped part didn’t count.")
         ]
         if reading.hasOverlap {
