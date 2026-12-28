@@ -6,9 +6,11 @@ import SwiftUI
 /// mark; the headline above it says when focus peaked.
 struct TimeOfDayChart: View {
     let blocks: [RhythmBlock]
+    var bestHours: WorkPatterns.FocusWindow?
     var height: CGFloat = 60.zoomed
     /// The chart's width, measured, so the icons appear only where they fit.
     @State private var width: CGFloat = 0
+    @Environment(\.colorSchemeContrast) private var contrast
     /// Narrow enough that eight columns still hold an app icon in a rail card.
     private static var gap: CGFloat { 6.zoomed }
 
@@ -31,6 +33,9 @@ struct TimeOfDayChart: View {
                 }
             }
             .frame(height: height, alignment: .bottom)
+            .background {
+                if let band = Self.bestHoursBand(bestHours) { bestHoursBackdrop(band) }
+            }
             .overlay(alignment: .bottom) { Rectangle().fill(Tokens.Colour.line).frame(height: 1) } // zoom: fixed
             if showsIcons {
                 HStack(spacing: Self.gap) {
@@ -69,6 +74,15 @@ struct TimeOfDayChart: View {
             .font(Tokens.Typography.caption)
             .foregroundStyle(StoryStyle.supportingInk)
             .accessibilityHidden(true)
+            if let bestHours, Self.bestHoursBand(bestHours) != nil {
+                Label("Best hours · \(bestHours.title)", systemImage: "rectangle.dashed")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(bestHours.sentence)
+                    .accessibilityLabel("Usual best hours, \(bestHours.title)")
+                    .accessibilityHint(DurationText.spoken(in: bestHours.sentence))
+            }
         }
         .background(GeometryReader { proxy in
             Color.clear
@@ -77,6 +91,29 @@ struct TimeOfDayChart: View {
         })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Focus and app use by time of day")
+    }
+
+    static func bestHoursBand(_ window: WorkPatterns.FocusWindow?) -> Range<CGFloat>? {
+        guard let window, window.startHour >= 0, window.endHour <= 24,
+              window.startHour < window.endHour else { return nil }
+        return CGFloat(window.startHour) / 24 ..< CGFloat(window.endHour) / 24
+    }
+
+    private func bestHoursBackdrop(_ band: Range<CGFloat>) -> some View {
+        GeometryReader { proxy in
+            let end = proxy.size.width
+            let pitch = end + Self.gap
+            let lower = max(0, pitch * band.lowerBound - Self.gap / 2)
+            let upper = min(end, pitch * band.upperBound - Self.gap / 2)
+            let shape = RoundedRectangle(cornerRadius: Tokens.Radius.mark)
+            shape.fill(StoryStyle.focus.opacity(contrast == .increased ? 0.23 : 0.13))
+                .overlay(shape.strokeBorder(StoryStyle.focus.opacity(contrast == .increased ? 1 : 0.65),
+                                            style: StrokeStyle(lineWidth: 1, dash: [3.zoomed, 2.zoomed])))
+                .frame(width: max(0, upper - lower))
+                .offset(x: lower)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder private func column(_ block: RhythmBlock) -> some View {

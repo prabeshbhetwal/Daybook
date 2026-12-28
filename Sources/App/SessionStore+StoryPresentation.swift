@@ -20,6 +20,36 @@ struct StoryAppEvidence: Equatable {
     }
 }
 
+/// A day strip keeps the original visits and the observed session intervals.
+/// The share uses their unions, so duplicate or overlapping intervals do not
+/// make any second of app use count twice.
+struct StoryAppDay {
+    let bounds: DateInterval
+    let visits: [AppUsageSession]
+    let focus: [DateInterval]
+    let shareInFocus: Double?
+
+    var longestVisit: TimeInterval? { visits.map(\.seconds).max() }
+
+    init(bounds: DateInterval, evidence: StoryAppEvidence, focus: [DateInterval]) {
+        self.bounds = bounds
+        visits = evidence.visits
+        let focused = AgentLane.merged(focus)
+        self.focus = focused
+        let usage = AgentLane.merged(visits.map { DateInterval(start: $0.start, end: $0.end) })
+        let total = usage.reduce(0) { $0 + $1.duration }
+        let during = usage.reduce(0) { sum, visit in
+            sum + HistoryAppLens.split(visit, by: focused).inside.reduce(0) { $0 + $1.duration }
+        }
+        shareInFocus = total > 0 ? min(1, during / total) : nil
+    }
+
+    func fraction(at date: Date) -> CGFloat {
+        guard bounds.duration > 0 else { return 0 }
+        return min(1, max(0, date.timeIntervalSince(bounds.start) / bounds.duration))
+    }
+}
+
 extension SessionStore {
     var storyMoments: [StoryMoment] {
         storyMoments(on: selectedDay)

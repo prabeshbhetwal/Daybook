@@ -14,12 +14,13 @@ enum RailArrangeChecks: CheckSuite {
 
     private static func landingFollowsTheCard() -> [String] {
         var problems: [String] = []
+        let frames = (0..<5).map { CGRect(x: 0, y: $0 * 50, width: 220, height: 46) }
         func landing(_ start: Int, _ offset: Double) -> Int {
-            StoryTileKind.landing(from: start, offset: offset, stride: 50, count: 5)
+            StoryTileKind.landing(from: start, top: frames[start].minY + offset, frames: frames)
         }
-        expect(landing(1, 24) == 1, "under half a place should stay, got \(landing(1, 24))", &problems)
-        expect(landing(1, 26) == 2, "over half a place should move one down, got \(landing(1, 26))", &problems)
-        expect(landing(3, -76) == 1, "one and a half places up from 3 should be 1, got \(landing(3, -76))", &problems)
+        expect(landing(1, 26) == 1, "before the next midpoint the card stays, got \(landing(1, 26))", &problems)
+        expect(landing(1, 28) == 2, "past the next midpoint the card moves down, got \(landing(1, 28))", &problems)
+        expect(landing(3, -78) == 1, "past two midpoints the card moves two up, got \(landing(3, -78))", &problems)
         expect(landing(0, -900) == 0, "above the first card is first, got \(landing(0, -900))", &problems)
         expect(landing(1, 9_000) == 4, "below the last card is last, got \(landing(1, 9_000))", &problems)
         expect(landing(2, .nan) == 2, "an offset that is not a number moves nothing", &problems)

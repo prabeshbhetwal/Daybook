@@ -61,87 +61,185 @@ struct StoryAppRow: View {
     }
 }
 
-/// A read-only app drill-in for the day its source tile shows. It honours
-/// the backed recent-visit preference without truncating totals.
+/// A read-only app drill-in for the day its source tile shows.
 struct StoryAppDetail: View {
     @ObservedObject var store: SessionStore
     let bundleID: String
     /// History's open day; nil is the dashboard's.
     var day: Date?
     let onDismiss: () -> Void
-    @StateObject private var showAll = BoolBox()
+    @State private var showAll = false
     @Environment(\.openAppCategories) private var openAppCategories
 
     var body: some View {
-        let evidence = store.storyAppEvidence(for: bundleID, period: nil, day: day)
-        let entries = evidence.visits
-        let appName = entries.first?.appName ?? bundleID
+        let date = day ?? store.selectedDay
+        let reading = store.storyAppDay(for: bundleID, on: date)
+        let appName = reading?.visits.first?.appName ?? bundleID
         let purpose = store.appPurpose(bundleID)
-        let shown = showAll.value ? entries.count : min(store.menuSessionCount, entries.count)
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
-            HStack(spacing: 10.zoomed) {
+            HStack(spacing: Tokens.Space.s) {
                 AppIcon(bundleID: bundleID, size: 28.zoomed, appName: appName)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text(appName).font(Tokens.Typography.heading)
                         .accessibilityAddTraits(.isHeader)
-                    Text("\(Tokens.longDate(day ?? store.selectedDay)) · \(purpose.displayName)")
-                        .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                    Text("\(Tokens.longDate(date)) · \(purpose.displayName)")
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
                 }
-                Spacer()
-                Text(durations: Tokens.preciseDuration(evidence.total))
-                    .font(Tokens.Typography.heading.monospacedDigit())
-                CloseButton(label: "Close app detail", help: "Close App Detail",
-                            action: onDismiss)
-                    .padding(.leading, Tokens.Space.s)
+                Spacer(minLength: Tokens.Space.s)
+                CloseButton(label: "Close app detail", help: "Close App Detail", action: onDismiss)
             }
-            if !entries.isEmpty {
-                Text("Recorded app visits · newest first")
-                    .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
-                ScrollView {
-                    LazyVStack(spacing: Tokens.Space.s) {
-                        ForEach(entries.prefix(shown)) { entry in
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(Tokens.timeRange(entry.start, entry.end))
-                                Spacer(minLength: Tokens.Space.m)
-                                Text(durations: Tokens.preciseDuration(entry.seconds)).monospacedDigit()
-                            }
-                            .font(Tokens.Typography.body)
-                            .accessibilityElement(children: .combine)
-                        }
+            if let reading, !reading.visits.isEmpty {
+                dayStrip(reading)
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
+                    figure("\(reading.visits.count)", label: "Visits", spoken: "\(reading.visits.count)")
+                    if let longest = reading.longestVisit, let share = reading.shareInFocus {
+                        figure(Tokens.preciseDuration(longest), label: "Longest visit", spoken: Tokens.spent(longest))
+                        figure(DurationText.percent(share), label: "Share in focus",
+                               spoken: DurationText.percent(share, spoken: true),
+                               help: "Share of this app’s recorded use during focus, excluding known pauses.")
                     }
                 }
-                .frame(height: min(260.zoomed, CGFloat(max(1, shown)) * 26.zoomed))
+                Divider()
+                Button(showAll ? "Hide Visits" : "Show All Visits") { showAll.toggle() }
+                    .buttonStyle(StoryLinkStyle())
+                    .accessibilityValue(showAll ? "Expanded" : "Collapsed")
+                if showAll { visitList(reading.visits) }
             } else {
                 Text("No app use was recorded on this day.")
-                    .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
             }
-            HStack(spacing: Tokens.Space.m) {
-                if shown < entries.count {
-                    Button("Show All \(entries.count) Visits") { showAll.value = true }
-                        .buttonStyle(StoryLinkStyle())
+            if let openAppCategories {
+                Button("Change Category in Settings…") {
+                    onDismiss()
+                    openAppCategories(appName)
                 }
-                if let openAppCategories {
-                    Button("Change Category in Settings…") {
-                        onDismiss()
-                        openAppCategories(appName)
-                    }
-                    .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
-                    .help("Open Settings › App categories for \(appName)")
-                }
+                .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                .help("Open Settings › App categories for \(appName)")
             }
-            Text(shown < entries.count
-                 ? "The list shows the newest \(shown) visits, set by Recent app visits in Settings › Today & History. "
-                    + "The total counts every visit."
-                 : "The total counts every visit.")
-                .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(Tokens.Space.xl)
+        .padding(Tokens.Space.l)
         .frame(width: 380.zoomed)
         .background(StoryStyle.card)
         .onExitCommand(perform: onDismiss)
     }
+
+    private func dayStrip(_ reading: StoryAppDay) -> some View {
+        let calendar = Calendar.current
+        let midday = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: reading.bounds.start)
+            ?? reading.bounds.start.addingTimeInterval(reading.bounds.duration / 2)
+        return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            lane("App visits") { width in
+                ForEach(reading.visits) { visit in
+                    Mark(interval: DateInterval(start: visit.start, end: visit.end), reading: reading,
+                         title: "Recorded visit", ink: Tokens.Palette.appUse, width: width)
+                }
+            }
+            lane("Focus sessions") { width in
+                ForEach(reading.focus, id: \.self) { interval in
+                    Mark(interval: interval, reading: reading, title: "Focus session",
+                         ink: StoryStyle.supportingInk, width: width, outlined: true)
+                }
+            }
+            GeometryReader { proxy in
+                ZStack(alignment: .topLeading) {
+                    Text("12am").fixedSize()
+                    Text("Noon").fixedSize()
+                        .position(x: proxy.size.width * reading.fraction(at: midday), y: proxy.size.height / 2)
+                    Text("12am").fixedSize().frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+            .frame(height: 14.zoomed)
+            .font(Tokens.Typography.caption)
+            .foregroundStyle(StoryStyle.supportingInk)
+            .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("App visits and focus sessions from midnight to midnight")
+    }
+
+    private func lane<Marks: View>(_ label: String, @ViewBuilder marks: (CGFloat) -> Marks) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            Text(label)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: Tokens.Radius.bar)
+                        .fill(StoryStyle.well)
+                        .accessibilityHidden(true)
+                    marks(proxy.size.width)
+                }
+            }
+            .frame(height: 13.zoomed)
+        }
+    }
+
+    private struct Mark: View {
+        let interval: DateInterval
+        let reading: StoryAppDay
+        let title: String
+        let ink: Color
+        let width: CGFloat
+        var outlined = false
+
+        var body: some View {
+            let start = width * reading.fraction(at: interval.start)
+            let end = width * reading.fraction(at: interval.end)
+            let shape = RoundedRectangle(cornerRadius: Tokens.Radius.bar)
+            let range = Tokens.timeRange(interval.start, interval.end)
+            return Group {
+                if outlined {
+                    shape.fill(ink.opacity(0.12))
+                        .overlay(shape.strokeBorder(ink, lineWidth: 1))
+                } else {
+                    shape.fill(ink)
+                }
+            }
+            .frame(width: max(1, end - start))
+            .contentShape(Rectangle())
+            .offset(x: min(start, max(0, width - 1)))
+            .help("\(title) · \(range)")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(title), \(range)")
+        }
+    }
+
+    private func figure(_ value: String, label: String, spoken: String, help: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            Text(durations: value)
+                .font(Tokens.Typography.heading.monospacedDigit())
+            Text(label)
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(help ?? "\(label) · \(value)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(spoken)
+    }
+
+    private func visitList(_ visits: [AppUsageSession]) -> some View {
+        ScrollView {
+            LazyVStack(spacing: Tokens.Space.s) {
+                ForEach(visits) { visit in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(Tokens.timeRange(visit.start, visit.end))
+                        Spacer(minLength: Tokens.Space.s)
+                        Text(durations: Tokens.preciseDuration(visit.seconds)).monospacedDigit()
+                    }
+                    .font(Tokens.Typography.body)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .frame(height: min(260.zoomed, CGFloat(min(visits.count, store.menuSessionCount)) * 23.zoomed))
+        .accessibilityLabel("Recorded visits, newest first")
+    }
 }
+
 
 /// Observed Mac use still belongs in the story when no focus session covers
 /// it. It is not called a break or productivity, and it never earns goal credit.

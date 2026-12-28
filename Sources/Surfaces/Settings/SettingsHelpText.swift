@@ -147,8 +147,8 @@ enum SettingsHelpText {
             4 apps.
             """),
         HelpEntry("Recent app visits", """
-            When you click an app in the Top apps card, this many of its latest visits are listed. If you \
-            set 5, you see 5, and a Show All button lists the rest.
+            In an app’s detail, this sets how many recent rows fit in the expanded visits list, up to the \
+            available space. Scroll the list to see the rest.
             """)
     ]
 

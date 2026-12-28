@@ -7,6 +7,7 @@ struct FocusGoalControl: View {
     @ObservedObject private var clock: SessionClockModel
     @StateObject private var snapshot = DailyProgressSnapshot()
     @State private var goalDetailsOpen = false
+    @Environment(\.railEditingCards) private var editingCards
     let day: Date
     let target: TimeInterval
     let dayLabel: String
@@ -24,6 +25,7 @@ struct FocusGoalControl: View {
                                            includeSources: goalDetailsOpen) {
             goalProgressButton(progress)
                 .onChange(of: Calendar.current.startOfDay(for: day)) { goalDetailsOpen = false }
+                .onChange(of: editingCards) { if editingCards { goalDetailsOpen = false } }
         }
     }
 
@@ -88,55 +90,151 @@ struct GoalExplanation: View {
     let reading: GoalReading
     let onSelectSession: () -> Void
     @Environment(\.openSessionReport) private var openReport
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private struct Part: Identifiable {
+        let name: String
+        let seconds: TimeInterval
+        let colour: Color
+        let symbol: String
+        var id: String { name }
+    }
+
+    private var parts: [Part] {
+        let totals = reading.totals
+        return [
+            Part(name: "Your active time", seconds: totals.personal,
+                 colour: StoryStyle.focus, symbol: "person.fill"),
+            Part(name: "Additional agent credit", seconds: totals.additionalAgent,
+                 colour: StoryStyle.action.opacity(contrast == .increased ? 0.75 : 0.55),
+                 symbol: "sparkles"),
+            Part(name: "Didn’t count", seconds: totals.excluded,
+                 colour: StoryStyle.emptyMark, symbol: "minus")
+        ].filter { $0.seconds > 0 }
+    }
 
     var body: some View {
         let totals = reading.totals
+        let maximum = reading.sources.map(\.session.worked).max() ?? 0
         ScrollView {
-            VStack(alignment: .leading, spacing: Tokens.Space.s) {
-                Text("What counted?")
-                    .font(Tokens.Typography.heading)
-                    .accessibilityAddTraits(.isHeader)
-                amount("In focus sessions", totals.logged)
-                if reading.hasUsageArchive {
-                    if totals.logged > 0 {
-                        TimingBar(segments: [
-                            .init("Your active time", totals.personal, StoryStyle.focus),
-                            .init("Additional agent credit", totals.additionalAgent, StoryStyle.action),
-                            .init("Outside the goal", totals.excluded, StoryStyle.line)
-                        ], height: 6.zoomed)
-                        .accessibilityHidden(true)
-                    }
-                    amount("Your active time", totals.personal)
-                    if totals.additionalAgent > 0 { amount("Additional agent credit", totals.additionalAgent) }
-                    if totals.excluded > 0 { amount("Outside the goal", totals.excluded) }
-                    Divider()
-                    amount("Counted towards goal", totals.personal + totals.additionalAgent)
-                    Text("Shared minutes count once. Credit depends on recorded app use and your agent time rule.")
-                        .foregroundStyle(StoryStyle.supportingInk)
-                    if reading.hasOverlap {
-                        Text("Sessions overlap. The goal counts each moment once.")
+            VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                HStack {
+                    Text("What counted?")
+                        .font(Tokens.Typography.heading)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: Tokens.Space.s)
+                    InfoMark(title: "Goal credit", entries: help).heldInTitleLine()
+                }
+                HStack(spacing: Tokens.Space.m) {
+                    ring(parts, totals: totals)
+                    if reading.hasUsageArchive, totals.logged > 0 {
+                        VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                            ForEach(parts) { part in legend(part) }
+                        }
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        Text(reading.hasUsageArchive ? "No focus sessions logged" : "Goal credit unavailable")
                             .foregroundStyle(StoryStyle.supportingInk)
                     }
-                } else {
-                    Text("App records are unavailable. Daybook cannot verify goal credit.")
-                        .foregroundStyle(StoryStyle.supportingInk)
                 }
-                ForEach(reading.sources) { source in sourceButton(source) }
+                if !reading.sources.isEmpty {
+                    Divider()
+                    Text("Focus sessions")
+                        .font(Tokens.Typography.label)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(reading.sourcesByCredit) { source in
+                        sourceRow(source, maximum: maximum)
+                    }
+                }
             }
-            .fixedSize(horizontal: false, vertical: true)
             .padding(Tokens.Space.l)
         }
         .font(Tokens.Typography.body)
-        .frame(width: 340.zoomed, height: 330.zoomed)
+        .frame(width: 380.zoomed, height: 360.zoomed)
     }
 
-    private func sourceButton(_ source: GoalSource) -> some View {
+    private var help: [HelpEntry] {
+        var entries = [
+            HelpEntry("What counts", "Credit depends on recorded app use and your agent time rule. Time you and an agent work together counts once."),
+            HelpEntry("Session bars", "Bar length shows logged focus. The solid part counts towards the goal and the striped part didn’t count.")
+        ]
+        if reading.hasOverlap {
+            entries.append(HelpEntry("Overlapping sessions", "Session bars can show the same minutes. The ring counts each moment once."))
+        }
+        if !reading.hasUsageArchive {
+            entries.append(HelpEntry("Recording unavailable", "The app records needed to verify goal credit are unavailable. The session bars show only logged focus."))
+        }
+        return entries
+    }
+
+    private func ring(_ parts: [Part], totals: GoalAttribution) -> some View {
+        let line = 11.zoomed
+        let counted = totals.personal + totals.additionalAgent
+        let amount = reading.hasUsageArchive ? counted : totals.logged
+        let label = reading.hasUsageArchive ? "Counted" : "Logged"
+        let arcs = parts.indices.map { index in
+            let from = parts.prefix(index).reduce(0) { $0 + $1.seconds } / totals.logged
+            return (from: from, to: min(1, from + parts[index].seconds / totals.logged))
+        }
+        return ZStack {
+            Circle().inset(by: line / 2).stroke(Tokens.Colour.elevated, lineWidth: line)
+            if reading.hasUsageArchive {
+                ForEach(parts.indices, id: \.self) { index in
+                    let part = parts[index]
+                    let arc = Circle().inset(by: line / 2)
+                        .trim(from: arcs[index].from, to: arcs[index].to)
+                    arc.stroke(part.colour, lineWidth: line)
+                        .contentShape(arc.stroke(lineWidth: line))
+                        .rotationEffect(.degrees(-90))
+                        .help("\(part.name) · \(GoalAttribution.duration(part.seconds))")
+                        .accessibilityHidden(true)
+                }
+            }
+            VStack(spacing: 0) {
+                Text(durations: GoalAttribution.duration(amount))
+                    .font(Tokens.Typography.heading.monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(label)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+            .padding(line + Tokens.Space.xs)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(label): \(Tokens.spent(amount))")
+        }
+        .frame(width: 104.zoomed, height: 104.zoomed)
+    }
+
+    private func legend(_ part: Part) -> some View {
+        HStack(spacing: Tokens.Space.s) {
+            Image(systemName: part.symbol)
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .frame(width: 12.zoomed)
+            RoundedRectangle(cornerRadius: Tokens.Radius.bar)
+                .fill(part.colour)
+                .frame(width: 8.zoomed, height: 8.zoomed)
+            Text(part.name).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Tokens.Space.xs)
+            Text(durations: GoalAttribution.duration(part.seconds))
+                .monospacedDigit()
+                .fixedSize()
+        }
+        .help("\(part.name) · \(GoalAttribution.duration(part.seconds))")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(part.name): \(Tokens.spent(part.seconds))")
+    }
+
+    private func sourceRow(_ source: GoalSource, maximum: TimeInterval) -> some View {
         let session = source.session
         let title = session.workType.sessionTitle(named: session.name)
         let range = session.isRunning ? "\(Tokens.timeOfDay(session.start)) · In progress"
                                      : Tokens.timeRange(session.start, session.end)
-        let credit = reading.hasUsageArchive
-            ? "\(GoalAttribution.duration(source.credited)) credited" : "Credit unavailable"
+        let logged = GoalAttribution.duration(session.worked)
+        let credited = GoalAttribution.duration(source.credited)
+        let detail = "\(session.workType.displayName) · \(range) · \(logged) logged"
+            + (reading.hasUsageArchive ? " · \(credited) counted" : "")
         return Button {
             if let current = store.liveReportSession(matching: session), current.id == session.id {
                 onSelectSession()
@@ -144,38 +242,46 @@ struct GoalExplanation: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                Text(title).font(Tokens.Typography.label)
-                Text(durations: "\(range) · \(GoalAttribution.duration(session.worked)) logged · \(credit)")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                if session.agent > 0 {
-                    Text(durations: agentDetail(session))
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                    Text(title).font(Tokens.Typography.label)
+                    Spacer(minLength: Tokens.Space.xs)
+                    Text(durations: reading.hasUsageArchive ? credited : logged)
+                        .font(Tokens.Typography.body.monospacedDigit())
                         .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize()
                 }
+                sessionBar(source, maximum: maximum)
+                    .accessibilityHidden(true)
             }
-            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: AccessibilityMetrics.minimumTargetSize, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.control))
         .disabled(openReport == nil)
-        .accessibilityLabel(DurationText.spoken(in: "\(title), \(range), \(GoalAttribution.duration(session.worked)) logged, \(credit). " + agentDetail(session)))
-        .accessibilityHint("Open the session report")
-        .help("Open the session report for \(title)")
+        .accessibilityLabel(DurationText.spoken(in: "\(title), \(detail)"))
+        .accessibilityHint(openReport == nil ? "" : "Open the session report")
+        .help(detail)
     }
 
-    private func agentDetail(_ session: DaySession) -> String {
-        guard session.agent > 0 else { return "" }
-        let together = min(session.agent, session.together)
-        return "\(GoalAttribution.duration(together)) together · \(GoalAttribution.duration(session.agent - together)) agent only"
-    }
-
-    private func amount(_ label: String, _ seconds: TimeInterval) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: Tokens.Space.xs)
-            Text(durations: GoalAttribution.duration(seconds)).monospacedDigit().fixedSize()
+    private func sessionBar(_ source: GoalSource, maximum: TimeInterval) -> some View {
+        let logged = source.session.worked
+        let solid = reading.hasUsageArchive ? min(logged, max(0, source.credited)) : 0
+        let tint = Tokens.Palette.workType(source.session.workType)
+        return GeometryReader { proxy in
+            let unit = proxy.size.width / max(1, maximum)
+            HStack(spacing: 0) {
+                if solid > 0 { tint.frame(width: unit * solid) }
+                if solid < logged {
+                    if reading.hasUsageArchive {
+                        HatchFill(ink: tint.opacity(contrast == .increased ? 1 : 0.72))
+                            .frame(width: unit * (logged - solid))
+                    } else {
+                        StoryStyle.emptyMark.frame(width: unit * logged)
+                    }
+                }
+            }
+            .clipShape(Capsule())
         }
-        .accessibilityElement(children: .combine)
+        .frame(height: 7.zoomed)
     }
 }
