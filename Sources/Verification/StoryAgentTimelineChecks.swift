@@ -84,6 +84,12 @@ enum StoryAgentTimelineChecks: CheckSuite {
         let parallel = AgentTimeline.runs([unknown, work(120, 160, tool: tool)])
         expect(parallel.count == 2 && parallel.compactMap(\.duration) == [40],
                "A confirmed parallel run cannot give an uncertain run an end, got \(parallel)", &problems)
+        let live = AgentTimeline.Activity(tool: .init(adapterID: tool), kind: .working,
+                                          start: at(160), end: nil, ongoing: true)
+        let liveGroup = AgentTimeline.runs([work(120, 150, tool: tool), work(160, 170, tool: tool), live],
+                                           bridge: 30)
+        expect(liveGroup.count == 1 && liveGroup.first?.ongoing == true && liveGroup.first?.duration == 40,
+               "A live marker joins its observed work without filling the gap, got \(liveGroup)", &problems)
         return problems
     }
 
@@ -111,6 +117,15 @@ enum StoryAgentTimelineChecks: CheckSuite {
                                            now: { clock.value })
             defer { model.shutdown() }
             store.attach(agentActivity: model)
+            _ = store.storyDayProjection(on: today, calendar: calendar)
+            model.noteWorkOutsideSession(ping: nil, t3Working: true, recording: true, at: clock.value)
+            let liveOutside = store.storyDayProjection(on: today, calendar: calendar).chronology.compactMap { item -> AgentTimeline.Run? in
+                if case .moment(.agent(let run)) = item { return run }
+                return nil
+            }
+            expect(liveOutside.first?.ongoing == true && liveOutside.first?.duration == nil,
+                   "An open observed run appears before a length is known, got \(liveOutside)", &problems)
+            model.noteWorkOutsideSession(ping: nil, t3Working: false, recording: false, at: clock.value)
             engine.start(workType: .deepWork, intent: "Check the parser")
             clock.advance(3)
             let before = store.storyDayProjection(on: yesterday, calendar: calendar)

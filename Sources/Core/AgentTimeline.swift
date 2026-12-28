@@ -182,19 +182,19 @@ enum AgentTimeline {
                 // end cannot establish another run's unobserved end.
                 for (start, marks) in Dictionary(grouping: pieces.filter { $0.end == nil }, by: \.start) {
                     if marks.contains(where: \.ongoing) {
-                        grouped.append(Run(tool: tool, kind: kind, start: start, ranges: [], ongoing: true))
+                        if let index = grouped.firstIndex(where: { $0.ranges.contains { $0.holds(start) } }) {
+                            // The live start already belongs to a row with
+                            // sampled work, possibly alongside earlier runs.
+                            grouped[index].ongoing = true
+                        } else {
+                            grouped.append(Run(tool: tool, kind: kind, start: start, ranges: [], ongoing: true))
+                        }
                     }
                     if marks.contains(where: { !$0.ongoing }) {
                         result.append(Run(tool: tool, kind: kind, start: start, ranges: []))
                     }
                 }
-                // A live mark and a confirmed run can start at the same time.
-                // Keep one row, with the measured portion and the live state.
-                for (_, matches) in Dictionary(grouping: grouped, by: \.start) {
-                    guard var row = matches.first else { continue }
-                    row.ongoing = matches.contains(where: \.ongoing)
-                    result.append(row)
-                }
+                result += grouped
             }
         }
         return result.sorted { ($0.start, $0.id) < ($1.start, $1.id) }

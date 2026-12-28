@@ -8,7 +8,10 @@ extension AgentTimeline.Run {
     }
 
     var storyTime: String {
-        if duration != nil { return Tokens.timeRange(start, end) }
+        if duration != nil {
+            let range = Tokens.timeRange(start, end)
+            return ongoing ? "Recorded \(range) so far" : range
+        }
         let since = Tokens.timeOfDayOnly(start)
         return ongoing ? "Since \(since)" : "Started \(since) · End unknown"
     }

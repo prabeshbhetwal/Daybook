@@ -33,6 +33,7 @@ extension SessionStore {
         let model = agentActivity
         let working = model?.workingItems.filter { $0.workingSince < bounds.end } ?? []
         let waiting = model?.attentionItems.filter { $0.waitingSince < bounds.end } ?? []
+        let outsideStarts = model?.storyOutsideStarts.filter { $0.start < bounds.end } ?? []
         let running = engine.runningSpan.flatMap { span in
             span.end >= bounds.start && span.start < bounds.end ? runningThread() : nil
         }
@@ -41,13 +42,14 @@ extension SessionStore {
             bounds: bounds, sessions: evidenceRevision.sessions,
             decisions: engine.decisionHistoryRevision,
             model: model.map(ObjectIdentifier.init), archive: model?.archive.revision ?? 0,
-            working: working, waiting: waiting,
+            working: working, waiting: waiting, outsideStarts: outsideStarts,
             minute: running != nil || liveOutside ? Int(floor(moment.timeIntervalSince1970 / 60)) : nil,
             runningID: running.map { $0.recordID ?? $0.threadID },
             isPaused: running != nil && isPaused, isHandedOff: running != nil && engine.isHandedOff,
             runningAgentStarts: running?.agentSpans?.map(\.start) ?? [])
         return agentTimelineCache.read(key) {
-            var activity = model?.storyAgentIntervals(in: bounds).map(AgentTimeline.Activity.recorded) ?? []
+            var activity = (model?.storyAgentIntervals(in: bounds).map(AgentTimeline.Activity.recorded) ?? [])
+                + outsideStarts
             activity += working.map {
                 AgentTimeline.Activity(tool: .init(adapterID: $0.adapterID), kind: .working,
                                        start: $0.workingSince, end: nil, ongoing: true)

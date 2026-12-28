@@ -152,6 +152,7 @@ final class AgentActivityModel: ObservableObject {
     /// Bumped when live or archived agent state changes so `SessionStore` observers
     /// (MenuBarLabelModel, SessionUnderline, PopoverView) stay in sync.
     var onStateChanged: (() -> Void)?
+    var onOutsideEvidenceChanged: (() -> Void)?
 
     #if MAS_BUILD
     init(preferences: AgentActivityPreferences,
@@ -731,10 +732,17 @@ final class AgentActivityModel: ObservableObject {
 
     private func extendOutsideRun(_ id: String, name: String, to signal: Date) {
         if var run = outsideRuns[id], signal.timeIntervalSince(run.last) <= AgentPresence.window {
-            run.last = max(run.last, signal)
+            guard signal > run.last else { return }
+            let cal = calendar()
+            let previousMinute = cal.dateInterval(of: .minute, for: run.last)?.start
+            run.last = signal
             outsideRuns[id] = run
+            if cal.dateInterval(of: .minute, for: signal)?.start != previousMinute {
+                onOutsideEvidenceChanged?()
+            }
         } else {
             outsideRuns[id] = OutsideRun(name: name, start: signal, last: signal)
+            onOutsideEvidenceChanged?()
         }
     }
 
@@ -746,6 +754,7 @@ final class AgentActivityModel: ObservableObject {
             engine.record(interval(of: run, id: id))
         }
         publishState()
+        onOutsideEvidenceChanged?()
     }
 
     private func interval(of run: OutsideRun, id: String) -> AgentActivityInterval {
@@ -777,6 +786,13 @@ final class AgentActivityModel: ObservableObject {
     }
 
     var hasOpenOutsideAgentWork: Bool { !outsideRuns.isEmpty }
+
+    var storyOutsideStarts: [AgentTimeline.Activity] {
+        outsideRuns.map { item in
+            AgentTimeline.Activity(tool: .init(adapterID: item.key), kind: .working,
+                                   start: item.value.start, end: nil, ongoing: true)
+        }.sorted { ($0.start, $0.tool.adapterID) < ($1.start, $1.tool.adapterID) }
+    }
 
     /// Samples on the existing presence tick, during a session or outside
     /// one. SQLite is read off the main thread and a late answer cannot

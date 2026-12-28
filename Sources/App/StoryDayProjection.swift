@@ -106,6 +106,7 @@ final class StoryAgentTimelineCache {
         let archive: Int
         let working: [AgentWorkingItem]
         let waiting: [AgentAttentionItem]
+        let outsideStarts: [AgentTimeline.Activity]
         let minute: Int?
         let runningID: UUID?
         let isPaused: Bool

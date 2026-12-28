@@ -19,6 +19,7 @@ extension SessionStore {
             }
             self.syncAgentActivityReadModels()
         }
+        model.onOutsideEvidenceChanged = { [weak self] in self?.objectWillChange.send() }
         syncAgentActivityReadModels()
     }
 
