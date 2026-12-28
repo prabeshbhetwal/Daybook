@@ -72,6 +72,13 @@ struct ProjectHistoryAccomplishment: Codable, Equatable, Identifiable {
     }
 }
 
+/// A user-written accomplishment scoped to a local calendar day.
+struct DayReviewAccomplishment: Codable, Equatable, Identifiable {
+    let id: UUID
+    let day: String
+    let title: String
+}
+
 /// A name-match offer. Accepting assigns; dismissing hides this pair until
 /// Undo. Neither writes session history.
 struct ProjectHistorySuggestion: Equatable, Identifiable {

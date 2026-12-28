@@ -79,6 +79,14 @@ struct NoteDayInput {
 enum NoteDayPart: CaseIterable {
     case morning, afternoon, evening, night
 
+    /// The busiest part, when it holds enough of the day's recorded focus.
+    static func peak(of byPart: [NoteDayPart: TimeInterval]) -> (part: NoteDayPart, focused: TimeInterval)? {
+        let total = byPart.values.reduce(0, +)
+        guard let best = allCases.map({ (part: $0, focused: byPart[$0] ?? 0) }).max(by: { $0.focused < $1.focused }),
+              best.focused >= 60, best.focused >= total * 0.4 else { return nil }
+        return best
+    }
+
     /// Where the part falls: "between 5 am and noon". The model reads every
     /// clock in one style, whatever the region, so the default is en_AU.
     func phrase(locale: Locale = Locale(identifier: "en_AU")) -> String {

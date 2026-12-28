@@ -216,7 +216,7 @@ extension SelfTest {
             + ActivitySnapshotChecks.tests
             + SessionPhaseStripChecks.tests
             + ActivityReviewFixChecks.tests
-            + Array(repeating: retiredCheck, count: 5) // Former DayRecap formatting checks.
+            + YesterdayNoteInsightChecks.formerRecapTests
             + DailyReviewChecks.tests + ProjectHistoryChecks.tests
             + WorkPatternsChecks.tests + AgentHistoryChecks.tests + LockHandOffChecks.tests
             + SharingWorkspaceChecks.tests

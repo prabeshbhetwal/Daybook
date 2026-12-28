@@ -10,6 +10,26 @@ import Foundation
 /// 9:13), with Lexer for 1h at 9 am on Sat 11 and Sun 12 Nov and a night
 /// session from 11 pm Monday to 2 am Tuesday added.
 enum YesterdayNoteInsightChecks: CheckSuite {
+    // Keep the shared peak check at its former number and retire its card-only neighbours.
+    static let formerRecapTests: [(String, () -> [String])] = [
+        SelfTest.retiredCheck, // The recap sorts rows longest first, keeps three and counts the rest.
+        SelfTest.retiredCheck, // The recap compares the day with a typical one, and says nothing for under a minute.
+        ("A History day's note facts name the peak part only when it holds a fair share", peakPart),
+        SelfTest.retiredCheck, // A recap row's compact duration is spoken in minutes, not metres.
+        SelfTest.retiredCheck, // A recap comparison's compact durations are spoken in minutes and hours.
+    ]
+
+    private static func peakPart() -> [String] {
+        var problems: [String] = []
+        let afternoon = NoteDayPart.peak(of: [.morning: 3_600, .afternoon: 17_340])
+        expect(afternoon?.part == .afternoon && afternoon?.focused == 17_340,
+               "the peak is \(String(describing: afternoon))", &problems)
+        expect(NoteDayPart.peak(of: [.morning: 3_000, .afternoon: 3_100, .evening: 3_000, .night: 3_000]) == nil,
+               "a part under 40% supplied a peak", &problems)
+        expect(NoteDayPart.peak(of: [.morning: 30]) == nil, "under a minute supplied a peak", &problems)
+        return problems
+    }
+
     static let tests: [(String, () -> [String])] = [
         ("Yesterday's facts weigh it against the typical day and leave out the night before's session", carriedOverDay),
         ("History note facts state the credit when recorded focus outran it", countedGoal),
