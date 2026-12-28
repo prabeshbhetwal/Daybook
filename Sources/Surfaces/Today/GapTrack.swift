@@ -101,6 +101,14 @@ struct GapBar: View {
     }
 }
 
+extension View {
+    /// Puts a small bar across the middle of the title's letters in a row
+    /// aligned on its first line of text.
+    func besideTitleLine() -> some View {
+        alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.zoomed }
+    }
+}
+
 /// A state's fill: lighter for nearer the desk, darker for further away.
 struct GapFill: View {
     let state: GapAnatomy.State

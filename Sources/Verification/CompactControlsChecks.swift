@@ -641,7 +641,7 @@ enum CompactControlsChecks {
                 return ["Hosted Away grid did not expose its two editors and four native answers"]
             }
             let search = textFields.first { $0.placeholderString == "History search" } ?? textFields[0]
-            let reason = textFields.first { $0.placeholderString?.contains("Name it") == true }
+            let reason = textFields.first { $0.placeholderString?.contains("Name the break") == true }
                 ?? textFields[1]
             window.makeFirstResponder(search)
             dispatch(36, characters: "\r")
@@ -757,7 +757,9 @@ enum CompactControlsChecks {
             failures.append("An uncomparable pace did not fall silent while keeping its explanation")
         }
         if behind.visible != "Today · 31s / 4h · 3h 59m behind"
-            || !behind.accessibility.contains("3h 59m behind your usual pace") {
+            // Spoken in words: speech reads "59m" as fifty-nine metres.
+            || behind.accessibility
+                != "Daily goal. 31 seconds of 4 hours. 3 hours 59 minutes behind your usual pace" {
             failures.append("Behind pace did not keep short visible copy and complete accessibility detail")
         }
         // The roomy hero words the same figures and the same pace, rounded alike.

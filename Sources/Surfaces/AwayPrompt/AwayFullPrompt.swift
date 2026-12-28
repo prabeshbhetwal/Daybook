@@ -1,6 +1,11 @@
 import SwiftUI
 import AppKit
 
+/// The full-screen card's own words.
+enum AwayFullPromptCopy {
+    static let title = "What happened while you were away?"
+}
+
 private final class FullPromptModel: ObservableObject {
     @Published var away: TimeInterval = 0
     @Published var range: (start: Date, end: Date)?
@@ -25,13 +30,18 @@ private struct FullPromptView: View {
                 // The Later button below is the same action, for everyone else.
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Tokens.Space.l) {
+                Text(AwayFullPromptCopy.title)
+                    .font(Tokens.Typography.heading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
                 AwayAnswerGrid(away: model.away, range: model.range, showsCaptions: true,
                                note: model.note, error: model.error, onRetry: onRetry,
                                onAnswer: onAnswer, onReason: onReason)
                 HStack {
                     Spacer()
                     Button("Later", action: onLater)
-                        .buttonStyle(StoryLinkStyle())
+                        // Grey: putting it off is not one of the answers.
+                        .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
                         .keyboardShortcut(.cancelAction)
                         .help("Keep this question available in the menu bar and main window for later (Esc)")
                         .accessibilityHint("Keeps the question available for later")
@@ -47,6 +57,8 @@ private struct FullPromptView: View {
                                              style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel + 4.zoomed, style: .continuous)
                 .strokeBorder(Tokens.Colour.attention.opacity(0.42), lineWidth: 1))
+            // One shadow for the card, not one for everything on it.
+            .compositingGroup()
             .shadow(color: .black.opacity(0.25), radius: 30.zoomed, y: 12.zoomed)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Away decision")
@@ -59,6 +71,15 @@ private struct FullPromptView: View {
 private final class KeyableWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    /// When it was last put up, in the seconds events count.
+    var shownAt: TimeInterval = 0
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown,
+           !AwayPromptKeys.isMeant(pressed: event.timestamp, shown: shownAt) { return }
+        super.sendEvent(event)
+    }
 
     /// The frame this window insists on while it is shown. A tiling or window
     /// manager driving the accessibility API can otherwise resize a borderless
@@ -101,9 +122,10 @@ private final class KeyableWindow: NSWindow {
 @MainActor
 final class AwayFullPrompt {
     private var window: KeyableWindow?
-    /// Whoever was in front before the prompt took the keyboard. Handed back on
-    /// dismiss: a menu-bar app has no window of its own to leave the user in.
-    private var previousApp: NSRunningApplication?
+    /// Holds whoever was in front before the prompt took the keyboard. Handed
+    /// back on dismiss: a menu-bar app has no window of its own to leave the
+    /// user in.
+    private var showing = AwayPromptShowing<NSRunningApplication>()
     private let model = FullPromptModel()
     private let onAnswer: (UserDecision) -> Bool
     private let onReason: (String) -> Bool
@@ -144,10 +166,8 @@ final class AwayFullPrompt {
     }
 
     private var screenObserver: NSObjectProtocol?
-    private var generation = 0
 
     func show(away: TimeInterval, range: (start: Date, end: Date)?, note: String?) {
-        generation &+= 1
         model.away = away
         model.range = range
         model.note = note
@@ -160,10 +180,11 @@ final class AwayFullPrompt {
         let wasVisible = self.window?.isVisible == true
         let window = self.window ?? makeWindow()
         window.lock(to: screen.frame)
-        if !wasVisible {
+        showing.show(alreadyUp: wasVisible) {
             let front = NSWorkspace.shared.frontmostApplication
-            previousApp = front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front
+            return front?.bundleIdentifier == Bundle.main.bundleIdentifier ? nil : front
         }
+        window.shownAt = ProcessInfo.processInfo.systemUptime
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         focusRecommendedAnswer(in: window)
@@ -189,17 +210,11 @@ final class AwayFullPrompt {
     }
 
     func dismiss() {
-        guard let window, window.isVisible else { return }
-        generation &+= 1
-        let current = generation
-        let previous = previousApp
-        previousApp = nil
+        guard let window, window.isVisible, let closing = showing.close() else { return }
         window.unlock()
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             window.alphaValue = 0
-            window.orderOut(nil)
-            release(window)
-            previous?.activate(options: [])
+            finishClosing(closing, window)
             return
         }
         NSAnimationContext.runAnimationGroup({ context in
@@ -208,22 +223,28 @@ final class AwayFullPrompt {
         }, completionHandler: { [weak self] in
             // Shown again during the fade: that presentation owns it now.
             MainActor.assumeIsolated {
-                guard let self, self.generation == current else { return }
-                window.orderOut(nil)
-                self.release(window)
-                previous?.activate(options: [])
+                guard let self else { return }
+                self.finishClosing(closing, window)
             }
         })
     }
 
+    private func finishClosing(_ closing: Int, _ window: KeyableWindow) {
+        var front: NSRunningApplication?
+        guard showing.finishClosing(closing, handBack: { front = $0 }) else { return }
+        window.orderOut(nil)
+        release(window)
+        front?.activate(options: [])
+    }
+
     /// Places keyboard focus on the recommended answer once SwiftUI has laid out
-    /// the native answer buttons, so Return or Space answers immediately without
+    /// the native answer buttons, so Return or Space answers without
     /// tabbing first (while respecting an active text editor if the user already
     /// clicked into the reason field).
     private func focusRecommendedAnswer(in window: KeyableWindow) {
-        let current = generation
+        let current = showing.generation
         DispatchQueue.main.async { [weak self, weak window] in
-            guard let self, self.generation == current,
+            guard let self, self.showing.generation == current,
                   let window, window.isVisible, window.isKeyWindow,
                   !(window.firstResponder is NSTextView),
                   let root = window.contentView,

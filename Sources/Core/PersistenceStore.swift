@@ -71,11 +71,13 @@ final class PersistenceStore {
         static let goalsMigratedVersion = "fc.goalsMigratedVersion"
         static let goalResultsByDay = "fc.goalResultsByDay"
         static let goalSnapshotsByDay = "fc.goalSnapshotsByDay"
+        static let goalResultsBeforeCorrection = "fc.goalResultsBeforeCorrection"
         static let guessUnassignedApps = "fc.guessUnassignedApps"
         static let activityRuleAutomationEnabled = "fc.activityRuleAutomationEnabled"
         static let activityRuleVersion = "fc.activityRuleVersion"
         static let automaticActivityRecord = "fc.automaticActivityRecord"
-        static let activityRuleCooldownUntil = "fc.activityRuleCooldownUntil"
+        static let retiredRuleCooldown = "fc.activityRuleCooldownUntil"
+        static let automaticStartsHeldSince = "fc.automaticStartsHeldSince"
         static let workTypes = "fc.workTypes"
         static let savedActivities = "fc.savedActivities"
         static let categoryChoices = "fc.categoryChoices"
@@ -115,6 +117,7 @@ final class PersistenceStore {
         static let backupFolderBookmark = "fc.backupFolderBookmark"
         static let backupLog = "fc.backupLog"
         static let backupOfferPending = "fc.backupOfferPending"
+        static let loginOfferPending = "fc.loginOfferPending"
         static let activePomodoro = "fc.activePomodoro"
         static let pomodoroPreset = "fc.pomodoroPreset"
         static let pomodoroCustom = "fc.pomodoroCustom"
@@ -444,8 +447,15 @@ final class PersistenceStore {
     /// The goals that stood on each day, written while the day is current, so a
     /// closed day is judged by its own goals and never by ones added later.
     var goalSnapshotsByDay: [String: [DailyGoalItem]] {
-        get { decode([String: [DailyGoalItem]].self, forKey: Key.goalSnapshotsByDay) ?? [:] }
+        get { decodeDays([DailyGoalItem].self, forKey: Key.goalSnapshotsByDay) ?? [:] }
         set { _ = encodeAndStore(newValue, forKey: Key.goalSnapshotsByDay) }
+    }
+
+    /// The results of the days whose app limits were judged again, as they were before; empty once that was
+    /// looked at and no day needed it, nil until then. Written once, and kept so the change can be undone.
+    var goalResultsBeforeCorrection: [String: [DailyGoalResult]]? {
+        get { decode([String: [DailyGoalResult]].self, forKey: Key.goalResultsBeforeCorrection) }
+        set { _ = encodeAndStore(newValue ?? [:], forKey: Key.goalResultsBeforeCorrection) }
     }
 
     /// What each goal came to on each day, keyed by `DailyGoalList.dayKey`.
@@ -457,11 +467,12 @@ final class PersistenceStore {
                 return [:]
             }
             if let cached = cachedGoalResults, cached.raw == data { return cached.value }
-            guard let decoded = decode([String: [DailyGoalResult]].self, forKey: Key.goalResultsByDay) else {
+            guard let decoded = decodeDays([DailyGoalResult].self, forKey: Key.goalResultsByDay) else {
                 cachedGoalResults = nil
                 return [:]
             }
-            cachedGoalResults = (data, decoded)
+            // What is stored now: days that did not read have been taken out of it.
+            cachedGoalResults = (defaults.data(forKey: Key.goalResultsByDay) ?? data, decoded)
             return decoded
         }
         set {
@@ -518,9 +529,11 @@ final class PersistenceStore {
         }
     }
 
-    var activityRuleCooldownUntil: Date? {
-        get { defaults.object(forKey: Key.activityRuleCooldownUntil) as? Date }
-        set { defaults.set(newValue, forKey: Key.activityRuleCooldownUntil) }
+    /// When Stop or Undo last asked for quiet; nil once the person has moved
+    /// on (`AutomaticStartHold`). Kept across a relaunch, which is not moving on.
+    var automaticStartsHeldSince: Date? {
+        get { defaults.object(forKey: Key.automaticStartsHeldSince) as? Date }
+        set { defaults.set(newValue, forKey: Key.automaticStartsHeldSince) }
     }
 
     var rewardsEnabled: Bool {
@@ -1084,6 +1097,19 @@ final class PersistenceStore {
         backupOfferPending = true
     }
 
+    /// Whether the one-time offer to open at login is still to be answered.
+    var loginOfferPending: Bool {
+        get { defaults.bool(forKey: Key.loginOfferPending) }
+        set { defaults.set(newValue, forKey: Key.loginOfferPending) }
+    }
+
+    /// Decided once. Open at login stays off until the reader turns it on;
+    /// the tour can be skipped, so it is offered once more on the Today page.
+    func settleLoginOffer() {
+        guard defaults.object(forKey: Key.loginOfferPending) == nil else { return }
+        loginOfferPending = true
+    }
+
     var backupLog: BackupLog {
         get { decode(BackupLog.self, forKey: Key.backupLog) ?? BackupLog() }
         set {
@@ -1327,6 +1353,25 @@ final class PersistenceStore {
         }
     }
 
+    /// Decodes a value kept per day. A day that does not read costs that day
+    /// alone: the whole value is kept aside, and the days that read stay.
+    private func decodeDays<Day: Codable>(_ type: Day.Type, forKey key: String) -> [String: Day]? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        if let all = try? decoder.decode([String: Day].self, from: data) { return all }
+        guard let days = try? decoder.decode([String: ReadableOrNot<Day>].self, from: data) else {
+            return decode([String: Day].self, forKey: key)
+        }
+        let readable = days.compactMapValues(\.value)
+        setAside(data, forKey: key, "\(days.count - readable.count) of \(days.count) days do not read")
+        _ = encodeAndStore(readable, forKey: key)
+        return readable
+    }
+
+    private struct ReadableOrNot<Value: Decodable>: Decodable {
+        let value: Value?
+        init(from decoder: Decoder) { value = try? Value(from: decoder) }
+    }
+
     /// A stored dictionary, or empty. A value of any other shape is kept aside
     /// first, for the same reason as `decode`.
     private func storedDictionary<Value>(_ key: String) -> [String: Value] {
@@ -1384,9 +1429,9 @@ final class PersistenceStore {
                     Key.pendingPowerTransfers,
                     Key.pendingAmbientPowerOwners,
                     Key.pendingPowerMetadataError, Key.activityRules,
-                    Key.dailyGoalItems, Key.goalResultsByDay, Key.goalSnapshotsByDay, Key.goalsMigratedVersion,
+                    Key.dailyGoalItems, Key.goalResultsByDay, Key.goalSnapshotsByDay, Key.goalResultsBeforeCorrection, Key.goalsMigratedVersion,
                     Key.activityRuleAutomationEnabled, Key.guessUnassignedApps, Key.activityRuleVersion,
-                    Key.automaticActivityRecord, Key.activityRuleCooldownUntil,
+                    Key.automaticActivityRecord, Key.retiredRuleCooldown, Key.automaticStartsHeldSince,
                     Key.workTypes, Key.savedActivities, Key.categoryChoices,
                     Key.idlePauseThreshold, Key.agentQuietPolicy, Key.agentUnattendedLimit, Key.labsHandOff, Key.labsHandOffSurvivesLock, Key.countsAgentAppInFront,
                     Key.noticesAppsAtWork, Key.countsKeepAwake,
@@ -1396,7 +1441,7 @@ final class PersistenceStore {
                     Key.paceWindowDays, Key.suggestionWindowDays, Key.breakTiersDisabled,
                     Key.quietFold, Key.looseGapBridge, Key.welcomeLeftAt, Key.globalShortcut, Key.appShortcuts, Key.skippedConfirmations,
                     Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupFolderBookmark, Key.backupLog,
-                    Key.backupOfferPending, Key.recentActivities, Key.onboarded,
+                    Key.backupOfferPending, Key.loginOfferPending, Key.recentActivities, Key.onboarded,
                     Key.activePomodoro, Key.pomodoroPreset, Key.pomodoroCustom, Key.pomodoroCycleMode,
                     Key.pomodoroMenuBarMode, Key.pomodoroMenuBarFormat, Key.pomodoroMenuBarIcon,
                     Key.pomodoroOvertimeDisplay, Key.pomodoroIdleStartBehavior, Key.pomodoroOnSessionStop,

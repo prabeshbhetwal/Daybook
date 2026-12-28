@@ -26,7 +26,7 @@ struct FocusBreakButtons: View {
             .help(shortcuts.tooltip(
                 store.isIdle ? "Ends the break" : "Ends the break and goes back to your session",
                 for: .takeBreak))
-        FocusActionButton(title: BreakChoice.extend.title, symbol: "clock.badge.plus",
+        FocusActionButton(title: BreakChoice.extend.title, symbol: nil,
                           spoken: BreakChoice.extend.spoken, fillsWidth: fillsWidth) {
             store.extendBreak()
         }
@@ -35,8 +35,9 @@ struct FocusBreakButtons: View {
 }
 
 /// Take a break: a click starts the length the rhythm in force suggests (five
-/// minutes under Steady), and the arrow beside it offers 5, 10, 15 and 30. The
-/// Session menu's item is the default only.
+/// minutes under Steady), and the arrow beside it offers 5, 10, 15 and 30, and
+/// while a reminder waits, its Later and Skip. The Session menu's item is the
+/// default only.
 struct FocusTakeBreakMenu: View {
     @ObservedObject var store: SessionStore
     @ObservedObject private var shortcuts = AppShortcutCatalog.shared
@@ -48,7 +49,8 @@ struct FocusTakeBreakMenu: View {
     var body: some View {
         let _ = shortcuts
         HStack(spacing: Tokens.Space.xs) {
-            FocusActionButton(title: "Take a Break", symbol: "cup.and.saucer", iconOnly: compact) {
+            FocusActionButton(title: "Take a Break", symbol: "cup.and.saucer", iconOnly: compact,
+                              edged: !compact) {
                 store.startBreak()
             }
             .help(shortcuts.tooltip("Starts \(BreakChoice.startPhrase(minutes: minutes)) break", for: .takeBreak))
@@ -66,6 +68,15 @@ struct FocusTakeBreakMenu: View {
                     }
                     .accessibilityLabel(option.spoken)
                 }
+                if let prompt = store.pendingBreakPrompt {
+                    Divider()
+                    if BreakHUDCopy.offers(.later, for: prompt) {
+                        Button(BreakHUDCopy.laterTitle(for: prompt.tier)) { store.laterBreak(prompt) }
+                    }
+                    if BreakHUDCopy.offers(.skip, for: prompt) {
+                        Button("Skip") { store.skipBreak(prompt) }
+                    }
+                }
             } label: {
                 Image(systemName: "chevron.down")
                     .font(Tokens.Typography.label)
@@ -74,6 +85,8 @@ struct FocusTakeBreakMenu: View {
                            minHeight: AccessibilityMetrics.minimumTargetSize)
                     .background(Tokens.Colour.elevated,
                                 in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+                        .strokeBorder(compact ? Color.clear : StoryStyle.line, lineWidth: 1))
                     .foregroundStyle(.primary)
                     .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
             }
@@ -81,8 +94,8 @@ struct FocusTakeBreakMenu: View {
             .buttonStyle(PressableStyle())
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("Choose break length")
-            .accessibilityLabel("Choose break length")
+            .help(store.pendingBreakPrompt == nil ? "Choose break length" : "Choose break length, or put this break off")
+            .accessibilityLabel("Break options")
         }
     }
 }

@@ -24,7 +24,7 @@ enum MainWindowChrome {
     /// The window follows the workspace: "Today" for the story, "History" for
     /// the journal. The date goes in the subtitle where the page shows one: the
     /// story's day, or the day open in History (none when no day is open). A
-    /// story that is not on today's date keeps the workspace's own name.
+    /// story that is not on today's date is called "Day", not "Today".
     static func windowTitle(
         workspace: MainReadingWorkspace,
         storyDay: Date,
@@ -35,7 +35,7 @@ enum MainWindowChrome {
         switch workspace {
         case .story:
             let isToday = calendar.isDate(storyDay, inSameDayAs: now)
-            return WindowTitle(title: isToday ? "Today" : AppTab.story.title,
+            return WindowTitle(title: isToday ? "Today" : "Day",
                                subtitle: DateFormats.fullDay(storyDay, now: now, calendar: calendar))
         case .history:
             return WindowTitle(title: "History",

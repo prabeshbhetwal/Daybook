@@ -56,9 +56,7 @@ enum SharingWorkspaceFiles {
         let url = undoURL(in: dataDirectory)
         if let receipt {
             let data = try JSONEncoder().encode(receipt)
-            if data.count > SharingWorkspace.maxUndoBytes {
-                throw SharingWorkspaceError.tooLarge
-            }
+            if data.count > SharingWorkspace.maxUndoBytes { throw SharingWorkspaceError.importTooLarge }
             try writeAtomically(data, to: url, inside: dataDirectory, chosenFolder: dataDirectory)
         } else if FileManager.default.fileExists(atPath: url.path) {
             try refuseLinkedComponents(from: dataDirectory, to: url)
@@ -78,7 +76,7 @@ enum SharingWorkspaceFiles {
         let url = pendingURL(in: dataDirectory)
         if let pending {
             let data = try JSONEncoder().encode(pending)
-            guard data.count <= SharingWorkspace.maxUndoBytes else { throw SharingWorkspaceError.tooLarge }
+            guard data.count <= SharingWorkspace.maxUndoBytes else { throw SharingWorkspaceError.importTooLarge }
             try writeAtomically(data, to: url, inside: dataDirectory, chosenFolder: dataDirectory)
         } else if FileManager.default.fileExists(atPath: url.path) {
             try refuseLinkedComponents(from: dataDirectory, to: url)
@@ -111,6 +109,8 @@ enum SharingWorkspaceFiles {
         return "\(info.st_dev)|\(info.st_ino)"
     }
 
+    static let setAsideReceiptPrefix = ".daybook-recovery-"
+
     static func setAsideRecovery(in directory: URL) throws {
         let parent = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         guard parent >= 0 else { throw SharingWorkspaceError.folderMissing }
@@ -123,7 +123,7 @@ enum SharingWorkspaceFiles {
                 if errno == ENOENT && name == SharingWorkspace.undoFileName { continue }
                 throw SharingWorkspaceError.io("The recovery receipt could not be inspected.")
             }
-            let saved = ".daybook-recovery-\(suffix)-\(name)"
+            let saved = "\(setAsideReceiptPrefix)\(suffix)-\(name)"
             guard (info.st_mode & S_IFMT) == S_IFREG,
                   renameatx_np(parent, name, parent, saved, UInt32(RENAME_EXCL)) == 0 else {
                 throw SharingWorkspaceError.io("The receipt could not be set aside. Your history was preserved.")
@@ -140,7 +140,28 @@ enum SharingWorkspaceFiles {
         return BackupIntegrity.isInsideOrSame(a, as: b) || BackupIntegrity.isInsideOrSame(b, as: a)
     }
 
-    static func validateChosenFolder(_ url: URL, dataDirectory: URL, otherFolder: URL?) -> SharingWorkspaceError? {
+    /// Whether this is iCloud Drive itself, which cannot be shared with anyone: only a folder in it can.
+    static func isICloudDrive(_ url: URL, root: URL = DataBackup.iCloudDriveRoot) -> Bool {
+        #if MAS_BUILD
+        let container = DataBackup.iCloudContainerIdentifier.replacingOccurrences(of: ".", with: "~")
+        return url.lastPathComponent == "Documents" && url.deletingLastPathComponent().lastPathComponent == container
+        #else
+        return BackupIntegrity.sameFolder(url, root)
+        #endif
+    }
+
+    /// Whether the team could reach what personal sync writes, or personal sync would hold the team's files.
+    /// A team folder may be shared whole, except iCloud Drive, where the team only ever sees Daybook's own
+    /// folder in it. Personal sync touches nothing but its own folder.
+    private static func reach(_ personal: URL, _ team: URL, iCloudRoot: URL) -> Bool {
+        let written = personalRoot(in: personal.resolvingSymlinksInPath().standardizedFileURL)
+        let chosenTeam = team.resolvingSymlinksInPath().standardizedFileURL
+        let shared = isICloudDrive(chosenTeam, root: iCloudRoot) ? teamRoot(in: chosenTeam) : chosenTeam
+        return foldersOverlap(written, shared)
+    }
+
+    static func validateChosenFolder(_ url: URL, personal: Bool, dataDirectory: URL, otherFolder: URL?,
+                                     iCloudRoot: URL = DataBackup.iCloudDriveRoot) -> SharingWorkspaceError? {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         do {
@@ -153,7 +174,7 @@ enum SharingWorkspaceFiles {
         if foldersOverlap(chosen, data) || chosen.path == data.path || chosen.path.hasPrefix(data.path + "/") {
             return .insideDataFolder
         }
-        if let otherFolder, foldersOverlap(chosen, otherFolder) {
+        if let otherFolder, reach(personal ? chosen : otherFolder, personal ? otherFolder : chosen, iCloudRoot: iCloudRoot) {
             return chosen.resolvingSymlinksInPath().standardizedFileURL.path
                 == otherFolder.resolvingSymlinksInPath().standardizedFileURL.path
                 ? .sameFolder : .overlappingFolders
@@ -166,10 +187,10 @@ enum SharingWorkspaceFiles {
     }
 
     static func revalidateDestinations(personal: URL?, team: URL?, dataDirectory: URL) throws {
-        if let personal, let problem = validateChosenFolder(personal, dataDirectory: dataDirectory, otherFolder: team) {
+        if let personal, let problem = validateChosenFolder(personal, personal: true, dataDirectory: dataDirectory, otherFolder: team) {
             throw problem
         }
-        if let team, let problem = validateChosenFolder(team, dataDirectory: dataDirectory, otherFolder: personal) {
+        if let team, let problem = validateChosenFolder(team, personal: false, dataDirectory: dataDirectory, otherFolder: personal) {
             throw problem
         }
     }
@@ -178,17 +199,103 @@ enum SharingWorkspaceFiles {
         try DataBackup.withScopedAccess(to: folder, body)
     }
 
-    static func writePersonal(_ payload: SharingWorkspace.PersonalPayload, chosenFolder: URL, expectedIdentity: String? = nil) throws {
-        if let problem = SharingWorkspace.validatePersonal(payload) {
+    /// Until the first file of this send is in place, the send before is still whole in the folder: a send that
+    /// does not fit, or stops half way, leaves it as it was. `budget` is what another Mac reads at most.
+    /// Returns the files of earlier sends that could not be removed; the next send tries them again.
+    @discardableResult
+    static func writePersonal(_ payload: SharingWorkspace.PersonalPayload, chosenFolder: URL, expectedIdentity: String? = nil,
+                              budget: Int = SharingWorkspace.maxAggregateReadBytes) throws -> [String] {
+        let files = try SharingWorkspace.files(for: payload)
+        // A history in one file is still checked whole; each part of a longer one was checked as it was made.
+        if files.count == 1, let problem = SharingWorkspace.validatePersonal(payload) {
             throw SharingWorkspaceError.invalid(problem)
         }
-        try withAccess(to: chosenFolder) { folder in
+        guard files.reduce(0, { $0 + $1.data.count }) <= budget else {
+            throw SharingWorkspace.tooMuchToRead(hasNotes: !payload.notes.isEmpty)
+        }
+        return try withAccess(to: chosenFolder) { folder in
             try refuseSymlink(folder)
             let root = personalRoot(in: folder)
-            let file = root.appendingPathComponent(SharingWorkspace.personalFileName(writerID: payload.writerID))
-            let data = try SharingWorkspace.encoder().encode(payload)
-            if data.count > SharingWorkspace.maxFileBytes { throw SharingWorkspaceError.tooLarge }
-            try writeAtomically(data, to: file, inside: root, chosenFolder: folder, expectedIdentity: expectedIdentity)
+            let present = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).sorted()
+                .filter { SharingWorkspace.isPersonalFileName($0) && SharingWorkspace.isPersonalFile($0, of: payload.writerID) }
+            func write(_ file: (name: String, data: Data)) throws {
+                try writeAtomically(file.data, to: root.appendingPathComponent(file.name), inside: root,
+                                    chosenFolder: folder, expectedIdentity: expectedIdentity)
+            }
+            func remove(_ name: String) -> Bool {
+                (try? removeOrdinaryFile(named: name, directoryName: SharingWorkspace.personalFolderName, chosenFolder: folder)) != nil
+            }
+            var written: [String] = []
+            do {
+                for file in files.dropFirst() {
+                    try write(file)
+                    written.append(file.name)
+                }
+                try write(files[0])
+            } catch {
+                for name in written { _ = remove(name) }
+                throw error
+            }
+            // What earlier sends left. Daybook passes over one that stays, and anyone in the folder can open it.
+            let kept = Set(files.map(\.name))
+            return present.filter { !kept.contains($0) && !remove($0) }
+        }
+    }
+
+    private static func fileSize(_ url: URL) -> Int {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
+    }
+
+    /// Whether the file under `writerID`'s name was written by another Mac: one set up from a copy of this one,
+    /// or that this one was set up from.
+    static func belongsToAnotherMac(_ writerID: UUID, chosenFolder: URL) -> Bool {
+        withAccess(to: chosenFolder) { folder in
+            let root = personalRoot(in: folder)
+            let file = root.appendingPathComponent(SharingWorkspace.personalFileName(writerID: writerID))
+            guard let here = MachineIdentity.fingerprint(for: "daybook-sync"),
+                  let data = try? readBounded(file, inside: root, chosenFolder: folder),
+                  case .success(let payload) = SharingWorkspace.decodePersonal(data),
+                  let machine = payload.machine else { return false }
+            return machine != here
+        }
+    }
+
+    /// The files that read, and what to say about each that did not. One bad file does not cost the others.
+    struct Found<Payload> {
+        var files: [(file: String, payload: Payload)] = []
+        var skipped: [String] = []
+        /// While the folder holds more than one reading takes: the first files of the sends seen so far, to pass
+        /// over in the next reading. Empty once every send has been read.
+        var next: Set<String> = []
+    }
+
+    /// `found`, or a refusal when nothing at all could be read.
+    private static func usable<Payload>(_ found: Found<Payload>) throws -> Found<Payload> {
+        if found.files.isEmpty, !found.skipped.isEmpty {
+            throw SharingWorkspaceError.invalid(found.skipped.joined(separator: " "))
+        }
+        return found
+    }
+
+    /// Adds what `names` hold to `found`.
+    private static func read<Payload>(_ names: [String], in root: URL, chosenFolder: URL, adding found: inout Found<Payload>,
+                                      aggregate: inout Int,
+                                      decode: (Data) -> Result<Payload, SharingWorkspaceError>) throws {
+        guard names.count <= SharingWorkspace.maxFilesInFolder else {
+            throw SharingWorkspaceError.invalid("That folder has too many files for Daybook to read.")
+        }
+        for name in names {
+            do {
+                let data = try readBounded(root.appendingPathComponent(name), inside: root, chosenFolder: chosenFolder)
+                aggregate += data.count
+                guard aggregate <= SharingWorkspace.maxAggregateReadBytes else {
+                    found.skipped.append("Some files were left out, starting with \(name): together they are too large to read.")
+                    break
+                }
+                found.files.append((name, try decode(data).get()))
+            } catch {
+                found.skipped.append("\(name) was left out. \(error.localizedDescription)")
+            }
         }
     }
 
@@ -209,62 +316,84 @@ enum SharingWorkspaceFiles {
         }
     }
 
-    static func readPersonalFiles(chosenFolder: URL, excludingWriter writerID: UUID?) throws -> [(file: String, payload: SharingWorkspace.PersonalPayload)] {
-        try withAccess(to: chosenFolder) { folder in
+    /// Whole sends of other Macs, as many as fit in `budget` and always one. Macs that sent while apart can hold
+    /// more than that between them: `next` then says what the following reading passes over, as `skipping`.
+    static func readPersonalFiles(chosenFolder: URL, excludingWriter writerID: UUID?, skipping: Set<String> = [],
+                                  budget: Int = SharingWorkspace.maxAggregateReadBytes) throws -> Found<SharingWorkspace.PersonalPayload> {
+        let own = writerID.flatMap { belongsToAnotherMac($0, chosenFolder: chosenFolder) ? nil : $0 }
+        return try withAccess(to: chosenFolder) { folder in
             try refuseSymlink(folder)
             let root = personalRoot(in: folder)
-            guard FileManager.default.fileExists(atPath: root.path) else { return [] }
+            guard FileManager.default.fileExists(atPath: root.path) else { return Found() }
             try refuseLinkedComponents(from: folder, to: root)
             try refuseSymlink(root)
             try assertInside(root, root: folder)
-            let names = try listedNames(in: root)
-            var results: [(String, SharingWorkspace.PersonalPayload)] = []
-            var aggregate = 0
-            for name in names where SharingWorkspace.isPersonalFileName(name) {
-                if let writerID, name == SharingWorkspace.personalFileName(writerID: writerID) { continue }
-                let file = root.appendingPathComponent(name)
-                let data = try readBounded(file, inside: root, chosenFolder: folder)
-                aggregate += data.count
-                if aggregate > SharingWorkspace.maxAggregateReadBytes {
-                    throw SharingWorkspaceError.invalid("Those personal sync files are too large to read together.")
-                }
-                switch SharingWorkspace.decodePersonal(data) {
-                case .success(let payload):
-                    results.append((name, payload))
-                case .failure(let error):
-                    throw error
-                }
+            let names = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted().filter { name in
+                SharingWorkspace.isPersonalFileName(name)
+                    && !(own.map { SharingWorkspace.isPersonalFile(name, of: $0) } ?? false)
             }
-            return results
+            let firsts = names.filter { $0.hasPrefix(SharingWorkspace.personalFilePrefix) }
+            let extras = names.filter { !$0.hasPrefix(SharingWorkspace.personalFilePrefix) }
+            guard firsts.count <= SharingWorkspace.maxFilesInFolder else {
+                throw SharingWorkspaceError.invalid("That folder has too many files for Daybook to read.")
+            }
+            // Once every send has been seen, the next reading starts over.
+            let passed: Set<String> = skipping.isSuperset(of: firsts) ? [] : skipping.intersection(firsts)
+            var found = Found<SharingWorkspace.PersonalPayload>()
+            var seen = passed
+            var spent = 0
+            for name in firsts where !passed.contains(name) {
+                var send = Found<SharingWorkspace.PersonalPayload>()
+                var size = 0
+                try read([name], in: root, chosenFolder: folder, adding: &send, aggregate: &size,
+                         decode: SharingWorkspace.decodePersonal)
+                // The files this first one names. What another send left, or has written so far, counts for nothing.
+                var parts: [String] = []
+                if let head = send.files.first?.payload, let tag = head.send {
+                    let prefix = SharingWorkspace.partPrefix(writerID: head.writerID, send: tag)
+                    parts = extras.filter { $0.hasPrefix(prefix) }
+                }
+                let whole = parts.reduce(size) { $0 + fileSize(root.appendingPathComponent($1)) }
+                if !found.files.isEmpty, spent + whole > budget { break }
+                try read(parts, in: root, chosenFolder: folder, adding: &send, aggregate: &size,
+                         decode: SharingWorkspace.decodePersonal)
+                found.files += send.files
+                found.skipped += send.skipped
+                spent += size
+                seen.insert(name)
+            }
+            let left = firsts.count - seen.count
+            if left > 0 {
+                found.next = seen
+                found.skipped.append("This folder holds more than Daybook reads at once, so \(left == 1 ? "one Mac’s history isn’t" : "the history of \(left) Macs isn’t") listed yet. Once you are done with this preview, use Look for Updates again to see \(left == 1 ? "it" : "more").")
+            }
+            // Extra files whose first one is not here: a first send still on its way.
+            let writers = firsts.map { first -> String in
+                let writer = first.dropFirst(SharingWorkspace.personalFilePrefix.count).dropLast(SharingWorkspace.fileSuffix.count)
+                return SharingWorkspace.extraFilePrefix + String(writer) + "-"
+            }
+            if extras.contains(where: { extra in !writers.contains(where: { extra.hasPrefix($0) }) }) {
+                found.skipped.append(SharingWorkspace.stillArriving)
+            }
+            return try usable(found)
         }
     }
 
-    static func readTeamFiles(chosenFolder: URL) throws -> [(file: String, payload: SharingWorkspace.TeamPayload)] {
+    static func readTeamFiles(chosenFolder: URL) throws -> Found<SharingWorkspace.TeamPayload> {
         try withAccess(to: chosenFolder) { folder in
             try refuseSymlink(folder)
             let root = teamRoot(in: folder)
-            guard FileManager.default.fileExists(atPath: root.path) else { return [] }
+            guard FileManager.default.fileExists(atPath: root.path) else { return Found() }
             try refuseLinkedComponents(from: folder, to: root)
             try refuseSymlink(root)
             try assertInside(root, root: folder)
-            let names = try listedNames(in: root)
-            var results: [(String, SharingWorkspace.TeamPayload)] = []
+            let names = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+                .filter(SharingWorkspace.isTeamFileName)
+            var found = Found<SharingWorkspace.TeamPayload>()
             var aggregate = 0
-            for name in names where SharingWorkspace.isTeamFileName(name) {
-                let file = root.appendingPathComponent(name)
-                let data = try readBounded(file, inside: root, chosenFolder: folder)
-                aggregate += data.count
-                if aggregate > SharingWorkspace.maxAggregateReadBytes {
-                    throw SharingWorkspaceError.invalid("Those team summaries are too large to read together.")
-                }
-                switch SharingWorkspace.decodeTeam(data) {
-                case .success(let payload):
-                    results.append((name, payload))
-                case .failure(let error):
-                    throw error
-                }
-            }
-            return results
+            try read(names, in: root, chosenFolder: folder, adding: &found, aggregate: &aggregate,
+                     decode: SharingWorkspace.decodeTeam)
+            return try usable(found)
         }
     }
 
@@ -274,15 +403,6 @@ enum SharingWorkspaceFiles {
             let name = SharingWorkspace.teamFileName(shareKey: shareKey)
             try removeOrdinaryFile(named: name, directoryName: SharingWorkspace.teamFolderName, chosenFolder: folder)
         }
-    }
-
-    static func listedNames(in directory: URL) throws -> [String] {
-        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-            .filter { !($0.hasPrefix(".") && $0.hasSuffix(".partial")) }
-        if names.count > SharingWorkspace.maxFilesInFolder {
-            throw SharingWorkspaceError.invalid("That folder has too many files for Daybook to read.")
-        }
-        return names.sorted()
     }
 
     /// Pin the selected folder, then traverse at most one Daybook-owned
@@ -318,7 +438,18 @@ enum SharingWorkspaceFiles {
         let fd = openat(chosenFD, child, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw SharingWorkspaceError.symlink }
         defer { close(fd) }
+        if createChild, child == SharingWorkspace.teamFolderName { openToTeam(fd, like: chosenFD) }
         return try body(fd, name)
+    }
+
+    /// Gives Daybook's team folder the access of the folder the person chose for the team, so teammates who can
+    /// open that one can open this and add their own summary. Only a folder that is still closed to everyone
+    /// else is changed, as it is when just made and as earlier versions left it.
+    private static func openToTeam(_ folder: Int32, like chosen: Int32) {
+        var mine = stat(), theirs = stat()
+        guard fstat(folder, &mine) == 0, fstat(chosen, &theirs) == 0,
+              mine.st_uid == geteuid(), mine.st_mode & 0o777 == 0o700 else { return }
+        _ = fchmod(folder, (theirs.st_mode & 0o777) | 0o700)
     }
 
     static func readBounded(_ url: URL, inside root: URL, chosenFolder: URL) throws -> Data {
@@ -354,6 +485,11 @@ enum SharingWorkspaceFiles {
             let temporary = ".\(UUID().uuidString).partial"
             let fd = openat(parent, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
             guard fd >= 0 else { throw SharingWorkspaceError.io("Could not create the temporary file.") }
+            // Personal sync and Daybook's own files stay private; a team summary is for whoever the folder is for.
+            var folder = stat()
+            if root.lastPathComponent == SharingWorkspace.teamFolderName, fstat(parent, &folder) == 0 {
+                _ = fchmod(fd, (folder.st_mode & 0o644) | 0o600)
+            }
             let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             var published = false
             defer {

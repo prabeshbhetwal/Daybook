@@ -23,7 +23,10 @@ extension SessionStore {
         let origin = (engine.activeThreadID, engine.sessionStartDate)
         let endingID = engine.state == .idle ? nil : engine.activeRecordID
         let stopped = engine.stop()
-        if stopped { nextStepPromptID = endingID }
+        if stopped {
+            nextStepPromptID = endingID
+            if endingID != nil { holdAutomaticStarts() }
+        }
         let finalisationPending = stopped && engine.awayDecisionError != nil
         if !stopped || finalisationPending { retainEndingRetry(origin: origin) }
         if stopped && wasAway && !isAway { onAwayEnded?() }
@@ -173,6 +176,7 @@ extension SessionStore {
         let endingID = engine.state == .idle ? nil : engine.activeRecordID
         let stopped = engine.stop()
         if stopped { nextStepPromptID = endingID }
+        if stopped, endingID != nil { holdAutomaticStarts() }
         if let error = engine.awayDecisionError {
             publishCorrectionError(error)
             correctionRetry = .ending(threadID: thread, sessionStart: start)
@@ -230,10 +234,9 @@ extension SessionStore {
 
     // MARK: - Presentation helpers
 
-    var activeIntent: String {
-        let name = engine.sessionName
-        return name.allSatisfy(\.isWhitespace) ? "Focus session" : name
-    }
+    /// The running session's title: its name, or its category while it has
+    /// none, as its card on the timeline reads.
+    var activeIntent: String { activeWorkType.sessionTitle(named: engine.sessionName) }
 
     var isIdle: Bool { state == .idle }
     var isPaused: Bool { state.isPaused }

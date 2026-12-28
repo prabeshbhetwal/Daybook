@@ -75,7 +75,11 @@ extension SessionStore {
                               records: [SessionRecord],
                               usage: [AppUsageSession]) -> [RhythmBlock] {
         let running = storyRunningSpan
-        return Rhythm.blocks(segments: segments, day: day, now: now()) { block in
+        let focusSpans = SessionRecord.dayBounds(day, calendar: .current).map { bounds in
+            activeIntervals(of: records.filter(\.countsAsFocus), running: running,
+                            within: DateInterval(start: bounds.start, end: bounds.end))
+        } ?? []
+        return Rhythm.blocks(segments: segments, day: day, now: now(), focusSpans: focusSpans) { block in
             storyCreditedFocusSeconds(in: block, records: records, usage: usage, running: running, agent: .youOnly)
         }
     }
@@ -102,13 +106,13 @@ extension SessionStore {
             types = onlyTypes
         } else {
             var set = Set(sourceRecords.filter {
-                $0.workSeconds(in: (start: bounds.start, end: bounds.end)) > 0 && $0.workType.countsAsFocus
+                $0.workSeconds(in: (start: bounds.start, end: bounds.end)) > 0 && $0.countsAsFocus
             }.map(\.workType))
-            if running != nil, engine.activeWorkType.countsAsFocus { set.insert(engine.activeWorkType) }
+            if running != nil, engine.activeCountsAsFocus { set.insert(engine.activeWorkType) }
             // Include startable focus categories in the catalogue so a user's
             // Coding (or rule-backed) category goal credits matching apps used
             // inside Deep work sessions even when zero sessions were filed directly under it.
-            set.formUnion(WorkType.goalable)
+            set.formUnion(WorkType.goalable(on: day))
             types = Array(set)
         }
 
@@ -146,8 +150,8 @@ extension SessionStore {
 
             var ruleSeconds: TimeInterval = 0
             if !ruleBundleIDs.isEmpty {
-                let otherRecords = sourceRecords.filter { $0.workType.countsAsFocus && $0.workType != type }
-                let otherRunning = (running != nil && engine.activeWorkType.countsAsFocus && engine.activeWorkType != type)
+                let otherRecords = sourceRecords.filter { $0.countsAsFocus && $0.workType != type }
+                let otherRunning = (running != nil && engine.activeCountsAsFocus && engine.activeWorkType != type)
                     ? running : nil
                 if !otherRecords.isEmpty || otherRunning != nil {
                     // Exclude only intervals actually credited via `bridgedPurpose`

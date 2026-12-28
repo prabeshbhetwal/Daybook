@@ -65,8 +65,6 @@ extension SessionEngine {
         if outcome.applied {
             switch intent {
             case .endOnly: break
-            case .beginFreshSession:
-                beginWorkAppSession()
             case .resumeOnSameThread:
                 activeThreadID = previousThread
                 beginFreshSession(keepingIdentity: true)
@@ -86,10 +84,12 @@ extension SessionEngine {
     /// a refused save leaves that pause standing with its Retry, the cap judged
     /// again on the next event. A live stretch with the absence banked would
     /// instead carry on, and count it as work the next time it resumed.
-    /// A pending question goes with the stretch, unanswered, as it does when a
-    /// session is ended with the card up. An absence past the cap is never
-    /// asked about.
+    /// A question still waiting is not answered for the person and not dropped:
+    /// it stays on its own day as a stretch to review, and new work can start.
+    /// The absence past the cap itself is never asked about.
     func endStretch(leftAt left: Date) {
+        keepUnansweredQuestion()
+        keepQueuedQuestions(shadowAwaySpans, until: min(left, now()))
         // Second absences the card already sat through stay excluded, as any
         // answer would have excluded them.
         let clampedLeft = min(left, now())
@@ -112,28 +112,103 @@ extension SessionEngine {
         completeLongAway(intent: .endOnly)
     }
 
+    /// Files the pending question as an unanswered receipt, the same thing an
+    /// undone answer leaves: the day's story and its review ask it from there.
+    private func keepUnansweredQuestion() {
+        guard case .awaitingUserDecision = state, let id = pendingDecisionID,
+              let range = pendingAwayRange, range.end > range.start else { return }
+        lastAwayDecision = AwayDecisionReceipt(id: id,
+            range: DateInterval(start: range.start, end: range.end), name: sessionName,
+            workType: activeWorkType, threadID: activeThreadID, sessionStart: sessionStartDate,
+            decision: nil, insertedRecord: nil, creditedSeconds: 0)
+    }
+
+    /// Files the further absences a question sat through the same way, each long enough to be asked about: they
+    /// waited behind it, and the stretch that would have asked them in turn is over. One that runs into the
+    /// absence from `left` is part of it, and that one is never asked about.
+    func keepQueuedQuestions(_ spans: [DateInterval], until left: Date) {
+        for span in AgentLane.merged(spans) {
+            let began = max(span.start, sessionStartDate)
+            guard span.end.timeIntervalSince(began) >= breakThreshold,
+                  left.timeIntervalSince(span.end) >= 1 else { continue }
+            lastAwayDecision = AwayDecisionReceipt(id: UUID(),
+                range: DateInterval(start: began, end: span.end), name: sessionName,
+                workType: activeWorkType, threadID: activeThreadID, sessionStart: sessionStartDate,
+                decision: nil, insertedRecord: nil, creditedSeconds: 0)
+        }
+    }
+
     /// Where a second absence the question sat through began, once it has
     /// outgrown the cap. Past that it is no longer a pause inside the question
     /// but the end of the session, as it would have been with no question up.
-    /// An answer given afterwards must not continue a stretch across it.
+    /// An answer given afterwards must not continue a stretch across it. In a
+    /// break app the work had already stopped where that pause began.
     func secondAbsenceOutgrewCap() -> Date? {
-        guard case .awaitingUserDecision = state, let began = awayInterval?.start,
-              interval(from: began) >= store.longAwayCap else { return nil }
-        return began
+        guard case .awaitingUserDecision = state, let left = awayInterval?.start,
+              interval(from: left) >= store.longAwayCap else { return nil }
+        return pauseStartDate.map { min($0, left) } ?? left
     }
 
-    /// Stops the stretch at a second absence past the cap without dropping
-    /// the question it sat through. The absence becomes a live pause from
-    /// where it began — `elapsed` subtracts it, so nothing after it is work —
-    /// and the question stays up. Its answer is applied as usual, receipt and
-    /// break included, and then `apply` ends the stretch there. Only an
-    /// awaiting stretch held this way has a `pauseStartDate`.
-    func holdSecondAbsence() {
-        guard let left = secondAbsenceOutgrewCap() else { return }
+    /// Ends the stretch where a second absence past the cap began. Holding it
+    /// open behind its question instead stopped the next morning's work from
+    /// counting until someone noticed the card.
+    /// False when there is no such absence.
+    func endAtSecondAbsence() -> Bool {
+        guard let left = secondAbsenceOutgrewCap() else { return false }
+        endStretch(leftAt: left)
+        return true
+    }
+
+    /// Earliest instant an absence noticed while a question waits may reach
+    /// back to: never into the absence it asks about, nor into anything
+    /// already excluded since.
+    private var secondAbsenceFloor: Date {
+        min(max(awayReturnedAt ?? .distantPast,
+                decisionStartDate ?? .distantPast,
+                shadowAwaySpans.map(\.end).max() ?? .distantPast,
+                pausedSpans.map(\.end).max() ?? .distantPast),
+            now())
+    }
+
+    /// Closes a second absence that ended inside the cap. In a break app the
+    /// pause already covers it and there is nothing to ask, as when no question
+    /// waits. Otherwise it is banked so `apply` can exclude it and ask about it
+    /// once the first question is answered.
+    func closeSecondAbsence() {
+        guard let interval = awayInterval else { return }
+        if pauseStartDate != nil {
+            foldOpenAwayIntoPause()
+            if categories.category(for: currentAppBundleID) == .work { endBreakAppPauseWhileAwaiting() }
+            persist()
+            return
+        }
+        let duration = self.interval(from: interval.start)
+        bankShadowAbsence(start: interval.start, end: now())
         awayInterval = nil
-        pauseStartDate = left
+        scheduleBreakDwellIfNeeded()
         persist()
-        onAwayQuestionNeedsAttention?()
+        if duration >= breakThreshold { onAwayQuestionNeedsAttention?() }
+    }
+
+    /// A break app stops the clock while a question waits, as it does while a
+    /// session runs. The question stays up; only the time after it is paused.
+    func startBreakAppPauseWhileAwaiting(in bundleID: String) -> Bool {
+        guard case .awaitingUserDecision = state, pauseStartDate == nil, awayInterval == nil,
+              currentAppBundleID == bundleID,
+              categories.category(for: bundleID) == .breakTime else { return false }
+        cancelDwell()
+        pauseStartDate = now()
+        return true
+    }
+
+    /// Back in a work app with the question still up: the pause is banked and
+    /// the clock goes on.
+    func endBreakAppPauseWhileAwaiting() {
+        guard case .awaitingUserDecision = state, awayInterval == nil,
+              let began = pauseStartDate else { return }
+        totalPausedDuration += interval(from: began)
+        addPausedSpan(began, now())
+        pauseStartDate = nil
     }
 
     @discardableResult
@@ -163,7 +238,7 @@ extension SessionEngine {
         if isSelf(bundleID) { return }
         if let agentApp = activeDetectedApp,
            currentAppBundleID == agentApp || bundleID == agentApp {
-            noteInAgentApp(at: now())
+            noteInAgentApp(agentApp, at: now())
         }
         currentAppBundleID = bundleID
         currentAppName = name.isEmpty ? "—" : name
@@ -192,47 +267,25 @@ extension SessionEngine {
 
     func noteQuietWhileAwaiting(_ seconds: TimeInterval) {
         // Judged first, whatever this sample says, as for a paused stretch.
-        if secondAbsenceOutgrewCap() != nil { holdSecondAbsence() }
-        // Held: the stretch already stops there, so later quiet is nobody's.
-        guard pauseStartDate == nil else { return }
-        let floor = min(
-            max(awayReturnedAt ?? .distantPast,
-                decisionStartDate ?? .distantPast,
-                shadowAwaySpans.map(\.end).max() ?? .distantPast),
-            now())
-        if seconds >= store.idlePauseThreshold {
-            guard awayInterval == nil else { return }
-            // Never before the return the card asks about (or any prior banked
-            // shadow absence): the quiet can be measured from inside the first
-            // absence, which is already banked.
-            awayInterval = (start: max(now().addingTimeInterval(-seconds), floor), trigger: .idle)
-            if secondAbsenceOutgrewCap() != nil {
-                holdSecondAbsence()
-            } else {
-                persist()
-            }
-        } else if seconds >= store.longAwayCap {
-            // Matches `transitionFromRunning` when `idlePauseThreshold` is Never
-            // or above `longAwayCap`: an absence past the cap still holds the stretch.
-            if awayInterval == nil {
-                awayInterval = (start: max(now().addingTimeInterval(-seconds), floor), trigger: .idle)
-            }
-            if secondAbsenceOutgrewCap() != nil {
-                holdSecondAbsence()
-            } else {
-                persist()
-            }
-        } else if seconds < FocusConstants.awayDebounce, let interval = awayInterval {
+        if endAtSecondAbsence() { return }
+        // Never before the return the card asks about (or anything banked
+        // since): the quiet can be measured from inside the first absence,
+        // which is already banked.
+        let quietSince = max(now().addingTimeInterval(-seconds), secondAbsenceFloor)
+        if seconds < FocusConstants.awayDebounce {
             // Confirmed input (< awayDebounce) closes whatever absence the card
             // sat through — idle-opened or a sleep whose wake was only ever the
             // machine's. Locked/idle ticks above awayDebounce never close it.
-            let duration = self.interval(from: interval.start)
-            bankShadowAbsence(start: interval.start, end: now())
-            awayInterval = nil
-            persist()
-            if duration >= breakThreshold {
-                onAwayQuestionNeedsAttention?()
-            }
+            closeSecondAbsence()
+        } else if let began = pauseStartDate {
+            // A break app in front already stopped the clock, so quiet in it is
+            // no second absence, until nobody has been here for the whole cap.
+            if awayInterval == nil, interval(from: quietSince) >= store.longAwayCap { endStretch(leftAt: began) }
+        } else if awayInterval == nil, seconds >= min(store.idlePauseThreshold, store.longAwayCap) {
+            // At the cap whatever the idle setting, as `transitionFromRunning`.
+            cancelDwell()
+            awayInterval = (start: quietSince, trigger: .idle)
+            if !endAtSecondAbsence() { persist() }
         }
     }
 
@@ -245,17 +298,7 @@ extension SessionEngine {
         let current = now()
         let start: Date
         if let startedAt {
-            let floor: Date
-            if case .awaitingUserDecision = state {
-                floor = min(
-                    max(awayReturnedAt ?? .distantPast,
-                        decisionStartDate ?? .distantPast,
-                        shadowAwaySpans.map(\.end).max() ?? .distantPast),
-                    current)
-            } else {
-                floor = pauseFloor
-            }
-            start = min(max(startedAt, floor), current)
+            start = min(max(startedAt, isAwaitingCorrection ? secondAbsenceFloor : pauseFloor), current)
         } else {
             start = current
         }
@@ -307,5 +350,7 @@ extension SessionEngine {
         workBeforePendingAway = elapsed
         departureApp = currentAppBundleID
         state = .awaitingUserDecision(away: away, lastApp: currentAppName)
+        // Back in a break app: nothing else will start its dwell.
+        scheduleBreakDwellIfNeeded()
     }
 }

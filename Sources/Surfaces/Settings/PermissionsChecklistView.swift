@@ -174,31 +174,31 @@ private struct PermissionsChecklistBody: View {
                     Button(permissions.isVerifyingMouse ? "Testing…" : "Test Mouse") {
                         permissions.verifyMouse(enableHapticsFirst: true)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .disabled(permissions.isVerifyingMouse)
                 } else if status == .notRequested {
                     Button("Allow") { permissions.request(.inputMonitoring) }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.zoomedBordered)
                 } else {
                     Button("Open Settings") { permissions.openSettings(for: .inputMonitoring) }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.zoomedBordered)
                 }
             } else if permission == .accessibility {
                 switch status {
                 case .granted:
                     if !compact && siteSignal.canChangeApps {
                         Button("Change Apps…") { siteSignal.changeApps(from: consentHost) }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.zoomedBordered)
                     }
                 case .needsApproval, .denied:
                     Button("Turn Off") { siteSignal.isOn = false }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.zoomedBordered)
                     Button("Open Settings") { permissions.openSettings(for: .accessibility) }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.zoomedBordered)
                 case .notEnabled, .notRequested:
                     Group {
                         Button("Set Up…") { siteSignal.beginTurnOn(from: consentHost) }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.zoomedBordered)
                             .disabled(!siteSignal.canChangeSwitch)
                     }
                     .help(siteSignal.canChangeSwitch
@@ -224,13 +224,13 @@ private struct PermissionsChecklistBody: View {
             EmptyView()
         case .notRequested:
             Button("Allow") { permissions.request(permission) }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
         case .notEnabled:
             Button("Turn On") { permissions.request(permission) }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
         case .denied, .needsApproval:
             Button("Open Settings") { permissions.openSettings(for: permission) }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
         case .restricted:
             EmptyView()
         }
@@ -256,7 +256,7 @@ struct InputMonitoringFixBox: View {
         ) {
             if let onTestMouse {
                 Button(isTesting ? "Testing…" : "Test Mouse", action: onTestMouse)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .disabled(isTesting)
             }
         }
@@ -315,7 +315,7 @@ private struct PermissionFixBox<ExtraAction: View>: View {
             }
             HStack(spacing: Tokens.Space.s) {
                 Button(openSettingsTitle, action: onOpenSettings)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                 extraAction()
             }
             .padding(.top, Tokens.Space.xs)

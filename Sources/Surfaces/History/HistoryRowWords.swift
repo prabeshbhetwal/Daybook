@@ -75,8 +75,10 @@ enum HistoryRowText {
         return parts.joined(separator: ", ")
     }
 
+    /// The period, then `3h 58m per focused day · 122 days since you started`.
+    /// The total is the sidebar's to say; here it stood beside itself.
     static func headline(top: HistoryTop, summary: HistorySummary, calendar: Calendar)
-        -> (eyebrow: String, sentence: String, facts: [String]) {
+        -> (eyebrow: String, sentence: String, facts: [String], highlight: String) {
         let eyebrow: String
         switch top.place?.level {
         case .year: eyebrow = DateFormats.australian("yyyy", in: calendar.timeZone).string(from: top.span.start)
@@ -92,23 +94,22 @@ enum HistoryRowText {
         case .day, .none:
             eyebrow = "On record since \(DateFormats.australian("d MMMM yyyy", in: calendar.timeZone).string(from: top.firstDay))"
         }
-        let days = summary.focusedDays == 1 ? "1 day" : "\(summary.focusedDays) days"
-        let sentence = summary.focused > 0
-            ? "You focused \(Tokens.duration(summary.focused)) across \(days)."
-            : "Nothing focused here yet."
-        var facts: [String] = []
-        if summary.focusedDays > 1 {
-            facts.append("\(Tokens.duration(summary.focused / Double(summary.focusedDays))) per focused day")
-        }
+        let average = Tokens.duration(summary.focused / Double(max(1, summary.focusedDays)))
+        guard summary.focused > 0 else { return (eyebrow, "Nothing focused here yet.", [], average) }
         // The best month or day is the rail's to say; the headline says how
         // steady the record has been. The top period holds the whole record.
         let elapsed = (calendar.dateComponents([.day], from: calendar.startOfDay(for: top.firstDay),
                                                to: calendar.startOfDay(for: top.today)).day ?? 0) + 1
-        if summary.focusedDays > 0, elapsed > 1 {
-            facts.append(summary.focusedDays >= elapsed ? "focus on every day since you started"
-                         : "focus on \(summary.focusedDays) of the \(elapsed) days since you started")
+        var sentence = average + (summary.focusedDays > 1 ? " per focused day" : " on 1 focused day")
+        var facts: [String] = []
+        if elapsed > 1 {
+            sentence += " · \(DurationText.hoursText(elapsed)) days since you started"
+            if summary.focusedDays > 1 {
+                facts.append(summary.focusedDays >= elapsed ? "focus on every one of them"
+                             : "focus on \(DurationText.hoursText(summary.focusedDays)) of them")
+            }
         }
-        return (eyebrow, sentence, facts)
+        return (eyebrow, sentence, facts, average)
     }
 }
 

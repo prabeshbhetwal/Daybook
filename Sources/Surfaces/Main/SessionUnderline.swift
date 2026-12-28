@@ -2,15 +2,17 @@ import SwiftUI
 
 /// The line under the chrome. The bar's row holds what begins, pauses and
 /// ends a session; this holds only what that row cannot — the away
-/// question, a quiet activity choice, the automatic session's Adopt and
+/// question while the story on screen does not hold it, a quiet activity choice, the automatic session's Adopt and
 /// Undo, a note the reader is held to, a save that failed — and is not there
 /// at all otherwise. Nothing here is dismissable, so there is nothing to pin.
 struct SessionUnderline: View {
     @ObservedObject var store: SessionStore
+    var asksAwayQuestion = true
     @FocusState private var intentFocused: Bool
+    @Environment(\.focusInterfaceDensity) private var density
 
-    static func hasContent(_ store: SessionStore) -> Bool {
-        FocusHero.underlineHasContent(store)
+    static func hasContent(_ store: SessionStore, asksAwayQuestion: Bool = true) -> Bool {
+        FocusHero.underlineHasContent(store, asksAwayQuestion: asksAwayQuestion)
             || !store.agentAttentionItems.isEmpty
             || store.pendingActivityChoice != nil
             || store.activityAutomationError != nil
@@ -19,7 +21,7 @@ struct SessionUnderline: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             FocusHero(store: store, intentFocused: $intentFocused, compact: true, wide: true,
-                      showsGoal: false, chromePart: .underline)
+                      showsGoal: false, chromePart: .underline, asksAwayQuestion: asksAwayQuestion)
             if !store.agentAttentionItems.isEmpty {
                 AgentAttentionStrip(store: store)
             }
@@ -39,7 +41,7 @@ struct SessionUnderline: View {
                 }
             }
         }
-        .padding(.horizontal, Tokens.Space.xl)
+        .padding(.horizontal, StoryStyle.columnInsets(for: density).leading)
         .padding(.vertical, Tokens.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(StoryStyle.rail)
@@ -82,6 +84,9 @@ struct ActivityQuietChoiceView: View {
         }
         .padding(Tokens.Space.m)
         .background(StoryStyle.well, in: RoundedRectangle(cornerRadius: Tokens.Radius.nested))
+        // The well alone is nearly the panel's own colour in light.
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested)
+            .strokeBorder(StoryStyle.line, lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Choose activity for recorded app use")
         .storyRenderEvidence(.activityQuietChoice)

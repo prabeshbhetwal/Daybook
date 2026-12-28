@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// One bar per day from the first day on record to today. A day with a
+/// One bar per day from the first day on record to the last day searched,
+/// today when the search names no period. The highest bar's figure stands over
+/// the chart, so a height can be read as a time. A day with a
 /// figure can be clicked: a search brings it into view below, the overview
 /// opens it. Every bar is one ink.
 struct HistoryResultChart: View {
@@ -18,6 +20,9 @@ struct HistoryResultChart: View {
     /// The picked app, so its bars wear its colour.
     var appBundleID: String?
     var calendar: Calendar = .current
+    /// The period the search named. Bars ran on to today past its end, and
+    /// read as days without work.
+    var searchedSpan: DateInterval?
     let onPick: (Date) -> Void
 
     @State private var hoveredDay: Date?
@@ -33,7 +38,7 @@ struct HistoryResultChart: View {
     /// real end: where a clock skips midnight, start of day plus one day
     /// lands past the next day's start, and its bar would find no figure.
     private var days: [Date] {
-        let end = calendar.startOfDay(for: today)
+        let end = calendar.startOfDay(for: lastDay)
         let earliest = calendar.date(byAdding: .day, value: -(Self.maximumDays - 1), to: end) ?? end
         var cursor = calendar.startOfDay(for: max(firstDay, earliest))
         var result: [Date] = []
@@ -45,33 +50,72 @@ struct HistoryResultChart: View {
         return result
     }
 
+    /// The bars and their scale, both from the days drawn: a search can reach
+    /// back past the first bar.
+    struct Drawing {
+        let days: [Date]
+        let values: [Date: Value]
+        let peak: TimeInterval
+        let scale: String?
+    }
+
+    var drawing: Drawing {
+        let days = self.days
+        var drawn: [Date: Value] = [:]
+        for day in days { drawn[day] = values[day] }
+        return Drawing(days: days, values: drawn, peak: max(drawn.values.map(\.total).max() ?? 0, 1),
+                       scale: Self.scaleLabel(drawn))
+    }
+
+    private var lastDay: Date { Self.lastDay(firstDay: firstDay, today: today, searched: searchedSpan) }
+
+    /// A period's end is the start of the day after it.
+    static func lastDay(firstDay: Date, today: Date, searched: DateInterval?) -> Date {
+        guard let searched else { return today }
+        return min(today, max(firstDay, searched.end.addingTimeInterval(-1)))
+    }
+
+    /// `Most 1h 35m`, or nothing over an empty chart.
+    static func scaleLabel(_ values: [Date: Value]) -> String? {
+        guard let most = values.values.map(\.total).max(), most > 0 else { return nil }
+        return "Most \(HistorySessionRow.figure(most))"
+    }
+
+    private func axisLabel(_ day: Date) -> String {
+        calendar.isDate(day, inSameDayAs: today) ? "Today" : DateFormats.dayMonth(day, in: calendar.timeZone)
+    }
+
     private var primaryColour: Color { Tokens.Palette.appUse }
 
     var body: some View {
-        let days = self.days
-        let peak = max(values.values.map(\.total).max() ?? 0, 1)
+        let drawing = self.drawing
+        let days = drawing.days
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Each day")
                     .font(Tokens.Typography.label)
                     .foregroundStyle(StoryStyle.supportingInk)
                 Spacer(minLength: Tokens.Space.s)
+                if let scale = drawing.scale {
+                    Text(durations: scale)
+                        .font(Tokens.Typography.body.monospacedDigit())
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .lineLimit(1)
+                }
             }
             HStack(alignment: .bottom, spacing: days.count > 240 ? 0 : days.count > 120 ? 1 : 2.zoomed) { // zoom: fixed
-                ForEach(days, id: \.self) { day in bar(day, peak: peak) }
+                ForEach(days, id: \.self) { day in bar(day, peak: drawing.peak) }
             }
             .frame(height: Self.height, alignment: .bottom)
             HStack {
                 if days.count <= 1 {
                     Spacer(minLength: 0)
-                    Text(days.first.map {
-                        calendar.isDate($0, inSameDayAs: today) ? "Today" : DateFormats.dayMonth($0, in: calendar.timeZone)
-                    } ?? "Today")
+                    Text(axisLabel(days.first ?? lastDay))
                     Spacer(minLength: 0)
                 } else {
                     Text(DateFormats.dayMonth(days.first ?? firstDay, in: calendar.timeZone))
                     Spacer(minLength: Tokens.Space.s)
-                    Text("Today")
+                    Text(axisLabel(days.last ?? lastDay))
                 }
             }
             .font(Tokens.Typography.caption)
@@ -89,7 +133,7 @@ struct HistoryResultChart: View {
             .strokeBorder(Tokens.Colour.line, lineWidth: 1))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Each day")
-        .accessibilityValue(DurationText.spoken(in: spokenSummary))
+        .accessibilityValue(DurationText.spoken(in: spokenSummary(drawing.values)))
         // The bars are tap-only, so each day with a figure is also a button
         // of its own under the summary, reachable without a pointer.
         .accessibilityChildren {
@@ -172,7 +216,7 @@ struct HistoryResultChart: View {
         }
     }
 
-    private var spokenSummary: String {
+    private func spokenSummary(_ values: [Date: Value]) -> String {
         let used = values.filter { $0.value.total > 0 }
         guard let best = used.max(by: { $0.value.total < $1.value.total }) else { return "nothing recorded" }
         let count = used.count == 1 ? "1 day" : "\(used.count) days"

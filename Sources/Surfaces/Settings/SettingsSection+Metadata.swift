@@ -18,7 +18,7 @@ extension SettingsSection {
         case .aiAgents: return "AI & Agents"
         case .tracking: return "Recording"
         case .appearance: return "Appearance"
-        case .story: return "Story & History"
+        case .story: return "Today & History"
         case .data: return "Privacy and data"
         case .updates: return "Updates"
         case .advanced: return "About"
@@ -42,7 +42,7 @@ extension SettingsSection {
         case .haptics:
             return ["Haptic feedback", "Strength", "Style", "Length", "Try haptic feedback"]
         case .focus:
-            return ["Daily goal", "Daily goals", "Add Goal", "App limit", "Usual pace compares with",
+            return ["Daily focus goal", "Category and app goals", "Add Goal", "App limit", "Usual pace compares with",
                     "Streak counts a day after", "Celebrate milestones", "New sessions start as",
                     "Suggest activities from", "Keep sessions longer than", "Continue and Start Again"]
         case .categories:
@@ -93,17 +93,17 @@ extension SettingsSection {
         case .appearance:
             return ["Appearance", "Interface density", "Zoom"]
         case .story:
-            return ["Show Story timestamps", "Expand entry details by default",
+            return ["Show timestamps", "Expand entry details by default",
                     "Fold quiet stretches after", "Group loose app use across pauses",
                     "Apps shown in a card", "Recent app visits"]
         case .data:
             #if MAS_BUILD
-            return ["Privacy", "Storage", "Privacy Policy…", "Support…",
+            return ["Privacy", "Storage", "Privacy Policy", "Support",
                     "Backups", "Back up automatically",
                     "Back up to", "Keep automatic backups", "Last backup", "Next backup", "Back Up Now",
                     "Show Backups", "Reveal Data Folder"]
             #else
-            return ["Privacy", "Storage", "Privacy Policy…", "Support…",
+            return ["Privacy", "Storage", "Privacy Policy", "Support",
                     "Backups", "Back up automatically",
                     "Back up to", "Keep automatic backups", "Last backup", "Next backup", "Back Up Now",
                     "Show Backups", "Reveal Data Folder", "Site signal", "Read the kind of site in the front browser tab",
@@ -111,10 +111,10 @@ extension SettingsSection {
             #endif
         case .updates:
             #if MAS_BUILD
-            return ["About", "What's New…", "Support…"]
+            return ["About", "What's New", "Support"]
             #else
             return ["Check for updates automatically", "How often", "When an update is found",
-                    "Check for Updates", "Last checked", "What's New…", "Support…"]
+                    "Check for Updates", "Last checked", "What's New", "Support"]
             #endif
         case .advanced:
             return ["Diagnostics", "Recovery", "App use measured precisely since", "Copy Diagnostics"]

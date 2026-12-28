@@ -71,6 +71,9 @@ final class SessionArchive {
     /// cannot be safely read and validated as a JSON array of objects carrying
     /// valid UUID `id` strings. Read once, on first use.
     private(set) lazy var setAsideRecordIDs: SetAsideScanResult = Self.scanSetAsideRecordIDs(in: directory)
+    /// `sessions.json` is a link to somewhere that is not there now, such as a disk that is not connected.
+    /// Nothing is written until it is back: a save would put a new file in place of the link.
+    private(set) var isLinkBroken = false
     private var cachedDayRecords: [Date: [SessionRecord]] = [:]
     /// The totals and streaks, emptied by a record change and by a catalogue change (`dailyTotals` checks it).
     private var derived = ArchiveTotalsCache()
@@ -280,7 +283,16 @@ final class SessionArchive {
     }
 
     private func load() -> [SessionRecord] {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: fileURL.path)) != nil {
+                isLinkBroken = true
+                isReadOnly = true
+                Diagnostics.log("archive is a link to a file that is not there; kept read-only")
+            } else if Self.hasLostItsFile(in: directory) {
+                noteMissingFile()
+            }
+            return []
+        }
         var data: Data?
         do {
             data = try Data(contentsOf: fileURL)
@@ -314,7 +326,8 @@ final class SessionArchive {
             var aside = data.flatMap { Self.existingSetAsideCopy(in: directory, matching: $0) }
             let staging = directory.appendingPathComponent(".sessions-unreadable.partial")
             try? manager.removeItem(at: staging)
-            if aside == nil, (try? manager.copyItem(at: fileURL, to: staging)) != nil {
+            // The bytes, not the file: a copy of a link would point at the file about to be written over.
+            if aside == nil, let data, (try? data.write(to: staging)) != nil {
                 aside = UnreadableFile.setAside(staging, prefix: Self.setAsidePrefix,
                                                 pathExtension: "json", at: now())
             }
@@ -339,16 +352,208 @@ final class SessionArchive {
         }
     }
 
+    /// Whether `sessions.json` is gone although there were sessions: the notes
+    /// and readings kept beside it name more than one. A first session names
+    /// one before it is ever saved here, and app use names none, so neither
+    /// makes a new install look like a loss.
+    private static func hasLostItsFile(in directory: URL) -> Bool {
+        var ids = Set<String>()
+        for name in ["session-metadata.json", "session-metadata-journal.jsonl"] {
+            guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)) else { continue }
+            let text = String(decoding: data, as: UTF8.self)
+            var rest = text[...]
+            while let key = rest.range(of: "\"recordID\"") {
+                rest = rest[key.upperBound...]
+                let id = rest.prefix(64).drop { $0 != "\"" }.dropFirst().prefix { $0 != "\"" }
+                if UUID(uuidString: String(id)) != nil { ids.insert(id.uppercased()) }
+                if ids.count > 1 { return true }
+            }
+        }
+        return false
+    }
+
+    /// Leaves an empty set-aside file for a history that is not there, so this
+    /// launch and later ones know there is a gap: the notes of the missing
+    /// sessions are held, and Settings says so until the person settles it.
+    private func noteMissingFile() {
+        hadUnreadableRecords = true
+        Diagnostics.log("archive is missing although sessions were kept before")
+        guard !Self.hasSetAsideCopies(in: directory) else { return }
+        let staging = directory.appendingPathComponent(".sessions-unreadable.partial")
+        try? FileManager.default.removeItem(at: staging)
+        guard (try? Data().write(to: staging)) != nil else { return }
+        if UnreadableFile.setAside(staging, prefix: Self.setAsidePrefix, pathExtension: "json", at: now()) == nil {
+            try? FileManager.default.removeItem(at: staging)
+        }
+    }
+
     /// One element of the archive, nil when that record alone cannot be read.
     private struct LenientRecord: Decodable {
         let record: SessionRecord?
+        init(record: SessionRecord?) { self.record = record }
         init(from decoder: Decoder) throws { record = try? SessionRecord(from: decoder) }
     }
 
     /// Every element of a list of records, readable or not; nil when the data
-    /// is not a list at all.
+    /// is not a list at all. A list cut short gives every whole element before
+    /// the cut, and one unreadable element for whatever came after.
     private static func readableRecords(_ data: Data) -> [LenientRecord]? {
-        try? JSONDecoder().decode([LenientRecord].self, from: data)
+        let decoder = JSONDecoder()
+        if let all = try? decoder.decode([LenientRecord].self, from: data) { return all }
+        guard let scan = JSONArrayScan(data), !scan.elements.isEmpty else { return nil }
+        let start = data.startIndex
+        let whole = scan.elements.map { range in
+            (try? decoder.decode(LenientRecord.self, from: data.subdata(in: (start + range.lowerBound)..<(start + range.upperBound))))
+                ?? LenientRecord(record: nil)
+        }
+        return scan.isWhole ? whole : whole + [LenientRecord(record: nil)]
+    }
+
+    // MARK: - Settling set-aside copies
+
+    /// What `settleSetAsideCopies` did.
+    struct Settlement: Equatable {
+        var broughtBack = 0
+        /// Whole sessions left in the copies because they overlap work saved since.
+        var overlapping = 0
+    }
+
+    /// Brings back every session the set-aside copies still hold whole, then moves the copies to
+    /// `SettledCopies`, so what waited for a complete history goes on without the rest. `leaving` names the
+    /// sessions the person removed or changed since, which must not return. `keepingNotes` is given every
+    /// session there is once this is done, to keep what is held for the others before nothing holds it.
+    func settleSetAsideCopies(leaving: Set<UUID>,
+                              keepingNotes: (Set<UUID>) -> String? = { _ in nil }) -> (Settlement, error: String?) {
+        var done = Settlement()
+        guard !isReadOnly else {
+            return (done, "Session history is read-only right now, so nothing was changed. Reopen Daybook to try again.")
+        }
+        guard case .opened(let dirFD) = SafeSetAsideScanner.openDirectory(at: directory) else {
+            return (done, "The data folder couldn't be opened. Nothing was changed.")
+        }
+        defer { close(dirFD) }
+        guard case .entries(let found) = SafeSetAsideScanner.listEntryNames(
+            inDirectoryFD: dirFD, matching: Self.isSetAsideCopyName(_:)) else {
+            return (done, "The data folder couldn't be read. Nothing was changed.")
+        }
+        // The newest copy of a session wins.
+        let names = found.compactMap { String(bytes: $0, encoding: .utf8) }.sorted(by: >)
+        var known = Set(cache.map(\.id)).union(leaving)
+        var returning: [SessionRecord] = []
+        for name in names {
+            guard case .data(let data) = SafeSetAsideScanner.readSafeRegularFile(
+                inDirectoryFD: dirFD, nameBytes: Array(name.utf8),
+                maxBytes: SafeSetAsideScanner.maxDedupSingleFileBytes),
+                let records = Self.readableRecords(data)?.compactMap(\.record) else { continue }
+            let inCopy = Set(records.map(\.id))
+            let since = cache.filter { !inCopy.contains($0.id) }
+            for record in records where known.insert(record.id).inserted {
+                if since.contains(where: { $0.start < record.end && record.start < $0.end }) {
+                    done.overlapping += 1
+                } else {
+                    returning.append(record)
+                }
+            }
+        }
+        let candidate = returning.isEmpty ? cache : (cache + returning).sorted { $0.start < $1.start }
+        if let failure = keepingNotes(Set(candidate.map(\.id))) { return (done, failure) }
+        // Written even when nothing came back: a missing file must not read as missing again.
+        if case .failure(let detail) = write(candidate) { return (done, detail) }
+        if !returning.isEmpty { cache = candidate }
+        done.broughtBack = returning.count
+        let failure = SettledCopies.move(names, from: directory)
+        hasSetAsideCopies = Self.hasSetAsideCopies(in: directory)
+        setAsideRecordIDs = Self.scanSetAsideRecordIDs(in: directory)
+        if !hasSetAsideCopies { hadUnreadableRecords = false }
+        return (done, failure)
+    }
+
+    /// Erases sessions from every copy of damaged history this app set aside, settled ones included. Every
+    /// other byte stays as it was, and a copy that is not a list, or cannot be safely read, is left alone:
+    /// nothing in it can be told apart. Returns whether every copy is clear of them, false too when a folder or
+    /// a copy could not be opened just now.
+    func eraseFromSetAsideCopies(_ ids: Set<UUID>) -> Bool {
+        guard !ids.isEmpty else { return true }
+        var cleared = true, changed = false
+        for folder in [directory, SettledCopies.folder(in: directory)] {
+            let dirFD: Int32
+            switch SafeSetAsideScanner.openDirectory(at: folder) {
+            case .opened(let opened): dirFD = opened
+            case .missing: continue
+            case .failed: cleared = false; continue
+            }
+            defer { close(dirFD) }
+            guard case .entries(let names) = SafeSetAsideScanner.listEntryNames(
+                inDirectoryFD: dirFD, matching: { name in
+                    Self.isSetAsideCopyName(name)
+                        || SessionMetadataArchive.setAsidePrefixes.contains { name.starts(with: $0.utf8) }
+                }) else { cleared = false; continue }
+            for nameBytes in names {
+                let read = SafeSetAsideScanner.readSafeRegularFile(
+                    inDirectoryFD: dirFD, nameBytes: nameBytes,
+                    maxBytes: SafeSetAsideScanner.maxDedupSingleFileBytes)
+                if case .unreadable = read { cleared = false }
+                guard case .data(let data) = read, let name = String(bytes: nameBytes, encoding: .utf8),
+                    let kept = name.hasSuffix(".jsonl") ? Self.erasingLines(ids, from: data)
+                        : Self.erasing(ids, from: data) else { continue }
+                do {
+                    try kept.write(to: folder.appendingPathComponent(name), options: .atomic)
+                    changed = true
+                } catch {
+                    cleared = false
+                    Diagnostics.log("a removed session could not be erased from \(name): \(error)")
+                }
+            }
+        }
+        if changed { setAsideRecordIDs = Self.scanSetAsideRecordIDs(in: directory) }
+        return cleared
+    }
+
+    /// A journal without what its lines say about any of `ids`; nil when they say nothing. One line can hold
+    /// changes to several sessions, and the others keep theirs. A damaged line that names one goes whole:
+    /// nothing in it can be told apart.
+    private static func erasingLines(_ ids: Set<UUID>, from data: Data) -> Data? {
+        var changed = false
+        var kept: [Data] = []
+        for slice in data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) {
+            let line = Data(slice)
+            let text = String(decoding: line, as: UTF8.self).uppercased()
+            guard ids.contains(where: { text.contains($0.uuidString) }) else {
+                kept.append(line)
+                continue
+            }
+            let rest = SessionMetadataArchive.journalLine(line, without: ids)
+            if rest != line { changed = true }
+            if let rest { kept.append(rest) }
+        }
+        return changed ? Data(kept.joined(separator: [UInt8(ascii: "\n")])) : nil
+    }
+
+    /// Nil when nothing in `data` names any of `ids`, or when it is not a list.
+    private static func erasing(_ ids: Set<UUID>, from data: Data) -> Data? {
+        struct Identity: Decodable {
+            let id: UUID?
+            let recordID: UUID?
+        }
+        guard let scan = JSONArrayScan(data) else { return nil }
+        let start = data.startIndex, decoder = JSONDecoder()
+        var dropped = Set<Int>()
+        for (index, range) in scan.elements.enumerated() {
+            let element = data.subdata(in: (start + range.lowerBound)..<(start + range.upperBound))
+            if let identity = try? decoder.decode(Identity.self, from: element),
+               let id = identity.id ?? identity.recordID, ids.contains(id) {
+                dropped.insert(index)
+            }
+        }
+        guard !scan.isWhole else { return dropped.isEmpty ? nil : scan.removing(dropped, from: data) }
+        // The session the cut fell in may be one of them, in part.
+        let end = scan.elements.last?.upperBound ?? 0
+        let tail = String(decoding: data[(start + end)...], as: UTF8.self).uppercased()
+        let tailNamesOne = ids.contains { tail.contains($0.uuidString) }
+        guard !dropped.isEmpty || tailNamesOne else { return nil }
+        guard tailNamesOne else { return scan.removing(dropped, from: data) }
+        let whole = data.subdata(in: start..<(start + end))
+        return JSONArrayScan(whole)?.removing(dropped, from: whole)
     }
 
     /// Names the copy of an unreadable archive this build sets aside after
@@ -474,7 +679,8 @@ final class SessionArchive {
     }
 
     /// How many of a set-aside archive's records could not be read, so the
-    /// Recovery note can say so; nil when it was not a list of records at all.
+    /// Recovery note can say so; nil when it was not a list of records at all. A
+    /// list cut short counts one more for whatever the cut took.
     static func unreadableRecords(inSetAside url: URL) -> (unreadable: Int, total: Int)? {
         let parent = url.deletingLastPathComponent()
         let nameBytes = Array(url.lastPathComponent.utf8)
@@ -489,6 +695,10 @@ final class SessionArchive {
     }
 
     private func write(_ candidate: [SessionRecord]) -> WriteResult {
+        guard !isLinkBroken else {
+            return .failure("The sessions file is on a disk that isn't connected, so nothing is being saved to it. "
+                            + "Connect the disk, then reopen Daybook.")
+        }
         guard !isReadOnly else {
             return .failure("Session history couldn't be read or set aside, so it isn't being changed. "
                             + "Reveal Data Folder in Settings › Privacy & Data shows where it is.")
@@ -498,7 +708,9 @@ final class SessionArchive {
             try FileManager.default.createDirectory(at: directory,
                                                     withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(candidate)
-            try data.write(to: fileURL, options: .atomic)
+            // An atomic write replaces a link with a file; the file it points at is the one to replace.
+            let isLink = (try? FileManager.default.destinationOfSymbolicLink(atPath: fileURL.path)) != nil
+            try data.write(to: isLink ? fileURL.resolvingSymlinksInPath() : fileURL, options: .atomic)
             return .success
         } catch {
             return .failure(error.localizedDescription)
@@ -527,7 +739,7 @@ final class SessionArchive {
     /// be counted.
     func workSeconds(on date: Date) -> TimeInterval {
         records(on: date).reduce(0) { total, record in
-            guard record.workType.countsAsFocus else { return total }
+            guard record.countsAsFocus else { return total }
             return total + record.workSeconds(on: date, calendar: calendar)
         }
     }
@@ -546,7 +758,7 @@ final class SessionArchive {
     /// so "7 sessions" and "1 session · 7 stretches" can no longer share a
     /// screen.
     func threadCount(on date: Date) -> Int {
-        Set(records(on: date).filter { $0.workType.countsAsFocus }.map(\.threadID)).count
+        Set(records(on: date).filter { $0.countsAsFocus }.map(\.threadID)).count
     }
 
     /// The thread that contributed most work to a day, with the day's seconds
@@ -555,7 +767,7 @@ final class SessionArchive {
     func longestThread(on date: Date)
         -> (threadID: UUID, name: String, workType: WorkType, seconds: TimeInterval)? {
         var totals: [UUID: (name: String, workType: WorkType, seconds: TimeInterval, first: Date)] = [:]
-        for record in records(on: date) where record.workType.countsAsFocus {
+        for record in records(on: date) where record.countsAsFocus {
             let name = record.name.allSatisfy(\.isWhitespace) ? "" : record.name
             var entry = totals[record.threadID] ?? (name, record.workType, 0, record.start)
             entry.seconds += record.workSeconds(on: date, calendar: calendar)
@@ -574,7 +786,7 @@ final class SessionArchive {
     /// One thread's archived work on a day — what its running stretch adds to.
     func threadWork(_ threadID: UUID, on date: Date) -> TimeInterval {
         records(on: date).reduce(0) { total, record in
-            guard record.threadID == threadID, record.workType.countsAsFocus else { return total }
+            guard record.threadID == threadID, record.countsAsFocus else { return total }
             return total + record.workSeconds(on: date, calendar: calendar)
         }
     }
@@ -586,7 +798,7 @@ final class SessionArchive {
         derived.dropIfCatalogueChanged()
         if let cached = derived.dailyTotals { return cached }
         var totals: [Date: TimeInterval] = [:]
-        for record in cache where record.workType.countsAsFocus {
+        for record in cache where record.countsAsFocus {
             var cursor = calendar.startOfDay(for: record.start)
             let last = calendar.startOfDay(for: record.end)
             // Bounded so a single corrupt record with a wild end date cannot
@@ -753,8 +965,8 @@ final class SessionArchive {
 /// single-link regular files, and bounds file count and byte budgets.
 enum SafeSetAsideScanner {
     static let maxCandidateFiles = 32
-    static let maxSingleFileBytes = 16 * 1024 * 1024
-    static let maxTotalBytes = 32 * 1024 * 1024
+    static let maxSingleFileBytes = 64 * 1024 * 1024
+    static let maxTotalBytes = 128 * 1024 * 1024
     static let maxDedupSingleFileBytes = 256 * 1024 * 1024
     static let maxDedupTotalBytes = 512 * 1024 * 1024
     static let streamChunkBytes = 64 * 1024

@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -14,7 +15,9 @@ enum AgentActivityArchiveError: Error {
 /// Excluded from `DataBackup.clone` alongside `beats/`: operational evidence
 /// expires and stays strictly local on this Mac with per-user file permissions.
 /// Never stores raw hook payloads, prompts, commands, tool inputs/outputs,
-/// transcripts, screenshots or credentials.
+/// transcripts, screenshots or credentials. A project's folder and a tool's own
+/// session IDs are kept only as markers: keyed hashes that tell one project or
+/// session from another and nothing else.
 final class AgentActivityArchive {
     static let folderName = "agent-activity"
 
@@ -42,8 +45,23 @@ final class AgentActivityArchive {
         let clearedAt: Double
     }
 
+    private static let markersFileName = ".markers.json"
+    private static let markerPrefix = "anon-"
+
+    private struct MarkersDocument: Codable {
+        /// Random per archive, so a marker means nothing without this file.
+        let salt: Data
+        /// Every day up to this one already holds markers only.
+        var tidiedThrough: String?
+    }
+
     private let directory: URL
     private let calendar: Calendar
+    private var markers = MarkersDocument(
+        salt: SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }, tidiedThrough: nil)
+    private var knownMarkers: [String: String] = [:]
+    /// The directory `markers` was read from or saved in; nil until then.
+    private var markersHome: JournalFile.DirectoryIdentity?
     private var cache: [String: [AgentActivityInterval]] = [:]
     private var cachedDayNames: [String]?
     private var cachedDirectoryIdentity: JournalFile.DirectoryIdentity?
@@ -89,6 +107,15 @@ final class AgentActivityArchive {
     /// the verified private archive directory using descriptor-relative atomic write
     /// (`openat(O_CREAT|O_EXCL)` + `fsync` + `renameat`).
     private func persistClearedAt(_ date: Date, inDirFD dirFD: Int32) throws {
+        let existing = readClearedAt(inDirFD: dirFD)
+        let effective = max(existing ?? .distantPast, date)
+        let payload = try JSONEncoder().encode(ClearBoundaryDocument(clearedAt: effective.timeIntervalSince1970))
+        try replaceFile(named: Self.clearBoundaryFileName, with: payload, inDirFD: dirFD)
+    }
+
+    /// Replaces one private file in the verified directory: temporary file,
+    /// `fsync`, then `renameat`, so a crash leaves the old file or the new one.
+    private func replaceFile(named fileName: String, with payload: Data, inDirFD dirFD: Int32) throws {
         var dirSt = stat()
         guard fstat(dirFD, &dirSt) == 0 else {
             throw JournalFile.POSIXFileError.systemError(operation: "fstat", path: Self.folderName, code: errno)
@@ -100,24 +127,20 @@ final class AgentActivityArchive {
         }
 
         var existingSt = stat()
-        if fstatat(dirFD, Self.clearBoundaryFileName, &existingSt, AT_SYMLINK_NOFOLLOW) == 0 {
+        if fstatat(dirFD, fileName, &existingSt, AT_SYMLINK_NOFOLLOW) == 0 {
             guard (existingSt.st_mode & S_IFMT) == S_IFREG,
                   existingSt.st_nlink == 1,
                   existingSt.st_uid == geteuid() else {
-                throw AgentActivityArchiveError.unexpectedEntry(Self.clearBoundaryFileName)
+                throw AgentActivityArchiveError.unexpectedEntry(fileName)
             }
         } else if errno != ENOENT {
             throw JournalFile.POSIXFileError.systemError(
                 operation: "fstatat",
-                path: Self.clearBoundaryFileName,
+                path: fileName,
                 code: errno)
         }
 
-        let existing = readClearedAt(inDirFD: dirFD)
-        let effective = max(existing ?? .distantPast, date)
-        let payload = try JSONEncoder().encode(ClearBoundaryDocument(clearedAt: effective.timeIntervalSince1970))
-
-        let tmpName = ".clear-boundary.\(UUID().uuidString).tmp"
+        let tmpName = ".\(UUID().uuidString).tmp"
         let tmpFD = Self.retryOnEINTR {
             openat(dirFD, tmpName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         }
@@ -156,10 +179,10 @@ final class AgentActivityArchive {
             throw JournalFile.POSIXFileError.systemError(operation: "close", path: tmpName, code: errno)
         }
 
-        guard Self.retryOnEINTR({ renameat(dirFD, tmpName, dirFD, Self.clearBoundaryFileName) }) == 0 else {
+        guard Self.retryOnEINTR({ renameat(dirFD, tmpName, dirFD, fileName) }) == 0 else {
             throw JournalFile.POSIXFileError.systemError(
                 operation: "renameat",
-                path: Self.clearBoundaryFileName,
+                path: fileName,
                 code: errno)
         }
         tmpUnrenamed = false
@@ -182,6 +205,8 @@ final class AgentActivityArchive {
         }
         defer { close(opened.fd) }
         syncDirectoryIdentity(opened.identity)
+        syncMarkers(opened, create: true)
+        let interval = marked(interval)
 
         let name = dayName(for: interval.start)
         let fileName = "\(name).jsonl"
@@ -214,6 +239,7 @@ final class AgentActivityArchive {
         }
         defer { close(opened.fd) }
         syncDirectoryIdentity(opened.identity)
+        syncMarkers(opened, create: false)
 
         let first = dayName(for: shifted(bounds.start, byDays: -2))
         let last = dayName(for: shifted(bounds.end, byDays: 2))
@@ -297,7 +323,146 @@ final class AgentActivityArchive {
             return PruneOutcome(removed: removed, failedDays: failedDays, error: wrapped)
         }
         lastPruneError = nil
+        tidyDays(remainingNames, now: now, opened)
         return PruneOutcome(removed: removed, failedDays: [], error: nil)
+    }
+
+    // MARK: - Markers
+
+    /// The same intervals as the archive would keep them, so live work and
+    /// stored work in one project group together.
+    func anonymized(_ intervals: [AgentActivityInterval]) -> [AgentActivityInterval] {
+        guard !intervals.isEmpty else { return [] }
+        if markersHome == nil,
+           let opened = try? JournalFile.openVerifiedDirectoryWithIdentity(at: directory, createIfMissing: false) {
+            defer { close(opened.fd) }
+            syncMarkers(opened, create: false)
+        }
+        return intervals.map(marked)
+    }
+
+    private func marked(_ interval: AgentActivityInterval) -> AgentActivityInterval {
+        let key = interval.sessionKey
+        var workspace = interval.workspace
+        if let project = interval.workspace {
+            workspace?.path = marker(project.path)
+            workspace?.worktreeID = project.worktreeID.map(marker)
+            workspace?.displayName = project.displayName.split(separator: "/").last.map(String.init) ?? "Project"
+        }
+        return AgentActivityInterval(
+            id: interval.id,
+            sessionKey: AgentSessionKey(
+                adapterID: key.adapterID, provider: key.provider, mode: key.mode,
+                sourceInstance: marker(key.sourceInstance), sessionID: marker(key.sessionID)),
+            providerDisplayName: interval.providerDisplayName, adapterID: interval.adapterID,
+            kind: interval.kind, certainty: interval.certainty,
+            start: interval.start, end: interval.end, workspace: workspace)
+    }
+
+    private func marker(_ value: String) -> String {
+        let digits = value.dropFirst(Self.markerPrefix.count)
+        if value.hasPrefix(Self.markerPrefix), digits.count == 32, digits.allSatisfy(\.isHexDigit) { return value }
+        if let known = knownMarkers[value] { return known }
+        let code = HMAC<SHA256>.authenticationCode(for: Data(value.utf8), using: SymmetricKey(data: markers.salt))
+        let result = Self.markerPrefix + code.prefix(16).map { String(format: "%02x", $0) }.joined()
+        if knownMarkers.count >= 4_096 { knownMarkers.removeAll() }
+        knownMarkers[value] = result
+        return result
+    }
+
+    /// Takes the archive's own salt, or saves this one when it has none. An
+    /// unreadable file is left alone: markers then last until Daybook quits.
+    private func syncMarkers(_ opened: (fd: Int32, identity: JournalFile.DirectoryIdentity), create: Bool) {
+        guard markersHome != opened.identity else { return }
+        var entry = stat()
+        if fstatat(opened.fd, Self.markersFileName, &entry, AT_SYMLINK_NOFOLLOW) == 0 {
+            if let data = JournalFile.read(inDirFD: opened.fd, fileName: Self.markersFileName)?.data,
+               let saved = try? JSONDecoder().decode(MarkersDocument.self, from: data), saved.salt.count >= 16 {
+                markers = saved
+                knownMarkers.removeAll()
+                markersHome = opened.identity
+                cache.removeAll()
+            }
+        } else if errno == ENOENT, create {
+            markers.tidiedThrough = nil
+            if saveMarkers(inDirFD: opened.fd) { markersHome = opened.identity }
+        }
+    }
+
+    private func saveMarkers(inDirFD dirFD: Int32) -> Bool {
+        do {
+            try replaceFile(named: Self.markersFileName, with: JSONEncoder().encode(markers), inDirFD: dirFD)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Earlier versions stored folders and session IDs as they were. Rewrites
+    /// those days once, a whole file at a time, and keeps every line it can't read.
+    private func tidyDays(_ names: [String], now: Date,
+                          _ opened: (fd: Int32, identity: JournalFile.DirectoryIdentity)) {
+        let pending = names.filter { $0 > markers.tidiedThrough ?? "" }
+        guard !pending.isEmpty else { return }
+        syncMarkers(opened, create: true)
+        guard markersHome == opened.identity else { return }
+        var finished = true
+        for name in pending where name > markers.tidiedThrough ?? "" {
+            if !tidyDay("\(name).jsonl", inDirFD: opened.fd) { finished = false }
+        }
+        // Work still running can be filed a day or two back, so those stay open.
+        let through = dayName(for: shifted(now, byDays: -2))
+        guard finished, through > markers.tidiedThrough ?? "" else { return }
+        markers.tidiedThrough = through
+        _ = saveMarkers(inDirFD: opened.fd)
+    }
+
+    /// False when the day could not be checked or rewritten; it is tried again.
+    private func tidyDay(_ fileName: String, inDirFD dirFD: Int32) -> Bool {
+        guard let before = JournalFile.read(inDirFD: dirFD, fileName: fileName),
+              !before.lastWriteCut else { return false }
+        var changed = false, complete = true
+        var after = Data()
+        for line in before.lines {
+            var kept = line
+            if let item = try? JSONDecoder().decode(AgentActivityInterval.self, from: line), marked(item) != item {
+                if let rewritten = Self.rewriting(line, as: marked(item)) {
+                    kept = rewritten
+                    changed = true
+                } else {
+                    complete = false
+                }
+            }
+            after.append(kept)
+            after.append(0x0A)
+        }
+        guard changed else { return complete }
+        guard JournalFile.read(inDirFD: dirFD, fileName: fileName)?.data == before.data,
+              (try? replaceFile(named: fileName, with: after, inDirFD: dirFD)) != nil else { return false }
+        cache[String(fileName.dropLast(".jsonl".count))] = nil
+        return complete
+    }
+
+    /// Changes only the marked fields, so anything a later version added stays.
+    private static func rewriting(_ line: Data, as item: AgentActivityInterval) -> Data? {
+        guard var root = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              var key = root["sessionKey"] as? [String: Any] else { return nil }
+        key["sourceInstance"] = item.sessionKey.sourceInstance
+        key["sessionID"] = item.sessionKey.sessionID
+        root["sessionKey"] = key
+        if let project = item.workspace, var workspace = root["workspace"] as? [String: Any] {
+            workspace["path"] = project.path
+            workspace["displayName"] = project.displayName
+            if let worktree = project.worktreeID { workspace["worktreeID"] = worktree }
+            root["workspace"] = workspace
+        }
+        guard let bytes = try? JSONSerialization.data(withJSONObject: root),
+              let read = try? JSONDecoder().decode(AgentActivityInterval.self, from: bytes),
+              read.id == item.id, read.sessionKey == item.sessionKey, read.workspace == item.workspace,
+              read.kind == item.kind, read.certainty == item.certainty,
+              abs(read.start.timeIntervalSince(item.start)) < 0.001,
+              abs(read.end.timeIntervalSince(item.end)) < 0.001 else { return nil }
+        return bytes
     }
 
     #if DAYBOOK_VERIFICATION
@@ -539,9 +704,9 @@ final class AgentActivityArchive {
             fileName: fileName) {
             if outcome.contents.lastWriteCut && !outcome.repaired {
                 // Readable records still count, but retry repair before any write.
-                return requireCleanTail ? nil : outcome.replay.changes
+                return requireCleanTail ? nil : outcome.replay.changes.map(marked)
             }
-            items = outcome.replay.changes
+            items = outcome.replay.changes.map(marked)
         } else {
             var st = stat()
             if fstatat(dirFD, fileName, &st, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT {

@@ -19,6 +19,14 @@ enum StoryStyle {
             ? Color(nsColor: NSColor(hex: 0x0B0B0B))
             : Color(lightHex: 0xF0EFED, darkHex: 0x343437)
     }
+    /// The fill of every timeline row that is not a session: a gap, app use, a
+    /// break, what the Mac did. One step from a session card (1.11:1) in both
+    /// appearances; at 60% in the dark it was the card's own colour.
+    static var quietCard: Color {
+        OLEDAppearanceModel.shared.isOLED
+            ? well.opacity(0.6)
+            : Color(light: NSColor(hex: 0xF0EFED, alpha: 0.6), dark: NSColor(hex: 0x343437, alpha: 0.3))
+    }
     /// Focus figures and states share the one action ink: an indigo beside
     /// the blue read as a second accent.
     static var focus: Color { action }
@@ -34,6 +42,10 @@ enum StoryStyle {
     static var supportingInk: Color {
         OLEDAppearanceModel.shared.isOLED ? Color.white.opacity(0.56) : Color.primary.opacity(0.75)
     }
+    /// A mark that stands for nothing: an hour with nothing recorded, a day
+    /// still to come or missed. 1.7:1 on a light card and 2.1:1 on a dark one,
+    /// so an empty place is seen and does not look like missing data.
+    static var emptyMark: Color { supportingInk.opacity(0.35) }
     static var successInk: Color {
         OLEDAppearanceModel.shared.isOLED ? Color(white: 0.90) : Color(lightHex: 0x087C3B, darkHex: 0x73D79A)
     }
@@ -65,11 +77,18 @@ enum StoryStyle {
     static var macInUse: Color {
         OLEDAppearanceModel.shared.isOLED ? Color.white.opacity(0.14) : Color(lightHex: 0xFFFFFF, darkHex: 0x434347)
     }
-    static var line: Color {
-        OLEDAppearanceModel.shared.isOLED
-            ? Color.white.opacity(0.065)
-            : Color(light: NSColor.black.withAlphaComponent(0.07),
-                    dark: NSColor.white.withAlphaComponent(0.09))
+    static var line: Color { Color(nsColor: nsLine(oled: OLEDAppearanceModel.shared.isOLED)) }
+
+    static func nsLine(oled: Bool) -> NSColor {
+        let strong = NSColor.white.withAlphaComponent(0.50)
+        if oled {
+            let everyday = NSColor.white.withAlphaComponent(0.065)
+            return .paired(light: everyday, dark: everyday, strongLight: strong, strongDark: strong)
+        }
+        return .paired(light: NSColor.black.withAlphaComponent(0.07),
+                       dark: NSColor.white.withAlphaComponent(0.09),
+                       strongLight: NSColor.black.withAlphaComponent(0.45),
+                       strongDark: strong)
     }
     static var columnInsets: EdgeInsets {
         EdgeInsets(top: 26.zoomed, leading: 30.zoomed, bottom: 34.zoomed, trailing: 30.zoomed)
@@ -96,7 +115,9 @@ enum StoryStyle {
             return hue == .grey ? supportingInk : Color(white: 0.90)
         }
         switch hue {
-        case .indigo: return focus
+        // Its own ink, not the focus blue: 5.6:1 or better on its own 14%
+        // chip, and the same colour family as the swatch beside it.
+        case .indigo: return Color(lightHex: 0x4B48C8, darkHex: 0xB0AEFF)
         // Light: 4.6:1 or better on white and the canvas, and on the orange
         // wash the badge (14%) and the active filter chip (12%) lay over
         // them. The previous 0xA35F00 measured 4.47 and 4.38 there, under
@@ -112,6 +133,21 @@ enum StoryStyle {
         case .brown: return Color(lightHex: 0x6B5236, darkHex: 0xD3B48F)
         case .grey: return supportingInk
         }
+    }
+
+    /// How strongly a hue is drawn when the neighbour before it already wears it.
+    static let repeatedHue = 0.55
+
+    /// The centre of a timeline row's dot and of its title's first line, from
+    /// the row's top.
+    static func rowCentre(for density: InterfaceDensity) -> CGFloat {
+        density == .compact ? 19.zoomed : 21.zoomed
+    }
+
+    /// The padding above and below a timeline row with no card around it, so
+    /// its first line is centred on the dot like a card's.
+    static func openRowPadding(for density: InterfaceDensity) -> CGFloat {
+        density == .compact ? 11.5.zoomed : 13.5.zoomed
     }
 
     static func columnInsets(for density: InterfaceDensity) -> EdgeInsets {

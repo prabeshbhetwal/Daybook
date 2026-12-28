@@ -22,6 +22,19 @@ final class AppCategoryEditorState: ObservableObject, FormDraft {
 
     var consumedFocusRequest = 0
 
+    /// The category and its apps as the form opened on them. Only what the
+    /// person changed from these is written, so a save never takes back an
+    /// app moved or a field changed somewhere else in the meantime.
+    private var opened: AppPurposeDefinition?
+    private var openedBundleIDs: Set<String> = []
+
+    /// The apps to file here: what is filed here now, with the person's
+    /// additions and removals.
+    func bundleIDsForSaving(current: Set<String>) -> Set<String> {
+        current.union(assignedBundleIDs.subtracting(openedBundleIDs))
+            .subtracting(openedBundleIDs.subtracting(assignedBundleIDs))
+    }
+
     var isOpen: Bool { selectedID != nil }
 
     var isBuiltIn: Bool {
@@ -40,6 +53,8 @@ final class AppCategoryEditorState: ObservableObject, FormDraft {
         isFocused = definition.isFocused
         canBeWatched = definition.canBeWatched
         assignedBundleIDs = assigned
+        opened = definition
+        openedBundleIDs = assigned
         appSearch = ""
         if let glyph = WorkTypeSymbols.glyphText(of: definition.symbolName) {
             iconMode = .glyph
@@ -62,6 +77,8 @@ final class AppCategoryEditorState: ObservableObject, FormDraft {
         isFocused = true
         canBeWatched = false
         assignedBundleIDs = []
+        opened = nil
+        openedBundleIDs = []
         appSearch = ""
         typedSymbol = ""
         iconMode = .symbol
@@ -121,11 +138,19 @@ final class AppCategoryEditorState: ObservableObject, FormDraft {
             return nil
         }
         validationMessage = nil
+        let now = existing.first { $0.id == id }
+        let was = opened.flatMap { $0.id == id ? $0 : nil }
+        // What was typed, or what the category says now when it was not.
+        func changed<Value: Equatable>(_ typed: Value, _ field: KeyPath<AppPurposeDefinition, Value>) -> Value {
+            guard let was, let now, typed == was[keyPath: field] else { return typed }
+            return now[keyPath: field]
+        }
+        let hue = changed(self.hue, \.hue)
         if let base = AppPurposeCatalog.builtInDefinition(for: id) {
             return AppPurposeDefinition(
                 id: base.id,
-                name: cleanName,
-                symbolName: symbolName,
+                name: changed(cleanName, \.name),
+                symbolName: changed(symbolName, \.symbolName),
                 hue: base.id == AppPurpose.utility.rawValue ? .grey : hue,
                 isFocused: base.isFocused,
                 canBeWatched: base.canBeWatched
@@ -133,11 +158,11 @@ final class AppCategoryEditorState: ObservableObject, FormDraft {
         }
         return AppPurposeDefinition(
             id: id,
-            name: cleanName,
-            symbolName: symbolName,
+            name: changed(cleanName, \.name),
+            symbolName: changed(symbolName, \.symbolName),
             hue: hue == .grey ? .blue : hue,
-            isFocused: isFocused,
-            canBeWatched: canBeWatched
+            isFocused: changed(isFocused, \.isFocused),
+            canBeWatched: changed(canBeWatched, \.canBeWatched)
         )
     }
 
@@ -322,6 +347,7 @@ struct AppCategoryEditorForm: View {
                             .accessibilityLabel("System icon name")
                         Group {
                             Button("Use") { editor.acceptTypedSymbol() }
+                                .buttonStyle(.zoomedBordered)
                                 .disabled(!canUseSymbol)
                                 .accessibilityLabel("Use system icon")
                         }
@@ -358,7 +384,7 @@ struct AppCategoryEditorForm: View {
                 .labelStyle(.titleAndIcon)
         }
         .menuStyle(.button)
-        .buttonStyle(.bordered)
+        .buttonStyle(.zoomedBordered)
         .fixedSize()
         .help("Choose an Icon by Name")
         .accessibilityLabel("Browse icons")
@@ -400,6 +426,7 @@ struct AppCategoryEditorForm: View {
                     .accessibilityLabel("Letter or number")
                 Group {
                     Button("Use") { editor.acceptGlyph() }
+                        .buttonStyle(.zoomedBordered)
                         .disabled(!canUseGlyph)
                         .accessibilityLabel("Use letter or number")
                 }
@@ -596,13 +623,15 @@ struct AppCategoryEditorForm: View {
     private var actionRow: some View {
         HStack(spacing: Tokens.Space.s) {
             Button(isNew ? "Add App Category" : "Save", action: save)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.zoomedBorderedProminent)
             Button("Cancel", action: onFinished)
+                .buttonStyle(.zoomedBordered)
             Spacer(minLength: Tokens.Space.s)
             if let definition = selectedDefinition {
                 if editor.isBuiltIn,
                    model.appPurposeDefinitions.contains(where: { $0.id == definition.id }) {
                     Button("Reset to Default") { confirmingReset.value = true }
+                        .buttonStyle(.zoomedBordered)
                         .confirmationDialog("Reset “\(definition.name)” to default?",
                                             isPresented: $confirmingReset.value,
                                             titleVisibility: .visible) {
@@ -618,6 +647,7 @@ struct AppCategoryEditorForm: View {
                 } else if !editor.isBuiltIn {
                     let count = model.assignedBundleIDs(for: definition.appPurpose).count
                     Button("Delete", role: .destructive) { confirmingDelete.value = true }
+                        .buttonStyle(.zoomedBordered)
                         .confirmationDialog("Delete “\(definition.name)”?",
                                             isPresented: $confirmingDelete.value,
                                             titleVisibility: .visible) {
@@ -644,8 +674,8 @@ struct AppCategoryEditorForm: View {
 
     private func save() {
         guard let definition = editor.definitionForSaving(existing: catalog.allDefinitions) else { return }
-        model.saveAppPurpose(definition,
-                             assignedBundleIDs: editor.isUtility ? nil : editor.assignedBundleIDs)
+        let apps = editor.bundleIDsForSaving(current: model.assignedBundleIDs(for: definition.appPurpose))
+        model.saveAppPurpose(definition, assignedBundleIDs: editor.isUtility ? nil : apps)
         onFinished()
     }
 

@@ -9,7 +9,7 @@ enum SettingsHelpText {
         var map: [String: [HelpEntry]] = [
             "Menu bar, Dock and login": menuBar, "Ask Daybook": ask,
             "Global shortcut": globalShortcutHelp, "Window shortcuts": windowShortcutsHelp,
-            "Haptics": haptics, "Confirmations": confirmations, "Interface": interface, "Story": story,
+            "Haptics": haptics, "Confirmations": confirmations, "Interface": interface, "Today": story,
             "Goal": goal, "Starting and ending": startingAndEnding, "Session categories": categories,
             "On-device AI": onDeviceAIPanel, "Automatic sessions": automatic,
             "Activity rules": activityRules, "App categories": appCategories, "Rules": rules, "New rule": ruleForm, "Edit rule": ruleForm,
@@ -21,7 +21,7 @@ enum SettingsHelpText {
             "Pomodoro in the menu bar": pomodoroMenuBar,
             "Pomodoro sessions and pauses": pomodoroSessions,
             "Pomodoro breaks and alerts": pomodoroBreaks,
-            "App use": appUse, "Daily goals": dailyGoals, "Privacy": privacy, "Backups": backups
+            "App use": appUse, "Category and app goals": dailyGoals, "Privacy": privacy, "Backups": backups
         ]
         #if !MAS_BUILD
         map["AI coding tools"] = aiCodingTools
@@ -126,7 +126,7 @@ enum SettingsHelpText {
     ]
 
     static let story: [HelpEntry] = [
-        HelpEntry("Show Story timestamps", """
+        HelpEntry("Show timestamps", """
             Shows the time of each entry down the left of the Story, the page that tells your day in \
             order. Off hides those times.
             """),
@@ -213,7 +213,7 @@ enum SettingsHelpText {
             """)
     ]
     static let goal: [HelpEntry] = [
-        HelpEntry("Daily goal", """
+        HelpEntry("Daily focus goal", """
             How much focus you aim for each day. Focus is time in focus sessions, the stretches of work \
             you time, and it counts only while you are using the Mac. If you set 4 hours, the goal is met \
             at 4 hours.
@@ -227,8 +227,9 @@ enum SettingsHelpText {
             only 20 minutes ends the run.
             """),
         HelpEntry("Celebrate milestones", """
-            Short notes cheer you on at good moments, such as reaching your daily goal, a new streak \
-            record or being ahead of your usual pace. Off, they no longer appear.
+            Short notes mark moments such as reaching your daily goal, a new streak record, focus with \
+            music playing or the end of a long video. They wait while you are in a call. Off, they no \
+            longer appear.
             """)
     ]
 
@@ -291,16 +292,17 @@ enum SettingsHelpText {
 
     static let automatic: [HelpEntry] = [
         HelpEntry("Guess sessions from the app in front", """
-            Opening a known work app can start focus right away. Daybook can also spot sustained work \
-            after the wait you set below. You can undo a guess from the start notice.
+            Steady work in Coding, Writing & AI or Design apps starts a session after the wait below. A \
+            quick look starts nothing. After Stop or Undo, nothing starts by itself until you have been \
+            away from your work apps for 10 minutes.
             """),
         HelpEntry("Guess sessions in apps without rules", """
             With activity rules on, a focused app you have not assigned can still start a session after \
             sustained use. Apps in disabled rules stay excluded. Turn this off to use rules only.
             """),
         HelpEntry("Start automatic session after", """
-            How long focused work must last before Daybook starts a session on its own. Once that time is \
-            reached, the session is backdated to when you began.
+            How long you must be working before Daybook starts a session on its own. The session is then \
+            counted back to when that work began, not to when you opened the Mac.
             """),
         HelpEntry("Count reading & AI tools with light typing", """
             Keeps Coding, Writing & AI and Design apps qualifying while you read or wait for an AI reply. \

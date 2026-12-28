@@ -113,7 +113,8 @@ enum Awards {
     private static func steadyFocusAward(_ facts: AwardFacts) -> Award {
         let count = facts.goalCreditByDay.values.filter { $0 >= 30 * 60 }.count
         return Award(id: "steady-focus", title: "Ten half-hours",
-                     detail: "\(count) \(count == 1 ? "day" : "days") with 30m or more",
+                     detail: count >= 10 ? "\(count) days with 30m or more"
+                        : "\(count) of 10 days with 30m or more",
                      method: "Earn at least 30 minutes of focus credit on ten separate days. The days can be as far apart as you like.",
                      symbolName: "calendar.badge.clock", paletteRank: 2, isEarned: count >= 10)
     }
@@ -121,7 +122,8 @@ enum Awards {
     private static func creditedHoursAward(_ facts: AwardFacts) -> Award {
         let total = facts.goalCreditByDay.values.reduce(0, +)
         return Award(id: "credited-day", title: "A day of focus",
-                     detail: "\(DurationText.compact(total)) of credit",
+                     detail: total >= 24 * 3600 ? "\(DurationText.compact(total)) of credit"
+                        : "\(DurationText.compact(total)) of 24h credit",
                      method: "Build up 24 hours of daily goal credit across your recorded days. Shared minutes count once.",
                      symbolName: "sun.max", paletteRank: 3, isEarned: total >= 24 * 3600)
     }
@@ -150,18 +152,18 @@ enum Awards {
     private static func longestStretchAward(_ facts: AwardFacts) -> Award {
         guard let longest = facts.longestStretch, longest.seconds > 0 else {
             return Award(id: "longest-stretch",
-                         title: "Longest stretch",
+                         title: "Longest session",
                          detail: "No focus session recorded yet",
-                         method: "The longest single focus stretch in your local record.",
+                         method: "The longest single focus session in your local record.",
                          symbolName: "flame",
                          paletteRank: 4,
                          isEarned: false)
         }
         return Award(id: "longest-stretch",
-                     title: "Longest stretch",
+                     title: "Longest session",
                      detail: "\(DurationText.compact(longest.seconds)) · \(dayMonth(longest.day))",
-                     method: "The longest single focus stretch in your local record, "
-                           + "counting only the work inside that one stretch.",
+                     method: "The longest single focus session in your local record, "
+                           + "counting its focused time and leaving its pauses out.",
                      symbolName: "flame",
                      paletteRank: 4,
                      isEarned: true)
@@ -173,7 +175,7 @@ enum Awards {
                      title: "\(activeDayTarget) active days",
                      detail: earned
                         ? "\(facts.activeDays) days recorded"
-                        : "\(facts.activeDays) so far",
+                        : "\(facts.activeDays) of \(activeDayTarget) days",
                      method: "Days with any recorded time at the Mac, for as long as the "
                            + "record goes back.",
                      symbolName: "calendar",
@@ -188,7 +190,7 @@ enum Awards {
                      title: "\(hours) hours focused",
                      detail: earned
                         ? "\(DurationText.compact(facts.totalFocused)) recorded"
-                        : "\(DurationText.compact(facts.totalFocused)) so far",
+                        : "\(DurationText.compact(facts.totalFocused)) of \(hours)h",
                      method: "Every focus session you have recorded, added together.",
                      symbolName: "hourglass",
                      paletteRank: 3,

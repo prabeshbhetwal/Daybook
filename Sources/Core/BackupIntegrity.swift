@@ -64,6 +64,10 @@ enum BackupIntegrity {
         var version: Int
         var createdAt: Date
         var files: [FileRecord]
+        /// Which Mac made it (`MachineIdentity.backupID`) and how many sessions it holds, for clean-up.
+        /// Missing in backups made before 1.18, which ignore both.
+        var machineID: String? = nil
+        var sessionCount: Int? = nil
     }
 
     /// Read-only preview of a backup. Built without writing the folder or
@@ -165,18 +169,15 @@ enum BackupIntegrity {
         ignoredMetadataNames.contains(name)
     }
 
-    static func isReservedRootName(_ name: String) -> Bool {
-        name == manifestFile || isIgnoredMetadata(name)
-    }
-
     /// Writes `backup-manifest.json` for every regular file already in
     /// `folder`, hashing each one. The reserved root manifest is never listed.
-    static func writeManifest(in folder: URL, createdAt: Date,
+    static func writeManifest(in folder: URL, createdAt: Date, machineID: String? = nil,
                               fileManager: FileManager = .default) throws {
         let files = try listRegularFiles(in: folder, fileManager: fileManager, hashing: true)
             .filter { $0.path != manifestFile && !isIgnoredMetadata(($0.path as NSString).lastPathComponent) }
         let manifest = Manifest(format: formatName, version: formatVersion,
-                                createdAt: createdAt, files: files)
+                                createdAt: createdAt, files: files,
+                                machineID: machineID, sessionCount: sessionCount(in: folder))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -185,6 +186,27 @@ enum BackupIntegrity {
             throw Failure.boundsExceeded("The backup lists too many files to record hashes.")
         }
         try data.write(to: folder.appendingPathComponent(manifestFile), options: .atomic)
+    }
+
+    /// How many sessions the backup in `folder` holds, counted without reading any of them; nil when its
+    /// sessions file is missing, a link, or not a list.
+    static func sessionCount(in folder: URL) -> Int? {
+        let file = folder.appendingPathComponent("sessions.json")
+        guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              let data = try? Data(contentsOf: file, options: [.mappedIfSafe]) else { return nil }
+        return JSONArrayScan(data)?.elements.count
+    }
+
+    /// The count the manifest gives, or the sessions file's own when the manifest gives none or one that file
+    /// is too small to hold: a manifest's hashes do not cover the count.
+    static func sessionCount(in folder: URL, claimed: Int?) -> Int {
+        // No session is written in fewer bytes than this: its identifiers alone take 72.
+        let smallestSession = 100
+        let file = folder.appendingPathComponent("sessions.json")
+        if let claimed, let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+           claimed >= 0, claimed <= size / smallestSession { return claimed }
+        return sessionCount(in: folder) ?? 0
     }
 
     /// Inspects `folder` without writing it. Safe to call off the main thread.

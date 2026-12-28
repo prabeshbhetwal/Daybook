@@ -28,10 +28,11 @@ struct HistorySessionRow: View {
             Button(action: onSelect) { card }
                 .buttonStyle(StoryPressStyle(hovers: false, cornerRadius: StoryStyle.entryRadius))
                 .padding(.bottom, Tokens.Space.s)
-                .accessibilityElement(children: .ignore)
+                // The label replaces what the button shows; ignoring its
+                // children as well took the button's press with them.
                 .accessibilityLabel(Self.spokenLabel(session))
                 .accessibilityValue(DurationText.spoken(in: spokenDetail))
-                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .contextMenu {
                     Button(isSelected ? "Hide Session Details" : "Inspect Session") { onSelect() }
                     if let onOpenDay {
@@ -175,18 +176,25 @@ struct HistorySessionRow: View {
             // Wraps rather than truncates when the names run past the card.
             ChipFlow(spacing: Tokens.Space.m) {
                 ForEach(top) { app in
-                    legend(Tokens.Palette.appUse, "\(app.appName) \(Self.percent(app.share))")
+                    legend("\(app.appName) \(Self.percent(app.share))") {
+                        AppIcon(bundleID: app.bundleID, size: 12.zoomed, appName: app.appName)
+                    }
                 }
                 if hasRest {
-                    legend(Tokens.Palette.untracked.opacity(0.5), "Others \(Self.percent(restShare))")
+                    legend("Others \(Self.percent(restShare))") {
+                        RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous)
+                            .fill(Tokens.Palette.untracked.opacity(0.5))
+                            .frame(width: 9.zoomed, height: 9.zoomed)
+                    }
                 }
             }
         }
     }
 
-    private func legend(_ colour: Color, _ label: String) -> some View {
+    /// Every app is one blue in the bar, so its key carries its own icon.
+    private func legend<Mark: View>(_ label: String, @ViewBuilder mark: () -> Mark) -> some View {
         HStack(spacing: Tokens.Space.xs) {
-            RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous).fill(colour).frame(width: 9.zoomed, height: 9.zoomed)
+            mark()
             Text(label)
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(StoryStyle.supportingInk)
@@ -221,7 +229,9 @@ struct HistorySessionRow: View {
         if !session.name.isEmpty { parts.append(session.name) }
         parts.append(session.workType.displayName)
         parts.append(session.isRunning ? "in progress" : Tokens.spent(session.worked))
-        if let lanes = Tokens.laneSplit(worked: session.worked, agent: session.agent, together: session.together) { parts.append(lanes) }
+        if let lanes = Tokens.laneSplit(worked: session.worked, agent: session.agent, together: session.together) {
+            parts.append(DurationText.spoken(in: lanes.replacingOccurrences(of: "<", with: "less than ")))
+        }
         return parts.joined(separator: ", ")
     }
 

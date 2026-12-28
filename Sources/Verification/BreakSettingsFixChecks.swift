@@ -212,7 +212,7 @@ enum BreakSettingsFixChecks: CheckSuite {
             expect(SettingsGroups.longBreakDetail(every: every) == text,
                    "\(every) reads \"\(text)\", got \"\(SettingsGroups.longBreakDetail(every: every))\"", &problems)
         }
-        expect(SettingsGroups.longBreakDetail(every: nil) == "Off, every break is the same length.",
+        expect(SettingsGroups.longBreakDetail(every: nil) == "When off, every break is the same length.",
                "no long break says so", &problems)
         expect(SettingsGroups.overridesFootnote.hasSuffix("Where two overlap, the shorter one wins."),
                "the footnote names what wins, got \"\(SettingsGroups.overridesFootnote)\"", &problems)

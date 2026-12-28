@@ -22,13 +22,56 @@ extension SessionStore {
             streakDays: streak?.days ?? 0, streakSince: streak.map { askDay($0.since) },
             streakMinimum: engine.store.streakMinimum, bestStreak: engine.bestStreak(includingToday: inFlight),
             earned: awards.filter(\.isEarned).map { AskAwardLine(title: $0.title, detail: $0.detail) },
-            toEarn: awards.filter { !$0.isEarned }.map { AskAwardLine(title: $0.title, detail: $0.detail) })
+            toEarn: awards.filter { !$0.isEarned }.map { AskAwardLine(title: $0.title, detail: $0.detail) },
+            others: askOtherGoals(on: range.flatMap(askPastDay) ?? calendar.startOfDay(for: now())))
         // An award is named by the words that name Awards, and by its title.
         let names = ["streak", "streaks", "award", "awards"] + awards.map(\.title)
         return AskLookupResult(
             text: AskFacts.goals(goals),
             links: [askPeriodLink(range ?? .today, role: .dailyGoal),
-                    AskLink(target: .awards, label: "Awards", role: .streakAndAwards, names: names)])
+                    AskLink(target: .awards, label: "Awards", role: .streakAndAwards, names: names)],
+            named: goals.named)
+    }
+
+    /// The day the range is when it is one before today; nil for any other range.
+    private func askPastDay(_ range: AskRange) -> Date? {
+        let start = askInterval(range).start
+        return range.isOneDay && start < periodCalendar.startOfDay(for: now()) ? start : nil
+    }
+
+    /// The day's goals on categories, activities and apps, as the Story rail lists them.
+    private func askOtherGoals(on day: Date) -> [AskGoalLine] {
+        let rows = unifiedGoalRows(on: day).map { row -> AskGoalLine in
+            var line = AskGoalLine(name: row.name, achieved: row.achieved, goal: row.goal, isTarget: row.isTarget, isMet: row.isMet)
+            if case .activityLimit(_, let unjudged) = row.kind { line.isUnjudged = unjudged }
+            return line
+        }
+        return rows + askPastLimits(on: day)
+    }
+
+    /// The limits a day before today closed with, which the rows above list for today only.
+    private func askPastLimits(on day: Date) -> [AskGoalLine] {
+        guard let past = pastGoals(on: day) else { return [] }
+        let judged = past.results.filter { $0.kind == .limit && $0.paused != true }.map {
+            AskGoalLine(name: askLimitName($0.target), achieved: $0.counted, goal: $0.amount, isTarget: false,
+                        isMet: $0.met, isUnjudged: $0.unjudged == true)
+        }
+        let waiting = past.waiting.filter { $0.kind == .limit }.map {
+            AskGoalLine(name: askLimitName($0.target), achieved: 0, goal: $0.seconds, isTarget: false, isMet: false,
+                        isWaiting: true)
+        }
+        return judged + waiting
+    }
+
+    private func askLimitName(_ target: DailyGoalTarget) -> String {
+        switch target {
+        case .app(let bundleID):
+            let key = DailyGoalList.appKey(bundleID)
+            let known = historyAppNames.filter { DailyGoalList.appKey($0.key) == key && $0.value != $0.key }
+            return known.values.min() ?? DailyGoalList.fallbackAppName(bundleID)
+        case .activity(let raw): return AppPurpose(rawValue: raw)?.displayName ?? raw
+        case .category(let raw), .site(let raw), .unknown(_, let raw): return raw
+        }
     }
 
     /// The days of the range, from the first day on record to today, whose
@@ -55,8 +98,15 @@ extension SessionStore {
             cursor = HistoryTreeBuilder.dayAfter(cursor, calendar: calendar)
         }
         guard !slots.isEmpty else { return AskGoalPeriod(label: askTitled(range), met: 0, days: 0) }
+        let isPastDay = askPastDay(range) != nil
+        func period(met: Int, reached: TimeInterval) -> AskGoalPeriod {
+            guard isPastDay else { return AskGoalPeriod(label: askTitled(range), met: met, days: slots.count) }
+            return AskGoalPeriod(label: askTitled(range), met: met, days: slots.count, reached: reached,
+                                 percent: DurationText.percent(GoalProgress(goal: goal, achieved: reached,
+                                                                            typical: nil).share))
+        }
         guard let snapshot = effectiveUsageSnapshot else {
-            return AskGoalPeriod(label: askTitled(range), met: 0 >= goal ? slots.count : 0, days: slots.count)
+            return period(met: 0 >= goal ? slots.count : 0, reached: 0)
         }
 
         let spanStart = slots[0].start
@@ -74,7 +124,7 @@ extension SessionStore {
 
         var recordsByDay: [[SessionRecord]] = Array(repeating: [], count: slots.count)
         var hasFocus = Array(repeating: false, count: slots.count)
-        for record in engine.archive.records where record.workType.countsAsFocus
+        for record in engine.archive.records where record.countsAsFocus
             && record.end >= spanStart && record.start < spanEnd {
             var i = firstSlot(endingAfter: record.start)
             while i < slots.count && slots[i].start <= record.end {
@@ -84,7 +134,7 @@ extension SessionStore {
             }
         }
 
-        let liveRunning: (start: Date, end: Date)? = engine.activeWorkType.countsAsFocus ? engine.runningSpan : nil
+        let liveRunning: (start: Date, end: Date)? = engine.activeCountsAsFocus ? engine.runningSpan : nil
         if let run = liveRunning, run.end > spanStart, run.start < spanEnd {
             var i = firstSlot(endingAfter: run.start)
             while i < slots.count && slots[i].start < run.end {
@@ -107,6 +157,7 @@ extension SessionStore {
         let agentRule = engine.store.agentGoalRule
         let currentNow = now()
         var met = 0
+        var reached: TimeInterval = 0
         for i in slots.indices {
             if !hasFocus[i] {
                 if 0 >= goal { met += 1 }
@@ -132,8 +183,9 @@ extension SessionStore {
                 runningPaused: touchesRunning ? runningPaused : nil,
                 runningAgent: touchesRunning ? runningAgent : nil,
                 agent: agentRule)
+            reached += credit
             if credit >= goal { met += 1 }
         }
-        return AskGoalPeriod(label: askTitled(range), met: met, days: slots.count)
+        return period(met: met, reached: reached)
     }
 }

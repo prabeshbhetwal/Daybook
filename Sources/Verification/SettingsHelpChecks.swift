@@ -108,10 +108,13 @@ enum SettingsHelpChecks: CheckSuite {
                             problems.append("\(label) the panel drew \(marks.count) controls, not one mark")
                             continue
                         }
-                        expect(card.insetBy(dx: -0.5, dy: -0.5).contains(mark),
-                               "\(label) the mark \(mark) leaves its card \(card)", &problems)
-                        expect(abs(card.maxX - mark.maxX - Tokens.Space.xs) <= 1,
-                               "\(label) the mark ends \(card.maxX - mark.maxX) pt from the header's edge, "
+                        // The glyph ends on the header's edge; its click area reaches past it.
+                        let around = (AccessibilityMetrics.minimumTargetSize - 13.zoomed) / 2
+                        let glyph = mark.insetBy(dx: around, dy: around)
+                        expect(card.insetBy(dx: -0.5, dy: -0.5).contains(glyph),
+                               "\(label) the mark \(glyph) leaves its card \(card)", &problems)
+                        expect(abs(card.maxX - glyph.maxX - Tokens.Space.xs) <= 1,
+                               "\(label) the mark ends \(card.maxX - glyph.maxX) pt from the header's edge, "
                                + "not \(Tokens.Space.xs)", &problems)
                         expect(mark.midY < layout.insetPadding + AccessibilityMetrics.minimumTargetSize,
                                "\(label) the mark's centre is \(mark.midY) pt down, below the title's line",

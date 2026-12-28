@@ -51,7 +51,8 @@ final class AwayAnswerNSButton: NSButton {
         let commandModifiers: NSEvent.ModifierFlags = [.command, .option, .control]
         if event.modifierFlags.intersection(commandModifiers).isEmpty,
            event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49 {
-            performClick(nil)
+            // A key still held from before was pressed for something else.
+            if !event.isARepeat { performClick(nil) }
         } else {
             super.keyDown(with: event)
         }
@@ -115,8 +116,13 @@ struct AwayAnswerGrid: View {
     /// reaches the record. Nil hides the field. At most 24 characters: it has
     /// to fit on a timeline label.
     var onReason: ((String) -> Bool)?
+    /// Counts the toolbar's asks to be taken to this question.
+    var focusRequest = 0
+    /// Answers true once for each ask.
+    var takesFocus: (() -> Bool)? = nil
     @StateObject private var reason = AwayReasonDraft()
     @FocusState private var reasonFocused: Bool
+    @AccessibilityFocusState private var readerOnQuestion: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// One set of metrics for the buttons and the field, so the field is the
@@ -148,11 +154,11 @@ struct AwayAnswerGrid: View {
             Answer(decision: .tookBreak, title: "It Was a Break",
                    caption: "Saved as a break in your day", prominent: true),
             Answer(decision: .mergeTime, title: "I Was Working",
-                   caption: "Count it as work on this session", prominent: false),
+                   caption: "Counted as work in this session", prominent: false),
             Answer(decision: .continueSession, title: "I Was Away",
                    caption: "Left uncounted in your day", prominent: false),
             Answer(decision: .resetTimer, title: "Start Fresh",
-                   caption: "End that session where you left, begin a new one",
+                   caption: "Ends that session, starts a new one",
                    prominent: false)
         ]
     }
@@ -160,8 +166,9 @@ struct AwayAnswerGrid: View {
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? Tokens.Space.s : Tokens.Space.m) {
             header
+                .accessibilityFocused($readerOnQuestion)
             Text(note ?? "Not counted. Your session is still running.")
-                .font(compact ? Tokens.Typography.caption : Tokens.Typography.body)
+                .font(compact ? Tokens.Typography.meta : Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: Tokens.Space.s) {
@@ -180,11 +187,7 @@ struct AwayAnswerGrid: View {
             }
             if onReason != nil { reasonField }
             if let error {
-                let errorShape = RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
                 VStack(alignment: .leading, spacing: 6.zoomed) {
-                    Label("Answer not saved", systemImage: "exclamationmark.triangle")
-                        .font(Tokens.Typography.caption)
-                        .foregroundStyle(Tokens.Colour.danger)
                     Text(error).font(Tokens.Typography.body)
                         .fixedSize(horizontal: false, vertical: true)
                     if let onRetry {
@@ -193,15 +196,18 @@ struct AwayAnswerGrid: View {
                             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
                     }
                 }
-                .padding(Tokens.Space.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Tokens.Colour.danger.opacity(0.10), in: errorShape)
-                .overlay(errorShape.strokeBorder(Tokens.Colour.danger.opacity(0.28), lineWidth: 1))
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Answer not saved")
+                .failureNotice("Answer not saved")
             }
         }
         .onChange(of: range?.start) { reason.text = "" }
+        .onChange(of: focusRequest, initial: true) {
+            guard takesFocus?() == true else { return }
+            // After the scroll that brought the card on screen.
+            DispatchQueue.main.async {
+                reasonFocused = onReason != nil
+                readerOnQuestion = true
+            }
+        }
         .announcesChanges(to: error.map { "Answer not saved. \($0)" })
     }
 
@@ -220,7 +226,7 @@ struct AwayAnswerGrid: View {
                     .font(compact ? Tokens.Typography.label : Tokens.Typography.control)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .accessibilityHidden(true)
-                TextField("Name it: dinner, a call, a walk", text: $reason.text)
+                TextField("Name the break: dinner, a walk", text: $reason.text)
                     .textFieldStyle(.plain)
                     .font(Tokens.Typography.answer(compact: compact, field: true))
                     .focused($reasonFocused)
@@ -274,7 +280,7 @@ struct AwayAnswerGrid: View {
                 .accessibilityLabel("Away \(DurationText.spoken(in: Tokens.duration(away)))")
             if let range {
                 Text(Tokens.timeRange(range.start, range.end))
-                    .font(compact ? Tokens.Typography.caption : Tokens.Typography.body)
+                    .font(compact ? Tokens.Typography.meta : Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .lineLimit(1)
             }

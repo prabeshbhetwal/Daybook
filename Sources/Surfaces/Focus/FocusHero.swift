@@ -193,7 +193,7 @@ struct CompactGoalPresentation: Equatable {
         // spoken label whichever is drawn.
         short = shortPace.map { "\(achieved) / \(target) · \($0)" } ?? "\(achieved) / \(target)"
         bare = "\(achieved) / \(target)"
-        accessibility = "Daily goal. \(achieved) of \(target). \(fullPace)"
+        accessibility = DurationText.spoken(in: "Daily goal. \(achieved) of \(target). \(fullPace)")
         paceLine = fullPace
     }
 }
@@ -226,12 +226,18 @@ struct FocusHero: View {
     var showsTakeBreak = true
     /// nil draws the full hero; a part draws only that part of the chrome.
     var chromePart: FocusHeroChromePart?
+    /// False where the story on screen already holds the away question.
+    var asksAwayQuestion = true
     /// Start and Pause are one pill that changes its word.
     @Namespace private var primaryPill
     /// Local draft for automatic-session naming so choosing a category never
     /// mutates the live session header or gets wiped by `store.refresh()`.
     @State private var autoDraftIntent = ""
     @State private var autoDraftWorkType: WorkType = .deepWork
+    /// Pause, Resume and I'm Back: one button that keeps the keyboard.
+    @FocusState private var primaryFocused: Bool
+    /// The window bar's room for the session controls, measured.
+    @StateObject private var barWidth = WidthBox()
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var composition: FocusSurfaceComposition { store.focusSurfaceComposition }
@@ -292,9 +298,18 @@ struct FocusHero: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GeometryReader { proxy in
+            Color.clear.onChange(of: proxy.size.width, initial: true) { _, width in barWidth.value = width }
+        })
         .animation(Tokens.Motion.animation(Tokens.Motion.swap, reduceMotion: reduceMotion), value: mode)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Session controls")
+    }
+
+    /// Short of room, as at a large zoom on a small screen, the live row's
+    /// secondary buttons show their symbols alone.
+    private var isTightBar: Bool {
+        chromePart == .row && barWidth.value > 0 && barWidth.value < 520.zoomed
     }
 
     /// Under the bar, only while there is something the row cannot hold: the
@@ -302,7 +317,7 @@ struct FocusHero: View {
     /// session's Adopt and Undo, a save that failed.
     private var chromeUnderline: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            if !mode.showsOrdinaryControls { decisionBody }
+            if asksAwayQuestion, !mode.showsOrdinaryControls { decisionBody }
             if mode == .idle { FocusNextSteps(store: store, compact: false) }
             stripWrapLines
             if let failure = store.focusOperationFailure {
@@ -314,9 +329,9 @@ struct FocusHero: View {
     }
 
     /// Whether the underline has anything to draw for this store.
-    static func underlineHasContent(_ store: SessionStore) -> Bool {
+    static func underlineHasContent(_ store: SessionStore, asksAwayQuestion: Bool = true) -> Bool {
         let composition = store.focusSurfaceComposition
-        return !composition.mode.showsOrdinaryControls
+        return (asksAwayQuestion && !composition.mode.showsOrdinaryControls)
             || (composition.mode == .idle && (store.nextStepPrompt != nil || store.focusNextStep != nil))
             || detail(for: composition.mode, store: store, isStrip: true) != nil
             || showsAutomaticRow(composition, isStrip: true, naming: store.isNamingAutomaticSession)
@@ -330,12 +345,8 @@ struct FocusHero: View {
             switch mode {
             case .idle:
                 idleBody
-            case .running:
-                activeBody
-            case .paused:
-                pausedBody
-            case .watching:
-                watchingBody
+            case .running, .paused, .watching:
+                liveBody
             case .onBreak:
                 FocusBreakBody(store: store, compact: compact)
             case .awaitingDecision:
@@ -371,19 +382,23 @@ struct FocusHero: View {
                 .font(Tokens.Typography.rowTitle)
                 .fixedSize()
         }
-        ActivityChooser(store: store, intentFocused: intentFocused, compact: true) {
+        // The height of Start beside them; the panel's stacked form is taller.
+        ActivityChooser(store: store, intentFocused: intentFocused, compact: true,
+                        height: AccessibilityMetrics.minimumTargetSize) {
             performPrimaryAction()
         }
         // A text field's ideal width is not its placeholder's, so the row
         // gave it 236pt and "Choose or type an activity" lost its last
-        // letters behind the menu. The floor fits the prompt; priority makes
-        // the row's slack go here before it goes to the spacer.
-        .frame(minWidth: 280.zoomed, idealWidth: 280.zoomed, maxWidth: Tokens.formMeasure)
+        // letters behind the menu. The ideal fits the prompt; priority makes
+        // the row's slack go here before it goes to the spacer. The floor is
+        // lower, so at a large zoom the field gives way before the bar's
+        // buttons are pushed off the window.
+        .frame(minWidth: 180.zoomed, idealWidth: 280.zoomed, maxWidth: Tokens.formMeasure)
         .layoutPriority(1)
         // No visible "Work type" caption: between the activity and Start, a
         // named work type with its own symbol reads as what it is, and the
         // caption was the only 10pt step in the row.
-        WorkTypePicker(selection: $store.workType)
+        WorkTypePicker(selection: $store.workType, height: AccessibilityMetrics.minimumTargetSize)
         StartButton(title: "Start Focus", fills: false) { performPrimaryAction() }
             .fixedSize()
             .matchedGeometryEffect(id: "primary", in: primaryPill)
@@ -400,11 +415,7 @@ struct FocusHero: View {
                 .font(Tokens.Typography.rowTitle)
                 .lineLimit(1)
                 .help(store.activeIntent)
-            Text(liveSubtitle)
-                .font(Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .lineLimit(1)
-                .help([liveSubtitle, store.threadSummaryLine].compactMap { $0 }.joined(separator: " · "))
+            LiveRowSubtitle(clock: store.clock, subtitle: liveSubtitle, thread: store.threadSummaryLine)
         }
         .layoutPriority(1)
         .transition(Tokens.Motion.transition(
@@ -414,65 +425,82 @@ struct FocusHero: View {
             .transition(Tokens.Motion.transition(.opacity, reduceMotion: reduceMotion))
     }
 
-    private var liveSubtitle: String { Self.liveSubtitle(mode: mode, store: store) }
+    private var liveSubtitle: String { Self.liveSubtitle(store: store) }
 
     /// A running clock says "running" without a caption. A stopped one is
-    /// ambiguous, so paused, away and watching name themselves. The day's
+    /// ambiguous, so any other state names itself, in the words the session's
+    /// card uses (`SessionStatus`). The day's
     /// total for the activity is not here: this one-line row cut it short in
     /// a narrow window, so it sits on the running card in the story, which wraps.
-    static func liveSubtitle(mode: FocusSurfaceMode, store: SessionStore) -> String {
-        var parts: [String] = []
-        if mode == .paused || mode == .watching { parts.append(store.isAway ? "Away" : mode.primaryPrompt) }
-        if mode == .awaitingDecision { parts.append("Away question below") }
-        parts.append(store.activeWorkType.displayName)
-        return parts.joined(separator: " · ")
+    static func liveSubtitle(store: SessionStore) -> String {
+        let status = store.sessionStatus
+        return (status == .running ? "" : status.words + " · ") + store.activeSessionDetail
     }
 
     /// Labs: hand the session to the agent, or take it back. Only when the
     /// person turned it on in Settings › Labs.
     @ViewBuilder private func handOffButton(fillsWidth: Bool = false) -> some View {
         if store.isHandedOff {
-            FocusActionButton(title: "I'm Back", symbol: "person.fill", fillsWidth: fillsWidth) {
+            FocusActionButton(title: "I'm Back", symbol: "person.fill", iconOnly: isTightBar,
+                              fillsWidth: fillsWidth) {
                 store.takeBackFromAgent()
             }
             .help("Ends the hand-off: your own time runs again")
         } else if store.offersHandOff {
-            FocusActionButton(title: "Hand Off", symbol: "sparkles", fillsWidth: fillsWidth) {
+            FocusActionButton(title: "Hand Off", symbol: "sparkles", iconOnly: isTightBar,
+                              fillsWidth: fillsWidth) {
                 store.handOffToAgent()
             }
             .help("Your agent carries the session while you step back. Any input brings you back.")
         }
     }
 
+    /// Running or stopped, the first button is the same one changing its
+    /// word, so pressing it does not send the keyboard somewhere else.
     @ViewBuilder private var liveControls: some View {
-        switch mode {
-        case .running:
-            FocusActionButton(title: "Pause", symbol: "pause.fill", prominent: true) {
+        if mode == .running || isQuiet {
+            FocusActionButton(title: primaryTimerTitle, symbol: isQuiet ? "play.fill" : "pause.fill",
+                              prominent: true) {
                 performPrimaryAction()
             }
             .matchedGeometryEffect(id: "primary", in: primaryPill)
-            .help(pauseHelp)
-            FocusActionButton(title: "Step Away", symbol: "door.right.hand.open") { store.markAway() }
-                .help(awayHelp)
-            handOffButton()
-            FocusActionButton(title: "Stop", symbol: "stop.fill") { store.stop() }
-                .help(stopHelp)
-            takeBreakButton
-            automaticNameButton
-        case .paused, .watching:
-            FocusActionButton(title: store.isAway ? "I'm Back" : "Resume",
-                              symbol: "play.fill", prominent: true) {
-                performPrimaryAction()
+            .focused($primaryFocused)
+            .help(isQuiet ? resumeHelp : pauseHelp)
+            if mode == .running {
+                // Handed off, the person has already stepped away: I'm Back is
+                // the one of the two that means anything.
+                if !store.isHandedOff {
+                    FocusActionButton(title: "Step Away", symbol: "door.right.hand.open",
+                                      iconOnly: isTightBar) { stepAway() }
+                        .help(awayHelp)
+                }
+                handOffButton()
             }
-            .matchedGeometryEffect(id: "primary", in: primaryPill)
-            .help(resumeHelp)
-            FocusActionButton(title: "Stop", symbol: "stop.fill") { store.stop() }
+            FocusActionButton(title: "Stop", symbol: "stop.fill", iconOnly: isTightBar) { store.stop() }
                 .help(stopHelp)
             takeBreakButton
             automaticNameButton
-        case .idle, .awaitingDecision, .onBreak:
-            EmptyView()
+        } else if mode == .awaitingDecision, chromePart == .row,
+                  store.storyAsksAwayQuestion(on: store.selectedDay) {
+            // The story holds the question, and it can be below the fold.
+            FocusActionButton(title: "Show Question", symbol: "arrow.down.circle", iconOnly: isTightBar) {
+                store.revealAwayQuestion()
+            }
+            .help("Scroll to the away question")
         }
+    }
+
+    private var primaryTimerTitle: String {
+        guard isQuiet else { return "Pause" }
+        return store.isAway ? "I'm Back" : "Resume"
+    }
+
+    /// Step Away's button goes with the press. From the keyboard, the focus
+    /// lands on I'm Back rather than wherever the system sends it.
+    private func stepAway() {
+        let byKeyboard = NSApp.currentEvent?.type == .keyDown
+        store.markAway()
+        if byKeyboard { DispatchQueue.main.async { primaryFocused = true } }
     }
 
     /// Only the sentences the row cannot carry without truncating them. A
@@ -593,18 +621,25 @@ struct FocusHero: View {
         let help: String
     }
 
-    private var activeBody: some View {
+    /// One view for running, paused and watching, so the primary button and
+    /// the clock stay the same controls, and keep the keyboard, as they change.
+    private var liveBody: some View {
         operationalBody(
-            title: mode.primaryPrompt,
-            detail: store.isAutoSession ? "Started automatically" : nil,
-            quiet: false,
-            primary: PrimaryTimerAction(title: "Pause", symbol: "pause.fill", help: pauseHelp)
+            title: liveTitle,
+            detail: liveDetail,
+            quiet: isQuiet,
+            primary: PrimaryTimerAction(title: primaryTimerTitle, symbol: isQuiet ? "play.fill" : "pause.fill",
+                                        help: isQuiet ? resumeHelp : pauseHelp)
         ) {
-            FocusActionButton(title: "Step Away", symbol: "door.right.hand.open", fillsWidth: compact) {
-                store.markAway()
+            if mode == .running {
+                if !store.isHandedOff {
+                    FocusActionButton(title: "Step Away", symbol: "door.right.hand.open", fillsWidth: compact) {
+                        stepAway()
+                    }
+                    .help(awayHelp)
+                }
+                handOffButton(fillsWidth: compact)
             }
-            .help(awayHelp)
-            handOffButton(fillsWidth: compact)
             FocusActionButton(title: "Stop", symbol: "stop.fill", fillsWidth: compact) {
                 store.stop()
             }
@@ -612,35 +647,19 @@ struct FocusHero: View {
         }
     }
 
-    private var pausedBody: some View {
-        operationalBody(
-            title: store.isAway ? "Away" : mode.primaryPrompt,
-            detail: store.isAway
-                ? "Nothing is counted while you are away."
-                : "The focus clock is paused. App use is still recorded.",
-            quiet: true,
-            primary: PrimaryTimerAction(title: store.isAway ? "I'm Back" : "Resume",
-                                        symbol: "play.fill",
-                                        help: resumeHelp)
-        ) {
-            FocusActionButton(title: "Stop", symbol: "stop.fill", fillsWidth: compact) {
-                store.stop()
-            }
-            .help(stopHelp)
-        }
+    private var liveTitle: String {
+        if mode == .running, store.isHandedOff { return "Handed off" }
+        return mode == .paused && store.isAway ? "Away" : mode.primaryPrompt
     }
 
-    private var watchingBody: some View {
-        operationalBody(
-            title: mode.primaryPrompt,
-            detail: "Focus clock paused. This time counts as Watching.",
-            quiet: true,
-            primary: PrimaryTimerAction(title: "Resume", symbol: "play.fill", help: resumeHelp)
-        ) {
-            FocusActionButton(title: "Stop", symbol: "stop.fill", fillsWidth: compact) {
-                store.stop()
-            }
-            .help(stopHelp)
+    private var liveDetail: String? {
+        switch mode {
+        case .running: return store.isAutoSession ? "Started automatically" : nil
+        case .paused:
+            return store.isAway ? "Nothing is counted while you are away."
+                                : "The focus clock is paused. App use is still recorded."
+        case .watching: return "Focus clock paused. This time counts as Watching."
+        case .idle, .awaitingDecision, .onBreak: return nil
         }
     }
 
@@ -671,7 +690,7 @@ struct FocusHero: View {
                     .lineLimit(2)
                     .multilineTextAlignment(compact ? .leading : .center)
                     .help(store.activeIntent)
-                Label(store.activeWorkType.displayName, systemImage: store.activeWorkType.symbolName)
+                Label(store.activeSessionDetail, systemImage: store.activeWorkType.symbolName)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                 LiveHeroThreadSummary(store: store, clock: store.clock, compact: compact)
@@ -692,6 +711,7 @@ struct FocusHero: View {
                     FocusActionButton(title: primary.title, symbol: primary.symbol, prominent: true) {
                         performPrimaryAction()
                     }
+                    .focused($primaryFocused)
                     .help(primary.help)
                     secondaryControls()
                 }
@@ -846,7 +866,7 @@ struct FocusHero: View {
             store.undoAutomaticSessionCorrection()
         }
         .accessibilityLabel("Undo Automatic Session")
-        .help("Discards this automatic session and pauses auto-start briefly")
+        .help("Discards this automatic session. " + AutomaticStartHold.rule)
         .buttonStyle(StoryLinkStyle())
     }
 
@@ -856,7 +876,9 @@ struct FocusHero: View {
     }
 
     private func applyAutoDraft() {
-        store.applyAutomaticSessionCorrection(intent: autoDraftIntent, workType: autoDraftWorkType)
+        guard store.applyAutomaticSessionCorrection(intent: autoDraftIntent, workType: autoDraftWorkType) else {
+            return
+        }
         autoDraftIntent = ""
     }
 
@@ -958,8 +980,6 @@ private struct FocusOperationFailure: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            Label("Change not saved", systemImage: "exclamationmark.triangle")
-                .font(Tokens.Typography.label)
             Text(failure.message)
                 .font(Tokens.Typography.body)
                 .fixedSize(horizontal: false, vertical: true)
@@ -975,12 +995,7 @@ private struct FocusOperationFailure: View {
                     .help("Hide this notice")
             }
         }
-        .padding(Tokens.Space.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Tokens.Colour.attention.opacity(0.10),
-                    in: RoundedRectangle(cornerRadius: Tokens.Radius.well))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Change not saved")
+        .failureNotice("Change not saved")
     }
 }
 
@@ -989,7 +1004,8 @@ private struct FocusOperationFailure: View {
 /// filled; Away and Stop remain quiet secondary choices.
 struct FocusActionButton: View {
     let title: String
-    let symbol: String
+    /// Nil where the words say it already ("+5 min").
+    let symbol: String?
     /// What VoiceOver says when the title reads badly aloud ("+5 min").
     var spoken: String?
     var prominent = false
@@ -999,15 +1015,17 @@ struct FocusActionButton: View {
     /// Stretches to share a row equally with its neighbours (the menu-bar
     /// popover's secondary action row).
     var fillsWidth = false
+    /// A 1 pt line round it, where its fill alone does not show as a button.
+    var edged = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             FocusActionLabel(title: title, symbol: symbol, prominent: prominent,
-                             iconOnly: iconOnly, fillsWidth: fillsWidth)
+                             iconOnly: iconOnly, fillsWidth: fillsWidth, edged: edged)
         }
         .buttonStyle(PressableStyle())
-        .accessibilityLabel(spoken ?? title)
+        .accessibilityLabel(spoken ?? DurationText.spoken(in: title))
     }
 }
 
@@ -1094,13 +1112,14 @@ struct EqualWidthRow: Layout {
 /// The word-and-symbol pill of a Focus action, for a button or a menu.
 struct FocusActionLabel: View {
     let title: String
-    let symbol: String
+    let symbol: String?
     var prominent = false
     var iconOnly = false
     var fillsWidth = false
+    var edged = false
 
     var body: some View {
-        Label(title, systemImage: symbol)
+        words
             .modifier(IconOnlyIf(iconOnly))
             .font(Tokens.Typography.body.weight(prominent ? .semibold : .regular))
             .lineLimit(1)
@@ -1115,7 +1134,17 @@ struct FocusActionLabel: View {
                                              style: .continuous))
             .foregroundStyle(prominent ? AnyShapeStyle(Tokens.Colour.onFocus)
                                        : AnyShapeStyle(.primary))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+                .strokeBorder(edged ? StoryStyle.line : Color.clear, lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+    }
+
+    @ViewBuilder private var words: some View {
+        if let symbol {
+            Label(title, systemImage: symbol)
+        } else {
+            Text(title)
+        }
     }
 
     private var horizontalPadding: CGFloat {
@@ -1136,6 +1165,29 @@ private struct LiveHeroRowClock: View {
             .foregroundStyle(isQuiet ? AnyShapeStyle(StoryStyle.supportingInk) : AnyShapeStyle(.primary))
             .fixedSize()
             .elapsedClockAccessibility(clock.elapsed)
+    }
+}
+
+/// The row's second line. Agent time joins it once the agent has a minute.
+struct LiveRowSubtitle: View {
+    @ObservedObject var clock: SessionClockModel
+    let subtitle: String
+    let thread: String?
+
+    var body: some View {
+        let line = Self.line(subtitle, clock: clock)
+        Text(line)
+            .font(Tokens.Typography.body.monospacedDigit())
+            .foregroundStyle(StoryStyle.supportingInk)
+            .lineLimit(1)
+            .help([line, thread].compactMap { $0 }.joined(separator: " · "))
+            .accessibilityLabel(DurationText.spoken(in: line))
+    }
+
+    static func line(_ subtitle: String, clock: SessionClockModel) -> String {
+        let lanes = clock.showsAgentLane
+            ? Tokens.laneSplit(worked: clock.elapsed, agent: clock.agentElapsed, together: clock.agentTogether) : nil
+        return [subtitle, lanes].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -1166,6 +1218,7 @@ private struct LiveHeroDisplayClock<Trailing: View>: View {
                         .accessibilityLabel(DurationText.spoken(in: lanes.replacingOccurrences(of: "<", with: "less than ")))
                     InfoMark(title: "Agent time",
                              entries: [HelpEntry("You, Agent and at once", AgentPresence.timeBreakdownExplanation)])
+                        .heldInTitleLine()
                 }
             }
             if !quiet, clock.isT3Working, clock.agentElapsed < 60 {
@@ -1192,7 +1245,7 @@ private struct LiveHeroThreadSummary: View {
     var body: some View {
         let _ = clock.threadElapsed
         if let summary = store.threadSummaryLine {
-            Text(summary)
+            Text(durations: summary)
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .multilineTextAlignment(compact ? .leading : .center)
@@ -1231,9 +1284,9 @@ private struct LiveHeroGoalSupport: View {
                          isMet: clock.goal.isMet)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     let presentation = CompactGoalPresentation(clock.goal)
-                    Text("Today · \(presentation.achieved) of \(presentation.target)")
+                    Text(durations: "Today · \(presentation.achieved) of \(presentation.target)")
                         .font(Tokens.Typography.body.monospacedDigit())
-                    Text(presentation.paceLine)
+                    Text(durations: presentation.paceLine)
                         .font(Tokens.Typography.body)
                         .foregroundStyle(clock.goal.isMet
                                          ? AnyShapeStyle(StoryStyle.successInk)

@@ -20,7 +20,7 @@ enum AskDaybookGuide {
                 + "in Focus and the menu bar, even the next day. It disappears when you dismiss it "
                 + "or finish another stretch of that activity. "
                 + "Open the session to edit or clear it independently of its notes."
-            return AskLookupResult(text: AskFacts.capped(text), links: [settingsLink(.focus, "Settings · Sessions")])
+            return AskLookupResult(text: AskFacts.capped(text), links: [settingsLink(.focus, "Settings · Sessions & Goals")])
         }
 
         if matches(query, anyOf: ["continuation", "start again", "next step"]) { return continuationGuide() }
@@ -110,7 +110,8 @@ enum AskDaybookGuide {
             let text = "Break settings right now: Break reminders are \(reminders); rhythm is \(rhythm); "
                 + "working hours are \(workHours); 20-minute eye reminders are \(eyes); "
                 + "long-stretch guard is \(guardText); break-over sound is \(sound); menu bar countdown is \(menuCountdown). "
-                + "Recorded breaks do not count as focus and can be renamed or reclassified from the Today story."
+                + "Reminders wait while you are in a call. "
+                + "Recorded breaks do not count as focus and can be renamed or reclassified from Today."
             return AskLookupResult(
                 text: AskFacts.capped(text),
                 links: [settingsLink(.breaks, "Settings · Breaks", names: ["Breaks"])])
@@ -156,6 +157,7 @@ enum AskDaybookGuide {
             let overrides = store.purposeOverrides.values.compactMap(AppPurpose.init(rawValue:)).count
             let text = "Session settings right now: Default category is \(defCat); automatic sessions are \(autoSummary) "
                 + "(stop paused auto session after \(autoStop)); "
+                + "after Stop or Undo, nothing starts by itself until you have been away from your work apps for 10 minutes; "
                 + "keep sessions longer than \(minRec). Continue is available for up to \(ContinuationPolicy.windowLabel). \(overrides) custom app category override\(overrides == 1 ? "" : "s"). "
                 + "Renaming or recategorising a stretch edits only that stretch (detaching it if needed) with full Undo. "
                 + "Opening a session on the Today spine expands its activity breakdown and chronological app tree."
@@ -181,7 +183,7 @@ enum AskDaybookGuide {
             let askBtn = prefs.showsAskButton ? "shown" : "hidden"
             let askPlace = prefs.askPlacement == .panel ? "Side panel" : "Sheet"
             let text = "Appearance & General settings right now: Appearance is \(appearance); density is \(density); zoom is \(zoom); "
-                + "Story timestamps are \(labels); expand entry details by default is \(expand); fold quiet stretches \(quiet). "
+                + "Timestamps are \(labels); expand entry details by default is \(expand); fold quiet stretches \(quiet). "
                 + "Menu bar icon is \(menuIcon) (show time: \(menuTime)); Dock icon is \(dock); "
                 + "Ask toolbar button is \(askBtn) and opens as \(askPlace)."
             return AskLookupResult(
@@ -202,7 +204,7 @@ enum AskDaybookGuide {
             let ai = prefs.useAppleIntelligence ? "on" : "off"
             #if MAS_BUILD
             let text = "Privacy & Data right now: Your sessions, app use, notes, and on-device AI stay locally on this Mac. "
-                + "Only two optional things ever leave this Mac: iCloud Drive backups (if turned on) and Apple dictation when this Mac can't recognise your language locally. "
+                + PrivacyWords.leavingSentence + " "
                 + "Record app use is \(tracking); on-device AI (day notes, History search help, suggestions) is \(ai). "
                 + "Backups live in Settings › Privacy & Data; version, release notes, privacy policy and diagnostics in Settings › About; agent hand-off in Settings › AI & Agents."
             return AskLookupResult(
@@ -211,7 +213,7 @@ enum AskDaybookGuide {
                         settingsLink(.updates, "Settings · About", names: ["About"])])
             #else
             let text = "Privacy & Data right now: Your sessions, app use, notes, and on-device AI stay locally on this Mac. "
-                + "Only three optional things ever leave this Mac: iCloud Drive backups (if turned on), version-only update checks, and Apple dictation when this Mac can't recognise your language locally. "
+                + PrivacyWords.leavingSentence + " "
                 + "Record app use is \(tracking); on-device AI (day notes, History search help, suggestions) is \(ai). "
                 + "Backups and browser site signal live in Settings › Privacy & Data; updates in Settings › About & Updates; agent hand-off in Settings › AI & Agents."
             return AskLookupResult(

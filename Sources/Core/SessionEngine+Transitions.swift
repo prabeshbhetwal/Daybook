@@ -68,15 +68,10 @@ extension SessionEngine {
         case (.idle, .launch):
             beginFreshSession(keepingIdentity: true)
         case (.idle, .appActivated(let bundleID, let name)):
+            // An app in front is not a session. Automatic starts wait for
+            // sustained work (`AutoSessionDetector`, `ActivityRuleDetector`),
+            // so a glance at a work app records app use and nothing else.
             recordApp(bundleID: bundleID, name: name)
-            // Only the explicitly enabled legacy heuristic owns activation-
-            // based starts. Rule automation waits for its evidenced deadline;
-            // all-off records foreground use without starting focus. A break
-            // with no session is not an absence: nothing starts under it.
-            if store.automationMode == .legacyHeuristic, activeBreak == nil,
-               categories.category(for: bundleID) == .work {
-                beginWorkAppSession()
-            }
         case (.idle, .resetSession):
             beginFreshSession()
             forceEmit = true
@@ -93,6 +88,11 @@ extension SessionEngine {
     /// §3.1 rows for `.running`.
     func transitionFromRunning(on event: SessionEvent) -> Bool? {
         var forceEmit = false
+        switch event {
+        case .awayBegan(_, let startedAt): leaveOutTripUnderWay(until: startedAt)
+        case .manualPause, .markedAway: leaveOutTripUnderWay()
+        default: break
+        }
         switch (state, event) {
 
         // .running
@@ -195,46 +195,52 @@ extension SessionEngine {
         case (.awaitingUserDecision, .appActivated(let bundleID, let name)):
             if isSelf(bundleID) { break }
             recordApp(bundleID: bundleID, name: name)
+            // The clock follows the app as in a running session: a work app
+            // ends a break app's pause, a break app starts its dwell.
+            cancelDwell()
+            if categories.category(for: bundleID) == .work { endBreakAppPauseWhileAwaiting() }
+            else { scheduleBreakDwellIfNeeded() }
             // Switching apps can flip `returnKeepsThread` while the prompt is open.
             forceEmit = true
         case (.awaitingUserDecision, .awayBegan(let trigger, let startedAt)):
-            // Once the stretch is held at a second absence past the cap,
-            // nothing after it belongs to the session.
-            if pauseStartDate == nil { recordAway(trigger, startedAt: startedAt) }
+            recordAway(trigger, startedAt: startedAt)
         case (.awaitingUserDecision, .awayEnded):
             // The card owns the pending question, but a second absence that
             // ends while it is up is a fact about time, not about the question
             // — bank it so `apply` can exclude it (and promote it as a follow-up
             // question once the first is answered). Past the cap there is no
-            // session left to continue: it is held there until the answer.
-            if secondAbsenceOutgrewCap() != nil {
-                holdSecondAbsence()
-            } else if let interval = awayInterval {
-                let duration = self.interval(from: interval.start)
-                bankShadowAbsence(start: interval.start, end: now())
-                awayInterval = nil
-                persist()
-                if duration >= breakThreshold {
-                    onAwayQuestionNeedsAttention?()
-                }
-            }
+            // session left to continue: it ended there, and the question waits
+            // on its own day.
+            if !endAtSecondAbsence() { closeSecondAbsence() }
         case (.awaitingUserDecision, .markedAway):
             // Saying "I am away" answers the pending question in the same breath:
             // the gap was a break, and this one is too.
             apply(.continueSession, promoteQueuedAbsence: false)
             if state == .running { enterPause(reason: .away) }
+            else if case .paused(.distractionApp) = state { state = .paused(reason: .away) }
         case (.awaitingUserDecision, .manualResume):
             // Manual escape hatch: if the alert was suppressed (D10) or dismissed
             // without an answer, the menu must still be able to free the session.
             // Resuming by hand is the conservative reading — the break is discarded.
             apply(.continueSession, promoteQueuedAbsence: false)
+            if case .paused(.distractionApp) = state { leavePause() }
         case (.awaitingUserDecision, .idleObserved(let seconds)):
             noteQuietWhileAwaiting(seconds)
         case (.awaitingUserDecision, .watchingObserved(let seconds, let byAgent)):
-            if !watchingCounts(byAgent: byAgent) { noteQuietWhileAwaiting(seconds) }
-        case (.awaitingUserDecision, .launch),
-             (.awaitingUserDecision, .dwellExpired), (.awaitingUserDecision, .manualPause),
-             (.awaitingUserDecision, .overrideApplied):
+            // Watched in a break app is what its pause is for.
+            if pauseStartDate == nil, !watchingCounts(byAgent: byAgent) { noteQuietWhileAwaiting(seconds) }
+        case (.awaitingUserDecision, .dwellExpired(let bundleID)):
+            forceEmit = startBreakAppPauseWhileAwaiting(in: bundleID)
+        case (.awaitingUserDecision, .overrideApplied(let bundleID)):
+            guard currentAppBundleID == bundleID else { break }
+            if categories.category(for: bundleID) == .work {
+                cancelDwell()
+                endBreakAppPauseWhileAwaiting()
+                forceEmit = true
+            } else {
+                forceEmit = startBreakAppPauseWhileAwaiting(in: bundleID)
+            }
+        case (.awaitingUserDecision, .launch), (.awaitingUserDecision, .manualPause):
             break // documented no-op: the alert owns the next transition
         default:
             break // unreachable: every row for this state is listed above

@@ -24,7 +24,7 @@ enum AppUsageJournalChecks: CheckSuite {
         func bytes() -> [Data?] { [snapshot, journal].map { try? Data(contentsOf: $0) } }
         func names(_ archive: AppUsageArchive) -> [String] { archive.sessions.map(\.appName).sorted() }
 
-        // A relaunch folds Alpha into the snapshot; Beta then waits in the journal.
+        // Alpha waits in the journal through a relaunch, and Beta joins it there.
         AppUsageArchive(directory: directory, now: { SelfTest.base }).record(stretch(0, "Alpha"))
         let seeded = AppUsageArchive(directory: directory, now: { SelfTest.base })
         guard seeded.record(stretch(600, "Beta")), bytes().allSatisfy({ $0 != nil }) else {

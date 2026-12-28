@@ -55,6 +55,7 @@ extension SessionStore {
         clearOpenSiteSignal(at: moment)
         sustained.reset()
         breakEndRetryAfter = nil
+        pendingBreakPrompt = nil
         if let prompt { breakLog.setOutcome(.started, for: prompt.id, at: moment) }
         markRecentPromptStarted(except: prompt?.id, at: moment)
         if let activeBreakID = engine.activeBreak?.id {
@@ -103,6 +104,7 @@ extension SessionStore {
     /// prompt's to say, and the clock does not count it.
     func laterBreak(_ prompt: BreakPrompt) {
         guard prompt.canLater else { return }
+        breakPromptAnswered()
         let moment = now()
         engine.store.breakClock.later(prompt.tier, at: moment)
         breakLog.noteLater(for: prompt.id, at: moment)
@@ -111,10 +113,18 @@ extension SessionStore {
 
     /// Not this one: that reminder starts again, and no rest is recorded.
     func skipBreak(_ prompt: BreakPrompt) {
+        breakPromptAnswered()
         let moment = now()
         engine.store.breakClock.skip(prompt.tier, at: moment)
         breakLog.setOutcome(.skipped, for: prompt.id, at: moment)
         refreshBreak()
+    }
+
+    /// Answered on its card, in the menu bar or from the keyboard: whichever
+    /// it was, the card goes and the answer is no longer offered.
+    private func breakPromptAnswered() {
+        pendingBreakPrompt = nil
+        onBreakPromptAnswered?()
     }
 
     /// The reminder went away with no answer. One already answered stays so.
@@ -211,10 +221,11 @@ extension SessionStore {
     /// input that ended a break was backdated to where it began, and the use
     /// since then is recorded. The tracker records nothing during a break, so
     /// that window is credited whole to the app in front when it ends, even if
-    /// the person began in another: bounded by the 90 s window, and better than
-    /// losing it. A break that ran out its cap, or was found past it at launch,
-    /// ended with nobody there: the app waits, as after a wake, for the gate's
-    /// own sign of a return.
+    /// the person began in another: bounded by the longest run of input that
+    /// ends a break (`SustainedActivity`), and better than losing it. A break
+    /// that ran out its cap, or was found past it at launch, ended with nobody
+    /// there: the app waits, as after a wake, for the gate's own sign of a
+    /// return.
     private func resumeTrackingAfterBreak(_ ended: EndedBreak) {
         if let front = frontmostApplication() {
             prepareTrackingResume(bundleID: front.bundleID, name: front.name)

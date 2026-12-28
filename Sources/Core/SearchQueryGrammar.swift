@@ -1,7 +1,7 @@
 import Foundation
 
 /// A period as a search phrase gave it.
-enum SearchPeriod {
+indirect enum SearchPeriod {
     case relative(DateInterval, name: String)
     case named(AskRange)
     /// A month or day typed without its year: its year waits for the other
@@ -10,6 +10,16 @@ enum SearchPeriod {
     /// A weekday typed alone, 1 = Sunday: its day waits for the other periods
     /// in the text, and `fallback` is the latest one up to today.
     case weekday(Int, fallback: DateInterval)
+    /// A quarter of the calendar year, which waits for its year when typed without one.
+    case quarter(Int, year: Int?)
+    /// "October and November": any of them.
+    case anyOf([SearchPeriod])
+    /// "1 to 5 October": from the start of the first to the end of the second.
+    case range(SearchPeriod, SearchPeriod)
+    /// "since Monday": everything on one side.
+    case open(Edge, SearchPeriod)
+
+    enum Edge { case since, after, before, until }
 }
 
 /// What one phrase asks for, and how many words it took.
@@ -18,6 +28,7 @@ struct SearchMatch {
         case period(SearchPeriod)
         case weekdays(Set<Int>)
         case length(min: TimeInterval?, max: TimeInterval?)
+        case hour(Int)
         case app(String)
         case category(WorkType)
 
@@ -26,6 +37,7 @@ struct SearchMatch {
             case .period: return .period
             case .weekdays: return .weekdays
             case .length: return .length
+            case .hour: return .hour
             case .app: return .app
             case .category: return .category
             }
@@ -42,6 +54,8 @@ struct SearchMatch {
 struct SearchGrammar {
     let now: Date
     let calendar: Calendar
+    /// Whether "1/9" is 1 September: the region's order.
+    let dayFirst: Bool
     private let names: [Name]
 
     private struct Name {
@@ -51,7 +65,7 @@ struct SearchGrammar {
         let effect: SearchMatch.Effect
     }
 
-    private enum Part { case day, month, year }
+    enum Part { case day, month, year }
     private static let dateForms: [[Part]] = [[.day, .month, .year], [.month, .day, .year], [.day, .month],
                                               [.month, .day], [.month, .year], [.month], [.year]]
     static let weekdayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
@@ -59,9 +73,10 @@ struct SearchGrammar {
     private static let underWords = [["under"], ["shorter", "than"], ["less", "than"], ["at", "most"]]
 
     /// `apps` maps a bundle ID to its display name. Longer names are tried first.
-    init(now: Date, calendar: Calendar, apps: [String: String], categories: [WorkType]) {
+    init(now: Date, calendar: Calendar, apps: [String: String], categories: [WorkType], dayFirst: Bool) {
         self.now = now
         self.calendar = calendar
+        self.dayFirst = dayFirst
         let entries: [(label: String, effect: SearchMatch.Effect)] = apps.sorted { $0.key < $1.key }.map { ($0.value, .app($0.key)) }
             + categories.map { ($0.displayName, .category($0)) }
         let built: [Name] = entries.compactMap { entry in
@@ -75,7 +90,7 @@ struct SearchGrammar {
     /// The longest phrase that begins at word `i`, skipping a kind of name that is already taken.
     func match(_ t: SearchTokens, at i: Int, excluding taken: [SearchPhrase.Kind]) -> SearchMatch? {
         var best: SearchMatch?
-        for found in [period(t, i), weekdays(t, i), length(t, i), name(t, i, excluding: taken)] {
+        for found in [period(t, i), weekdays(t, i), length(t, i), hour(t, i), name(t, i, excluding: taken)] {
             if let found, found.count > (best?.count ?? 0) { best = found }
         }
         return best
@@ -83,8 +98,9 @@ struct SearchGrammar {
 
     // MARK: Periods
 
-    private func period(_ t: SearchTokens, _ i: Int) -> SearchMatch? {
-        [relative(t, i), weekdayDay(t, i), numericDay(t, i), dated(t, i)].compactMap { $0 }.first
+    /// One period on its own; `period(_:_:)` also reads those built from others.
+    func single(_ t: SearchTokens, _ i: Int) -> SearchMatch? {
+        relative(t, i) ?? quarter(t, i) ?? weekdayDay(t, i) ?? numericDay(t, i) ?? dated(t, i)
     }
 
     /// A month, a day and month, or a year, read by `AskRange.resolving`.
@@ -99,7 +115,7 @@ struct SearchGrammar {
         return nil
     }
 
-    private func part(_ word: String) -> Part? {
+    func part(_ word: String) -> Part? {
         if word.count == 4, SearchTokens.isDigits(word) { return (1900...2100).contains(Int(word) ?? 0) ? .year : nil }
         let digits = ["st", "nd", "rd", "th"].contains { word.hasSuffix($0) } ? String(word.dropLast(2)) : word
         if digits.count <= 2, SearchTokens.isDigits(digits), (1...31).contains(Int(digits) ?? 0) { return .day }
@@ -231,6 +247,27 @@ struct SearchGrammar {
         case "m", "min", "mins", "minute", "minutes": return 60
         default: return nil
         }
+    }
+
+    // MARK: Hours
+
+    /// "9am", "9 am" or "at 9am": sessions under way at any time in that hour.
+    /// A time with minutes stays a word, which finds the session that began then.
+    private func hour(_ t: SearchTokens, _ i: Int) -> SearchMatch? {
+        let at = t.word(i) == "at" ? i + 1 : i
+        guard let word = t.word(at) else { return nil }
+        var (figure, half, used) = (word, "", at + 1 - i)
+        if word.hasSuffix("am") || word.hasSuffix("pm") {
+            (figure, half) = (String(word.dropLast(2)), String(word.suffix(2)))
+        } else if let next = t.word(at + 1), next == "am" || next == "pm" {
+            half = next
+            used += 1
+        }
+        guard !half.isEmpty, figure.count <= 2, SearchTokens.isDigits(figure),
+              let number = Int(figure), (1...12).contains(number) else { return nil }
+        let hour = number % 12 + (half == "pm" ? 12 : 0)
+        return SearchMatch(count: used, effect: .hour(hour),
+                           label: "\(DateFormats.wholeHour(hour)) – \(DateFormats.wholeHour(hour + 1))")
     }
 
     // MARK: Names

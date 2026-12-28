@@ -281,7 +281,7 @@ extension NameFinalFixChecks {
                 return problems.append("the running stretch is missing")
             }
             let place = f.store.notePlace(forDayContaining: days.now)
-            expect(live.name.isEmpty && f.store.activeIntent == "Focus session" && f.store.nameSuggestionTargets().isEmpty,
+            expect(live.name.isEmpty && f.store.activeIntent == live.workType.displayName && f.store.nameSuggestionTargets().isEmpty,
                    "the blank running title was offered or shown as “\(f.store.activeIntent)”", &problems)
             expect(f.store.storyLongestFocusStretch(in: place.span)?.name == live.workType.displayName,
                    "the running stretch lost its category title", &problems)

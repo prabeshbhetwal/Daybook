@@ -16,6 +16,7 @@ struct RowMenu<Value: Hashable>: View {
     @Binding private var selection: Value
     private let items: [RowMenuItem<Value>]
     @State private var anchor = RowMenuAnchor()
+    @Environment(\.isEnabled) private var isEnabled
 
     /// The closed menu shows the chosen item's own text and symbol, so the two
     /// cannot disagree.
@@ -94,7 +95,7 @@ struct RowMenu<Value: Hashable>: View {
             Spacer(minLength: Tokens.Space.s)
             Image(systemName: "chevron.up.chevron.down")
                 .font(Tokens.Typography.micro)
-                .foregroundStyle(StoryStyle.supportingInk)
+                .foregroundStyle(isEnabled ? StoryStyle.supportingInk : Color.secondary) // ink: quiet, a switched-off setting
                 .accessibilityHidden(true)
         }
         // Size naturally to the chosen item like native macOS System Settings

@@ -366,7 +366,7 @@ enum DataBackup {
     static func make(from dataDirectory: URL?, preferences: [String: Any]?,
                      into root: URL, at date: Date, automatic: Bool = false,
                      isICloudDrive: Bool = true, portable: Bool = false,
-                     liveDataDirectory: URL? = nil,
+                     liveDataDirectory: URL? = nil, machineID: String? = MachineIdentity.backupID,
                      fileManager: FileManager = .default) throws -> URL {
         // When the root is iCloud Drive itself and it is missing, iCloud Drive
         // is off, and creating it would make an ordinary folder that never
@@ -444,7 +444,8 @@ enum DataBackup {
                 try data.write(to: stage.appendingPathComponent(preferencesFile), options: .atomic)
             }
             try stagePin?.verify()
-            try BackupIntegrity.writeManifest(in: stage, createdAt: date, fileManager: fileManager)
+            try BackupIntegrity.writeManifest(in: stage, createdAt: date, machineID: machineID,
+                                              fileManager: fileManager)
             let preview = BackupIntegrity.inspect(stage, fileManager: fileManager)
             guard preview.status == .intact else {
                 throw BackupIntegrity.Failure.copyFailed("The backup did not match its hashes.")
@@ -525,6 +526,7 @@ enum DataBackup {
         SharingWorkspace.sidecarFileName,
         SharingWorkspace.pendingFileName,
         SharingWorkspace.undoFileName,
+        SharingMemory.fileName,
         InstanceLock.fileName,
         RunMarker.fileName,
         BeatArchive.folderName,
@@ -700,11 +702,15 @@ enum DataBackup {
     /// recognizable Daybook files — is ever taken; a reader's annotation, a
     /// file or a link with a similar name is never touched. The newest
     /// automatic backup always stays, and a backup made on request is never
-    /// touched. One the Trash will not take (a network share has none) is
+    /// touched. Neither is one another Mac made, nor one that says nothing
+    /// about who made it while another Mac uses the folder. When the newest
+    /// holds far fewer sessions than an expired one, history has been lost
+    /// and the fullest expired one stays too. One the Trash will not take (a network share has none) is
     /// left where it is: a backup is never deleted outright.
     @discardableResult
     static func pruneAutomatic(in root: URL, before cutoff: Date,
                                liveDataDirectory: URL? = nil,
+                               machineID: String? = MachineIdentity.backupID,
                                fileManager: FileManager = .default,
                                trash: ((URL) throws -> Void)? = nil) -> [URL] {
         let parent: PinnedDirectory
@@ -729,7 +735,7 @@ enum DataBackup {
             let copy: Int
             let info: stat
         }
-        let candidates = names.compactMap { name -> Candidate? in
+        let everyMac = names.compactMap { name -> Candidate? in
             guard let parsed = backupFolderName(name), parsed.automatic, let made = parsed.made else { return nil }
             let url = parent.url.appendingPathComponent(name, isDirectory: true)
             var info = stat()
@@ -739,7 +745,48 @@ enum DataBackup {
         }.sorted {
             ($0.made, $0.stamp, $0.copy) > ($1.made, $1.stamp, $1.copy)
         }
-        guard let oldest = candidates.last, oldest.made < cutoff else { return [] }
+        guard let oldest = everyMac.last, oldest.made < cutoff else { return [] }
+
+        // Only now read the small manifests, for which Mac made each. One
+        // with no name on it is taken as this Mac's own from before backups
+        // were named, unless another Mac shows itself: by its name, or by an
+        // unnamed backup made after this Mac began naming its own.
+        var manifests: [URL: BackupIntegrity.Manifest] = [:]
+        for candidate in everyMac {
+            manifests[candidate.url] = try? BackupIntegrity.readManifest(
+                at: candidate.url.appendingPathComponent(BackupIntegrity.manifestFile), fileManager: fileManager)
+        }
+        func maker(_ candidate: Candidate) -> String? { manifests[candidate.url]?.machineID }
+        let firstNamed = everyMac.last { maker($0) != nil && maker($0) == machineID }
+        let isShared = everyMac.contains { candidate in
+            if let name = maker(candidate) { return name != machineID }
+            return firstNamed.map { candidate.made > $0.made } ?? false
+        }
+        let candidates = everyMac.filter { candidate in
+            maker(candidate).map { $0 == machineID } ?? !isShared
+        }
+
+        func sessions(in url: URL) -> Int {
+            BackupIntegrity.sessionCount(in: url, claimed: manifests[url]?.sessionCount)
+        }
+        // The fullest expired backup that is whole, found when one is first about to go.
+        var fullestExpired: (url: URL, sessions: Int)?
+        var lookedForFullest = false
+        func isLastFullCopy(_ url: URL, beside keeper: URL) -> Bool {
+            if !lookedForFullest {
+                lookedForFullest = true
+                let expired = candidates.filter { $0.made < cutoff }
+                    .map { (url: $0.url, sessions: sessions(in: $0.url)) }
+                    .sorted { $0.sessions > $1.sessions }
+                fullestExpired = expired.first {
+                    let status = BackupIntegrity.inspect($0.url, fileManager: fileManager).status
+                    return status == .intact || status == .legacy
+                }
+            }
+            guard let fullest = fullestExpired, fullest.url == url else { return false }
+            // A few fewer is a person tidying up; a fifth fewer is not.
+            return sessions(in: keeper) * 5 < fullest.sessions * 4
+        }
 
         // Walk newest first. Once an intact or legacy keeper is pinned,
         // skip the other unexpired folders. Macs in different time zones
@@ -772,6 +819,7 @@ enum DataBackup {
                     expired = newest
                 }
                 guard expired.made < cutoff, (expired.createdAt ?? expired.made) < cutoff else { continue }
+                if let keeper, isLastFullCopy(expired.pin.url, beside: keeper.pin.url) { continue }
                 try keeper?.pin.verify()
                 try expired.pin.verify()
                 if let trash {

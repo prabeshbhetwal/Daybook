@@ -49,6 +49,20 @@ struct AgentAdapterInstaller {
                 return "Could not save changes to \(file). Check file permissions and try again."
             }
         }
+
+        /// The same failure while disconnecting: the tool still holds
+        /// Daybook's entry, so say which file and what to do about it.
+        var plainDisconnectMessage: String {
+            let path: String
+            switch self {
+            case .unsupportedAutomaticSetup, .missingBundledHelper: return plainMessage
+            case .unreadableConfig(let file), .writeFailed(let file),
+                 .unsafePath(let file), .conflict(let file): path = file
+            }
+            let file = URL(fileURLWithPath: path).lastPathComponent
+            return "Not disconnected. Daybook couldn’t remove its entry from \(file). "
+                + "Check the file, then try again, or delete the lines that name \(AgentAdapterInstaller.hookScriptName)."
+        }
     }
 
     struct DetectedTool: Identifiable, Equatable {
@@ -117,6 +131,23 @@ struct AgentAdapterInstaller {
             cmd += " --mode \(mode.rawValue)"
         }
         return cmd
+    }
+
+    /// The command written into a tool's hooks. The helper lives in Daybook's
+    /// data folder, so once that folder is gone the hook answers what the tool
+    /// expects and does nothing else. `exec` keeps the tool as the helper's
+    /// parent process, which is how one running copy is told from another.
+    func guardedHookCommand(for adapterID: String, event: String? = nil) -> String {
+        var arguments = "--adapter \(adapterID)"
+        if let event { arguments += " --event \(event)" }
+        let reply: String
+        switch adapterID {
+        case "antigravity" where event == "PreToolUse": reply = "echo '{\"decision\":\"allow\"}'"
+        case "antigravity", "codex-cli", "gemini-cli": reply = "echo '{}'"
+        default: reply = "true"
+        }
+        let script = Self.shellQuoted(hookScriptURL.path)
+        return "[ -x \(script) ] && exec \(script) \(arguments); \(reply)"
     }
 
     func codexBridgeCommand() -> String {
@@ -302,12 +333,23 @@ struct AgentAdapterInstaller {
         return adapterID == "opencode" ? updateOpenCode(install: false) : updateHooks(adapterID, install: false)
     }
 
+    /// Whether a tool's settings still name Daybook's helper. A file that can't
+    /// be read may, so it counts.
+    func mentionsHelper(_ adapterID: String) -> Bool {
+        if adapterID == "opencode" { return isConfigured(adapterID: adapterID) }
+        guard let path = configURL(for: adapterID)?.path else { return false }
+        guard let data = FileManager.default.contents(atPath: path) else {
+            return FileManager.default.fileExists(atPath: path)
+        }
+        return data.range(of: Data(Self.hookScriptName.utf8)) != nil
+    }
+
     // MARK: - Event Lists
 
     private static let claudeCodeEvents = [
         "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
         "PostToolUseFailure", "Notification", "ElicitationResult",
-        "Stop", "StopFailure", "SessionEnd"
+        "Stop", "StopFailure", "Interrupt", "SessionEnd"
     ]
 
     private static let codexCLIEvents = [
@@ -411,14 +453,19 @@ struct AgentAdapterInstaller {
     // MARK: - Hook ownership
 
     /// Installation, detection and removal share the same event and exact
-    /// handler. A name, a command substring or a customised entry isn't ours.
+    /// handlers. A name, a command substring or a customised entry isn't ours.
     private struct HookEntry {
         let event: String
         let handler: Object
+        /// The handler Daybook wrote up to 1.17, which called the helper
+        /// without checking it was still there.
+        let earlier: Object
         let nested: Bool
         let matcher: Bool
 
-        var item: Object {
+        var item: Object { item(handler) }
+
+        func item(_ handler: Object) -> Object {
             guard nested else { return handler }
             var group: Object = ["hooks": [handler]]
             if matcher { group["matcher"] = "*" }
@@ -426,6 +473,12 @@ struct AgentAdapterInstaller {
         }
 
         func removingOwned(from entries: [Any]) -> (list: [Any], changed: Bool) {
+            let current = removing(handler, from: entries)
+            let both = removing(earlier, from: current.list)
+            return (both.list, current.changed || both.changed)
+        }
+
+        func removing(_ handler: Object, from entries: [Any]) -> (list: [Any], changed: Bool) {
             var changed = false
             let remaining = entries.compactMap { entry -> Any? in
                 guard var group = entry as? Object else { return entry }
@@ -445,6 +498,24 @@ struct AgentAdapterInstaller {
             }
             return (remaining, changed)
         }
+
+        /// Swaps the earlier handler for the current one where it stands, so
+        /// an edited matcher and the handlers beside it stay as they are.
+        func renewing(_ entries: [Any]) -> (list: [Any], changed: Bool) {
+            var changed = false
+            func renewed(_ item: Any) -> Any {
+                guard sameJSON(item, earlier) else { return item }
+                changed = true
+                return handler
+            }
+            let list = entries.map { entry -> Any in
+                guard nested else { return renewed(entry) }
+                guard var group = entry as? Object, let handlers = group["hooks"] as? [Any] else { return entry }
+                group["hooks"] = handlers.map { renewed($0) }
+                return group
+            }
+            return (list, changed)
+        }
     }
 
     // Unlike NSNumber equality, JSON distinguishes false from 0 and true from 1.
@@ -460,7 +531,6 @@ struct AgentAdapterInstaller {
     }
 
     private func hookEntries(for id: String) -> [HookEntry] {
-        let cmd = hookCommand(for: id)
         let events: [String]
         let matchers: Set<String>
         switch id {
@@ -476,19 +546,36 @@ struct AgentAdapterInstaller {
         }
         return events.map { event in
             let matcher = matchers.contains(event)
-            let handler: Object
-            switch id {
-            case "copilot": handler = ["type": "command", "bash": cmd]
-            case "cursor": handler = ["command": cmd, "timeout": 5, "failClosed": false]
-            case "gemini-cli":
-                handler = ["type": "command", "command": cmd, "timeout": 5_000, "name": Self.antigravityHookKey]
-            default:
-                let preTool = id == "antigravity" && event == "PreToolUse"
-                handler = ["type": "command", "command": preTool ? cmd + " --event PreToolUse" : cmd, "timeout": 5]
+            let named = id == "antigravity" && event == "PreToolUse" ? event : nil
+            func handler(_ cmd: String) -> Object {
+                switch id {
+                case "copilot": return ["type": "command", "bash": cmd]
+                case "cursor": return ["command": cmd, "timeout": 5, "failClosed": false]
+                case "gemini-cli":
+                    return ["type": "command", "command": cmd, "timeout": 5_000, "name": Self.antigravityHookKey]
+                default: return ["type": "command", "command": cmd, "timeout": 5]
+                }
             }
             let nested = matcher || (id != "cursor" && id != "copilot" && id != "antigravity")
-            return HookEntry(event: event, handler: handler, nested: nested, matcher: matcher)
+            return HookEntry(event: event,
+                             handler: handler(guardedHookCommand(for: id, event: named)),
+                             earlier: handler(hookCommand(for: id) + (named.map { " --event \($0)" } ?? "")),
+                             nested: nested, matcher: matcher)
         }
+    }
+
+    /// Brings a tool connected by an earlier version up to the current entries.
+    /// Does nothing unless one of the earlier entries is still there. Codex is
+    /// left alone: it asks the person to approve any hook that changes.
+    func upgradeEarlierHooks(adapterID: String) -> Result<Void, InstallError> {
+        guard adapterID != "codex-cli", adapterID != "opencode", let url = configURL(for: adapterID),
+              let data = try? Target(url, create: false)?.data,
+              let root = try? JSONSerialization.jsonObject(with: data) as? Object,
+              let hooks = root[hookKey(adapterID)] as? Object,
+              hookEntries(for: adapterID).contains(where: { entry in
+                  (hooks[entry.event] as? [Any]).map { entry.removing(entry.earlier, from: $0).changed } ?? false
+              }) else { return .success(()) }
+        return updateHooks(adapterID, install: true)
     }
 
     private func updateHooks(_ id: String, install: Bool) -> Result<Void, InstallError> {
@@ -498,16 +585,18 @@ struct AgentAdapterInstaller {
         return updateJSONObject(at: url, createIfMissing: install) { root in
             guard var hooks = (root[key] ?? Object()) as? Object else { return .failure(.unreadableConfig(path: url.path)) }
             if !install && (id == "copilot" || id == "antigravity") {
-                var owned: Object = [:]
-                for entry in entries { owned[entry.event] = [entry.item] }
-                if id == "copilot" && Self.sameJSON(root, ["version": 1, key: owned]) {
-                    root.removeAll()
-                    return .success(true)
-                }
-                owned["enabled"] = true
-                if id == "antigravity" && Self.sameJSON(hooks, owned) {
-                    root.removeValue(forKey: key)
-                    return .success(true)
+                for earlier in [false, true] {
+                    var owned: Object = [:]
+                    for entry in entries { owned[entry.event] = [earlier ? entry.item(entry.earlier) : entry.item] }
+                    if id == "copilot" && Self.sameJSON(root, ["version": 1, key: owned]) {
+                        root.removeAll()
+                        return .success(true)
+                    }
+                    owned["enabled"] = true
+                    if id == "antigravity" && Self.sameJSON(hooks, owned) {
+                        root.removeValue(forKey: key)
+                        return .success(true)
+                    }
                 }
             }
             var changed = false
@@ -515,11 +604,17 @@ struct AgentAdapterInstaller {
                 guard var list = (hooks[entry.event] ?? [Any]()) as? [Any] else {
                     return .failure(.unreadableConfig(path: url.path))
                 }
-                let cleaned = entry.removingOwned(from: list)
                 if install {
-                    guard !cleaned.changed else { continue }
-                    list.append(entry.item)
+                    let kept = entry.removing(entry.earlier, from: list)
+                    let present = entry.removing(entry.handler, from: list).changed
+                    guard kept.changed || !present else { continue }
+                    if present {
+                        list = kept.list
+                    } else {
+                        list = kept.changed ? entry.renewing(list).list : list + [entry.item]
+                    }
                 } else {
+                    let cleaned = entry.removingOwned(from: list)
                     guard cleaned.changed else { continue }
                     list = cleaned.list
                 }

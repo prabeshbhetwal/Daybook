@@ -150,7 +150,7 @@ enum RowMenuAndLongListChecks: CheckSuite {
             let signature = SessionCardSignature(
                 session: session, apps: [], shape: nil, shapeCaption: nil, activity: nil,
                 canContinue: false, canStartNewSession: false, isOpen: false,
-                liveStatus: session.isRunning ? "running now" : nil,
+                liveStatus: session.isRunning ? "Running now" : nil,
                 power: nil, recordIDs: [], notes: [], editorsOpen: [], metadataError: nil, isHistory: false,
                 canRemove: !session.isRunning, removeBlockReason: nil, pauseTitle: "Pause",
                 canControl: session.isRunning, minimumRecorded: 30)

@@ -225,6 +225,8 @@ struct CategoryEditorPanelView: View {
 /// at alignment beyond that.
 struct ChipFlow: Layout {
     var spacing: CGFloat = 6.zoomed
+    /// Between wrapped lines, when closer than the items on one.
+    var lineSpacing: CGFloat? = nil
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
@@ -247,7 +249,7 @@ struct ChipFlow: Layout {
             // The slack: handed back its own measured width, a line must not wrap on rounding.
             if x > 0, x + size.width > width + 0.5 {
                 x = 0
-                y += lineHeight + spacing
+                y += lineHeight + (lineSpacing ?? spacing)
                 lineHeight = 0
             }
             origins.append(CGPoint(x: x, y: y))

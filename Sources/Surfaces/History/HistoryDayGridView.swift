@@ -20,6 +20,9 @@ struct HistoryDayGridView: View {
 
     private var cellSize: CGFloat { 12.zoomed }
     private var gap: CGFloat { 3.zoomed }
+    /// A day answers over half the gap on each side too, so the pointer goes
+    /// from one day straight to the next. The square drawn stays `cellSize`.
+    private var hitSize: CGFloat { cellSize + gap }
     private var blockGap: CGFloat { 14.zoomed }
 
     /// Whole blocks per row, oldest first: a row takes blocks while they fit
@@ -99,20 +102,22 @@ struct HistoryDayGridView: View {
         let columns = (block.leadingBlanks + block.cells.count + 6) / 7
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             monthName(block)
-            HStack(alignment: .top, spacing: gap) {
+            HStack(alignment: .top, spacing: 0) {
                 ForEach(0..<columns, id: \.self) { column in
-                    VStack(spacing: gap) {
+                    VStack(spacing: 0) {
                         ForEach(0..<7, id: \.self) { row in
                             let index = column * 7 + row - block.leadingBlanks
                             if block.cells.indices.contains(index) {
                                 dayCell(block.cells[index], lowering: lowering)
                             } else {
-                                Color.clear.frame(width: cellSize, height: cellSize)
+                                Color.clear.frame(width: hitSize, height: hitSize)
                             }
                         }
                     }
                 }
             }
+            // The outer half gaps lie outside the block, so nothing moves.
+            .padding(-gap / 2)
         }
         .contentShape(Rectangle())
         .onHover { inside in
@@ -180,6 +185,7 @@ struct HistoryDayGridView: View {
         .frame(width: cellSize, height: cellSize)
         .opacity(dimmed ? 0.4 : 1)
         .animation(Tokens.Motion.animation(Tokens.Motion.hover, reduceMotion: reduceMotion), value: dimmed)
+        .frame(width: hitSize, height: hitSize)
         .contentShape(Rectangle())
         return Group {
             if cell.kind != .toCome {
@@ -190,7 +196,7 @@ struct HistoryDayGridView: View {
             }
         }
         // Leaving a cell keeps it in the readout until the pointer leaves the
-        // month, so crossing the gap between two cells does not flicker.
+        // month, so crossing a blank corner does not flicker.
         .onHover { inside in if inside { link.day = cell.day } }
         .help(readout)
     }

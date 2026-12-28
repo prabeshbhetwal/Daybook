@@ -35,7 +35,8 @@ struct RhythmChart: View {
                                 Button { onHourTap(hour.hour) } label: { bar(for: hour) }
                                     .buttonStyle(StoryPressStyle(hovers: false, cornerRadius: Tokens.Radius.mark))
                             } else {
-                                bar(for: hour)
+                                // A bare shape is not an element until it is made one.
+                                bar(for: hour).accessibilityElement()
                             }
                         }
                             .onHover { inside in

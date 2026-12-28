@@ -200,8 +200,34 @@ extension SessionStore {
         return (card, report)
     }
 
+    /// Whether the story of `date` holds the card that asks the waiting away
+    /// question. Asked there, it is asked nowhere else in the window.
+    func storyAsksAwayQuestion(on date: Date) -> Bool {
+        guard pendingAway != nil, let range = engine.pendingAwayRange ?? pendingAwayRange,
+              let day = Calendar.current.dateInterval(of: .day, for: date) else { return false }
+        return min(day.end, range.end) > max(day.start, range.start)
+    }
+
+    /// The story row holding the away question, for the toolbar to scroll to.
+    func storyAwayCardID(on date: Date) -> String? {
+        storyDayProjection(on: date).chronology.first { item in
+            if case .pending = item { return true }
+            return false
+        }?.id
+    }
+
     var storyTimelineItems: [StoryTimelineItem] {
         storyTimelineItems(on: selectedDay)
+    }
+
+    /// A saved change says what it changed, so Undo is not pressed blind.
+    static func renamedTitle(_ name: String) -> String {
+        name.allSatisfy(\.isWhitespace) ? "Session name removed" : "Renamed to “\(name)”"
+    }
+
+    static func recategorisedTitle(_ name: String, to type: WorkType) -> String {
+        name.allSatisfy(\.isWhitespace) ? "Changed to \(type.displayName)"
+            : "“\(name)” changed to \(type.displayName)"
     }
 
     func storyTimelineItems(on selectedDate: Date) -> [StoryTimelineItem] {
@@ -211,6 +237,7 @@ extension SessionStore {
             return end > start ? DateInterval(start: start, end: end) : nil
         }
         var moments = storyMoments(on: selectedDate)
+        keepStoryHoles(of: moments, on: day.start)
         var notices: [StoryTimelineItem] = []
         for receipt in engine.awayDecisions {
             guard let range = clipped(receipt.range) else { continue }
@@ -285,7 +312,7 @@ extension SessionStore {
                 }
                 let title: String
                 switch correction.correction {
-                case .rename: title = "Session renamed"
+                case .rename(let name): title = Self.renamedTitle(name)
                 case .workType(.breakTime):
                     // The row replaces the break's own entry, so it carries the name.
                     if case .rest(let rest) = entry, !rest.name.isEmpty, rest.name != "Break" {
@@ -293,7 +320,10 @@ extension SessionStore {
                     } else {
                         title = "Recorded as a break"
                     }
-                case .workType(let type): title = "Changed to \(type.displayName)"
+                case .workType(let type):
+                    var name = ""
+                    if case .session(let session) = entry { name = session.name }
+                    title = Self.recategorisedTitle(name, to: type)
                 case .removed: title = correction.restructureTitle
                 }
                 // A session's notice stands when the correction was made. A

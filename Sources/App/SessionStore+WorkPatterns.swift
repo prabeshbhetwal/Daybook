@@ -103,9 +103,10 @@ extension SessionStore {
         }
         guard sidecarAllowsWrite() else { return current }
         let now = now()
+        let weekdays = current.workingWeekdays
         let days = WorkPatterns.workingDays(endingOn: calendar.date(byAdding: .day, value: -1, to: now) ?? now,
                                             count: WorkPatterns.experimentWorkingDays,
-                                            calendar: calendar)
+                                            calendar: calendar, weekdays: weekdays)
         let pomo = WorkPatterns.pomodoroLengths(preset: engine.store.pomodoroPreset,
                                                 custom: engine.store.pomodoroCustom)
         let rhythm = WorkPatterns.currentRhythm(schedule: engine.store.breakSchedule, on: now, calendar: calendar)
@@ -126,7 +127,9 @@ extension SessionStore {
             keptFixedDurations: rememberedSidecar().keptFixedDurations,
             reviewedAt: nil,
             cancelledAt: nil,
-            reviewedMetrics: nil
+            reviewedMetrics: nil,
+            observesFrom: WorkPatterns.nextWorkingDay(after: now, calendar: calendar, weekdays: weekdays),
+            weekdays: weekdays.sorted()
         )
         var sidecar = rememberedSidecar().writable ?? .empty
         sidecar.experiment = record
@@ -161,17 +164,15 @@ extension SessionStore {
         if var record = memory.experiment,
            record.status == WorkPatterns.ExperimentPhase.running.rawValue
             || record.status == WorkPatterns.ExperimentPhase.readyToReview.rawValue {
-            let days = WorkPatterns.workingDays(startingOn: record.startedAt,
-                                                count: WorkPatterns.experimentWorkingDays,
-                                                calendar: calendar)
-            let interval = WorkPatterns.experimentObservationInterval(startedAt: record.startedAt,
-                                                                      calendar: calendar)
+            let days = WorkPatterns.experimentDays(record, calendar: calendar)
+            let interval = WorkPatterns.experimentObservationInterval(record, calendar: calendar)
             guard let interval, now() >= interval.end else { return workPatternsSnapshot(calendar: calendar) }
             record.status = WorkPatterns.ExperimentPhase.reviewed.rawValue
             record.reviewedAt = now()
             record.reviewedMetrics = WorkPatterns.metrics(records: engine.archive.records,
                                                           days: days, calendar: calendar,
-                                                          interval: interval)
+                                                          interval: interval,
+                                                          asBefore: record.countsAsBefore)
             var sidecar = memory.writable ?? .empty
             sidecar.experiment = record
             persistSidecar(sidecar)
@@ -220,7 +221,7 @@ extension SessionStore {
     }
 
     private func liveWorkPatternsFocus() -> WorkPatterns.LiveFocus? {
-        guard engine.state != .idle, engine.activeWorkType.countsAsFocus else { return nil }
+        guard engine.state != .idle, engine.activeCountsAsFocus else { return nil }
         return WorkPatterns.LiveFocus(start: engine.sessionStartDate,
                                       workType: engine.activeWorkType) { [engine] interval in
             engine.elapsed(in: (interval.start, interval.end))

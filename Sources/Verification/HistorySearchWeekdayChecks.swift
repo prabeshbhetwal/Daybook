@@ -74,7 +74,7 @@ enum HistorySearchWeekdayChecks: CheckSuite {
             ("sat", Row(leftover: "sat")),
             ("\"Tuesday\"", Row(leftover: "\"Tuesday\"")),
             // Inside the other periods: the latest such weekday they hold.
-            ("Tuesday last week", Row(span: day(11, 7), labels: ["Tuesday · Tue 7 Nov", "Last week · 6–12 Nov"])),
+            ("Tuesday last week", Row(span: day(11, 7), labels: ["Tuesday · Tue 7 Nov", "Last week · 6 – 12 Nov"])),
             ("Monday 13 November", Row(span: day(11, 13), labels: ["Monday · Mon 13 Nov", "Mon 13 Nov 2023"])),
             ("Tuesday 13 November", Row(labels: ["Tuesday · Tue 14 Nov", "Mon 13 Nov 2023"], noOverlap: true)),
             ("on Monday October", Row(span: day(10, 30), labels: ["Monday · Mon 30 Oct", "October 2023"])),
@@ -180,7 +180,7 @@ enum HistorySearchWeekdayChecks: CheckSuite {
         expect(!general.contains("No session matching"), "no chips: the general hint, not \(general)", &problems)
         expect(detail("over 1h") == general, "chips and no words: the general hint, not \(detail("over 1h"))", &problems)
         // Periods that do not overlap rule everything out: the words are not to blame.
-        for text in ["Tuesday and Thursday", "last week this week"] {
+        for text in ["Tuesday Thursday", "last week this week"] {
             let apart = detail(text)
             expect(apart.contains("do not overlap") && !apart.contains("No session matching"), "\(text): \(apart)", &problems)
         }

@@ -3,6 +3,58 @@
 All notable user-facing changes to Daybook are documented here.
 This file drives both GitHub Release notes and in-app update descriptions.
 
+## [1.18.0] - 2026-12-28
+
+### Your time is counted correctly
+- Being away twice before you answer no longer erases work you had finished, and work done after an unanswered question is counted in its own session.
+- Answering an old away question keeps the work on the day it was done.
+- Changing the Mac’s clock no longer changes your focus time.
+- App limits count apps they used to miss, and films and videos you watch without touching the Mac. Recent days are corrected once.
+- Turning a category off for focus applies from that day. Earlier days keep their totals.
+- A goal you add today no longer appears on past days, and renaming a category keeps the apps that fill its goal.
+
+### Time away, breaks and automatic sessions
+- **Later** and Esc put the full-screen away question off. It waits in the menu bar and on Today, and your app gets the keyboard back after you answer.
+- A stray Return or Space no longer answers the away question. **Show Question** on Today brings it back when you are ready.
+- A quick look at a work app no longer starts a session. Daybook waits for about five minutes of work, then counts from when it began, leaves out trips to email and other apps, and ends the session where the work did.
+- After Stop or Undo, nothing starts by itself until you have been away from your work apps for ten minutes.
+- Break reminders, Pomodoro cards, automatic Pomodoro breaks and praise wait until your call ends, and taking your breaks no longer brings many more reminders.
+- You can put off or skip a break from the menu or the keyboard, even after its card has gone.
+- A Pomodoro round is completed only if you were there at its end.
+
+### Ask Daybook
+- Ask looks figures up again for every question and shows only figures it has just looked up.
+- Ask understands periods such as last Tuesday, the last 7 days, the week before last and this weekend.
+- Ask knows your projects by name, and can say which sessions took most of your time.
+
+### Agents
+- Claude Code sessions you resume are followed again, and long steps an agent works through in silence are counted in full. Stopping Claude Code with Esc ends its working time straight away.
+- Agent History adds last week, the last 90 days, your time beside your agents’ time, and time by project.
+- Daybook no longer stores folder paths or session IDs from coding tools, and tidies the ones it had.
+
+### Privacy, backups and sync
+- A session you remove is erased, with its note, after 7 days. Until then you can undo it.
+- With **Record app use** off, sessions no longer save which app was in front.
+- Settings, Ask and the welcome tour name everything that can leave your Mac. The site signal says that private windows are not excluded.
+- Sync between your Macs carries a long history, keeps your own categories, and no longer brings back a session you removed.
+- If a file is damaged, Daybook keeps everything that can still be read, and Settings can bring back more.
+- Backup clean-up keeps your last full backup and leaves your other Macs’ backups alone.
+
+### Search and speed
+- Searching, Awards and Insights stay quick with years of history, even while a session runs.
+- Search understands “October and November”, “since March”, “1 to 5 October”, “Q3” and “9am”, and finds sessions named after a month or another filter word.
+- You can remove a session from a past day in History. The question says how much time goes and on which days.
+
+### Polish and accessibility
+- Every row on the timeline lines up, and the toolbar, sidebar and timeline use the same words for what a session is doing.
+- A half-typed name or next step stays when the card closes, the session ends or you change page.
+- VoiceOver speaks durations in words and can press History rows. Increase Contrast and Differentiate Without Colour are honoured.
+- The session controls fit a small screen at the largest zoom.
+- In dark mode, sessions stand out from breaks, gaps and other app use.
+
+### Before you download
+- Daybook needs a Mac with Apple silicon and macOS 14 or later.
+
 ## [1.17.0] - 2026-12-27
 
 ### Insights

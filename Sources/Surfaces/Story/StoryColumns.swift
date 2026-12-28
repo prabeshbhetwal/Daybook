@@ -89,7 +89,7 @@ struct StoryHeadline: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: StoryStyle.headlineMeasure, alignment: .leading)
             if !facts.isEmpty {
-                Text(facts.joined(separator: "  ·  "))
+                Text(durations: facts.joined(separator: "  ·  "))
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
@@ -142,7 +142,7 @@ struct ProjectedDayStoryColumn: View {
     @ObservedObject var store: SessionStore
     let projection: StoryDayProjection
     let context: DayStoryContext
-    /// History reads the day: no Start again, Remove, Pause or Stop.
+    /// History reads the day: no Start again, Pause or Stop.
     var isHistory = false
     var nameSuggester: NameSuggester? = nil
     var settings: SettingsModel? = nil
@@ -171,7 +171,7 @@ struct ProjectedDayStoryColumn: View {
                                                 hasMacAccount: store.macAccount(on: projection.date) != nil,
                                                 isExplained: { store.gapAnatomy(of: $0).isExplained })
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
-            if let note = projection.integrityNote { IntegrityNotice(note) }
+            if let note = projection.integrityNote { IntegrityNotice(note, isInformation: true) }
             if !store.isTrackingEnabled, Calendar.current.isDateInToday(projection.date) {
                 // Sessions are still logged, but nothing says which apps they
                 // were in. Said here, once, rather than left to be inferred
@@ -190,7 +190,7 @@ struct ProjectedDayStoryColumn: View {
             if context == .main {
                 dayMasthead(expandable: expandable)
             } else if !facts.isEmpty {
-                Text(facts.joined(separator: "  ·  "))
+                Text(durations: facts.joined(separator: "  ·  "))
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
@@ -202,7 +202,7 @@ struct ProjectedDayStoryColumn: View {
                         .font(Tokens.Typography.body)
                         .fixedSize(horizontal: false, vertical: true)
                     if let openSettingsSection {
-                        Button("Review automation") { openSettingsSection(.activities) }
+                        Button("Review Automation") { openSettingsSection(.activities) }
                             .buttonStyle(StoryLinkStyle())
                     }
                 }

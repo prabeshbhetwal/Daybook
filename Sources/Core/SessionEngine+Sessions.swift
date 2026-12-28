@@ -8,20 +8,19 @@ extension SessionEngine {
     /// that restore could not tell from one too short to be written.
     func archiveCurrentSession(endingAt endMoment: Date? = nil, alongside rest: SessionRecord? = nil) -> Bool {
         guard state != .idle else { return true }
+        leaveOutTripUnderWay(until: endMoment)
         // A start immediately followed by a stop is a misclick, not a session.
         // Nine such records sit in the shipped archive inflating the day's
         // session count and the quick-start tallies.
-        // If a second absence outgrew `longAwayCap` while awaiting a decision,
-        // hold it here first so Stop or Reset ends the stretch where it began.
-        if isAwaitingCorrection { holdSecondAbsence() }
-        // A question held at a second absence past the cap — or an unattended
-        // pause / open absence already past `longAwayCap` (e.g. overnight Step
-        // Away or Pause with the ticker stopped) — already stopped the stretch
-        // where the user left; Stop, Start, or Reset must not stretch it to now.
+        // A second absence past the cap behind a waiting question — or an
+        // unattended pause / open absence already past `longAwayCap` (e.g.
+        // overnight Step Away or Pause with the ticker stopped) — already
+        // stopped the stretch where the user left; Stop, Start, or Reset must
+        // not stretch it to now.
         // Likewise, a declared hand-off past its unattended limit stops at the
         // limit so overflow is never silently credited to the "You" lane.
         let held: Date? = {
-            if isAwaitingCorrection { return pauseStartDate }
+            if isAwaitingCorrection { return secondAbsenceOutgrewCap() }
             if absenceOutgrewCap(), let began = pauseStartDate {
                 return awayInterval.map { min(began, max(pauseFloor, $0.start)) } ?? began
             }
@@ -58,9 +57,13 @@ extension SessionEngine {
                                      pausedSpans: trustedPausedSpans(until: end),
                                      agentSpans: agentSpansSoFar(until: end)).stamped(activeProvenance)
         let additions = (record.map { [$0] } ?? []) + (rest.map { [$0] } ?? [])
-        if decisionHistory.requiresTerminalCheckpoint || awayDecisions.contains(where: {
-            $0.creditedSeconds > 0 && $0.threadID == activeThreadID && $0.sessionStart == sessionStartDate
-        }) || !archive.capacityRetirements(adding: additions).isEmpty {
+        let owned = awayDecisions.filter { $0.threadID == activeThreadID && $0.sessionStart == sessionStartDate }
+        // An unanswered question goes down with its stretch, so a kill between
+        // the record and the state keeps both. A journal this build cannot
+        // write must not refuse the ending for it.
+        if decisionHistory.requiresTerminalCheckpoint || owned.contains(where: { $0.creditedSeconds > 0 })
+            || (decisionHistory.error == nil && owned.contains(where: { !$0.isResolved }))
+            || !archive.capacityRetirements(adding: additions).isEmpty {
             let before = snapshot()
             linkCreditRecords(additions)
             // End owns this idle checkpoint, including uncredited endings that
@@ -155,7 +158,7 @@ extension SessionEngine {
                isAuto: Bool = false, nameByApp: Bool = false) -> Bool {
         if state != .idle, !stop() { return false }
         activeWorkType = workType
-        activeDetectedApp = currentAppBundleID
+        activeDetectedApp = recordableApp
         activeThreadID = threadID
         activeIsAuto = isAuto
         activeAutomaticAction = nil
@@ -202,7 +205,7 @@ extension SessionEngine {
             return false
         }
         activeWorkType = action.workType
-        activeDetectedApp = currentAppBundleID
+        activeDetectedApp = recordableApp
         let continued = continuedThread(for: action, at: evidence.start)
         activeThreadID = continued ?? UUID()
         activeThreadWasContinued = continued != nil

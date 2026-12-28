@@ -410,15 +410,10 @@ struct StorySessionControl: View {
                     ClockText(seconds: clock.elapsed)
                         .font(Tokens.Typography.label)
                         .foregroundStyle(StoryStyle.focus)
-                    if store.pendingAway != nil {
-                        Divider().frame(height: 12.zoomed)
-                        Text("Review away")
-                            .font(Tokens.Typography.body)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                    } else if store.isPaused {
+                    if store.sessionStatus != .running {
                         // A dimmer dot was the only sign the clock had stopped.
                         Divider().frame(height: 12.zoomed)
-                        Text("Paused")
+                        Text(store.sessionStatus.words)
                             .font(Tokens.Typography.body)
                             .foregroundStyle(StoryStyle.supportingInk)
                     }
@@ -435,8 +430,7 @@ struct StorySessionControl: View {
             .focused(focus, equals: .session)
             .help(liveHelp)
             .accessibilityLabel("Session, \(Tokens.spokenElapsed(clock.elapsed)), "
-                                + (store.pendingAway != nil ? "away question waiting"
-                                   : store.isPaused ? "paused" : "running"))
+                                + store.sessionStatus.words.lowercased())
             .accessibilityAddTraits(.updatesFrequently)
             .accessibilityHint("Open session controls, including pause, resume and end")
         }

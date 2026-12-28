@@ -16,11 +16,11 @@ final class AwayPrompter {
     private lazy var full = AwayFullPrompt(onAnswer: { [weak self] in self?.answer($0) ?? false },
                                            onReason: { [weak self] in self?.answer(.tookBreak, label: $0) ?? false },
                                            onRetry: { [weak self] in self?.retry() },
-                                           onLater: { [weak self] in self?.dismiss() })
+                                           onLater: { [weak self] in self?.putOff() })
     private var subscription: AnyCancellable?
     private var liveUpdateSubscription: AnyCancellable?
-    private var wasPending = false
-    private var presentedID: UUID?
+    private var memory = AwayPromptMemory()
+    private var presentedID: UUID? { memory.presentedID }
     private var presentedTier: AwayPromptTier?
     private var isPreview = false
 
@@ -40,16 +40,14 @@ final class AwayPrompter {
             .sink { [weak self] pending in
                 guard let self else { return }
                 if let away = pending {
-                    let currentID = self.store.engine.pendingDecisionID
-                    if !self.wasPending || (currentID != nil && currentID != self.presentedID) {
+                    if self.memory.published(self.store.engine.pendingDecisionID) {
                         self.present(away: away)
                         self.playHaptic(.awayQuestion)
                     } else {
                         self.refreshVisiblePrompt()
                     }
-                    self.wasPending = true
                 } else {
-                    self.wasPending = false
+                    self.memory.cleared()
                     self.dismiss()
                 }
             }
@@ -69,7 +67,6 @@ final class AwayPrompter {
         guard let away = store.pendingAway else { return }
         present(away: away, takesFocus: false)
         playHaptic(.awayQuestion)
-        wasPending = true
     }
 
     private func refreshVisiblePrompt() {
@@ -88,9 +85,10 @@ final class AwayPrompter {
     private func present(away: TimeInterval, takesFocus: Bool = false) {
         let range = store.pendingAwayRange
         let note = store.continuationNote
-        let tier = AwayPromptTier.tier(forAbsence: away, fullPromptAfter: fullPromptAfter())
+        let id = store.engine.pendingDecisionID
+        let tier = memory.tier(for: id, away: away, fullPromptAfter: fullPromptAfter(), asked: takesFocus)
         isPreview = false
-        presentedID = store.engine.pendingDecisionID
+        memory.presented(id)
         presentedTier = tier
         switch tier {
         case .quick:
@@ -117,7 +115,6 @@ final class AwayPrompter {
     func presentPendingDecision() -> Bool {
         guard let away = store.pendingAway else { return false }
         present(away: away, takesFocus: true)
-        wasPending = true
         return true
     }
 
@@ -163,10 +160,16 @@ final class AwayPrompter {
         }
     }
 
+    /// Later, Escape or a click beside the full prompt.
+    private func putOff() {
+        memory.putOff()
+        dismiss()
+    }
+
     func dismiss() {
         quick.dismiss()
         full.dismiss()
-        presentedID = nil
+        memory.dismissed()
         presentedTier = nil
         isPreview = false
     }
@@ -180,7 +183,7 @@ final class AwayPrompter {
         let range = (start: now.addingTimeInterval(-6 * 60), end: now)
         let note = "Not counted. Focus session continues, 5h 59m so far."
         isPreview = true
-        presentedID = nil
+        memory.dismissed()
         presentedTier = tier
         switch tier {
         case .quick: quick.show(away: 6 * 60, range: range, note: note)

@@ -54,11 +54,16 @@ extension SessionEngine {
         if let metadata = decisionHistory.metadata, metadata.generation >= (snapshot.correctionGeneration ?? 0) {
             snapshot = metadata.applying(to: snapshot)
         }
+        // A state saved while apps were recorded, by an earlier version or before the setting was turned off,
+        // is written again without them.
+        let namesApp = !store.isUsageTrackingEnabled && [snapshot.pauseBundleID, snapshot.lastAppBundleID,
+                                                         snapshot.activeDetectedApp].contains { $0 != nil }
+        if namesApp { snapshot.pauseBundleID = nil }
         store.sessionName = snapshot.name
         sessionStartDate = snapshot.sessionStart
         totalPausedDuration = snapshot.totalPaused
         pausedSpans = snapshot.pausedSpans ?? []
-        lastAgentAppSeenAt = nil
+        agentAppsSeenAt = [:]
         let declaredApp = snapshot.agentSpans?.last(where: \.isDeclared)?.app
         restoreAgentSpans(snapshot.agentSpans, savedAt: snapshot.savedAt)
         restoreHandOff(snapshot.kind == .running ? snapshot.handOffSince : nil,
@@ -75,7 +80,7 @@ extension SessionEngine {
         activeRecordID = snapshot.activeRecordID ?? legacyActiveRecordID(for: snapshot,
             pendingDecisionID: original.pendingDecisionID)
         activeWorkType = snapshot.activeWorkType ?? .deepWork
-        activeDetectedApp = snapshot.activeDetectedApp
+        activeDetectedApp = store.isUsageTrackingEnabled ? snapshot.activeDetectedApp : nil
         activeIsAuto = snapshot.isAuto ?? false
         activeAutomaticAction = snapshot.automaticActivityAction
         activeProvenance = snapshot.provenance ?? .legacy(isAuto: activeIsAuto, action: activeAutomaticAction)
@@ -146,7 +151,10 @@ extension SessionEngine {
         // write, and the write, except that a break app or a video the user
         // was present for says nothing about when they left. The work stopped
         // where any pause began.
-        let presentWhilePaused = snapshot.kind == .paused
+        // A question's own pause is a break app's when it says so; without a
+        // reason it is an absence past the cap that an earlier version held.
+        let questionInBreakApp = snapshot.kind == .awaiting && snapshot.pauseReason == "distractionApp"
+        let presentWhilePaused = questionInBreakApp || snapshot.kind == .paused
             && !Self.pauseMeansNobodyHere(snapshot.restoredPauseReason)
         let absentSince = [presentWhilePaused ? nil : snapshot.pauseStart, snapshot.awayStart, snapshot.savedAt]
             .compactMap { $0 }.min() ?? snapshot.savedAt
@@ -160,13 +168,19 @@ extension SessionEngine {
         // records stand, and its successor is ended after it. Under an
         // incomplete history, `!answerSaved` cannot prove the answer wasn't
         // already recorded, so keep `.awaiting` intact in preferences rather
-        // than tearing it down via `endStretch`.
+        // than tearing it down via `endStretch`. A question ended here stays
+        // on its own day, unanswered, as it would have with the app open.
         let answerSaved = snapshot.kind == .awaiting && archive.records.contains {
             $0.id == snapshot.pendingDecisionID || $0.id == activeRecordID
         }
         if leftPastCap, !answerSaved, !(snapshot.kind == .awaiting && archive.isHistoryIncomplete) {
             shadowAway = snapshot.shadowAway ?? 0
             shadowAwaySpans = snapshot.shadowAwaySpans ?? []
+            if snapshot.kind == .awaiting {
+                state = .awaitingUserDecision(away: snapshot.pendingAway ?? 0, lastApp: snapshot.lastApp)
+                awayReturnedAt = snapshot.awayReturnedAt ?? snapshot.decisionStarted
+                pendingDecisionID = snapshot.pendingDecisionID ?? UUID()
+            }
             endStretch(leftAt: left)
             persist()
             onStateChanged?(state)
@@ -176,7 +190,7 @@ extension SessionEngine {
         switch snapshot.kind {
         case .idle:
             state = .idle
-            if receiptReconciled { persist() }
+            if receiptReconciled || namesApp { persist() }
             return
         case .paused:
             let restoredReason = snapshot.restoredPauseReason
@@ -207,7 +221,7 @@ extension SessionEngine {
                 awayInterval = (start: snapshot.savedAt, trigger: snapshot.awayTrigger ?? .screenLock)
             }
             state = .paused(reason: restoredReason)
-            if receiptReconciled || awayAtLaunch { persist() }
+            if receiptReconciled || awayAtLaunch || namesApp { persist() }
             return
         case .awaiting:
             // The app was not running, so none of this gap was observed work.
@@ -220,11 +234,17 @@ extension SessionEngine {
             // settled here too, onto the session that lived through them —
             // `apply` would otherwise hand it to a successor that starts after
             // they happened and whose span cannot contain them.
-            // A question held at a second absence past the cap stopped the
-            // stretch at its `pauseStart`; the gap runs from there instead.
-            let gapStart = snapshot.pauseStart ?? snapshot.awayStart ?? snapshot.savedAt
+            // An earlier version held a second absence past the cap in
+            // `pauseStart`; the gap runs from there instead.
+            let gapStart = [snapshot.pauseStart, snapshot.awayStart].compactMap { $0 }.min() ?? snapshot.savedAt
             let priorShadow = snapshot.shadowAway ?? 0
-            if snapshot.awayStart != nil || snapshot.pauseStart != nil {
+            // A break app had already stopped the clock, so its pause goes on
+            // across the gap until a work app is in front.
+            let staysInBreakApp = questionInBreakApp && !leftPastCap
+            if staysInBreakApp {
+                shadowAway = priorShadow
+                shadowAwaySpans = snapshot.shadowAwaySpans ?? []
+            } else if snapshot.awayStart != nil || snapshot.pauseStart != nil {
                 if let savedSpans = snapshot.shadowAwaySpans {
                     shadowAway = priorShadow
                     shadowAwaySpans = savedSpans
@@ -245,7 +265,7 @@ extension SessionEngine {
                 totalPausedDuration += interval(from: gapStart)
                 addPausedSpan(gapStart, now())
             }
-            pauseStartDate = nil
+            pauseStartDate = staysInBreakApp ? gapStart : nil
             // `?? 0`, never the threshold: `.mergeTime` subtracts this from the
             // paused total, and a fabricated value would subtract time that was
             // never added — inventing work out of a missing field.
@@ -266,6 +286,7 @@ extension SessionEngine {
             // A completed initial break may already be in the archive while
             // the last preference snapshot still describes its pending card.
             // Replay only that proven answer; stable effect IDs prevent inserts.
+            let queued = shadowAwaySpans
             if let id = pendingDecisionID, let range = pendingAwayRange,
                let recordedBreak = archive.records.first(where: { $0.id == id }),
                recordedBreak.workType == .breakTime, recordedBreak.threadID == id,
@@ -284,6 +305,7 @@ extension SessionEngine {
                 // The replayed successor began at the return and was left with
                 // the app. Its gap, banked above, becomes the closing pause.
                 totalPausedDuration = max(0, totalPausedDuration - interval(from: left))
+                keepQueuedQuestions(queued, until: left)
                 endStretch(leftAt: left)
             }
         case .running:

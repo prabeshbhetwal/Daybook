@@ -132,6 +132,7 @@ struct SettingsView: View {
             selectedHitIndex = 0
             showAllSearchHits = false
         }
+        .announcesChanges(to: trimmedQuery.isEmpty ? nil : SettingsSearchResultsView.spokenCount(hits.count))
         .onChange(of: navigation.settingsSearchFocusRequest) { _, _ in
             searchFocused = true
         }

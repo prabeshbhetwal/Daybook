@@ -12,6 +12,7 @@ enum GoalDayResults {
     ///   - appUse: all recorded foreground time, by bundle id.
     ///   - purposeUse: the same time by purpose raw value (`DailyGoalList.purposeUse`).
     ///   - unreadUse: time in apps whose purpose is unknown (`DailyGoalList.unreadUse`).
+    ///   - day: a day in the past is judged by the rule each category had on it; nil reads today's.
     ///   - focusByPurpose: focus with app use recorded, by purpose raw value, in any focus session
     ///     (`DailyGoalList.focusByPurpose`): what an activity target counts.
     static func judge(_ items: [DailyGoalItem], credit: [String: TimeInterval],
@@ -19,12 +20,13 @@ enum GoalDayResults {
                       purposeUse: [String: TimeInterval] = [:],
                       unreadUse: TimeInterval = 0,
                       focusByPurpose: [String: TimeInterval] = [:],
-                      hasAppEvidence: Bool = true) -> [DailyGoalResult] {
+                      hasAppEvidence: Bool = true, day: Date? = nil) -> [DailyGoalResult] {
         let minutes = { (DurationText.wholeSeconds($0) ?? 0) / 60 }
+        let appUse = DailyGoalList.useByApp(appUse.map { ($0.key, $0.value) })
         return DailyGoalList.usable(items).compactMap { item in
             // A paused goal is recorded as paused, so the day is known to have skipped it. So is one on a category
             // set not to count toward focus: nothing could fill it, and it is judged again once the category counts.
-            if item.isPaused || countsNothing(item.target) {
+            if item.isPaused || countsNothing(item.target, on: day) {
                 return DailyGoalResult(goalID: item.id, target: item.target, kind: item.kind,
                                        amount: item.seconds, counted: 0, met: false, paused: true)
             }
@@ -35,7 +37,7 @@ enum GoalDayResults {
                                        amount: item.seconds, counted: counted,
                                        met: minutes(counted) >= minutes(item.seconds))
             case .app(let id) where item.kind == .limit:
-                let counted = appUse[id] ?? 0
+                let counted = appUse[DailyGoalList.appKey(id)] ?? 0
                 if !hasAppEvidence {
                     return DailyGoalResult(goalID: item.id, target: item.target, kind: item.kind,
                                            amount: item.seconds, counted: 0, met: false, unjudged: true)
@@ -69,9 +71,46 @@ enum GoalDayResults {
     }
 
     /// A category set not to count toward focus: no time can fill a goal on it.
-    private static func countsNothing(_ target: DailyGoalTarget) -> Bool {
-        if case .category(let id) = target { return !WorkType(rawValue: id).countsAsFocus }
-        return false
+    private static func countsNothing(_ target: DailyGoalTarget, on day: Date?) -> Bool {
+        guard case .category(let id) = target else { return false }
+        let type = WorkType(rawValue: id)
+        return !(day.map(type.countsAsFocus(on:)) ?? type.countsAsFocus)
+    }
+
+    /// `results` with every app limit that was read as unused, because the app's name was spelled in another
+    /// case than the limit's, judged on what was recorded. Nil when none was. Only those limits change.
+    static func correctingAppLimits(_ results: [DailyGoalResult],
+                                    appUse: [String: TimeInterval]) -> [DailyGoalResult]? {
+        let minutes = { (DurationText.wholeSeconds($0) ?? 0) / 60 }
+        let used = DailyGoalList.useByApp(appUse.map { ($0.key, $0.value) })
+        let corrected = results.map { result -> DailyGoalResult in
+            guard case .app(let id) = result.target, result.kind == .limit,
+                  result.paused != true, result.unjudged != true else { return result }
+            let counted = used[DailyGoalList.appKey(id)] ?? 0
+            guard counted > (appUse[id] ?? 0), counted > result.counted else { return result }
+            return DailyGoalResult(goalID: result.goalID, target: result.target, kind: result.kind,
+                                   amount: result.amount, counted: counted,
+                                   met: minutes(counted) <= minutes(result.amount))
+        }
+        return corrected == results ? nil : corrected
+    }
+
+    /// `results` after an answer about time away added focus to the day, or took it back: each focus target it
+    /// moved, counted and judged again at its own amount. Nil when it moved none. Limits, paused goals and
+    /// unjudged ones stay as they were.
+    static func movingFocus(in results: [DailyGoalResult], from before: [DailyGoalTarget: TimeInterval],
+                            to after: [DailyGoalTarget: TimeInterval]) -> [DailyGoalResult]? {
+        let minutes = { (DurationText.wholeSeconds($0) ?? 0) / 60 }
+        let moved = results.map { result -> DailyGoalResult in
+            let change = (after[result.target] ?? 0) - (before[result.target] ?? 0)
+            guard result.kind == .target, result.paused != true, result.unjudged != true,
+                  abs(change) >= 1 else { return result }
+            let counted = max(0, result.counted + change)
+            return DailyGoalResult(goalID: result.goalID, target: result.target, kind: result.kind,
+                                   amount: result.amount, counted: counted,
+                                   met: minutes(counted) >= minutes(result.amount))
+        }
+        return moved == results ? nil : moved
     }
 
     /// The results to record for a closed day, from the goals that stood on it.
@@ -82,11 +121,12 @@ enum GoalDayResults {
                       appUse: [String: TimeInterval],
                       purposeUse: [String: TimeInterval] = [:],
                       unreadUse: TimeInterval = 0,
-                      focusByPurpose: [String: TimeInterval] = [:]) -> [DailyGoalResult]? {
+                      focusByPurpose: [String: TimeInterval] = [:],
+                      day: Date? = nil) -> [DailyGoalResult]? {
         let hasAppEvidence = appUse.values.contains(where: { $0 > 0 })
         guard hasAppEvidence || credit.values.contains(where: { $0 > 0 }) else { return nil }
         let results = judge(goals, credit: credit, appUse: appUse, purposeUse: purposeUse, unreadUse: unreadUse,
-                            focusByPurpose: focusByPurpose, hasAppEvidence: hasAppEvidence)
+                            focusByPurpose: focusByPurpose, hasAppEvidence: hasAppEvidence, day: day)
         return results.isEmpty ? nil : results
     }
 
@@ -97,22 +137,53 @@ enum GoalDayResults {
         return !counted.isEmpty && counted.allSatisfy { $0.met && $0.unjudged != true }
     }
 
-    /// The longest run of consecutive calendar days among `days`.
-    static func longestRun(_ days: [Date], calendar: Calendar) -> Int {
+    /// The longest run of consecutive calendar days among `days`. A day between
+    /// two of them that `passes` neither adds to the run nor breaks it.
+    static func longestRun(_ days: [Date], calendar: Calendar,
+                           passes: (Date) -> Bool = { _ in false }) -> Int {
         let sorted = Set(days.map { calendar.startOfDay(for: $0) }).sorted()
         var best = 0, run = 0
         var previous: Date?
         for day in sorted {
-            if let previous, let next = calendar.date(byAdding: .day, value: 1, to: previous),
-               calendar.isDate(next, inSameDayAs: day) {
-                run += 1
-            } else {
-                run = 1
+            var expected = previous.flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }
+            while let gap = expected, gap < day, !calendar.isDate(gap, inSameDayAs: day), passes(gap) {
+                expected = calendar.date(byAdding: .day, value: 1, to: gap)
             }
+            run = expected.map { calendar.isDate($0, inSameDayAs: day) } == true ? run + 1 : 1
             best = max(best, run)
             previous = day
         }
         return best
+    }
+
+    /// The days focus was worked on, to tell a day off from a missed one. A session ending as a day begins,
+    /// or paused through its part of one, worked nothing on it.
+    static func focusDays(_ records: [SessionRecord], calendar: Calendar) -> Set<Date> {
+        var days = Set<Date>()
+        for record in records where record.countsAsFocus && record.workSeconds > 0 {
+            var day = calendar.startOfDay(for: record.start)
+            guard calendar.startOfDay(for: record.end) > day else { days.insert(day); continue }
+            var steps = 0
+            while day < record.end, steps < HistoryStats.maximumCalendarDaysPerRecord {
+                steps += 1
+                if let bounds = SessionRecord.dayBounds(day, calendar: calendar),
+                   record.workSeconds(in: (start: bounds.start, end: bounds.end)) > 0 { days.insert(day) }
+                guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                day = calendar.startOfDay(for: next)
+            }
+        }
+        return days
+    }
+
+    /// Whether `day` is one the person regularly takes off: no focus on it, and
+    /// none on the same weekday the week before, by when focus had been
+    /// recorded. It reads only what came before the day, so a day off stays one.
+    static func isDayOff(_ day: Date, focusDays: Set<Date>, calendar: Calendar) -> Bool {
+        let day = calendar.startOfDay(for: day)
+        guard let first = focusDays.min(), !focusDays.contains(day),
+              let weekBefore = calendar.date(byAdding: .day, value: -7, to: day) else { return false }
+        let before = calendar.startOfDay(for: weekBefore)
+        return before >= first && !focusDays.contains(before)
     }
 
     static let goalRunTarget = 5
@@ -122,9 +193,11 @@ enum GoalDayResults {
     /// award keeps it after it is paused or deleted: awards are read from the
     /// recorded days, with each goal's own recorded target. A goal not yet
     /// earned shows its progress only while it is in use. Never stored: a day with
-    /// no record is a gap.
+    /// no record is a gap. In a perfect week a day off is passed over unless a
+    /// limit was broken on it, so someone who works chosen weekdays can earn it.
     static func awards(results: [String: [DailyGoalResult]], items: [DailyGoalItem],
                        dailyGoalMet: ((Date) -> Bool)? = nil,
+                       isDayOff: (Date) -> Bool = { _ in false },
                        name: (DailyGoalTarget) -> String, calendar: Calendar) -> [Award] {
         let perfectDays = results.compactMap { key, value -> Date? in
             guard isPerfect(value),
@@ -132,12 +205,16 @@ enum GoalDayResults {
                   dailyGoalMet?(day) ?? true else { return nil }
             return day
         }
-        let perfect = longestRun(perfectDays, calendar: calendar)
+        let perfect = longestRun(perfectDays, calendar: calendar) { day in
+            isDayOff(day) && !(results[DailyGoalList.dayKey(day, calendar: calendar)] ?? []).contains {
+                $0.kind == .limit && !$0.met && $0.paused != true && $0.unjudged != true
+            }
+        }
         var awards = [Award(id: "perfect-week", title: "Perfect week",
                             detail: perfect >= perfectWeekTarget ? "\(perfect) perfect days in a row"
                                                                  : "\(perfect) of \(perfectWeekTarget) days",
                             method: "Seven days in a row on which every goal was met or kept, from the days "
-                                  + "Daybook has recorded goals for.",
+                                  + "Daybook has recorded goals for. A weekday you usually take off is passed over.",
                             symbolName: "checkmark.seal", paletteRank: 0, isEarned: perfect >= perfectWeekTarget)]
         // Every goal that has a recorded day, in the order it first appears, plus those in use.
         var known: [UUID: (target: DailyGoalTarget, kind: DailyGoalKind)] = [:]

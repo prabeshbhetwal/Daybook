@@ -11,9 +11,10 @@ struct ProcessInfoLite: Equatable {
 /// Names the app a process works for, so a browser's helper that holds the screen awake
 /// reads as the browser and nothing else reads as one.
 enum OwningApp {
-    private static let maxParents = 4
+    /// Browser and Electron helpers sit a few processes under their app.
+    private static let maxParents = 16
 
-    /// Itself if a regular app; else the nearest regular ancestor within 4 parents; else the
+    /// Itself if a regular app; else the nearest regular ancestor within 16 parents; else the
     /// running regular app whose bundle id is the longest dot-separated prefix of this one's
     /// (com.google.Chrome.helper → com.google.Chrome); else nil.
     static func resolve(_ process: ProcessInfoLite, lookup: (Int32) -> ProcessInfoLite?,

@@ -146,7 +146,7 @@ private struct MASAgentHistoryCleanupPanel: View {
                             Button("Clear Agent History…") {
                                 agentActivity.requestClearRecordedActivity()
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.zoomedBordered)
                             .disabled(!canClear)
                             .accessibilityHint("Asks before deleting locally recorded agent work and wait intervals without affecting your focus sessions")
                         }
@@ -228,6 +228,9 @@ private struct AgentAdaptersPanel: View {
                 "Watch AI coding tools",
                 detail: agentActivity.masterStatusText,
                 isOn: masterBinding)
+            ForEach(agentActivity.failedDisconnects) { descriptor in
+                failedDisconnectRow(descriptor)
+            }
 
             if agentActivity.isMasterEnabled {
                 groups.rowDivider
@@ -237,7 +240,7 @@ private struct AgentAdaptersPanel: View {
                     Button("Choose Tools…") {
                         agentActivity.beginSetup(purpose: .chooseTools, from: .settings)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .accessibilityHint("Choose which AI coding tools Daybook connects to automatically")
                 }
 
@@ -294,7 +297,7 @@ private struct AgentAdaptersPanel: View {
                             Button("Clear Agent History…") {
                                 agentActivity.requestClearRecordedActivity()
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.zoomedBordered)
                             .disabled(!canClear)
                             .accessibilityHint("Asks before deleting locally recorded AI tool work and wait intervals without affecting your coding history")
                         }
@@ -356,7 +359,7 @@ private struct AgentAdaptersPanel: View {
                     get: { agentActivity.isAdapterEnabled(descriptor.id) },
                     set: { enabled in
                         if !enabled {
-                            disconnectTool(descriptor)
+                            agentActivity.disconnect(descriptor.id)
                         }
                     }
                 ))
@@ -377,12 +380,18 @@ private struct AgentAdaptersPanel: View {
         }
     }
 
-    private func disconnectTool(_ descriptor: AgentAdapterDescriptor) {
-        if descriptor.supportsAutomaticSetup {
-            _ = agentActivity.installer?.uninstall(adapterID: descriptor.id)
+    /// A tool that is off here but still holds Daybook's entry.
+    private func failedDisconnectRow(_ descriptor: AgentAdapterDescriptor) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
+            Text("\(descriptor.plainTitle): \(agentActivity.installErrors[descriptor.id] ?? "")")
+                .font(Tokens.Typography.caption)
+                .foregroundStyle(StoryStyle.attentionInk)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Tokens.Space.s)
+            Button("Try Again") { agentActivity.disconnect(descriptor.id) }
+                .buttonStyle(StoryLinkStyle())
+                .help("Remove Daybook’s entry from \(descriptor.plainTitle) again")
         }
-        agentActivity.setAdapterEnabled(false, id: descriptor.id)
-        agentActivity.refreshDetectedTools()
     }
 
     private func manualToolRow(_ descriptor: AgentAdapterDescriptor) -> some View {
@@ -423,7 +432,7 @@ private struct AgentAdaptersPanel: View {
                     agentActivity.copyManualCommand(for: descriptor.id)
                     copiedAdapterID = descriptor.id
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
                 .task(id: copiedAdapterID) {
                     guard copiedAdapterID == descriptor.id else { return }
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -467,7 +476,7 @@ struct OnboardingAgentSetupCard: View {
                     agentActivity.beginSetup(purpose: agentActivity.isMasterEnabled ? .chooseTools : .turnOn,
                                              from: .mainWindow)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
                 .accessibilityHint("Choose which AI coding tools on this Mac Daybook connects to automatically")
                 Spacer(minLength: 0)
             }

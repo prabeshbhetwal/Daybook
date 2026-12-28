@@ -87,8 +87,17 @@ struct HistoryTree: View {
                         // a long day folded stopped where the day had been, below
                         // the end of the list, and the column showed blank.
                         // No animation: it follows the arrow keys, like a file browser.
+                        let session = navigation.historySession
                         DispatchQueue.main.async {
-                            proxy.scrollTo(target, anchor: target.hasPrefix("session-") ? .center : .top)
+                            guard searched != nil, target.hasPrefix("session-"), let session else {
+                                proxy.scrollTo(target, anchor: target.hasPrefix("session-") ? .center : .top)
+                                return
+                            }
+                            // A result's day is built only near the view: bring the
+                            // day there first, then the session's card inside it.
+                            proxy.scrollTo(JournalEntry.dayID(session.day))
+                            proxy.scrollTo(target, anchor: .center)
+                            DispatchQueue.main.async { proxy.scrollTo(target, anchor: .center) }
                         }
                     }
             }
@@ -120,7 +129,8 @@ struct HistoryTree: View {
             // still has a story to tell.
             if let searched, searched.isEmpty, lens?.days.isEmpty ?? true {
                 VStack(spacing: Tokens.Space.m) {
-                    EmptyState("No matching sessions", detail: HistorySearchChips.emptyDetail(store.historyParsedSearch),
+                    EmptyState("No matching sessions", detail: HistorySearchChips.emptyDetail(store.historyParsedSearch,
+                                                                                      runningMatches: store.runningSessionMatchesSearch),
                                icon: "magnifyingglass")
                     Button("Clear all filters") {
                         store.clearHistoryFilters()
@@ -169,7 +179,7 @@ struct HistoryTree: View {
         let line = HistoryRowText.headline(top: store.historyTop(), summary: summary,
                                            calendar: SessionStore.historyCalendar)
         return StoryHeadline(eyebrow: line.eyebrow, sentence: line.sentence, facts: line.facts,
-                             highlight: Tokens.duration(summary.focused))
+                             highlight: line.highlight)
             .padding(.horizontal, HistoryRowLayout.inset)
             .id(HistoryPath.topID)
     }
@@ -206,21 +216,14 @@ struct HistoryTree: View {
     private func handleMove(_ direction: MoveCommandDirection, searched: [JournalEntry]?, lens: HistoryAppLens?) {
         if let searched {
             guard direction == .up || direction == .down else { return }
-            let picks = HistorySearchList.sessionPicks(store: store, entries: searched, lens: lens)
-            guard !picks.isEmpty else { return }
-            let delta = direction == .down ? 1 : -1
             let current: HistorySessionPick? = navigation.historySession ?? {
                 if case .session(let thread, let day) = navigation.historyFocus {
                     return HistorySessionPick(thread: thread, day: day)
                 }
                 return nil
             }()
-            let next: HistorySessionPick
-            if let current, let index = picks.firstIndex(of: current) {
-                next = picks[max(0, min(picks.count - 1, index + delta))]
-            } else {
-                next = delta > 0 ? picks[0] : picks[picks.count - 1]
-            }
+            guard let next = HistorySearchList.pick(after: current, by: direction == .down ? 1 : -1, store: store,
+                                                    entries: searched, lens: lens) else { return }
             navigation.selectHistory(session: next.thread, on: next.day)
             navigation.revealHistory(target: next.scrollID, focus: .session(thread: next.thread, day: next.day))
             if let spoken = Self.spoken(.session(thread: next.thread, day: next.day), store: store,
@@ -246,7 +249,8 @@ struct HistoryTree: View {
             if let pick = navigation.historySession {
                 store.clearHistoryFilters()
                 navigation.openHistory(day: pick.day)
-            } else if let first = HistorySearchList.sessionPicks(store: store, entries: searched, lens: lens).first {
+            } else if let first = HistorySearchList.pick(after: nil, by: 1, store: store,
+                                                            entries: searched, lens: lens) {
                 navigation.selectHistory(session: first.thread, on: first.day)
                 navigation.revealHistory(target: first.scrollID, focus: .session(thread: first.thread, day: first.day))
             }
@@ -353,7 +357,7 @@ struct HistoryTree: View {
                 navigation.focusSessionControls()
             }
             .fixedSize()
-            .accessibilityHint("Returns to the story, with the cursor in the activity field")
+            .accessibilityHint("Returns to Today, with the cursor in the activity field")
         }
         .frame(maxWidth: 520.zoomed, alignment: .leading)
     }

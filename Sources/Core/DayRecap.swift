@@ -12,13 +12,14 @@ struct DayRecap: Equatable {
     struct Delta: Equatable {
         let isAbove: Bool
         let isPartialDay: Bool
-        /// "53m above your typical 9h 26m".
+        /// "53m above your typical 9h 26m logged": the pace beside it is goal
+        /// credit, so the kind of focus is named.
         let text: String
         /// "The median of 13 days with focus in your last 14."
         let detail: String
     }
     struct Peak: Equatable {
-        /// "Afternoon, noon–5 pm".
+        /// "Afternoon, noon – 5 pm".
         let label: String
         let focused: TimeInterval
     }
@@ -46,7 +47,7 @@ struct DayRecap: Equatable {
                 : "The median of \(days) days with focus in your last \(NoteBaseline.days)."
             return Delta(isAbove: difference > 0, isPartialDay: byNow,
                          text: "\(compact(abs(difference))) \(difference > 0 ? "above" : "below") your typical "
-                             + compact(typical) + (byNow ? " by now" : ""),
+                             + compact(typical) + " logged" + (byNow ? " by now" : ""),
                          detail: detail)
         }
     }
@@ -84,14 +85,14 @@ extension NoteDayPart {
         return best
     }
 
-    /// "Afternoon, noon–5 pm".
-    func label(locale: Locale = Locale(identifier: "en_AU")) -> String {
-        func hour(_ hour: Int) -> String { hour == 12 ? "noon" : DateFormats.wholeHour(hour, locale: locale) }
+    /// "Afternoon, noon – 5 pm", on the reader's own clock.
+    func label(locale: Locale = .current) -> String {
+        func hours(_ start: Int, _ end: Int) -> String { DateFormats.wholeHourRange(start, end, locale: locale) }
         switch self {
-        case .morning: return "Morning, \(hour(5))–noon"
-        case .afternoon: return "Afternoon, noon–\(hour(17))"
-        case .evening: return "Evening, \(hour(17))–\(hour(22))"
-        case .night: return "Night, \(hour(22))–\(hour(5))"
+        case .morning: return "Morning, \(hours(5, 12))"
+        case .afternoon: return "Afternoon, \(hours(12, 17))"
+        case .evening: return "Evening, \(hours(17, 22))"
+        case .night: return "Night, \(hours(22, 5))"
         }
     }
 }

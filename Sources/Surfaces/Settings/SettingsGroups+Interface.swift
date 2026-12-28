@@ -55,7 +55,7 @@ extension SettingsGroups {
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text("Interface density")
                         .font(Tokens.Typography.settingsRow)
-                    Text("Choose how tightly rows and cards sit across Story, History and Settings.")
+                    Text("Choose how tightly rows and cards sit across Today, History and Settings.")
                         .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -94,8 +94,8 @@ extension SettingsGroups {
     }
 
     private var storyPanel: some View {
-        SurfacePanel(title: "Story", layout: layout) {
-            toggleRow("Show Story timestamps", isOn: $model.showsTimelineLabels)
+        SurfacePanel(title: "Today", layout: layout) {
+            toggleRow("Show timestamps", isOn: $model.showsTimelineLabels)
             rowDivider
             toggleRow("Expand entry details by default", isOn: $model.expandsEntryDetails)
             rowDivider
@@ -144,9 +144,9 @@ extension SettingsGroups {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .fixedSize()
-                .disabled(!model.hapticsEnabled)
                 .accessibilityLabel("Strength")
             }
+            .disabled(!model.hapticsEnabled)
             rowDivider
             preferenceRow("Style", detail: "Pattern for break reminders and notices.") {
                 Picker("Style", selection: $model.hapticStyle) {
@@ -157,9 +157,9 @@ extension SettingsGroups {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .fixedSize()
-                .disabled(!model.hapticsEnabled)
                 .accessibilityLabel("Style")
             }
+            .disabled(!model.hapticsEnabled)
             rowDivider
             preferenceRow("Length", detail: "How long break and notice cues repeat.") {
                 Picker("Length", selection: $model.hapticDuration) {
@@ -170,9 +170,9 @@ extension SettingsGroups {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .fixedSize()
-                .disabled(!model.hapticsEnabled)
                 .accessibilityLabel("Length")
             }
+            .disabled(!model.hapticsEnabled)
             rowDivider
             preferenceRow("Try haptic feedback", detail: hapticTryDetail) {
                 Group {
@@ -185,7 +185,7 @@ extension SettingsGroups {
                             isTryingHaptics = false
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.zoomedBordered)
                     .disabled(!model.hapticsEnabled || isTryingHaptics)
                 }
                 .help(model.hapticsEnabled ? "Plays a sample haptic pulse now." : "Turn on Haptic feedback above first.")

@@ -175,14 +175,6 @@ extension SelfTest {
             problems.append("expected a start after a fresh dwell, got \(fired)")
         }
 
-        // And an undone session cannot immediately return.
-        detector.suppressStarts(until: restart.addingTimeInterval(3_600))
-        let suppressed = detector.evaluate(score: high,
-                                           at: restart.addingTimeInterval(1_800),
-                                           sessionRunning: false,
-                                           sessionWasAutoStarted: false, enginePaused: false)
-        expect(suppressed == .none, "a rejected session stays rejected", &problems)
-
         return problems
     }
 

@@ -38,7 +38,7 @@ struct StoryDecisionRow: View {
                 Text("How should this stretch be recorded?")
                     .font(Tokens.Typography.rowTitle)
                     .accessibilityAddTraits(.isHeader)
-                Text("\(Tokens.timeRange(range.start, range.end)) · \(Tokens.preciseDuration(range.duration)) is not counted. Later work is unchanged.")
+                Text(durations: "\(Tokens.timeRange(range.start, range.end)) · \(Tokens.preciseDuration(range.duration)) is not counted. Later work is unchanged.")
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
                 ChipFlow(spacing: Tokens.Space.s) {
@@ -95,15 +95,18 @@ struct StorySavedActionRow: View {
             HStack(spacing: 10.zoomed) {
                 Image(systemName: "checkmark").font(Tokens.Typography.label)
                     .foregroundStyle(StoryStyle.successInk)
+                // A long name gives way in the middle: both ends say what changed.
                 Text(title).font(Tokens.Typography.label)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                     .help(title)
-                Text(when)
+                Text(durations: when)
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                     .lineLimit(1)
+                    .fixedSize()
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title), \(when)")
+            .accessibilityLabel(DurationText.spoken(in: "\(title), \(when)"))
             Spacer(minLength: Tokens.Space.s)
             Button("Undo", action: undo)
                 .buttonStyle(StoryLinkStyle())
@@ -112,7 +115,7 @@ struct StorySavedActionRow: View {
                 .frame(minWidth: 36.zoomed, minHeight: AccessibilityMetrics.minimumTargetSize)
                 .disabled(undoBlockReason != nil)
                 .help(undoBlockReason ?? scopeNote ?? "Reverts only this action; later work is unchanged.")
-                .accessibilityLabel("Undo \(title.lowercased())")
+                .accessibilityLabel("Undo: \(title)")
                 .accessibilityHint(undoBlockReason ?? scopeNote ?? "Reverts only this action; later work is unchanged.")
           }
           if let scopeNote {

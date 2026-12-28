@@ -12,7 +12,7 @@ import SwiftUI
 struct YesterdayNotice: View {
     let writer: NoteWriter?
     let place: HistoryPlace
-    /// "1h 30m focus · goal missed · 1 session".
+    /// "1h 30m focus · 1 session", then the goal on a line of its own.
     let figures: String
     let onViewYesterday: (() -> Void)?
     let onDone: () -> Void
@@ -51,6 +51,7 @@ struct YesterdayNotice: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 IconButton(systemImage: "xmark", help: "Dismiss yesterday's recap", action: onDone)
+                    .heldInTitleLine()
             }
             Text(durations: figures)
                 .font(Tokens.Typography.body.monospacedDigit())

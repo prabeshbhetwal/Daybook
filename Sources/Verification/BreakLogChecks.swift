@@ -96,13 +96,13 @@ enum BreakLogChecks: CheckSuite {
         let directory = SelfTest.scratchDirectory()
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appendingPathComponent(BreakLog.fileName)
-        let garbage = Data("not json".utf8)
-        try? garbage.write(to: file)
+        let newer = Data(#"{"version":2,"prompts":[],"days":[]}"#.utf8)
+        try? newer.write(to: file)
         let log = BreakLog(directory: directory)
-        expect(log.recordShown(entry(shown: base)) != nil, "a write over an unreadable log is refused", &problems)
+        expect(log.recordShown(entry(shown: base)) != nil, "a write over a newer version's log is refused", &problems)
         expect(log.noteRhythm(BreakPlan(tiers: [.micro]).snapshot, on: base) != nil,
-               "a rhythm write over an unreadable log is refused", &problems)
-        expect((try? Data(contentsOf: file)) == garbage, "the unreadable file is unchanged", &problems)
+               "a rhythm write over a newer version's log is refused", &problems)
+        expect((try? Data(contentsOf: file)) == newer, "the newer version's file is unchanged", &problems)
         return problems
     }
 }

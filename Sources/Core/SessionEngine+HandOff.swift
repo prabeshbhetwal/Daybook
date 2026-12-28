@@ -14,10 +14,12 @@ extension SessionEngine {
         guard state == .running, store.offersHandOff, handOffSince == nil, agentSpans != nil else { return }
         cancelDwell()
         let moment = now()
+        leaveOutTripUnderWay(until: moment)
         handOffSince = moment
         handOffScreenLocked = false
         handOffUnlockedAt = nil
-        agentSpans?.append(AgentSpan(start: moment, end: moment, since: moment, app: app, declared: true))
+        agentSpans?.append(AgentSpan(start: moment, end: moment, since: moment,
+                                     app: store.isUsageTrackingEnabled ? app : nil, declared: true))
         persist()
         onStateChanged?(state)
     }
@@ -88,9 +90,13 @@ extension SessionEngine {
         onStateChanged?(state)
     }
 
-    private func scheduleBreakDwellIfNeeded() {
-        guard state == .running, awayInterval == nil, let bundleID = currentAppBundleID,
+    /// Starts the break-app dwell for the app already in front, where no
+    /// activation will: after a hand-off, an away answer or a second absence.
+    func scheduleBreakDwellIfNeeded() {
+        guard state == .running || isAwaitingCorrection, !isHandedOff,
+              awayInterval == nil, pauseStartDate == nil, let bundleID = currentAppBundleID,
               categories.category(for: bundleID) == .breakTime else { return }
+        cancelDwell()
         scheduleDwell(for: bundleID)
     }
 
@@ -149,7 +155,7 @@ extension SessionEngine {
         }
         handOffSince = since
         handOffScreenLocked = survivingLock
-        let app = declaredApp ?? agentSpans?.last(where: \.isDeclared)?.app
+        let app = store.isUsageTrackingEnabled ? declaredApp ?? agentSpans?.last(where: \.isDeclared)?.app : nil
         agentSpans?.append(AgentSpan(start: moment, end: moment, since: since, app: app, declared: true))
     }
 }

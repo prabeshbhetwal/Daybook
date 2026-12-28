@@ -52,6 +52,9 @@ struct InsightRow<Content: View>: View {
 
 /// A headline figure: its name, the figure, and one line that gives it scale.
 struct InsightFigure: View {
+    /// The one sign for a figure the record cannot give yet.
+    static let notYet = "Not yet"
+
     let symbol: String
     let title: String
     let value: String
@@ -69,6 +72,8 @@ struct InsightFigure: View {
             .font(Tokens.Typography.label)
             Text(value)
                 .font(Tokens.Typography.figure)
+                .foregroundStyle(value == Self.notYet ? AnyShapeStyle(StoryStyle.supportingInk)
+                                                      : AnyShapeStyle(.primary))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(note)
@@ -76,7 +81,7 @@ struct InsightFigure: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(Tokens.Space.m)
+        .padding(Tokens.Space.l)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(StoryStyle.card, in: shape)
         .overlay(shape.strokeBorder(StoryStyle.line, lineWidth: 1))
@@ -113,7 +118,7 @@ struct DayFocusBars: View {
             HStack(alignment: .bottom, spacing: 3.zoomed) {
                 ForEach(days) { day in
                     ChartColumn(fill: day.seconds > 0 ? StoryStyle.focus.opacity(day.isToday ? 0.45 : 1)
-                                                      : StoryStyle.line,
+                                                      : StoryStyle.emptyMark,
                                 height: max(2.zoomed, height * CGFloat(day.seconds / peak)))
                         .frame(height: height, alignment: .bottom)
                         .contentShape(Rectangle())
@@ -125,10 +130,14 @@ struct DayFocusBars: View {
             }
             .overlay(alignment: .bottom) {
                 if let average {
+                    // An edge of the card's own colour above and below: on a
+                    // tall bar the line alone was under 2:1 in dark mode.
                     Rectangle()
                         .fill(StoryStyle.supportingInk)
                         .frame(height: 1)
-                        .offset(y: -height * CGFloat(min(1, average / peak)))
+                        .padding(.vertical, 1)
+                        .background(StoryStyle.card)
+                        .offset(y: 1 - height * CGFloat(min(1, average / peak)))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -138,13 +147,16 @@ struct DayFocusBars: View {
             }
             HStack(spacing: 3.zoomed) {
                 ForEach(Array(days.enumerated()), id: \.element.id) { index, day in
-                    // A date under each Monday: twenty of them would not fit.
+                    // A date under each week's first day: twenty of them would not fit.
                     let nearEnd = index > days.count - 3
                     Color.clear
                         .frame(maxWidth: .infinity)
                         .frame(height: Tokens.Space.l)
                         .overlay(alignment: nearEnd ? .topTrailing : .topLeading) {
-                            if Self.startsWeek(day, after: index > 0 ? days[index - 1] : nil) {
+                            if Self.startsWeek(day, after: index > 0 ? days[index - 1] : nil, in: days) {
+                                Text(DateFormats.dayMonth(day.date))
+                                    .fixedSize()
+                            } else if index == 0, Self.datesFirstDay(days) {
                                 Text(DateFormats.dayMonth(day.date))
                                     .fixedSize()
                             }
@@ -159,15 +171,29 @@ struct DayFocusBars: View {
         .accessibilityLabel("Focus by working day")
     }
 
+    /// Whether the first bar has room for its date: none of the next two may
+    /// start a week and carry one of its own.
+    static func datesFirstDay(_ days: [WorkPatterns.Charts.Day], calendar: Calendar = .current) -> Bool {
+        !days.isEmpty && !(1..<max(1, min(3, days.count))).contains {
+            startsWeek(days[$0], after: days[$0 - 1], in: days, calendar: calendar)
+        }
+    }
+
     private static func reading(_ day: WorkPatterns.Charts.Day) -> String {
         guard day.seconds > 0 else { return day.isToday ? "No focus yet" : "No focus recorded" }
         return DurationText.compact(day.seconds) + (day.isToday ? " so far" : "")
     }
 
-    /// The days are working days, so a gap of more than one marks a weekend.
-    private static func startsWeek(_ day: WorkPatterns.Charts.Day, after previous: WorkPatterns.Charts.Day?) -> Bool {
+    /// The days are the weekdays the person works, so a week starts where they
+    /// come round again.
+    static func startsWeek(_ day: WorkPatterns.Charts.Day, after previous: WorkPatterns.Charts.Day?,
+                           in days: [WorkPatterns.Charts.Day], calendar: Calendar = .current) -> Bool {
         guard let previous else { return false }
-        return day.date.timeIntervalSince(previous.date) > 36 * 3_600
+        func weekday(_ day: WorkPatterns.Charts.Day) -> Int { calendar.component(.weekday, from: day.date) }
+        let order = WorkPatterns.weekOrder(Set(days.map(weekday)))
+        guard let here = order.firstIndex(of: weekday(day)),
+              let before = order.firstIndex(of: weekday(previous)) else { return false }
+        return here <= before
     }
 }
 
@@ -250,6 +276,11 @@ struct FocusShareRing: View {
                     .inset(by: line / 2)
                     .trim(from: min(slice.from + gap, slice.to), to: max(slice.from, slice.to - gap))
                     .stroke(Self.fill(slice, at: index), lineWidth: line)
+                    .contentShape(Circle()
+                        .inset(by: line / 2)
+                        .trim(from: slice.from, to: slice.to)
+                        .stroke(lineWidth: line))
+                    .timingTip(slice.name, "\(DurationText.compact(slice.seconds)) · \(DurationText.percent(slice.share))")
                     .rotationEffect(.degrees(-90))
             }
             VStack(spacing: 0) {
@@ -273,11 +304,12 @@ struct FocusShareRing: View {
     }
 }
 
-/// Monday to Friday against the clock: the darker the square, the more focus
+/// The working weekdays against the clock: the darker the square, the more focus
 /// that hour of that weekday held.
 struct WeekFocusMap: View {
-    /// Monday first, each with 24 clock hours.
+    /// Each working weekday with 24 clock hours, and the weekdays they are.
     let weekdayHours: [[TimeInterval]]
+    var weekdays: [Int] = [2, 3, 4, 5, 6]
     private static var nameWidth: CGFloat { 30.zoomed }
 
     /// The hours worth drawing, in whole three-hour groups so each hour label
@@ -311,7 +343,7 @@ struct WeekFocusMap: View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             VStack(alignment: .leading, spacing: 3.zoomed) {
                 ForEach(Array(weekdayHours.enumerated()), id: \.offset) { index, seconds in
-                    let name = Self.weekday(index, short: true)
+                    let name = self.name(index, short: true)
                     HStack(spacing: Tokens.Space.s) {
                         Text(name)
                             .font(Tokens.Typography.caption)
@@ -332,7 +364,7 @@ struct WeekFocusMap: View {
                         }
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Self.weekday(index, short: false))
+                    .accessibilityLabel(self.name(index, short: false))
                     .accessibilityValue(DurationText.spoken(in: Self.reading(seconds)))
                     // The hours are on hover for a pointer; VoiceOver reads
                     // them from More Content.
@@ -384,10 +416,15 @@ struct WeekFocusMap: View {
             .joined(separator: ", ")
     }
 
-    /// The name of Monday (0) to Friday (4). 1 January 2001 was a Monday.
-    private static func weekday(_ index: Int, short: Bool) -> String {
+    private func name(_ index: Int, short: Bool) -> String {
+        weekdays.indices.contains(index) ? Self.weekday(weekdays[index], short: short) : ""
+    }
+
+    /// The name of a weekday as `Calendar` numbers it, Sunday being 1.
+    /// 1 January 2001 was a Monday.
+    static func weekday(_ number: Int, short: Bool) -> String {
         DateFormats.localized(short ? "EEE" : "EEEE", in: .gmt)
-            .string(from: Date(timeIntervalSinceReferenceDate: TimeInterval(index) * 86_400))
+            .string(from: Date(timeIntervalSinceReferenceDate: TimeInterval((number + 5) % 7) * 86_400))
     }
 }
 
@@ -406,14 +443,15 @@ struct StretchBars: View {
                     VStack(spacing: Tokens.Space.xs) {
                         Text("\(bin.count)")
                             .font(Tokens.Typography.label.monospacedDigit())
-                        ChartColumn(fill: bin.count == 0 ? StoryStyle.line
+                        ChartColumn(fill: bin.count == 0 ? StoryStyle.emptyMark
                                         : StoryStyle.focus.opacity(median.map(bin.contains) ?? true ? 1 : 0.45),
                                     height: max(2.zoomed, height * CGFloat(bin.count) / CGFloat(peak)))
                     }
+                    .contentShape(Rectangle())
+                    .timingTip(Self.range(bin), Self.count(bin))
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(bin.upperMinutes.map { "\(bin.lowerMinutes) to \($0) minutes" }
-                                        ?? "Over \(bin.lowerMinutes) minutes")
-                    .accessibilityValue(bin.count == 1 ? "1 stretch" : "\(bin.count) stretches")
+                    .accessibilityLabel(Self.range(bin))
+                    .accessibilityValue(Self.count(bin))
                 }
             }
             .overlay(alignment: .bottom) { Rectangle().fill(StoryStyle.line).frame(height: 1) }
@@ -432,6 +470,14 @@ struct StretchBars: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Length of focus stretches")
+    }
+
+    private static func range(_ bin: WorkPatterns.Charts.StretchBin) -> String {
+        bin.upperMinutes.map { "\(bin.lowerMinutes) to \($0) minutes" } ?? "Over \(bin.lowerMinutes) minutes"
+    }
+
+    private static func count(_ bin: WorkPatterns.Charts.StretchBin) -> String {
+        bin.count == 1 ? "1 stretch" : "\(bin.count) stretches"
     }
 }
 
@@ -479,7 +525,7 @@ struct ComparisonBars: View {
                     }
                 }
                 .contentShape(Rectangle())
-                .help(row.detail)
+                .timingTip(row.name, row.detail)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(row.name)
                 .accessibilityValue(DurationText.spoken(in: row.detail))

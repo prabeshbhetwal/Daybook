@@ -115,7 +115,8 @@ enum StoryPresentationChecks {
         let record = SessionRecord(id: identity, name: "Legacy work", workType: .deepWork,
                                    start: start, end: start.addingTimeInterval(600),
                                    workSeconds: 600, threadID: identity)
-        let running = RunningThread(threadID: identity, name: "Legacy work", workType: .deepWork,
+        // The engine gives every running stretch an ID of its own, which its row keeps once it ends.
+        let running = RunningThread(recordID: UUID(), threadID: identity, name: "Legacy work", workType: .deepWork,
                                      start: start.addingTimeInterval(1_200), worked: 600)
         let moments = StoryChronology.build(records: [record], running: running, usage: [], day: day,
                                              now: start.addingTimeInterval(1_800))

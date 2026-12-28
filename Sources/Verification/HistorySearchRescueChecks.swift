@@ -267,7 +267,7 @@ enum HistorySearchRescueChecks: CheckSuite {
             let rows: [(text: String, phrases: [String], keep: [String])] = [
                 ("september zzzz", ["2022"], []),        // would join "september" into a September 2022 chip
                 ("12 zzzz", ["october"], ["12"]),        // would swallow the kept "12" into a date
-                ("Parser the day just before today", ["yesterday"], []),
+                ("Parser the day just gone today", ["yesterday"], []), // would list nothing: no day is both
                 ("last week zzzz", ["last week"], []),   // would repeat a phrase the person typed
             ]
             for row in rows {
@@ -277,6 +277,11 @@ enum HistorySearchRescueChecks: CheckSuite {
                        "“\(row.text)” became “\(f.store.historySearchText)”", &problems)
                 expect(rescue.rescuedTexts.isEmpty, "“\(row.text)” marked \(rescue.rescuedTexts)", &problems)
             }
+            // "before today" is a phrase the person typed, and it holds yesterday: it stays, with no mark.
+            let (beside, _) = press(f, "Parser the day just before today", ["yesterday"], ["Parser"])
+            expect(f.store.historySearchText == "before today yesterday Parser" && beside.rescuedTexts == ["yesterday"],
+                   "beside a typed period the field reads “\(f.store.historySearchText)”, marked \(beside.rescuedTexts)",
+                   &problems)
             let (rescue, _) = press(f, "Parser quarter before last", ["the week before last"], ["Parser"])
             expect(f.store.historySearchText == "the week before last Parser" && rescue.rescuedTexts == ["the week before last"],
                    "a phrase the parser reads alone was not taken: “\(f.store.historySearchText)”", &problems)

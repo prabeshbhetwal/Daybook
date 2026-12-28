@@ -53,9 +53,9 @@ extension SettingsHelpText {
     #if !MAS_BUILD
     static let aiCodingTools: [HelpEntry] = [
         HelpEntry("Watch AI coding tools", """
-            Shows in the menu bar when an AI coding tool is working or waiting for your approval or reply. \
-            Waiting time never adds to or takes away from your own coding time. Turning this off disconnects \
-            every tool cleanly.
+            Shows in the menu bar when an AI coding tool is working or waiting for you. Waiting never changes \
+            your own time. Turning this off takes Daybook’s entry out of every tool, or says which one it \
+            could not change.
             """),
         HelpEntry("Connected tools", """
             Choose Tools lets you pick which coding tools on this Mac Daybook connects to automatically. \
@@ -71,8 +71,9 @@ extension SettingsHelpText {
             Codex, Gemini CLI or Cursor if you prefer manual setup over automatic connection.
             """),
         HelpEntry("Clear Agent History", """
-            Removes locally recorded AI tool work and wait times from this Mac. Your own focus sessions and \
-            coding history stay untouched.
+            Removes what Daybook keeps on this Mac about each tool for 90 days: its name, its times, the \
+            project’s name, and scrambled markers for folders and sessions. Your focus sessions and coding \
+            history stay.
             """)
     ]
     #endif
@@ -140,7 +141,8 @@ extension SettingsHelpText {
     static let eyesAndStretches: [HelpEntry] = [
         HelpEntry("Eyes", """
             Every 20 minutes a small reminder asks you to look at something far away for a moment, to rest \
-            your eyes. It is skipped when a break is close.
+            your eyes. It is skipped when a break is close, and between a break you took and the next one, \
+            so taking breaks does not bring more reminders.
             """),
         HelpEntry("Long-stretch guard", """
             If you keep working a long time without a break, one firmer reminder appears.

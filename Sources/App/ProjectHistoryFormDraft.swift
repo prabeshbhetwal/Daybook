@@ -41,7 +41,8 @@ final class ProjectHistoryFormDraft: ObservableObject, FormDraft {
     func isDirty(projectID: UUID) -> Bool {
         let entry = drafts.draft(for: projectID)
         if Self.hasText(entry.workTitle) || Self.hasText(entry.workDetail)
-            || Self.hasText(entry.note) || Self.hasText(entry.accomplishment) {
+            || Self.hasText(entry.note) || Self.hasText(entry.accomplishment)
+            || [entry.workEdit, entry.noteEdit, entry.accomplishmentEdit].contains(where: { $0?.isChanged == true }) {
             return true
         }
         let trimmedRename = entry.rename.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -162,6 +163,9 @@ final class ProjectHistoryFormDraft: ObservableObject, FormDraft {
                 if !Self.hasText(draft.workTitle), !Self.hasText(draft.workDetail) { draft.workDate = .distantPast }
                 if !Self.hasText(draft.note) { draft.noteDate = .distantPast }
                 if !Self.hasText(draft.accomplishment) { draft.accomplishmentDate = .distantPast }
+                if draft.workEdit?.isChanged == false { draft.workEdit = nil }
+                if draft.noteEdit?.isChanged == false { draft.noteEdit = nil }
+                if draft.accomplishmentEdit?.isChanged == false { draft.accomplishmentEdit = nil }
             }
         }
         guard !hasUnsavedEdits else { return }

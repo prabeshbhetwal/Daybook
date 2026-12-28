@@ -48,7 +48,7 @@ struct StoryDayProjection: Identifiable {
     var focusSessionCount: Int {
         Set(sessions.compactMap { entry -> UUID? in
             if case .session(let session) = entry,
-               session.workType.countsAsFocus, session.worked > 0 { return session.threadID }
+               session.countsAsFocus, session.worked > 0 { return session.threadID }
             return nil
         }).count
     }
@@ -64,6 +64,8 @@ struct StoryDayProjectionCacheKey: Hashable {
     let day: Date
     let archiveRevision: Int
     let usageIdentity: ObjectIdentifier?
+    /// The newest change to app use that reached the day or the one after, so
+    /// that new use today leaves a finished day's story as it was.
     let usageRevision: Int
     let overlayRevision: Int
     let decisionHistoryRevision: Int
@@ -106,6 +108,14 @@ struct StoryPeriodProjection: Identifiable {
 }
 
 extension SessionStore {
+    /// On the day the counting changed the date is already above the notice,
+    /// and only its hour tells one part of the day from the other.
+    static func olderAppUseNote(before moment: Date, onSameDay: Bool) -> String {
+        onSameDay
+            ? "App use before \(Tokens.timeOfDayOnly(moment)) may include time when nobody was at the Mac."
+            : "App use from before \(Tokens.longDate(moment)) was kept as it was and may include time when nobody was at the Mac."
+    }
+
     func storyDayProjection(on requestedDate: Date,
                             calendar: Calendar = .current) -> StoryDayProjection {
         let day = calendar.startOfDay(for: requestedDate)
@@ -115,7 +125,8 @@ extension SessionStore {
             day: day,
             archiveRevision: revision.sessions,
             usageIdentity: revision.usageID,
-            usageRevision: revision.usage,
+            usageRevision: usage?.revision(
+                reaching: (dayBounds?.end ?? .distantFuture).addingTimeInterval(86_400)) ?? -1,
             overlayRevision: -1,
             decisionHistoryRevision: engine.decisionHistoryRevision,
             metadataRevision: revision.metadata,
@@ -191,7 +202,7 @@ extension SessionStore {
         if let usage, let bounds = dayBounds {
             let accuracyEpoch = snapshot?.accurateFrom ?? usage.metadata.accurateFrom
             integrityNote = usage.containsUsage(in: bounds, before: accuracyEpoch)
-                ? "App use from before \(Tokens.longDate(accuracyEpoch)) was kept as it was and may include time when nobody was at the Mac."
+                ? Self.olderAppUseNote(before: accuracyEpoch, onSameDay: calendar.isDate(accuracyEpoch, inSameDayAs: day))
                 : nil
         } else {
             integrityNote = nil

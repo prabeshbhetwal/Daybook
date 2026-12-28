@@ -15,8 +15,8 @@ DEPLOYMENT_TARGET="14.0"
 TARGET_TRIPLE="$(uname -m)-apple-macos${DEPLOYMENT_TARGET}"
 # Raised by scripts/release.sh for each release. The build number must grow:
 # it is what the updater compares.
-APP_VERSION="1.17.0"
-APP_BUILD="45"
+APP_VERSION="1.18.0"
+APP_BUILD="46"
 # The updater checks this feed; the key verifies what it downloads. The
 # matching private key lives in the Keychain (account Daybook).
 UPDATE_FEED_URL="https://github.com/prabeshbhetwal/Daybook/releases/latest/download/appcast.xml"
@@ -27,11 +27,15 @@ TEST=0
 CHECK=0
 RELEASE=0
 MAS=0
+QUICK=0
 for arg in "$@"; do
   case "$arg" in
     --run)     RUN=1 ;;
     --test)    TEST=1 ;;
     --check)   CHECK=1; TEST=1 ;;
+    # The same checks from an unoptimised build, for a branch in progress:
+    # minutes instead of half an hour. Never promoted, never released.
+    --quick)   QUICK=1; CHECK=1; TEST=1 ;;
     # Shipping build: omits Sources/Verification, SelfTest, snapshots, gallery,
     # and fixture harnesses so the release binary contains only app code.
     --release) RELEASE=1 ;;
@@ -43,9 +47,13 @@ for arg in "$@"; do
     # (docs/plans/2026-10-10-live-app-location.md), in the Applications
     # folder Finder shows.
     --install) TEST=1; LOCAL_APP_DIR="/Applications/${APP_NAME}.app" ;;
-    *) echo "usage: $0 [--run] [--test] [--check] [--release] [--mas] [--install]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--run] [--test] [--check] [--quick] [--release] [--mas] [--install]" >&2; exit 2 ;;
   esac
 done
+if [ "${QUICK}" -eq 1 ] && { [ "${RELEASE}" -eq 1 ] || [ "${RUN}" -eq 1 ]; }; then
+  echo "error: --quick only checks; it cannot be combined with --release or --run" >&2
+  exit 2
+fi
 if [ "${RELEASE}" -eq 1 ]; then
   TEST=0
 fi
@@ -153,7 +161,7 @@ keep_internals() {
   guard_found "${PIPESTATUS[@]}"
 }
 if keep_internals engine Sources/Core/SessionEngine \
-  'absenceOutgrewCap|addPausedSpan|agentSpans|apply|applyExactCorrectionState|archiveCurrentSession|awayInterval|awayReturnedAt|beginFreshSession|cancelDwell|closeBreak|completeLongAway|continuedThread|correctionGeneration|decisionStartDate|departureApp|elapsed\(endingAt|endAbsentSession|endDeclaredAway|endIdlePause|endStretch|endWatchingPause|endHandOff|enterPause|handOffSince|holdSecondAbsence|interval|isAwaitingCorrection|isSelf|leavePause|legacyActiveRecordID|linkCreditRecords|liveCorrectionGeneration|liveGeneration|noteQuietWhileAwaiting|now|ownBundleID|pauseMeansNobodyHere|pauseStartDate|pausedSpans|pendingDwell|pendingRests|reconcileAwayReceipt|recordApp|recordAway|recordStartedBreak|removePausedSpan|resolve|resolveAway|restorableBreak|saveRests|scheduleDwell|schedulesDwell|secondAbsenceOutgrewCap|shadowAway|startedBreakRecord|synchroniseCommittedCorrectionMetadata|transitionFrom[A-Za-z]*|transitionRevision|trustedPausedSpans|validateDecisionEffects|workBeforePendingAway' \
+  'absenceOutgrewCap|addPausedSpan|agentSpans|apply|applyExactCorrectionState|archiveCurrentSession|awayInterval|awayReturnedAt|beginFreshSession|cancelDwell|closeBreak|closeSecondAbsence|completeLongAway|continuedThread|correctionGeneration|decisionStartDate|departureApp|elapsed\(endingAt|endAbsentSession|endAtSecondAbsence|endBreakAppPauseWhileAwaiting|endDeclaredAway|endHandOff|endIdlePause|endStretch|endWatchingPause|enterPause|handOffSince|interval|isAwaitingCorrection|isSelf|lastEraseFailure|leavePause|legacyActiveRecordID|linkCreditRecords|liveCorrectionGeneration|liveGeneration|noteQuietWhileAwaiting|now|ownBundleID|pauseMeansNobodyHere|pauseStartDate|pausedSpans|pendingDwell|pendingRests|reconcileAwayReceipt|recordApp|recordAway|recordStartedBreak|resolve|resolveAway|restorableBreak|saveRests|scheduleBreakDwellIfNeeded|scheduleDwell|schedulesDwell|secondAbsenceOutgrewCap|shadowAway|startBreakAppPauseWhileAwaiting|startedBreakRecord|synchroniseCommittedCorrectionMetadata|transitionFrom[A-Za-z]*|transitionRevision|trustedPausedSpans|validateDecisionEffects|workBeforePendingAway' \
   'activeAutomaticAction|activeBreak|activeDetectedApp|activeIsAuto|activeProvenance|activeRecordID|activeThreadID|activeThreadWasContinued|activeWorkType|awayDecisionError|awayDecisions|currentAppBundleID|currentAppName|lastAwayDecision|lastEndedBreak|lastLongAwayTransition|pendingDecisionID|sessionStartDate|state|totalPausedDuration'; then
   echo "error: the lines above reach into the internals of Sources/Core/SessionEngine*.swift; add a method there instead" >&2
   exit 1
@@ -161,8 +169,8 @@ fi
 # PersistenceStore, also often called `store`, has its own automaticActivityRecord,
 # savedActivities and state, so those three setters cannot be told apart here.
 if keep_internals store Sources/App/SessionStore \
-  'LiveFrame|activityEvidence|afterBreakEnded|appliedDefaultWorkType|apply|applyPomodoroPreferences|breakEndRetryAfter|cachedTypical|cachedTypicalMinute|categoryCorrections|completePomodoroWorkReachedZeroIfNeeded|currentBreakPlan|deferredAutomationPending|earliestDayCache|effectiveBreakPlanForPomodoro|frontmostApplication|handlePomodoroBreakEnded|historyAppLensCache|historySearchAppsCache|historySortedUsageCache|idle|isReplacingSessionForPomodoro|lastLiveFrame|lastSettledBreak|lastTrafficRead|linkStartedBreakToPomodoroIfActive|mergePair|noteBeatReading|notePomodoroAwayDecision|notePomodoroSystemAwayBegan|notePomodoroSystemPresenceConfirmed|observeStandalonePomodoroIdle|pendingWakeActivation|presenceGate|previousHandedOffForPomodoro|previousSessionStateForPomodoro|previousSessionThreadForPomodoro|quietSampler|readDisplayAwake|rebindPomodoroToActiveSession|recordableBreakLength|refreshBreak|restorePomodoroOnInit|schedulesTicker|settleEndedBreak|skipAdvancingBreakToNextRound|startTicker|stopTicker|sustained|syncBreakRemaining|syncPomodoroClock|syncPomodoroWithSessionState|tick|tickBreak|tickPomodoro|ticker|trafficReadPending|undoRestoringRecords|updateTicker|watchingCache|workLoad|workTraffic' \
-  'activityAutomationError|breakCountdown|breakRemaining|canUndoCorrection|correctionError|dashboardArchiveReadModelGeneration|dashboardReadModelGeneration|elapsed|goal|historyIndexGeneration|historyMenuApp|historyMenuWorkType|historyParsedSearch|historySearchText|isBreakDue|isOutsideWorkingHours|longestToday|nextBreakTier|pendingActivityChoice|pendingAway|pendingAwayRange|pomodoroOvertime|pomodoroProgress|pomodoroRemaining|pomodoroRemainingShare|previousSession|quickStarts|reviewReadModelGeneration|sessionsToday|streak|streakBest|suggestedBreakLength|threadElapsed|todayTotal|trackedToday|weekBars'; then
+  'LiveFrame|activityEvidence|afterBreakEnded|appliedDefaultWorkType|apply|applyPomodoroPreferences|awardPastCache|breakEndRetryAfter|cachedTypical|cachedTypicalMinute|callCache|categoryCorrections|clockWatch|completePomodoroWorkReachedZeroIfNeeded|currentBreakPlan|deferredAutomationPending|earliestDayCache|effectiveBreakPlanForPomodoro|frontmostApplication|handlePomodoroBreakEnded|historyAppLensCache|historySearchAppsCache|historySearchIndex|historySearchMatchesCache|historySearchNames|historySearchWarmPass|historySortedUsageCache|idle|isReplacingSessionForPomodoro|lastLiveFrame|lastSettledBreak|lastTrafficRead|linkStartedBreakToPomodoroIfActive|mergePair|noteBeatReading|notePomodoroAwayDecision|notePomodoroSystemAwayBegan|notePomodoroSystemPresenceConfirmed|observeStandalonePomodoroIdle|pendingWakeActivation|pomodoroAutoBreakHeld|presenceGate|previousHandedOffForPomodoro|previousSessionStateForPomodoro|previousSessionThreadForPomodoro|quietSampler|readDisplayAwake|rebindPomodoroToActiveSession|recordableBreakLength|refreshBreak|restorePomodoroOnInit|schedulesTicker|settleEndedBreak|sharingMemory|sharingRemovals|skipAdvancingBreakToNextRound|startTicker|stopTicker|storyHoles|sustained|syncBreakRemaining|syncPomodoroClock|syncPomodoroWithSessionState|tick|tickBreak|tickPomodoro|ticker|trafficReadPending|undoRestoringRecords|updateTicker|watchingCache|workLoad|workTraffic' \
+  'activityAutomationError|breakCountdown|breakRemaining|canUndoCorrection|correctionError|dashboardArchiveReadModelGeneration|dashboardReadModelGeneration|elapsed|goal|historyIndexGeneration|historyMenuApp|historyMenuWorkType|historyParsedSearch|historySearchText|isBreakDue|isOutsideWorkingHours|longestToday|nextBreakTier|pendingBreakPrompt|pendingActivityChoice|pendingAway|pendingAwayRange|pomodoroOvertime|pomodoroProgress|pomodoroRemaining|pomodoroRemainingShare|previousSession|quickStarts|reviewReadModelGeneration|sessionsToday|streak|streakBest|suggestedBreakLength|threadElapsed|todayTotal|trackedToday|weekBars'; then
   echo "error: the lines above reach into the internals of Sources/App/SessionStore*.swift; add a method there instead" >&2
   exit 1
 fi
@@ -324,6 +332,26 @@ fi
 # -Osize over -O: the code section is 41% smaller and the self-tests run no
 # slower (measured 2026-09-30: 17.0s against 19.4s), so there is nothing to
 # trade. The app is idle-bound; its speed is in what it does not do per tick.
+if [ "${QUICK}" -eq 1 ]; then
+  # One object per file in a folder of its own, then a separate link: the
+  # driver's temporary objects are gone by the time a combined run links.
+  OBJECTS_DIR="${STAGE_ROOT}/objects"
+  mkdir -p "${OBJECTS_DIR}"
+  ABSOLUTE_SOURCES=()
+  for source_file in "${SOURCE_FILES[@]}"; do
+    ABSOLUTE_SOURCES+=("${PROJECT_DIR}/${source_file}")
+  done
+  FRAMEWORK_FLAGS=()
+  [ -z "${SPARKLE_DIR}" ] || FRAMEWORK_FLAGS=(-F "${SPARKLE_DIR}")
+  (cd "${OBJECTS_DIR}" && swiftc -c -Onone -enable-batch-mode -j "$(sysctl -n hw.ncpu)" \
+    -module-name "${APP_NAME}" -swift-version 5 -warnings-as-errors -parse-as-library \
+    -target "${TARGET_TRIPLE}" \
+    ${SWIFTC_DEFINE_FLAGS[@]+"${SWIFTC_DEFINE_FLAGS[@]}"} \
+    ${FRAMEWORK_FLAGS[@]+"${FRAMEWORK_FLAGS[@]}"} \
+    "${ABSOLUTE_SOURCES[@]}")
+  swiftc -target "${TARGET_TRIPLE}" "${LINK_FLAGS[@]}" \
+    -o "${BINARY}" "${OBJECTS_DIR}"/*.o
+else
 swiftc \
   -Osize \
   -whole-module-optimization \
@@ -335,6 +363,7 @@ swiftc \
   "${LINK_FLAGS[@]}" \
   -o "${BINARY}" \
   "${SOURCE_FILES[@]}"
+fi
 
 if ! wait "${CORE_CHECK}"; then
   echo "error: Sources/Core does not compile on its own; move what it needs into Core" >&2
@@ -740,6 +769,13 @@ if [ "${MAS}" -eq 1 ]; then
   verify_mas_bundle "${APP_DIR}"
 fi
 
+if [ "${QUICK}" -eq 1 ]; then
+  # Kept away from the promoted app, so snapshots can be drawn even when a check fails.
+  rm -rf "${PROMOTION_ROOT}/quick-app"
+  mkdir -p "${PROMOTION_ROOT}/quick-app"
+  ditto "${APP_DIR}" "${PROMOTION_ROOT}/quick-app/${APP_NAME}.app"
+fi
+
 if [ "${TEST}" -eq 1 ]; then
   echo
   if [ "${MAS}" -eq 1 ] && [ ! -f "${APP_DIR}/Contents/embedded.provisionprofile" ]; then
@@ -778,6 +814,24 @@ ENT
     codesign --force "${SELFTEST_SIGN_FLAGS[@]+"${SELFTEST_SIGN_FLAGS[@]}"}" \
       --entitlements "${LOCAL_SB_ENT}" --sign "${SIGN_IDENTITY}" "${SELFTEST_APP_DIR}" >/dev/null 2>&1
     "${SELFTEST_APP_DIR}/Contents/MacOS/${APP_NAME}" --selftest
+  elif [ "${QUICK}" -eq 1 ]; then
+    # Independent parts of the suite side by side. Each run has its own
+    # preferences suite and scratch folders, so they do not meet.
+    # Their logs stay outside the staging folder, so a run that is cut off
+    # still shows how far each part got.
+    PARTS="$(sysctl -n hw.ncpu)"
+    PART_PIDS=()
+    PART_LOGS="${PROMOTION_ROOT}/quick/parts"
+    rm -rf "${PART_LOGS}"
+    mkdir -p "${PART_LOGS}"
+    for ((part = 1; part <= PARTS; part++)); do
+      FC_SELFTEST_PART="${part}/${PARTS}" "${BINARY}" --selftest > "${PART_LOGS}/${part}.log" 2>&1 &
+      PART_PIDS+=($!)
+    done
+    PART_FAILED=0
+    for pid in "${PART_PIDS[@]}"; do wait "${pid}" || PART_FAILED=1; done
+    cat "${PART_LOGS}"/*.log
+    [ "${PART_FAILED}" -eq 0 ] || exit 1
   else
     "${BINARY}" --selftest
   fi

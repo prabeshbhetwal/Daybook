@@ -5,8 +5,8 @@ import Foundation
 enum ContinuationPolicy {
     static let maximumAge: TimeInterval = 3_600
     static let windowLabel = "\(Int(maximumAge / 60)) minutes"
-    static let explanation = "Continue keeps the same thread for up to \(windowLabel) after you stop. "
-        + "Then Start Again begins a new thread. Neither counts the gap."
+    static let explanation = "Continue keeps the same session for up to \(windowLabel) after you stop. "
+        + "Then Start Again begins a new session. Neither counts the gap."
 
     static func hasExpired(end: Date, now: Date) -> Bool {
         now.timeIntervalSince(end) > maximumAge

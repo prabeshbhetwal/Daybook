@@ -24,9 +24,9 @@ extension AskFacts {
     /// holds. One line a session, as many whole lines as the cap holds beside
     /// "Newest N of M." when they are not all listed. Empty `words` count as none.
     static func sessionDetail(_ range: AskRange, words: String?, sessions: [AskSessionDetail],
-                              matched: Int) -> String {
+                              matched: Int, project: String? = nil) -> String {
         guard !sessions.isEmpty else {
-            let none = words.map { "No sessions match “\($0)”" } ?? "No sessions recorded"
+            let none = words.map { noMatch($0, project: project) } ?? "No sessions recorded"
             return capped("\(none) \(range.inPhrase).")
         }
         let shown = sessionDetailShown(sessions, matched: matched)

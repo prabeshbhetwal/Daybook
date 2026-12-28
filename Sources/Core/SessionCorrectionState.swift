@@ -43,6 +43,13 @@ struct SessionStoreCorrectionState: Codable, Identifiable, Equatable {
     /// The specific stretch record IDs targeted by this edit. Nil on thread-wide
     /// corrections and older journals.
     var targetRecordIDs: Set<UUID>? = nil
+    /// When a session was removed. Undo is offered for `removalUndoPeriod` after it; then this receipt, the
+    /// whole records it holds and their notes are erased. Not `madeAt`: a removal's notice stands where the
+    /// session stood. Nil on every other correction, and on older journals until the first launch dates it.
+    var removedAt: Date? = nil
+
+    /// How long a removed session can be brought back.
+    static let removalUndoPeriod: TimeInterval = 7 * 86_400
 
     /// What a correction that swapped whole records was, read from how many it took out and wrote in. Nil
     /// for a rename or a category. A build from before splits reads all three as a removal and its Undo of

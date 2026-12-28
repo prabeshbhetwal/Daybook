@@ -61,10 +61,12 @@ struct HistoryMonthBars: View {
 enum HistoryDayHeader {
     /// The day's focus, unless the day is one finished session and nothing else
     /// and its row shows the same figure: then the header would say it twice.
+    /// A session in parts has a card for each part and no row with their sum.
     /// A running session's row says "in progress", so the header keeps the figure.
     static func showsTotal(day: JournalDay, rows: [DayEntry]) -> Bool {
         guard day.focused > 0 else { return false }
         if rows.count == 1, case .session(let session) = rows[0], !session.isRunning,
+           session.stretches == 1,
            Tokens.duration(day.focused) == Tokens.duration(session.worked) { return false }
         return true
     }

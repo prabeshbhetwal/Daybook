@@ -20,6 +20,8 @@ enum AskRange: Equatable, Sendable {
     case day(year: Int, month: Int, day: Int)
     case month(year: Int, month: Int)
     case year(Int)
+    /// Days that are no period above, such as the last 7 days: see `asked`.
+    case span(AskSpan)
 
     /// The named ranges, in the order the model is offered them.
     static let allCases: [AskRange] = [.today, .yesterday, .thisWeek, .lastWeek, .thisMonth, .lastMonth,
@@ -41,6 +43,7 @@ enum AskRange: Equatable, Sendable {
         case let .day(year, month, day): return String(format: "%04d-%02d-%02d", year, month, day)
         case let .month(year, month): return String(format: "%04d-%02d", year, month)
         case let .year(year): return String(format: "%04d", year)
+        case let .span(span): return span.name
         }
     }
 
@@ -119,7 +122,7 @@ enum AskRange: Equatable, Sendable {
     }
 
     private static let weekdayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
-    private static let monthNames = ["january", "february", "march", "april", "may", "june", "july", "august",
+    static let monthNames = ["january", "february", "march", "april", "may", "june", "july", "august",
                                      "september", "october", "november", "december"]
 
     /// The name a word begins, at three letters or more: "aug", "sept", "tues".
@@ -160,6 +163,10 @@ enum AskRange: Equatable, Sendable {
         case let .day(year, month, day): return named(.day, year, month, day)
         case let .month(year, month): return named(.month, year, month, 1)
         case let .year(year): return named(.year, year, 1, 1)
+        case let .span(span):
+            let first = named(.day, span.first.year, span.first.month, span.first.day)
+            let last = named(.day, span.last.year, span.last.month, span.last.day)
+            return DateInterval(start: first.start, end: max(first.end, last.end))
         }
     }
 
@@ -171,6 +178,12 @@ enum AskRange: Equatable, Sendable {
         case .thisMonth, .lastMonth, .last30Days, .month: return .month
         case .thisYear, .lastYear, .year: return .year
         case .allTime: return nil
+        case let .span(span):
+            // The breakdown that reads best: days up to a fortnight, weeks up to two months, then months.
+            guard let first = Self.noon(span.first.year, span.first.month, span.first.day),
+                  let last = Self.noon(span.last.year, span.last.month, span.last.day) else { return .year }
+            let days = last.timeIntervalSince(first) / 86_400 + 1
+            return days <= 14 ? .week : days <= 62 ? .month : .year
         }
     }
 
@@ -194,6 +207,7 @@ enum AskRange: Equatable, Sendable {
         case .allTime: return "in all your history"
         case .day: return "on \(title)"
         case .month, .year: return "in \(title)"
+        case let .span(span): return span.rolling ? "in the \(span.name)" : span.name
         default: return rawValue
         }
     }

@@ -283,13 +283,8 @@ enum SettingsRedesignChecks: CheckSuite {
             let privacyGuide = AskDaybookGuide.lookup(topic: "privacy updates ai", store: store)
             expect(!privacyGuide.text.contains("Sparkle") && !privacyGuide.text.contains("search rescue"),
                    "AskDaybookGuide privacy answer still leaked internal terms: \(privacyGuide.text)", &problems)
-            #if MAS_BUILD
-            expect(privacyGuide.text.contains("Two") || privacyGuide.text.contains("two optional"),
-                   "AskDaybookGuide privacy answer should align with Two things only disclosure", &problems)
-            #else
-            expect(privacyGuide.text.contains("Three") || privacyGuide.text.contains("three optional"),
-                   "AskDaybookGuide privacy answer should align with Three things only disclosure", &problems)
-            #endif
+            expect(privacyGuide.text.contains(PrivacyWords.leavingSentence),
+                   "AskDaybookGuide privacy answer should name what the disclosure lists", &problems)
 
             let sessionGuide = AskDaybookGuide.lookup(topic: "session timeline tree", store: store)
             expect(!sessionGuide.text.contains("Hybrid category filter pills"),

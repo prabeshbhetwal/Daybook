@@ -18,9 +18,13 @@ struct QuitNoteSaveFailure: Equatable {
     let failedCount: Int
     let firstError: String?
     let usageSaveFailed: Bool
+    /// How many of `failedCount` are next steps rather than session notes.
+    let failedNextSteps: Int
 
-    init(failedCount: Int = 0, firstError: String? = nil, usageSaveFailed: Bool = false) {
+    init(failedCount: Int = 0, firstError: String? = nil, usageSaveFailed: Bool = false,
+         failedNextSteps: Int = 0) {
         self.failedCount = failedCount
+        self.failedNextSteps = failedNextSteps
         self.firstError = firstError
         self.usageSaveFailed = usageSaveFailed
     }
@@ -76,20 +80,28 @@ enum QuitTerminationGuard {
 
     static func alertCopy(for failure: QuitNoteSaveFailure) -> (title: String, message: String) {
         let hasNoteFailures = failure.failedCount > 0
+        let steps = failure.failedNextSteps
+        let text = steps == 0 ? "note text" : "text"
+        let subject: String
+        if failure.failedCount == 1 {
+            subject = steps == 1 ? "Your next step" : "Your session note"
+        } else if steps == 0 {
+            subject = "\(failure.failedCount) session notes"
+        } else if steps == failure.failedCount {
+            subject = "\(failure.failedCount) next steps"
+        } else {
+            subject = "\(failure.failedCount) notes and next steps"
+        }
         let title: String
         let recovery: String
         switch (hasNoteFailures, failure.usageSaveFailed) {
         case (true, true):
-            title = failure.failedCount == 1
-                ? "Your session note and recorded app usage couldn’t be saved."
-                : "\(failure.failedCount) session notes and recorded app usage couldn’t be saved."
-            recovery = "Quitting now will lose the unsaved note text and app usage. "
+            title = "\(subject) and recorded app usage couldn’t be saved."
+            recovery = "Quitting now will lose the unsaved \(text) and app usage. "
                 + "You can try saving again, cancel quitting to keep Daybook running, or quit anyway."
         case (true, false):
-            title = failure.failedCount == 1
-                ? "Your session note couldn’t be saved."
-                : "\(failure.failedCount) session notes couldn’t be saved."
-            recovery = "Quitting now will lose the unsaved note text. "
+            title = "\(subject) couldn’t be saved."
+            recovery = "Quitting now will lose the unsaved \(text). "
                 + "You can try saving again, cancel quitting to keep your draft open, or quit anyway."
         case (false, true):
             title = "Your recorded app usage couldn’t be saved."
@@ -148,7 +160,7 @@ enum QuitTerminationGuard {
         quit: MachineEventRecorder.QuitRequest?,
         powerOffAnnounced: Bool = false,
         isInteractive: Bool = isInteractiveSession,
-        saveNotes: () -> (allSaved: Bool, failedCount: Int, firstError: String?),
+        saveNotes: () -> (allSaved: Bool, failedCount: Int, firstError: String?, failedNextSteps: Int),
         flushUsage: () -> (saved: Bool, error: String?),
         prompt: ((QuitNoteSaveFailure) -> QuitNoteSaveChoice)? = nil
     ) -> NSApplication.TerminateReply {
@@ -164,7 +176,8 @@ enum QuitTerminationGuard {
             return QuitNoteSaveFailure(
                 failedCount: failedNoteCount,
                 firstError: firstError,
-                usageSaveFailed: !usage.saved)
+                usageSaveFailed: !usage.saved,
+                failedNextSteps: notes.allSaved ? 0 : notes.failedNextSteps)
         }
 
         guard var failure = attemptPersistence() else {
@@ -201,6 +214,7 @@ extension SessionStore {
         let allSaved: Bool
         let failedCount: Int
         let firstError: String?
+        var failedNextSteps = 0
     }
 
     /// Something a relaunch would lose: a note being written, the away
@@ -219,6 +233,7 @@ extension SessionStore {
     func saveNoteDraftsForQuit() -> QuitNoteSaveAttempt {
         let draftIDs = sessionNoteDrafts.keys.sorted { $0.uuidString < $1.uuidString }
         var failedCount = 0
+        var failedNextSteps = 0
         var firstError: String?
         for recordID in draftIDs {
             guard let draft = sessionNoteDrafts[recordID] else { continue }
@@ -236,10 +251,26 @@ extension SessionStore {
                 }
             }
         }
+        // A half-typed next step is saved as a half-typed note is.
+        let steps = inlineDrafts.nextSteps.sorted { $0.key.recordID.uuidString < $1.key.recordID.uuidString }
+        for (place, draft) in steps {
+            guard let typed = draft.unsavedText else { continue }
+            if sessionMetadata(for: place.recordID)?.nextStep?.text == typed { draft.close(); continue }
+            switch changeNextStep(.save(typed), for: place.recordID, expecting: draft.original) {
+            case .saved:
+                draft.close()
+            case .failed(let message):
+                failedCount += 1
+                failedNextSteps += 1
+                draft.error = message
+                if firstError == nil { firstError = message }
+            }
+        }
         return QuitNoteSaveAttempt(
             allSaved: failedCount == 0,
             failedCount: failedCount,
-            firstError: firstError)
+            firstError: firstError,
+            failedNextSteps: failedNextSteps)
     }
 
     /// Flushes pending usage closes and checkpoints the live stretch before
@@ -268,7 +299,7 @@ extension SessionStore {
             isInteractive: isInteractive,
             saveNotes: {
                 let attempt = self.saveNoteDraftsForQuit()
-                return (attempt.allSaved, attempt.failedCount, attempt.firstError)
+                return (attempt.allSaved, attempt.failedCount, attempt.firstError, attempt.failedNextSteps)
             },
             flushUsage: {
                 let saved = self.flushUsageBeforeQuit(tracker: activeTracker)

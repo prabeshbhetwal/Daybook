@@ -110,6 +110,8 @@ struct DashboardStats {
 
     /// Work type of the running session, folded into the work-type split.
     var activeWorkType: WorkType = .deepWork
+    /// Whether that session counts as focus (`SessionEngine.activeCountsAsFocus`).
+    var activeCountsAsFocus = true
 
     init(sessions: SessionArchive,
          usage: AppUsageArchive,
@@ -369,7 +371,7 @@ struct DashboardStats {
         guard let bounds = SessionRecord.dayBounds(day, calendar: calendar) else { return [] }
         return sessions.records.compactMap { record in
             let work = record.workSeconds(in: bounds)
-            guard work > 0, record.workType.countsAsFocus else { return nil }
+            guard work > 0, record.countsAsFocus else { return nil }
             var clipped = record
             clipped.start = max(record.start, bounds.start)
             clipped.end = min(record.end, bounds.end)
@@ -436,7 +438,7 @@ struct DashboardStats {
             byType[record.workType, default: 0]
                 += record.workSeconds(on: day, calendar: calendar)
         }
-        if let runningSeconds, runningSeconds > 0, activeWorkType.countsAsFocus {
+        if let runningSeconds, runningSeconds > 0, activeCountsAsFocus {
             byType[activeWorkType, default: 0] += runningSeconds
         }
         let shares = WorkTypeShare.shares(from: byType)
@@ -454,7 +456,7 @@ struct DashboardStats {
 
         let threadIDs = Set(records.map(\.threadID))
         let runningCount: Int
-        if runningSeconds != nil, activeWorkType.countsAsFocus {
+        if runningSeconds != nil, activeCountsAsFocus {
             runningCount = runningThreadID.map(threadIDs.contains) == true ? 0 : 1
         } else {
             runningCount = 0
@@ -495,10 +497,14 @@ struct DashboardStats {
                                 switchesPerSession: 0, sessionCount: 0)
         }
 
+        // Everything outside these days is passed over once, not once per day.
+        let hull = (start: dayIntervals[0].start, end: dayIntervals[dayIntervals.count - 1].end)
         var byType: [WorkType: TimeInterval] = [:]
         var threadIDs: Set<UUID> = []
         var rangesByThread: [UUID: [DateInterval]] = [:]
-        for record in sessions.records where record.workType.countsAsFocus {
+        // `>=`: a zero-length record ending on the opening instant still belongs to it.
+        for record in sessions.records
+        where record.end >= hull.start && record.start < hull.end && record.countsAsFocus {
             for bounds in dayIntervals {
                 let worked = record.workSeconds(in: (start: bounds.start, end: bounds.end))
                 guard worked > 0 else { continue }
@@ -514,7 +520,7 @@ struct DashboardStats {
         }
 
         var anonymousRunningCount = 0
-        if let runningSeconds, activeWorkType.countsAsFocus {
+        if let runningSeconds, activeCountsAsFocus {
             if runningSeconds > 0 {
                 byType[activeWorkType, default: 0] += runningSeconds
             }
@@ -524,7 +530,9 @@ struct DashboardStats {
 
         let shares = WorkTypeShare.shares(from: byType)
 
-        let orderedUsage = sourceSessions
+        let candidates = usageSnapshot?.restricted(to: DateInterval(start: hull.start, end: hull.end)).sessions
+            ?? sourceSessions
+        let orderedUsage = candidates
             .filter { session in
                 dayIntervals.contains { interval in
                     session.start < interval.end && session.end > interval.start
@@ -545,8 +553,12 @@ struct DashboardStats {
 
         let allFocusRanges = Self.mergeRanges(rangesByThread.values.flatMap { $0 })
         var inside: TimeInterval = 0
+        // Both are in start order, so a range over before one visit is over before every later one.
+        var firstOpen = 0
         for session in orderedUsage {
-            for range in allFocusRanges {
+            while firstOpen < allFocusRanges.count, allFocusRanges[firstOpen].end <= session.start { firstOpen += 1 }
+            for range in allFocusRanges[firstOpen...] {
+                if range.start >= session.end { break }
                 inside += Self.overlap(session.start, session.end, range.start, range.end)
             }
         }

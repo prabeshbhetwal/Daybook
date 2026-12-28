@@ -83,7 +83,7 @@ extension SessionStore {
             loadFailure: archive.loadFailure,
             saveFailure: archive.lastWriteError,
             integrityFailure: archive.integrityFailure,
-            undoTitle: archive.document.lastUndo?.title,
+            undoTitle: archive.undoTitle,
             canUndo: archive.document.lastUndo != nil,
             isReadOnly: archive.isReadOnly,
             selectedProjectArchived: selectedProjectID.flatMap { archive.project(id: $0)?.archived } ?? false
@@ -184,6 +184,54 @@ extension SessionStore {
     }
 
     @discardableResult
+    func acceptProjectSuggestions(_ suggestions: [ProjectHistorySuggestion]) -> Bool {
+        _ = projectHistoryArchive.reconcile(records: engine.archive.records)
+        let sessions = suggestions.compactMap { suggestion in
+            ProjectHistoryAccounting.fact(threadID: suggestion.threadID, records: engine.archive.records)
+                .map { (threadID: suggestion.threadID, recordIDs: $0.recordIDs) }
+        }
+        guard projectHistoryArchive.integrityFailure == nil,
+              let projectID = suggestions.first?.projectID, !sessions.isEmpty else {
+            objectWillChange.send()
+            return false
+        }
+        let ok = projectHistoryArchive.assignAll(sessions, to: projectID)
+        objectWillChange.send()
+        return ok
+    }
+
+    @discardableResult
+    func dismissProjectSuggestions(_ suggestions: [ProjectHistorySuggestion]) -> Bool {
+        guard let projectID = suggestions.first?.projectID else { return false }
+        let ok = projectHistoryArchive.dismissAll(projectID: projectID, threadIDs: suggestions.map(\.threadID))
+        objectWillChange.send()
+        return ok
+    }
+
+    @discardableResult
+    func updateProjectWork(_ edit: ProjectHistoryEdit) -> Bool {
+        let ok = projectHistoryArchive.updateWork(id: edit.id, date: edit.changedDate,
+                                                  title: edit.changedTitle, detail: edit.changedDetail)
+        objectWillChange.send()
+        return ok
+    }
+
+    @discardableResult
+    func updateProjectNote(_ edit: ProjectHistoryEdit) -> Bool {
+        let ok = projectHistoryArchive.updateNote(id: edit.id, date: edit.changedDate, text: edit.changedTitle)
+        objectWillChange.send()
+        return ok
+    }
+
+    @discardableResult
+    func updateProjectAccomplishment(_ edit: ProjectHistoryEdit) -> Bool {
+        let ok = projectHistoryArchive.updateAccomplishment(id: edit.id, date: edit.changedDate,
+                                                            title: edit.changedTitle)
+        objectWillChange.send()
+        return ok
+    }
+
+    @discardableResult
     func undoProjectHistory() -> Bool {
         guard let undo = projectHistoryArchive.document.lastUndo else { return false }
         let ok = projectHistoryArchive.applyUndo(undo)
@@ -231,6 +279,19 @@ extension SessionStore {
         let ok = projectHistoryArchive.deleteAccomplishment(id: id)
         objectWillChange.send()
         return ok
+    }
+
+    /// What Return in the accomplishment field and its Add button do. The
+    /// field shows the entry being edited when there is one, so that is what
+    /// is saved; the hidden half-typed new one waits. Nil when nothing to do.
+    func submitProjectAccomplishment(_ draft: ProjectHistoryDraft, projectID: UUID) -> Bool? {
+        if let edit = draft.accomplishmentEdit {
+            guard edit.isChanged,
+                  ProjectHistoryText.cleaned(edit.title, limit: ProjectHistoryLimits.title) != nil else { return nil }
+            return updateProjectAccomplishment(edit)
+        }
+        return addProjectAccomplishment(projectID: projectID, date: draft.accomplishmentDate,
+                                        title: draft.accomplishment)
     }
 
     /// Session note already stored against a stretch. Nil when none, so the

@@ -7,7 +7,8 @@ import Foundation
 extension SessionStore {
     func askSessionDetail(_ range: AskRange, words: String?) -> AskLookupResult {
         let calendar = periodCalendar
-        let wanted = askWantedThreads(range, words: words)
+        let project = words.flatMap(askProject)
+        let wanted = askWantedThreads(range, words: words, project: project)
         var listed: [(thread: UUID, day: Date, detail: AskSessionDetail)] = []
         var everyDayRead = true
         // Newest first, and no further than ten sessions: a long history is counted, not read.
@@ -15,7 +16,8 @@ extension SessionStore {
             for case let .session(session) in storyDayProjection(on: day, calendar: calendar).sessions.reversed()
             where wanted[day]?.contains(session.threadID) == true {
                 listed.append((session.threadID, day, AskSessionDetail(
-                    name: session.workType.sessionTitle(named: session.name), day: askDay(day), stretches: askStretches(of: session, on: day))))
+                    name: session.workType.sessionTitle(named: session.name), day: askDay(day),
+                    stretches: askStretches(of: session, on: day, in: project))))
                 if listed.count == 10 { everyDayRead = false; break walk }
             }
         }
@@ -26,21 +28,28 @@ extension SessionStore {
         let places = listed.prefix(shown).map {
             askSessionLink(thread: $0.thread, name: $0.detail.name, day: $0.day, role: .stretches)
         }
-        return AskLookupResult(text: AskFacts.sessionDetail(range, words: words, sessions: details, matched: matched),
-                               links: [askPeriodLink(range, role: .stretches)] + places)
+        let named = details.flatMap { detail -> [AskNamedTime] in
+            let times = detail.stretches.map(\.worked)
+            let all = times + [times.reduce(0, +)]
+            return [AskNamedTime(name: detail.name, seconds: all), .period(detail.day, all)]
+        }
+        return AskLookupResult(text: AskFacts.sessionDetail(range, words: words, sessions: details, matched: matched,
+                                                            project: project?.name),
+                               links: [askPeriodLink(range, role: .stretches)] + places, named: named)
     }
 
     /// The sessions to read, as the threads on each day of the range: those a
     /// search for the words finds, or all of them when there are none, and the
     /// session running now when it is inside the range and fits.
-    private func askWantedThreads(_ range: AskRange, words: String?) -> [Date: Set<UUID>] {
+    private func askWantedThreads(_ range: AskRange, words: String?, project: AskProject?) -> [Date: Set<UUID>] {
         var wanted: [Date: Set<UUID>] = [:]
-        for clip in askHits(matching: words.map { HistoryFilter(query: $0) }, in: range)
+        for clip in words.map({ askMatches($0, in: range) }) ?? askHits(matching: nil, in: range)
         where clip.hit.workType != .breakTime {
             for day in clip.days { wanted[day, default: []].insert(clip.hit.threadID) }
         }
         // A search reads saved sessions, and the running one is saved when it ends.
-        if askSessionIsMissed(range), engine.activeWorkType != .breakTime, askRunningMatches(words) {
+        if askSessionIsMissed(range), engine.activeWorkType != .breakTime,
+           project.map(askRunningIsIn) ?? askRunningMatches(words) {
             let calendar = periodCalendar
             let interval = askInterval(range)
             var day = calendar.startOfDay(for: max(engine.sessionStartDate, interval.start))
@@ -56,9 +65,9 @@ extension SessionStore {
 
     /// Whether every word of the search matches the running session's title,
     /// category name, or live note—consistent with how archived sessions match.
-    private func askRunningMatches(_ words: String?) -> Bool {
+    func askRunningMatches(_ words: String?) -> Bool {
         guard let words else { return true }
-        let terms = SearchWords.words(in: words)
+        let terms = AskWords.terms(in: words)
         guard !terms.isEmpty else { return true }
         var parts = [
             engine.activeWorkType.sessionTitle(named: engine.sessionName),
@@ -68,15 +77,19 @@ extension SessionStore {
         if let note = metadataArchive.metadata(for: engine.activeRecordID)?.note, !note.isEmpty {
             parts.append(note)
         }
-        return SearchWords.all(terms, in: SearchWords.fold(parts.joined(separator: " ")))
+        return AskWords.all(terms, in: AskWords.text(parts))
     }
 
     /// Each stretch the Story draws for the session on the day: its clipped
     /// start and end, the work inside the day, its first note line and the
-    /// session report's power line. The running stretch has no end.
-    private func askStretches(of session: DaySession, on day: Date) -> [AskStretchLine] {
+    /// session report's power line. The running stretch has no end. Asked about a
+    /// project, only the stretches assigned to it.
+    private func askStretches(of session: DaySession, on day: Date, in project: AskProject?) -> [AskStretchLine] {
         let calendar = periodCalendar
-        return zip(session.recordIDs, session.spans).map { id, span in
+        let shown = zip(session.recordIDs, session.spans).filter { id, _ in
+            project.map { $0.recordIDs.contains(id) || id == engine.activeRecordID } ?? true
+        }
+        return shown.map { id, span in
             let power = powerSummary(for: [id], interval: span)?.headline
             let note = askFirstNoteLine(of: id)
             if session.isRunning, engine.state != .idle, id == engine.activeRecordID {

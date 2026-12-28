@@ -86,6 +86,10 @@ extension SessionStore {
     @discardableResult
     func applyAwayDecision(_ decision: UserDecision, label: String? = nil, reviewing: Bool,
                            expectedID: UUID? = nil) -> Bool {
+        // The card was up as its session ended at a longer absence: the same
+        // question now waits on its day, and the answer lands there.
+        let reviewing = reviewing || (engine.pendingDecisionID == nil
+            && expectedID.flatMap { engine.awayDecision(id: $0) }?.isResolved == false)
         let currentID = reviewing ? (expectedID.flatMap { engine.awayDecision(id: $0)?.id }
             ?? (expectedID == nil ? engine.lastAwayDecision?.id : nil)) : engine.pendingDecisionID
         guard let id = currentID, expectedID == nil || expectedID == id else {
@@ -98,7 +102,11 @@ extension SessionStore {
         let pendingRange = !reviewing ? engine.pendingAwayRange.map {
             DateInterval(start: $0.start, end: max($0.start, $0.end))
         } : nil
-        let saved = reviewing ? engine.reviseAwayDecision(decision, label: label, expectedID: id)
+        // A day never closes over the live question, only over one already filed on it.
+        let saved = reviewing
+            ? keepingClosedGoals(over: engine.awayDecision(id: id)?.range) {
+                engine.reviseAwayDecision(decision, label: label, expectedID: id)
+            }
             : engine.decide(decision, label: label)
         guard saved else {
             if let error = engine.awayDecisionError {
@@ -137,7 +145,10 @@ extension SessionStore {
             }
             return false
         }
-        guard engine.undoAwayDecision(expectedID: id) else {
+        let undone = keepingClosedGoals(over: engine.awayDecision(id: id)?.range) {
+            engine.undoAwayDecision(expectedID: id)
+        }
+        guard undone else {
             publishCorrectionError(engine.awayDecisionError ?? "Finish the current away decision before undoing an earlier one.")
             correctionRetry = .awayUndo(id)
             return false

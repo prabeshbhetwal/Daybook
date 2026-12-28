@@ -203,6 +203,9 @@ final class AgentActivityEngine {
         var pendingByID: [String: PendingAgentWait]
         /// Request IDs already resolved (prevents late/reordered waitOpened from sticking).
         var resolvedTombstones: [String: Date]
+        /// Tool calls that began and have not been seen to finish. Kept across
+        /// a silence, so the finish can prove the work never stopped.
+        var openSteps = 0
     }
 
     private struct OpenInterval {
@@ -320,9 +323,16 @@ final class AgentActivityEngine {
     }
 
     /// Most recent event received from a session that is still working.
-    var latestWorkingObservation: Date? {
-        sessions.values.lazy.filter { $0.snapshot.state.isWorking }
-            .map(\.snapshot.lastObservedAt).max()
+    var latestWorkingObservation: Date? { latestWorkingSession?.lastObservedAt }
+
+    /// The session still working whose event arrived last.
+    var latestWorkingSession: AgentSessionSnapshot? {
+        workingSessions.max { $0.lastObservedAt < $1.lastObservedAt }
+    }
+
+    /// Every session still working, in no order.
+    var workingSessions: [AgentSessionSnapshot] {
+        sessions.values.map(\.snapshot).filter { $0.state.isWorking }
     }
 
     /// Last event timestamp observed for a given adapter ID (for Settings status).
@@ -373,9 +383,13 @@ final class AgentActivityEngine {
             mode: event.mode)
 
         if var existing = sessions[key] {
-            // Terminal ended sessions MUST NEVER be resurrected by late events.
-            if existing.snapshot.state.isEnded {
-                return .endedSessionIgnored
+            // Late events never resurrect an ended session. Only a session start
+            // newer than its end reopens it: the person resumed it.
+            if case .ended(let endedAt, _) = existing.snapshot.state {
+                guard event.eventType == .sessionStarted, event.timestamp > endedAt else {
+                    return .endedSessionIgnored
+                }
+                existing.snapshot.state = .idle(since: event.timestamp)
             }
 
             // Update non-sensitive metadata when reliably provided.
@@ -500,6 +514,7 @@ final class AgentActivityEngine {
     func handleSleepWake(at moment: Date? = nil) {
         let at = moment ?? now()
         lastWallClock = at
+        forgetOpenSteps()
         for key in Array(sessions.keys) {
             guard var tracked = sessions[key],
                   tracked.snapshot.state.isWorking || tracked.snapshot.state.isWaiting else { continue }
@@ -553,6 +568,7 @@ final class AgentActivityEngine {
     /// `.unknown` so no negative or fabricated durations can be emitted.
     func handleClockDiscontinuity(to newNow: Date) {
         lastWallClock = newNow
+        forgetOpenSteps()
         for key in Array(sessions.keys) {
             guard var tracked = sessions[key],
                   tracked.snapshot.state.isWorking || tracked.snapshot.state.isWaiting else { continue }
@@ -671,7 +687,18 @@ final class AgentActivityEngine {
             if isOutOfOrder { return .staleOutOfOrderIgnored }
             tracked.lastEventTimestamp = ts
             tracked.snapshot.lastEventAt = ts
-            let workingStart = clampedToClearFloor(ts)
+            // The end of a tool call that outlasted the silence limit proves the
+            // agent worked through the silence, so the work resumes from there.
+            var workingStart = clampedToClearFloor(ts)
+            if event.step == .finished, tracked.openSteps > 0,
+               case .unknown(let since, .staleTimeout) = tracked.snapshot.state {
+                workingStart = min(workingStart, clampedToClearFloor(since))
+            }
+            switch event.step {
+            case .began: tracked.openSteps += 1
+            case .finished: tracked.openSteps = max(0, tracked.openSteps - 1)
+            case nil: tracked.openSteps = 0
+            }
 
             // If a provider without correlated request IDs (only the synthetic default wait)
             // signals active tool execution/progress, that proves the unkeyed prompt closed.
@@ -799,6 +826,7 @@ final class AgentActivityEngine {
                 tracked.pendingByID.removeAll()
             }
             closeOpenInterval(&tracked, at: ts, certainty: .confirmed)
+            tracked.openSteps = 0
             tracked.snapshot.state = .idle(since: ts)
             return .applied
 
@@ -815,6 +843,7 @@ final class AgentActivityEngine {
                 tracked.pendingByID.removeAll()
             }
             closeOpenInterval(&tracked, at: endAt, certainty: certainty)
+            tracked.openSteps = 0
             tracked.snapshot.state = .ended(at: endAt, reason: reason)
             return .applied
 
@@ -827,10 +856,18 @@ final class AgentActivityEngine {
 
     private func markUnknown(_ tracked: inout TrackedSession, at moment: Date, reason: AgentUnknownReason) {
         let clamped = max(tracked.snapshot.lastEventAt, moment)
+        // Only silence during work leaves a tool call that may still be running.
+        if !(reason == .staleTimeout && tracked.snapshot.state.isWorking) { tracked.openSteps = 0 }
         tracked.pendingByID.removeAll()
         closeOpenInterval(&tracked, at: clamped, certainty: .uncertainEnded)
         tracked.snapshot.state = .unknown(since: clamped, reason: reason)
         tracked.snapshot.lastEventAt = clamped
+    }
+
+    /// A Mac that slept, or a clock that moved, says nothing about whether a
+    /// tool call kept running.
+    private func forgetOpenSteps() {
+        for key in Array(sessions.keys) { sessions[key]?.openSteps = 0 }
     }
 
     private func clampedToClearFloor(_ date: Date) -> Date {
@@ -864,6 +901,16 @@ final class AgentActivityEngine {
             workspace: tracked.snapshot.workspace)
         recordedIntervals.append(interval)
         onIntervalRecorded?(interval)
+    }
+
+    /// Records finished work seen outside a tracked session, held to the same
+    /// clear boundary as every other interval.
+    func record(_ interval: AgentActivityInterval) {
+        var kept = interval
+        kept.start = clampedToClearFloor(interval.start)
+        guard kept.end > kept.start else { return }
+        recordedIntervals.append(kept)
+        onIntervalRecorded?(kept)
     }
 
     private func sortedPending(_ map: [String: PendingAgentWait]) -> [PendingAgentWait] {

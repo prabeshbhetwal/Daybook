@@ -46,7 +46,10 @@ Values use monospaced digits. Prose wraps; diagnostics never truncate silently.
 Focus and action share one blue, `#0068D1` in the light appearance and
 `#75B5FF` in the dark (`StoryStyle.focus` is `StoryStyle.action`, which is
 `Tokens.Colour.focus`), so a focus figure and a link read as one accent. Indigo
-is the Deep work category's colour, not the focus colour. History's day grid
+is the Deep work category's colour, not the focus colour; as text it has its own
+ink, `#4B48C8` light and `#B0AEFF` dark. Text and small marks in a category's
+colour use `StoryStyle.ink(hue)`; a neighbour that repeats the hue before it is
+drawn at 55%, in a bar and in its key. History's day grid
 shades a day by its focus in five steps (`FocusRamp`): none, then the focus
 colour at strengths light 0.46, 0.64, 0.82, 1.0 and dark 0.35, 0.55, 0.76, 1.0,
 the lightest step at least 2:1 on canvas and card and neighbouring steps at
@@ -70,8 +73,26 @@ disabled control (a day the calendar cannot pick), display-size type and the
 menu bar item. Each such line says `// ink: quiet` and why; `build.sh` fails
 any other.
 
+A mark that stands for nothing (an hour with nothing recorded, a day missed or
+still to come) is `StoryStyle.emptyMark`, the supporting ink at 35%.
+
+Every timeline row that is not a session is filled with `StoryStyle.quietCard`:
+the well at 60% in light and OLED, 30% in dark, one step from a session card.
+
 ## Components
 
+- Timeline rows: the dot, the time and the title's first line share one centre,
+  21 points down (19 compact). A row without a card has 13.5 points above and
+  below (11.5 compact). Every row ends in `StoryRowDuration`: the figure in body
+  12 (primary for a session, supporting ink for everything else), 8 points, and
+  an 8-point chevron slot kept empty when the row does not open.
+- What the running session is doing is said in one set of words on its card and
+  in the toolbar (`SessionStatus`): Running now, Paused, Away, On a break,
+  Handed off, Watching, Waiting for your answer. The halo around its dot shows
+  only while the clock runs.
+- The session the sidebar describes has a 1.5-point focus blue edge on its card.
+- The time of day chart says what a full-height column stands for, and names
+  the hour it ends at.
 - History journal: a headline; a calendar of month blocks, one cell per day
   shaded by focus in five steps, with a legend and a one-line readout; then the
   periods newest first on a spine, each named in a gutter and saying its focus
@@ -79,6 +100,8 @@ any other.
   rest as quiet rows, each with a thin category bar. A day header carries its
   focus; a session row carries time, name, category, length, apps and the first
   line of its note.
+  The headline gives the average focused day and the length of the record; the
+  total is the sidebar's to say, once.
   Runs of empty days fold into one line. The selected row is tinted, and a
   month, day or session selection sets what the rail describes.
 - Entry cards: radius 13, 13-point vertical / 15-point horizontal padding,
@@ -91,16 +114,15 @@ any other.
 - **Review Today** stands beside the date it reviews. The timeline runs newest
   first, so a link at its foot moved further away with every session.
 - App row: icon, name and duration on one line; thin full-width share bar below.
-- Entry detail: a matched pair of flexible columns for apps and **Shape of it**
-  within the supported 980-point minimum shell. No fabricated activity waveform
-  or typing claims. Meetings use a compact evidence paragraph and app-duration
-  chips; current work uses a short coverage sentence beside a compact chart.
+- Entry detail: a chronological tree of what the session's time was spent on,
+  category by category, with each app and its duration. No fabricated activity
+  waveform or typing claims.
 - Calendar: picks one day. Each date shows its focus, or a 4-point dot when
   only app use was recorded. A tick marks a met goal, and the month's sum sits
   in its header. The same figures are in each day's spoken label.
-- Preferences: compact bounded native sheet with five groups, backed controls
-  and contextual search. Native modal sheets block parent interaction and Escape
-  dismisses. History remains searchable and opens historical stories explicitly.
+- Settings: its own window, with its pages in four groups, backed controls and
+  contextual search. History remains searchable and opens historical stories
+  explicitly.
 
 ## Chrome bar
 
@@ -129,7 +151,19 @@ when its Settings switch is off.
 - Corners: bar 3, mark 4, swatch 5, control 7, well 9, nested 12, panel 16;
   entry cards 13 and rail tiles 14 keep the reference's own radii.
 - Icon actions are 28-point circles everywhere: the chrome's back, period
-  and Settings buttons, the strip's pin and close.
+  and Settings buttons, the strip's pin and close. One that ends a title line
+  is `heldInTitleLine()`: its glyph sits on the edge the figures below end on.
+- Buttons, links and menu commands are in Title Case; card titles and row
+  labels in sentence case. An ellipsis means more input or a confirmation
+  follows.
+- A sentence is never the caption role: it is body, regular, in the supporting
+  ink (meta in the menu bar panel and the small away card).
+- A Settings row that cannot change dims its title and explanation with its
+  control, and help under a switch that is on starts "When off, …". Rows are
+  8 points from their dividers in both densities. A bordered button uses
+  `zoomedBordered`, so its words follow the zoom.
+- Something that did not save looks one way everywhere (`failureNotice`): a
+  label title in danger on a 10% danger fill with a 28% border, radius 9.
 - Text actions inside the app — the chrome's links, "Show all visits",
   "Undo", "Retry" — share one link style: the label role in the action
   colour with a hover tint. Native bordered buttons remain in native sheets.
@@ -137,7 +171,9 @@ when its Settings switch is off.
   style or a reweighted role. Section headers are headings; labels inside a
   card are labels, in sentence case; a page names itself with the title role.
 - Errors and refusals use the danger token, never a raw red.
-- The chrome's period reads the same in Story and Insights: `Today`,
+- A window of hours reads `9 am – 11 am` or `5 am – noon`
+  (`DateFormats.wholeHourRange`), and a day `Mon 14 Dec`, everywhere; `9am`
+  is for a chart's axis only. The chrome's period reads the same in Story and Insights: `Today`,
   `Yesterday`, `Mon 31 Aug`; `31 Aug – 6 Sep`, with the year only when it
   is not this year; `September 2026`. The session control is a dot and a
   clock; it carries a word only when that word names a different act
@@ -182,27 +218,16 @@ free text a second-class option or starting work by accident.
 
 ### Expanded entries and colour
 
-**Shape of it** is eight equal elapsed-time columns, separated by 2 points and
-up to 44 points high. Height is the union of recorded app-use coverage inside
-that interval divided by its duration, never the sum of overlapping records.
-Zero coverage stays as a 2-point neutral baseline, not an invented waveform.
-The predominant app uses the work-type colour; other apps use teal. The legend
-states **Recorded app use, not typing intensity**, with exact times and durations
-available to accessibility and help. A short sentence qualifies missing coverage.
+An opened session shows its time as a spine tree, oldest first: each category
+block with its apps and durations, and work that interleaved kept as peer
+branches rather than hidden under one app. It says what the recorder saw and
+nothing about participants or keyboard input that it cannot establish.
 
-The chart sits beside app names, durations and thin share bars, following the
-reference's two-column anatomy. It explains the session without a second panel
-or a long block of prose. A current session uses a 130-point compact chart,
-an indigo duration and a softly tinted timeline halo. A Meetings card uses amber
-for its type badge, dot and evidence chips. Do not reproduce sample claims about
-participants or keyboard input that the recorder cannot establish.
-
-**Rename**, **Change type** and **Continue this** are real buttons with neutral
-soft fills, 7-point radii, 11-point horizontal / 5-point vertical padding and a
-minimum 28-point height. The label role keeps them secondary to the title.
-Pause uses a restrained work-type tint. Hover, pressed, disabled and keyboard
-focus states remain visible. The actions stay in the entry they affect; name
-and type changes explicitly disclose that they apply to the whole thread.
+The entry's actions are quiet links under the evidence (**See Full Report**,
+**Add Note**, **Continue** or **Start Again**) and a **•••** menu (**Rename**,
+**Edit Note**, **Remove**). Renaming or recategorising applies to that stretch
+only. Hover, pressed, disabled and keyboard focus states remain visible, and the
+actions stay in the entry they affect.
 
 ### Notes and power
 
@@ -262,6 +287,9 @@ card's circled "i", and the full sentence is what VoiceOver reads.
   too pale to carry meaning in light appearance.
 - Bars stand on a shared baseline, rounded only at the end that carries the
   value. One axis to a chart. Every mark answers a hover.
+- A figure tile and a card share one inset, 16 points. A figure the record
+  cannot give yet reads "Not yet" in supporting ink, over a note that begins
+  "Needs". An average is drawn from two focus days, never one.
 - Each chart adds up to the focus total beside it (`WorkPatterns.Charts`).
   Today is drawn paler and never averaged.
 - Charts are drawn by hand from shapes, so they follow the interface zoom and

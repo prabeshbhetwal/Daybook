@@ -84,7 +84,7 @@ struct AgentAdapterDescriptor: Identifiable, Equatable {
         case "opencode":
             return installer.openCodePluginURL.path
         default:
-            return installer.hookCommand(for: id)
+            return installer.guardedHookCommand(for: id)
         }
     }
 
@@ -474,7 +474,8 @@ enum AgentAdapterNormalizer {
                   requestID: String? = nil,
                   waitKind: AgentWaitKind? = nil,
                   resolution: AgentWaitResolution? = nil,
-                  endReason: AgentEndReason? = nil) -> AgentActivityEvent {
+                  endReason: AgentEndReason? = nil,
+                  step: AgentStepPhase? = nil) -> AgentActivityEvent {
             AgentActivityEvent(
                 schemaVersion: 1,
                 provider: "claude-code",
@@ -493,14 +494,21 @@ enum AgentAdapterNormalizer {
                 eventID: nil,
                 workspace: workspace,
                 sessionLink: nil,
-                capabilities: caps)
+                capabilities: caps,
+                step: step)
         }
 
         switch hookEvent {
         case "SessionStart":
             return .success([make(.sessionStarted)])
-        case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure":
+        case "UserPromptSubmit":
             return .success([make(.working)])
+        // Claude Code says when a call waits for a person, so an unfinished one
+        // with no such notice was running.
+        case "PreToolUse":
+            return .success([make(.working, step: .began)])
+        case "PostToolUse", "PostToolUseFailure":
+            return .success([make(.working, step: .finished)])
         case "PermissionRequest", "PermissionDenied":
             // Pre-permission hook (another hook or policy may auto-allow/deny) or
             // auto-mode classifier denial: NEVER opens a human wait on its own.
@@ -535,7 +543,7 @@ enum AgentAdapterNormalizer {
                 : action == "decline" ? .rejected
                 : action == "cancel" ? .cancelled : .unknown
             return .success([make(.waitResolved, requestID: reqID, resolution: res)])
-        case "Stop", "StopFailure":
+        case "Stop", "StopFailure", "Interrupt":
             return .success([make(.turnIdle)])
         case "SessionEnd":
             let reason = stringValue(p["reason"])?.lowercased()
@@ -1148,7 +1156,7 @@ enum AgentAdapterRegistry {
             capabilities: AgentCapabilities(provenWaitKinds: [.approval, .input], supportsParallelRequests: false),
             officialDocsURL: "https://code.claude.com/docs/en/hooks",
             summary: "Observes documented lifecycle hooks and Notification(permission_prompt / elicitation_dialog). Ignores pre-prompt PermissionRequest and idle_prompt for wait status.",
-            setupInstructions: "Add the read-only Daybook hook command (`scripts/daybook-agent-hook.py --adapter claude-code`) to SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, Notification, ElicitationResult, Stop, StopFailure and SessionEnd in ~/.claude/settings.json.",
+            setupInstructions: "Add the read-only Daybook hook command (`scripts/daybook-agent-hook.py --adapter claude-code`) to SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, Notification, ElicitationResult, Stop, StopFailure, Interrupt and SessionEnd in ~/.claude/settings.json.",
             removalInstructions: "Turn this adapter off in Daybook and remove the Daybook entries from ~/.claude/settings.json.",
             limitationsNote: "Lifecycle hooks verified live on 2.1.332; live permission_prompt end-to-end blocked locally by inactive Claude subscription. Notification(permission_prompt) fires ~6s after prompt display; never returns allow/deny decisions."),
         AgentAdapterDescriptor(

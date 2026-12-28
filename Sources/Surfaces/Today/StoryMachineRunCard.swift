@@ -29,20 +29,18 @@ struct StoryMachineRunCard: View {
                 .padding(.bottom, insets.bottom)
             }
         }
-        .background(StoryStyle.well.opacity(0.6),
+        .background(StoryStyle.quietCard,
                     in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
     }
 
     private var header: some View {
-        HStack(spacing: Tokens.Space.m) {
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
             VStack(alignment: .leading, spacing: 2.zoomed) {
                 Text(run.title).font(Tokens.Typography.label)
                 Text(caption).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
             }
             Spacer(minLength: Tokens.Space.s)
-            Image(systemName: "chevron.right")
-                .font(Tokens.Typography.caption).foregroundStyle(StoryStyle.supportingInk)
-                .rotationEffect(.degrees(isOpen ? 90 : 0))
+            StoryRowDuration(text: nil, isOpen: isOpen)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)

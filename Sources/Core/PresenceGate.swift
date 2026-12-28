@@ -38,7 +38,7 @@ struct PresenceGate {
     var isAwaitingConfirmation: Bool { suppressingWakeReset }
 
     /// The quiet the latest sample reported; 0 after a person.
-    private var latestQuiet: TimeInterval = 0
+    private(set) var latestQuiet: TimeInterval = 0
     /// Minimum quiet before an automatic display sleep or lock backdates the
     /// absence to the last confirmed input. Manual locks (`Cmd+Ctrl+Q`, Apple
     /// menu → Sleep) move input counters or reset HID idle under this threshold.
@@ -116,6 +116,12 @@ struct PresenceGate {
             }
         }
         latestQuiet = max(latestQuiet, Self.activeThreshold)
+    }
+
+    /// The Mac's clock was changed. The quiet so far keeps its length.
+    mutating func clockMoved(by delta: TimeInterval) {
+        lastConfirmedActive?.addTimeInterval(delta)
+        lastInputMovedAt?.addTimeInterval(delta)
     }
 
     mutating func confirm(at moment: Date) {

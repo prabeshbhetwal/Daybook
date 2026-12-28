@@ -68,7 +68,7 @@ struct MainWindowView: View {
             Divider()
                 .zIndex(1)
             if underlineShown {
-                SessionUnderline(store: store)
+                SessionUnderline(store: store, asksAwayQuestion: !storyAsksAwayQuestion)
                     .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(1)
                     // A question comes straight after the chrome, not after
@@ -174,7 +174,15 @@ struct MainWindowView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var underlineShown: Bool { SessionUnderline.hasContent(store) }
+    private var underlineShown: Bool {
+        SessionUnderline.hasContent(store, asksAwayQuestion: !storyAsksAwayQuestion)
+    }
+
+    /// Each question has one place: the story's own card where it is on
+    /// screen, and the line under the bar everywhere else.
+    private var storyAsksAwayQuestion: Bool {
+        navigation.workspace == .story && store.storyAsksAwayQuestion(on: store.selectedDay)
+    }
 
     private var windowTitle: MainWindowChrome.WindowTitle {
         MainWindowChrome.windowTitle(workspace: navigation.workspace, storyDay: store.selectedDay,
@@ -291,7 +299,14 @@ struct StoryCanvas: View {
         HStack(alignment: .top, spacing: 0) {
             Group {
                 if scrolls {
-                    ScrollView { column }
+                    ScrollViewReader { proxy in
+                        ScrollView { column }
+                            .onChange(of: store.awayQuestionRevealRequest) {
+                                if let id = store.storyAwayCardID(on: store.selectedDay) {
+                                    proxy.scrollTo(id, anchor: .center)
+                                }
+                            }
+                    }
                 } else {
                     column.frame(maxHeight: .infinity, alignment: .top)
                 }

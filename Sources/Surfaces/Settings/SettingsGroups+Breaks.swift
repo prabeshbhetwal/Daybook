@@ -24,7 +24,7 @@ extension SettingsGroups {
                         } label: {
                             Label("Play", systemImage: "play.fill")
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.zoomedBordered)
                         .accessibilityLabel("Play the break-over sound")
                         Toggle("Play a sound when a break is over", isOn: $model.breakOverSound)
                             .labelsHidden()
@@ -151,7 +151,7 @@ extension SettingsGroups {
     /// What the Long break every row says about the chosen number: "Every 3rd
     /// break is the long one."
     static func longBreakDetail(every: Int?) -> String {
-        guard let every else { return "Off, every break is the same length." }
+        guard let every else { return "When off, every break is the same length." }
         return "Every \(Ordinal.text(every)) break is the long one."
     }
 
@@ -205,7 +205,7 @@ extension SettingsGroups {
 
     @ViewBuilder private var addOnRows: some View {
         toggleRow("Eyes",
-                  detail: "Look far away every 20 minutes. Skipped near a break.",
+                  detail: "Look far away every 20 minutes. Skipped near a break and after one you took.",
                   isOn: $model.breakEyes)
         rowDivider
         toggleRow("Long-stretch guard",

@@ -10,6 +10,12 @@ enum WorkPatterns {
     static let minimumFocusSeconds: TimeInterval = 1_800
     static let minimumWorkingDaysWithFocus = 3
     static let minimumTrustedSessionsForRate = 3
+    /// A shorter stretch is a false start or a stray click, and a handful of
+    /// them would halve the typical stretch.
+    static let minimumStretchSeconds: TimeInterval = 5 * 60
+    /// What a day needs inside a two-hour window before it counts as focus
+    /// at those hours.
+    static let minimumWindowSecondsPerDay: TimeInterval = 15 * 60
     static let minimumStretchesForSuggestion = 5
     static let minimumBreaksForSuggestion = 5
     static let sidecarFileName = "work-patterns.json"
@@ -29,6 +35,8 @@ enum WorkPatterns {
         var currentFocusMinutes: Int?
         var currentBreakMinutes: Int?
         var currentRhythmNote: String
+        /// The weekdays these figures cover, as `Calendar` numbers them.
+        var workingWeekdays: Set<Int>
         var keptFixedDurations: Bool
         var sidecarNote: String?
         var mutationError: String?
@@ -80,14 +88,14 @@ enum WorkPatterns {
         var id: String { "\(startHour)-\(endHour)" }
 
         var title: String {
-            "\(WorkPatterns.clockHourLabel(startHour))–\(WorkPatterns.clockHourLabel(endHour))"
+            DateFormats.wholeHourRange(startHour, endHour)
         }
 
         var sentence: String {
             let share = spanFocusSeconds > 0
                 ? DurationText.compact(focusSeconds) + " of " + DurationText.compact(spanFocusSeconds)
                 : DurationText.compact(focusSeconds)
-            return "\(title) held \(share) recorded focus, on \(workingDaysWithFocusInWindow) of \(workingDaysWithFocus) working days that have focus."
+            return "\(title) held \(share) recorded focus, with at least 15 minutes on \(workingDaysWithFocusInWindow) of \(workingDaysWithFocus) working days that have focus."
         }
     }
 
@@ -196,8 +204,18 @@ enum WorkPatterns {
         var reviewedAt: Date?
         var cancelledAt: Date?
         var reviewedMetrics: MetricsBaseline?
+        /// The start of the first whole working day observed. nil in an
+        /// older experiment, which observes from `startedAt`.
+        var observesFrom: Date? = nil
+        /// The weekdays it counts, fixed when it starts so its five days
+        /// cannot move. nil in an older one: Monday to Friday.
+        var weekdays: [Int]? = nil
 
         static let currentVersion = 1
+
+        /// Its figures keep the rules its stored baseline was counted with.
+        var countsAsBefore: Bool { observesFrom == nil }
+        var workingWeekdays: Set<Int> { weekdays.map { Set($0) } ?? WorkPatterns.mondayToFriday }
     }
 
     enum ExperimentPhase: String, Equatable {
@@ -213,6 +231,8 @@ enum WorkPatterns {
         var startedAt: Date?
         var workingDaysElapsed: Int
         var workingDaysRequired: Int
+        /// "Starts on Tuesday", until its first working day arrives.
+        var startNote: String? = nil
         var baselineSettings: SettingsBaseline?
         var baselineMetrics: MetricsBaseline?
         var review: ExperimentReview?
@@ -233,21 +253,66 @@ enum WorkPatterns {
 
     // MARK: - Calendar
 
-    /// Monday to Friday in the calendar that owns the dates. Every figure
-    /// here covers working days only, so weekend focus is in none of them.
-    static func isWorkingDay(_ date: Date, calendar: Calendar) -> Bool {
-        let weekday = calendar.component(.weekday, from: date)
-        return weekday != 1 && weekday != 7
+    static let mondayToFriday: Set<Int> = [2, 3, 4, 5, 6]
+    static let habitLookbackDays = 42
+    /// Fewer days with focus than this say nothing about which weekdays the
+    /// person works.
+    static let minimumDaysForWorkingWeek = 10
+
+    /// The weekdays outside the calendar's weekend, wherever the person's
+    /// region puts it.
+    static func calendarWeekdays(_ calendar: Calendar) -> Set<Int> {
+        // 1 January 2023 was a Sunday, weekday 1. Noon exists in every zone.
+        let days = (1...7).filter { weekday in
+            guard let day = calendar.date(from: DateComponents(year: 2023, month: 1, day: weekday, hour: 12)) else {
+                return mondayToFriday.contains(weekday)
+            }
+            return !calendar.isDateInWeekend(day)
+        }
+        return days.isEmpty ? mondayToFriday : Set(days)
     }
 
-    static func workingDays(endingOn end: Date, count: Int, calendar: Calendar) -> [Date] {
+    /// The weekdays the person works, learned from the last six finished
+    /// weeks: those with focus at least half as often as the busiest weekday.
+    /// Until ten days hold focus, the calendar's own.
+    static func workingWeekdays(records: [SessionRecord], now: Date, calendar: Calendar) -> Set<Int> {
+        let today = calendar.startOfDay(for: now)
+        guard let from = calendar.date(byAdding: .day, value: -habitLookbackDays, to: today) else {
+            return calendarWeekdays(calendar)
+        }
+        var focus: [Date: TimeInterval] = [:]
+        for record in records where record.countsAsFocus && record.end > from && record.start < today {
+            var day = calendar.startOfDay(for: max(record.start, from))
+            while day < min(record.end, today), let bounds = SessionRecord.dayBounds(day, calendar: calendar) {
+                focus[day, default: 0] += record.workSeconds(in: bounds)
+                guard bounds.end > day else { break }
+                day = bounds.end
+            }
+        }
+        let days = focus.filter { $0.value >= minimumWindowSecondsPerDay }.keys
+        guard days.count >= minimumDaysForWorkingWeek else { return calendarWeekdays(calendar) }
+        var counts: [Int: Int] = [:]
+        for day in days { counts[calendar.component(.weekday, from: day), default: 0] += 1 }
+        let busiest = counts.values.max() ?? 0
+        return Set(counts.filter { $0.value * 2 >= busiest }.keys)
+    }
+
+    /// Every figure here covers working days only, so focus on a day off is in
+    /// none of them. `weekdays` nil reads the calendar's own working week.
+    static func isWorkingDay(_ date: Date, calendar: Calendar, weekdays: Set<Int>? = nil) -> Bool {
+        (weekdays ?? calendarWeekdays(calendar)).contains(calendar.component(.weekday, from: date))
+    }
+
+    static func workingDays(endingOn end: Date, count: Int, calendar: Calendar,
+                            weekdays: Set<Int>? = nil) -> [Date] {
+        let weekdays = weekdays ?? calendarWeekdays(calendar)
         guard count > 0 else { return [] }
         var days: [Date] = []
         var cursor = calendar.startOfDay(for: end)
         var guardCount = 0
-        while days.count < count && guardCount < count * 4 + 14 {
+        while days.count < count && guardCount < count * 7 + 14 {
             guardCount += 1
-            if isWorkingDay(cursor, calendar: calendar) {
+            if isWorkingDay(cursor, calendar: calendar, weekdays: weekdays) {
                 days.append(cursor)
             }
             guard let previous = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
@@ -256,14 +321,16 @@ enum WorkPatterns {
         return days.reversed()
     }
 
-    static func workingDays(startingOn start: Date, count: Int, calendar: Calendar) -> [Date] {
+    static func workingDays(startingOn start: Date, count: Int, calendar: Calendar,
+                            weekdays: Set<Int>? = nil) -> [Date] {
+        let weekdays = weekdays ?? calendarWeekdays(calendar)
         guard count > 0 else { return [] }
         var days: [Date] = []
         var cursor = calendar.startOfDay(for: start)
         var guardCount = 0
-        while days.count < count && guardCount < count * 4 + 14 {
+        while days.count < count && guardCount < count * 7 + 14 {
             guardCount += 1
-            if isWorkingDay(cursor, calendar: calendar) {
+            if isWorkingDay(cursor, calendar: calendar, weekdays: weekdays) {
                 days.append(cursor)
             }
             guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
@@ -272,7 +339,9 @@ enum WorkPatterns {
         return days
     }
 
-    static func workingDaysElapsed(from start: Date, to end: Date, calendar: Calendar) -> Int {
+    static func workingDaysElapsed(from start: Date, to end: Date, calendar: Calendar,
+                                   weekdays: Set<Int>? = nil) -> Int {
+        let weekdays = weekdays ?? calendarWeekdays(calendar)
         let startDay = calendar.startOfDay(for: start)
         let endDay = calendar.startOfDay(for: end)
         guard endDay >= startDay else { return 0 }
@@ -281,7 +350,7 @@ enum WorkPatterns {
         var guardCount = 0
         while cursor <= endDay && guardCount < 40 {
             guardCount += 1
-            if isWorkingDay(cursor, calendar: calendar) { count += 1 }
+            if isWorkingDay(cursor, calendar: calendar, weekdays: weekdays) { count += 1 }
             guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
             cursor = next
         }
@@ -314,7 +383,8 @@ enum WorkPatterns {
                          keptFixedDurations: Bool,
                          sidecarNote: String?,
                          mutationError: String?) -> Snapshot {
-        let days = workingDays(endingOn: now, count: lookbackWorkingDays, calendar: calendar)
+        let weekdays = workingWeekdays(records: records, now: now, calendar: calendar)
+        let days = workingDays(endingOn: now, count: lookbackWorkingDays, calendar: calendar, weekdays: weekdays)
         let bounds = dayBounds(for: days, calendar: calendar)
         let relevant = recordsOverlapping(records, days: days, bounds: bounds)
         let coverage = coverage(records: relevant, liveFocus: liveFocus, days: days,
@@ -322,7 +392,7 @@ enum WorkPatterns {
         let hours = hourFocus(records: relevant, liveFocus: liveFocus, days: days,
                               bounds: bounds, now: now, calendar: calendar)
         let windows = windowReading(hourFocusSeconds: hours.totals,
-                                    hourDays: hours.daysWithFocus,
+                                    byDay: Array(hours.byDay.values),
                                     coverage: coverage)
         let interruptions = interruptionComparison(records: relevant, days: days, bounds: bounds,
                                                    windows: windows, coverage: coverage,
@@ -334,13 +404,15 @@ enum WorkPatterns {
                         coverage: coverage,
                         windows: windows,
                         charts: charts(records: relevant, liveFocus: liveFocus, days: days,
-                                       hours: hours.byDay, bounds: bounds, now: now, calendar: calendar),
+                                       hours: hours.byDay, bounds: bounds, weekdays: weekdays,
+                                       now: now, calendar: calendar),
                         interruptions: interruptions,
                         suggestions: suggestions,
                         experiment: experimentState,
                         currentFocusMinutes: rhythm.focusMinutes,
                         currentBreakMinutes: rhythm.breakMinutes,
                         currentRhythmNote: rhythm.note,
+                        workingWeekdays: weekdays,
                         keptFixedDurations: keptFixedDurations,
                         sidecarNote: sidecarNote,
                         mutationError: mutationError)
@@ -381,10 +453,10 @@ enum WorkPatterns {
             var dayFocus: TimeInterval = 0
             for record in records where record.end > dayBounds.start && record.start < dayBounds.end {
                 if record.workType.isBreak {
-                    breakIDs.insert(record.id)
+                    if isTakenBreak(record) { breakIDs.insert(record.id) }
                     continue
                 }
-                guard record.workType.countsAsFocus else { continue }
+                guard record.countsAsFocus else { continue }
                 let seconds = record.workSeconds(in: dayBounds)
                 guard seconds > 0 else { continue }
                 dayFocus += seconds
@@ -394,7 +466,7 @@ enum WorkPatterns {
                 seenFocus.insert(record.threadID)
                 if trustedSpans(record) == nil { untrustedIDs.insert(record.threadID) }
             }
-            if let liveFocus, liveFocus.workType.countsAsFocus {
+            if let liveFocus, liveFocus.workType.countsAsFocus(on: liveFocus.start) {
                 let interval = DateInterval(start: dayBounds.start, end: min(dayBounds.end, now))
                 if interval.end > interval.start {
                     let live = liveFocus.elapsed(interval)
@@ -425,14 +497,13 @@ enum WorkPatterns {
                                   bounds: [Date: (start: Date, end: Date)],
                                   now: Date,
                                   calendar: Calendar)
-        -> (totals: [TimeInterval], daysWithFocus: [[Date]], byDay: [Date: [TimeInterval]]) {
+        -> (totals: [TimeInterval], byDay: [Date: [TimeInterval]]) {
         var totals = Array(repeating: TimeInterval(0), count: 24)
-        var daysWithFocus = Array(repeating: [Date](), count: 24)
         var byDay: [Date: [TimeInterval]] = [:]
         for day in days {
             guard let dayBounds = bounds[day] else { continue }
             var hourSeconds = Array(repeating: TimeInterval(0), count: 24)
-            for record in records where record.workType.countsAsFocus
+            for record in records where record.countsAsFocus
                 && record.end > dayBounds.start && record.start < dayBounds.end {
                 addHours(from: max(record.start, dayBounds.start),
                          to: min(record.end, dayBounds.end),
@@ -440,20 +511,17 @@ enum WorkPatterns {
                          work: { record.workSeconds(in: $0) },
                          into: &hourSeconds)
             }
-            if let liveFocus, liveFocus.workType.countsAsFocus {
+            if let liveFocus, liveFocus.workType.countsAsFocus(on: liveFocus.start) {
                 addHours(from: max(liveFocus.start, dayBounds.start),
                          to: min(now, dayBounds.end),
                          calendar: calendar,
                          work: { slice in liveFocus.elapsed(DateInterval(start: slice.start, end: slice.end)) },
                          into: &hourSeconds)
             }
-            for hour in 0..<24 {
-                totals[hour] += hourSeconds[hour]
-                if hourSeconds[hour] > 0 { daysWithFocus[hour].append(day) }
-            }
+            for hour in 0..<24 { totals[hour] += hourSeconds[hour] }
             byDay[day] = hourSeconds
         }
-        return (totals, daysWithFocus, byDay)
+        return (totals, byDay)
     }
 
     private static func addHours(from start: Date, to end: Date, calendar: Calendar,
@@ -465,8 +533,12 @@ enum WorkPatterns {
         }
     }
 
+    /// Any two hours in a row, ranked by what a typical day holds in them, so
+    /// one long evening is not a habit however much focus it held. A day with
+    /// under fifteen minutes there does not count as a day at those hours.
+    /// `byDay` is each day's 24 clock hours.
     static func windowReading(hourFocusSeconds: [TimeInterval],
-                              hourDays: [[Date]],
+                              byDay: [[TimeInterval]],
                               coverage: Coverage) -> WindowReading {
         let totals = hourFocusSeconds.count == 24 ? hourFocusSeconds : Array(repeating: 0, count: 24)
         if coverage.workingDaysWithFocus < minimumWorkingDaysWithFocus {
@@ -477,29 +549,24 @@ enum WorkPatterns {
             return WindowReading(strongest: nil, hourFocusSeconds: totals,
                                  withheldReason: "A strongest window needs at least \(DurationText.compact(minimumFocusSeconds)) of recorded focus. This span has \(DurationText.compact(coverage.focusSeconds)).")
         }
-        var bestStart = 0
-        var bestSeconds: TimeInterval = -1
-        func daysHolding(_ start: Int) -> Int {
-            Set((hourDays.indices.contains(start) ? hourDays[start] : [])
-                + (hourDays.indices.contains(start + 1) ? hourDays[start + 1] : [])).count
+        var best: (start: Int, typical: TimeInterval, total: TimeInterval, days: Int)?
+        for start in 0..<23 {
+            let held = byDay.map { $0.count == 24 ? $0[start] + $0[start + 1] : 0 }
+                .filter { $0 >= minimumWindowSecondsPerDay }
+            guard held.count >= minimumWorkingDaysWithFocus, let typical = median(held) else { continue }
+            let total = totals[start] + totals[start + 1]
+            if let best, (typical, total) <= (best.typical, best.total) { continue }
+            best = (start, typical, total, held.count)
         }
-        // One long evening is not a habit, however much focus it held.
-        for start in 0..<23 where daysHolding(start) >= minimumWorkingDaysWithFocus {
-            let sum = totals[start] + totals[start + 1]
-            if sum > bestSeconds {
-                bestSeconds = sum
-                bestStart = start
-            }
-        }
-        guard bestSeconds > 0 else {
+        guard let best else {
             return WindowReading(strongest: nil, hourFocusSeconds: totals,
-                                 withheldReason: "No two neighbouring hours hold focus on at least \(minimumWorkingDaysWithFocus) working days yet.")
+                                 withheldReason: "No two neighbouring hours hold 15 minutes of focus on at least \(minimumWorkingDaysWithFocus) working days yet.")
         }
-        let window = FocusWindow(startHour: bestStart,
-                                 endHour: bestStart + 2,
-                                 focusSeconds: bestSeconds,
+        let window = FocusWindow(startHour: best.start,
+                                 endHour: best.start + 2,
+                                 focusSeconds: best.total,
                                  spanFocusSeconds: coverage.focusSeconds,
-                                 workingDaysWithFocusInWindow: daysHolding(bestStart),
+                                 workingDaysWithFocusInWindow: best.days,
                                  workingDaysWithFocus: coverage.workingDaysWithFocus,
                                  hourFocusSeconds: totals)
         return WindowReading(strongest: window, hourFocusSeconds: totals, withheldReason: nil)
@@ -554,7 +621,7 @@ enum WorkPatterns {
         var untrusted = Set<UUID>()
         var sessions = Set<UUID>()
         let daySet = Set(days)
-        for record in records where record.workType.countsAsFocus {
+        for record in records where record.countsAsFocus {
             var sessionFocus: TimeInterval = 0
             var sessionCounted = false
             for day in days {
@@ -632,9 +699,15 @@ enum WorkPatterns {
         return true
     }
 
+    /// A break someone took, or was reminded to. Time away and films are rest,
+    /// but nobody chose them as a break.
+    static func isTakenBreak(_ record: SessionRecord) -> Bool {
+        record.workType.isBreak && record.breakOrigin != .away && record.breakOrigin != .watching
+    }
+
     static func breakCount(records: [SessionRecord], days: Set<Date>, calendar: Calendar) -> Int {
         var ids = Set<UUID>()
-        for record in records where record.workType.isBreak {
+        for record in records where isTakenBreak(record) {
             if days.contains(where: { day in
                 guard let bounds = SessionRecord.dayBounds(day, calendar: calendar) else { return false }
                 return record.end > bounds.start && record.start < bounds.end
@@ -661,10 +734,7 @@ enum WorkPatterns {
             }
             guard overlaps else { continue }
             if record.workType.isBreak {
-                // Time away and films are rest, but nobody chose their length
-                // as a break.
-                guard record.breakOrigin != .away, record.breakOrigin != .watching else { continue }
-                guard seenBreaks.insert(record.id).inserted else { continue }
+                guard isTakenBreak(record), seenBreaks.insert(record.id).inserted else { continue }
                 let length = record.end.timeIntervalSince(record.start)
                 guard length.isFinite, length > 0, length <= 86_400 else { continue }
                 // A break over midnight is still one break.
@@ -675,7 +745,7 @@ enum WorkPatterns {
                 if taken > 0 { breaks.append(taken) }
                 continue
             }
-            guard record.workType.countsAsFocus, seenFocus.insert(record.id).inserted else { continue }
+            guard record.countsAsFocus, seenFocus.insert(record.id).inserted else { continue }
             if trustedSpans(record) == nil {
                 excludedSessions.insert(record.threadID)
                 continue
@@ -709,13 +779,15 @@ enum WorkPatterns {
     }
 
     /// Trusted empty pause lists are one uninterrupted stretch. Unknown pause
-    /// placement returns no stretches.
+    /// placement returns no stretches, and one shorter than `shortest` is not
+    /// counted as a stretch.
     static func uninterruptedStretches(_ record: SessionRecord,
                                        days: Set<Date>? = nil,
                                        bounds: [Date: (start: Date, end: Date)] = [:],
                                        calendar: Calendar = Calendar(identifier: .gregorian),
-                                       interval: DateInterval? = nil) -> [TimeInterval] {
-        guard record.workType.countsAsFocus, record.workSeconds > 0 else { return [] }
+                                       interval: DateInterval? = nil,
+                                       shortest: TimeInterval = WorkPatterns.minimumStretchSeconds) -> [TimeInterval] {
+        guard record.countsAsFocus, record.workSeconds > 0 else { return [] }
         guard let spans = trustedSpans(record) else { return [] }
         let ordered = spans.sorted { $0.start < $1.start }
         var ranges: [(Date, Date)] = []
@@ -729,14 +801,17 @@ enum WorkPatterns {
             let low = max(start, interval?.start ?? start)
             let high = min(end, interval?.end ?? end)
             guard high > low else { return nil }
-            guard let days else { return high.timeIntervalSince(low) }
+            guard let days else {
+                let seconds = high.timeIntervalSince(low)
+                return seconds >= shortest ? seconds : nil
+            }
             // Only the days in the span count, but midnight between two of
             // them does not end a stretch.
             let seconds = days.reduce(TimeInterval(0)) { total, day in
                 guard let bound = bounds[day] else { return total }
                 return total + max(0, min(high, bound.end).timeIntervalSince(max(low, bound.start)))
             }
-            return seconds > 0 ? seconds : nil
+            return seconds > 0 && seconds >= shortest ? seconds : nil
         }
     }
 
@@ -744,10 +819,13 @@ enum WorkPatterns {
         record.exactPausedSpans
     }
 
+    /// `asBefore` counts time away as breaks and the shortest stretches too,
+    /// to match a baseline stored under those rules.
     static func metrics(records: [SessionRecord],
                         days: [Date],
                         calendar: Calendar,
-                        interval: DateInterval? = nil) -> MetricsBaseline {
+                        interval: DateInterval? = nil,
+                        asBefore: Bool = false) -> MetricsBaseline {
         let bounds = dayBounds(for: days, calendar: calendar)
         let relevant = recordsOverlapping(records, days: days, bounds: bounds)
         var focusSeconds: TimeInterval = 0
@@ -767,17 +845,17 @@ enum WorkPatterns {
         // The same rule as `rate`: one stretch with unknown pauses leaves its
         // whole session out.
         let untrusted = Set(relevant.filter { record in
-            record.workType.countsAsFocus && trustedSpans(record) == nil
+            record.countsAsFocus && trustedSpans(record) == nil
                 && clips.contains { record.workSeconds(in: $0) > 0 }
         }.map(\.threadID))
         for (clipStart, clipEnd) in clips {
             var dayFocus: TimeInterval = 0
             for record in relevant where record.end > clipStart && record.start < clipEnd {
                 if record.workType.isBreak {
-                    breakIDs.insert(record.id)
+                    if asBefore || isTakenBreak(record) { breakIDs.insert(record.id) }
                     continue
                 }
-                guard record.workType.countsAsFocus else { continue }
+                guard record.countsAsFocus else { continue }
                 let seconds = record.workSeconds(in: (clipStart, clipEnd))
                 dayFocus += seconds
                 if let spans = trustedSpans(record), !untrusted.contains(record.threadID) {
@@ -787,7 +865,8 @@ enum WorkPatterns {
                 }
                 if seenFocus.insert(record.id).inserted {
                     stretches.append(contentsOf: uninterruptedStretches(
-                        record, days: Set(days), bounds: bounds, calendar: calendar, interval: interval))
+                        record, days: Set(days), bounds: bounds, calendar: calendar, interval: interval,
+                        shortest: asBefore ? 0 : minimumStretchSeconds))
                 }
             }
             if dayFocus > 0 { daysWithFocus += 1 }
@@ -801,12 +880,24 @@ enum WorkPatterns {
                                medianStretchSeconds: median(stretches), trustedThreads: trustedThreads.count)
     }
 
-    static func experimentObservationInterval(startedAt: Date, calendar: Calendar) -> DateInterval? {
-        let days = workingDays(startingOn: startedAt, count: experimentWorkingDays, calendar: calendar)
-        guard let last = days.last, let end = SessionRecord.dayBounds(last, calendar: calendar)?.end else {
-            return nil
-        }
-        return DateInterval(start: startedAt, end: end)
+    /// The start of the first working day after `date`: an experiment compares
+    /// five whole days, so the day it is started on is not one of them.
+    static func nextWorkingDay(after date: Date, calendar: Calendar, weekdays: Set<Int>) -> Date? {
+        guard let tomorrow = SessionRecord.dayBounds(date, calendar: calendar)?.end else { return nil }
+        return workingDays(startingOn: tomorrow, count: 1, calendar: calendar, weekdays: weekdays).first
+    }
+
+    /// The five working days an experiment observes.
+    static func experimentDays(_ record: ExperimentRecord, calendar: Calendar) -> [Date] {
+        workingDays(startingOn: record.observesFrom ?? record.startedAt, count: experimentWorkingDays,
+                    calendar: calendar, weekdays: record.workingWeekdays)
+    }
+
+    static func experimentObservationInterval(_ record: ExperimentRecord, calendar: Calendar) -> DateInterval? {
+        let start = record.observesFrom ?? record.startedAt
+        guard let last = experimentDays(record, calendar: calendar).last,
+              let end = SessionRecord.dayBounds(last, calendar: calendar)?.end, end > start else { return nil }
+        return DateInterval(start: start, end: end)
     }
 
     static func experimentState(record: ExperimentRecord?,
@@ -817,20 +908,23 @@ enum WorkPatterns {
             return ExperimentState(phase: .idle, startedAt: nil, workingDaysElapsed: 0,
                                    workingDaysRequired: experimentWorkingDays,
                                    baselineSettings: nil, baselineMetrics: nil, review: nil,
-                                   statusSentence: "A five-working-day experiment stays off until you start it. Starting stores a baseline and does not change focus or break lengths.")
+                                   statusSentence: "A five-working-day experiment stays off until you start it. Starting stores a baseline and does not change focus or break lengths. Counting begins on the next working day.")
         }
+        let observed = workingDaysElapsed(from: record.observesFrom ?? record.startedAt, to: now,
+                                          calendar: calendar, weekdays: record.workingWeekdays)
         if record.status == ExperimentPhase.cancelled.rawValue {
             return ExperimentState(phase: .cancelled, startedAt: record.startedAt,
-                                   workingDaysElapsed: workingDaysElapsed(from: record.startedAt, to: now, calendar: calendar),
+                                   workingDaysElapsed: observed,
                                    workingDaysRequired: experimentWorkingDays,
                                    baselineSettings: record.baselineSettings,
                                    baselineMetrics: record.baselineMetrics, review: nil,
                                    statusSentence: "The experiment was cancelled. Focus and break lengths were left as they were.")
         }
-        let elapsed = min(experimentWorkingDays, workingDaysElapsed(from: record.startedAt, to: now, calendar: calendar))
-        let days = workingDays(startingOn: record.startedAt, count: experimentWorkingDays, calendar: calendar)
-        let interval = experimentObservationInterval(startedAt: record.startedAt, calendar: calendar)
-        let liveCurrent = metrics(records: records, days: days, calendar: calendar, interval: interval)
+        let elapsed = min(experimentWorkingDays, observed)
+        let days = experimentDays(record, calendar: calendar)
+        let interval = experimentObservationInterval(record, calendar: calendar)
+        let liveCurrent = metrics(records: records, days: days, calendar: calendar, interval: interval,
+                                  asBefore: record.countsAsBefore)
         let current = record.reviewedMetrics ?? liveCurrent
         let review = ExperimentReview(baseline: record.baselineMetrics, current: current,
                                       sentence: reviewSentence(baseline: record.baselineMetrics, current: current))
@@ -847,6 +941,15 @@ enum WorkPatterns {
                                    baselineSettings: record.baselineSettings,
                                    baselineMetrics: record.baselineMetrics, review: review,
                                    statusSentence: "Five working days have passed. Review compares recorded figures with the stored baseline. Nothing changes unless you adopt a suggestion.")
+        }
+        if elapsed == 0, let first = days.first {
+            let name = DateFormats.localized("EEEE", in: calendar.timeZone).string(from: first)
+            return ExperimentState(phase: .running, startedAt: record.startedAt,
+                                   workingDaysElapsed: 0, workingDaysRequired: experimentWorkingDays,
+                                   startNote: "Starts on \(name)",
+                                   baselineSettings: record.baselineSettings,
+                                   baselineMetrics: record.baselineMetrics, review: nil,
+                                   statusSentence: "The \(experimentWorkingDays) working days begin on \(name), so each one counts from its start. Focus and break lengths stay as they were at the start.")
         }
         return ExperimentState(phase: .running, startedAt: record.startedAt,
                                workingDaysElapsed: elapsed, workingDaysRequired: experimentWorkingDays,

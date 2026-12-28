@@ -17,20 +17,9 @@ extension SettingsGroups {
         detail: String? = nil,
         @ViewBuilder accessory: () -> Accessory
     ) -> some View {
-        HStack(alignment: .center, spacing: Tokens.Space.m) {
-            VStack(alignment: .leading, spacing: 3.zoomed) {
-                Text(title).font(Tokens.Typography.settingsRow)
-                if let detail { detailText(detail) }
-            }
-            Spacer(minLength: Tokens.Space.m)
-            // Every control at its own width against the trailing edge, the
-            // way System Settings lines them up. A pop-up draws at its widest
-            // item whatever frame it is given, so a wider frame centred it and
-            // each row's control stood at a different place.
-            accessory()
-                .fixedSize()
-        }
-        .frame(minHeight: rowMinHeight(hasDetail: detail != nil))
+        PreferenceRow(title: title, detail: detail,
+                      minHeight: rowMinHeight(hasDetail: detail != nil),
+                      accessory: accessory)
     }
 
     @ViewBuilder
@@ -96,7 +85,7 @@ extension SettingsGroups {
             explanation(text)
             Spacer(minLength: Tokens.Space.s)
             Button(button, action: action)
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
                 .fixedSize()
         }
     }
@@ -122,9 +111,57 @@ extension SettingsGroups {
     }
 
     private func detailText(_ text: String) -> some View {
+        SettingsDetailText(text: text)
+    }
+}
+
+/// A row's explanation, which steps back with a row that is switched off.
+struct SettingsDetailText: View {
+    let text: String
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
         Text(text)
             .font(Tokens.Typography.body)
-            .foregroundStyle(StoryStyle.supportingInk)
+            .foregroundStyle(isEnabled ? StoryStyle.supportingInk : Color.secondary) // ink: quiet, a switched-off setting
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A title and its explanation on the left, the control on the trailing edge.
+/// A view of its own, so `.disabled` on the row reaches the words as well as
+/// the control: a setting that cannot change does not look as if it can.
+struct PreferenceRow<Accessory: View>: View {
+    let title: String
+    var detail: String?
+    var minHeight: CGFloat?
+    let accessory: Accessory
+    @Environment(\.isEnabled) private var isEnabled
+
+    init(title: String, detail: String? = nil, minHeight: CGFloat? = nil,
+         @ViewBuilder accessory: () -> Accessory) {
+        self.title = title
+        self.detail = detail
+        self.minHeight = minHeight
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Tokens.Space.m) {
+            VStack(alignment: .leading, spacing: 3.zoomed) {
+                Text(title)
+                    .font(Tokens.Typography.settingsRow)
+                    .foregroundStyle(isEnabled ? Color.primary : StoryStyle.supportingInk)
+                if let detail { SettingsDetailText(text: detail) }
+            }
+            Spacer(minLength: Tokens.Space.m)
+            // Every control at its own width against the trailing edge, the
+            // way System Settings lines them up. A pop-up draws at its widest
+            // item whatever frame it is given, so a wider frame centred it and
+            // each row's control stood at a different place.
+            accessory
+                .fixedSize()
+        }
+        .frame(minHeight: minHeight)
     }
 }

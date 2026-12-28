@@ -8,6 +8,8 @@ import Foundation
 struct BrowserBeatClassification: Equatable {
     /// Lowercased ambiguous browser bundle id → `AppPurpose.rawValue` → seconds.
     var byAppAndPurpose: [String: [String: TimeInterval]] = [:]
+    /// Each stretch an app held the screen on, watched or listened to with nobody at the keyboard, in time order.
+    var watched: [WatchedStretch] = []
 
     static let empty = BrowserBeatClassification()
 
@@ -51,7 +53,26 @@ struct BrowserBeatClassification: Equatable {
                 ?? PurposeMap.purpose(for: piece.app, activity: .passive, overrides: overrides)
         }
 
+        var watched: [WatchedStretch] = []
         for piece in placed {
+            if !piece.engaged {
+                for bit in ActivityCredit.cut(piece.interval, by: heldSpans) {
+                    guard let index = bit.by else { continue }
+                    let holder = held[index].holder
+                    if let last = watched.last, last.app == holder, bit.part.start.timeIntervalSince(last.interval.end) < 1 {
+                        watched[watched.count - 1].interval = DateInterval(start: last.interval.start,
+                                                                           end: max(last.interval.end, bit.part.end))
+                    } else {
+                        watched.append(WatchedStretch(app: holder, interval: bit.part))
+                    }
+                    // Below, a browser is read only while in front and in a session. One that plays outside
+                    // a session, or behind another app, was watched all the same.
+                    if piece.presence == .paused || holder.lowercased() != piece.app.lowercased(),
+                       ActivityCredit.isAmbiguous(holder, overrides) {
+                        credit(holder, held[index].purpose, bit.part.duration)
+                    }
+                }
+            }
             let ambiguous = ActivityCredit.isAmbiguous(piece.app, overrides)
             if ambiguous && piece.presence != .paused {
                 if piece.engaged {
@@ -78,8 +99,14 @@ struct BrowserBeatClassification: Equatable {
                 engagedApps.insert(piece.app)
             }
         }
-        return BrowserBeatClassification(byAppAndPurpose: byApp)
+        return BrowserBeatClassification(byAppAndPurpose: byApp, watched: watched)
     }
+}
+
+/// A stretch an app held the screen on while nobody touched the Mac: a film, a call, a talk.
+struct WatchedStretch: Equatable {
+    let app: String
+    var interval: DateInterval
 }
 
 /// Limits on an activity: the purpose Daybook reads from the apps in front
@@ -88,6 +115,30 @@ struct BrowserBeatClassification: Equatable {
 /// whole-day app totals an app limit does, each app filed under its purpose,
 /// so the card and the day's record always agree.
 extension DailyGoalList {
+    /// How an app is matched against a limit: macOS reads bundle identifiers without regard to case, and a
+    /// limit keeps its app in lowercase while recorded use keeps the app's own spelling.
+    static func appKey(_ bundleID: String) -> String { ActivityRule.normalisedBundleID(bundleID) ?? bundleID }
+
+    /// `apps`' totals by `appKey`.
+    static func useByApp(_ apps: [(bundleID: String, total: TimeInterval)]) -> [String: TimeInterval] {
+        apps.reduce(into: [:]) { $0[appKey($1.bundleID), default: 0] += $1.total }
+    }
+
+    /// `apps` with the part of `watched` inside `day` that no recorded app use covers, under the app that was
+    /// watched. Recorded use stops at the last input, so a film nobody touched is hardly in it; a limit is
+    /// about time spent, and counts it. A moment already recorded for any app is never counted again.
+    static func adding(watched: [WatchedStretch], to apps: [(bundleID: String, total: TimeInterval)],
+                       recorded: [DateInterval], in day: DateInterval) -> [(bundleID: String, total: TimeInterval)] {
+        let cover = recorded.sorted { $0.start < $1.start }
+        let extra = watched.compactMap { stretch -> (bundleID: String, total: TimeInterval)? in
+            guard let inside = stretch.interval.intersection(with: day) else { return nil }
+            let seconds = ActivityCredit.cut(inside, by: cover)
+                .filter { $0.by == nil }.reduce(TimeInterval(0)) { $0 + $1.part.duration }
+            return seconds > 0 ? (stretch.app, seconds) : nil
+        }
+        return apps + extra
+    }
+
     /// The purpose an activity limit stands for; nil for a focused purpose or
     /// a label this version cannot read.
     static func limitedPurpose(_ raw: String) -> AppPurpose? {

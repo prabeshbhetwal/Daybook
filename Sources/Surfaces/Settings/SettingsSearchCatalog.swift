@@ -141,7 +141,7 @@ extension SettingsSearchEngine {
 
         // Sessions & Goals
         SettingsSearchEntry(
-            id: "focus.goal", title: "Daily goal",
+            id: "focus.goal", title: "Daily focus goal",
             subtitle: "Set how much focus time you aim for each day.",
             panelTitle: "Goal", section: .focus,
             keywords: ["target", "hours", "ring", "focus goal"]),
@@ -157,13 +157,13 @@ extension SettingsSearchEngine {
             keywords: ["streak", "minimum", "consecutive"]),
         SettingsSearchEntry(
             id: "focus.milestones", title: "Celebrate milestones",
-            subtitle: "Show quiet celebrations for goals, streaks and pace.",
+            subtitle: "Short notes for goals, streaks, pace, and time with music or video.",
             panelTitle: "Goal", section: .focus,
-            keywords: ["rewards", "awards", "confetti", "badges"]),
+            keywords: ["rewards", "awards", "confetti", "badges", "music", "video"]),
         SettingsSearchEntry(
-            id: "focus.dailygoals", title: "Daily goals",
+            id: "focus.dailygoals", title: "Category and app goals",
             subtitle: "Add category goals and app time limits.",
-            panelTitle: "Daily goals", section: .focus,
+            panelTitle: "Category and app goals", section: .focus,
             keywords: ["add goal", "app limit", "category goal", "coding goal", "screen time"]),
         SettingsSearchEntry(
             id: "focus.startas", title: "New sessions start as",
@@ -196,9 +196,9 @@ extension SettingsSearchEngine {
         // Automation
         SettingsSearchEntry(
             id: "auto.guess", title: "Guess sessions from the app in front",
-            subtitle: "Start focus automatically in work apps and pause in break apps.",
+            subtitle: "Start a session after steady work in work apps, and pause it when you leave them.",
             panelTitle: "Automatic sessions", section: .automatic,
-            keywords: ["automatic sessions", "auto start", "detect", "front app"]),
+            keywords: ["automatic sessions", "auto start", "detect", "front app", "after stop", "after undo"]),
         SettingsSearchEntry(
             id: "auto.unassigned", title: "Guess sessions in apps without rules",
             subtitle: "With rules on, also start sessions after sustained work in other focused apps.",
@@ -206,7 +206,7 @@ extension SettingsSearchEngine {
             keywords: ["automatic sessions", "unassigned", "coverage", "rules only"]),
         SettingsSearchEntry(
             id: "auto.dwell", title: "Start automatic session after",
-            subtitle: "How long focused work must hold before an automatic session begins.",
+            subtitle: "How long you must be working before an automatic session begins.",
             panelTitle: "Automatic sessions", section: .automatic,
             keywords: ["auto start", "dwell", "wait", "automatic sessions"]),
         SettingsSearchEntry(

@@ -68,7 +68,7 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
 
                 let archive = AgentActivityArchive(directory: directory, calendar: calendar)
                 let expected = completeTail ? [first, tail] : [first]
-                expect(archive.intervals(in: range) == expected, "readable agent history disappeared", &problems)
+                expect(archive.intervals(in: range) == archive.anonymized(expected), "readable agent history disappeared", &problems)
                 do {
                     try archive.append(next)
                     problems.append("appended without repairing the journal tail")
@@ -82,7 +82,7 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                 }
                 try archive.append(next)
                 let reloaded = AgentActivityArchive(directory: directory, calendar: calendar)
-                expect(reloaded.intervals(in: range) == expected + [next],
+                expect(reloaded.intervals(in: range) == reloaded.anonymized(expected + [next]),
                        "retry did not preserve the earlier agent history", &problems)
             } catch {
                 problems.append("agent history tail fixture failed: \(error)")
@@ -2061,7 +2061,7 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                     try archive.clearAll(clearedAt: todayStart)
                     problems.append("H-14: a new day during deletion must keep clear retryable")
                 } catch AgentActivityArchiveError.deletionFailed(let days, _) {
-                    expect(days == [todayDay] && archive.intervals(in: wideBounds) == [added],
+                    expect(days == [todayDay] && archive.intervals(in: wideBounds) == archive.anonymized([added]),
                            "H-14: reload the actual surviving file instead of the former cached day", &problems)
                 }
 
@@ -2080,7 +2080,7 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                 } catch AgentActivityArchiveError.invalidDirectory {
                     let deleted = AgentActivityArchive(directory: moved, calendar: cal)
                     expect(!deleted.hasStoredDays && deleted.readClearedAt() == todayStart
-                           && anchored.readClearedAt() == nil && anchored.intervals(in: wideBounds) == [replacement],
+                           && anchored.readClearedAt() == nil && anchored.intervals(in: wideBounds) == anchored.anonymized([replacement]),
                            "H-14: deletion and persistence stay on the original directory only", &problems)
                 }
             } catch {

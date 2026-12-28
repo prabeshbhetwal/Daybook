@@ -42,7 +42,7 @@ struct InsightSection: View {
                     .foregroundStyle(StoryStyle.supportingInk)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: Tokens.Space.xs)
-                methodButton
+                methodButton.heldInTitleLine()
             }
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
                 if let rhythm, rhythm.contains(where: { $0.seconds > 0 }) {
@@ -86,17 +86,26 @@ struct InsightSection: View {
 struct CategoryShareBar: View {
     let shares: [WorkTypeShare]
 
+    /// A share's colour, in the bar and in its key: a neighbour of the same
+    /// hue is drawn paler, or two orange categories read as one.
+    static func ink(_ shares: [WorkTypeShare], at index: Int) -> Color {
+        Tokens.Palette.workType(shares[index].workType)
+            .opacity(HistorySplit.muted(shares.map(\.workType.hue))[index] ? StoryStyle.repeatedHue : 1)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
             GeometryReader { geometry in
                 // The gaps come out of the width first, or the bar overran
                 // its card by one gap per category after the first.
                 let gap = 2.zoomed
                 let width = max(0, geometry.size.width - gap * CGFloat(max(0, shares.count - 1)))
                 HStack(spacing: gap) {
-                    ForEach(shares) { share in
+                    ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
                         RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous)
-                            .fill(Tokens.Palette.workType(share.workType))
+                            .fill(Self.ink(shares, at: index))
+                            .partPattern(index)
+                            .clipShape(RoundedRectangle(cornerRadius: 2.zoomed, style: .continuous))
                             .frame(width: max(2.zoomed, width * share.share))
                             .help("\(share.workType.displayName) · \(DurationText.percent(share.share))")
                     }
@@ -105,10 +114,12 @@ struct CategoryShareBar: View {
             .frame(height: 8.zoomed)
             .clipped()
             .accessibilityHidden(true)
-            ChipFlow(spacing: Tokens.Space.m) {
-                ForEach(shares) { share in
+            ChipFlow(spacing: Tokens.Space.m, lineSpacing: Tokens.Space.xs) {
+                ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
                     HStack(spacing: Tokens.Space.xs) {
-                        Circle().fill(Tokens.Palette.workType(share.workType))
+                        Circle().fill(Self.ink(shares, at: index))
+                            .partPattern(index)
+                            .clipShape(Circle())
                             .frame(width: 8.zoomed, height: 8.zoomed)
                         Text("\(share.workType.displayName) \(DurationText.percent(share.share))")
                             .font(Tokens.Typography.body)

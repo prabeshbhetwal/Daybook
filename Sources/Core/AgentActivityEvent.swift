@@ -90,6 +90,11 @@ enum AgentEventType: String, Codable, Hashable, CaseIterable {
     case sourceDisconnected = "source_disconnected"
 }
 
+/// Which side of one tool call a working event reports, when the tool says.
+enum AgentStepPhase: String, Codable, Hashable {
+    case began, finished
+}
+
 /// Support status recorded in the compatibility matrix and Settings UI.
 /// Never label fixture-only or limited support as verified live.
 enum AgentSupportStatus: String, Codable, Hashable, CaseIterable {
@@ -330,6 +335,8 @@ struct AgentActivityEvent: Codable, Equatable {
     var workspace: AgentWorkspace?
     var sessionLink: AgentSessionLink?
     var capabilities: AgentCapabilities?
+    /// Set only when the event opens or closes one tool call.
+    var step: AgentStepPhase? = nil
 
     var effectiveAdapterID: String {
         if let adapterID, !adapterID.isEmpty { return adapterID }
@@ -374,6 +381,7 @@ struct AgentActivityEvent: Codable, Equatable {
             waitKind?.rawValue ?? "",
             resolution?.rawValue ?? "",
             endReason?.rawValue ?? "",
+            step?.rawValue ?? "",
             msText
         ].joined(separator: "|")
     }

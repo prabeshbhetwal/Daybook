@@ -48,7 +48,7 @@ enum ReviewNoteStoreEdgeChecks: CheckSuite {
             expect(facts?.observations.contains("Focus ran as 3 stretches averaging 40m") == true,
                    "the observations are \(facts?.observations ?? [])", &problems)
             let line = f.store.noteFiguresLine(for: sunday)
-            expect(line.hasPrefix("2h focus") && line.hasSuffix(" · 2 sessions"), "the figures line says “\(line)”", &problems)
+            expect(line == "2h focus · 2 sessions\n0m towards 4h goal", "the figures line says “\(line)”", &problems)
         }
     }
 

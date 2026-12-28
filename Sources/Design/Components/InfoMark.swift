@@ -48,11 +48,19 @@ struct InfoMark: View {
     }
 }
 
-extension InfoMark {
-    /// Keeps the mark's full click area without letting it make a title line
-    /// taller, so a card with one starts level with a card without.
+extension View {
+    /// For a 28-point icon button that ends a card's title line. The click
+    /// area stays whole without making the line taller, so a card with one
+    /// starts level with a card without; and the 13-point glyph, not its
+    /// invisible circle, sits on the edge the figures below end on.
     func heldInTitleLine() -> some View {
-        padding(.vertical, -Tokens.Space.s)
+        padding(.vertical, -Tokens.Space.s).sittingOnTrailingEdge()
+    }
+
+    /// The trailing half of `heldInTitleLine`, for an icon beside more than
+    /// one line of text.
+    func sittingOnTrailingEdge() -> some View {
+        padding(.trailing, -(AccessibilityMetrics.minimumTargetSize - 13.zoomed) / 2)
     }
 }
 

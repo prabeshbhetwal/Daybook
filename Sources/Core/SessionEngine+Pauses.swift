@@ -3,14 +3,6 @@ import Foundation
 extension SessionEngine {
     // MARK: - Side effects
 
-    /// Work-app activation starts a new session without giving the score
-    /// detector control over its pauses or stop time.
-    func beginWorkAppSession() {
-        beginFreshSession()
-        activeProvenance = .automatic(nameByApp: false)
-        activeDetectedApp = currentAppBundleID
-    }
-
     /// `carryingOn`: the stretch is the same session to the person (a break or
     /// a declared away ended, an away answer that keeps the thread), so it keeps
     /// how it began. `keepingIdentity`: explicit `start(workType:intent:threadID:)`
@@ -19,7 +11,7 @@ extension SessionEngine {
     /// can never glue itself onto an earlier session or another day.
     func beginFreshSession(carryingOn: Bool = false, keepingIdentity: Bool = false) {
         // Every start from idle comes through here: Start, a quick start,
-        // History's Continue, the legacy work-app start. A retired category is
+        // History's Continue. A retired category is
         // offered nowhere new, so none of them may begin one. A stretch that
         // carries on after a break keeps the category it was running under.
         // Unsorted is only how automatic mode files what it cannot place: a fresh session, Reset or Start
@@ -27,10 +19,11 @@ extension SessionEngine {
         if state == .idle || (!carryingOn && activeWorkType == .unsorted) {
             activeWorkType = activeWorkType.startableOrFallback
         }
-        // Fresh starts are not managed by the score detector.
-        activeIsAuto = false
-        activeAutomaticAction = nil
+        // Fresh starts are not managed by the score detector. A stretch that
+        // carries on keeps whoever managed it, as it keeps how it began.
         if !carryingOn {
+            activeIsAuto = false
+            activeAutomaticAction = nil
             activeProvenance = .manual
             if !keepingIdentity {
                 activeThreadID = UUID()
@@ -42,7 +35,7 @@ extension SessionEngine {
         totalPausedDuration = 0
         pausedSpans = []
         agentSpans = []
-        lastAgentAppSeenAt = nil
+        agentAppsSeenAt = [:]
         pauseStartDate = nil
         awayInterval = nil
         shadowAway = 0
@@ -69,6 +62,52 @@ extension SessionEngine {
         cancelDwell()
         pauseStartDate = min(max(moment ?? now(), pauseFloor), now())
         state = .paused(reason: reason)
+    }
+
+    /// Pauses a session the app started from when its work stopped, not from
+    /// when that became clear: the minutes in between went to something else.
+    func pauseAutomatically(from moment: Date) {
+        guard state == .running, activeIsAuto, !isHandedOff else { return }
+        transitionRevision &+= 1
+        lastLongAwayTransition = nil
+        enterPause(reason: .manual, at: moment)
+        persist()
+        onStateChanged?(state)
+    }
+
+    /// Leaves a longer trip to another app out of a session the app started,
+    /// up to `moment`. The detector looks every half minute; whatever saves
+    /// the session or stops its clock in between asks here first. The session
+    /// stays running, with the trip a pause that is over, so what comes next
+    /// goes on as it would have. A session the person started is never asked about.
+    func leaveOutTripUnderWay(until moment: Date? = nil) {
+        guard state == .running, activeIsAuto, !isHandedOff, awayInterval == nil, let tripUnderWay else { return }
+        let end = min(moment ?? now(), now())
+        guard let left = tripUnderWay(end) else { return }
+        let start = max(left, pauseFloor)
+        guard end > start else { return }
+        totalPausedDuration += end.timeIntervalSince(start)
+        addPausedSpan(start, end)
+    }
+
+    /// Resumes a session the app paused from when work began again, not from
+    /// when that became clear. A pause that is also an absence ends as an
+    /// ordinary resume ends it.
+    func resumeAutomatically(from moment: Date) {
+        guard state == .paused(reason: .manual), activeIsAuto, awayInterval == nil,
+              let paused = pauseStartDate, !absenceOutgrewCap() else {
+            transition(on: .manualResume)
+            return
+        }
+        transitionRevision &+= 1
+        lastLongAwayTransition = nil
+        let resumed = min(max(moment, paused), now())
+        totalPausedDuration += max(0, resumed.timeIntervalSince(paused))
+        addPausedSpan(paused, resumed)
+        pauseStartDate = nil
+        state = .running
+        persist()
+        onStateChanged?(state)
     }
 
     /// Folds any open lock/sleep `awayInterval` into `pauseStartDate` and clears
@@ -99,17 +138,6 @@ extension SessionEngine {
     func addPausedSpan(_ start: Date, _ end: Date) {
         guard end > start else { return }
         pausedSpans.append(DateInterval(start: start, end: end))
-    }
-
-    func removePausedSpan(startingAt start: Date, duration: TimeInterval) {
-        let end = start.addingTimeInterval(duration)
-        guard let index = pausedSpans.firstIndex(where: {
-            abs($0.start.timeIntervalSince(start)) <= 1 && abs($0.end.timeIntervalSince(end)) <= 1
-        }) else {
-            pausedSpans = []
-            return
-        }
-        pausedSpans.remove(at: index)
     }
 
     func trustedPausedSpans(until end: Date) -> [DateInterval]? {

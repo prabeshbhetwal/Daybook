@@ -65,9 +65,17 @@ struct InsightRangeFacts: Equatable {
         return best.seconds > 0 ? best : nil
     }
 
-    /// Where the best window's focus mostly sits, as a phrase. Nil when the
-    /// grid has a single row, since then it says nothing.
+    /// The row holding over half of the best window's focus, as a phrase for
+    /// "most of it on Tuesdays". Nil when no row holds that much.
     var bestWindowPhrase: String? {
+        guard let window = bestWindow, let row = strongestRow, row.seconds > window.seconds / 2 else { return nil }
+        return row.phrase
+    }
+
+    /// The row holding more of the best window's focus than any other, however
+    /// small its share, for "strongest on Tuesdays". Nil when the grid has a
+    /// single row, since then it says nothing.
+    var strongestRow: (phrase: String, seconds: TimeInterval)? {
         guard grid.count > 1, let window = bestWindow else { return nil }
         var bestRow: Int?
         var bestSum: TimeInterval = 0
@@ -75,7 +83,8 @@ struct InsightRangeFacts: Equatable {
             let sum = hours[window.startHour] + hours[window.startHour + 1]
             if sum > bestSum { bestSum = sum; bestRow = row }
         }
-        return bestRow.flatMap { rowPhrases.indices.contains($0) ? rowPhrases[$0] : nil }
+        guard let bestRow, rowPhrases.indices.contains(bestRow) else { return nil }
+        return (rowPhrases[bestRow], bestSum)
     }
 }
 
@@ -251,13 +260,13 @@ extension SessionStore {
             }
         }
 
-        for record in engine.archive.records where record.end > rangeStart && record.start < rangeEnd && record.workType.countsAsFocus {
+        for record in engine.archive.records where record.end > rangeStart && record.start < rangeEnd && record.countsAsFocus {
             let start = max(record.start, rangeStart), end = min(record.end, rangeEnd)
             guard end > start else { continue }
             spread(start: start, end: end, type: record.workType, work: record.workSeconds(in:))
             markFocusedDays(start: start, end: end, work: record.workSeconds(in:), record: record)
         }
-        if engine.state != .idle, engine.activeWorkType.countsAsFocus {
+        if engine.state != .idle, engine.activeCountsAsFocus {
             let start = max(engine.sessionStartDate, rangeStart), end = min(now(), rangeEnd)
             if end > start {
                 spread(start: start, end: end, type: engine.activeWorkType, work: engine.elapsed(in:))

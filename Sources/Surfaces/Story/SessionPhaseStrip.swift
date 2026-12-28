@@ -23,11 +23,6 @@ struct SessionPhaseStrip: View {
         elapsed >= minimumElapsed && !(shape?.phases.isEmpty ?? true)
     }
 
-    /// The strip where `shows` allows it, else nothing.
-    @ViewBuilder static func ifShown(_ shape: SessionActivityShape?, lasted elapsed: TimeInterval, tint: Color) -> some View {
-        if let shape, shows(shape, lasted: elapsed) { SessionPhaseStrip(shape: shape, tint: tint) }
-    }
-
     static func fill(_ phase: SessionPhase) -> Fill {
         guard phase.counted else { return .outlined }
         if case .purpose(let purpose) = phase.activity, purpose.isFocused { return .solid }

@@ -83,7 +83,7 @@ struct FocusContinuations: View {
                 HStack(spacing: Tokens.Space.xs) {
                     SectionHeader(title: rowsTitle(rows), compact: compact)
                     if offersNewSession && isSwitching {
-                        PopoverNewSessionButton(store: store)
+                        PopoverNewSessionButton(store: store).sittingOnTrailingEdge()
                     }
                 }
                 .padding(.bottom, offersNewSession && isSwitching ? 0 : Tokens.Space.xs)
@@ -117,6 +117,8 @@ struct FocusContinuations: View {
                 FocusContinuationLabel(
                     title: thread.workType.sessionTitle(named: thread.name),
                     detail: threadDetail(thread, apps: apps),
+                    shorterDetails: FocusContinuationDetail.shorter(
+                        category: thread.workType.displayName, app: apps.primary?.appName),
                     action: thread.isRunning ? .current
                         : isSwitching ? .switchTo : .duration(thread.totalWorked),
                     workType: thread.workType, compact: compact)
@@ -137,7 +139,7 @@ struct FocusContinuations: View {
             }
             .accessibilityHint(isSwitching
                                ? "Ends the current session and switches to this activity"
-                               : hasHistory ? "Starts a new thread from now" : "Starts this activity")
+                               : hasHistory ? "Starts a new session from now" : "Starts this activity")
         }
     }
 
@@ -155,10 +157,25 @@ struct FocusContinuations: View {
     }
 
     private func threadDetail(_ thread: ThreadSummary, apps: ThreadApps) -> String {
-        var parts = [thread.workType.displayName]
-        if let primary = apps.primary { parts.append(primary.appName) }
-        if thread.segments > 1 { parts.append("\(thread.segments) stretches") }
+        FocusContinuationDetail.full(category: thread.workType.displayName,
+                                     app: apps.primary?.appName, stretches: thread.segments)
+    }
+}
+
+/// A row's second line, whole and then in the order it gives things up where it
+/// does not fit: the count of stretches first, then the app. A name cut to
+/// "Chrome ·…" says less than no name.
+enum FocusContinuationDetail {
+    static func full(category: String, app: String?, stretches: Int) -> String {
+        var parts = [category]
+        if let app { parts.append(app) }
+        if stretches > 1 { parts.append("\(stretches) stretches") }
         return parts.joined(separator: " · ")
+    }
+
+    static func shorter(category: String, app: String?) -> [String] {
+        guard let app else { return [category] }
+        return [category + " · " + app, category]
     }
 }
 
@@ -174,6 +191,7 @@ enum FocusContinuationAction: Equatable {
 private struct FocusContinuationLabel: View {
     let title: String
     let detail: String
+    var shorterDetails: [String] = []
     let action: FocusContinuationAction
     let workType: WorkType
     let compact: Bool
@@ -186,13 +204,21 @@ private struct FocusContinuationLabel: View {
                 Text(title)
                     .font(Tokens.Typography.rowTitle)
                     .lineLimit(1)
-                Text(detail)
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    ForEach(Array(([detail] + shorterDetails).enumerated()), id: \.offset) { _, words in
+                        Text(words).fixedSize()
+                    }
+                    Text(shorterDetails.last ?? detail)
+                }
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .lineLimit(1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(detail)
             }
+            .layoutPriority(1)
             Spacer(minLength: Tokens.Space.s)
-            trailing
+            trailing.fixedSize()
         }
         .padding(.horizontal, Tokens.Space.s)
         .frame(minHeight: compact ? 40.zoomed : 46.zoomed)
@@ -203,7 +229,7 @@ private struct FocusContinuationLabel: View {
 
     private var rowHelp: String {
         switch action {
-        case .startAgain: return "Start Again in a new thread"
+        case .startAgain: return "Start Again in a new session"
         case .start: return "Start \(title) · \(detail)"
         case .switchTo: return "Switch to \(title) · \(detail)"
         case .duration: return "Continue \(title) · \(detail)"
@@ -226,7 +252,7 @@ private struct FocusContinuationLabel: View {
                 .background(StoryStyle.focus.opacity(0.12),
                             in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
         case .duration(let seconds):
-            Text(Tokens.preciseDuration(seconds))
+            Text(durations: Tokens.preciseDuration(seconds))
                 .font(Tokens.Typography.body.monospacedDigit())
                 .foregroundStyle(StoryStyle.supportingInk)
         case .current:
@@ -251,8 +277,13 @@ struct FocusBreakLine: View {
     var body: some View {
         let _ = clock.breakCountdown
         if !store.isOnBreak {
-            Label(store.breakLabel,
-                  systemImage: store.isBreakDue ? "figure.walk" : "eye")
+            // Short of room the eye goes and the number stays.
+            ViewThatFits(in: .horizontal) {
+                Label(store.breakLabel,
+                      systemImage: store.isBreakDue ? "figure.walk" : "eye")
+                    .fixedSize()
+                Text(store.breakLabel)
+            }
                 .font(Tokens.Typography.body)
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(store.isBreakDue
@@ -260,7 +291,7 @@ struct FocusBreakLine: View {
                                  : AnyShapeStyle(StoryStyle.supportingInk))
                 .lineLimit(1)
                 .help(store.breakLabel)
-                .accessibilityLabel("Break status: \(store.breakLabel)")
+                .accessibilityLabel(DurationText.spoken(in: "Break status: \(store.breakLabel)"))
         }
     }
 }

@@ -172,8 +172,14 @@ struct JournalKey: Equatable {
 /// A search's journal holds while the search and the archive behind it do.
 struct SearchJournalKey: Equatable {
     let filter: HistoryFilter
+    /// Without the beats, which say how an app was used and match no word.
     let evidence: SessionStore.EvidenceRevision
     let indexGeneration: Int
+
+    /// Equal while nothing but app use has moved.
+    var withoutAppUse: SearchJournalKey {
+        SearchJournalKey(filter: filter, evidence: evidence.withoutAppUse, indexGeneration: indexGeneration)
+    }
 }
 
 extension SessionStore {
@@ -183,13 +189,17 @@ extension SessionStore {
     func historyJournal() -> [JournalEntry] {
         guard historyFilter.isActive else { return [] }
         let calendar = periodCalendar
-        let key = SearchJournalKey(filter: historyFilter, evidence: evidenceRevision,
-                                   indexGeneration: historyIndexGeneration)
+        let key = searchJournalKey
         if let cached = searchJournalCache, cached.key == key { return cached.entries }
         searchJournalComputeCount &+= 1
-        let entries = HistoryJournalBuilder.entries(matching: historySearchHits(limit: .max), calendar: calendar)
+        let entries = HistoryJournalBuilder.entries(matching: historySearchMatches().map(\.hit), calendar: calendar)
         searchJournalCache = (key, entries)
         return entries
+    }
+
+    var searchJournalKey: SearchJournalKey {
+        SearchJournalKey(filter: historyFilter, evidence: evidenceRevision.withoutBeats,
+                         indexGeneration: historyIndexGeneration)
     }
 
     /// A journal day's rows, in the order the journal shows them.

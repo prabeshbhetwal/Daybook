@@ -13,6 +13,7 @@ extension SessionEngine {
               evidence.start >= sessionStartDate, evidence.end <= moment,
               evidence.start <= evidence.end else { return false }
         guard prepareCorrection() else { onStateChanged?(state); return false }
+        leaveOutTripUnderWay(until: evidence.start)
         let before = snapshot()
         let oldWork = elapsed(endingAt: evidence.start)
         let oldRecord: SessionRecord? = oldWork < store.minimumRecordedSession ? nil
@@ -25,7 +26,7 @@ extension SessionEngine {
                             agentSpans: agentSpansSoFar(until: evidence.start))
                 .stamped(activeProvenance)
         activeWorkType = action.workType
-        activeDetectedApp = currentAppBundleID
+        activeDetectedApp = recordableApp
         let continued = continuedThread(for: action, at: evidence.start)
         activeThreadID = continued ?? UUID()
         activeThreadWasContinued = continued != nil
@@ -38,7 +39,7 @@ extension SessionEngine {
         totalPausedDuration = max(0, moment.timeIntervalSince(evidence.end))
         pausedSpans = totalPausedDuration > 0 ? [DateInterval(start: evidence.end, end: moment)] : []
         agentSpans = []
-        lastAgentAppSeenAt = nil
+        agentAppsSeenAt = [:]
         pauseStartDate = nil
         awayInterval = nil
         shadowAway = 0
@@ -87,7 +88,7 @@ extension SessionEngine {
         handOffSince = nil
         handOffScreenLocked = false
         handOffClosedAt = nil
-        lastAgentAppSeenAt = nil
+        agentAppsSeenAt = [:]
         cancelDwell()
         pauseStartDate = nil
         awayInterval = nil
@@ -135,7 +136,7 @@ extension SessionEngine {
         totalPausedDuration = 0
         pausedSpans = []
         agentSpans = []
-        lastAgentAppSeenAt = nil
+        agentAppsSeenAt = [:]
         activeIsAuto = false
         activeAutomaticAction = nil
         activeThreadID = UUID()

@@ -97,12 +97,11 @@ struct HistoryTreeRow: View {
             .buttonStyle(StoryPressStyle(hovers: Self.buttonTints(isEmpty: !canToggle, isPeriod: isPeriod),
                                          cornerRadius: isPeriod ? StoryStyle.entryRadius : Tokens.Radius.nested))
             .disabled(!canToggle)
-            .accessibilityElement(children: .ignore)
+            // The label replaces what the button shows; ignoring its children
+            // as well took the button's press with them.
             .accessibilityLabel(HistoryRowText.spoken(row, today: today, isOpen: isOpen, depth: depth,
                                                       calendar: SessionStore.historyCalendar, facts: facts))
-            .accessibilityAddTraits(!canToggle
-                ? (isFocused ? .isSelected : [])
-                : (isFocused ? [.isButton, .isSelected] : .isButton))
+            .accessibilityAddTraits(isFocused ? .isSelected : [])
             .accessibilityHint(canToggle ? HistoryTree.keyboardHint : "")
             // The header's own click, for a reader who looks for it in a menu.
             .contextMenu {
@@ -207,6 +206,11 @@ struct HistoryTreeRow: View {
         }
     }
 
+    /// The session the sidebar describes, when it is one of this day's.
+    private var pickedThread: UUID? {
+        navigation.historySession.flatMap { $0.day == row.place.start ? $0.thread : nil }
+    }
+
     @ViewBuilder private func children(_ projection: StoryDayProjection?) -> some View {
         if let projection {
             VStack(alignment: .leading, spacing: 0) {
@@ -215,6 +219,7 @@ struct HistoryTreeRow: View {
                 // same timeline, the same cards.
                 ProjectedDayStoryColumn(store: store, projection: projection,
                                         context: .main, isHistory: true)
+                    .environment(\.pickedSessionThread, pickedThread)
                     .padding(.vertical, Tokens.Space.m)
                     .padding(.leading, Tokens.Space.s)
                     // Every row and card keeps this inset from the column's edge;

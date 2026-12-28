@@ -95,7 +95,7 @@ extension SessionStore {
         } else {
             records = engine.archive.records.filter { session.recordIDs.contains($0.id) }
         }
-        let counted = records.filter { $0.workType.countsAsFocus && $0.workType != excludingWorkType }
+        let counted = records.filter { $0.countsAsFocus && $0.workType != excludingWorkType }
             .map { DateInterval(start: $0.start, end: max($0.start, $0.end)) }
         // A stretch with no record yet is the running one: it counts as the session now running is filed.
         let recorded = records.map { DateInterval(start: $0.start, end: max($0.start, $0.end)) }
@@ -104,7 +104,8 @@ extension SessionStore {
             !recorded.contains { ($0.intersection(with: span)?.duration ?? 0) > 0 }
         }
         let liveType = session.isRunning ? engine.activeWorkType : session.workType
-        let runningCounts = liveType.countsAsFocus && liveType != excludingWorkType
+        let runningCounts = (session.isRunning ? engine.activeCountsAsFocus : session.countsAsFocus)
+            && liveType != excludingWorkType
         let combined = counted + (runningCounts ? unrecorded : [])
         return excludingSpans.isEmpty ? combined : DailyGoalList.subtracting(excludingSpans, from: combined)
     }
@@ -112,20 +113,18 @@ extension SessionStore {
     /// The activity targets in use, with the day's count of each. A closed day with a saved result
     /// shows what was recorded, so recategorising an app today cannot turn a met goal missed.
     func activityTargets(on day: Date) -> [(id: UUID, purpose: AppPurpose, goal: TimeInterval, achieved: TimeInterval)] {
-        let targets = DailyGoalList.activityTargets(goalItems)
-        guard !targets.isEmpty else { return [] }
-        let calendar = Calendar.current
-        let saved = calendar.startOfDay(for: day) < calendar.startOfDay(for: now())
-            ? engine.store.goalResultsByDay[DailyGoalList.dayKey(day, calendar: calendar)] ?? [] : []
-        let unsaved = targets.contains { target in !saved.contains { $0.goalID == target.id } }
-        let credit = unsaved ? focusByPurpose(on: day) : [:]
-        let categoryCredits = unsaved ? storyRailDay(on: day).creditByCategory : [:]
-        let goalable = WorkType.goalable
-        return targets.compactMap { target in
-            if let result = saved.first(where: { $0.goalID == target.id }) {
-                guard result.paused != true else { return nil }
-                return (target.id, target.purpose, result.amount, result.counted)
-            }
+        let past = pastGoals(on: day)
+        let saved = past?.results.compactMap { result -> (id: UUID, purpose: AppPurpose, goal: TimeInterval, achieved: TimeInterval)? in
+            guard case .activity(let raw) = result.target, result.kind == .target, result.paused != true,
+                  let purpose = AppPurpose(rawValue: raw) else { return nil }
+            return (result.goalID, purpose, result.amount, result.counted)
+        } ?? []
+        let targets = DailyGoalList.activityTargets(past?.waiting ?? goalItems)
+        guard !targets.isEmpty else { return saved }
+        let credit = focusByPurpose(on: day)
+        let categoryCredits = storyRailDay(on: day).creditByCategory
+        let goalable = WorkType.goalable(on: day)
+        return targets.map { target in
             let byPurpose = credit[target.purpose.rawValue] ?? 0
             let byCategory = target.purpose.matchingWorkType(in: goalable)
                 .flatMap { categoryCredits[$0.rawValue] } ?? 0

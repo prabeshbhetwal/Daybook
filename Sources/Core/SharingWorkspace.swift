@@ -12,19 +12,31 @@ enum SharingWorkspace {
     static let undoFileName = "sharing-undo.json"
     static let pendingFileName = "sharing-pending.json"
     static let personalFilePrefix = "personal-"
+    /// The second file of a long history and those after it (`partPrefix(writerID:send:)`).
+    static let extraFilePrefix = "history-"
     static let teamFilePrefix = "share-"
     static let fileSuffix = ".json"
 
+    /// The most one file may be, which every version so far opens. A longer history takes several
+    /// (`files(for:)`).
     static let maxFileBytes = 2_000_000
     static let maxSettingsBytes = 256_000
-    static let maxUndoBytes = 4_000_000
-    static let maxAggregateReadBytes = 8_000_000
+    static let maxUndoBytes = 256_000_000
+    static let maxAggregateReadBytes = 128_000_000
     static let maxSessions = 20_000
     static let maxNotes = 20_000
+    /// The most sessions one Mac sends, over all its files.
+    static let maxSessionsInAll = 200_000
+    static let maxCategories = 500
+    /// Changes to one category's focus rule: at most one a day, over many years.
+    static let maxFocusRuleChanges = 10_000
     static let maxTeamDays = 800
-    static let maxFilesInFolder = 40
+    static let maxFilesInFolder = 400
     static let maxNameLength = 200
     static let maxNoteLength = 8_000
+    /// One character can be any number of bytes, so what is sent is bounded in those too.
+    static let maxNameBytes = 8_000
+    static let maxNoteBytes = 64_000
     static let maxDisplayNameLength = 80
     static let maxPausedSpans = 500
     static let maxCategoryRows = 40
@@ -48,6 +60,8 @@ enum SharingWorkspace {
         var pausedSpans: [Span]?
         var plannedLength: Double?
         var breakOrigin: String?
+        /// When the person last changed it on the Mac that sent it, where that is still known.
+        var editedAt: Date? = nil
     }
 
     struct Span: Codable, Equatable {
@@ -67,6 +81,15 @@ enum SharingWorkspace {
         var exportedAt: Date
         var sessions: [PersonalSession]
         var notes: [PersonalNote]
+        /// Where this file stands when a history takes several. Nil when it is all in one.
+        var part: Int? = nil
+        var parts: Int? = nil
+        /// Which send this file belongs to when it takes several, as in the names of the others.
+        var send: String? = nil
+        /// A one-way tag of the Mac that wrote it, so two that started from one copied folder are told apart.
+        var machine: String? = nil
+        var categories: [PersonalCategory]? = nil
+        var removed: [RemovedSession]? = nil
     }
 
     struct PersonalExportPreview: Equatable {
@@ -78,7 +101,9 @@ enum SharingWorkspace {
         var noteCount: Int
         var excluded: [String]
         var warnings: [String]
-        var canSend: Bool { warnings.isEmpty && excluded.isEmpty && !payload.sessions.isEmpty }
+        /// What is excluded is named in the preview and stays on this Mac; the rest can go. With every session
+        /// removed there is still that to tell the other Macs, and the last send to replace.
+        var canSend: Bool { warnings.isEmpty && !(payload.sessions.isEmpty && (payload.removed ?? []).isEmpty) }
     }
 
     // MARK: - Team summaries
@@ -129,6 +154,8 @@ enum SharingWorkspace {
         var incomingReplacements: [SessionRecord]
         var notes: [UndoNote]
         var notesBefore: [UUID: String]
+        /// Sessions taken out because another Mac had removed them.
+        var removed: [SessionRecord]? = nil
     }
 
     struct Settings: Codable, Equatable {
@@ -140,6 +167,17 @@ enum SharingWorkspace {
         var personalFolderPath: String?
         var teamFolderPath: String?
         var hasPublishedTeamShare: Bool? = nil
+        /// Which Mac `personalWriterID` belongs to. A Mac set up from this one starts with a copy of these
+        /// settings, and takes an identity of its own.
+        var machine: String? = nil
+
+        /// Whether anything changed.
+        mutating func belongToThisMac() -> Bool {
+            guard let here = MachineIdentity.fingerprint(for: "daybook-sync"), machine != here else { return false }
+            if machine != nil { personalWriterID = UUID() }
+            machine = here
+            return true
+        }
 
         static func fresh() -> Settings {
             Settings(personalWriterID: UUID(),
@@ -148,7 +186,8 @@ enum SharingWorkspace {
                      personalFolderBookmark: nil,
                      teamFolderBookmark: nil,
                      personalFolderPath: nil,
-                     teamFolderPath: nil)
+                     teamFolderPath: nil,
+                     machine: MachineIdentity.fingerprint(for: "daybook-sync"))
         }
     }
 
@@ -179,6 +218,8 @@ enum SharingWorkspace {
         case overlap
         case incomingDisagreement
         case rejected
+        /// Here, unchanged, and removed on another Mac. Offered, never ticked.
+        case removeLocal
     }
 
     enum ConflictChoice: String, Equatable, Hashable, CaseIterable {
@@ -196,6 +237,8 @@ enum SharingWorkspace {
         var local: PersonalSession?
         var reason: String
         var choice: ConflictChoice
+        /// What the person wrote on this Mac that a removal would take with the session: "its note".
+        var alsoRemoves: String? = nil
         var id: String { "\(kind.rawValue)|\(sessionID.uuidString)|\(reason)" }
     }
 
@@ -216,12 +259,28 @@ enum SharingWorkspace {
         var metadataRevision: Int
         var localRecords: [SessionRecord]
         var localNotes: [UUID: String]
+        /// Categories the sessions carry that this Mac does not have yet.
+        var newCategories: [PersonalCategory] = []
+        /// Categories this Mac has too, counted toward focus by another rule on the other one.
+        var focusRules: [FocusRuleOffer] = []
+        /// What could not be read, or has not arrived. The rest can still be imported.
+        var notices: [String] = []
+
+        /// A category's name, whether this Mac has it already or gets it with this import.
+        func categoryName(_ stored: String) -> String {
+            newCategories.first { $0.id == stored }?.name ?? SharingWorkspace.categoryName(stored)
+        }
+
+        /// Whether confirming would settle a disagreement by keeping this Mac's version of it.
+        var settlesConflict: Bool {
+            problems.isEmpty && items.contains { $0.kind == .conflict && $0.choice == .keepLocal }
+        }
 
         var canApply: Bool {
             guard problems.isEmpty else { return false }
             let sessionChange = items.contains { item in
                 switch item.kind {
-                case .add, .addNote: return item.choice != .skip
+                case .add, .addNote, .removeLocal: return item.choice != .skip
                 case .incomingDisagreement: return false
                 case .conflict:
                     return item.choice == .takeIncoming || item.choice == .keepBoth
@@ -229,7 +288,8 @@ enum SharingWorkspace {
                 case .duplicate, .rejected: return false
                 }
             }
-            return sessionChange || (includeNotes && !selectedNotes().isEmpty)
+            return sessionChange || !newCategories.isEmpty || focusRules.contains(where: \.isAccepted)
+                || (includeNotes && !selectedNotes().isEmpty)
         }
 
         func selectedNotes() -> [PersonalNote] {
@@ -258,6 +318,7 @@ enum SharingWorkspace {
 
     struct ApplyPlan: Equatable {
         var adding: [SessionRecord]
+        /// Replaced sessions as they were, and those another Mac removed.
         var removing: [SessionRecord]
         var replacements: [SessionRecord]
         var notes: [PersonalNote]
@@ -352,53 +413,60 @@ enum SharingWorkspace {
                                       exportedAt: Date,
                                       includeNotes: Bool,
                                       destinationPath: String,
-                                      destinationIdentity: String) -> PersonalExportPreview {
+                                      destinationIdentity: String,
+                                      edits: [UUID: Date] = [:],
+                                      removed: [RemovedSession] = [],
+                                      machine: String? = nil) -> PersonalExportPreview {
         var excluded: [String] = []
         var warnings: [String] = []
         var sessions: [PersonalSession] = []
         for record in records where record.end >= record.start {
-            if record.name.count > maxNameLength {
-                excluded.append("“\(clipped(record.name, 40))” has a name longer than \(maxNameLength) characters.")
+            if record.name.count > maxNameLength || record.name.utf8.count > maxNameBytes {
+                excluded.append("“\(clipped(record.name, 40))…” has a name longer than \(maxNameLength) characters, so it stays on this Mac. Shorten the name to send it.")
                 continue
             }
             if let spans = record.pausedSpans, spans.count > maxPausedSpans {
-                excluded.append("“\(record.name)” has too many pauses to export.")
+                excluded.append("“\(record.name)” has too many pauses to send, so it stays on this Mac.")
                 continue
             }
-            let portable = portable(record)
+            var portable = portable(record)
+            portable.editedAt = edits[record.id]
             if let problem = isValid(portable) {
-                excluded.append("“\(record.name)”: \(problem)")
+                excluded.append("“\(record.name)” stays on this Mac. \(problem)")
                 continue
             }
             sessions.append(portable)
         }
-        if sessions.count > maxSessions {
-            warnings.append("This Mac has \(sessions.count) completed sessions, more than the \(maxSessions) a personal file can hold. Nothing was truncated.")
+        if sessions.count > maxSessionsInAll {
+            warnings.append("This Mac has \(sessions.count) completed sessions, more than the \(maxSessionsInAll) personal sync can send. Nothing was left out or sent.")
         }
         var exportedNotes: [PersonalNote] = []
         if includeNotes {
-            let ids = Set(sessions.map(\.id))
-            for (id, text) in notes {
-                guard ids.contains(id) else { continue }
+            for session in sessions {
+                guard let text = notes[session.id] else { continue }
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
-                if trimmed.count > maxNoteLength {
-                    excluded.append("A note is longer than \(maxNoteLength) characters and was left out of the preview.")
+                if trimmed.count > maxNoteLength || trimmed.utf8.count > maxNoteBytes {
+                    excluded.append("The note on “\(session.name)” is longer than \(maxNoteLength) characters, so the session is sent without it. Shorten the note to send it too.")
                     continue
                 }
-                exportedNotes.append(PersonalNote(recordID: id, text: trimmed))
+                exportedNotes.append(PersonalNote(recordID: session.id, text: trimmed))
             }
             exportedNotes.sort { $0.recordID.uuidString < $1.recordID.uuidString }
-            if exportedNotes.count > maxNotes {
-                warnings.append("There are more notes than a personal file can hold. Nothing was truncated.")
-            }
         }
-        let payload = PersonalPayload(format: personalFormat,
+        var payload = PersonalPayload(format: personalFormat,
                                       version: formatVersion,
                                       writerID: writerID,
                                       exportedAt: exportedAt,
                                       sessions: sessions,
                                       notes: includeNotes ? exportedNotes : [])
+        let categories = categories(usedBy: sessions)
+        if !categories.isEmpty { payload.categories = categories }
+        let present = Set(records.map(\.id))
+        let gone = removed.filter { !present.contains($0.id) }
+            .sorted { ($0.removedAt, $0.id.uuidString) < ($1.removedAt, $1.id.uuidString) }.suffix(SharingMemory.limit)
+        if !gone.isEmpty { payload.removed = Array(gone) }
+        payload.machine = machine
         let lines = sessions.map { session in
             "\(session.name) · \(categoryName(session.workType))"
         }
@@ -442,7 +510,7 @@ enum SharingWorkspace {
                     var day = days[key] ?? DayBucket()
                     if record.workType.isBreak {
                         day.rest += worked
-                    } else if record.workType.countsAsFocus {
+                    } else if record.countsAsFocus {
                         day.focused += worked
                         day.threads.insert(record.threadID)
                     } else {
@@ -540,6 +608,14 @@ enum SharingWorkspace {
         guard payload.version == formatVersion else { return "This personal sync file was written by a newer Daybook." }
         if payload.sessions.count > maxSessions { return "This personal sync file has too many sessions." }
         if payload.notes.count > maxNotes { return "This personal sync file has too many notes." }
+        let parts = payload.parts ?? 1
+        guard (1...maxFilesInFolder).contains(parts), (1...parts).contains(payload.part ?? 1) else {
+            return "This personal sync file is not a readable part of a history."
+        }
+        if (payload.removed?.count ?? 0) > SharingMemory.limit || (payload.categories?.count ?? 0) > maxCategories
+            || (payload.categories ?? []).contains(where: { ($0.focusRuleChanges?.count ?? 0) > maxFocusRuleChanges }) {
+            return "This personal sync file has too many entries."
+        }
         var seen = Set<UUID>()
         for session in payload.sessions {
             if let problem = isValid(session) { return problem }
@@ -623,14 +699,28 @@ enum SharingWorkspace {
                                       payloads: [(file: String, payload: PersonalPayload)],
                                       archiveRevision: Int,
                                       metadataRevision: Int,
-                                      includeNotes: Bool) -> ImportPreview {
+                                      includeNotes: Bool,
+                                      edits: [UUID: Date] = [:],
+                                      removedHere: [UUID: RemovedSession] = [:],
+                                      settled: Set<String> = [],
+                                      runningThread: UUID? = nil,
+                                      nextSteps: Set<UUID> = [],
+                                      skippedFiles: [String] = []) -> ImportPreview {
+        let resolved = resolvingParts(payloads)
+        let payloads = resolved.files
         var items: [ImportItem] = []
         var notes: [BoundNote] = []
         var rejectedNotes: [String] = []
         var problems: [String] = []
         var incomingByID: [UUID: (file: String, session: PersonalSession)] = [:]
         var disagreements: [UUID: [PersonalSession]] = [:]
-        let localByID = Dictionary(localRecords.map { ($0.id, portable($0)) }, uniquingKeysWith: { first, _ in first })
+        /// Sessions another Mac says it removed, by the version it took out.
+        var removedElsewhere: [UUID: Set<String>] = [:]
+        let localByID = Dictionary(localRecords.map { record -> (UUID, PersonalSession) in
+            var session = portable(record)
+            session.editedAt = edits[record.id]
+            return (record.id, session)
+        }, uniquingKeysWith: { first, _ in first })
         if localByID.count != localRecords.count { problems.append("Local session identifiers are ambiguous.") }
 
         for entry in payloads {
@@ -638,6 +728,7 @@ enum SharingWorkspace {
                 problems.append("\(entry.file): \(problem)")
                 continue
             }
+            for gone in entry.payload.removed ?? [] { removedElsewhere[gone.id, default: []].insert(gone.fingerprint) }
             for session in entry.payload.sessions {
                 if let existing = incomingByID[session.id] {
                     if samePortable(existing.session, session) {
@@ -723,31 +814,67 @@ enum SharingWorkspace {
                                             reason: canAddNote ? "The session is already here and has no local note."
                                                 : "Already on this Mac. Existing notes are kept.",
                                             choice: canAddNote ? .takeIncoming : .skip))
+                } else if localByID[copyIdentifier(of: session.id, in: session)] != nil {
+                    items.append(ImportItem(sessionID: session.id, kind: .duplicate, incoming: session, alternates: [],
+                                            local: local, reason: "Both versions are already on this Mac.",
+                                            choice: .skip))
+                } else if settled.contains(disagreement(local, session)) {
+                    items.append(ImportItem(sessionID: session.id, kind: .duplicate, incoming: session, alternates: [],
+                                            local: local,
+                                            reason: "You kept this Mac’s version. You are asked again if either one changes.",
+                                            choice: .skip))
                 } else {
                     items.append(ImportItem(sessionID: session.id, kind: .conflict, incoming: session, alternates: [],
                                             local: local,
-                                            reason: "This Mac and the folder disagree about the same session.",
+                                            reason: "This Mac and the folder disagree about the same session."
+                                                + newer(local: local, incoming: session),
                                             choice: .keepLocal))
                 }
                 continue
             }
+            let print = fingerprint(session)
+            var removal: String?
+            if let gone = removedHere[session.id] {
+                removal = gone.fingerprint == print ? "You removed this session on this Mac."
+                    : "You removed an earlier version of this session on this Mac, and it was changed on the other one."
+            } else if removedElsewhere[session.id]?.contains(print) == true {
+                removal = "You removed this session on another Mac."
+            }
+            func listed(_ kind: ImportKind, over other: PersonalSession?, _ reason: String, _ choice: ConflictChoice) {
+                items.append(ImportItem(sessionID: session.id, kind: kind, incoming: session, alternates: [], local: other,
+                                        reason: [removal, removal == nil || kind == .overlap ? reason : nil]
+                                            .compactMap { $0 }.joined(separator: " "),
+                                        choice: removal == nil ? choice : .skip))
+            }
             if let overlap = firstLocal, overlaps(overlap, session) {
-                items.append(ImportItem(sessionID: session.id, kind: .overlap, incoming: session, alternates: [],
-                                        local: portable(overlap),
-                                        reason: "This session overlaps “\(overlap.name)” already on this Mac.",
-                                        choice: .skip))
+                listed(.overlap, over: portable(overlap),
+                       "This session overlaps “\(overlap.name)” already on this Mac.", .skip)
                 continue
             }
             if let other = neighbour, incomingOverlap(other, session) {
-                items.append(ImportItem(sessionID: session.id, kind: .overlap, incoming: session, alternates: [],
-                                        local: other,
-                                        reason: "This session overlaps “\(other.name)” from the folder.",
-                                        choice: .skip))
+                listed(.overlap, over: other, "This session overlaps “\(other.name)” from the folder.", .skip)
                 continue
             }
-            items.append(ImportItem(sessionID: session.id, kind: .add, incoming: session, alternates: [],
-                                    local: nil, reason: "New completed session.", choice: .keepBoth))
+            listed(.add, over: nil, "New completed session.", .keepBoth)
         }
+        // Only the version that was removed: one edited here since is newer than the removal, and stays.
+        for (id, versions) in removedElsewhere.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
+            guard let local = localByID[id], local.threadID != runningThread,
+                  versions.contains(fingerprint(local)) else { continue }
+            let known = items.firstIndex { $0.sessionID == id }
+            if let known {
+                guard items[known].kind == .duplicate || items[known].kind == .addNote else { continue }
+                items.remove(at: known)
+            }
+            // The other Mac may never have had these, so taking them along is asked for by name.
+            let written = [localNotes[id]?.isEmpty == false ? "note" : nil, nextSteps.contains(id) ? "next step" : nil]
+                .compactMap { $0 }.joined(separator: " and ")
+            items.append(ImportItem(sessionID: id, kind: .removeLocal, incoming: nil, alternates: [], local: local,
+                                    reason: "You removed this session on another Mac."
+                                        + (written.isEmpty ? "" : " Removing it here also removes the \(written) it has on this Mac."),
+                                    choice: .skip, alsoRemoves: written.isEmpty ? nil : "its \(written)"))
+        }
+        let used = Set(incomingByID.values.map(\.session.workType)).union(localRecords.map(\.workType.rawValue))
 
         return ImportPreview(sourceFiles: payloads.map(\.file),
                              items: items,
@@ -758,7 +885,38 @@ enum SharingWorkspace {
                              archiveRevision: archiveRevision,
                              metadataRevision: metadataRevision,
                              localRecords: localRecords,
-                             localNotes: localNotes)
+                             localNotes: localNotes,
+                             newCategories: unknownCategories(in: payloads.map(\.payload), usedBy: used),
+                             focusRules: focusRuleOffers(in: payloads.map(\.payload)),
+                             notices: skippedFiles + resolved.notices.filter { !skippedFiles.contains($0) })
+    }
+
+    private static func newer(local: PersonalSession, incoming: PersonalSession) -> String {
+        guard let here = local.editedAt, let there = incoming.editedAt, here != there else { return "" }
+        return here > there ? " This Mac’s version was changed later." : " The folder’s version was changed later."
+    }
+
+    /// The same preview over history as it is now, with every choice kept that is still about the same two
+    /// versions. The rest go back to what is safe.
+    static func carryingChoices(from old: ImportPreview, to fresh: ImportPreview) -> ImportPreview {
+        let earlier = Dictionary(old.items.map { ($0.sessionID, $0) }, uniquingKeysWith: { first, _ in first })
+        var result = fresh
+        for index in result.items.indices {
+            let item = result.items[index]
+            guard let before = earlier[item.sessionID], before.kind == item.kind,
+                  before.incoming == item.incoming, before.local == item.local,
+                  // A removal was agreed to with the note as it was then.
+                  item.kind != .removeLocal || (before.alsoRemoves == item.alsoRemoves
+                      && old.localNotes[item.sessionID] == fresh.localNotes[item.sessionID]) else { continue }
+            result.items[index].choice = before.choice
+        }
+        for index in result.focusRules.indices {
+            let offer = result.focusRules[index]
+            result.focusRules[index].isAccepted = old.focusRules.contains {
+                $0.isAccepted && $0.category == offer.category && $0.here == offer.here
+            }
+        }
+        return result
     }
 
     static func previewStillCurrent(_ preview: ImportPreview,
@@ -788,12 +946,19 @@ enum SharingWorkspace {
         var addedRecords: [SessionRecord] = []
         var replacedRecords: [SessionRecord] = []
         var incomingReplacements: [SessionRecord] = []
+        var removedRecords: [SessionRecord] = []
         var idRemap: [UUID: UUID] = [:]
         var notes: [PersonalNote] = []
         var undoNotes: [UndoNote] = []
         var notesBefore: [UUID: String] = [:]
 
         for item in preview.items {
+            if item.kind == .removeLocal {
+                guard item.choice != .skip, let local = localByID[item.sessionID] else { continue }
+                removing.append(local)
+                removedRecords.append(local)
+                continue
+            }
             guard let incoming = item.incoming else { continue }
             switch item.kind {
             case .add:
@@ -815,10 +980,8 @@ enum SharingWorkspace {
                 idRemap[incoming.id] = incoming.id
             case .conflict:
                 if item.choice == .takeIncoming {
+                    // A note on this Mac stays with the session, whichever version of it is kept.
                     if let local = localByID[incoming.id] {
-                        if let existing = localNotes[local.id], !existing.isEmpty {
-                            return .failure(.invalid("“\(local.name)” has a note on this Mac, so the folder copy cannot replace it."))
-                        }
                         guard let record = mergedReplacement(local: local, incoming: incoming) else { continue }
                         removing.append(local)
                         replacements.append(record)
@@ -826,12 +989,12 @@ enum SharingWorkspace {
                         incomingReplacements.append(record)
                         idRemap[incoming.id] = record.id
                     }
-                } else if item.choice == .keepBoth, let copy = copiedRecord(from: incoming) {
+                } else if item.choice == .keepBoth, let copy = copiedRecord(from: incoming), localByID[copy.id] == nil {
                     adding.append(copy)
                     addedRecords.append(copy)
                     idRemap[incoming.id] = copy.id
                 }
-            case .duplicate, .rejected:
+            case .duplicate, .rejected, .removeLocal:
                 continue
             }
         }
@@ -853,22 +1016,24 @@ enum SharingWorkspace {
             }
         }
 
-        if adding.isEmpty && replacements.isEmpty && notes.isEmpty {
+        if adding.isEmpty && removing.isEmpty && notes.isEmpty && preview.newCategories.isEmpty
+            && !preview.focusRules.contains(where: \.isAccepted) {
             return .failure(.invalid("Nothing in this preview is selected to import."))
         }
 
-        let undo = UndoReceipt(appliedAt: now, added: addedRecords, replaced: replacedRecords,
+        var undo = UndoReceipt(appliedAt: now, added: addedRecords, replaced: replacedRecords,
                                incomingReplacements: incomingReplacements, notes: undoNotes,
                                notesBefore: notesBefore)
+        if !removedRecords.isEmpty { undo.removed = removedRecords }
         return .success(ApplyPlan(adding: adding, removing: removing, replacements: replacements,
                                   notes: notes, notesBefore: notesBefore, undo: undo, idRemap: idRemap))
     }
 
     static func copiedRecord(from incoming: PersonalSession) -> SessionRecord? {
         guard let copy = record(from: incoming) else { return nil }
-        return SessionRecord(id: UUID(), name: copy.name, workType: copy.workType, start: copy.start,
+        return SessionRecord(id: copyIdentifier(of: incoming.id, in: incoming), name: copy.name, workType: copy.workType, start: copy.start,
                              end: copy.end, workSeconds: copy.workSeconds, detectedApp: nil,
-                             threadID: UUID(), isAuto: copy.isAuto, pausedSpans: copy.pausedSpans,
+                             threadID: copyIdentifier(of: incoming.threadID, in: incoming), isAuto: copy.isAuto, pausedSpans: copy.pausedSpans,
                              breakOrigin: copy.breakOrigin, plannedLength: copy.plannedLength)
     }
 
@@ -911,6 +1076,13 @@ enum SharingWorkspace {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
+    /// The start of the day a team file calls `key`.
+    static func day(_ key: String, calendar: Calendar) -> Date? {
+        let parts = key.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+    }
+
     static func clipped(_ text: String, _ limit: Int) -> String {
         if text.count <= limit { return text }
         return String(text.prefix(limit))
@@ -925,7 +1097,8 @@ enum SharingWorkspace {
     }
 
     static func isPersonalFileName(_ name: String) -> Bool {
-        name.hasPrefix(personalFilePrefix) && name.hasSuffix(fileSuffix) && isSafeFileName(name)
+        (name.hasPrefix(personalFilePrefix) || name.hasPrefix(extraFilePrefix)) && name.hasSuffix(fileSuffix)
+            && isSafeFileName(name)
     }
 
     static func isTeamFileName(_ name: String) -> Bool {
@@ -942,6 +1115,7 @@ enum SharingWorkspace {
 
 enum SharingWorkspaceError: Error, Equatable, LocalizedError {
     case tooLarge
+    case importTooLarge
     case invalid(String)
     case unsafePath(String)
     case folderMissing
@@ -955,6 +1129,7 @@ enum SharingWorkspaceError: Error, Equatable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .tooLarge: return "That file is too large for Daybook to open."
+        case .importTooLarge: return "That is too much to import at once and still be able to undo. Choose fewer sessions."
         case .invalid(let text), .unsafePath(let text), .io(let text), .settingsUnreadable(let text): return text
         case .folderMissing: return "That folder is not available. If it is on another disk, connect it."
         case .sameFolder: return "Personal sync and team sharing need different folders."

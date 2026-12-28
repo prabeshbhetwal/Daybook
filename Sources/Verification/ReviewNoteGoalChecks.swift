@@ -56,12 +56,12 @@ enum ReviewNoteGoalChecks: CheckSuite {
             let before = cause()
             let line = offers().yesterdayFigures
             expect(cause() == before, "a store that did not change gave a different cause", &problems)
-            expect(line == "1h 30m focus · goal met · 1 session", "yesterday's line at a 1h goal is “\(line)”", &problems)
+            expect(line == "1h 30m focus · 1 session\nGoal met", "yesterday's line at a 1h goal is “\(line)”", &problems)
 
             f.engine.store.dailyGoal = 5_400
             let newGoal = cause()
             expect(newGoal != before, "a new goal left the cause as it was", &problems)
-            expect(offers().yesterdayFigures == "1h 30m focus · 1h towards 1h 30m goal · 1 session",
+            expect(offers().yesterdayFigures == "1h 30m focus · 1 session\n1h towards 1h 30m goal",
                    "yesterday's line at a 1h 30m goal is “\(offers().yesterdayFigures)”", &problems)
 
             // Yesterday corrected: renamed here, as a correction moves the same revisions.

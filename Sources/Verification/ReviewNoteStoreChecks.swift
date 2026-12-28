@@ -224,11 +224,11 @@ enum ReviewNoteStoreChecks: CheckSuite {
         AskLookupChecks.withFixture { f, problems in
             let tuesday = f.store.notePlace(forDayContaining: moment(f, back: 1, 12))
             let line = f.store.noteFiguresLine(for: tuesday)
-            expect(line.hasPrefix("1h 30m focus") && line.hasSuffix("1 session"), "the line says “\(line)”", &problems)
+            // The goal has a line of its own under the figures.
+            expect(line == "1h 30m focus · 1 session\n1h towards 4h goal", "the line says “\(line)”", &problems)
             f.store.setReviewVisible(true)
             let summary = f.store.historySummary(for: tuesday)
-            expect(line.hasPrefix("\(DurationText.compact(summary.focused)) focus")
-                    && line.hasSuffix(" · \(summary.sessions) session"),
+            expect(line.hasPrefix("\(DurationText.compact(summary.focused)) focus · \(summary.sessions) session\n"),
                    "the line “\(line)” differs from History's \(summary.focused)s over \(summary.sessions)", &problems)
         }
     }
@@ -267,7 +267,7 @@ enum ReviewNoteStoreChecks: CheckSuite {
             expect(weekMet.contains("Goal met on 1 of 2 days with focus"),
                    "a 1h goal, met on Tuesday only, says \(weekMet)", &problems)
             let metLine = f.store.noteFiguresLine(for: tuesday)
-            expect(metLine == "1h 30m focus · goal met · 1 session", "the Yesterday line at a 1h goal says “\(metLine)”", &problems)
+            expect(metLine == "1h 30m focus · 1 session\nGoal met", "the Yesterday line at a 1h goal says “\(metLine)”", &problems)
 
             // 1h 30m is Tuesday's focus, not its credit: a goal set there is missed.
             f.engine.store.dailyGoal = 5_400
@@ -277,7 +277,7 @@ enum ReviewNoteStoreChecks: CheckSuite {
             expect(weekMissed.contains("Goal met on 0 of 2 days with focus"),
                    "a 1h 30m goal, met on no day, says \(weekMissed)", &problems)
             let missedLine = f.store.noteFiguresLine(for: tuesday)
-            expect(missedLine == "1h 30m focus · 1h towards 1h 30m goal · 1 session",
+            expect(missedLine == "1h 30m focus · 1 session\n1h towards 1h 30m goal",
                    "the Yesterday line at a 1h 30m goal says “\(missedLine)”", &problems)
         }
     }
@@ -290,7 +290,7 @@ enum ReviewNoteStoreChecks: CheckSuite {
             let offers = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
             expect(offers.yesterday == tuesday, "unusable notes hid yesterday: \(String(describing: offers.yesterday))",
                    &problems)
-            expect(offers.yesterdayFigures.hasPrefix("1h 30m focus") && offers.yesterdayFigures.hasSuffix("1 session"),
+            expect(offers.yesterdayFigures.hasPrefix("1h 30m focus · 1 session"),
                    "the unusable-notes figures line says “\(offers.yesterdayFigures)”", &problems)
             expect(offers.yesterdayRecap != nil, "unusable notes left yesterday without a recap", &problems)
             expect(offers.yesterdayRecap == f.store.noteRecap(for: tuesday),
@@ -367,7 +367,7 @@ enum ReviewNoteStoreChecks: CheckSuite {
                    &problems)
             expect(separateLine.contains("towards 1h 30m goal"),
                    "with agent time left out, yesterday's line is “\(separateLine)”", &problems)
-            expect(countedLine.contains("goal met"),
+            expect(countedLine.contains("Goal met"),
                    "with agent time counted, yesterday's line is “\(countedLine)”", &problems)
             expect(countedLine != separateLine,
                    "yesterday's figures stayed “\(countedLine)” after the rule changed", &problems)

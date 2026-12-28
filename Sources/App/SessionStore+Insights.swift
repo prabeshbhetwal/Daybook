@@ -9,8 +9,8 @@ struct InsightSurface: Equatable {
     let rhythm: Insight?
     let quality: Insight?
     let continuity: Insight?
-    /// Where each category lands in the day: "Deep work 9 am–11 am; Meetings
-    /// 2 pm–4 pm". Nil until a category has half an hour of evidence.
+    /// Where each category lands in the day: "Deep work 9 am – 11 am; Meetings
+    /// 2 pm – 4 pm". Nil until a category has half an hour of evidence.
     var categories: Insight? = nil
     private let rangeEvidence: Bool
 
@@ -84,10 +84,7 @@ struct InsightSurface: Equatable {
         }
         placed.sort { $0.total > $1.total }
         guard !placed.isEmpty else { return nil }
-        func window(_ start: Int) -> String {
-            "\(clockHour(start, calendar))–\(clockHour(start + 2, calendar))"
-        }
-        let leaders = placed.prefix(2).map { "\($0.type.displayName) \(window($0.startHour))" }
+        let leaders = placed.prefix(2).map { "\($0.type.displayName) \(DateFormats.wholeHourRange($0.startHour, $0.startHour + 2))" }
         let rest = placed.dropFirst(2)
         let detail = placed.map { "\($0.type.displayName) \(Tokens.duration($0.total))" }
             .joined(separator: ", ")
@@ -99,15 +96,6 @@ struct InsightSurface: Equatable {
             detail: "Where each category's focus mostly falls, by clock hour across "
                 + "\(days) \(days == 1 ? "day" : "days"): " + detail + more,
             symbolName: "tag")
-    }
-
-    private static func clockHour(_ hour: Int, _ calendar: Calendar) -> String {
-        var components = DateComponents()
-        components.calendar = calendar
-        components.year = 2001; components.month = 1; components.day = 15
-        components.hour = min(24, hour) % 24
-        guard let date = calendar.date(from: components) else { return "\(hour)" }
-        return DateFormats.hourLabel(date, in: calendar.timeZone)
     }
 
     static func showsRangeSelector(week: InsightSurface,
@@ -335,9 +323,14 @@ extension SessionStore {
     /// record's work filed under the hours it happened in.
     private func categoryHours(days: [PeriodDay], calendar: Calendar) -> [WorkType: [Int: TimeInterval]] {
         var result: [WorkType: [Int: TimeInterval]] = [:]
-        for day in days {
-            guard let bounds = SessionRecord.dayBounds(day.date, calendar: calendar) else { continue }
-            for record in engine.archive.records where record.end > bounds.start && record.start < bounds.end && record.workType.countsAsFocus {
+        let bounded = days.compactMap { SessionRecord.dayBounds($0.date, calendar: calendar) }
+        guard let first = bounded.map(\.start).min(), let last = bounded.map(\.end).max() else { return result }
+        // The range's own records, found once rather than once per day.
+        let records = engine.archive.records.filter {
+            $0.end > first && $0.start < last && $0.countsAsFocus
+        }
+        for bounds in bounded {
+            for record in records where record.end > bounds.start && record.start < bounds.end {
                 let start = max(record.start, bounds.start), end = min(record.end, bounds.end)
                 guard end > start else { continue }
                 HourlyWork.forEachHour(from: start, to: end, calendar: calendar,
@@ -375,6 +368,7 @@ extension SessionStore {
                                 calendar: Calendar) -> FocusQuality {
         var qualityStats = stats
         qualityStats.activeWorkType = engine.activeWorkType
+        qualityStats.activeCountsAsFocus = engine.activeCountsAsFocus
         let includesToday = days.contains {
             calendar.isDate($0.date, inSameDayAs: moment)
         }

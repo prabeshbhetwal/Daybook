@@ -26,7 +26,7 @@ extension SessionStore {
             let proposal = tailProposal(for: record, at: at, ownCut: true)
             guard case .chosen(let type, _) = proposal.choice else { continue }
             // Unsorted after a head that does not count either changes no figure: two rows for nothing.
-            if type == .unsorted, !record.workType.countsAsFocus { continue }
+            if type == .unsorted, !record.countsAsFocus { continue }
             // Nobody asked for this write: the person's own error and Retry stay as they were, and a refusal
             // is not put in front of them, but turns the cut into an offer (`splitOffer`).
             let error = correctionError, retry = correctionRetry

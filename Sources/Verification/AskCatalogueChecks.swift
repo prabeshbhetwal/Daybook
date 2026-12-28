@@ -34,7 +34,9 @@ enum AskCatalogueChecks: CheckSuite {
         expect(names == want, "the catalogue starts with \(names), not \(want)", &problems)
         // What each lookup says beyond version one's, appended to its description.
         let added = ["appTime": " Also gives the hours of the day it was in front.",
-                     "focusTotals": " Also gives the time in each work type."]
+                     "focusTotals": " Also gives the time in each work type and the sessions that took most time. "
+                         + "The words may be a project's name.",
+                     "compareFocus": " An app's name compares its own time too."]
         for (entry, old) in zip(AskLookups.all, V1.tools) {
             let description = old.description + (added[old.name] ?? "")
             expect(entry.spec.description == description,
@@ -212,9 +214,8 @@ enum AskCatalogueChecks: CheckSuite {
 /// `@Generable` arguments the model was handed as each tool's schema.
 @available(macOS 26, *)
 private enum V1 {
-    static let rangeGuide = "The period as the question says it, such as september, monday, 3 october, "
-        + "31 february or 2025; or today, yesterday, this week, last week, this month, last month, "
-        + "last 30 days, this year, last year or all time"
+    static let rangeGuide = "The period in English as the question says it, such as today, last tuesday, "
+        + "last 7 days, this week, september, 31 february, 2025 or all time"
 
     /// In the order version one's session listed them.
     static let tools: [(name: String, description: String, schema: GenerationSchema)] = [

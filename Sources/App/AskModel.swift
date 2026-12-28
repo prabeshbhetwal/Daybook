@@ -63,7 +63,11 @@ import FoundationModels
               let turnIndex = turns.firstIndex(where: { $0.id == turnID }),
               let offerIndex = turns[turnIndex].offers.firstIndex(where: { $0.id == offerID }),
               turns[turnIndex].offers[offerIndex].status == .pending,
-              case let .change(key, proposedRaw, _) = turns[turnIndex].offers[offerIndex].kind else { return false }
+              case let .change(key, proposedRaw, previousRaw) = turns[turnIndex].offers[offerIndex].kind else { return false }
+        guard AskSettingCatalog.holds(previousRaw, forKey: key, store: store) else {
+            turns[turnIndex].offers[offerIndex].error = "This setting has changed since you asked, so nothing was applied. Ask again to change it."
+            return false
+        }
         let applied = AskSettingCatalog.applyValue(proposedRaw, forKey: key, store: store, settings: settings)
         if applied {
             turns[turnIndex].offers[offerIndex].status = .applied
@@ -81,7 +85,11 @@ import FoundationModels
               let turnIndex = turns.firstIndex(where: { $0.id == turnID }),
               let offerIndex = turns[turnIndex].offers.firstIndex(where: { $0.id == offerID }),
               turns[turnIndex].offers[offerIndex].status == .applied,
-              case let .change(key, _, previousRaw) = turns[turnIndex].offers[offerIndex].kind else { return false }
+              case let .change(key, proposedRaw, previousRaw) = turns[turnIndex].offers[offerIndex].kind else { return false }
+        guard AskSettingCatalog.holds(proposedRaw, forKey: key, store: store) else {
+            turns[turnIndex].offers[offerIndex].error = "This setting has changed since you applied this, so it was left as it is."
+            return false
+        }
         let reverted = AskSettingCatalog.applyValue(previousRaw, forKey: key, store: store, settings: settings)
         if reverted {
             turns[turnIndex].offers[offerIndex].status = .undone
@@ -191,7 +199,7 @@ import FoundationModels
     /// The period a tool's text names, read in the store's calendar and clock,
     /// so "monday" is the Monday the lookups mean; nil when it names none.
     func range(_ raw: String) -> AskRange? {
-        AskRange.resolving(raw, now: store?.now() ?? Date(), calendar: store?.periodCalendar ?? Calendar.current.forPeriods)
+        AskRange.asked(raw, now: store?.now() ?? Date(), calendar: store?.periodCalendar ?? Calendar.current.forPeriods)
     }
 
     /// The session carries the date it was built under, so one kept across
@@ -214,6 +222,20 @@ import FoundationModels
         session = nil
         sessionDay = nil
         generation += 1
+    }
+
+    /// After an answer: the next question gets a session that never saw this
+    /// one's lookups, so asking again looks again. Kept in one session, a figure
+    /// from the morning was repeated in the afternoon as if it were current, and
+    /// the lookups of a few answers filled the model's context. The last two
+    /// turns are carried, without their figures (`instructions`). An answer that
+    /// finished after midnight is left to `retireStaleSession`.
+    func renewSession() {
+        guard let day = sessionDay, day == dayStart() else { return }
+        dropSession(carrying: true)
+        sessionDay = day
+        // Built while the answer is read, so the next question does not wait for it.
+        if #available(macOS 26, *), responder == nil { liveSession().prewarm() }
     }
 
     /// An answer started under today's date dates the session it belongs to.
@@ -250,7 +272,7 @@ import FoundationModels
 
     /// Today in the calendar the periods are worked out in, so "this week"
     /// means the same day to the model as to the lookups.
-    private func today() -> String {
+    func today() -> String {
         let calendar = store?.periodCalendar ?? Calendar.current.forPeriods
         let format = DateFormats.australian("EEEE d MMMM yyyy", in: calendar.timeZone)
         return format.string(from: store?.now() ?? Date())
@@ -264,17 +286,23 @@ import FoundationModels
     /// twenty questions (2026-10-10): a month given as the best day, a past
     /// period in the present tense, September's figures given for August,
     /// sums and averages of its own that were wrong, and today's figures
-    /// taken for a habit. A session built after Stop or a full context is
-    /// told the turns it replaces, as plain text with no lookup output.
-    static func instructions(today: String, carrying: [AskTurn] = []) -> String {
+    /// taken for a habit. Every session after the first is told the last two
+    /// turns, as plain text with no lookup output and without their figures,
+    /// which may have changed. The locale is said in the words Apple gives for it.
+    static func instructions(today: String, carrying: [AskTurn] = [],
+                             locale: String = Locale.current.identifier) -> String {
         let said = carrying.map {
-            " Earlier in this chat the user asked “\($0.question)” and you answered “\($0.answer)”."
+            " Earlier in this chat the user asked “\($0.question)” and you answered "
+                + "“\(AskEvidence.withoutFigures($0.answer))”."
         }
         return "You are Ask Daybook, answering strictly about the user's Daybook data, how Daybook works, "
             + "and Daybook settings. Politely decline unrelated topics and steer back to Daybook. Today is \(today). "
+            + "The person's locale is \(locale). Answer in the language of the question, but always give the "
+            + "tools the period, topic, setting and value in English: “letzte Woche” is last week. "
             + "Look figures, rules, and settings up with the tools and answer only from what they return. "
             + "Give the tools the period as the question says it, such as this week, monday, august, "
-            + "3 october or 2025, and let the tools work out the dates. "
+            + "last tuesday, last 7 days, 3 october or 2025, and let the tools work out the dates. "
+            + "Look every figure up again for each question, even one asked before: figures change during the day. "
             + "When the question names no period, use all time; questions about habits, such as "
             + "when do I focus best, cover all time. "
             + "To compare two periods, use compareFocus with each period as the question says it. "
@@ -282,7 +310,7 @@ import FoundationModels
             + "proposeSettingChange to offer a one-click button when the user wants to change a setting. "
             + "Never confuse app time (live frontmost active window time, paused after 3m idle), "
             + "focus time (timed focus sessions), and goal credit (focus time with active app use). "
-            + "If a tool says a date does not exist, tell the user so. "
+            + "If a tool says a date does not exist or a period could not be read, tell the user so. "
             + "Answer what was asked: a question about a day is answered with a day, not a week or a month. "
             + "Copy durations, dates, clock ranges, and names exactly as the tools give them—never mistake "
             + "a duration like 4h 25m for a clock time like 4:25pm. "

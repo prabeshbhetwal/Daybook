@@ -35,12 +35,12 @@ struct DayMachineEvents: View {
                 .padding(.bottom, insets.bottom)
             }
         }
-        .background(StoryStyle.well.opacity(0.6),
+        .background(StoryStyle.quietCard,
                     in: RoundedRectangle(cornerRadius: StoryStyle.entryRadius, style: .continuous))
     }
 
     private var header: some View {
-        HStack(spacing: Tokens.Space.m) {
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
             VStack(alignment: .leading, spacing: 2.zoomed) {
                 Text("What the Mac did").font(Tokens.Typography.label)
                 Text(account.summary).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
@@ -49,10 +49,9 @@ struct DayMachineEvents: View {
             if !isOpen {
                 GapBar(span: account.span, anatomy: account.anatomy, plainUnexplained: true)
                     .frame(width: 120.zoomed, height: 5.zoomed)
+                    .besideTitleLine()
             }
-            Image(systemName: "chevron.right")
-                .font(Tokens.Typography.caption).foregroundStyle(StoryStyle.supportingInk)
-                .rotationEffect(.degrees(isOpen ? 90 : 0))
+            StoryRowDuration(text: nil, isOpen: isOpen)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)

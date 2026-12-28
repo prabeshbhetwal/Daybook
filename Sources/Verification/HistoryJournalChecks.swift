@@ -96,7 +96,7 @@ enum HistoryJournalChecks {
         }
         let hit = HistorySearchHit(id: UUID(), threadID: UUID(), name: "Draft", workType: .deepWork,
                                    start: anchor, end: anchor.addingTimeInterval(600), worked: 600, focusWorked: 600,
-                                   day: day, noteSnippet: nil, matchedApps: [])
+                                   day: day, noteSnippet: nil)
         guard case .month(let searched)? = HistoryJournalBuilder.entries(
             matching: [hit], calendar: midnight).first else {
             return failures + ["a midnight-transition month lost its searched header"]
@@ -114,7 +114,7 @@ enum HistoryJournalChecks {
             let start = date(month, day).addingTimeInterval(9 * 3_600)
             return HistorySearchHit(id: UUID(), threadID: thread, name: "Parser", workType: .deepWork,
                                     start: start, end: start.addingTimeInterval(worked), worked: worked,
-                                    focusWorked: worked, day: date(month, day), noteSnippet: nil, matchedApps: [])
+                                    focusWorked: worked, day: date(month, day), noteSnippet: nil)
         }
         let hits = [hit(a, 9, 28, 1_200), hit(b, 9, 28, 600), hit(c, 8, 29, 900)]
         let entries = HistoryJournalBuilder.entries(matching: hits, calendar: calendar)
@@ -136,7 +136,7 @@ enum HistoryJournalChecks {
             let start = date(month, day).addingTimeInterval(13 * 3_600)
             return HistorySearchHit(id: restIDs[index], threadID: UUID(), name: "Café", workType: .breakTime,
                                     start: start, end: start.addingTimeInterval(length), worked: length,
-                                    focusWorked: nil, day: date(month, day), noteSnippet: nil, matchedApps: [],
+                                    focusWorked: nil, day: date(month, day), noteSnippet: nil,
                                     recordIDs: [restIDs[index]])
         }
         let withBreaks = HistoryJournalBuilder.entries(

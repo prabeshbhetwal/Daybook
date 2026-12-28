@@ -38,12 +38,18 @@ final class CategoryEditorState: ObservableObject, FormDraft {
 
     func requestFocus() { focusRequest += 1 }
 
+    /// The category as the form opened on it. A field still showing that is
+    /// not the person's change, and must not be written over a newer one: a
+    /// goal set from Today while this form was open, say.
+    private var opened: WorkTypeDefinition?
+
     var isBuiltIn: Bool { selectedID.map { WorkType(rawValue: $0).isBuiltIn } ?? false }
 
     var isOpen: Bool { selectedID != nil }
 
-    func hasUnsavedChanges(against definition: WorkTypeDefinition) -> Bool {
-        name != definition.name
+    func hasUnsavedChanges(against current: WorkTypeDefinition) -> Bool {
+        let definition = opened.flatMap { $0.id == current.id ? $0 : nil } ?? current
+        return name != definition.name
             || symbolName != definition.symbolName
             || hue != definition.hue
             || countsWhileWatching != definition.countsWhileWatching
@@ -61,6 +67,7 @@ final class CategoryEditorState: ObservableObject, FormDraft {
         countsTowardFocus = definition.countsTowardFocus
         dailyGoal = definition.dailyGoal ?? 0
         remindsBreaks = definition.remindsBreaks
+        opened = definition
         if let glyph = WorkTypeSymbols.glyphText(of: definition.symbolName) {
             iconMode = .glyph
             glyphText = glyph.text
@@ -76,6 +83,7 @@ final class CategoryEditorState: ObservableObject, FormDraft {
 
     func beginNew() {
         selectedID = WorkTypeCatalog.newCustomID()
+        opened = nil
         name = ""
         symbolName = WorkTypeSymbols.fallback
         hue = CategoryEditorState.nextHue()
@@ -155,14 +163,24 @@ final class CategoryEditorState: ObservableObject, FormDraft {
         validationMessage = nil
         let base = WorkTypeCatalog.builtInDefinitions.first { $0.id == id }
         let isRest = id == WorkType.breakTime.rawValue
+        let now = existing.first { $0.id == id }
+        let was = opened.flatMap { $0.id == id ? $0 : nil }
+        // What was typed, or what the category says now when it was not.
+        func changed<Value: Equatable>(_ typed: Value, _ field: KeyPath<WorkTypeDefinition, Value>) -> Value {
+            guard let was, let now, typed == was[keyPath: field] else { return typed }
+            return now[keyPath: field]
+        }
+        // The goal list holds goals, so its figure is the one that is now.
+        let goalUntouched = was.map { dailyGoal == ($0.dailyGoal ?? 0) } ?? false
+        let goal = goalUntouched ? (WorkType(rawValue: id).dailyGoal ?? 0) : dailyGoal
         return WorkTypeDefinition(
-            id: id, name: cleanName, symbolName: symbolName,
-            hue: base?.hue == .grey ? .grey : hue,
-            countsWhileWatching: base?.countsWhileWatching ?? countsWhileWatching,
-            isRetired: existing.first { $0.id == id }?.isRetired ?? false,
-            dailyGoal: isRest || dailyGoal <= 0 ? nil : dailyGoal,
-            remindsBreaks: isRest ? true : remindsBreaks,
-            countsTowardFocus: countsTowardFocus)
+            id: id, name: changed(cleanName, \.name), symbolName: changed(symbolName, \.symbolName),
+            hue: base?.hue == .grey ? .grey : changed(hue, \.hue),
+            countsWhileWatching: base?.countsWhileWatching ?? changed(countsWhileWatching, \.countsWhileWatching),
+            isRetired: now?.isRetired ?? false,
+            dailyGoal: isRest || goal <= 0 ? nil : goal,
+            remindsBreaks: isRest ? true : changed(remindsBreaks, \.remindsBreaks),
+            countsTowardFocus: changed(countsTowardFocus, \.countsTowardFocus))
     }
 
     /// A colour no active category is wearing, so a new one is told apart at
@@ -206,7 +224,7 @@ struct CategoriesView: View {
                     editor.beginNew()
                     editor.requestFocus()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.zoomedBordered)
             }
             VStack(spacing: 2.zoomed) {
                 ForEach(catalog.allDefinitions) { definition in
@@ -251,7 +269,7 @@ struct CategoriesView: View {
     private func row(_ definition: WorkTypeDefinition) -> some View {
         let type = definition.workType
         let isSelected = editor.selectedID == definition.id
-        let isEdited = type.isBuiltIn && model.workTypeDefinitions.contains { $0.id == definition.id }
+        let isEdited = model.isEditedBuiltIn(definition.id)
         let menuItems = CategoryRowMenu.items(
             isRetired: definition.isRetired,
             isBreak: type == .breakTime,
@@ -418,14 +436,14 @@ struct CategoryEditorForm: View {
                 behaviourRows
             }
             if !editor.isBuiltIn {
-                Toggle("Counts while watching", isOn: $editor.countsWhileWatching)
-                    .toggleStyle(.switch)
-                    .controlSize(Tokens.Zoom.controlSize(.mini))
-                Text("On for things attended rather than done, such as a call or a lecture. "
-                     + "Off, watching without typing pauses the clock.")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
+                PreferenceRow(title: "Counts while watching",
+                              detail: "On for things attended rather than done, such as a call or a lecture. "
+                                  + "When off, watching without typing pauses the clock.") {
+                    Toggle("Counts while watching", isOn: $editor.countsWhileWatching)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(Tokens.Zoom.controlSize(.mini))
+                }
             }
             if let message = editor.validationMessage {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
@@ -436,21 +454,22 @@ struct CategoryEditorForm: View {
             HStack(spacing: Tokens.Space.s) {
                 if usesDefaultAction {
                     Button(isNew ? "Add Session Category" : "Save", action: save)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.zoomedBorderedProminent)
                         .keyboardShortcut(.defaultAction)
                 } else {
                     Button(isNew ? "Add Session Category" : "Save", action: save)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.zoomedBorderedProminent)
                 }
                 // No Escape shortcut here: the sheet's or panel's own Close
                 // holds it, and two made which one won a guess. Escape inside
                 // the form cancels it through `onExitCommand` below.
                 Button("Cancel", action: onFinished)
+                    .buttonStyle(.zoomedBordered)
                 Spacer(minLength: Tokens.Space.s)
                 if let definition = selectedDefinition {
-                    if definition.workType.isBuiltIn,
-                       model.workTypeDefinitions.contains(where: { $0.id == definition.id && !$0.isRetired }) {
+                    if !definition.isRetired, model.isEditedBuiltIn(definition.id) {
                         Button("Reset to Default") { confirmingReset.value = true }
+                            .buttonStyle(.zoomedBordered)
                             .confirmationDialog("Reset “\(definition.name)” to default?",
                                                 isPresented: $confirmingReset.value,
                                                 titleVisibility: .visible) {
@@ -469,6 +488,7 @@ struct CategoryEditorForm: View {
                             model.setCategoryRetired(id: definition.id, false)
                             editor.edit(catalog.definition(for: definition.workType))
                         }
+                        .buttonStyle(.zoomedBordered)
                     } else if definition.workType != .breakTime {
                         // Built in or your own: any category but Break can go.
                         // The last one that can start a session stays.
@@ -477,6 +497,7 @@ struct CategoryEditorForm: View {
                             Button("Retire", role: .destructive) {
                                 confirmingRetire.value = true
                             }
+                            .buttonStyle(.zoomedBordered)
                             .disabled(lastStartable)
                             .confirmationDialog("Retire “\(definition.name)”?",
                                                 isPresented: $confirmingRetire.value,
@@ -614,6 +635,7 @@ struct CategoryEditorForm: View {
                             .accessibilityLabel("System icon name")
                         Group {
                             Button("Use") { editor.acceptTypedSymbol() }
+                                .buttonStyle(.zoomedBordered)
                                 .disabled(!canUseSymbol)
                                 .accessibilityLabel("Use system icon")
                         }
@@ -652,7 +674,7 @@ struct CategoryEditorForm: View {
                 .labelStyle(.titleAndIcon)
         }
         .menuStyle(.button)
-        .buttonStyle(.bordered)
+        .buttonStyle(.zoomedBordered)
         .fixedSize()
         .help("Choose a Symbol by Name")
         .accessibilityLabel("Browse symbols")
@@ -696,6 +718,7 @@ struct CategoryEditorForm: View {
                     .accessibilityLabel("Letter or number")
                 Group {
                     Button("Use") { editor.acceptGlyph() }
+                        .buttonStyle(.zoomedBordered)
                         .disabled(!canUseGlyph)
                         .accessibilityLabel("Use letter or number")
                 }
