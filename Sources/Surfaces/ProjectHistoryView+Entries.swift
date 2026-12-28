@@ -68,29 +68,47 @@ extension ProjectHistoryView {
                 }
                 failure(at: .work)
             }
-            ForEach(model.work) { item in
-                HStack(alignment: .top, spacing: Tokens.Space.s) {
-                    VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                        Text(item.title).font(Tokens.Typography.rowTitle)
-                        Text(Tokens.dayLabel(item.date))
-                            .font(Tokens.Typography.body)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                        if !item.detail.isEmpty {
-                            Text(item.detail)
-                                .font(Tokens.Typography.body)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    editButton(\.workEdit, field: .workTitle, label: "Edit work \(item.title)",
-                               edit: ProjectHistoryEdit(id: item.id, date: item.date,
-                                                        title: item.title, detail: item.detail),
-                               readOnly: model.isReadOnly)
-                    Button("Remove…") { pendingRemoval = .work(item.id, item.title) }
-                        .disabled(model.isReadOnly)
-                        .accessibilityLabel("Remove work \(item.title)")
+            accomplishmentEditor(model)
+            ForEach(ProjectFinishedWork.ordered(work: model.work, accomplishments: model.accomplishments)) { entry in
+                finishedRow(entry, readOnly: model.isReadOnly)
+            }
+        }
+    }
+
+    private func finishedRow(_ entry: ProjectFinishedWork, readOnly: Bool) -> some View {
+        let actions: [ProjectHistoryRowAction]
+        switch entry {
+        case .work(let item):
+            actions = [
+                editAction(\.workEdit, field: .workTitle,
+                           edit: ProjectHistoryEdit(id: item.id, date: item.date,
+                                                    title: item.title, detail: item.detail),
+                           readOnly: readOnly),
+                ProjectHistoryRowAction(title: "Remove…", enabled: !readOnly) {
+                    pendingRemoval = .work(item.id, item.title)
                 }
-                .accessibilityElement(children: .contain)
+            ]
+        case .accomplishment(let item):
+            actions = [
+                editAction(\.accomplishmentEdit, field: .accomplishment,
+                           edit: ProjectHistoryEdit(id: item.id, date: item.date, title: item.title),
+                           readOnly: readOnly),
+                ProjectHistoryRowAction(title: "Remove…", enabled: !readOnly) {
+                    pendingRemoval = .accomplishment(item.id, item.title)
+                }
+            ]
+        }
+        return ProjectHistoryActionRow(actions: actions) {
+            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                Text(entry.title).font(Tokens.Typography.rowTitle)
+                Text(Tokens.dayLabel(entry.date))
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                if case .work(let item) = entry, !item.detail.isEmpty {
+                    Text(item.detail)
+                        .font(Tokens.Typography.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -156,7 +174,14 @@ extension ProjectHistoryView {
                 failure(at: .notes)
             }
             ForEach(model.notes) { note in
-                HStack(alignment: .top, spacing: Tokens.Space.s) {
+                ProjectHistoryActionRow(actions: [
+                    editAction(\.noteEdit, field: .note,
+                               edit: ProjectHistoryEdit(id: note.id, date: note.date, title: note.text),
+                               readOnly: model.isReadOnly),
+                    ProjectHistoryRowAction(title: "Remove…", enabled: !model.isReadOnly) {
+                        pendingRemoval = .note(note.id, Tokens.dayLabel(note.date))
+                    }
+                ]) {
                     VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                         Text(Tokens.dayLabel(note.date))
                             .font(Tokens.Typography.label)
@@ -165,25 +190,14 @@ extension ProjectHistoryView {
                             .font(Tokens.Typography.body)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer(minLength: 0)
-                    editButton(\.noteEdit, field: .note, label: "Edit note from \(Tokens.dayLabel(note.date))",
-                               edit: ProjectHistoryEdit(id: note.id, date: note.date, title: note.text),
-                               readOnly: model.isReadOnly)
-                    Button("Remove…") { pendingRemoval = .note(note.id, Tokens.dayLabel(note.date)) }
-                        .disabled(model.isReadOnly)
-                        .accessibilityLabel("Remove note from \(Tokens.dayLabel(note.date))")
                 }
-                .accessibilityElement(children: .contain)
             }
         }
     }
 
-    func accomplishments(_ model: ProjectHistorySnapshot) -> some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            entryHeading("Accomplishments", add: "Add Accomplishment", at: .accomplishments,
-                         field: .accomplishment, readOnly: model.isReadOnly)
-            if editorSections.contains(.accomplishments) || draft.accomplishmentEdit != nil
-                || !draft.accomplishment.isEmpty {
+    @ViewBuilder private func accomplishmentEditor(_ model: ProjectHistorySnapshot) -> some View {
+        if draft.accomplishmentEdit != nil || !draft.accomplishment.isEmpty {
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
                 DatePicker("Date", selection: accomplishmentDateBinding, displayedComponents: .date)
                     .font(Tokens.Typography.control)
                     .accessibilityLabel("Accomplishment date")
@@ -215,39 +229,17 @@ extension ProjectHistoryView {
                 }
                 failure(at: .accomplishments)
             }
-            ForEach(model.accomplishments) { item in
-                HStack(alignment: .top, spacing: Tokens.Space.s) {
-                    VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                        Text(item.title).font(Tokens.Typography.rowTitle)
-                        Text(Tokens.dayLabel(item.date))
-                            .font(Tokens.Typography.body)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                    }
-                    Spacer(minLength: 0)
-                    editButton(\.accomplishmentEdit, field: .accomplishment,
-                               label: "Edit accomplishment \(item.title)",
-                               edit: ProjectHistoryEdit(id: item.id, date: item.date, title: item.title),
-                               readOnly: model.isReadOnly)
-                    Button("Remove…") { pendingRemoval = .accomplishment(item.id, item.title) }
-                        .disabled(model.isReadOnly)
-                        .accessibilityLabel("Remove accomplishment \(item.title)")
-                }
-                .accessibilityElement(children: .contain)
-            }
         }
     }
 
-    private func editButton(_ slot: WritableKeyPath<ProjectHistoryDraft, ProjectHistoryEdit?>,
-                            field: Field, label: String, edit: ProjectHistoryEdit,
-                            readOnly: Bool) -> some View {
+    private func editAction(_ slot: WritableKeyPath<ProjectHistoryDraft, ProjectHistoryEdit?>,
+                            field: Field, edit: ProjectHistoryEdit,
+                            readOnly: Bool) -> ProjectHistoryRowAction {
         let other = draft[keyPath: slot].map { $0.isChanged && $0.id != edit.id } ?? false
-        return Button("Edit") {
+        return ProjectHistoryRowAction(title: "Edit", enabled: !readOnly && !other) {
             if draft[keyPath: slot]?.id != edit.id { updateDraft { $0[keyPath: slot] = edit } }
             focus = field
         }
-        .disabled(readOnly || other)
-        .help(other ? "Save or cancel the entry you are editing first." : "")
-        .accessibilityLabel(label)
     }
 
     private func editActions(_ edit: ProjectHistoryEdit,

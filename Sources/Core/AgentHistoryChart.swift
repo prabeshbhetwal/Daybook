@@ -40,11 +40,21 @@ struct AgentHistoryChart: Equatable {
         let you: TimeInterval
         let both: TimeInterval
         let agent: TimeInterval
+        var isFuture = false
 
         var id: Date { start }
         var total: TimeInterval { you + both + agent }
     }
 
+    struct Tool: Equatable, Identifiable {
+        let id: String
+        let title: String
+        let work: TimeInterval
+        let wait: TimeInterval
+        var total: TimeInterval { work + wait }
+    }
+
+    let tools: [Tool]
     let lanes: [Lane]
     let days: [Day]
     let axis: DateInterval?
@@ -66,6 +76,17 @@ struct AgentHistoryChart: Equatable {
         let agents = AgentLane.merged(session + confirmed)
         let waiting = connected.filter { $0.kind.isWait && $0.certainty == .confirmed }
             .map { DateInterval(start: $0.start, end: $0.end) }
+        let byTool = Dictionary(grouping: connected, by: \.adapterID)
+        tools = byTool.compactMap { id, events in
+            let spans = events.filter { $0.certainty == .confirmed }
+            let work = Self.seconds(AgentLane.merged(spans.filter { !$0.kind.isWait }
+                .map { DateInterval(start: $0.start, end: $0.end) }))
+            let wait = Self.seconds(AgentLane.merged(spans.filter { $0.kind.isWait }
+                .map { DateInterval(start: $0.start, end: $0.end) }))
+            guard work > 0 || wait > 0 else { return nil }
+            return Tool(id: id, title: Self.toolTitle(id), work: work, wait: wait)
+        }
+        .sorted { $0.total == $1.total ? $0.id < $1.id : $0.total > $1.total }
         let live = outstanding.filter { $0.waitingSince < bounds.end && bounds.end >= $0.waitingSince }
         hasAgentEvidence = !agents.isEmpty || !connected.isEmpty || (!live.isEmpty && scope != .lastWeek)
         agent = Self.seconds(agents)
@@ -80,7 +101,6 @@ struct AgentHistoryChart: Equatable {
                 Block(id: "you-\($0.offset)", bounds: $0.element, title: "Your recorded app use", kind: .work)
             }
             lanes = [Lane(id: "you", title: "You", blocks: humanBlocks)]
-            let byTool = Dictionary(grouping: connected, by: \.adapterID)
             let liveByTool = Dictionary(grouping: live, by: \.adapterID)
             let tools = Set(byTool.keys).union(liveByTool.keys)
             for tool in tools.sorted() {
@@ -117,15 +137,20 @@ struct AgentHistoryChart: Equatable {
                 axis = DateInterval(start: hourStart, end: hourEnd)
             }
         } else {
+            let slotsEnd = scope == .week
+                ? calendar.date(byAdding: .day, value: 7, to: bounds.start) ?? bounds.end
+                : bounds.end
+            let today = calendar.startOfDay(for: bounds.end)
             var start = bounds.start
             while let next = calendar.date(byAdding: .day, value: 1, to: start), next > start {
-                let day = DateInterval(start: start, end: min(next, bounds.end))
+                let day = DateInterval(start: start, end: max(start, min(next, bounds.end)))
                 let human = people.compactMap { Self.clip($0, to: day) }
                 let worked = agents.compactMap { Self.clip($0, to: day) }
                 let together = Self.overlap(human, worked)
                 days.append(Day(start: start, you: max(0, Self.seconds(human) - together), both: together,
-                                agent: max(0, Self.seconds(worked) - together)))
-                if next >= bounds.end { break }
+                                agent: max(0, Self.seconds(worked) - together),
+                                isFuture: scope == .week && start > today))
+                if next >= slotsEnd { break }
                 start = next
             }
         }

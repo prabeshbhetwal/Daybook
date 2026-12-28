@@ -124,17 +124,28 @@ struct ProjectHistoryPicture: View {
     }
 
     private var weeklyBars: some View {
-        let peak = max(1, card.weeks.map(\.focus).max() ?? 0)
+        let peak = card.weeks.map(\.focus).max() ?? 0
+        let tallest = card.weeks.last { $0.focus == peak }?.id
         return HStack(alignment: .bottom, spacing: Tokens.Space.xs) {
             ForEach(card.weeks) { week in
-                let detail = "Week of \(Tokens.dayLabel(week.start)), \(AgentHistory.durationPhrase(week.focus)) focus"
-                RoundedRectangle(cornerRadius: Tokens.Radius.bar)
-                    .fill(week.focus > 0 ? StoryStyle.action : StoryStyle.line)
-                    .frame(height: max(3.zoomed, 46.zoomed * week.focus / peak))
-                    .frame(maxWidth: .infinity, minHeight: 46.zoomed, alignment: .bottom)
-                    .contentShape(Rectangle())
-                    .help(detail)
-                    .accessibilityLabel(DurationText.spoken(in: detail))
+                let value = AgentHistory.durationPhrase(week.focus)
+                let detail = "Week of \(Tokens.dayLabel(week.start)), \(value) focus"
+                VStack(spacing: Tokens.Space.xs) {
+                    if week.id == tallest, peak > 0 {
+                        Text(durations: value)
+                            .font(Tokens.Typography.caption)
+                            .fixedSize()
+                    }
+                    RoundedRectangle(cornerRadius: Tokens.Radius.bar)
+                        .fill(week.focus > 0 ? StoryStyle.action : StoryStyle.line)
+                        .frame(height: max(3.zoomed, 46.zoomed * week.focus / max(1, peak)))
+                        .frame(maxWidth: .infinity)
+                }
+                .frame(maxWidth: .infinity, minHeight: 64.zoomed, alignment: .bottom)
+                .contentShape(Rectangle())
+                .help(detail)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(DurationText.spoken(in: detail))
             }
         }
     }

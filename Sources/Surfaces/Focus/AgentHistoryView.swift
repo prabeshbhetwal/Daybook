@@ -17,6 +17,9 @@ struct AgentHistoryView: View {
                 if let snapshot, let chart = snapshot.chart, chart.hasAgentEvidence {
                     AgentHistoryPicture(chart: chart, scope: scope, calendar: store.periodCalendar)
                         .id(scope)
+                    AgentHistoryBreakdowns(chart: chart, projects: snapshot.projects, waits: snapshot.waitsByTool,
+                                           returning: snapshot.returning, now: store.now(),
+                                           calendar: store.periodCalendar)
                     if !store.agentAttentionItems.isEmpty, scope != .lastWeek { attentionSection }
                     if snapshot.rowCount > 0 { activityList(snapshot) }
                 } else {

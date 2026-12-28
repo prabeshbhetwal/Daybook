@@ -255,16 +255,17 @@ enum AgentHistory {
     /// Working time by project, longest first. Work whose project a tool never
     /// named is left out. Projects that share a name are numbered.
     static func projects(_ intervals: [AgentActivityInterval], in bounds: DateInterval) -> [AgentHistoryProject] {
-        let summary = AgentAttribution.summarize(in: bounds, humanSpans: [], agentIntervals: confirmedWork(intervals))
+        let named = confirmedWork(intervals).filter { ProjectHistoryOffer.safeToolName(for: $0) != nil }
+        let summary = AgentAttribution.summarize(in: bounds, humanSpans: [], agentIntervals: named)
         var uses: [String: Int] = [:]
         return summary.byWorkspace.sorted {
             ($1.agentWorkingSeconds, $0.workspaceKey ?? "") < ($0.agentWorkingSeconds, $1.workspaceKey ?? "")
-        }.compactMap { item in
-            guard let key = item.workspaceKey, let name = item.workspaceName,
+        }.enumerated().compactMap { index, item in
+            guard let name = item.workspaceName,
                   item.agentWorkingSeconds > 0 else { return nil }
             uses[name, default: 0] += 1
             let count = uses[name, default: 1]
-            return AgentHistoryProject(id: key, name: count > 1 ? "\(name) (\(count))" : name,
+            return AgentHistoryProject(id: "project-\(index)", name: count > 1 ? "\(name) (\(count))" : name,
                                        seconds: item.agentWorkingSeconds)
         }
     }

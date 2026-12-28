@@ -15,6 +15,7 @@ struct AgentHistoryPicture: View {
                     HelpEntry("Agent time", "Includes recorded session agent time and work confirmed by connected tools. Overlapping tools count once."),
                     HelpEntry("At once with you", "The intersection with recorded app use. The You lane shows recorded app use."),
                     HelpEntry("Waiting for you", "Only waits with a confirmed end contribute to the total. A diamond marks a wait still open or an activity whose end is unknown."),
+                    HelpEntry("Breakdowns", "Each tool or project counts overlapping intervals within its own bar once. Different tools or projects can overlap, so adding the bars can exceed the headline. Unnamed session work and work without a project label can also make the breakdown smaller."),
                     HelpEntry("Evidence", "Connected tools and Daybook report activity separately. A session can also include time you handed off to an agent. Coverage depends on what each tool reports.")
                 ])
             }

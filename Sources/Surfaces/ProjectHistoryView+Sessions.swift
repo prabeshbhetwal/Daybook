@@ -129,35 +129,34 @@ extension ProjectHistoryView {
     }
 
     private func sessionRow(_ fact: ProjectHistorySessionFact, assigned: Bool, model: ProjectHistorySnapshot) -> some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            HStack(alignment: .top, spacing: Tokens.Space.m) {
-                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                    sessionHeading(fact, assigned: assigned)
-                    if fact.missing {
-                        Text("This session is no longer in history.")
-                            .font(Tokens.Typography.body)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                    } else {
-                        sessionDetails(fact)
-                    }
+        let projectName = model.projects.first { $0.id == model.selectedProjectID }?.name
+        let leadsWithDate = assigned && !fact.missing
+            && projectName.map { ProjectHistoryText.folded($0) == ProjectHistoryText.folded(fact.name) } == true
+        let when = "\(Tokens.dayLabel(fact.start)) · \(Tokens.timeOfDayOnly(fact.start))"
+        return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            if assigned {
+                let unassign = ProjectHistoryRowAction(title: "Unassign", enabled: !model.isReadOnly) {
+                    attempt(.session(fact.threadID),
+                            store.unassignSession(threadID: fact.threadID, in: model.selectedProjectID,
+                                                  expecting: fact.recordIDs))
                 }
-                Spacer(minLength: 0)
-                if assigned {
-                    Button("Unassign") {
-                        attempt(.session(fact.threadID),
-                                store.unassignSession(threadID: fact.threadID, in: model.selectedProjectID,
-                                                      expecting: fact.recordIDs))
+                ProjectHistoryActionRow(open: fact.missing ? nil : { openSession(fact) }, actions: [unassign]) {
+                    sessionContent(fact, title: leadsWithDate ? when : fact.name,
+                                   metadata: leadsWithDate ? DurationText.compact(fact.worked)
+                                       : "\(when) · \(DurationText.compact(fact.worked))")
+                }
+            } else {
+                HStack(alignment: .top, spacing: Tokens.Space.m) {
+                    sessionContent(fact, title: fact.name, metadata: "\(when) · \(DurationText.compact(fact.worked))")
+                    Spacer(minLength: 0)
+                    if let projectID = selectedProjectID {
+                        Button("Assign") {
+                            attempt(.session(fact.threadID), store.assignSession(threadID: fact.threadID, to: projectID))
+                        }
+                        .buttonStyle(StoryLinkStyle())
+                        .disabled(model.isReadOnly || model.selectedProjectArchived)
+                        .accessibilityLabel("Assign \(sessionSpoken(fact, assigned: false)) to this project")
                     }
-                    .buttonStyle(StoryLinkStyle())
-                    .disabled(model.isReadOnly)
-                    .accessibilityLabel("Unassign \(sessionSpoken(fact, assigned: true))")
-                } else if let projectID = selectedProjectID {
-                    Button("Assign") {
-                        attempt(.session(fact.threadID), store.assignSession(threadID: fact.threadID, to: projectID))
-                    }
-                    .buttonStyle(StoryLinkStyle())
-                    .disabled(model.isReadOnly || model.selectedProjectArchived)
-                    .accessibilityLabel("Assign \(sessionSpoken(fact, assigned: false)) to this project")
                 }
             }
             failure(at: .session(fact.threadID))
@@ -166,31 +165,25 @@ extension ProjectHistoryView {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Tokens.Colour.surface,
                     in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
-        .accessibilityElement(children: .contain)
     }
 
-    @ViewBuilder private func sessionHeading(_ fact: ProjectHistorySessionFact, assigned: Bool) -> some View {
-        if assigned && !fact.missing {
-            Button { openSession(fact) } label: {
-                HStack(spacing: Tokens.Space.s) {
-                    Text(fact.name).font(Tokens.Typography.rowTitle)
-                    Image(systemName: "chevron.right").font(Tokens.Typography.caption)
-                }
+    private func sessionContent(_ fact: ProjectHistorySessionFact, title: String, metadata: String) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            Text(title).font(Tokens.Typography.rowTitle)
+            if fact.missing {
+                Text("This session is no longer in history.")
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            } else {
+                Text(durations: metadata)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                sessionDetails(fact)
             }
-            .buttonStyle(StoryLinkStyle())
-            .accessibilityLabel(sessionSpoken(fact, assigned: true))
-            .accessibilityHint("Opens this session in Timeline")
-        } else {
-            Text(fact.name)
-                .font(Tokens.Typography.rowTitle)
-                .accessibilityLabel(sessionSpoken(fact, assigned: assigned))
         }
     }
 
     @ViewBuilder private func sessionDetails(_ fact: ProjectHistorySessionFact) -> some View {
-        Text(durations: "\(Tokens.dayLabel(fact.start)) · \(Tokens.timeOfDayOnly(fact.start)) · \(DurationText.compact(fact.worked))")
-            .font(Tokens.Typography.body)
-            .foregroundStyle(StoryStyle.supportingInk)
         if fact.splitsWorkedTime {
             Text(durations: laneLine(fact))
                 .font(Tokens.Typography.body)

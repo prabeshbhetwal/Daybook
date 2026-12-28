@@ -51,6 +51,10 @@ extension Snapshotter {
         let (store, now, calendar) = historyPictureStore()
         let activeDays = (0..<90).filter { $0 < 4 || (($0 * 13) % 17) < 10 }
         seedCodingTools(in: store, now: now, calendar: calendar, days: activeDays)
+        let log = MachineEventLog(directory: FixtureFactory.scratchDirectory())
+        _ = log.append([MachineEvent(kind: .lock, at: now.addingTimeInterval(-3 * 3_600)),
+                        MachineEvent(kind: .unlock, at: now.addingTimeInterval(-90 * 60))])
+        store.machineEventLog = log
         return store
     }
 
@@ -61,7 +65,11 @@ extension Snapshotter {
                                        startsReceiver: false, now: { now })
         let tools = ["claude-code", "codex-cli", "cursor"]
         for tool in tools { model.setAdapterEnabled(true, id: tool) }
-        let workspace = AgentWorkspace(path: "/fixture/map-layout", displayName: "Map Layout")
+        let workspaces = [
+            AgentWorkspace(path: "/fixture/map-layout", displayName: "Map Layout"),
+            AgentWorkspace(path: "/fixture/trail-index", displayName: "Trail Index"),
+            AgentWorkspace(path: "/fixture/studio-site", displayName: "Studio Site")
+        ]
         for offset in days {
             guard let date = calendar.date(byAdding: .day, value: -offset, to: now),
                   let morning = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: date) else { continue }
@@ -81,7 +89,8 @@ extension Snapshotter {
                     try? archive.append(AgentActivityInterval(
                         sessionKey: key, providerDisplayName: AgentHistoryChart.toolTitle(tool),
                         adapterID: tool, kind: kind, certainty: certainty,
-                        start: at(from), end: at(to), workspace: workspace))
+                        start: at(from), end: at(to),
+                        workspace: days.count == 1 ? workspaces[0] : workspaces[(index + offset / 3) % workspaces.count]))
                 }
                 record(.working, start, end)
                 record(.waiting(.approval), end, end + 25 - index * 4)

@@ -17,6 +17,7 @@ struct ProjectHistoryView: View {
     /// Projects opened on text left unsaved last time.
     @State private var openedOnDraft = false
     @State private var confirmingDiscard = false
+    @State private var showsRecentUndo = false
     @State var sessionQuery = ""
     @State var sessionLimit = ProjectHistorySessionList.pageSize
     @State var assignedSessionLimit = ProjectHistoryView.initialAssignedSessions
@@ -87,6 +88,7 @@ struct ProjectHistoryView: View {
         .id(selectedProjectID)
         .background(StoryStyle.canvas)
         .onAppear {
+            showsRecentUndo = false
             form.attach(to: store)
             refresh()
             openedOnDraft = form.hasUnsavedEdits
@@ -160,16 +162,20 @@ struct ProjectHistoryView: View {
                     Text(project.name)
                         .font(Tokens.Typography.title)
                         .accessibilityAddTraits(.isHeader)
+                    projectActions(project)
                 } else {
                     Text("Projects")
                         .font(Tokens.Typography.title)
                         .accessibilityAddTraits(.isHeader)
                 }
                 Spacer(minLength: 0)
-                if model.canUndo {
-                    Button(model.undoTitle ?? "Undo") { attempt(.header, store.undoProjectHistory()) }
+                if showsRecentUndo, let title = model.undoTitle {
+                    Button(title, action: undoProjectChange)
                         .buttonStyle(StoryLinkStyle())
-                        .disabled(model.isReadOnly || (model.addedSuggestedProject.map(form.isDirty(projectID:)) ?? false))
+                        .disabled(!canUndo)
+                }
+                if selectedProject == nil, model.canUndo, !showsRecentUndo {
+                    projectActions(nil)
                 }
                 if selectedProject == nil {
                     IconButton(systemImage: "plus", help: "New Project", prominent: true, label: "New Project") {
@@ -251,18 +257,12 @@ struct ProjectHistoryView: View {
                 }
             }
             if renaming || renameIsDirty(project) { renameRow(project, readOnly: model.isReadOnly) }
-            projectActions(project, readOnly: model.isReadOnly)
             failure(at: .footer)
         }
     }
 
     private func finishedWork(_ model: ProjectHistorySnapshot) -> some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.m) {
-            datedWork(model)
-            Divider()
-            accomplishments(model)
-        }
-        .railCard()
+        datedWork(model).railCard()
     }
 
     private func renameIsDirty(_ project: ProjectHistoryProject) -> Bool {
@@ -287,19 +287,39 @@ struct ProjectHistoryView: View {
         }
     }
 
-    private func projectActions(_ project: ProjectHistoryProject, readOnly: Bool) -> some View {
-        HStack(spacing: Tokens.Space.s) {
-            Button("Rename…") { renaming = true; focus = .rename }
-                .disabled(readOnly)
-            Button(project.archived ? "Unarchive" : "Archive") {
-                attempt(.footer, store.setProjectArchived(id: project.id, archived: !project.archived))
+    private func projectActions(_ project: ProjectHistoryProject?) -> some View {
+        Menu {
+            if let title = model.undoTitle {
+                Button(title, action: undoProjectChange)
+                    .disabled(!canUndo)
             }
-            .disabled(readOnly)
-            .accessibilityLabel(project.archived ? "Unarchive \(project.name)" : "Archive \(project.name)")
-            Button("Delete Project…") { confirmingDelete = true }
-                .disabled(readOnly)
-                .accessibilityLabel("Delete project \(project.name)")
+            if let project {
+                Button("Rename…") { renaming = true; focus = .rename }
+                    .disabled(model.isReadOnly)
+                Button(project.archived ? "Unarchive" : "Archive") {
+                    attempt(.footer, store.setProjectArchived(id: project.id, archived: !project.archived))
+                }
+                .disabled(model.isReadOnly)
+                Button("Delete Project…", role: .destructive) { confirmingDelete = true }
+                    .disabled(model.isReadOnly)
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(Tokens.Typography.control)
+                .frame(width: AccessibilityMetrics.minimumTargetSize, height: AccessibilityMetrics.minimumTargetSize)
         }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Project Actions")
+    }
+
+    private var canUndo: Bool {
+        model.canUndo && !model.isReadOnly && !(model.addedSuggestedProject.map(form.isDirty(projectID:)) ?? false)
+    }
+
+    private func undoProjectChange() {
+        guard canUndo else { return }
+        attempt(.header, store.undoProjectHistory())
     }
 
     private func createProject() {
@@ -371,7 +391,12 @@ struct ProjectHistoryView: View {
 
     /// Reads the page again and, when the action failed, says why beside it.
     func attempt(_ place: Place, _ succeeded: Bool) {
+        let previousUndo = model.undoSteps
+        let previousProject = model.addedSuggestedProject
         refresh()
+        if succeeded && (previousUndo != model.undoSteps || previousProject != model.addedSuggestedProject) {
+            showsRecentUndo = model.canUndo
+        }
         failedAt = succeeded ? nil : place
         if !succeeded, let message = model.saveFailure { Announcement.post(message) }
     }

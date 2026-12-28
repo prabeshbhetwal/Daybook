@@ -15,7 +15,12 @@ struct AgentHistoryDayColumns: View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             HStack(alignment: .bottom, spacing: scope == .quarter ? 2.zoomed : Tokens.Space.s) {
                 ForEach(days) { day in
-                    column(day, peak: peak)
+                    if day.isFuture {
+                        Color.clear.frame(maxWidth: .infinity).frame(height: chartHeight + Tokens.Space.l)
+                            .accessibilityHidden(true)
+                    } else {
+                        column(day, peak: peak)
+                    }
                 }
             }
             .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
@@ -43,9 +48,6 @@ struct AgentHistoryDayColumns: View {
                 segment(day.agent, peak: peak, ink: StoryStyle.action)
                 if day.both > 0 {
                     segment(day.both, peak: peak, ink: StoryStyle.action.opacity(contrast == .increased ? 0.65 : 0.36))
-                        .overlay(alignment: .leading) {
-                            Rectangle().fill(StoryStyle.action).frame(width: 2.zoomed)
-                        }
                 }
                 segment(day.you, peak: peak, ink: StoryStyle.supportingInk)
             }
@@ -53,6 +55,14 @@ struct AgentHistoryDayColumns: View {
             .frame(maxWidth: scope == .quarter ? .infinity : 76.zoomed)
             .frame(maxWidth: .infinity)
             .frame(height: chartHeight, alignment: .bottom)
+            .overlay(alignment: .bottom) {
+                if scope != .quarter, day.total > 0 {
+                    Text(durations: AgentHistory.durationPhrase(day.total))
+                        .font(Tokens.Typography.caption)
+                        .offset(y: -chartHeight * day.total / peak - 5.zoomed)
+                }
+            }
+            .padding(.top, scope == .quarter ? 0 : Tokens.Space.l)
             .background {
                 if active {
                     RoundedRectangle(cornerRadius: Tokens.Radius.bar)
@@ -116,7 +126,6 @@ struct AgentHistoryDayColumns: View {
 
     private func detail(_ day: AgentHistoryChart.Day) -> String {
         let date = Tokens.dayLabel(day.start)
-        guard day.total > 0 else { return "\(date) · No activity recorded" }
         let agent = "Agent \(AgentHistory.durationPhrase(day.agent))"
         guard hasAppUse else { return "\(date) · \(agent)" }
         return "\(date) · You \(AgentHistory.durationPhrase(day.you)) · Both \(AgentHistory.durationPhrase(day.both))"

@@ -63,17 +63,18 @@ struct ProjectHistoryOffer: Equatable, Identifiable {
     /// Connected tools supply an untrusted label. Only a display name enters
     /// the project read model, and only an accepted name enters a project.
     static func toolNames(in intervals: [AgentActivityInterval]) -> [String] {
-        intervals.compactMap { interval in
-            guard interval.kind == .working, let workspace = interval.workspace,
-                  let name = ProjectHistoryText.cleaned(workspace.displayName, limit: ProjectHistoryLimits.name),
-                  !name.contains(where: { "/\\:\n\r".contains($0) }),
-                  name != ".", name != "..", !name.hasPrefix("~"),
-                  UUID(uuidString: name) == nil,
-                  ![interval.sessionKey.sessionID, interval.sessionKey.sourceInstance,
-                    workspace.worktreeID ?? ""].contains(where: { !$0.isEmpty && name.contains($0) }) else {
-                return nil
-            }
-            return name
-        }
+        intervals.filter { $0.kind == .working }.compactMap(safeToolName(for:))
+    }
+
+    static func safeToolName(for interval: AgentActivityInterval) -> String? {
+        guard let workspace = interval.workspace,
+              let name = ProjectHistoryText.cleaned(workspace.displayName, limit: ProjectHistoryLimits.name),
+              !name.contains(where: { "/\\:\n\r".contains($0) }),
+              name != ".", name != "..", !name.hasPrefix("~"),
+              UUID(uuidString: name) == nil else { return nil }
+        let identifiers = [interval.sessionKey.sessionID, interval.sessionKey.sourceInstance, workspace.worktreeID ?? ""]
+        guard !identifiers.contains(where: { name == $0 || ($0.count >= 8 && name.contains($0)) })
+        else { return nil }
+        return name
     }
 }

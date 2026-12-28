@@ -21,6 +21,7 @@ struct ProjectHistorySnapshot: Equatable {
     var cards: [UUID: ProjectHistoryCard] = [:]
     var offers: [ProjectHistoryOffer] = []
     var addedSuggestedProject: UUID?
+    var undoSteps: [ProjectHistoryUndo] = []
 }
 
 extension SessionStore {
@@ -101,7 +102,8 @@ extension SessionStore {
             selectedProjectArchived: selectedProjectID.flatMap { archive.project(id: $0)?.archived } ?? false,
             cards: cards,
             offers: selectedProjectID == nil ? projectOffers(unassigned: unassigned, projects: projects) : [],
-            addedSuggestedProject: archive.document.addedSuggestedProject
+            addedSuggestedProject: archive.document.addedSuggestedProject,
+            undoSteps: archive.undoSteps
         )
     }
 

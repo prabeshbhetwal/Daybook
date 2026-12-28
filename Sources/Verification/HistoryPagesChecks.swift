@@ -7,6 +7,9 @@ enum HistoryPagesChecks: CheckSuite {
         ("Weekly project bars clip a stretch at the week boundary", weeklyProjectBars),
         ("Agent charts union overlapping tools, split the day and exclude unknown waits from totals", agentChartIntervals),
         ("Opening a project session reveals its exact row in Timeline even after a filtered search", projectSessionOpensTimeline),
+        ("Both week scopes draw seven slots and only future days stay empty", weekSlots),
+        ("Agent breakdowns merge within each tool and project while parallel work can exceed the headline", breakdownAccounting),
+        ("Finished work combines both saved types in date order without replacing either identity", finishedWorkOrder),
     ]
 
     private static func draftsFollowPages() -> [String] {
@@ -168,6 +171,74 @@ enum HistoryPagesChecks: CheckSuite {
                    &problems)
             return problems
         }
+    }
+
+    private static func weekSlots() -> [String] {
+        var problems: [String] = []
+        let calendar = SelfTest.gregorian.forPeriods
+        guard let start = calendar.dateInterval(of: .weekOfYear, for: SelfTest.base)?.start,
+              let wednesday = calendar.date(byAdding: .day, value: 2, to: start) else {
+            return ["Could not build the fixture week"]
+        }
+        let now = wednesday.addingTimeInterval(12 * 3_600)
+        for scope in [AgentHistoryScope.week, .lastWeek, .quarter] {
+            guard let bounds = AgentHistory.bounds(scope: scope, now: now, calendar: calendar) else {
+                return ["Could not build chart bounds"]
+            }
+            let chart = AgentHistoryChart(scope: scope, bounds: bounds, calendar: calendar, appUse: nil,
+                                          laneSpans: [], intervals: [], outstanding: [], adaptersEnabled: false)
+            let expected = scope == .quarter ? 90 : 7
+            expect(chart.days.count == expected, "\(scope) needs \(expected) slots, got \(chart.days.count)", &problems)
+            let blank = chart.days.filter(\.isFuture)
+            expect(blank.count == (scope == .week ? 4 : 0) && blank.allSatisfy { $0.total == 0 },
+                   "Only Thursday to Sunday are in the future, got \(blank.map(\.start))", &problems)
+        }
+        return problems
+    }
+
+    private static func breakdownAccounting() -> [String] {
+        var problems: [String] = []
+        let calendar = SelfTest.gregorian.forPeriods
+        let start = calendar.startOfDay(for: SelfTest.base).addingTimeInterval(6 * 3_600)
+        func span(_ lower: Int, _ upper: Int) -> DateInterval {
+            DateInterval(start: start.addingTimeInterval(Double(lower) * 60),
+                         end: start.addingTimeInterval(Double(upper) * 60))
+        }
+        let events = [
+            interval("cursor", .working, span(0, 30), workspace: "/fixture/maps", label: "Maps"),
+            interval("cursor", .working, span(10, 35), workspace: "/fixture/maps", label: "Maps"),
+            interval("codex-cli", .working, span(15, 45), workspace: "/fixture/index", label: "Index"),
+            interval("codex-cli", .working, span(0, 50), certainty: .uncertainEnded,
+                     workspace: "/fixture/index", label: "Index"),
+            interval("cursor", .waiting(.approval), span(35, 50)),
+            interval("codex-cli", .waiting(.approval), span(45, 55)),
+        ]
+        let bounds = span(0, 60)
+        let chart = AgentHistoryChart(scope: .today, bounds: bounds, calendar: calendar, appUse: nil,
+                                      laneSpans: [], intervals: events, outstanding: [], adaptersEnabled: true)
+        let projects = AgentHistory.projects(events, in: bounds)
+        expect(chart.tools.map(\.id) == ["cursor", "codex-cli"], "The longest tool should lead, got \(chart.tools)", &problems)
+        expect(chart.tools.map(\.work) == [35 * 60, 30 * 60], "Work within each tool should merge, got \(chart.tools)", &problems)
+        expect(chart.tools.map(\.wait) == [15 * 60, 10 * 60], "Only confirmed waits count, got \(chart.tools)", &problems)
+        expect(projects.map(\.name) == ["Maps", "Index"] && projects.map(\.seconds) == chart.tools.map(\.work),
+               "These named projects should have the same scoped work as their tools, got \(projects)", &problems)
+        SelfTest.expectClose(chart.agent, 45 * 60, "The headline unions parallel work between tools", &problems)
+        SelfTest.expectClose(chart.waited ?? -1, 20 * 60, "The headline unions parallel waits between tools", &problems)
+        return problems
+    }
+
+    private static func finishedWorkOrder() -> [String] {
+        var problems: [String] = []
+        let project = UUID()
+        let sharedID = UUID()
+        let older = ProjectHistoryWorkItem(id: sharedID, projectID: project, date: SelfTest.base,
+                                           title: "Checked the route", detail: "Compared the printed map")
+        let later = ProjectHistoryAccomplishment(id: sharedID, projectID: project,
+                                                  date: SelfTest.base.addingTimeInterval(600), title: "Published the route")
+        let entries = ProjectFinishedWork.ordered(work: [older], accomplishments: [later])
+        expect(entries == [.accomplishment(later), .work(older)] && Set(entries.map(\.id)).count == 2,
+               "The merged list should sort across types and keep both records, got \(entries)", &problems)
+        return problems
     }
 
     private static func interval(_ tool: String, _ kind: AgentActivityIntervalKind, _ bounds: DateInterval,
