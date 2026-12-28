@@ -64,9 +64,9 @@ extension Snapshotter {
         let calendar = store.periodCalendar
         let today = calendar.startOfDay(for: store.now())
         guard let previous = calendar.date(byAdding: .day, value: -1, to: today),
-              let start = calendar.date(bySettingHour: 17, minute: 0, second: 0, of: previous),
+              let start = calendar.date(bySettingHour: 15, minute: 30, second: 0, of: previous),
               let end = calendar.date(bySettingHour: 21, minute: 0, second: 0, of: previous) else { return }
-        store.engine.store.streakMinimum = 3 * 3_600
+        store.engine.store.streakMinimum = 5 * 3_600
         store.engine.archive.append(SessionRecord(name: "Prepare the first map proof", workType: .deepWork,
                                                   start: start, end: end, workSeconds: end.timeIntervalSince(start)))
         store.refresh()

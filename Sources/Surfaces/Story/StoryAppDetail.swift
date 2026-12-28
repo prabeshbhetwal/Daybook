@@ -138,7 +138,7 @@ struct StoryAppDetail: View {
             }
             lane("Focus sessions") { width in
                 ForEach(reading.focus, id: \.self) { interval in
-                    Mark(interval: interval, reading: reading, title: "Focus session",
+                    Mark(interval: interval, reading: reading, title: "During focus",
                          ink: StoryStyle.supportingInk, width: width, outlined: true)
                 }
             }

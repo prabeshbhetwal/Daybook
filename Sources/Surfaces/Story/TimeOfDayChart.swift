@@ -34,7 +34,23 @@ struct TimeOfDayChart: View {
             }
             .frame(height: height, alignment: .bottom)
             .background {
-                if let band = Self.bestHoursBand(bestHours) { bestHoursBackdrop(band) }
+                if let band = Self.bestHoursBand(bestHours) {
+                    bestHoursLayer(band) {
+                        RoundedRectangle(cornerRadius: Tokens.Radius.mark)
+                            .fill(StoryStyle.focus.opacity(contrast == .increased ? 0.23 : 0.13))
+                    }
+                }
+            }
+            .overlay {
+                if let band = Self.bestHoursBand(bestHours) {
+                    bestHoursLayer(band) {
+                        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.mark)
+                        shape.strokeBorder(StoryStyle.card.opacity(0.9), lineWidth: 2.zoomed)
+                            .overlay(shape.strokeBorder(
+                                StoryStyle.supportingInk,
+                                style: StrokeStyle(lineWidth: 1, dash: [3.zoomed, 2.zoomed])))
+                    }
+                }
             }
             .overlay(alignment: .top) {
                 if let bestHours, let band = Self.bestHoursBand(bestHours) {
@@ -112,13 +128,11 @@ struct TimeOfDayChart: View {
         return CGFloat(window.startHour) / 24 ..< CGFloat(window.endHour) / 24
     }
 
-    private func bestHoursBackdrop(_ band: Range<CGFloat>) -> some View {
+    private func bestHoursLayer<Layer: View>(_ band: Range<CGFloat>,
+                                             @ViewBuilder layer: @escaping () -> Layer) -> some View {
         GeometryReader { proxy in
             let span = bandSpan(band, width: proxy.size.width)
-            let shape = RoundedRectangle(cornerRadius: Tokens.Radius.mark)
-            shape.fill(StoryStyle.focus.opacity(contrast == .increased ? 0.23 : 0.13))
-                .overlay(shape.strokeBorder(StoryStyle.focus.opacity(contrast == .increased ? 1 : 0.65),
-                                            style: StrokeStyle(lineWidth: 1, dash: [3.zoomed, 2.zoomed])))
+            layer()
                 .frame(width: span.upperBound - span.lowerBound)
                 .offset(x: span.lowerBound)
         }

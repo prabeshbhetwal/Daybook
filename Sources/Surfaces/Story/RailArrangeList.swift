@@ -23,7 +23,10 @@ struct RailArrangeList<Card: View>: View {
     @Environment(\.storyShowsHeldCard) private var showsHeldCard
 
     var body: some View {
-        VStack(spacing: spacing) {
+        // The stack sets the layer order. Only picking up or setting down a
+        // card changes it, while pointer motion stays in RailCardPosition.
+        let lifted = drag.lifted
+        return VStack(spacing: spacing) {
             ForEach(kinds, id: \.self) { kind in
                 RailCardPosition(motion: drag.position(of: kind)) {
                     card(kind)
@@ -47,6 +50,7 @@ struct RailArrangeList<Card: View>: View {
                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(Self.space)) }) {
                     drag.measure(kind, frame: $0)
                 }
+                .zIndex(lifted == kind ? 1 : 0)
             }
         }
         .background(alignment: .topLeading) { RailDropWell(drag: drag) }
@@ -109,7 +113,6 @@ private struct RailCardPosition<Content: View>: View {
                 .offset(y: motion.offset)
                 .animation(held ? nil : settle, value: motion.offset)
         }
-        .zIndex(held ? 1 : 0)
     }
 }
 
@@ -238,6 +241,7 @@ private struct RailDropWell: View {
     }
 
     private(set) var well: CGRect?
+    private(set) var lifted: StoryTileKind?
     private let positions = Dictionary(uniqueKeysWithValues:
         StoryTileKind.allCases.map { ($0, RailCardMotion()) })
     @ObservationIgnored private var frames: [StoryTileKind: CGRect] = [:]
@@ -284,6 +288,7 @@ private struct RailDropWell: View {
         if held == nil {
             let grab = reference.convert(point, from: nil).y - travel - frame.minY
             held = Held(kind: kind, grab: grab, point: point)
+            lifted = kind
         } else if held?.kind == kind {
             held?.point = point
         } else {
@@ -312,6 +317,7 @@ private struct RailDropWell: View {
 
     func reset() {
         held = nil
+        if lifted != nil { lifted = nil }
         completeDrop = nil
         shownLanding = nil
         snapshotsHoldCard = false
@@ -366,6 +372,7 @@ private struct RailDropWell: View {
     }
 
     private func preview(start: Int, top: CGFloat, landing: Int, frames: [CGRect]) {
+        if lifted != kinds[start] { lifted = kinds[start] }
         shownLanding = landing
         var order = Array(kinds.indices)
         order.remove(at: start)
