@@ -192,6 +192,7 @@ final class RewardHUD {
     private let hostingView: FirstMouseHostingView<RewardHUDView>
     private let model = RewardHUDContentModel()
     private var dismissWorkItem: DispatchWorkItem?
+    private var displayedAward: Award?
     /// Whether the card on screen still offers Undo. A celebration waits for
     /// it to go rather than take the Undo away with it.
     var offersUndo: Bool { model.undo != nil && !answered && !panel.ignoresMouseEvents && panel.isVisible }
@@ -274,6 +275,13 @@ final class RewardHUD {
     func showCelebration(_ reward: Reward) {
         show(title: reward.title, detail: reward.detail, symbolName: reward.symbolName,
              medal: Self.design(for: reward), undo: nil)
+        displayedAward = reward.award
+    }
+
+    func dismissOutdatedStory(resolving resolve: (Award) -> Award) {
+        guard panel.isVisible, let award = displayedAward,
+              award.earning?.session != resolve(award).earning?.session else { return }
+        dismissCelebration()
     }
 
     /// - Parameter duration: how long it stays up. A break prompt needs longer
@@ -288,6 +296,7 @@ final class RewardHUD {
 
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
+        displayedAward = nil
         answered = false
         isHovered = false
         panel.ignoresMouseEvents = false

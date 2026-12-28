@@ -33,6 +33,7 @@ extension SessionStore {
         let copies = engine.archive.eraseFromSetAsideCopies(ids)
         let notes = metadataArchive.eraseFromEveryFile(textOf: ids)
         let receipts = dropSharingUndo(naming: ids)
-        engine.finishErasing(cleared: copies && notes && receipts)
+        let awards = ids.isEmpty || earnedAwardArchive.eraseStories(of: ids)
+        engine.finishErasing(cleared: copies && notes && receipts && awards)
     }
 }

@@ -242,6 +242,14 @@ extension SessionStore {
         let today = calendar.startOfDay(for: now())
         let key = DailyGoalList.dayKey(today, calendar: calendar)
         let items = goalItems
+        if goalSnapshotToday?.key != key {
+            // Only a day we observed while it was open can earn a celebration
+            // when it closes. Catch-up on launch may also close yesterday.
+            let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
+            awardClosingGoalDay = yesterday.flatMap { day in
+                goalSnapshotToday?.key == DailyGoalList.dayKey(day, calendar: calendar) ? day : nil
+            }
+        }
         if goalSnapshotToday?.key != key || goalSnapshotToday?.items != items {
             var snapshots = engine.store.goalSnapshotsByDay
             snapshots[key] = items
@@ -271,11 +279,13 @@ extension SessionStore {
         var recorded = engine.store.goalResultsByDay
         var changed = false
         var deferredAny = false
+        var newlyClosedAwardDay: Date?
         if engine.store.goalResultsBeforeCorrection == nil {
             let before = correctAppLimits(in: &recorded, today: today, calendar: calendar)
             engine.store.goalResultsBeforeCorrection = before
             changed = !before.isEmpty
         }
+        let rewrotePastResults = changed
         for offset in 1...13 {
             guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
             let dayKey = DailyGoalList.dayKey(day, calendar: calendar)
@@ -307,12 +317,17 @@ extension SessionStore {
                                                   focusByPurpose: byPurpose, day: day) {
                 recorded[dayKey] = results
                 changed = true
+                if day == awardClosingGoalDay { newlyClosedAwardDay = day }
             }
         }
         if !deferredAny { goalResultsDayKey = key }
         if changed {
             engine.store.goalResultsByDay = recorded
             yesterdayPerfectCache = nil
+            if let newlyClosedAwardDay, !rewrotePastResults,
+               engine.store.goalResultsByDay == recorded {
+                observeEarnedAwards(force: true, newlyClosedGoalDay: newlyClosedAwardDay)
+            }
         }
     }
 

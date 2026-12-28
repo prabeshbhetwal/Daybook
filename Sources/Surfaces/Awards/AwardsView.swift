@@ -26,7 +26,7 @@ struct AwardsView: View {
         }
         .background(Tokens.Colour.ground)
         .onAppear { store.observeEarnedAwards(force: true) }
-        .sheet(item: $opened) { award in AwardDetailView(award: award, now: store.now()) }
+        .sheet(item: $opened) { award in OpenedAward(store: store, award: award) }
     }
 
     private var content: some View {
@@ -94,6 +94,13 @@ struct AwardsView: View {
     private func featured(_ award: Award) -> some View {
         AwardCard(award: award, featured: true) { opened = award }
     }
+}
+
+private struct OpenedAward: View {
+    @ObservedObject var store: SessionStore
+    let award: Award
+
+    var body: some View { AwardDetailView(award: store.resolveAwardStory(award), now: store.now()) }
 }
 
 private struct AwardCard: View {
