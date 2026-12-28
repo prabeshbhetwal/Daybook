@@ -73,7 +73,7 @@ jobs:
           {
             sw_vers
             uname -m
-            "$binary" --history-performance --history-ablation
+            time "$binary" --history-performance --history-ablation
           } | tee .build/quick/history-performance.txt
       # A line "Snapshots: storyDay settingsGeneral" in the commit message
       # renders those scenes; "Snapshots: all" renders every one.
