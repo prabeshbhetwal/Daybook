@@ -94,6 +94,7 @@ enum HistoryPerformance {
         try require(seed.edit(adding: records) == nil, "could not seed sessions")
         print("HISTORY fixture months=\(months) sessions=\(records.count) visits=\(visits.count)")
         var samples: [String: [Sample]] = [:]
+        defer { report(samples, months: months) }
         var store: SessionStore!
         var settings: SettingsModel!
         var clock: TestClock!
@@ -223,6 +224,9 @@ enum HistoryPerformance {
             window.orderOut(nil)
             window.contentView = nil
         }
+    }
+
+    private static func report(_ samples: [String: [Sample]], months: Int) {
         for name in samples.keys.sorted() {
             guard let readings = samples[name] else { continue }
             let work = Set(readings.flatMap { $0.work.keys }).sorted().map { key in

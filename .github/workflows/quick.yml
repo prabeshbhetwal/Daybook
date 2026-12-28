@@ -36,7 +36,7 @@ jobs:
           pools=(macos-26 xcode-27)
           runner="$(sed -n 's/^Runner: *//p' <<<"$MESSAGE" | tail -1)"
           case "$runner" in
-            macos-26|xcode-27) ;;
+            macos-26|xcode-27|macos-15) ;;
             *) runner="${pools[$((NUMBER % 2))]}" ;;
           esac
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
