@@ -429,8 +429,10 @@ final class SessionStore: ObservableObject {
                       agentGoalRule: AgentGoalRule, streakMinimum: TimeInterval,
                       goalItems: [DailyGoalItem], goalResults: [String: [DailyGoalResult]],
                       appPurposeGeneration: UInt64, historyAppNamesCount: Int,
-                      minute: Int, live: LiveSessionKey,
+                      minute: Int, live: LiveSessionKey, includingRunning: Bool, calendar: Calendar,
                       facts: AwardFacts, goalAwards: [Award])?
+    lazy var earnedAwardArchive = AwardArchive(directory: engine.archive.dataDirectoryURL, now: now())
+    var awardObservation: AwardObservation?
     /// A day's holes before its away answers split them, from the last time
     /// its story was built: a piece of one is named by the whole hole.
     var storyHoles: [Date: [DateInterval]] = [:]

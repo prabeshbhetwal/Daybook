@@ -156,6 +156,10 @@ enum DateFormats {
         localized("dMMM", locale: locale, in: timeZone).string(from: date)
     }
 
+    static func dayMonthYear(_ date: Date, locale: Locale = .current, in timeZone: TimeZone? = nil) -> String {
+        localized("dMMMy", locale: locale, in: timeZone).string(from: date)
+    }
+
     /// "Saturday 22 August", with the year added once it is not `now`'s year.
     static func fullDay(_ date: Date, now: Date = Date(), calendar: Calendar = .current,
                         locale: Locale = .current) -> String {

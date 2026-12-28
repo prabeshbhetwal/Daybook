@@ -141,19 +141,32 @@ enum GoalDayResults {
     /// two of them that `passes` neither adds to the run nor breaks it.
     static func longestRun(_ days: [Date], calendar: Calendar,
                            passes: (Date) -> Bool = { _ in false }) -> Int {
+        runEvidence(days, target: .max, calendar: calendar, passes: passes).best
+    }
+
+    static func runEvidence(_ days: [Date], target: Int, calendar: Calendar,
+                            passes: (Date) -> Bool = { _ in false }) -> (best: Int, earning: AwardEarning?) {
         let sorted = Set(days.map { calendar.startOfDay(for: $0) }).sorted()
         var best = 0, run = 0
         var previous: Date?
+        var first: Date?
+        var earning: AwardEarning?
         for day in sorted {
             var expected = previous.flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }
             while let gap = expected, gap < day, !calendar.isDate(gap, inSameDayAs: day), passes(gap) {
                 expected = calendar.date(byAdding: .day, value: 1, to: gap)
             }
-            run = expected.map { calendar.isDate($0, inSameDayAs: day) } == true ? run + 1 : 1
+            if expected.map({ calendar.isDate($0, inSameDayAs: day) }) == true {
+                run += 1
+            } else {
+                run = 1
+                first = day
+            }
+            if run == target && earning == nil { earning = AwardEarning(day: day, firstDay: first) }
             best = max(best, run)
             previous = day
         }
-        return best
+        return (best, earning)
     }
 
     /// The days focus was worked on, to tell a day off from a missed one. A session ending as a day begins,
@@ -192,7 +205,7 @@ enum GoalDayResults {
     /// A perfect week, and a run award for each goal. A goal that earned its
     /// award keeps it after it is paused or deleted: awards are read from the
     /// recorded days, with each goal's own recorded target. A goal not yet
-    /// earned shows its progress only while it is in use. Never stored: a day with
+    /// earned shows its progress only while it is in use. A day with
     /// no record is a gap. In a perfect week a day off is passed over unless a
     /// limit was broken on it, so someone who works chosen weekdays can earn it.
     static func awards(results: [String: [DailyGoalResult]], items: [DailyGoalItem],
@@ -205,17 +218,20 @@ enum GoalDayResults {
                   dailyGoalMet?(day) ?? true else { return nil }
             return day
         }
-        let perfect = longestRun(perfectDays, calendar: calendar) { day in
+        let perfectRun = runEvidence(perfectDays, target: perfectWeekTarget, calendar: calendar) { day in
             isDayOff(day) && !(results[DailyGoalList.dayKey(day, calendar: calendar)] ?? []).contains {
                 $0.kind == .limit && !$0.met && $0.paused != true && $0.unjudged != true
             }
         }
+        let perfect = perfectRun.best
         var awards = [Award(id: "perfect-week", title: "Perfect week",
                             detail: perfect >= perfectWeekTarget ? "\(perfect) perfect days in a row"
                                                                  : "\(perfect) of \(perfectWeekTarget) days",
                             method: "Seven days in a row on which every goal was met or kept, from the days "
                                   + "Daybook has recorded goals for. A weekday you usually take off is passed over.",
-                            symbolName: "checkmark.seal", paletteRank: 0, isEarned: perfect >= perfectWeekTarget)]
+                            symbolName: "checkmark.seal", paletteRank: 0, isEarned: perfect >= perfectWeekTarget,
+                            progress: Awards.fraction(Double(perfect), Double(perfectWeekTarget)),
+                            target: "7 days with every goal met or kept", earning: perfectRun.earning)]
         // Every goal that has a recorded day, in the order it first appears, plus those in use.
         var known: [UUID: (target: DailyGoalTarget, kind: DailyGoalKind)] = [:]
         var order: [UUID] = []
@@ -232,7 +248,8 @@ enum GoalDayResults {
         }
         for id in order {
             guard let goal = known[id] else { continue }
-            let run = goalRun(id, in: results, calendar: calendar)
+            let evidence = goalRunEvidence(id, in: results, calendar: calendar)
+            let run = evidence.best
             let earned = run >= goalRunTarget
             guard earned || inUse.contains(id) else { continue }
             let isLimit = goal.kind == .limit
@@ -243,7 +260,9 @@ enum GoalDayResults {
                 detail: earned ? "\(run) days in a row" : "\(run) of \(goalRunTarget) days",
                 method: isLimit ? "Days in a row on which the app stayed within its limit."
                                 : "Days in a row on which the goal was met, counted with focus that has app use recorded.",
-                symbolName: isLimit ? "hourglass" : "target", paletteRank: 1, isEarned: earned))
+                symbolName: isLimit ? "hourglass" : "target", paletteRank: 1, isEarned: earned,
+                progress: Awards.fraction(Double(run), Double(goalRunTarget)),
+                target: isLimit ? "5 days within this limit" : "5 days at this goal", earning: evidence.earning))
         }
         return awards
     }
@@ -252,6 +271,11 @@ enum GoalDayResults {
     /// neither breaks the run nor adds to it; a missed day, or a day with no
     /// record, breaks it.
     static func goalRun(_ id: UUID, in results: [String: [DailyGoalResult]], calendar: Calendar) -> Int {
+        goalRunEvidence(id, in: results, calendar: calendar).best
+    }
+
+    private static func goalRunEvidence(_ id: UUID, in results: [String: [DailyGoalResult]],
+                                        calendar: Calendar) -> (best: Int, earning: AwardEarning?) {
         let days = results.compactMap { key, value -> (Date, DailyGoalResult)? in
             guard let date = DailyGoalList.date(forKey: key, calendar: calendar),
                   let result = value.first(where: { $0.goalID == id }) else { return nil }
@@ -259,12 +283,21 @@ enum GoalDayResults {
         }.sorted { $0.0 < $1.0 }
         var best = 0, run = 0
         var previous: Date?
+        var first: Date?
+        var earning: AwardEarning?
         for (date, result) in days {
             if let previous, let next = calendar.date(byAdding: .day, value: 1, to: previous),
                !calendar.isDate(next, inSameDayAs: date) { run = 0 }
-            if result.paused == true || result.unjudged == true { /* neither */ } else if result.met { run += 1; best = max(best, run) } else { run = 0 }
             previous = date
+            if result.paused == true || result.unjudged == true { continue }
+            guard result.met else { run = 0; continue }
+            if run == 0 { first = date }
+            run += 1
+            best = max(best, run)
+            if run == goalRunTarget && earning == nil {
+                earning = AwardEarning(day: date, firstDay: first, amount: result.counted)
+            }
         }
-        return best
+        return (best, earning)
     }
 }

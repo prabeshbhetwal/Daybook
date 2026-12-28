@@ -152,6 +152,7 @@ enum HapticsChecks: CheckSuite {
             (.breakDue, 5, .generic), (.breakOver, 5, .generic), (.awayQuestion, 5, .generic),
             (.goalReached, 7, .generic), (.notice, 1, .generic), (.sessionToggled, 1, .generic),
             (.zoomStep, 4, .levelChange), (.tileDropped, 4, .alignment),
+            (.awardEarned, 4, .alignment),
         ]
         expect(expected.count == HapticMoment.allCases.count, "every moment is in the table", &problems)
         for (moment, waveform, pattern) in expected {

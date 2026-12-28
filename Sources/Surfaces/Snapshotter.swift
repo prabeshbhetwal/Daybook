@@ -7,7 +7,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case todayHistory, todayHistoryExpanded
     case reviewHistorySelection, historySession, historySearch, historyApp, historySparse
     case historyFrontMonths, historyFrontYears, historyFrontMonth
-    case insightsEnough, insightsEmpty, awardsEarned, awardsEmpty
+    case insightsEnough, insightsEmpty, awardsEarned, awardsEmpty, awardsOpened, awardsOLED
     case askEmpty, askAnswered, askFailed, askStopped, askGoals, askPanelStory, askPanelHistory, askPanelGoals
     case reviewNotes, reviewNotesHistory, storyDay, storyDayEntry
     case storyShape, storyMeeting, storyLive, storyDecision, storyReport, storyNameSuggestion, storyNameSuggestionEarlier
@@ -67,6 +67,8 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .insightsEmpty: return "Insights — insufficient evidence"
         case .awardsEarned: return "Awards — earned and in progress"
         case .awardsEmpty: return "Awards — nothing earned yet"
+        case .awardsOpened: return "Awards — an opened medal"
+        case .awardsOLED: return "Awards — medal collection in OLED"
         case .askEmpty: return "Ask — questions to try before the first"
         case .askAnswered: return "Ask — two answers, each with its sources"
         case .askFailed: return "Ask — an answer that failed"
@@ -153,7 +155,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision, .focusSaveFailure,
              .focusAutomatic, .focusOnBreak, .focusAgentLane, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
             return [.minimum, .comfortable, .popover]
-        case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases:
+        case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases:
             return [.compact]
         default:
             return isReviewCard ? [.compact] : [.minimum, .comfortable]
@@ -174,7 +176,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
             return .review
         case .insightsEnough, .insightsEmpty, .workPatterns, .workPatternsDetails, .workPatternsSparse, .workPatternsEmpty:
             return .insights
-        case .awardsEarned, .awardsEmpty:
+        case .awardsEarned, .awardsEmpty, .awardsOLED:
             return .awards
         case .storyDay, .storyDayEntry, .askEmpty, .askAnswered, .askFailed, .askStopped, .askGoals, .askPanelStory,
              .askPanelGoals, .reviewNotes, .storyShape, .storyMeeting, .storyLive, .storyDecision, .storyReport,
@@ -186,7 +188,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
              .settingsActivityRules, .settingsAppCategories, .settingsLabs,
              .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory, .syncAndSharing:
             return .settings
-        case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
+        case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
              .storyOrigin, .storySplit, .storyAI:
             return nil
         }
@@ -356,7 +358,11 @@ enum Snapshotter {
             let name = item.filename(atZoom: percent)
             let output = directory.appendingPathComponent(name)
             let wroteOne = autoreleasepool {
-                render(view(for: item), appearance: item.appearance, to: output)
+                if item.scenario == .awardsOLED {
+                    OLEDAppearanceModel.withOLED(true) { render(view(for: item), appearance: .dark, to: output) }
+                } else {
+                    render(view(for: item), appearance: item.appearance, to: output)
+                }
             }
             if wroteOne {
                 wrote += 1
@@ -401,7 +407,7 @@ enum Snapshotter {
                               navigation: navigation,
                               firstRun: coach(for: item.scenario),
                               presentsNativeSheets: false)
-            .snapshotAppearance(item.appearance)
+            .snapshotAppearance(item.scenario == .awardsOLED ? .dark : item.appearance)
             .environment(\.storyEntryInitiallyOpen, item.scenario.opensStoryEntry)
             .environment(\.storyStartsArrangingCards, item.scenario == .storyArrangeCards)
             .environment(\.workPatternsScrollAnchor, item.scenario == .workPatternsDetails ? .bottom : nil)
@@ -448,13 +454,15 @@ enum Snapshotter {
                 .snapshotAppearance(item.appearance)
             return AnyView(view)
         case .rewardEarned:
-            let reward = Reward(kind: .goalReached,
-                                title: "4h goal reached",
-                                detail: "You've focused 4h 12m today.",
-                                symbolName: "checkmark.seal.fill")
+            let award = openedAward()
+            let reward = Reward(kind: .milestone, title: award.title,
+                                detail: "You earned this medal on \(award.earnedDayLabel).",
+                                symbolName: award.symbolName, award: award)
             return AnyView(RewardHUD.snapshotView(for: reward)
                 .snapshotAppearance(item.appearance)
                 .fixedSize(horizontal: false, vertical: true))
+        case .awardsOpened:
+            return AnyView(AwardDetailView(award: openedAward()).snapshotAppearance(item.appearance))
         case .settingsHelp:
             return AnyView(settingsHelpCards().snapshotAppearance(item.appearance))
         case .storyPhases:
@@ -544,10 +552,8 @@ enum Snapshotter {
             return FixtureFactory.insightsStore(withEvidence: true)
         case .insightsEmpty:
             return FixtureFactory.insightsStore(withEvidence: false)
-        case .awardsEarned:
-            let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
-            store.refreshReview(period: .month)
-            return store
+        case .awardsEarned, .awardsOLED:
+            return FixtureFactory.awardsStore()
         case .awardsEmpty:
             return FixtureFactory.store(for: .firstRun)
         case .storyDay, .storyDayEntry, .askEmpty, .askAnswered, .askFailed, .askStopped, .askGoals, .askPanelStory,
@@ -564,7 +570,7 @@ enum Snapshotter {
              .settingsActivityRules, .settingsAppCategories, .settingsLabs,
              .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory:
             return FixtureFactory.store(for: .running)
-        case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
+        case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
              .storyOrigin, .storySplit, .storyAI:
             return FixtureFactory.store(for: .firstRun)
         case .welcomeOpening, .welcomeStep:
@@ -574,6 +580,14 @@ enum Snapshotter {
             store.setDashboardVisible(true)
             return store
         }
+    }
+
+    private static func openedAward() -> Award {
+        let store = FixtureFactory.awardsStore()
+        guard let award = store.awards.first(where: { $0.id == Awards.tierID(100) && $0.earning != nil }) else {
+            preconditionFailure("The awards fixture must reach 100 hours")
+        }
+        return award
     }
 
     /// A welcome positioned at one of its cards, reached the way a reader

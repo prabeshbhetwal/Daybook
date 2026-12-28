@@ -49,7 +49,7 @@ extension SelfTest {
                 .reviewHistorySelection, .historySession, .historySearch, .historyApp, .historySparse,
                 .historyFrontMonths, .historyFrontYears, .historyFrontMonth,
                 .insightsEnough, .insightsEmpty,
-                .awardsEarned, .awardsEmpty,
+                .awardsEarned, .awardsEmpty, .awardsOpened, .awardsOLED,
                 .askEmpty, .askAnswered, .askFailed, .askStopped, .askGoals, .askPanelStory, .askPanelHistory, .askPanelGoals,
                 .reviewNotes, .reviewNotesHistory,
                 .storyDay, .storyDayEntry,
@@ -102,7 +102,7 @@ extension SelfTest {
             }
 
             let compactScenarios: Set<SnapshotScenario> = [
-                .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
+                .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
                 .storyOrigin, .storySplit, .storyAI
             ]
             let shellScenarios = required.filter { !compactScenarios.contains($0) }

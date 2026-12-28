@@ -473,21 +473,42 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     @MainActor private func evaluateRewards(score: FocusScore, at moment: Date,
                                             usageSnapshot: AppUsageSnapshot) {
-        guard engine.store.rewardsEnabled else { return }
-
-        // Ask the cheap question first. Building the context below walks the
-        // whole archive twice and fourteen days of history besides; doing that
-        // on every app switch to discover a cooldown was already running cost
-        // real CPU in a menu-bar app that is supposed to be invisible.
-        let rewards = RewardEngine(log: engine.store.rewardLog)
-        guard !rewards.isRateLimited else { return }
-        // An automatic session's card is the one with Undo on it, and this
-        // can run in the same pass that showed it. The moment is not spent:
-        // it is offered again on a later pass.
-        guard !hud.offersUndo else { return }
-        // Enumerating every process on the machine is the most expensive thing
-        // here, so it happens after the gate, not before it.
+        let active = engine.state != .idle
+        if !active || !engine.store.rewardsEnabled { store.observeEarnedAwards() }
+        let present = !screenLocked && !machineSleeping && !store.isAway && !store.isAwaitingPresence
+        let inCall = store.isInCall
+        guard engine.store.rewardsEnabled, present, !active, !inCall else {
+            hud.dismissCelebration()
+            if engine.store.rewardsEnabled { updateMusicPairing(score: score, at: moment) }
+            return
+        }
         updateMusicPairing(score: score, at: moment)
+        // The same card carries automatic-session Undo and break notices.
+        // Keep it in place and leave earnings available for a later pass.
+        guard RewardEngine.permitsCelebration(isSessionActive: active, isInCall: inCall,
+                                              hasHUD: hud.isVisible || hud.offersUndo, isPresent: present) else { return }
+        let rewards = RewardEngine(log: engine.store.rewardLog, now: { moment })
+        if rewards.canShowEarning {
+            if let goal = rewards.goalMoment(store.goal) {
+                engine.store.rewardLog = rewards.recording(goal)
+                hud.showCelebration(goal)
+                haptics.play(.awardEarned)
+                return
+            }
+            if let award = store.nextAwardCelebration(), store.settleAwardCelebration(award) {
+                var log = engine.store.rewardLog
+                log[RewardEngine.awardLogKey] = moment
+                engine.store.rewardLog = log
+                hud.showCelebration(Reward(kind: .milestone, title: award.title,
+                                           detail: "You earned this medal on \(award.earnedDayLabel).",
+                                           symbolName: award.symbolName, award: award))
+                haptics.play(.awardEarned)
+                return
+            }
+        }
+
+        // The older notices keep their cooldown before building the context.
+        guard !rewards.isRateLimited else { return }
 
         let context = RewardContext(
             focusedToday: engine.todayTotal,
@@ -503,10 +524,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             endedMedia: recentlyEndedMedia(before: moment,
                                            usage: usageSnapshot.sessions),
             musicPairing: musicPairingSince.map { moment.timeIntervalSince($0) },
-            isSessionRunning: engine.state != .idle)
+            isSessionRunning: active)
 
-        // Praise waits for the end of a call, like the break cards.
-        guard let reward = rewards.next(for: context), !store.isInCall else { return }
+        guard let reward = rewards.next(for: context), reward.kind != .goalReached else { return }
         engine.store.rewardLog = rewards.recording(reward)
         hud.show(title: reward.title, detail: reward.detail,
                  symbolName: reward.symbolName, undo: nil)
@@ -723,6 +743,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         PurposeMap.declaredCategory = { AppCategoryReader.shared.category(for: $0) }
         PurposeMap.opensWebLinks = { AppCategoryReader.shared.isBrowser($0) }
         store.attach(tracker: tracker, usage: usage)
+        store.observeEarnedAwards(force: true)
 
         engine.tripUnderWay = { [weak self] in self?.tripUnderWay(at: $0) }
 

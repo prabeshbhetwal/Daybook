@@ -157,9 +157,9 @@ extension SettingsSearchEngine {
             keywords: ["streak", "minimum", "consecutive"]),
         SettingsSearchEntry(
             id: "focus.milestones", title: "Celebrate milestones",
-            subtitle: "Short notes for goals, streaks, pace, and time with music or video.",
+            subtitle: "Show a short celebration when you earn a medal or reach the daily goal.",
             panelTitle: "Goal", section: .focus,
-            keywords: ["rewards", "awards", "confetti", "badges", "music", "video"]),
+            keywords: ["rewards", "awards", "medals", "celebration", "badges", "music", "video"]),
         SettingsSearchEntry(
             id: "focus.dailygoals", title: "Category and app goals",
             subtitle: "Add category goals and app time limits.",

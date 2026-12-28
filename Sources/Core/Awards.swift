@@ -18,6 +18,8 @@ struct AwardFacts: Equatable {
     var totalFocused: TimeInterval = 0
     var currentStreak: Int = 0
     var bestStreak: Int = 0
+    var days: [HistoryDay] = []
+    var focusedThisWeek: TimeInterval = 0
 
     static func == (lhs: AwardFacts, rhs: AwardFacts) -> Bool {
         lhs.goal == rhs.goal
@@ -28,13 +30,15 @@ struct AwardFacts: Equatable {
             && lhs.totalFocused == rhs.totalFocused
             && lhs.currentStreak == rhs.currentStreak
             && lhs.bestStreak == rhs.bestStreak
+            && lhs.days == rhs.days
+            && lhs.focusedThisWeek == rhs.focusedThisWeek
     }
 }
 
 /// One earned or unearned award. Nothing here is motivational copy: `detail`
 /// is the evidence that earned it, and an unearned award states real progress
 /// rather than an exhortation.
-struct Award: Identifiable, Equatable {
+struct Award: Identifiable, Equatable, Codable {
     let id: String
     let title: String
     /// The short line under the title — a date, a duration, or progress.
@@ -45,11 +49,32 @@ struct Award: Identifiable, Equatable {
     /// Identity colour, taken from the shared app ramp.
     let paletteRank: Int
     let isEarned: Bool
+    var progress: Double = 0
+    var target: String = ""
+    var earning: AwardEarning?
+
+    var earnedDayLabel: String {
+        guard let earning else { return "" }
+        return DateFormats.dayMonth(earning.day, in: earning.timeZoneID.flatMap(TimeZone.init(identifier:)))
+    }
 }
 
-/// Awards are computed from the record, never stored. Nothing is awarded that
-/// the local history does not already prove, and an award is never announced
-/// during a session — this surface is somewhere the user comes and finds.
+/// The first qualifying day and the known evidence captured on that day.
+struct AwardEarning: Codable, Equatable {
+    let day: Date
+    var firstDay: Date? = nil
+    var amount: TimeInterval? = nil
+    var session: Session?
+    var timeZoneID: String? = nil
+
+    struct Session: Codable, Equatable {
+        let name: String
+        let seconds: TimeInterval
+    }
+}
+
+/// Awards are judged from the record. The archive keeps the first earning
+/// after the evidence has qualified, including if the goal later changes.
 enum Awards {
 
     /// A run of consecutive local days that met the goal.
@@ -63,7 +88,21 @@ enum Awards {
 
     static let goalRunTarget = 7
     static let activeDayTarget = 30
-    static let focusedHoursTarget: TimeInterval = 100 * 3_600
+    static let tierHours = [10, 50, 100, 250, 500, 1_000]
+
+    static func tierID(_ hours: Int) -> String {
+        hours == 100 ? "focused-hours" : "focused-hours-\(hours)"
+    }
+
+    static func nearest(in awards: [Award]) -> Award? {
+        let eligible = awards.filter { !$0.isEarned && !$0.target.isEmpty }
+        if let nearest = eligible.max(by: { $0.progress < $1.progress }), nearest.progress > 0 { return nearest }
+        return eligible.first { $0.id == tierID(10) } ?? eligible.first
+    }
+
+    static func hoursLabel(_ hours: Int) -> String {
+        hours.formatted(.number.locale(Locale(identifier: "en_AU")))
+    }
 
     /// The longest unbroken run of goal-meeting days, with the dates that
     /// bound it. Days are consecutive by the calendar, so a missing day breaks
@@ -103,20 +142,22 @@ enum Awards {
         [goalRunAward(facts, calendar: calendar),
          longestStretchAward(facts),
          activeDaysAward(facts),
-         focusedHoursAward(facts),
          steadyFocusAward(facts),
-         creditedHoursAward(facts)]
+         creditedHoursAward(facts)] + tierHours.map { focusedHoursAward(facts, hours: $0) }
     }
 
     /// These milestones have no streak requirement. A weekend, a holiday
     /// or a gap in the archive should never reset either one.
     private static func steadyFocusAward(_ facts: AwardFacts) -> Award {
-        let count = facts.goalCreditByDay.values.filter { $0 >= 30 * 60 }.count
+        let days = facts.goalCreditByDay.filter { $0.value >= 30 * 60 }.keys.sorted()
+        let count = days.count
         return Award(id: "steady-focus", title: "Ten half-hours",
                      detail: count >= 10 ? "\(count) days with 30m or more"
                         : "\(count) of 10 days with 30m or more",
                      method: "Earn at least 30 minutes of focus credit on ten separate days. The days can be as far apart as you like.",
-                     symbolName: "calendar.badge.clock", paletteRank: 2, isEarned: count >= 10)
+                     symbolName: "calendar.badge.clock", paletteRank: 2, isEarned: count >= 10,
+                     progress: fraction(Double(count), 10), target: "10 days with at least 30m of goal credit",
+                     earning: days.dropFirst(9).first.map { AwardEarning(day: $0, firstDay: days.first) })
     }
 
     private static func creditedHoursAward(_ facts: AwardFacts) -> Award {
@@ -125,7 +166,10 @@ enum Awards {
                      detail: total >= 24 * 3600 ? "\(DurationText.compact(total)) of credit"
                         : "\(DurationText.compact(total)) of 24h credit",
                      method: "Build up 24 hours of daily goal credit across your recorded days. Shared minutes count once.",
-                     symbolName: "sun.max", paletteRank: 3, isEarned: total >= 24 * 3600)
+                     symbolName: "sun.max", paletteRank: 3, isEarned: total >= 24 * 3600,
+                     progress: fraction(total, 24 * 3600), target: "24h of goal credit",
+                     earning: crossing(facts.goalCreditByDay.sorted { $0.key < $1.key }.map { ($0.key, $0.value) },
+                                       target: 24 * 3600))
     }
 
     private static func goalRunAward(_ facts: AwardFacts, calendar: Calendar) -> Award {
@@ -139,14 +183,20 @@ enum Awards {
         } else {
             detail = "\(run.length) of \(goalRunTarget) days"
         }
+        let metDays = facts.goalCreditByDay.filter { facts.goal > 0 && $0.value >= facts.goal }.keys
+        let evidence = GoalDayResults.runEvidence(Array(metDays), target: goalRunTarget, calendar: calendar)
         return Award(id: "goal-run",
                      title: "Goal, \(goalRunTarget) days",
                      detail: detail,
                      method: "The longest unbroken run of days that reached your daily goal, "
                            + "measured with the same goal credit as Today.",
                      symbolName: "target",
-                     paletteRank: 0,
-                     isEarned: earned)
+                     paletteRank: 0, isEarned: earned,
+                     progress: fraction(Double(run.length), Double(goalRunTarget)),
+                     target: facts.goal > 0 ? "7 days at \(DurationText.compact(facts.goal)) of goal credit" : "",
+                     earning: evidence.earning.map {
+                         AwardEarning(day: $0.day, firstDay: $0.firstDay, amount: facts.goalCreditByDay[$0.day])
+                     })
     }
 
     private static func longestStretchAward(_ facts: AwardFacts) -> Award {
@@ -165,12 +215,13 @@ enum Awards {
                      method: "The longest single focus session in your local record, "
                            + "counting its focused time and leaving its pauses out.",
                      symbolName: "flame",
-                     paletteRank: 4,
-                     isEarned: true)
+                     paletteRank: 4, isEarned: true, progress: 1,
+                     earning: AwardEarning(day: longest.day, amount: longest.seconds))
     }
 
     private static func activeDaysAward(_ facts: AwardFacts) -> Award {
         let earned = facts.activeDays >= activeDayTarget
+        let dated = facts.days.filter { $0.tracked > 0 }.sorted { $0.date < $1.date }
         return Award(id: "active-days",
                      title: "\(activeDayTarget) active days",
                      detail: earned
@@ -179,22 +230,42 @@ enum Awards {
                      method: "Days with any recorded time at the Mac, for as long as the "
                            + "record goes back.",
                      symbolName: "calendar",
-                     paletteRank: 1,
-                     isEarned: earned)
+                     paletteRank: 1, isEarned: earned,
+                     progress: fraction(Double(facts.activeDays), Double(activeDayTarget)),
+                     target: "\(activeDayTarget) days with recorded app use",
+                     earning: dated.dropFirst(activeDayTarget - 1).first.map { AwardEarning(day: $0.date) })
     }
 
-    private static func focusedHoursAward(_ facts: AwardFacts) -> Award {
-        let earned = facts.totalFocused >= focusedHoursTarget
-        let hours = Int(focusedHoursTarget / 3_600)
-        return Award(id: "focused-hours",
-                     title: "\(hours) hours focused",
+    private static func focusedHoursAward(_ facts: AwardFacts, hours: Int) -> Award {
+        let target = Double(hours) * 3_600
+        let earned = facts.totalFocused >= target
+        return Award(id: tierID(hours),
+                     title: "\(hoursLabel(hours)) hours focused",
                      detail: earned
                         ? "\(DurationText.compact(facts.totalFocused)) recorded"
-                        : "\(DurationText.compact(facts.totalFocused)) of \(hours)h",
+                        : "\(DurationText.compact(facts.totalFocused)) of \(hoursLabel(hours))h",
                      method: "Every focus session you have recorded, added together.",
                      symbolName: "hourglass",
-                     paletteRank: 3,
-                     isEarned: earned)
+                     paletteRank: 3, isEarned: earned,
+                     progress: fraction(facts.totalFocused, target), target: "\(hoursLabel(hours))h of logged focus",
+                     earning: earned ? crossing(facts.days.map { ($0.date, $0.focused) }, target: target) : nil)
+    }
+
+    static func fraction(_ amount: Double, _ target: Double) -> Double {
+        min(1, max(0, amount / target))
+    }
+
+    static func tierProgress(total: TimeInterval, tier: Int, previous: Int) -> Double {
+        fraction(total - Double(previous) * 3_600, Double(tier - previous) * 3_600)
+    }
+
+    private static func crossing(_ days: [(Date, TimeInterval)], target: TimeInterval) -> AwardEarning? {
+        var total: TimeInterval = 0
+        for (day, amount) in days {
+            total += amount
+            if total >= target { return AwardEarning(day: day, amount: amount) }
+        }
+        return nil
     }
 
     // MARK: - Phrasing
