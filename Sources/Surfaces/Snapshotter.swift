@@ -482,7 +482,8 @@ enum Snapshotter {
 
     static func store(for scenario: SnapshotScenario) -> SessionStore {
         switch scenario {
-        case .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .dailyReviewPast, .dailyReviewSparse,
+        case .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .dailyReviewPast,
+             .dailyReviewSparse, .dailyReviewNarrow,
              .projects, .agentHistory, .syncAndSharing, .storyArrangeCards, .storyBriefing, .storyDayMidday,
              .storyDayEvening, .workPatternsEmpty:
             return workspaceStore(for: scenario)
@@ -622,7 +623,7 @@ enum Snapshotter {
         }
         switch scenario {
         case .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .dailyReviewPast,
-             .dailyReviewSparse, .projects, .agentHistory, .syncAndSharing, .workPatternsEmpty:
+             .dailyReviewSparse, .dailyReviewNarrow, .projects, .agentHistory, .syncAndSharing, .workPatternsEmpty:
             openWorkspace(for: scenario, on: navigation)
         case .reviewHistorySelection, .historyRail, .askPanelHistory:
             navigation.open(tab: .review)

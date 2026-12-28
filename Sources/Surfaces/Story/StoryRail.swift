@@ -80,8 +80,9 @@ struct StoryRail: View {
         let shownTiles = visibleTiles(evidence)
         VStack(alignment: .leading, spacing: StoryStyle.railSpacing(for: density)) {
             if day == nil {
-                if store.isToday && !arrangement.isArranging {
+                if store.isToday {
                     TodayBriefing(store: store, openReview: navigation.openDayReview)
+                        .disabled(arrangement.isArranging)
                 }
                 BackupOfferNotice(settings: settings)
                 LoginOfferNotice(settings: settings, hasSession: store.hasRecordedASession)
@@ -308,9 +309,8 @@ struct StoryRail: View {
                 categoryGoalRows(categories: cats, activityTargets: targets,
                                  appLimits: apps, activityLimits: limits, siteLimits: sites)
             }
-            // The Yesterday notice says it when it is offered; without one (no
-            // focus session, or the notice already dismissed) the card does.
-            if isShowingToday, noteOffers.yesterday == nil, store.yesterdayWasPerfect {
+            // The goal card reports how the whole set of goals went.
+            if isShowingToday, store.yesterdayWasPerfect {
                 Label("Yesterday was a perfect day", systemImage: "checkmark.seal.fill")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.successInk)
