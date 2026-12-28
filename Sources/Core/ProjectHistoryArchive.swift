@@ -7,7 +7,9 @@ import Foundation
 /// read-only only when that move fails.
 final class ProjectHistoryArchive {
     static let fileName = "project-history.json"
-    static let version = 1
+    private static let projectOnlyVersion = 1
+    static let version = 2
+    static let supportedVersions = projectOnlyVersion...version
 
     struct Document: Codable, Equatable {
         var version: Int
@@ -20,6 +22,7 @@ final class ProjectHistoryArchive {
         var lastUndo: ProjectHistoryUndo?
         /// Absent in files from before offers could be taken together.
         var undoBatch: ProjectHistoryUndoBatch?
+        var dayAccomplishments: [DayReviewAccomplishment]?
     }
 
     private struct VersionStamp: Codable {
@@ -51,7 +54,7 @@ final class ProjectHistoryArchive {
     }
 
     static var emptyDocument: Document {
-        Document(version: version, projects: [], assignments: [], work: [], notes: [],
+        Document(version: projectOnlyVersion, projects: [], assignments: [], work: [], notes: [],
                  accomplishments: [], dismissedSuggestions: [], lastUndo: nil)
     }
 
@@ -455,6 +458,52 @@ final class ProjectHistoryArchive {
         return commit(next) ? item : nil
     }
 
+    func saveDayAccomplishment(id: UUID, day: String, title: String) -> Bool {
+        guard let cleaned = cleanedDayTitle(title) else { return false }
+        let item = DayReviewAccomplishment(id: id, day: day, title: cleaned)
+        var next = document
+        var items = next.dayAccomplishments ?? []
+        if let index = items.firstIndex(where: { $0.id == id }) {
+            if items[index] == item { return true }
+            lastWriteError = "That accomplishment has changed."
+            return false
+        }
+        items.append(item)
+        next.dayAccomplishments = items
+        return commit(next)
+    }
+
+    func changeDayAccomplishment(_ original: DayReviewAccomplishment, title: String?) -> Bool {
+        var items = document.dayAccomplishments ?? []
+        guard let index = items.firstIndex(where: { $0.id == original.id }), items[index] == original else {
+            lastWriteError = "That accomplishment changed. Reopen it before editing."
+            return false
+        }
+        let replacement: DayReviewAccomplishment?
+        if let title {
+            guard let cleaned = cleanedDayTitle(title) else { return false }
+            guard cleaned != original.title else { return true }
+            let edited = DayReviewAccomplishment(id: original.id, day: original.day, title: cleaned)
+            items[index] = edited
+            replacement = edited
+        } else {
+            items.remove(at: index)
+            replacement = nil
+        }
+        var next = document
+        next.dayAccomplishments = items
+        next.lastUndo = .changedDayAccomplishment(original: original, replacement: replacement, index: index)
+        return commit(next)
+    }
+
+    private func cleanedDayTitle(_ title: String) -> String? {
+        if let cleaned = ProjectHistoryText.cleaned(title, limit: ProjectHistoryLimits.title) { return cleaned }
+        lastWriteError = ProjectHistoryText.exceeds(title, limit: ProjectHistoryLimits.title)
+            ? "An accomplishment can be at most \(ProjectHistoryLimits.title) characters."
+            : "Enter what was finished."
+        return nil
+    }
+
     @discardableResult
     func deleteAccomplishment(id: UUID) -> Bool {
         guard let item = document.accomplishments.first(where: { $0.id == id }) else { return false }
@@ -491,6 +540,15 @@ final class ProjectHistoryArchive {
             if !next.notes.contains(where: { $0.id == note.id }) { next.notes.append(note) }
         case .deletedAccomplishment(let item):
             if !next.accomplishments.contains(where: { $0.id == item.id }) { next.accomplishments.append(item) }
+        case .changedDayAccomplishment(let original, let replacement, let index):
+            var items = next.dayAccomplishments ?? []
+            guard items.first(where: { $0.id == original.id }) == replacement else {
+                lastWriteError = "That accomplishment changed. Undo kept its newer value."
+                return false
+            }
+            items.removeAll { $0.id == original.id }
+            items.insert(original, at: min(max(0, index), items.count))
+            next.dayAccomplishments = items
         }
         }
         next.lastUndo = nil
@@ -524,14 +582,14 @@ final class ProjectHistoryArchive {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let stamp = try? decoder.decode(VersionStamp.self, from: data), stamp.version != Self.version {
+        if let stamp = try? decoder.decode(VersionStamp.self, from: data), !Self.supportedVersions.contains(stamp.version) {
             loadFailure = "Project history was written by a newer version of Daybook. Its file was kept."
             Diagnostics.log(loadFailure!)
             return
         }
         do {
             let decoded = try decoder.decode(Document.self, from: data)
-            guard decoded.version == Self.version else {
+            guard Self.supportedVersions.contains(decoded.version) else {
                 loadFailure = "Project history was written by a newer version of Daybook. Its file was kept."
                 Diagnostics.log(loadFailure!)
                 return
@@ -583,6 +641,7 @@ final class ProjectHistoryArchive {
             return !ids.contains(note.projectID)
         case .deletedAccomplishment(let item):
             return !ids.contains(item.projectID)
+        case .changedDayAccomplishment: return false
         }
     }
 
@@ -593,7 +652,9 @@ final class ProjectHistoryArchive {
             return false
         }
         var sanitised = sanitise(candidate)
-        sanitised.version = Self.version
+        // Version 1 apps discard unknown fields on rewrite. Stamp the added
+        // day data as version 2, which makes those apps keep the file intact.
+        if sanitised.dayAccomplishments != nil { sanitised.version = Self.version }
         // A newer action replaces what Undo takes back, the batch with it.
         if sanitised.lastUndo != document.lastUndo, sanitised.undoBatch == document.undoBatch {
             sanitised.undoBatch = nil

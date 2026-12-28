@@ -1,5 +1,12 @@
 import Foundation
 
+/// A user-written accomplishment scoped to a local calendar day.
+struct DayReviewAccomplishment: Codable, Equatable, Identifiable {
+    let id: UUID
+    let day: String
+    let title: String
+}
+
 /// The figures on the Yesterday card, worked out in code from the same input
 /// the day's note facts use, so what the card shows and what the model is told
 /// can never disagree. Rows are sorted by time spent, longest first.

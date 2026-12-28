@@ -20,6 +20,34 @@ private struct PickedSessionThreadKey: EnvironmentKey {
 /// and the rows' own chevrons move the same set.
 final class StoryDisclosureState: ObservableObject {
     @Published var ids: Set<String> = []
+    private var pendingRibbonScroll: (id: String, scroll: (String) -> Void)?
+
+    func revealRibbonEntry(_ id: String, rows: [StoryTimelineRow], nestedOwner: String?,
+                           scroll: @escaping (String) -> Void) {
+        pendingRibbonScroll = nil
+        if let nestedOwner {
+            ids.insert(nestedOwner)
+            scroll(nestedOwner)
+            return
+        }
+        if let group = rows.first(where: { row in
+            if case .quiet(let run) = row { return run.moments.contains { $0.id == id } }
+            return false
+        }), !ids.contains(group.id) {
+            pendingRibbonScroll = (id, scroll)
+            ids.formUnion([group.id, id])
+            scroll(group.id)
+        } else {
+            ids.insert(id)
+            scroll(id)
+        }
+    }
+
+    func ribbonEntryMounted(_ id: String) {
+        guard let pending = pendingRibbonScroll, pending.id == id else { return }
+        pendingRibbonScroll = nil
+        pending.scroll(id)
+    }
 }
 
 /// One link that opens or closes every session and folded quiet run in the
@@ -367,6 +395,11 @@ struct DayStory: View {
             ForEach(Array(run.moments.enumerated()), id: \.element.id) { index, moment in
                 timelineRow(.moment(moment), trace: trace, isFirst: false,
                             isLast: isLast && index == run.moments.count - 1)
+                    .id(moment.id)
+                    .onAppear {
+                        // The row must be registered with ScrollViewReader before scrolling to it.
+                        DispatchQueue.main.async { opened.ribbonEntryMounted(moment.id) }
+                    }
                     .transition(Tokens.Motion.transition(Tokens.Motion.unfold,
                                                          reduceMotion: reduceMotion))
             }

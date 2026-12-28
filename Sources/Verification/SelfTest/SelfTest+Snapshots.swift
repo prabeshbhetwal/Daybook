@@ -65,7 +65,8 @@ extension SelfTest {
                 .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory,
                 .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .projects, .agentHistory,
                 .syncAndSharing, .storyArrangeCards, .storyBriefing, .workPatternsEmpty, .historyRail,
-                .storyArrangeHeld, .storyGoalDetail, .storyAppDetail
+                .storyArrangeHeld, .storyGoalDetail, .storyAppDetail,
+                .storyDayMidday, .storyDayEvening, .dailyReviewPast, .dailyReviewSparse, .dailyReviewNarrow
             ]
 
             expect(SnapshotScenario.allCases == required,
@@ -105,7 +106,7 @@ extension SelfTest {
 
             let compactScenarios: Set<SnapshotScenario> = [
                 .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
-                .storyOrigin, .storySplit, .storyAI
+                .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow
             ]
             let shellScenarios = required.filter { !compactScenarios.contains($0) }
             for scenario in shellScenarios {

@@ -4,7 +4,9 @@ extension Snapshotter {
     static func openWorkspace(for scenario: SnapshotScenario, on navigation: MainWindowModel) {
         switch scenario {
         case .workPatterns, .workPatternsDetails, .workPatternsSparse, .workPatternsEmpty: navigation.openSheet(.patterns)
-        case .dailyReview: navigation.openSheet(.dailyReview)
+        case .dailyReview, .dailyReviewSparse, .dailyReviewNarrow: navigation.openSheet(.dailyReview)
+        case .dailyReviewPast:
+            if let day = navigation.store?.selectedDay { navigation.openDayReview(day) }
         case .projects: navigation.openSheet(.projects)
         case .agentHistory: navigation.openSheet(.agents)
         case .syncAndSharing: navigation.jumpToSettingsPanel(section: .data, panelTitle: "Sync and Sharing")
@@ -18,10 +20,10 @@ extension Snapshotter {
             return workPatternsStore(sparse: scenario == .workPatternsSparse)
         case .workPatternsEmpty:
             return FixtureFactory.store(for: .firstRun)
-        case .storyArrangeCards, .storyBriefing:
+        case .storyArrangeCards:
             let store = FixtureFactory.storyInteractionStore(for: .storyLive)
             seedWorkPatterns(in: store, sparse: false)
-            if scenario == .storyArrangeCards { seedOpenStreak(in: store) }
+            seedOpenStreak(in: store)
             return store
         case .storyArrangeHeld:
             let store = FixtureFactory.storyInteractionStore(for: .storyLive)
@@ -31,6 +33,9 @@ extension Snapshotter {
             let store = FixtureFactory.storyInteractionStore(for: scenario)
             if scenario == .storyGoalDetail { seedAgentCredit(in: store) }
             return store
+        case .storyBriefing, .storyDayMidday, .storyDayEvening, .dailyReview, .dailyReviewPast, .dailyReviewSparse,
+             .dailyReviewNarrow:
+            return dayReadingStore(for: scenario)
         case .projects:
             let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
             if let project = store.createProject(named: "Field Guide") {

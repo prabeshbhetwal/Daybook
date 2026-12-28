@@ -22,6 +22,8 @@ final class SessionClockModel: ObservableObject {
     @Published var todayTotal: TimeInterval = 0
     @Published var goal = GoalProgress(
         goal: FocusConstants.defaultDailyGoal, achieved: 0, typical: nil)
+    /// The rail changes with local time even when no tracker or session is live.
+    @Published var storyMinute: Date?
     /// Time until the next break nudge.
     @Published var breakCountdown: TimeInterval = 0
     /// Time left on the break under way; negative once it is up.

@@ -338,6 +338,7 @@ extension SelfTest {
             + StoryAgentTimelineChecks.tests
             + StoryPanelChecks.tests
             + RailDragWindowChecks.tests
+            + DayReadingChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

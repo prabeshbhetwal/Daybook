@@ -32,6 +32,8 @@ struct DailyReviewUnanswered: Identifiable, Equatable {
     let title: String
     let detail: String
     let link: DailyReviewLink
+    var receipt: AwayDecisionReceipt? = nil
+    var visibleRange: DateInterval? = nil
 }
 
 struct DailyReviewCorrection: Identifiable, Equatable {
@@ -116,7 +118,6 @@ enum DailyReviewNextAction: Equatable, Identifiable {
 struct DailyReviewSnapshot: Equatable {
     let day: Date
     let figuresLine: String
-    let recap: DayRecap?
     let sessionRunning: Bool
     /// A live away question is waiting. Historical unanswered receipts do
     /// not set this, so they leave next actions available.
@@ -130,8 +131,28 @@ struct DailyReviewSnapshot: Equatable {
     let nextActions: [DailyReviewNextAction]
     /// Always true: Finish never waits on a form.
     let canFinish: Bool
+    let ribbon: DayRibbon?
+    let rhythm: DayReviewRhythm
+    let headline: String
+    let accomplishments: [DayReviewAccomplishment]
+    let projectAccomplishments: [ProjectHistoryAccomplishment]
+    let openSteps: [DailyReviewStep]
+    let completedSteps: [DailyReviewStep]
+    let agents: DailyReviewAgents
 
     var isEmptyDay: Bool {
         figuresLine.isEmpty && unanswered.isEmpty && corrections.isEmpty && notes.isEmpty
     }
+}
+
+struct DailyReviewStep: Identifiable, Equatable {
+    let id: UUID
+    let sessionTitle: String
+    let value: SessionNextStep
+}
+
+struct DailyReviewAgents: Equatable {
+    let yours: TimeInterval
+    let agents: TimeInterval
+    let together: TimeInterval
 }

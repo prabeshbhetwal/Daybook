@@ -229,7 +229,8 @@ extension BackupIntegrity {
             guard let document = try? decoder.decode(ProjectHistoryArchive.Document.self, from: data) else {
                 return .invalid
             }
-            return document.version == ProjectHistoryArchive.version ? .ok : .unsupported("Unknown project history version")
+            return ProjectHistoryArchive.supportedVersions.contains(document.version)
+                ? .ok : .unsupported("Unknown project history version")
         case WorkPatterns.sidecarFileName:
             struct Patterns: Decodable {
                 let version: Int
