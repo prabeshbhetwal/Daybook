@@ -44,7 +44,7 @@ extension SessionStore {
             canFinish: true,
             ribbon: dayRibbon(for: projection, includesPace: false),
             rhythm: rhythm,
-            headline: dayReviewHeadline(rhythm, on: day, writing: writing),
+            headline: dayReviewHeadline(rhythm, on: day),
             accomplishments: writing.day,
             projectAccomplishments: writing.project,
             openSteps: steps.open,
@@ -71,8 +71,30 @@ extension SessionStore {
         return .saved
     }
 
-    func dayReviewHeadline(_ rhythm: DayReviewRhythm, on day: Date,
-                           writing: (day: [DayReviewAccomplishment], project: [ProjectHistoryAccomplishment])) -> String {
+    func changeDayReviewAccomplishment(_ original: DayReviewAccomplishment,
+                                       title: String?) -> SessionMetadataWriteResult {
+        guard projectHistoryArchive.changeDayAccomplishment(original, title: title) else {
+            return .failed(projectHistoryArchive.lastWriteError ?? "Could not save the accomplishment.")
+        }
+        objectWillChange.send()
+        return .saved
+    }
+
+    func dayReviewAccomplishmentUndo(on day: Date) -> ProjectHistoryUndo? {
+        guard let undo = projectHistoryArchive.document.lastUndo,
+              case .changedDayAccomplishment(let item, _, _) = undo,
+              item.day == DailyGoalList.dayKey(day, calendar: periodCalendar) else { return nil }
+        return undo
+    }
+
+    func undoDayReviewAccomplishment(_ undo: ProjectHistoryUndo) -> SessionMetadataWriteResult {
+        guard projectHistoryArchive.document.lastUndo == undo, undoProjectHistory() else {
+            return .failed(projectHistoryArchive.lastWriteError ?? "That accomplishment changed before Undo.")
+        }
+        return .saved
+    }
+
+    func dayReviewHeadline(_ rhythm: DayReviewRhythm, on day: Date) -> String {
         let current = periodCalendar.isDate(day, inSameDayAs: now())
         let met = pastGoals(on: day)?.results.contains { $0.kind == .target && $0.met && $0.paused != true } ?? false
         let currentMet = current && unifiedGoalRows(on: day).contains { $0.isTarget && $0.achieved >= $0.goal }
@@ -89,8 +111,7 @@ extension SessionStore {
                 cursor = next
             }
         }
-        return rhythm.headline(accomplishment: writing.project.last?.title ?? writing.day.last?.title,
-                               firstGoalThisWeek: first, isCurrent: current)
+        return rhythm.headline(firstGoalThisWeek: first, isCurrent: current)
     }
 
     private func dayReviewSteps(on day: Date, sessions: [DaySession])

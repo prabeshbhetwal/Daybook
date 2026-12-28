@@ -1,5 +1,44 @@
 import Foundation
 
+final class DayReadingCache {
+    struct RibbonKey: Equatable {
+        let day: Date
+        let zone: TimeZone
+        let minute: Int?
+        let evidence: SessionStore.NoteEvidence
+        let usage: Int
+        let usageID: ObjectIdentifier?
+        let overlay: Int?
+        let live: SessionStore.LiveSessionKey
+        let name: String?
+        let decisionRevision: Int
+        let machineEvents: Int
+        let leisureBlocks: Int
+        let pomodoroRevision: Int
+        let looseGapBridge: TimeInterval
+        let paceWindow: Int
+    }
+
+    struct HistoryKey: Equatable {
+        let day: Date
+        let zone: TimeZone
+        let sessions: Int
+        let catalogue: UInt64
+        let usage: Int?
+        let usageID: ObjectIdentifier?
+        let overlay: Int?
+    }
+
+    var ribbon: (key: RibbonKey, value: DayRibbon?)?
+    var card: (key: TodayCardReading.Cause, value: TodayCardReading?)?
+    var history: [(key: HistoryKey, value: [DayReviewRhythm.Sample])] = []
+    #if DAYBOOK_VERIFICATION
+    var ribbonBuilds = 0
+    var cardBuilds = 0
+    var historyBuilds = 0
+    #endif
+}
+
 struct TodayCardReading: Equatable {
     let date: Date
     let yesterday: HistoryPlace?
@@ -9,25 +48,42 @@ struct TodayCardReading: Equatable {
 
     struct Cause: Equatable {
         let minute: Int
+        let zone: TimeZone
         let live: SessionState
         let evidence: SessionStore.NoteEvidence
         let yesterday: SessionStore.YesterdayNoteEvidence
         let writing: Int
+        let dismissed: Date?
     }
 
-    @MainActor static func cause(store: SessionStore) -> Cause {
-        Cause(minute: Int(store.now().timeIntervalSinceReferenceDate / 60), live: store.state,
+    static func cause(store: SessionStore) -> Cause {
+        Cause(minute: Int(store.now().timeIntervalSinceReferenceDate / 60),
+              zone: store.periodCalendar.timeZone, live: store.state,
               evidence: store.noteEvidence, yesterday: store.yesterdayNoteEvidence,
-              writing: store.projectHistoryArchive.revision)
+              writing: store.projectHistoryArchive.revision,
+              dismissed: store.dismissedDayReviewRecap)
     }
 }
 
 extension SessionStore {
+    var dismissedDayReviewRecap: Date? { engine.store.yesterdayNoteDismissedDay }
+
     func todayCardReading() -> TodayCardReading? {
+        let key = TodayCardReading.cause(store: self)
+        if let cached = dayReadingCache.card, cached.key == key { return cached.value }
+        let reading = buildTodayCardReading { dayReviewRhythm(on: $0, readsApps: false) }
+        dayReadingCache.card = (key, reading)
+        #if DAYBOOK_VERIFICATION
+        dayReadingCache.cardBuilds += 1
+        #endif
+        return reading
+    }
+
+    func buildTodayCardReading(readRhythm: (Date) -> DayReviewRhythm) -> TodayCardReading? {
         let calendar = periodCalendar
         let current = now()
         let today = calendar.startOfDay(for: current)
-        let rhythm = dayReviewRhythm(on: today, readsApps: false)
+        let rhythm = readRhythm(today)
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
         let phase = TodayCardPhase(focus: rhythm.actual.focused, clockTime: Self.reviewClockTime(current, calendar: calendar),
                                    usualFinish: rhythm.usualFinish,
@@ -35,7 +91,7 @@ extension SessionStore {
         switch phase {
         case .none: return nil
         case .evening:
-            let headline = dayReviewHeadline(rhythm, on: today, writing: dayReviewWriting(on: today))
+            let headline = dayReviewHeadline(rhythm, on: today)
             return TodayCardReading(date: today, yesterday: nil, ribbon: nil, goal: nil, headline: headline)
         case .yesterday:
             guard let yesterday else { return nil }
@@ -43,12 +99,39 @@ extension SessionStore {
             let ribbon = dayRibbon(for: day, includesPace: false)
             let writing = dayReviewWriting(on: yesterday)
             guard ribbon != nil || !writing.day.isEmpty || !writing.project.isEmpty else { return nil }
-            let rhythm = dayReviewRhythm(on: yesterday, readsApps: false)
-            let headline = dayReviewHeadline(rhythm, on: yesterday, writing: writing)
+            let rhythm = readRhythm(yesterday)
+            let headline = dayReviewHeadline(rhythm, on: yesterday)
             let progress = GoalProgress(goal: engine.store.dailyGoal, achieved: day.goalCredit, typical: nil)
             return TodayCardReading(date: yesterday, yesterday: notePlace(forDayContaining: yesterday),
                                     ribbon: ribbon, goal: progress, headline: headline)
         }
+    }
+
+    func mastheadRibbon(for projection: StoryDayProjection) -> DayRibbon? {
+        let calendar = periodCalendar
+        guard let bounds = calendar.dateInterval(of: .day, for: projection.date) else { return nil }
+        let live = engine.runningSpan.map { $0.end > bounds.start && $0.start < bounds.end } ?? false
+        let overlay = tracker?.usageOverlaySessions().contains {
+            $0.end > bounds.start && $0.start < bounds.end
+        } ?? false
+        let moves = projection.isCurrentDay || live || overlay
+        let key = DayReadingCache.RibbonKey(
+            day: bounds.start, zone: calendar.timeZone,
+            minute: moves ? Int(now().timeIntervalSinceReferenceDate / 60) : nil,
+            evidence: noteEvidence, usage: usage?.revision(reaching: bounds.end) ?? -1,
+            usageID: usage.map { ObjectIdentifier($0) },
+            overlay: moves ? tracker?.overlayRevision : nil, live: moves ? liveSessionKey : .idle,
+            name: live ? engine.sessionName : nil, decisionRevision: engine.decisionHistoryRevision,
+            machineEvents: machineEventLog?.events.count ?? 0, leisureBlocks: leisureStore.blocks.count,
+            pomodoroRevision: pomodoroLog.revision, looseGapBridge: engine.store.looseGapBridge,
+            paceWindow: engine.store.paceWindowDays)
+        if let cached = dayReadingCache.ribbon, cached.key == key { return cached.value }
+        let ribbon = dayRibbon(for: projection)
+        dayReadingCache.ribbon = (key, ribbon)
+        #if DAYBOOK_VERIFICATION
+        dayReadingCache.ribbonBuilds += 1
+        #endif
+        return ribbon
     }
 
     func dayRibbon(for projection: StoryDayProjection, includesPace: Bool = true) -> DayRibbon? {
@@ -64,9 +147,10 @@ extension SessionStore {
         let pieces = projection.chronology.flatMap { item in
             ribbonPieces(item, in: bounds, records: records, live: live)
         }
-        guard let first = pieces.filter({ $0.kind != .gap }).map(\.span.start).min() else { return nil }
-        let span = DateInterval(start: projection.isCurrentDay ? first : bounds.start, end: end)
         let occupied = pieces.filter { $0.kind != .gap && $0.kind != .agent }
+        guard let first = occupied.map(\.span.start).min(), let last = occupied.map(\.span.end).max()
+        else { return nil }
+        let span = DateInterval(start: first, end: projection.isCurrentDay ? end : last)
         let gaps = AgentLane.subtracting(occupied.map(\.span), from: [span]).flatMap { hole -> [DayRibbon.Segment] in
             let known = pieces.filter { $0.kind == .gap }.compactMap { piece -> DayRibbon.Segment? in
                 guard let overlap = piece.span.intersection(with: hole), overlap.duration > 0 else { return nil }
@@ -167,15 +251,37 @@ extension SessionStore {
     func dayReviewRhythm(on day: Date, readsApps: Bool = true) -> DayReviewRhythm {
         let calendar = periodCalendar
         let start = calendar.startOfDay(for: day)
+        let revision = evidenceRevision
+        let overlay = readsApps && (tracker?.usageOverlaySessions().contains { $0.start < start } ?? false)
+            ? tracker?.overlayRevision : nil
+        let key = DayReadingCache.HistoryKey(day: start, zone: calendar.timeZone, sessions: revision.sessions,
+                                             catalogue: revision.catalogue,
+                                             usage: readsApps ? usage?.revision(reaching: start) ?? -1 : nil,
+                                             usageID: readsApps ? revision.usageID : nil, overlay: overlay)
+        let earlier: [DayReviewRhythm.Sample]
+        if let cached = dayReadingCache.history.first(where: { $0.key == key }) {
+            earlier = cached.value
+        } else {
+            earlier = dayReviewHistory(before: start, readsApps: readsApps)
+            dayReadingCache.history.removeAll { $0.key.day == start && ($0.key.usage == nil) == (key.usage == nil) }
+            dayReadingCache.history.append((key, earlier))
+            if dayReadingCache.history.count > 4 { dayReadingCache.history.removeFirst() }
+            #if DAYBOOK_VERIFICATION
+            dayReadingCache.historyBuilds += 1
+            #endif
+        }
+        let records = engine.archive.records(on: start).filter(\.countsAsFocus)
+        let actual = reviewSample(on: start, records: records, includesLive: true, readsApps: readsApps)
+        return DayReviewRhythm(actual: actual, earlier: earlier)
+    }
+
+    func dayReviewHistory(before start: Date, readsApps: Bool) -> [DayReviewRhythm.Sample] {
+        let calendar = periodCalendar
         let earlierDays = (1...NoteBaseline.days).compactMap { calendar.date(byAdding: .day, value: -$0, to: start) }
         let floor = earlierDays.last ?? start
-        let end = calendar.dateInterval(of: .day, for: start)?.end ?? start
-        let recent = engine.archive.records.filter { $0.countsAsFocus && $0.end > floor && $0.start < end }
-        let sample = { (date: Date, includesLive: Bool) in
-            self.reviewSample(on: date, records: recent, includesLive: includesLive, readsApps: readsApps)
-        }
-        return DayReviewRhythm(actual: sample(start, true),
-                               earlier: earlierDays.map { sample($0, false) }.filter { $0.focused > 0 })
+        let records = engine.archive.records.filter { $0.countsAsFocus && $0.end > floor && $0.start < start }
+        return earlierDays.map { reviewSample(on: $0, records: records, includesLive: false, readsApps: readsApps) }
+            .filter { $0.focused > 0 }
     }
 
     private func reviewSample(on day: Date, records: [SessionRecord],

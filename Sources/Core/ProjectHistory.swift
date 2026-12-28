@@ -217,6 +217,7 @@ enum ProjectHistoryUndo: Codable, Equatable {
     case deletedWork(ProjectHistoryWorkItem)
     case deletedNote(ProjectHistoryNote)
     case deletedAccomplishment(ProjectHistoryAccomplishment)
+    case changedDayAccomplishment(original: DayReviewAccomplishment, replacement: DayReviewAccomplishment?, index: Int)
 
     var title: String {
         switch self {
@@ -226,6 +227,8 @@ enum ProjectHistoryUndo: Codable, Equatable {
         case .deletedWork: return "Undo work removal"
         case .deletedNote: return "Undo note removal"
         case .deletedAccomplishment: return "Undo accomplishment removal"
+        case .changedDayAccomplishment(_, let replacement, _):
+            return replacement == nil ? "Undo accomplishment removal" : "Undo accomplishment edit"
         }
     }
 
@@ -245,6 +248,7 @@ enum ProjectHistoryUndo: Codable, Equatable {
             return note.projectID == projectID
         case .deletedAccomplishment(let item):
             return item.projectID == projectID
+        case .changedDayAccomplishment: return false
         }
     }
 }

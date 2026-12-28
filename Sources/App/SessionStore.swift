@@ -21,6 +21,7 @@ final class SessionStore: ObservableObject {
     lazy var categoryCorrections = CorrectionsStore(directory: engine.archive.dataDirectoryURL)
     /// Optional project history beside the session archive. One archive per store.
     lazy var projectHistoryArchive = ProjectHistoryArchive(directory: engine.archive.dataDirectoryURL, now: now)
+    let dayReadingCache = DayReadingCache()
     /// What personal sync must remember about sessions that are gone.
     lazy var sharingMemory = SharingMemory(directory: engine.archive.dataDirectoryURL)
     /// Sessions the last import removed, which its Undo can still put back. Read from the receipt once.

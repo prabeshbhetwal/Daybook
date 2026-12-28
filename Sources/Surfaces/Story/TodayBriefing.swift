@@ -34,8 +34,6 @@ struct TodayBriefing: View {
                             .font(Tokens.Typography.body)
                             .foregroundStyle(StoryStyle.supportingInk)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button("Open Day Review") { openReview(reading.date) }
-                            .buttonStyle(StoryLinkStyle())
                     }
                     .railCard()
                 }

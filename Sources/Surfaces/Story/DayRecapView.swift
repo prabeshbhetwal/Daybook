@@ -20,6 +20,13 @@ struct DayRecapView: View {
                         key("Usual", colour: StoryStyle.emptyMark)
                     }
                     ForEach(rhythm.pairs) { pair in comparison(pair) }
+                    if let clocks = rhythm.clockComparison {
+                        Divider()
+                        Text(isCurrent ? "First to latest focus" : "First to last focus")
+                            .font(Tokens.Typography.label)
+                        clockLine(clocks.actual, scale: clocks.scale, title: "This day", colour: StoryStyle.focus)
+                        clockLine(clocks.usual, scale: clocks.scale, title: "Usual", colour: StoryStyle.emptyMark)
+                    }
                 }
             }
             if !rhythm.movedCategories.isEmpty {
@@ -44,28 +51,63 @@ struct DayRecapView: View {
     }
 
     private func comparison(_ pair: DayReviewRhythm.Pair) -> some View {
-        let title = isCurrent && pair.measure == .finish ? "Latest focus" : pair.measure.rawValue
-        let label = "\(title). This day \(formatted(pair.actual, measure: pair.measure)); "
+        let title = pair.measure.rawValue
+        let actual = formatted(pair.actual, measure: pair.measure)
+        let label = "\(title). This day \(actual); "
             + "usual \(formatted(pair.usual, measure: pair.measure)). \(pair.change.rawValue)."
-        let scale = max(pair.measure == .start || pair.measure == .finish ? 24 * 3_600 : 0,
-                        max(pair.actual, pair.usual))
+        let values = pair.barValues
         return HStack(spacing: Tokens.Space.s) {
             Text(title).font(Tokens.Typography.body)
-                .frame(width: 122.zoomed, alignment: .leading)
+                .frame(width: 106.zoomed, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 3.zoomed) {
-                bar(pair.actual, scale: scale, colour: StoryStyle.focus)
-                bar(pair.usual, scale: scale, colour: StoryStyle.emptyMark)
+                bar(values.actual, scale: pair.scale, colour: StoryStyle.focus)
+                bar(values.usual, scale: pair.scale, colour: StoryStyle.emptyMark)
             }
-            Image(systemName: symbol(pair.change))
-                .font(Tokens.Typography.label)
-                .foregroundStyle(pair.change == .better ? StoryStyle.successInk : StoryStyle.supportingInk)
-                .frame(width: 16.zoomed)
+            Text(durations: actual)
+                .font(Tokens.Typography.label.monospacedDigit())
+                .fixedSize()
+            Group {
+                if pair.change == .same {
+                    Image(systemName: "equal").foregroundStyle(StoryStyle.supportingInk)
+                } else if pair.change == .better {
+                    Image(systemName: pair.measure == .switches ? "arrow.down.right" : "arrow.up.right")
+                        .foregroundStyle(StoryStyle.successInk)
+                }
+            }
+            .font(Tokens.Typography.label)
+            .frame(width: 14.zoomed)
         }
         .padding(.vertical, 3.zoomed)
         .help(label)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(DurationText.spoken(in: label))
+    }
+
+    private func clockLine(_ hours: ClosedRange<TimeInterval>, scale: ClosedRange<TimeInterval>,
+                           title: String, colour: Color) -> some View {
+        let start = DateFormats.clockTime(Date(timeIntervalSince1970: hours.lowerBound), in: TimeZone(secondsFromGMT: 0))
+        let end = DateFormats.clockTime(Date(timeIntervalSince1970: hours.upperBound), in: TimeZone(secondsFromGMT: 0))
+        let label = "\(title), \(start) to \(end)"
+        let duration = scale.upperBound - scale.lowerBound
+        return HStack(spacing: Tokens.Space.s) {
+            Text(start).frame(width: 60.zoomed, alignment: .trailing)
+            GeometryReader { geometry in
+                Capsule().fill(StoryStyle.emptyMark.opacity(0.3))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(colour)
+                            .frame(width: geometry.size.width * (hours.upperBound - hours.lowerBound) / duration)
+                            .offset(x: geometry.size.width * (hours.lowerBound - scale.lowerBound) / duration)
+                    }
+            }
+            .frame(height: 4.zoomed)
+            Text(end).frame(width: 60.zoomed, alignment: .leading)
+        }
+        .font(Tokens.Typography.body.monospacedDigit())
+        .foregroundStyle(StoryStyle.supportingInk)
+        .help(label)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 
     private func bar(_ value: Double, scale: Double, colour: Color) -> some View {
@@ -84,20 +126,10 @@ struct DayRecapView: View {
         }
     }
 
-    private func symbol(_ change: DayReviewRhythm.Pair.Change) -> String {
-        switch change {
-        case .better: return "arrow.up.right"
-        case .same: return "equal"
-        case .different: return "diamond"
-        }
-    }
-
     private func formatted(_ seconds: TimeInterval, measure: DayReviewRhythm.Pair.Measure) -> String {
         switch measure {
         case .focus, .longest: return Tokens.duration(seconds)
         case .switches: return seconds.formatted(.number.precision(.fractionLength(1)))
-        case .start, .finish:
-            return DateFormats.clockTime(Date(timeIntervalSince1970: seconds), in: TimeZone(secondsFromGMT: 0))
         }
     }
 

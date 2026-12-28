@@ -7,7 +7,11 @@ enum DayReadingChecks: CheckSuite {
         ("The evening card updates at the minute boundary while the recorder is idle", idleCardBoundary),
         ("Day Review compares with preceding days and leaves sparse comparisons out", comparisons),
         ("The ribbon separates focus, rest, missing time and observed agent work", ribbon),
-        ("Day Review records accomplishments on the selected date and classifies completed next steps", writing)
+        ("Day Review records accomplishments on the selected date and classifies completed next steps", writing),
+        ("The comparison mark and bar lengths agree at low app switching rates", comparisonMarks),
+        ("Ribbon actions open the selected entry, including inside a folded run", ribbonActions),
+        ("Second ticks reuse the ribbon and recap, and minute ticks reuse earlier comparisons", readingCost),
+        ("Day Review writing survives reopening and protects the new project history fields", savedWriting)
     ]
 
     private static func cardChanges() -> [String] {
@@ -36,7 +40,8 @@ enum DayReadingChecks: CheckSuite {
             let today = store.dailyReviewSnapshot()
             let pastDate = store.periodCalendar.date(byAdding: .day, value: -1, to: now) ?? now
             let past = store.dailyReviewSnapshot(on: pastDate)
-            expect(today.rhythm.pairs.count == 5, "expected five supported comparisons, got \(today.rhythm.pairs)", &problems)
+            expect(today.rhythm.pairs.count == 3 && today.rhythm.clockComparison != nil,
+                   "expected three measures and a clock comparison, got \(today.rhythm.pairs)", &problems)
             expect(past.rhythm.pairs.first?.usual == 3 * 3_600,
                    "the baseline for yesterday used later work: \(past.rhythm.pairs)", &problems)
             expect(today.rhythm.pairs.first(where: { $0.measure == .switches })?.actual ?? 9 < 1,
@@ -112,8 +117,10 @@ enum DayReadingChecks: CheckSuite {
                    "the ribbon did not draw just the observed agent interval", &problems)
             let pastDate = store.periodCalendar.date(byAdding: .day, value: -1, to: store.now()) ?? store.now()
             let past = store.dayRibbon(for: store.storyDayProjection(on: pastDate))
-            expect(past?.span == store.periodCalendar.dateInterval(of: .day, for: pastDate),
-                   "the past ribbon did not cover its full local day", &problems)
+            let first = store.periodCalendar.date(bySettingHour: 8, minute: 0, second: 0, of: pastDate)
+            let last = store.periodCalendar.date(bySettingHour: 16, minute: 30, second: 0, of: pastDate)
+            expect(past?.span.start == first && past?.span.end == last,
+                   "the past ribbon did not stop at its first and last activity", &problems)
             expect(past?.pace?.byNow == false, "past pace did not use full days", &problems)
             return problems
         }
@@ -140,6 +147,196 @@ enum DayReadingChecks: CheckSuite {
             expect(current.completedSteps.map(\.value.text) == ["Check the distance markers"]
                    && current.openSteps.map(\.value.text) == ["Ask for the revised elevation notes"],
                    "completed and pending next steps were not separated", &problems)
+            return problems
+        }
+    }
+
+    private static func comparisonMarks() -> [String] {
+        var problems: [String] = []
+        let visible = DayReviewRhythm.Pair(measure: .switches, actual: 0.4, usual: 0.6)
+        let level = DayReviewRhythm.Pair(measure: .switches, actual: 1, usual: 1.02)
+        expect(visible.change == .better && visible.barValues.actual < visible.barValues.usual,
+               "a clearly shorter switch bar was labelled equal", &problems)
+        expect(level.change == .same && level.barValues.actual == level.barValues.usual,
+               "the equal mark had two different lengths", &problems)
+        return problems
+    }
+
+    private static func ribbonActions() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let t = SelfTest.base
+            func interval(_ minutes: Int) -> DateInterval {
+                DateInterval(start: t.addingTimeInterval(Double(minutes * 60)), duration: 60)
+            }
+            let nested = StoryMoment.appUse(interval(1), seconds: 60)
+            let rest = RestEntry(id: UUID(), name: "Coffee", start: t, end: t.addingTimeInterval(60))
+            let standAlone = StoryMoment.entry(.rest(rest))
+            let items: [StoryTimelineItem] = [.moment(standAlone), .moment(nested),
+                                               .moment(.unrecorded(interval(2))), .moment(.unrecorded(interval(3)))]
+            let rows = items.groupingQuietRuns()
+            guard let group = rows.last, case .quiet = group else { return ["could not fold the quiet run"] }
+            let disclosure = StoryDisclosureState()
+            let segments = [
+                DayRibbon.Segment(span: interval(0), kind: .quiet, title: "Coffee", target: standAlone.id),
+                DayRibbon.Segment(span: interval(1), kind: .quiet, title: "App use", target: nested.id)
+            ]
+            var scrolled: [String] = []
+            let view = DayRibbonView(ribbon: DayRibbon(span: DateInterval(start: t, duration: 240),
+                                                      segments: segments, pace: nil), open: { target in
+                disclosure.revealRibbonEntry(target, rows: rows, nestedOwner: nil) { scrolled.append($0) }
+            })
+            view.action(for: segments[0])?()
+            expect(disclosure.ids == [standAlone.id] && scrolled == [standAlone.id],
+                   "the standalone button opened the wrong row", &problems)
+            view.action(for: segments[1])?()
+            expect(disclosure.ids.isSuperset(of: [group.id, nested.id]) && scrolled.last == group.id,
+                   "the folded button did not open its containing run", &problems)
+            disclosure.ribbonEntryMounted(standAlone.id)
+            disclosure.ribbonEntryMounted(nested.id)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            expect(scrolled == [standAlone.id, group.id, nested.id],
+                   "the folded button scrolled to \(scrolled)", &problems)
+            return problems
+        }
+    }
+
+    private static func readingCost() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let calendar = Calendar.current
+            let day = calendar.startOfDay(for: SelfTest.base)
+            guard let now = calendar.date(bySettingHour: 19, minute: 5, second: 0, of: day),
+                  let yesterday = calendar.date(byAdding: .day, value: -1, to: day),
+                  let epoch = calendar.date(byAdding: .day, value: -66, to: day) else {
+                return ["could not construct the timing fixture"]
+            }
+            let clock = TestClock(now)
+            let engine = SelfTest.makeEngine(clock)
+            var records: [SessionRecord] = []
+            var appUse: [AppUsageSession] = []
+            for offset in (0..<64).reversed() {
+                guard let date = calendar.date(byAdding: .day, value: -offset, to: day) else { continue }
+                for hour in 8..<13 {
+                    guard let start = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: date) else { continue }
+                    let end = start.addingTimeInterval(2_100)
+                    records.append(SessionRecord(name: "Recorded stretch", workType: .deepWork,
+                                                 start: start, end: end, workSeconds: 2_100, pausedSpans: []))
+                    appUse.append(AppUsageSession(bundleID: "com.example.editor", appName: "Editor",
+                                                  start: start, end: end))
+                }
+            }
+            let visits = SelfTest.makeUsageArchive(clock, sessions: appUse, accurateFrom: epoch)
+            guard engine.archive.edit(adding: records) == nil, engine.archive.records.count == 320,
+                  visits.sessions.count == records.count else { return ["the timing fixture lost records or visits"] }
+            let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
+            store.usage = visits
+            store.setDashboardVisible(true)
+            let past = store.storyDayProjection(on: yesterday)
+            let current = store.storyDayProjection(on: day)
+            guard store.mastheadRibbon(for: past)?.pace != nil else { return ["no historical pace in the timing fixture"] }
+            let live = store.mastheadRibbon(for: current)
+            let recap = store.todayCardReading()
+            let counts = (store.dayReadingCache.ribbonBuilds, store.dayReadingCache.cardBuilds,
+                          store.dayReadingCache.historyBuilds)
+            clock.advance(1)
+            store.updateTimeDrivenFigures()
+            let next = store.storyDayProjection(on: day)
+            expect(store.mastheadRibbon(for: next) == live && store.todayCardReading() == recap,
+                   "a second changed the held ribbon or recap", &problems)
+            expect(counts == (store.dayReadingCache.ribbonBuilds, store.dayReadingCache.cardBuilds,
+                              store.dayReadingCache.historyBuilds),
+                   "a second rebuilt the held readings", &problems)
+            clock.advance(60)
+            store.updateTimeDrivenFigures()
+            _ = store.todayCardReading()
+            expect(store.dayReadingCache.cardBuilds == counts.1 + 1 && store.dayReadingCache.historyBuilds == counts.2,
+                   "a minute did not reuse the fourteen-day comparison", &problems)
+
+            let repetitions = 80
+            func mean(_ operation: () -> Void) -> Double {
+                let start = ProcessInfo.processInfo.systemUptime
+                for _ in 0..<repetitions { operation() }
+                return (ProcessInfo.processInfo.systemUptime - start) * 1_000 / Double(repetitions)
+            }
+            let ribbonBefore = mean { _ = store.dayRibbon(for: past) }
+            _ = store.mastheadRibbon(for: past)
+            let ribbonAfter = mean { _ = store.mastheadRibbon(for: past) }
+            let cardBefore = mean {
+                _ = store.buildTodayCardReading { date in
+                    let rhythm = store.dayReviewRhythm(on: date, readsApps: false)
+                    return DayReviewRhythm(actual: rhythm.actual,
+                                          earlier: store.dayReviewHistory(before: date, readsApps: false))
+                }
+            }
+            let cardAfter = mean { _ = store.todayCardReading() }
+            let minuteAfter = mean {
+                clock.advance(60)
+                _ = store.todayCardReading()
+            }
+            print(String(format: "Day Reading timing, 320 sessions and 320 visits, mean of 80 reads (ms): "
+                         + "past ribbon %.4f uncached / %.4f cached, recap %.4f uncached / %.4f cached / %.4f new minute",
+                         ribbonBefore, ribbonAfter, cardBefore, cardAfter, minuteAfter))
+            return problems
+        }
+    }
+
+    private static func savedWriting() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let directory = SelfTest.scratchDirectory()
+            let file = directory.appendingPathComponent(ProjectHistoryArchive.fileName)
+            let v1 = Data(#"{"version":1,"projects":[],"assignments":[],"work":[],"notes":[],"accomplishments":[],"dismissedSuggestions":[]}"#.utf8)
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try v1.write(to: file)
+                let archive = ProjectHistoryArchive(directory: directory)
+                expect(!archive.isReadOnly && archive.document.version == 1 && archive.document.dayAccomplishments == nil,
+                       "a version 1 project file did not load", &problems)
+                let id = UUID()
+                expect(archive.saveDayAccomplishment(id: id, day: "2026-12-28", title: "Check the map"),
+                       "the day accomplishment did not save", &problems)
+                let reopened = ProjectHistoryArchive(directory: directory)
+                let original = DayReviewAccomplishment(id: id, day: "2026-12-28", title: "Check the map")
+                expect(reopened.document.version == 2 && reopened.document.dayAccomplishments == [original],
+                       "the accomplishment or downgrade-protecting version did not round trip", &problems)
+                expect(reopened.changeDayAccomplishment(original, title: "Check the trail"),
+                       "the accomplishment could not be edited", &problems)
+                expect(!reopened.changeDayAccomplishment(original, title: nil),
+                       "a stale remove deleted a newer edit", &problems)
+                if let undo = reopened.document.lastUndo {
+                    expect(reopened.applyUndo(undo), "could not undo the edit", &problems)
+                }
+                expect(reopened.document.dayAccomplishments == [original], "Undo did not restore the original text", &problems)
+                expect(reopened.changeDayAccomplishment(original, title: nil), "could not remove the accomplishment", &problems)
+                let removed = ProjectHistoryArchive(directory: directory)
+                if let undo = removed.document.lastUndo {
+                    expect(removed.applyUndo(undo), "could not undo removal after reopening", &problems)
+                }
+                expect(removed.document.dayAccomplishments == [original], "removal Undo did not restore the accomplishment", &problems)
+
+                let metadataFile = directory.appendingPathComponent("session-metadata.json")
+                let oldMetadata = #"""
+                    {"version":1,"entries":[{"recordID":"\#(id.uuidString)","power":[],
+                    "nextStep":{"text":"Check the map","savedAt":0,"dismissed":true}}]}
+                    """#
+                try Data(oldMetadata.utf8).write(to: metadataFile)
+                let metadata = SessionMetadataArchive(directory: directory)
+                guard let legacy = metadata.metadata(for: id)?.nextStep else {
+                    return problems + ["version 1 metadata did not load the older next step"]
+                }
+                expect(legacy.dismissed && legacy.completedAt == nil, "an older dismissal decoded as complete", &problems)
+                let step = SessionNextStep(text: legacy.text, savedAt: legacy.savedAt, dismissed: true, completedAt: SelfTest.base)
+                let decoded = try JSONDecoder().decode(SessionNextStep.self, from: JSONEncoder().encode(step))
+                expect(decoded == step, "the completion timestamp did not round trip", &problems)
+                expect(metadata.update(id) { $0.nextStep = step } == .saved, "the metadata journal refused the step", &problems)
+                let journal = try Data(contentsOf: directory.appendingPathComponent("session-metadata-journal.jsonl"))
+                expect(String(decoding: journal, as: UTF8.self).contains("completedAt"), "the journal omitted the completion", &problems)
+                expect(SessionMetadataArchive(directory: directory).metadata(for: id)?.nextStep == step,
+                       "the completion did not survive journal replay", &problems)
+            } catch {
+                problems.append("could not verify the saved formats: \(error)")
+            }
             return problems
         }
     }

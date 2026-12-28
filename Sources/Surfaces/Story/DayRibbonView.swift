@@ -5,16 +5,25 @@ struct DayRibbonView: View {
     var open: ((String) -> Void)? = nil
     var showsPace = true
 
+    func action(for segment: DayRibbon.Segment) -> (() -> Void)? {
+        guard let target = segment.target, let open else { return nil }
+        return { open(target) }
+    }
+
     var body: some View {
-        HStack(spacing: Tokens.Space.s) {
+        HStack(spacing: Tokens.Space.xs) {
             GeometryReader { geometry in
                 ZStack(alignment: .topLeading) {
+                    Capsule().fill(StoryStyle.emptyMark.opacity(0.5))
+                        .frame(width: geometry.size.width, height: 2.zoomed)
+                        .offset(y: 11.zoomed)
+                        .accessibilityHidden(true)
                     ForEach(Array(ribbon.segments.enumerated()), id: \.offset) { _, segment in
                         let lane = segment.kind == .agent
                         let x = segment.span.start.timeIntervalSince(ribbon.span.start) / ribbon.span.duration
                         let width = segment.span.duration / ribbon.span.duration
                         mark(segment)
-                            .frame(width: geometry.size.width * width, height: lane ? 6.zoomed : 18.zoomed)
+                            .frame(width: geometry.size.width * width, height: lane ? 6.zoomed : 24.zoomed)
                             .offset(x: geometry.size.width * x, y: lane ? 18.zoomed : 0)
                     }
                 }
@@ -29,8 +38,8 @@ struct DayRibbonView: View {
     @ViewBuilder private func mark(_ segment: DayRibbon.Segment) -> some View {
         let period = Tokens.timeRange(segment.span.start, segment.span.end)
         let label = "\(segment.title), \(period), \(DurationText.compact(segment.span.duration))"
-        if let open, let target = segment.target {
-            Button { open(target) } label: {
+        if let activate = action(for: segment) {
+            Button(action: activate) {
                 shape(segment.kind).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
             }

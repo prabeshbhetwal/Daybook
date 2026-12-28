@@ -258,7 +258,7 @@ struct ProjectedDayStoryColumn: View {
 
     private func dayMasthead(expandable: [String]) -> some View {
         ViewThatFits(in: .horizontal) {
-            if let ribbon = store.dayRibbon(for: projection) {
+            if let ribbon = store.mastheadRibbon(for: projection) {
                 HStack(spacing: Tokens.Space.m) {
                     dateHeading.fixedSize()
                     DayRibbonView(ribbon: ribbon, open: scrollToEntry == nil ? nil : revealEntry)
@@ -280,32 +280,17 @@ struct ProjectedDayStoryColumn: View {
     }
 
     private func revealEntry(_ id: String) {
+        guard let scrollToEntry else { return }
         let fold = store.engine.store.quietFold
         let rows = projection.chronology.groupingQuietRuns(minimumRun: fold == 0 ? Int.max : max(2, fold))
         let nested = DayStory.nestingMidSessionBreaks(rows, store: store)
-        if let owner = nested.breaksBySessionKey.first(where: { _, breaks in
+        let owner = nested.breaksBySessionKey.first(where: { _, breaks in
             breaks.contains { node in
                 StoryMoment.entry(.rest(node.rest)).id == id
                     || node.receipt.map { "decision-\($0.id.uuidString)" } == id
             }
-        })?.key {
-            disclosure.ids.insert(owner)
-            scrollToEntry?(owner)
-            return
-        }
-        if let group = rows.first(where: { row in
-            if case .quiet(let run) = row { return run.moments.contains { $0.id == id } }
-            return false
-        }) {
-            disclosure.ids.insert(group.id)
-            disclosure.ids.insert(id)
-            scrollToEntry?(group.id)
-            // The original row gets its scroll target once the group lays out.
-            DispatchQueue.main.async { scrollToEntry?(id) }
-        } else {
-            disclosure.ids.insert(id)
-            scrollToEntry?(id)
-        }
+        })?.key
+        disclosure.revealRibbonEntry(id, rows: rows, nestedOwner: owner, scroll: scrollToEntry)
     }
 
     private var dateHeading: some View {

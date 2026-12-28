@@ -10,12 +10,15 @@ struct DailyReviewView: View {
     @FocusState private var finishFocused: Bool
     @FocusState private var renameFocused: Bool
     @FocusState private var accomplishmentFocused: Bool
+    @FocusState private var editAccomplishmentFocused: Bool
     @State private var renaming: DaySession?
     @State private var renameDraft = ""
     @State private var renameError = ""
     @State private var accomplishment = ""
     @State private var accomplishmentID = UUID()
     @State private var accomplishmentError = ""
+    @State private var editingAccomplishment: DayReviewAccomplishment?
+    @State private var editedTitle = ""
     @State private var stepError = ""
 
     var body: some View {
@@ -27,11 +30,13 @@ struct DailyReviewView: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: Tokens.Space.xl) {
                         rhythmColumn(review).frame(minWidth: 290.zoomed, maxWidth: .infinity, alignment: .topLeading)
-                        writingColumn(review).frame(minWidth: 290.zoomed, maxWidth: .infinity, alignment: .topLeading)
+                        rightColumn(review).frame(minWidth: 290.zoomed, maxWidth: .infinity, alignment: .topLeading)
                     }
                     VStack(alignment: .leading, spacing: Tokens.Space.xl) {
                         rhythmColumn(review)
-                        writingColumn(review)
+                        if review.agents.agents > 0 { agentCard(review.agents) }
+                        workCard(review)
+                        stillOpen(review)
                     }
                 }
             }
@@ -59,6 +64,8 @@ struct DailyReviewView: View {
                     renaming = nil
                     renameError = ""
                 }
+            } else if editingAccomplishment != nil && form == nil {
+                form = OpenInlineForm(name: "Edit accomplishment", cancel: cancelAccomplishmentEdit)
             } else if accomplishmentFocused && !accomplishment.isEmpty && form == nil {
                 form = OpenInlineForm(name: "Accomplishment") {
                     accomplishment = ""
@@ -84,49 +91,59 @@ struct DailyReviewView: View {
     }
 
     private func rhythmColumn(_ review: DailyReviewSnapshot) -> some View {
+        DayRecapView(rhythm: review.rhythm, isCurrent: review.dayIsCurrent)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func rightColumn(_ review: DailyReviewSnapshot) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
-            DayRecapView(rhythm: review.rhythm, isCurrent: review.dayIsCurrent)
+            workCard(review)
             if review.agents.agents > 0 { agentCard(review.agents) }
+            stillOpen(review)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func writingColumn(_ review: DailyReviewSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.m) {
-            StoryTile(title: "What got done", trailing: nil) {
-                ForEach(review.projectAccomplishments) { item in accomplishmentRow(item.title) }
-                ForEach(review.accomplishments) { item in accomplishmentRow(item.title) }
-                ForEach(review.completedSteps) { step in
-                    accomplishmentRow(step.value.text)
-                }
-                ForEach(review.notes) { note in
-                    VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                        Button(note.sessionTitle) { openNote(note) }
-                            .buttonStyle(StoryLinkStyle())
-                            .help("Open the session for this note")
-                        Text(note.text).font(Tokens.Typography.body)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .privacySensitive()
-                    }
-                }
-                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
-                    TextField("Add an accomplishment", text: $accomplishment)
-                        .textFieldStyle(.roundedBorder)
-                        .font(Tokens.Typography.control)
-                        .focused($accomplishmentFocused)
-                        .onSubmit { saveAccomplishment(on: review.day) }
-                        .submitScope()
-                        .privacySensitive()
-                    Button("Add") { saveAccomplishment(on: review.day) }
-                        .buttonStyle(StoryLinkStyle())
-                        .accessibilityLabel("Add accomplishment")
-                        .disabled(accomplishment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                if !accomplishmentError.isEmpty { failure(accomplishmentError) }
+    private func workCard(_ review: DailyReviewSnapshot) -> some View {
+        StoryTile(title: "What got done", trailing: nil) {
+            ForEach(review.projectAccomplishments) { item in accomplishmentRow(item.title) }
+            ForEach(review.accomplishments) { item in editableAccomplishmentRow(item) }
+            ForEach(review.completedSteps) { step in
+                accomplishmentRow(step.value.text)
             }
-            stillOpen(review)
+            ForEach(review.notes) { note in
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    Button(note.sessionTitle) { openNote(note) }
+                        .buttonStyle(StoryLinkStyle())
+                        .help("Open the session for this note")
+                    Text(note.text).font(Tokens.Typography.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .privacySensitive()
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                TextField("Add an accomplishment", text: $accomplishment)
+                    .textFieldStyle(.roundedBorder)
+                    .font(Tokens.Typography.control)
+                    .focused($accomplishmentFocused)
+                    .onSubmit { saveAccomplishment(on: review.day) }
+                    .submitScope()
+                    .privacySensitive()
+                Button("Add") { saveAccomplishment(on: review.day) }
+                    .buttonStyle(StoryLinkStyle())
+                    .accessibilityLabel("Add accomplishment")
+                    .disabled(accomplishment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if let undo = store.dayReviewAccomplishmentUndo(on: review.day) {
+                Button("Undo") {
+                    saveAccomplishmentChange(store.undoDayReviewAccomplishment(undo))
+                }
+                .buttonStyle(StoryLinkStyle())
+                .help(undo.title)
+                .accessibilityLabel(undo.title)
+            }
+            if !accomplishmentError.isEmpty { failure(accomplishmentError) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func accomplishmentRow(_ text: String) -> some View {
@@ -134,6 +151,64 @@ struct DailyReviewView: View {
             .font(Tokens.Typography.body)
             .fixedSize(horizontal: false, vertical: true)
             .privacySensitive()
+    }
+
+    @ViewBuilder private func editableAccomplishmentRow(_ item: DayReviewAccomplishment) -> some View {
+        if editingAccomplishment == item {
+            HStack(spacing: Tokens.Space.s) {
+                TextField("Edit accomplishment", text: $editedTitle)
+                    .textFieldStyle(.roundedBorder)
+                    .font(Tokens.Typography.control)
+                    .focused($editAccomplishmentFocused)
+                    .onAppear { editAccomplishmentFocused = true }
+                    .onSubmit { commitAccomplishmentEdit(item) }
+                    .submitScope()
+                    .privacySensitive()
+                Button("Save") { commitAccomplishmentEdit(item) }
+                    .buttonStyle(StoryLinkStyle())
+                    .disabled(editedTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Cancel", action: cancelAccomplishmentEdit)
+                    .buttonStyle(StoryLinkStyle())
+            }
+        } else {
+            accomplishmentRow(item.title)
+                .contextMenu {
+                    Button("Edit Accomplishment") {
+                        editingAccomplishment = item
+                        editedTitle = item.title
+                        accomplishmentError = ""
+                    }
+                    .disabled(editingAccomplishment != nil)
+                    Button("Remove Accomplishment", role: .destructive) {
+                        saveAccomplishmentChange(store.changeDayReviewAccomplishment(item, title: nil))
+                    }
+                }
+                .accessibilityAction(named: "Edit accomplishment") {
+                    guard editingAccomplishment == nil else { return }
+                    editingAccomplishment = item
+                    editedTitle = item.title
+                    accomplishmentError = ""
+                }
+        }
+    }
+
+    private func cancelAccomplishmentEdit() {
+        editingAccomplishment = nil
+        editedTitle = ""
+        accomplishmentError = ""
+    }
+
+    private func commitAccomplishmentEdit(_ item: DayReviewAccomplishment) {
+        let result = store.changeDayReviewAccomplishment(item, title: editedTitle)
+        if result == .saved { cancelAccomplishmentEdit() }
+        saveAccomplishmentChange(result)
+    }
+
+    private func saveAccomplishmentChange(_ result: SessionMetadataWriteResult) {
+        switch result {
+        case .saved: accomplishmentError = ""
+        case .failed(let error): accomplishmentError = error
+        }
     }
 
     private func saveAccomplishment(on day: Date) {
@@ -154,16 +229,27 @@ struct DailyReviewView: View {
     }
 
     private func agentCard(_ agents: DailyReviewAgents) -> some View {
-        StoryTile(title: "You and your agents", trailing: nil) {
-            TimingBar(segments: [
-                .init("You on your own", max(0, agents.yours - agents.together), StoryStyle.focus),
-                .init("At the same time", agents.together, StoryStyle.successInk),
-                .init("Agents on their own", max(0, agents.agents - agents.together), StoryStyle.supportingInk)
-            ], height: 7.zoomed)
+        let yours = max(0, agents.yours - agents.together)
+        let theirs = max(0, agents.agents - agents.together)
+        let total = yours + agents.together + theirs
+        return StoryTile(title: "You and your agents", trailing: nil) {
+            GeometryReader { geometry in
+                let scale = geometry.size.width / max(1, total)
+                VStack(alignment: .leading, spacing: 3.zoomed) {
+                    Capsule().fill(StoryStyle.supportingInk)
+                        .frame(width: (yours + agents.together) * scale, height: 4.zoomed)
+                    Capsule().fill(StoryStyle.action)
+                        .frame(width: (agents.together + theirs) * scale, height: 4.zoomed)
+                        .offset(x: yours * scale)
+                }
+            }
+            .frame(height: 11.zoomed)
+            .accessibilityHidden(true)
+            .help("Grey shows your work. Blue shows your agents' work. The aligned sections show time at once.")
             HStack(alignment: .top, spacing: Tokens.Space.m) {
-                agentFigure("You", agents.yours)
-                agentFigure("At once", agents.together)
-                agentFigure("Agents", agents.agents)
+                agentFigure("You alone", yours)
+                agentFigure("Both at once", agents.together)
+                agentFigure("Agents alone", theirs)
             }
         }
     }
@@ -177,52 +263,53 @@ struct DailyReviewView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func stillOpen(_ review: DailyReviewSnapshot) -> some View {
+    @ViewBuilder private func stillOpen(_ review: DailyReviewSnapshot) -> some View {
         let questions = review.unanswered.filter { $0.kind != .correctionOffer }
-        return StoryTile(title: "Still open", trailing: nil) {
-            if questions.isEmpty && review.openSteps.isEmpty {
-                Text("Nothing waiting for an answer.")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-            }
-            ForEach(questions) { item in
-                switch item.kind {
-                case .unnamedSession:
-                    if case .rename(let session) = item.link { unnamedEditor(item, session: session) }
-                case .pendingAway:
-                    if let away = store.pendingAway, let id = store.dailyReviewPendingID() {
-                        AwayEntryCard(away: away, range: store.pendingAwayRange, note: nil,
-                                      error: store.pendingAwaySaveError,
-                                      onRetry: { store.retryPendingAwayDecision(expectedID: id) },
-                                      onAnswer: { store.resolve($0, expectedID: id) },
-                                      onReason: { store.resolve(.tookBreak, label: $0, expectedID: id) })
-                    }
-                case .unansweredAway:
-                    if let receipt = item.receipt, let range = item.visibleRange {
-                        StoryDecisionRow(store: store, receipt: receipt, range: range)
-                    }
-                case .correctionOffer: EmptyView()
-                }
-            }
-            ForEach(review.openSteps) { step in
-                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                    Text("Next step · \(step.sessionTitle)").font(Tokens.Typography.label)
-                    Text(step.value.text).font(Tokens.Typography.body)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .privacySensitive()
-                    Button("Mark Complete") {
-                        switch store.changeNextStep(.complete, for: step.id, expecting: step.value) {
-                        case .saved:
-                            stepError = ""
-                            Announcement.post("Next step completed")
-                        case .failed(let error): stepError = error
+        if questions.isEmpty && review.openSteps.isEmpty {
+            Text("Nothing waiting for an answer.")
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+        } else {
+            StoryTile(title: "Still open", trailing: nil) {
+                ForEach(questions) { item in
+                    switch item.kind {
+                    case .unnamedSession:
+                        if case .rename(let session) = item.link { unnamedEditor(item, session: session) }
+                    case .pendingAway:
+                        if let away = store.pendingAway, let id = store.dailyReviewPendingID() {
+                            AwayEntryCard(away: away, range: store.pendingAwayRange, note: nil,
+                                          error: store.pendingAwaySaveError,
+                                          onRetry: { store.retryPendingAwayDecision(expectedID: id) },
+                                          onAnswer: { store.resolve($0, expectedID: id) },
+                                          onReason: { store.resolve(.tookBreak, label: $0, expectedID: id) })
                         }
+                    case .unansweredAway:
+                        if let receipt = item.receipt, let range = item.visibleRange {
+                            StoryDecisionRow(store: store, receipt: receipt, range: range)
+                        }
+                    case .correctionOffer: EmptyView()
                     }
-                    .buttonStyle(StoryLinkStyle())
-                    .accessibilityLabel("Mark next step complete for \(step.sessionTitle)")
                 }
+                ForEach(review.openSteps) { step in
+                    VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                        Text("Next step · \(step.sessionTitle)").font(Tokens.Typography.label)
+                        Text(step.value.text).font(Tokens.Typography.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .privacySensitive()
+                        Button("Mark Complete") {
+                            switch store.changeNextStep(.complete, for: step.id, expecting: step.value) {
+                            case .saved:
+                                stepError = ""
+                                Announcement.post("Next step completed")
+                            case .failed(let error): stepError = error
+                            }
+                        }
+                        .buttonStyle(StoryLinkStyle())
+                        .accessibilityLabel("Mark next step complete for \(step.sessionTitle)")
+                    }
+                }
+                if !stepError.isEmpty { failure(stepError) }
             }
-            if !stepError.isEmpty { failure(stepError) }
         }
     }
 

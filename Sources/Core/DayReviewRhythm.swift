@@ -16,14 +16,11 @@ struct DayReviewRhythm: Equatable {
             case focus = "Focus"
             case longest = "Unbroken stretch"
             case switches = "App switches per hour"
-            case start = "Start"
-            case finish = "Finish"
 
             var tolerance: Double {
                 switch self {
                 case .focus, .longest: return 60
                 case .switches: return 0.5
-                case .start, .finish: return 15 * 60
                 }
             }
         }
@@ -34,13 +31,26 @@ struct DayReviewRhythm: Equatable {
         let actual: Double
         let usual: Double
         var id: Measure { measure }
+        var scale: Double { max(actual, usual) }
+        var barValues: (actual: Double, usual: Double) {
+            change == .same ? (scale, scale) : (actual, usual)
+        }
         var change: Change {
-            guard abs(actual - usual) >= measure.tolerance else { return .same }
+            let delta = abs(actual - usual)
+            guard delta > 0, delta >= measure.tolerance || delta >= scale * 0.06 else { return .same }
             switch measure {
             case .focus, .longest: return actual > usual ? .better : .different
             case .switches: return actual < usual ? .better : .different
-            case .start, .finish: return .different
             }
+        }
+    }
+
+    struct ClockComparison: Equatable {
+        let actual: ClosedRange<TimeInterval>
+        let usual: ClosedRange<TimeInterval>
+
+        var scale: ClosedRange<TimeInterval> {
+            min(actual.lowerBound, usual.lowerBound)...max(actual.upperBound, usual.upperBound)
         }
     }
 
@@ -66,7 +76,7 @@ struct DayReviewRhythm: Equatable {
         guard hasHistory, actual.focused > 0 else { return [] }
         var result = [Pair(measure: .focus, actual: actual.focused, usual: earlier.map(\.focused).median)]
         let fields: [(Pair.Measure, KeyPath<Sample, TimeInterval?>)] = [
-            (.longest, \.longest), (.switches, \.switches), (.start, \.start), (.finish, \.finish)
+            (.longest, \.longest), (.switches, \.switches)
         ]
         for (measure, key) in fields {
             if let observed = actual[keyPath: key], let baseline = usual(key) {
@@ -74,6 +84,12 @@ struct DayReviewRhythm: Equatable {
             }
         }
         return result
+    }
+
+    var clockComparison: ClockComparison? {
+        guard let start = actual.start, let finish = actual.finish, start < finish,
+              let usualStart = usual(\.start), let usualFinish, usualStart < usualFinish else { return nil }
+        return ClockComparison(actual: start...finish, usual: usualStart...usualFinish)
     }
 
     var movedCategories: [Category] {
@@ -88,18 +104,18 @@ struct DayReviewRhythm: Equatable {
         }
     }
 
-    func headline(accomplishment: String?, firstGoalThisWeek: Bool, isCurrent: Bool) -> String {
-        if let accomplishment { return "You recorded an accomplishment: \(accomplishment)." }
+    func headline(firstGoalThisWeek: Bool, isCurrent: Bool) -> String {
         if firstGoalThisWeek { return "You reached a focus goal for the first time this week." }
         if let longest = actual.longest, usual(\.longest) != nil,
            longest >= (earlier.compactMap(\.longest).max() ?? 0) + 60 {
-            return "You made your longest unbroken focus stretch in the past fortnight."
+            return "Your longest unbroken stretch in a fortnight lasted \(DurationText.compact(longest))."
         }
         if let start = actual.start, let usualStart = usual(\.start), start <= usualStart - 45 * 60 {
-            return "You started focusing earlier than usual."
+            return "You started \(DurationText.compact(usualStart - start)) earlier than usual."
         }
         if let category = movedCategories.first {
-            return "You spent \(category.delta > 0 ? "more" : "less") time on \(category.type.displayName) than usual."
+            return "You spent \(DurationText.compact(abs(category.delta))) \(category.delta > 0 ? "more" : "less") "
+                + "on \(category.type.displayName) than usual."
         }
         if actual.focused > 0 {
             if let longest = actual.longest {
