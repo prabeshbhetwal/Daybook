@@ -158,6 +158,8 @@ def check():
         f"rm {data}/break-log.json",
         f"echo '{{}}' > {data}/pomodoro-log.json",
         f"rm {data}/pomodoro-log.json",
+        f"echo '{{}}' > {data}/earned-awards.json",
+        f"rm {data}/earned-awards-recovery.json",
         f"cd /tmp && rm -rf {data}",
         f"sed -i '' s/a/b/ {data}/sessions.json",
         "find ~/Library/Application\\ Support -name '*.json' -delete",
@@ -180,6 +182,8 @@ def check():
         '/usr/libexec/PlistBuddy -c "Print :fc.dailyGoal" ~/Library/Preferences/com.prabesh.daybook.plist',
         f"cat {data}/sessions.json | jq length",
         f"cp {data}/sessions.json /tmp/backup.json",
+        f"cat {data}/earned-awards.json",
+        f"cp {data}/earned-awards-recovery.json /tmp/awards-backup.json",
         f"ls {legacy}",
         "defaults read com.prabesh.daybook",
         "defaults read com.prabesh.focuscontinuity",
@@ -193,11 +197,14 @@ def check():
     live_file = os.path.join(LIVE[0], "sessions.json")
     failures = [f"not blocked: {c}" for c in blocked if not reasons_for("Bash", {"command": c})]
     failures += [f"blocked: {c}" for c in allowed if reasons_for("Bash", {"command": c})]
-    if not reasons_for("Write", {"file_path": live_file}):
-        failures.append("Write to the live sessions.json was not blocked")
+    protected_files = [live_file] + [os.path.join(LIVE[0], name) for name in
+                                     ("earned-awards.json", "earned-awards-recovery.json")]
+    for file in protected_files:
+        if not reasons_for("Write", {"file_path": file}):
+            failures.append(f"Write to the live {os.path.basename(file)} was not blocked")
     if reasons_for("Edit", {"file_path": os.path.abspath("Sources/SelfTest.swift")}):
         failures.append("Edit to a source file was blocked")
-    print("\n".join(failures) or f"ok: {len(blocked) + len(allowed) + 2} cases")
+    print("\n".join(failures) or f"ok: {len(blocked) + len(allowed) + len(protected_files) + 1} cases")
     return 1 if failures else 0
 
 

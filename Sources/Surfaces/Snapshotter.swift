@@ -460,7 +460,7 @@ enum Snapshotter {
         case .rewardEarned:
             let award = openedAward()
             let reward = Reward(kind: .milestone, title: award.title,
-                                detail: "You earned this medal on \(award.earnedDayLabel).",
+                                detail: award.earningLine(asOf: Date()),
                                 symbolName: award.symbolName, award: award)
             return AnyView(RewardHUD.snapshotView(for: reward)
                 .snapshotAppearance(item.appearance)

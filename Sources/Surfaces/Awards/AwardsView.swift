@@ -26,7 +26,7 @@ struct AwardsView: View {
         }
         .background(Tokens.Colour.ground)
         .onAppear { store.observeEarnedAwards(force: true) }
-        .sheet(item: $opened) { award in AwardDetailView(award: award) }
+        .sheet(item: $opened) { award in AwardDetailView(award: award, now: store.now()) }
     }
 
     private var content: some View {
@@ -34,9 +34,9 @@ struct AwardsView: View {
         let facts = store.awardFacts
         let medals = awards.filter { $0.id != "longest-stretch" }
         let nearest = Awards.nearest(in: medals)
-        let available = selection == .all
-            ? medals.filter(\.isEarned) + medals.filter { !$0.isEarned && $0.id != nearest?.id }
-            : medals.filter(selection.includes)
+        let available = Awards.collectionOrder(medals.filter { award in
+            selection.includes(award) && (selection != .all || award.id != nearest?.id)
+        })
         return VStack(alignment: .leading, spacing: Tokens.Space.l) {
             if let nearest {
                 ViewThatFits(in: .horizontal) {
@@ -172,7 +172,6 @@ private struct FocusTierPath: View {
     let facts: AwardFacts
 
     private var current: String { DurationText.compact(facts.totalFocused) }
-    private var added: String { "This week added \(DurationText.compact(facts.focusedThisWeek))." }
     private var next: String {
         let tier = Awards.tierHours.first { Double($0) * 3_600 > facts.totalFocused }
         return tier.map { "Next tier at \(Awards.hoursLabel($0))h." } ?? "All focus tiers reached."
@@ -192,9 +191,14 @@ private struct FocusTierPath: View {
                     step(hours: hours, previous: index == 0 ? 0 : Awards.tierHours[index - 1])
                 }
             }
-            Text(durations: added)
+            if let added = facts.weekContributionLabel {
+                Label { Text(durations: added) } icon: {
+                    Circle().fill(StoryStyle.action).frame(width: 6.zoomed, height: 6.zoomed)
+                        .accessibilityHidden(true)
+                }
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
+            }
         }
         .frame(maxWidth: .infinity, minHeight: 104.zoomed, alignment: .leading)
         .railCard()
@@ -204,14 +208,23 @@ private struct FocusTierPath: View {
 
     private func step(hours: Int, previous: Int) -> some View {
         let progress = Awards.tierProgress(total: facts.totalFocused, tier: hours, previous: previous)
+        let earlier = Awards.earlierTierProgress(facts: facts, tier: hours, previous: previous)
         let label = "\(Awards.hoursLabel(hours))h"
-        let spoken = DurationText.spoken(in: "\(label) tier. " + (progress >= 1 ? "Reached." : "\(Int(progress * 100))% of this step."))
+        let weekShare = progress > earlier ? " This week added \(Int(((progress - earlier) * 100).rounded()))% of this step." : ""
+        let state = progress >= 1 ? "Reached." : "\(Int(progress * 100))% of this step."
+        let spoken = DurationText.spoken(in: "\(label) tier. \(state)\(weekShare)")
         return VStack(alignment: .trailing, spacing: Tokens.Space.xs) {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(StoryStyle.emptyMark)
                     if progress > 0 {
-                        Capsule().fill(StoryStyle.action).frame(width: geometry.size.width * progress)
+                        HStack(spacing: 0) {
+                            Rectangle().fill(StoryStyle.action.opacity(0.55))
+                                .frame(width: geometry.size.width * earlier)
+                            Rectangle().fill(StoryStyle.action)
+                                .frame(width: geometry.size.width * (progress - earlier))
+                        }
+                        .clipShape(Capsule())
                     }
                 }
             }

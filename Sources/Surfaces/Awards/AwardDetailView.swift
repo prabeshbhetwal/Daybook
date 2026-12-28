@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AwardDetailView: View {
     let award: Award
+    var now = Date()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colourScheme
     @State private var copied = false
@@ -10,30 +11,27 @@ struct AwardDetailView: View {
 
     var body: some View {
         VStack(spacing: Tokens.Space.l) {
-            AwardInscription(award: award)
-            VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                if let earning = award.earning {
-                    if let first = earning.firstDay, first != earning.day {
-                        evidence("First and final qualifying days", value: "\(date(first)) to \(date(earning.day))")
-                    }
-                    if let session = earning.session {
-                        evidence(award.id == "longest-stretch" ? "Session" : "Session on the day",
-                                 value: session.name, duration: session.seconds)
-                    }
-                    if let amount = earning.amount, award.id == "goal-run" || award.id == "credited-day" {
-                        evidence("Goal credit that day", value: DurationText.compact(amount))
-                    }
+            AwardInscription(award: award, story: award.isEarned ? award.earningLine(asOf: now) : nil,
+                             showsDate: award.earningEvidenceLine != nil && !award.wasEarned(on: now))
+            if award.isEarned {
+                if let session = award.earning?.session {
+                    evidence("Session on the day", value: session.name, duration: session.seconds)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .railCard()
                 }
-                if !award.target.isEmpty {
-                    evidence("Target", value: award.target)
+            } else {
+                VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                    if !award.target.isEmpty {
+                        evidence("Target", value: award.target)
+                    }
+                    Text(award.method)
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(award.method)
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .railCard()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .railCard()
             if copyFailed {
                 Text("The medal image couldn’t be copied.")
                     .font(Tokens.Typography.body)
@@ -78,10 +76,6 @@ struct AwardDetailView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func date(_ date: Date) -> String {
-        DateFormats.dayMonthYear(date, in: award.earning?.timeZoneID.flatMap(TimeZone.init(identifier:)))
-    }
-
     @MainActor private func copy() {
         let renderer = ImageRenderer(content: AwardInscription(award: award)
             .padding(Tokens.Space.xl)
@@ -103,6 +97,8 @@ struct AwardDetailView: View {
 
 private struct AwardInscription: View {
     let award: Award
+    var story: String? = nil
+    var showsDate = true
 
     var body: some View {
         VStack(spacing: Tokens.Space.s) {
@@ -111,12 +107,18 @@ private struct AwardInscription: View {
             Text(award.title)
                 .font(Tokens.Typography.title)
                 .accessibilityAddTraits(.isHeader)
-            if let earning = award.earning {
+            if let story, !story.isEmpty {
+                Text(durations: story)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let earning = award.earning, showsDate {
                 let date = DateFormats.dayMonthYear(earning.day, in: earning.timeZoneID.flatMap(TimeZone.init(identifier:)))
                 Text(award.id == "longest-stretch" ? date : "Earned \(date)")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
-            } else {
+            } else if !award.isEarned {
                 Text(durations: award.detail)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)

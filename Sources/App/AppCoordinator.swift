@@ -552,7 +552,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             log[RewardEngine.awardLogKey] = moment
             engine.store.rewardLog = log
             hud.showCelebration(Reward(kind: .milestone, title: award.title,
-                                       detail: "You earned this medal on \(award.earnedDayLabel).",
+                                       detail: award.earningLine(asOf: moment),
                                        symbolName: award.symbolName, award: award))
             haptics.play(.awardEarned)
             return nil

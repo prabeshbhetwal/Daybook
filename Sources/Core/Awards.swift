@@ -21,6 +21,12 @@ struct AwardFacts: Equatable {
     var days: [HistoryDay] = []
     var focusedThisWeek: TimeInterval = 0
 
+    var weekContributionLabel: String? {
+        guard focusedThisWeek.isFinite, focusedThisWeek > 0 else { return nil }
+        let duration = focusedThisWeek < 60 ? DurationText.precise(focusedThisWeek) : DurationText.compact(focusedThisWeek)
+        return "+\(duration) this week"
+    }
+
     static func == (lhs: AwardFacts, rhs: AwardFacts) -> Bool {
         lhs.goal == rhs.goal
             && lhs.goalCreditByDay == rhs.goalCreditByDay
@@ -57,6 +63,48 @@ struct Award: Identifiable, Equatable, Codable {
     var earnedDayLabel: String {
         guard let earning else { return "" }
         return DateFormats.dayMonth(earning.day, in: earning.timeZoneID.flatMap(TimeZone.init(identifier:)))
+    }
+
+    /// One sentence for the moment and the opened medal. A session can locate
+    /// an hours milestone, while a day-based award tells the story of its days.
+    var earningEvidenceLine: String? {
+        guard let earning else { return nil }
+        if let hours = Awards.tierHours.first(where: { Awards.tierID($0) == id }) {
+            if let session = earning.session {
+                let hour = Awards.ordinalHour(hours)
+                return "Your \(hour) hour came during \(session.name.endingInFullStop)"
+            }
+            if earning.amount != nil { return "You logged \(Awards.hoursLabel(hours)) hours of focus." }
+        }
+        switch id {
+        case "goal-run": return "\(Awards.goalRunTarget) days in a row at your goal."
+        case "active-days": return "You recorded time at your Mac on \(Awards.activeDayTarget) different days."
+        case "steady-focus": return "You earned at least 30 minutes of goal credit on 10 different days."
+        case "credited-day": return "You built up 24 hours of goal credit across your recorded days."
+        case "perfect-week": return "You met or kept every goal on \(GoalDayResults.perfectWeekTarget) qualifying days."
+        case "longest-stretch":
+            if let amount = earning.amount { return "\(DurationText.compact(amount)) of logged focus in one session." }
+        default:
+            if id.hasPrefix("goal-") {
+                let result = symbolName == "hourglass" ? "within this limit" : "at this goal"
+                return "\(GoalDayResults.goalRunTarget) days in a row \(result)."
+            }
+        }
+        return nil
+    }
+
+    func earningLine(asOf now: Date, calendar: Calendar = .current) -> String {
+        if let earningEvidenceLine { return earningEvidenceLine }
+        guard earning != nil else { return "" }
+        if wasEarned(on: now, calendar: calendar) { return "You earned this medal today." }
+        return "You earned this medal on \(earnedDayLabel)."
+    }
+
+    func wasEarned(on day: Date, calendar: Calendar = .current) -> Bool {
+        guard let earning else { return false }
+        var earnedCalendar = calendar
+        if let zone = earning.timeZoneID.flatMap(TimeZone.init(identifier:)) { earnedCalendar.timeZone = zone }
+        return earnedCalendar.isDate(earning.day, inSameDayAs: day)
     }
 }
 
@@ -103,8 +151,26 @@ enum Awards {
         return eligible.first { $0.id == tierID(10) } ?? eligible.first
     }
 
+    static func collectionOrder(_ awards: [Award]) -> [Award] {
+        awards.sorted { left, right in
+            if left.isEarned != right.isEarned { return left.isEarned }
+            if left.isEarned {
+                return (left.earning?.day ?? .distantPast) > (right.earning?.day ?? .distantPast)
+            }
+            if left.canBeEarned != right.canBeEarned { return left.canBeEarned }
+            return left.progress > right.progress
+        }
+    }
+
     static func hoursLabel(_ hours: Int) -> String {
         hours.formatted(.number.locale(Locale(identifier: "en_AU")))
+    }
+
+    static func ordinalHour(_ hours: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_AU")
+        formatter.numberStyle = .ordinal
+        return formatter.string(from: NSNumber(value: hours)) ?? "\(hoursLabel(hours))th"
     }
 
     /// The longest unbroken run of goal-meeting days, with the dates that
@@ -261,6 +327,10 @@ enum Awards {
 
     static func tierProgress(total: TimeInterval, tier: Int, previous: Int) -> Double {
         fraction(total - Double(previous) * 3_600, Double(tier - previous) * 3_600)
+    }
+
+    static func earlierTierProgress(facts: AwardFacts, tier: Int, previous: Int) -> Double {
+        tierProgress(total: facts.totalFocused - max(0, facts.focusedThisWeek), tier: tier, previous: previous)
     }
 
     private static func crossing(_ days: [(Date, TimeInterval)], target: TimeInterval) -> AwardEarning? {

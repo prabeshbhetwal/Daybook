@@ -8,6 +8,9 @@ enum AwardEarningChecks: CheckSuite {
         ("Backups and portable data exports contain the earned awards", backupAndExport),
         ("An earning waits for a quiet HUD and a session-free, call-free pause", quietCelebrations),
         ("An hour milestone compares focus by the same local time last week", compareByTime),
+        ("An opened medal and its celebration tell the same evidence-led story", earningLines),
+        ("Only focus added this week brightens the latest part of the tier path", weekContribution),
+        ("The collection starts with the newest medals and ranks unfinished medals by progress", collectionOrder),
     ]
 
     private static func tierDates() -> [String] {
@@ -195,5 +198,71 @@ enum AwardEarningChecks: CheckSuite {
         Award(id: Awards.tierID(10), title: "10 hours focused", detail: "10h recorded",
               method: "Recorded focus", symbolName: "hourglass", paletteRank: 3, isEarned: true,
               progress: 1, target: "10h of logged focus", earning: AwardEarning(day: day))
+    }
+
+    private static func earningLines() -> [String] {
+        var problems: [String] = []
+        let calendar = Calendar.current
+        let now = SelfTest.base
+        let today = calendar.startOfDay(for: now)
+        let session = AwardEarning.Session(name: "Assemble the field notes", seconds: 3 * 3_600)
+        let cases = [
+            (Awards.tierID(100), "hourglass", "Your 100th hour came during Assemble the field notes."),
+            (Awards.tierID(1_000), "hourglass", "Your 1,000th hour came during Assemble the field notes."),
+            ("goal-run", "target", "7 days in a row at your goal."),
+            ("active-days", "calendar", "You recorded time at your Mac on 30 different days."),
+            ("steady-focus", "calendar.badge.clock", "You earned at least 30 minutes of goal credit on 10 different days."),
+            ("credited-day", "sun.max", "You built up 24 hours of goal credit across your recorded days."),
+            ("perfect-week", "checkmark.seal", "You met or kept every goal on 7 qualifying days."),
+            ("goal-limit-test", "hourglass", "5 days in a row within this limit."),
+            ("goal-target-test", "target", "5 days in a row at this goal."),
+            ("longest-stretch", "flame", "3h of logged focus in one session."),
+        ]
+        for (id, symbol, expected) in cases {
+            let award = Award(id: id, title: "Award", detail: "", method: "", symbolName: symbol, paletteRank: 0,
+                              isEarned: true, earning: AwardEarning(day: today, amount: session.seconds, session: session))
+            let actual = award.earningLine(asOf: now, calendar: calendar)
+            expect(actual == expected, "\(id) should read “\(expected)”, got “\(actual)”", &problems)
+        }
+        let dayBefore = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        let todayLine = fixtureAward(day: today).earningLine(asOf: now, calendar: calendar)
+        let earlierLine = fixtureAward(day: dayBefore).earningLine(asOf: now, calendar: calendar)
+        expect(todayLine == "You earned this medal today.", "today’s fallback should omit a date, got \(todayLine)", &problems)
+        expect(earlierLine == "You earned this medal on \(DateFormats.dayMonth(dayBefore)).",
+               "only a dated earning can supply the earlier fallback, got \(earlierLine)", &problems)
+        return problems
+    }
+
+    private static func weekContribution() -> [String] {
+        var problems: [String] = []
+        let zero = AwardFacts(totalFocused: 101 * 3_600)
+        let recording = AwardFacts(totalFocused: 101 * 3_600, focusedThisWeek: 12 * 3_600)
+        expect(zero.weekContributionLabel == nil && recording.weekContributionLabel == "+12h this week",
+               "a zero week should be hidden and 12h labelled, got \(String(describing: zero.weekContributionLabel)) and \(String(describing: recording.weekContributionLabel))", &problems)
+        SelfTest.expectClose(Awards.earlierTierProgress(facts: recording, tier: 100, previous: 50), 0.78,
+                             "the first eleven hours of this week fill the end of the 100h step", &problems)
+        SelfTest.expectClose(Awards.earlierTierProgress(facts: recording, tier: 250, previous: 100), 0,
+                             "the 250h step was empty before this week", &problems)
+        SelfTest.expectClose(Awards.tierProgress(total: recording.totalFocused, tier: 250, previous: 100), 1.0 / 150,
+                             "one hour from this week starts the 250h step", &problems)
+        return problems
+    }
+
+    private static func collectionOrder() -> [String] {
+        var problems: [String] = []
+        let calendar = Calendar.current
+        let newest = calendar.startOfDay(for: SelfTest.base)
+        let earlier = calendar.date(byAdding: .day, value: -4, to: newest) ?? newest
+        let awards = [
+            Award(id: "later", title: "Later", detail: "", method: "", symbolName: "target", paletteRank: 0, isEarned: false, progress: 0.1),
+            Award(id: "older", title: "Older", detail: "", method: "", symbolName: "target", paletteRank: 0, isEarned: true,
+                  earning: AwardEarning(day: earlier)),
+            Award(id: "close", title: "Close", detail: "", method: "", symbolName: "target", paletteRank: 0, isEarned: false, progress: 0.8),
+            Award(id: "newest", title: "Newest", detail: "", method: "", symbolName: "target", paletteRank: 0, isEarned: true,
+                  earning: AwardEarning(day: newest)),
+        ]
+        let ids = Awards.collectionOrder(awards).map(\.id)
+        expect(ids == ["newest", "older", "close", "later"], "earned dates and progress should order the collection, got \(ids)", &problems)
+        return problems
     }
 }
