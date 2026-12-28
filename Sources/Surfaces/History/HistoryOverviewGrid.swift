@@ -12,15 +12,10 @@ struct HistoryOverviewGrid: View {
         let _ = HistoryPerformance.count("overview.body")
         #endif
         if let grid = store.historyDayGrid() {
-            let rootLevel = store.historyTop().rootLevel
-            HistoryDayGridView(grid: grid, link: link, focusedSpan: focusedSpan,
-                               onPickDay: { navigation.openHistory(day: $0) },
-                               onPickMonth: Self.reachesMonths(rootLevel)
-                                   ? { Self.openMonth($0, in: navigation, rootLevel: rootLevel) } : nil,
-                               calendar: store.periodCalendar)
-                .padding(.horizontal, HistoryRowLayout.inset)
-                // Once the grid leaves, as when a search takes over, no cell stays lowered.
-                .onDisappear(perform: link.clear)
+            HistoryOverviewContent(grid: grid, rootLevel: store.historyTop().rootLevel, calendar: store.periodCalendar,
+                                   navigation: navigation, link: link)
+                .equatable()
+                .onChange(of: focusedSpan, initial: true) { _, span in link.focusedSpan = span }
         }
     }
 
@@ -38,5 +33,29 @@ struct HistoryOverviewGrid: View {
     static func openMonth(_ month: DateInterval, in navigation: MainWindowModel, rootLevel: HistoryLevel) {
         guard reachesMonths(rootLevel) else { return }
         navigation.openHistory(place: HistoryPlace(level: .month, span: month))
+    }
+}
+
+/// Store and navigation publications can leave the grid's drawing unchanged.
+private struct HistoryOverviewContent: View, Equatable {
+    let grid: HistoryDayGrid
+    let rootLevel: HistoryLevel
+    let calendar: Calendar
+    let navigation: MainWindowModel
+    let link: HistoryGridLink
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.grid == rhs.grid && lhs.rootLevel == rhs.rootLevel && lhs.calendar == rhs.calendar
+            && lhs.navigation === rhs.navigation && lhs.link === rhs.link
+    }
+
+    var body: some View {
+        HistoryDayGridView(grid: grid, link: link, focusedSpan: nil,
+                           onPickDay: { navigation.openHistory(day: $0) },
+                           onPickMonth: HistoryOverviewGrid.reachesMonths(rootLevel)
+                               ? { HistoryOverviewGrid.openMonth($0, in: navigation, rootLevel: rootLevel) } : nil,
+                           calendar: calendar)
+            .padding(.horizontal, HistoryRowLayout.inset)
+            .onDisappear(perform: link.clear)
     }
 }

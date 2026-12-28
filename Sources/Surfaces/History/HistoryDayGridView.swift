@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// History's first view: a block of day cells per month, each shaded by the
@@ -5,7 +6,7 @@ import SwiftUI
 /// Pointing at a month, or at a row of the tree, lowers the days outside it.
 struct HistoryDayGridView: View {
     let grid: HistoryDayGrid
-    @ObservedObject var link: HistoryGridLink
+    let link: HistoryGridLink
     let focusedSpan: DateInterval?       // the row keyboard focus is on
     let onPickDay: (Date) -> Void
     /// Nil when a month's name opens nothing, so the name is no click target.
@@ -13,16 +14,10 @@ struct HistoryDayGridView: View {
     /// Names days in the zone the grid was built in.
     let calendar: Calendar
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-
     static let mostPerRow = 6
 
     private var cellSize: CGFloat { 12.zoomed }
     private var gap: CGFloat { 3.zoomed }
-    /// A day answers over half the gap on each side too, so the pointer goes
-    /// from one day straight to the next. The square drawn stays `cellSize`.
-    private var hitSize: CGFloat { cellSize + gap }
     private var blockGap: CGFloat { 14.zoomed }
 
     /// Whole blocks per row, oldest first: a row takes blocks while they fit
@@ -64,24 +59,18 @@ struct HistoryDayGridView: View {
         let _ = HistoryPerformance.count("grid.body")
         let _ = HistoryPerformance.capture(link)
         #endif
-        // Whether the span holds any drawn day, worked out once a body rather
-        // than once a cell; nil when it lowers nothing, as `isDimmed` decides.
-        let lowering = (link.span ?? focusedSpan).flatMap { span in
-            grid.blocks.contains { $0.cells.contains { span.holds($0.day) } } ? span : nil
-        }
-        return VStack(alignment: .leading, spacing: Tokens.Space.s) {
+        VStack(alignment: .leading, spacing: Tokens.Space.s) {
             HStack(alignment: .top, spacing: gap) {
                 weekdayLetters
                 GridFlow(spacing: blockGap, mostPerRow: Self.mostPerRow) {
-                    ForEach(grid.blocks) { monthBlock($0, lowering: lowering) }
+                    ForEach(grid.blocks) { block in
+                        HistoryGridMonth(block: block, grid: grid, link: link, focusedSpan: focusedSpan,
+                                         calendar: calendar, onPickDay: onPickDay, onPickMonth: onPickMonth)
+                    }
                 }
             }
             legend
-            Text(readout)
-                .font(Tokens.Typography.body)
-                .monospacedDigit()
-                .foregroundStyle(StoryStyle.supportingInk)
-                .lineLimit(1)
+            HistoryGridReadout(grid: grid, link: link, calendar: calendar)
         }
         .storyRenderEvidence(.historyGrid)
     }
@@ -102,7 +91,58 @@ struct HistoryDayGridView: View {
         .accessibilityHidden(true)
     }
 
-    private func monthBlock(_ block: HistoryGridBlock, lowering: DateInterval?) -> some View {
+    private var legend: some View {
+        GridFlow(spacing: Tokens.Space.s, mostPerRow: .max) {
+            Text("Focus in a day")
+            ForEach(Array(HistoryGridWords.legend.enumerated()), id: \.offset) { _, item in
+                HStack(spacing: Tokens.Space.xs) {
+                    swatch(item.0)
+                    Text(item.1)
+                }
+            }
+        }
+        .font(Tokens.Typography.caption)
+        .foregroundStyle(StoryStyle.supportingInk)
+    }
+
+    @ViewBuilder private func swatch(_ step: HistoryFocusStep?) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 3.zoomed, style: .continuous)
+        Group {
+            if let step {
+                shape.fill(FocusRamp.fill(step))
+            } else {
+                shape.strokeBorder(FocusRamp.toCome, lineWidth: 1) // zoom: fixed, a hairline
+            }
+        }
+        .frame(width: cellSize, height: cellSize)
+    }
+}
+
+/// A month only redraws when the spotlight changes which of its days are dimmed.
+/// Moving the pointer among cells uses the outlines and readout below.
+private struct HistoryGridMonth: View {
+    let block: HistoryGridBlock
+    let grid: HistoryDayGrid
+    let link: HistoryGridLink
+    let focusedSpan: DateInterval?
+    let calendar: Calendar
+    let onPickDay: (Date) -> Void
+    let onPickMonth: ((DateInterval) -> Void)?
+
+    @State private var spotlight: HistoryGridDimming?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var cellSize: CGFloat { 12.zoomed }
+    private var gap: CGFloat { 3.zoomed }
+    /// A day answers over half the gap on each side too.
+    private var hitSize: CGFloat { cellSize + gap }
+
+    var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("grid.month.body")
+        #endif
+        let lowering = spotlight ?? dimming(pointer: link.span, focus: link.focusedSpan)
         let columns = (block.leadingBlanks + block.cells.count + 6) / 7
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             monthName(block)
@@ -132,6 +172,10 @@ struct HistoryDayGridView: View {
                 if let day = link.day, block.month.contains(day) { link.day = nil }
             }
         }
+        .onReceive(link.$span.combineLatest(link.$focusedSpan)
+            .map { dimming(pointer: $0.0, focus: $0.1) }.removeDuplicates()) { spotlight = $0 }
+        .onChange(of: grid) { spotlight = dimming(pointer: link.span, focus: link.focusedSpan) }
+        .onChange(of: focusedSpan) { spotlight = dimming(pointer: link.span, focus: link.focusedSpan) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(HistoryGridWords.blockLabel(block, calendar: calendar))
         .accessibilityValue(HistoryGridWords.blockValue(block))
@@ -141,10 +185,14 @@ struct HistoryDayGridView: View {
                     onPickMonth(block.month)
                 }
             }
-            ForEach(Self.recordedCells(block), id: \.day) { cell in
+            ForEach(HistoryDayGridView.recordedCells(block), id: \.day) { cell in
                 Button(HistoryGridWords.spokenDay(cell, calendar: calendar)) { onPickDay(cell.day) }
             }
         }
+    }
+
+    private func dimming(pointer: DateInterval?, focus: DateInterval?) -> HistoryGridDimming {
+        HistoryGridDimming(span: pointer ?? focus ?? focusedSpan, block: block, grid: grid)
     }
 
     /// A click target only when `onPickMonth` has somewhere to go.
@@ -165,10 +213,9 @@ struct HistoryDayGridView: View {
         }
     }
 
-    private func dayCell(_ cell: HistoryGridCell, lowering: DateInterval?) -> some View {
+    private func dayCell(_ cell: HistoryGridCell, lowering: HistoryGridDimming) -> some View {
         let shape = RoundedRectangle(cornerRadius: 3.zoomed, style: .continuous)
-        let dimmed = lowering.map { !$0.holds(cell.day) } ?? false
-        let hovered = link.day == cell.day
+        let dimmed = lowering.lowers(cell.day)
         let readout = HistoryGridWords.readout(cell, calendar: calendar)
         let tile = ZStack {
             switch cell.kind {
@@ -180,11 +227,7 @@ struct HistoryDayGridView: View {
                     shape.strokeBorder(Tokens.Colour.line, lineWidth: 1) // zoom: fixed, a hairline
                 }
             }
-            if cell.isToday {
-                shape.strokeBorder(hovered ? StoryStyle.focus : Color.primary, lineWidth: 1.5.zoomed)
-            } else if hovered, cell.kind != .toCome {
-                shape.strokeBorder(Color.primary.opacity(0.65), lineWidth: 1.5.zoomed)
-            }
+            HistoryGridOutline(cell: cell, link: link)
         }
         .frame(width: cellSize, height: cellSize)
         .opacity(dimmed ? 0.4 : 1)
@@ -204,39 +247,79 @@ struct HistoryDayGridView: View {
         .onHover { inside in if inside { link.day = cell.day } }
         .help(readout)
     }
+}
 
-    private var legend: some View {
-        GridFlow(spacing: Tokens.Space.s, mostPerRow: .max) {
-            Text("Focus in a day")
-            ForEach(Array(HistoryGridWords.legend.enumerated()), id: \.offset) { _, item in
-                HStack(spacing: Tokens.Space.xs) {
-                    swatch(item.0)
-                    Text(item.1)
-                }
-            }
+private enum HistoryGridDimming: Equatable {
+    case clear, dimmed, partial(DateInterval)
+
+    init(span: DateInterval?, block: HistoryGridBlock, grid: HistoryDayGrid) {
+        guard let span, grid.blocks.contains(where: { $0.cells.contains { span.holds($0.day) } }) else {
+            self = .clear
+            return
         }
-        .font(Tokens.Typography.caption)
-        .foregroundStyle(StoryStyle.supportingInk)
+        if block.cells.allSatisfy({ span.holds($0.day) }) {
+            self = .clear
+        } else if block.cells.contains(where: { span.holds($0.day) }) {
+            self = .partial(span)
+        } else {
+            self = .dimmed
+        }
     }
 
-    @ViewBuilder private func swatch(_ step: HistoryFocusStep?) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 3.zoomed, style: .continuous)
-        Group {
-            if let step {
-                shape.fill(FocusRamp.fill(step))
-            } else {
-                shape.strokeBorder(FocusRamp.toCome, lineWidth: 1) // zoom: fixed, a hairline
-            }
+    func lowers(_ day: Date) -> Bool {
+        switch self {
+        case .clear: return false
+        case .dimmed: return true
+        case .partial(let span): return !span.holds(day)
         }
-        .frame(width: cellSize, height: cellSize)
     }
+}
 
-    /// The day pointed at; at rest today, or the last day drawn when today is not in the grid.
-    private var readout: String {
+/// Only the old and new cells need to change their outlines on a pointer move.
+private struct HistoryGridOutline: View {
+    let cell: HistoryGridCell
+    let link: HistoryGridLink
+    @State private var hovered = false
+
+    var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("grid.outline.body")
+        #endif
+        let ink: Color
+        if cell.isToday {
+            ink = hovered ? StoryStyle.focus : .primary
+        } else if hovered, cell.kind != .toCome {
+            ink = Color.primary.opacity(0.65)
+        } else {
+            ink = .clear
+        }
+        return RoundedRectangle(cornerRadius: 3.zoomed, style: .continuous)
+            .strokeBorder(ink, lineWidth: 1.5.zoomed)
+            .onReceive(link.$day.map { $0 == cell.day }.removeDuplicates()) { hovered = $0 }
+            .allowsHitTesting(false)
+    }
+}
+
+/// At rest the readout describes today or the last drawn day.
+private struct HistoryGridReadout: View {
+    let grid: HistoryDayGrid
+    let link: HistoryGridLink
+    let calendar: Calendar
+    @State private var pointedDay: Date?
+
+    var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("grid.readout.body")
+        #endif
         let cells = grid.blocks.flatMap(\.cells)
-        let shown = link.day.flatMap { day in cells.first { $0.day == day } }
+        let shown = pointedDay.flatMap { day in cells.first { $0.day == day } }
             ?? cells.first(where: \.isToday) ?? cells.last
-        return shown.map { HistoryGridWords.readout($0, calendar: calendar) } ?? ""
+        Text(shown.map { HistoryGridWords.readout($0, calendar: calendar) } ?? "")
+            .font(Tokens.Typography.body)
+            .monospacedDigit()
+            .foregroundStyle(StoryStyle.supportingInk)
+            .lineLimit(1)
+            .onReceive(link.$day.removeDuplicates()) { pointedDay = $0 }
     }
 }
 

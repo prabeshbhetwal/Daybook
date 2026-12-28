@@ -154,7 +154,9 @@ enum HistoryPerformance {
             defer { window.close() }
             hoverLink = nil
             take("open") {
+                let opening = begin("open.navigation")
                 navigation.open(tab: .review)
+                end("open.navigation", opening)
                 window.contentView = NSHostingView(
                     rootView: HistoryWorkspace(store: store, navigation: navigation, settings: settings)
                         .transaction { transaction in
