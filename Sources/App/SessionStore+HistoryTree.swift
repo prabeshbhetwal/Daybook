@@ -228,6 +228,10 @@ extension SessionStore {
     }
 
     private func tree() -> HistoryTreeCache {
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("tree.read")
+        defer { HistoryPerformance.end("tree.read", measurement) }
+        #endif
         let calendar = periodCalendar
         let key = JournalKey(evidence: evidenceRevision, indexGeneration: historyIndexGeneration,
                              dayCount: historyDays.count, oldest: historyDays.last?.date)

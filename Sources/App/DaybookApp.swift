@@ -9,6 +9,10 @@ import SwiftUI
 enum Entry {
     static func main() {
         #if DAYBOOK_VERIFICATION
+        if CommandLine.arguments.contains("--history-performance") {
+            let passed = MainActor.assumeIsolated { HistoryPerformance.run() }
+            exit(passed ? 0 : 1)
+        }
         if CommandLine.arguments.contains("--selftest") {
             exit(SelfTest.run() ? 0 : 1)
         }

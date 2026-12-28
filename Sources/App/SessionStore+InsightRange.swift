@@ -155,6 +155,10 @@ extension SessionStore {
                            anchoredAt anchor: Date,
                            limit: Int,
                            calendar: Calendar = .current) -> InsightRangeFacts {
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("insight.read")
+        defer { HistoryPerformance.end("insight.read", measurement) }
+        #endif
         let calendar = calendar.forPeriods
         let key = insightCacheKey(scope: scope, anchor: anchor, limit: limit, calendar: calendar)
         if let cached = insightFactsCache[key] { return cached }

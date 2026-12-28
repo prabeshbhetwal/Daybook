@@ -60,6 +60,10 @@ struct HistoryDayGridView: View {
     }
 
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("grid.body")
+        let _ = HistoryPerformance.capture(link)
+        #endif
         // Whether the span holds any drawn day, worked out once a body rather
         // than once a cell; nil when it lowers nothing, as `isDimmed` decides.
         let lowering = (link.span ?? focusedSpan).flatMap { span in

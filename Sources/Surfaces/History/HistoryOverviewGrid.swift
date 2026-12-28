@@ -8,6 +8,9 @@ struct HistoryOverviewGrid: View {
     let link: HistoryGridLink
 
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("overview.body")
+        #endif
         if let grid = store.historyDayGrid() {
             let rootLevel = store.historyTop().rootLevel
             HistoryDayGridView(grid: grid, link: link, focusedSpan: focusedSpan,

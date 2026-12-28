@@ -25,6 +25,9 @@ struct HistoryTree: View {
     private var isEmptyArchive: Bool { !store.historyFilter.isActive && store.historyDays.isEmpty }
 
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("tree.body")
+        #endif
         let insets = StoryStyle.columnInsets(for: density)
         let searched = store.historyFilter.isActive ? store.historyJournal() : nil
         let lens = searched == nil ? nil : store.historyAppLens()
