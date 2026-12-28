@@ -16,7 +16,7 @@ defaults:
     shell: bash
 
 concurrency:
-  group: quick-${{ github.ref }}${{ contains(github.event.head_commit.message, 'Runner: macos-26-intel') && '-intel' || '' }}
+  group: quick-${{ github.ref }}${{ contains(github.event.head_commit.message, 'macos-26-intel') && '-intel' || '' }}
   cancel-in-progress: true
 
 jobs:
