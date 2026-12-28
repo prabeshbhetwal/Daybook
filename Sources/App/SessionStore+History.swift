@@ -860,15 +860,18 @@ extension SessionStore {
                                madeAt: now(), remembered: filings.isEmpty ? nil : filings,
                                previousThreadID: previousThreadID,
                                targetRecordIDs: targetRecordIDs)
-        if targetsLive {
-            engine.stageActiveCorrection(correction, threadID: threadID,
-                                         newThreadID: detaches ? effectiveThreadID : nil,
-                                         claims: claims)
+        // Staged inside the change, so a closed day is measured with the live session as it was.
+        let done = rejudgingClosedGoals(of: correction.isCategoryChange ? removed : []) { () -> Bool in
+            if targetsLive {
+                engine.stageActiveCorrection(correction, threadID: threadID,
+                                             newThreadID: detaches ? effectiveThreadID : nil,
+                                             claims: claims)
+            }
+            if detaches {
+                engine.stageAwayDecisionThreadMove(for: added, from: threadID, to: effectiveThreadID)
+            }
+            return engine.commitCorrection(before: before, removing: removed, adding: added, fields: corrections + [receipt])
         }
-        if detaches {
-            engine.stageAwayDecisionThreadMove(for: added, from: threadID, to: effectiveThreadID)
-        }
-        let done = engine.commitCorrection(before: before, removing: removed, adding: added, fields: corrections + [receipt])
         tallyChoices(of: correction, added)
         guard done else {
             publishCorrectionError(engine.awayDecisionError)
@@ -928,32 +931,36 @@ extension SessionStore {
             engine.activeThreadID == state.threadID
             || (state.targetRecordIDs?.contains(engine.activeRecordID) == true && restoreThreadID == nil)
         )
+        var liveUndo: SessionCorrection?
         if liveMatchesUndo {
-            let liveThread = engine.activeThreadID
             switch state.correction {
             case .rename(let expected):
                 guard engine.sessionName == expected || engine.sessionName == state.originalFields.name else {
                     return correctionConflict(state)
                 }
-                engine.stageActiveCorrection(.rename(state.originalFields.name), threadID: liveThread,
-                                             newThreadID: restoreThreadID, fromUndo: true,
-                                             restoring: state.originalFields.provenance)
+                liveUndo = .rename(state.originalFields.name)
             case .workType(let expected):
                 guard engine.activeWorkType == expected || engine.activeWorkType == state.originalFields.workType else {
                     return correctionConflict(state)
                 }
-                engine.stageActiveCorrection(.workType(state.originalFields.workType), threadID: liveThread,
-                                             newThreadID: restoreThreadID, fromUndo: true,
-                                             restoring: state.originalFields.provenance)
+                liveUndo = .workType(state.originalFields.workType)
             case .removed: break
             }
         }
-        if let restoreThreadID {
-            engine.stageAwayDecisionThreadMove(for: added, from: state.threadID, to: restoreThreadID)
+        let undone = rejudgingClosedGoals(of: state.correction.isCategoryChange ? removed : []) { () -> Bool in
+            if let liveUndo {
+                engine.stageActiveCorrection(liveUndo, threadID: engine.activeThreadID,
+                                             newThreadID: restoreThreadID, fromUndo: true,
+                                             restoring: state.originalFields.provenance)
+            }
+            if let restoreThreadID {
+                engine.stageAwayDecisionThreadMove(for: added, from: state.threadID, to: restoreThreadID)
+            }
+            return engine.commitCorrection(before: before, removing: removed, adding: added,
+                                           fields: corrections.filter { $0.id != state.id },
+                                           owing: owedForgetting(state))
         }
-        guard engine.commitCorrection(before: before, removing: removed, adding: added,
-                                      fields: corrections.filter { $0.id != state.id },
-                                      owing: owedForgetting(state)) else {
+        guard undone else {
             return undoRefused(state)
         }
         publishCanUndoCorrection(!corrections.isEmpty || engine.canUndoAwayDecision)

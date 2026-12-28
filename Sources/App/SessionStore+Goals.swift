@@ -231,7 +231,8 @@ extension SessionStore {
     /// fortnight that have none, so a Mac off for a long weekend loses none. Today is not judged:
     /// the card shows it live. A day is judged by the goals that stood on it, so
     /// goals added later never reach back, and is never recomputed afterwards, except for
-    /// focus a later answer about time away adds (`keepingClosedGoals`). A
+    /// focus a later answer about time away adds (`keepingClosedGoals`) and goals a session filed
+    /// under another category moves (`rejudgingClosedGoals`). A
     /// day with no snapshot, or with nothing recorded on it, is left out rather
     /// than judged on no evidence. Called on every refresh and on the day's
     /// rollover, since an app left running across midnight refreshes neither way alone.
@@ -265,9 +266,7 @@ extension SessionStore {
         // and no app use, and every target would be frozen as missed at 0m.
         // The day stays open, and today unmarked, so the first launch that
         // reads both whole judges it.
-        guard !engine.archive.isHistoryIncomplete,
-              usage?.isDegraded != true,
-              usage?.hasSetAsideCopies != true else { return }
+        guard goalEvidenceReadsWhole else { return }
         let snapshots = engine.store.goalSnapshotsByDay
         var recorded = engine.store.goalResultsByDay
         var changed = false
@@ -317,16 +316,23 @@ extension SessionStore {
         }
     }
 
+    /// Whether session history and app use both read whole, with no set-aside copy unresolved.
+    private var goalEvidenceReadsWhole: Bool {
+        !engine.archive.isHistoryIncomplete && usage?.isDegraded != true && usage?.hasSetAsideCopies != true
+    }
+
     /// Focus on `day` for activity targets on `purposes`: by app, or by the category standing for the activity
-    /// when that holds more.
-    private func goalFocusByPurpose(on day: Date, purposes: [AppPurpose],
+    /// when that holds more. `retired`: categories retired since that may have stood for it when the day closed.
+    private func goalFocusByPurpose(on day: Date, purposes: [AppPurpose], retired: [WorkType] = [],
                                     credit: [String: TimeInterval]) -> [String: TimeInterval] {
         guard !purposes.isEmpty else { return [:] }
         var byPurpose = focusByPurpose(on: day)
         for purpose in purposes {
-            if let matched = purpose.matchingWorkType(in: WorkType.goalable(on: day)),
-               let unified = credit[matched.rawValue] {
-                byPurpose[purpose.rawValue] = max(byPurpose[purpose.rawValue] ?? 0, unified)
+            for types in [WorkType.goalable(on: day), retired] {
+                if let matched = purpose.matchingWorkType(in: types),
+                   let unified = credit[matched.rawValue] {
+                    byPurpose[purpose.rawValue] = max(byPurpose[purpose.rawValue] ?? 0, unified)
+                }
             }
         }
         return byPurpose
@@ -337,14 +343,36 @@ extension SessionStore {
     /// answer fills would otherwise stay missed. Only the difference moves: nothing else about the day is
     /// judged again.
     func keepingClosedGoals<Value>(over range: DateInterval?, _ change: () -> Value) -> Value {
-        let days = closedGoalDays(touching: range)
+        movingClosedGoals(on: closedGoalDays(touching: range), judgingAgain: false, change)
+    }
+
+    /// Makes `change`, which files `records` or parts of them under another category, and judges again the goals
+    /// it moved on the closed days they are on, by what each day holds now. Only focus goals move: a limit counts
+    /// the app whatever the session is filed as.
+    func rejudgingClosedGoals<Value>(of records: [SessionRecord], _ change: () -> Value) -> Value {
+        guard !records.isEmpty else { return change() }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now())
+        // Asked of each recorded day, so a session of any length reaches every closed day it is on.
+        let days = engine.store.goalResultsByDay.compactMap { key, results -> (day: Date, key: String, results: [DailyGoalResult])? in
+            guard let day = DailyGoalList.date(forKey: key, calendar: calendar).map(calendar.startOfDay(for:)), day < today,
+                  Self.touches(day, records) else { return nil }
+            return (day, key, results)
+        }
+        // A day whose evidence does not read whole moves by the difference alone.
+        return movingClosedGoals(on: days, judgingAgain: goalEvidenceReadsWhole, change)
+    }
+
+    private func movingClosedGoals<Value>(on days: [(day: Date, key: String, results: [DailyGoalResult])],
+                                          judgingAgain: Bool, _ change: () -> Value) -> Value {
         let before = days.map { goalFocus(on: $0.day, for: $0.results) }
         let value = change()
         var recorded = engine.store.goalResultsByDay
         var moved = false
         for (closed, focus) in zip(days, before) {
             guard let results = GoalDayResults.movingFocus(in: closed.results, from: focus,
-                                                           to: goalFocus(on: closed.day, for: closed.results))
+                                                           to: goalFocus(on: closed.day, for: closed.results),
+                                                           judgingAgain: judgingAgain)
             else { continue }
             recorded[closed.key] = results
             moved = true
@@ -354,6 +382,11 @@ extension SessionStore {
             yesterdayPerfectCache = nil
         }
         return value
+    }
+
+    private static func touches(_ day: Date, _ records: [SessionRecord]) -> Bool {
+        guard !records.isEmpty, let bounds = SessionRecord.dayBounds(day, calendar: Calendar.current) else { return false }
+        return records.contains { $0.end > bounds.start && $0.start < bounds.end }
     }
 
     /// The closed days `range` touches that recorded a goal, oldest first.
@@ -372,16 +405,31 @@ extension SessionStore {
         return days
     }
 
+    /// `storyRailDay`'s `creditByCategory` alone: a label merged across many days asks for each of them twice,
+    /// and the rest of a day's rail is far more than its credit. `named` count even if retired since.
+    private func categoryCredit(on day: Date, including named: [WorkType]) -> [String: TimeInterval] {
+        guard let usage else { return [:] }
+        return categoryCredit(on: day, usage: effectiveUsageSnapshot?.restricted(to: day).sessions ?? usage.sessions,
+                              including: named)
+    }
+
     /// What each focus target in `results` counts on `day` now.
     private func goalFocus(on day: Date, for results: [DailyGoalResult]) -> [DailyGoalTarget: TimeInterval] {
         let targets = results.filter { $0.kind == .target }.map(\.target)
         guard !targets.isEmpty else { return [:] }
-        let credit = storyRailDay(on: day).creditByCategory
         let purposes = targets.compactMap { target -> AppPurpose? in
             guard case .activity(let raw) = target else { return nil }
             return AppPurpose(rawValue: raw)
         }
-        let byPurpose = goalFocusByPurpose(on: day, purposes: purposes, credit: credit)
+        // A category retired since still holds what was filed under it, for its own goal and for an activity's.
+        let retired = WorkTypeCatalog.shared.allDefinitions
+            .filter(\.isRetired).map(\.workType).filter { $0.countsAsFocus(on: day) }
+        let named = targets.compactMap { target -> WorkType? in
+            guard case .category(let id) = target else { return nil }
+            return WorkType(rawValue: id)
+        }
+        let credit = categoryCredit(on: day, including: named + purposes.compactMap { $0.matchingWorkType(in: retired) })
+        let byPurpose = goalFocusByPurpose(on: day, purposes: purposes, retired: retired, credit: credit)
         var focus: [DailyGoalTarget: TimeInterval] = [:]
         for target in targets {
             switch target {

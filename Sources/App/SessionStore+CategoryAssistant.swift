@@ -84,7 +84,10 @@ extension SessionStore {
         var changed = target.record
         changed.workType = type
         changed.categorySource = .ai
-        guard engine.archive.edit(removing: [target.record], adding: [changed]) == nil else { return false }
+        let refusal = rejudgingClosedGoals(of: [changed]) {
+            engine.archive.edit(removing: [target.record], adding: [changed])
+        }
+        guard refusal == nil else { return false }
         refresh()
         return true
     }

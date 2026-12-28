@@ -459,7 +459,8 @@ final class PersistenceStore {
     }
 
     /// What each goal came to on each day, keyed by `DailyGoalList.dayKey`.
-    /// A day's results are written with the day and never recomputed.
+    /// A day's results are written with the day, and recomputed only for the focus a later change to its
+    /// sessions moves (`SessionStore.keepingClosedGoals`, `rejudgingClosedGoals`).
     var goalResultsByDay: [String: [DailyGoalResult]] {
         get {
             guard let data = defaults.data(forKey: Key.goalResultsByDay) else {

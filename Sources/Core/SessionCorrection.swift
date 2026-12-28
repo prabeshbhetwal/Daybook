@@ -13,6 +13,11 @@ enum SessionCorrection: Codable, Equatable {
     /// (`SessionStoreCorrectionState.restructure`): a case of their own would be one a build from before
     /// them cannot decode, and it would set the whole correction history aside.
     case removed
+
+    var isCategoryChange: Bool {
+        if case .workType = self { return true }
+        return false
+    }
 }
 
 /// The original values of the records touched by one saved correction. Undo
