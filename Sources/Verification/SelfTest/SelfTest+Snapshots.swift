@@ -104,7 +104,7 @@ extension SelfTest {
 
             let compactScenarios: Set<SnapshotScenario> = [
                 .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
-                .storyOrigin, .storySplit, .storyAI
+                .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow
             ]
             let shellScenarios = required.filter { !compactScenarios.contains($0) }
             for scenario in shellScenarios {

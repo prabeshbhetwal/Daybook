@@ -45,8 +45,9 @@ extension SessionStore {
             guard ribbon != nil || !writing.day.isEmpty || !writing.project.isEmpty else { return nil }
             let rhythm = dayReviewRhythm(on: yesterday, readsApps: false)
             let headline = dayReviewHeadline(rhythm, on: yesterday, writing: writing)
+            let progress = GoalProgress(goal: engine.store.dailyGoal, achieved: day.goalCredit, typical: nil)
             return TodayCardReading(date: yesterday, yesterday: notePlace(forDayContaining: yesterday),
-                                    ribbon: ribbon, goal: storyRailDay(on: yesterday).goal, headline: headline)
+                                    ribbon: ribbon, goal: progress, headline: headline)
         }
     }
 

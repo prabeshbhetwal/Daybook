@@ -300,6 +300,8 @@ struct ProjectedDayStoryColumn: View {
             disclosure.ids.insert(group.id)
             disclosure.ids.insert(id)
             scrollToEntry?(group.id)
+            // The original row gets its scroll target once the group lays out.
+            DispatchQueue.main.async { scrollToEntry?(id) }
         } else {
             disclosure.ids.insert(id)
             scrollToEntry?(id)

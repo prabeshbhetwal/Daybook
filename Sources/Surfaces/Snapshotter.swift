@@ -441,7 +441,7 @@ enum Snapshotter {
         case .dailyReviewNarrow:
             let store = dayReadingStore(for: .dailyReview)
             let navigation = MainWindowModel(store: store)
-            return AnyView(StorySheet(title: "Review Day", onClose: {}) {
+            return AnyView(StorySheet(title: StorySheetKind.dailyReview.title, onClose: {}) {
                 DailyReviewView(store: store, navigation: navigation)
             }
             .snapshotAppearance(item.appearance)

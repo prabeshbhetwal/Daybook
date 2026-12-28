@@ -146,7 +146,7 @@ enum StorySheetKind: String, CaseIterable, Identifiable {
         case .awards: return "Awards"
         case .settings: return "Settings"
         case .ask: return "Ask Daybook"
-        case .dailyReview: return "Review Day"
+        case .dailyReview: return "Day Review"
         case .projects: return "Projects"
         case .patterns: return "Insights"
         case .agents: return "Agent History"
