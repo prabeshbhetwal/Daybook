@@ -135,11 +135,26 @@ enum StoryAgentTimelineChecks: CheckSuite {
             let ids = after.chronology.filter { if case .moment(.agent) = $0 { return true }; return false }.map(\.id)
             expect(ids.count == 1 && DayStory.expandableIDs(in: after.chronology).contains(where: { ids.contains($0) }),
                    "Finished day sees the new agent row and Expand All can open it, got \(ids)", &problems)
-            expect(store.historyTop().firstDay == yesterday && store.hasHistoryTimelineEvidence,
-                   "History can open a day with agent evidence alone, got \(store.historyTop().firstDay)", &problems)
+            var branch: HistoryPlace?
+            var agentDay: HistoryRow?
+            for _ in HistoryLevel.allCases {
+                guard let row = store.historyRows(under: branch).first(where: { $0.place.span.holds(yesterday) }),
+                      !row.isEmpty else { break }
+                if row.place.level == .day {
+                    agentDay = row
+                    break
+                }
+                branch = row.place
+            }
+            expect(agentDay?.place.start == yesterday && store.hasHistoryTimelineEvidence,
+                   "History can open a day with agent evidence alone, got \(String(describing: agentDay))", &problems)
             expect(after.focused == before.focused && after.goalCredit == before.goalCredit
                    && after.tracked == before.tracked && after.focusSessionCount == before.focusSessionCount,
                    "Agent evidence leaves the day's measured figures intact, got \(after.focused), \(after.goalCredit), \(after.tracked)", &problems)
+            do { _ = try archive.clearAll() } catch { return problems + ["Could not clear scratch history: \(error)"] }
+            let cleared = store.storyDayProjection(on: yesterday, calendar: calendar)
+            expect(cleared.chronology.isEmpty && store.historyTop().firstDay == today,
+                   "Clearing agent evidence removes its cached row and day, got \(cleared.chronology.count) rows", &problems)
             return problems
         }
     }

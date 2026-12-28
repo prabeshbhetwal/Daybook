@@ -40,7 +40,8 @@ final class HistoryTreeCache {
     }
 
     static func agentDay(on date: Date) -> HistoryDay {
-        HistoryDay(date: date, tracked: 0, focused: 0, sessions: 0, appBundleIDs: [], workTypes: [])
+        HistoryDay(date: date, tracked: 0, focused: 0, sessions: 0, appBundleIDs: [], workTypes: [],
+                   hasAgentActivity: true)
     }
 }
 

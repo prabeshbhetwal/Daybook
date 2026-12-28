@@ -64,7 +64,7 @@ struct HistoryRow: Identifiable, Equatable {
     let sessions: Int
     /// The category most of the focus went to; nil without focus.
     let mainWorkType: WorkType?
-    /// Anything at all: focus, app use, a session or a recorded break.
+    /// Anything at all: focus, app use, a session, a break or an agent's activity.
     let hasEvidence: Bool
     let bars: [HistoryBar]
 
@@ -198,7 +198,9 @@ enum HistoryTreeBuilder {
             }
             if row.focused > 0 { focusedDays += 1 }
             for (type, seconds) in row.focusByWorkType { byType[type, default: 0] += seconds }
-            if row.focused > 0 || row.tracked > 0 || row.sessions > 0 || !row.workTypes.isEmpty { evidence = true }
+            if row.focused > 0 || row.tracked > 0 || row.sessions > 0 || !row.workTypes.isEmpty || row.hasAgentActivity {
+                evidence = true
+            }
         }
         return HistoryRow(place: place, focused: focused, tracked: tracked, focusedDays: focusedDays,
                           sessions: seenThreads.count + unattributedSessions,

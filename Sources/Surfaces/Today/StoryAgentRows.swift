@@ -156,7 +156,7 @@ struct StoryAgentStrip: View {
 
     private func agentLabel(for range: DateInterval) -> String {
         let names = detail.tools.filter { tool in
-            !tool.kind.isWait && tool.ranges.contains { $0.end > range.start && $0.start < range.end }
+            !tool.kind.isWait && tool.ranges.contains { $0.start <= range.start && range.end <= $0.end }
         }.map(\.tool.name)
         return names.isEmpty ? "Agent" : Set(names).sorted().joined(separator: ", ")
     }

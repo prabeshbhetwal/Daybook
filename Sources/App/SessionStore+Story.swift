@@ -125,8 +125,10 @@ extension SessionStore {
                     if bounds.holds(record.start) { dates.insert(date) }
                     continue
                 }
-                while date < min(bounds.end, record.end) {
+                var visited = 0
+                while date < min(bounds.end, record.end), visited < HistoryStats.maximumCalendarDaysPerRecord {
                     dates.insert(date)
+                    visited += 1
                     date = HistoryTreeBuilder.dayAfter(date, calendar: calendar)
                 }
             }
