@@ -309,8 +309,17 @@ enum GoalCategoryChangeChecks: CheckSuite {
             // Judged on 90 minutes, before the rest was logged.
             record(deepWork, minutes: 90, of: 120, in: harness.persistence)
             expect(harness.store.setWorkType(.deepWork, threadID: other.threadID), "filing was refused", &problems)
-            let now = goal(harness.persistence)
+            var now = goal(harness.persistence)
             expect(now == "100m missed", "ten minutes more on a 90m goal reads \(now)", &problems)
+
+            // More is filed away than the goal ever counted: it stops at nothing, and Undo restores what it held.
+            expect(harness.store.setWorkType(.admin, threadID: filed.threadID), "filing it away was refused", &problems)
+            now = goal(harness.persistence)
+            expect(now == "0m missed", "with 130 minutes filed away a 100m goal reads \(now)", &problems)
+            expect(harness.store.undoLastCorrection(), "Undo was refused: \(harness.store.correctionError ?? "no reason")", &problems)
+            now = goal(harness.persistence)
+            expect(now == "100m missed", "after Undo a 100m goal reads \(now)", &problems)
+            expect(harness.persistence.goalResultsByDay[Goals.key(0)]?.first?.owed == nil, "Undo left something owed", &problems)
             return problems
         }
     }

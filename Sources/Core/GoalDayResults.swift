@@ -100,7 +100,8 @@ enum GoalDayResults {
     /// moved none. Limits, paused goals and unjudged ones stay as they were. `judgingAgain`: a target that moved
     /// counts what the day holds now, unless the day already read less than was recorded. Then what it was judged
     /// on is no longer all there (its evidence expired, or a rule that filled it is off), and only the difference
-    /// moves, so filing more work never takes a goal's credit away.
+    /// moves, so filing more work never takes a goal's credit away. A difference larger than what was counted
+    /// leaves the rest owed, so the same difference given back counts what stood before.
     static func movingFocus(in results: [DailyGoalResult], from before: [DailyGoalTarget: TimeInterval],
                             to after: [DailyGoalTarget: TimeInterval],
                             judgingAgain: Bool = false) -> [DailyGoalResult]? {
@@ -110,10 +111,13 @@ enum GoalDayResults {
             guard result.kind == .target, result.paused != true, result.unjudged != true,
                   abs(change) >= 1 else { return result }
             let readsWhole = (before[result.target] ?? 0) >= result.counted - 1
-            let counted = judgingAgain && readsWhole ? after[result.target] ?? 0 : max(0, result.counted + change)
+            let balance = judgingAgain && readsWhole ? after[result.target] ?? 0
+                                                     : result.counted - (result.owed ?? 0) + change
+            let counted = max(0, balance)
             return DailyGoalResult(goalID: result.goalID, target: result.target, kind: result.kind,
                                    amount: result.amount, counted: counted,
-                                   met: minutes(counted) >= minutes(result.amount))
+                                   met: minutes(counted) >= minutes(result.amount),
+                                   owed: balance <= -1 ? -balance : nil)
         }
         return moved == results ? nil : moved
     }
