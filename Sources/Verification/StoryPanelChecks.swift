@@ -9,6 +9,8 @@ enum StoryPanelChecks: CheckSuite {
         ("The app strip clips visits to its day and counts overlapping focus once", appDayEvidence),
         ("Only an established window marks the Time of day chart", bestHoursBand),
         ("The streak day’s readout distinguishes today still open from earned", streakMark),
+        ("The goal ring and card show the same total with a reconciled minute legend", goalMinutes),
+        ("The app strip fits recorded hours and keeps repeated clock hours separate", appStripHours),
     ]
 
     private static func frames(_ heights: [CGFloat]) -> [CGRect] {
@@ -108,6 +110,64 @@ enum StoryPanelChecks: CheckSuite {
                "each state should be distinct on hover and when spoken, got \([open, earned, past])", &problems)
         expect([open, earned, past].allSatisfy { $0.contains(Tokens.dayLabel(date)) },
                "all three marks should name their date", &problems)
+        return problems
+    }
+
+    private static func goalMinutes() -> [String] {
+        var problems: [String] = []
+        let twoParts = GoalAttribution(logged: 300, credited: 238, handsOn: 119)
+        let split = twoParts.panelCredits
+        expect(GoalAttribution.panelDuration(twoParts.counted) == "3m" && split.personal == "2m" && split.agent == "1m",
+               "two 119-second credits should share three displayed minutes, got \(split)", &problems)
+        let shortAgent = GoalAttribution(logged: 300, credited: 190, handsOn: 170)
+        expect(shortAgent.panelCredits.personal == "3m" && shortAgent.panelCredits.agent == "<1m",
+               "short agent credit should keep its under-a-minute label, got \(shortAgent.panelCredits)", &problems)
+        let underMinute = GoalAttribution(logged: 300, credited: 45, handsOn: 30)
+        expect(GoalAttribution.panelDuration(underMinute.counted) == "45s"
+               && underMinute.panelCredits.personal == "30s" && underMinute.panelCredits.agent == "15s",
+               "sub-minute totals should keep their exact seconds, got \(underMinute.panelCredits)", &problems)
+        return problems
+    }
+
+    private static func appStripHours() -> [String] {
+        var problems: [String] = []
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .gmt
+        guard let sample = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15)),
+              let fallback = calendar.date(from: DateComponents(year: 2026, month: 11, day: 1)),
+              let ordinaryDay = calendar.dateInterval(of: .day, for: sample),
+              let longerDay = calendar.dateInterval(of: .day, for: fallback) else {
+            return ["missing clock fixtures"]
+        }
+
+        let app = "test.app"
+        let visitStart = sample.addingTimeInterval(7 * 3_600 + 35 * 60)
+        let visit = AppUsageSession(bundleID: app, appName: "Sample", start: visitStart,
+                                    end: visitStart.addingTimeInterval(20 * 60))
+        let focusEnd = sample.addingTimeInterval(15 * 3_600 + 32 * 60)
+        let evidence = StoryAppEvidence.clipped([visit], bundleID: app, to: ordinaryDay)
+        let focus = DateInterval(start: focusEnd.addingTimeInterval(-3_600), end: focusEnd)
+        let reading = StoryAppDay(bounds: ordinaryDay, evidence: evidence,
+                                  focus: [focus], calendar: calendar)
+        expect(reading.strip.start == sample.addingTimeInterval(7 * 3_600)
+               && reading.strip.end == sample.addingTimeInterval(16 * 3_600),
+               "both lanes should set the whole-hour extent, got \(reading.strip)", &problems)
+        expect((3...5).contains(reading.ticks.count) && reading.total == 20 * 60,
+               "the strip should have 3–5 labels and retain total app use, got \(reading.ticks.count) and \(reading.total)", &problems)
+
+        let first = longerDay.start.addingTimeInterval(75 * 60)
+        let second = first.addingTimeInterval(3_600)
+        let repeated = [first, second].map {
+            AppUsageSession(bundleID: app, appName: "Sample", start: $0, end: $0.addingTimeInterval(600))
+        }
+        let repeatedEvidence = StoryAppEvidence.clipped(repeated, bundleID: app, to: longerDay)
+        let repeatedReading = StoryAppDay(bounds: longerDay, evidence: repeatedEvidence, focus: [], calendar: calendar)
+        let gap = repeatedReading.fraction(at: second) - repeatedReading.fraction(at: first)
+        expect(calendar.component(.hour, from: first) == calendar.component(.hour, from: second)
+               && repeatedReading.strip.duration >= 4 * 3_600 && gap > 0
+               && abs(Double(gap) * repeatedReading.strip.duration - 3_600) < 1,
+               "the two 1:15 am visits should stay an elapsed hour apart on a strip at least four hours wide",
+               &problems)
         return problems
     }
 }

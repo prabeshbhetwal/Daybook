@@ -31,12 +31,10 @@ struct FocusGoalControl: View {
 
     private func goalProgressButton(_ progress: DailyProgressSnapshot.Reading) -> some View {
         let hasEvidence = progress.detail.hasUsageArchive
-        let counted = progress.counted > 0 && progress.counted < 60
-            ? "<1m" : Tokens.duration(progress.counted)
+        let counted = GoalAttribution.panelDuration(progress.counted)
         let visibleAmount = hasEvidence ? counted : "Progress unavailable"
         let target = "counted towards \(Tokens.duration(progress.target)) goal"
-        let spokenCounted = progress.counted > 0 && progress.counted < 60
-            ? "Less than one minute" : Tokens.spent(progress.counted)
+        let spokenCounted = GoalAttribution.spokenPanelDuration(counted)
         return Button { goalDetailsOpen.toggle() } label: {
             HStack(spacing: Tokens.Space.m) {
                 if hasEvidence {
@@ -95,6 +93,7 @@ struct GoalExplanation: View {
     private struct Part: Identifiable {
         let name: String
         let seconds: TimeInterval
+        let amount: String
         let colour: Color
         let symbol: String
         var id: String { name }
@@ -102,13 +101,15 @@ struct GoalExplanation: View {
 
     private var parts: [Part] {
         let totals = reading.totals
+        let credits = totals.panelCredits
         return [
-            Part(name: "Your active time", seconds: totals.personal,
+            Part(name: "Your active time", seconds: totals.personal, amount: credits.personal,
                  colour: StoryStyle.focus, symbol: "person.fill"),
-            Part(name: "Additional agent credit", seconds: totals.additionalAgent,
+            Part(name: "Additional agent credit", seconds: totals.additionalAgent, amount: credits.agent,
                  colour: StoryStyle.action.opacity(contrast == .increased ? 0.75 : 0.55),
                  symbol: "sparkles"),
             Part(name: "Didn’t count", seconds: totals.excluded,
+                 amount: GoalAttribution.panelDuration(totals.excluded),
                  colour: StoryStyle.emptyMark, symbol: "minus")
         ].filter { $0.seconds > 0 }
     }
@@ -156,6 +157,7 @@ struct GoalExplanation: View {
     private var help: [HelpEntry] {
         var entries = [
             HelpEntry("What counts", "Credit depends on recorded app use and your agent time rule. Time you and an agent work together counts once."),
+            HelpEntry("Logged focus", "\(GoalAttribution.panelDuration(reading.totals.logged)) in focus sessions. The counted parts share the whole minutes shown in the centre."),
             HelpEntry("Session bars", "Bar length shows logged focus. The solid part counts towards the goal and the striped part didn’t count.")
         ]
         if reading.hasOverlap {
@@ -169,7 +171,7 @@ struct GoalExplanation: View {
 
     private func ring(_ parts: [Part], totals: GoalAttribution) -> some View {
         let line = 11.zoomed
-        let amount = totals.logged
+        let amount = GoalAttribution.panelDuration(totals.counted)
         let arcs = parts.indices.map { index in
             let from = parts.prefix(index).reduce(0) { $0 + $1.seconds } / totals.logged
             return (from: from, to: min(1, from + parts[index].seconds / totals.logged))
@@ -189,17 +191,19 @@ struct GoalExplanation: View {
                 }
             }
             VStack(spacing: 0) {
-                Text(durations: GoalAttribution.duration(amount))
+                Text(durations: reading.hasUsageArchive ? amount : "—")
                     .font(Tokens.Typography.heading.monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
-                Text("Logged")
+                Text("Counted")
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
             }
             .padding(line + Tokens.Space.xs)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Logged: \(Tokens.spent(amount))")
+            .accessibilityLabel(reading.hasUsageArchive
+                                ? "Counted: \(GoalAttribution.spokenPanelDuration(amount))"
+                                : "Goal credit unavailable")
         }
         .frame(width: 104.zoomed, height: 104.zoomed)
     }
@@ -215,13 +219,13 @@ struct GoalExplanation: View {
                 .frame(width: 8.zoomed, height: 8.zoomed)
             Text(part.name).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: Tokens.Space.xs)
-            Text(durations: GoalAttribution.duration(part.seconds))
+            Text(durations: part.amount)
                 .monospacedDigit()
                 .fixedSize()
         }
         .help("\(part.name) · \(GoalAttribution.duration(part.seconds))")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(part.name): \(Tokens.spent(part.seconds))")
+        .accessibilityLabel("\(part.name): \(GoalAttribution.spokenPanelDuration(part.amount))")
     }
 
     private func sourceRow(_ source: GoalSource, maximum: TimeInterval) -> some View {
@@ -229,8 +233,8 @@ struct GoalExplanation: View {
         let title = session.workType.sessionTitle(named: session.name)
         let range = session.isRunning ? "\(Tokens.timeOfDay(session.start)) · In progress"
                                      : Tokens.timeRange(session.start, session.end)
-        let logged = GoalAttribution.duration(session.worked)
-        let credited = GoalAttribution.duration(source.credited)
+        let logged = GoalAttribution.panelDuration(session.worked)
+        let credited = GoalAttribution.panelDuration(source.credited)
         let detail = "\(session.workType.displayName) · \(range) · \(logged) logged"
             + (reading.hasUsageArchive ? " · \(credited) counted" : "")
         return Button {

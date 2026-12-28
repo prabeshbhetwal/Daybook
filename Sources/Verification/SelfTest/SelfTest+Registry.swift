@@ -334,6 +334,7 @@ extension SelfTest {
             + Pro147InterfaceReviewChecks.tests
             + Pro147ClockMoveChecks.tests
             + StoryPanelChecks.tests
+            + RailDragWindowChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

@@ -17,10 +17,20 @@ struct RailArrangeList<Card: View>: View {
     @ViewBuilder let card: (StoryTileKind) -> Card
 
     private nonisolated static var space: String { "rail-cards" }
-    @State private var drag = RailCardDrag()
+    @State private var localDrag = RailCardDrag()
     @FocusState private var focused: StoryTileKind?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.storyShowsHeldCard) private var showsHeldCard
+    #if DAYBOOK_VERIFICATION
+    @Environment(\.railDragForVerification) private var railDragForVerification
+    #endif
+
+    private var drag: RailCardDrag {
+        #if DAYBOOK_VERIFICATION
+        if let railDragForVerification { return railDragForVerification }
+        #endif
+        return localDrag
+    }
 
     var body: some View {
         // The stack sets the layer order. Only picking up or setting down a
@@ -43,7 +53,7 @@ struct RailArrangeList<Card: View>: View {
                         .overlay {
                             if isEditing, let index = kinds.firstIndex(of: kind) {
                                 RailCardHandle(kind: kind, name: title(kind), index: index, kinds: kinds,
-                                               drag: drag, focused: $focused, place: move)
+                                               drag: drag, focused: $focused, place: move, escape: escape)
                             }
                         }
                 }
@@ -68,9 +78,7 @@ struct RailArrangeList<Card: View>: View {
         }
         .background {
             if isEditing {
-                Button("Done") {
-                    if !drag.cancel() { finish() }
-                }
+                Button("Done", action: escape)
                 .keyboardShortcut(.cancelAction)
                 .frame(width: 0, height: 0)
                 .opacity(0)
@@ -78,7 +86,10 @@ struct RailArrangeList<Card: View>: View {
             }
         }
         .onDisappear {
-            if isEditing { NSCursor.arrow.set() }
+            if isEditing {
+                drag.reset()
+                NSCursor.arrow.set()
+            }
         }
     }
 
@@ -86,6 +97,10 @@ struct RailArrangeList<Card: View>: View {
         withAnimation(Tokens.Motion.animation(Tokens.Motion.selection, reduceMotion: reduceMotion)) {
             place(kind, index)
         }
+    }
+
+    private func escape() {
+        if !drag.cancel() { finish() }
     }
 }
 
@@ -124,6 +139,7 @@ private struct RailCardHandle: View {
     let drag: RailCardDrag
     let focused: FocusState<StoryTileKind?>.Binding
     let place: (StoryTileKind, Int) -> Void
+    let escape: () -> Void
     @GestureState private var isPressed = false
     @Environment(\.haptics) private var haptics
 
@@ -146,6 +162,10 @@ private struct RailCardHandle: View {
             .help("Drag to move \(name)")
             .focusable()
             .focused(focused, equals: kind)
+            .onKeyPress(.escape) {
+                escape()
+                return .handled
+            }
             .onKeyPress(keys: [.upArrow, .downArrow]) { press in
                 let next = index + (press.key == .upArrow ? -1 : 1)
                 guard kinds.indices.contains(next), !drag.isHolding else { return .handled }
@@ -206,9 +226,9 @@ private struct RailCardHandle: View {
     }
 }
 
-@Observable private final class RailCardMotion {
-    var offset: CGFloat = 0
-    var isHeld = false
+@Observable final class RailCardMotion {
+    fileprivate(set) var offset: CGFloat = 0
+    fileprivate(set) var isHeld = false
 }
 
 private struct RailDropWell: View {
@@ -233,7 +253,7 @@ private struct RailDropWell: View {
 
 /// Untransformed SwiftUI frames supply the slots. AppKit supplies the
 /// pointer and scroll viewport in the same window even outside the rail.
-@MainActor @Observable private final class RailCardDrag {
+@MainActor @Observable final class RailCardDrag {
     private struct Held {
         let kind: StoryTileKind
         let grab: CGFloat
@@ -258,6 +278,10 @@ private struct RailDropWell: View {
 
     func position(of kind: StoryTileKind) -> RailCardMotion { positions[kind]! }
 
+    #if DAYBOOK_VERIFICATION
+    func measuredFrame(of kind: StoryTileKind) -> CGRect? { frames[kind] }
+    #endif
+
     func configure(_ kinds: [StoryTileKind], spacing: CGFloat) {
         self.kinds = kinds
         self.spacing = spacing
@@ -277,14 +301,22 @@ private struct RailDropWell: View {
     }
 
     func update(_ kind: StoryTileKind, travel: CGFloat) -> Bool {
-        guard cancelled != kind, let reference, let window = reference.window,
-              let frame = frames[kind] else { return false }
+        guard let point = pointerInWindow() else { return false }
+        return update(kind, at: point, travel: travel)
+    }
+
+    private func pointerInWindow() -> NSPoint? {
+        guard let window = reference?.window else { return nil }
         let event = NSApp.currentEvent
         let mouse: NSPoint? = event.flatMap { event in
             event.window == window && [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type)
                 ? event.locationInWindow : nil
         }
-        let point = mouse ?? window.mouseLocationOutsideOfEventStream
+        return mouse ?? window.mouseLocationOutsideOfEventStream
+    }
+
+    func update(_ kind: StoryTileKind, at point: NSPoint, travel: CGFloat) -> Bool {
+        guard cancelled != kind, let reference, let frame = frames[kind] else { return false }
         if held == nil {
             let grab = reference.convert(point, from: nil).y - travel - frame.minY
             held = Held(kind: kind, grab: grab, point: point)
@@ -299,7 +331,12 @@ private struct RailDropWell: View {
     }
 
     func drop(_ kind: StoryTileKind, travel: CGFloat, place: @escaping (Int) -> Void) {
-        guard held?.kind == kind, update(kind, travel: travel) else { return }
+        guard let point = pointerInWindow() else { return }
+        drop(kind, at: point, travel: travel, place: place)
+    }
+
+    func drop(_ kind: StoryTileKind, at point: NSPoint, travel: CGFloat, place: @escaping (Int) -> Void) {
+        guard held?.kind == kind, update(kind, at: point, travel: travel) else { return }
         // If release and a layout change arrive together, use the first
         // complete set of fresh frames to settle the card.
         completeDrop = place
@@ -438,3 +475,16 @@ private struct RailScrollReference: NSViewRepresentable {
         override var isFlipped: Bool { true }
     }
 }
+
+#if DAYBOOK_VERIFICATION
+private struct RailDragForVerificationKey: EnvironmentKey {
+    static let defaultValue: RailCardDrag? = nil
+}
+
+extension EnvironmentValues {
+    var railDragForVerification: RailCardDrag? {
+        get { self[RailDragForVerificationKey.self] }
+        set { self[RailDragForVerificationKey.self] = newValue }
+    }
+}
+#endif

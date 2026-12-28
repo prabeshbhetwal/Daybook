@@ -10,7 +10,6 @@ struct TimeOfDayChart: View {
     var height: CGFloat = 60.zoomed
     /// The chart's width, measured, so the icons appear only where they fit.
     @State private var width: CGFloat = 0
-    @Environment(\.colorSchemeContrast) private var contrast
     /// Narrow enough that eight columns still hold an app icon in a rail card.
     private static var gap: CGFloat { 6.zoomed }
 
@@ -33,38 +32,6 @@ struct TimeOfDayChart: View {
                 }
             }
             .frame(height: height, alignment: .bottom)
-            .background {
-                if let band = Self.bestHoursBand(bestHours) {
-                    bestHoursLayer(band) {
-                        RoundedRectangle(cornerRadius: Tokens.Radius.mark)
-                            .fill(StoryStyle.focus.opacity(contrast == .increased ? 0.23 : 0.13))
-                    }
-                }
-            }
-            .overlay {
-                if let band = Self.bestHoursBand(bestHours) {
-                    bestHoursLayer(band) {
-                        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.mark)
-                        shape.strokeBorder(StoryStyle.card.opacity(0.9), lineWidth: 2.zoomed)
-                            .overlay(shape.strokeBorder(
-                                StoryStyle.supportingInk,
-                                style: StrokeStyle(lineWidth: 1, dash: [3.zoomed, 2.zoomed])))
-                    }
-                }
-            }
-            .overlay(alignment: .top) {
-                if let bestHours, let band = Self.bestHoursBand(bestHours) {
-                    GeometryReader { proxy in
-                        let span = bandSpan(band, width: proxy.size.width)
-                        Color.clear.frame(width: span.upperBound - span.lowerBound)
-                            .contentShape(Rectangle())
-                            .offset(x: span.lowerBound)
-                            .help("Usual best hours · \(bestHours.title)")
-                    }
-                    .frame(height: 7.zoomed)
-                    .accessibilityHidden(true)
-                }
-            }
             .overlay(alignment: .bottom) { Rectangle().fill(Tokens.Colour.line).frame(height: 1) } // zoom: fixed
             if showsIcons {
                 HStack(spacing: Self.gap) {
@@ -87,7 +54,7 @@ struct TimeOfDayChart: View {
             }
             HStack(spacing: Self.gap) {
                 ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
-                    Color.clear.frame(height: 1).overlay(alignment: .leading) { // zoom: fixed
+                    Color.clear.frame(height: 14.zoomed).overlay(alignment: .leading) {
                         if index % 2 == 0 {
                             Text(DateFormats.hourLabel(block.start)).fixedSize()
                         }
@@ -99,18 +66,24 @@ struct TimeOfDayChart: View {
                     }
                 }
             }
-            .padding(.top, Tokens.Space.s)
             .font(Tokens.Typography.caption)
             .foregroundStyle(StoryStyle.supportingInk)
             .accessibilityHidden(true)
-            if let bestHours, Self.bestHoursBand(bestHours) != nil {
-                Label("Best hours · \(bestHours.title)", systemImage: "rectangle.dashed")
-                    .font(Tokens.Typography.caption)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(bestHours.sentence)
-                    .accessibilityLabel("Usual best hours, \(bestHours.title)")
-                    .accessibilityHint(DurationText.spoken(in: bestHours.sentence))
+            if let bestHours, let band = Self.bestHoursBand(bestHours) {
+                bestHoursBracket(band, window: bestHours)
+                HStack(spacing: Tokens.Space.xs) {
+                    bracket.frame(width: 12.zoomed, height: 5.zoomed)
+                        .accessibilityHidden(true)
+                    Text("Best hours · \(bestHours.title)")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
+                .padding(.top, Tokens.Space.xs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(bestHours.sentence)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Usual best hours, \(bestHours.title)")
+                .accessibilityHint(DurationText.spoken(in: bestHours.sentence))
             }
         }
         .background(GeometryReader { proxy in
@@ -128,16 +101,38 @@ struct TimeOfDayChart: View {
         return CGFloat(window.startHour) / 24 ..< CGFloat(window.endHour) / 24
     }
 
-    private func bestHoursLayer<Layer: View>(_ band: Range<CGFloat>,
-                                             @ViewBuilder layer: @escaping () -> Layer) -> some View {
+    private var bracket: some View {
+        HoursBracket().strokeBorder(StoryStyle.focus, lineWidth: 1.5.zoomed)
+    }
+
+    private func bestHoursBracket(_ band: Range<CGFloat>, window: WorkPatterns.FocusWindow) -> some View {
         GeometryReader { proxy in
             let span = bandSpan(band, width: proxy.size.width)
-            layer()
+            bracket
                 .frame(width: span.upperBound - span.lowerBound)
+                .contentShape(Rectangle())
                 .offset(x: span.lowerBound)
+                .help(window.sentence)
         }
-        .allowsHitTesting(false)
+        .frame(height: 7.zoomed)
         .accessibilityHidden(true)
+    }
+
+    private struct HoursBracket: InsettableShape {
+        var insetAmount: CGFloat = 0
+
+        func path(in rect: CGRect) -> Path {
+            let box = rect.insetBy(dx: insetAmount, dy: insetAmount)
+            guard box.width > 0, box.height > 0 else { return Path() }
+            var path = Path()
+            path.move(to: CGPoint(x: box.minX, y: box.minY))
+            path.addLine(to: CGPoint(x: box.minX, y: box.maxY))
+            path.addLine(to: CGPoint(x: box.maxX, y: box.maxY))
+            path.addLine(to: CGPoint(x: box.maxX, y: box.minY))
+            return path
+        }
+
+        func inset(by amount: CGFloat) -> Self { Self(insetAmount: insetAmount + amount) }
     }
 
     private func bandSpan(_ band: Range<CGFloat>, width: CGFloat) -> ClosedRange<CGFloat> {

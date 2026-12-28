@@ -561,7 +561,7 @@ struct StoryRail: View {
         let blocks = reading.blocks
         let window = store.isToday && day == nil ? bestHours : nil
         let details = window == nil ? [] : [
-            HelpEntry("Best hours", "The band marks the two hours with the most usual focus, based on your working days in Insights.")
+            HelpEntry("Best hours", "The bracket marks your usual two hours of strongest focus, based on your working days in Insights.")
         ]
         return StoryTile(title: "Time of day", trailing: day.map { Tokens.dayLabel($0) },
                          info: TimeOfDayChart.help + details) {

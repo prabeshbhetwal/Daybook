@@ -80,13 +80,24 @@ struct StoryAppDetail: View {
             HStack(spacing: Tokens.Space.s) {
                 AppIcon(bundleID: bundleID, size: 28.zoomed, appName: appName)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
-                    Text(appName).font(Tokens.Typography.heading)
-                        .accessibilityAddTraits(.isHeader)
+                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                        Text(appName)
+                            .lineLimit(1)
+                            .help(appName)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                        if let reading, !reading.visits.isEmpty {
+                            Text(durations: Tokens.preciseDuration(reading.total))
+                                .monospacedDigit()
+                                .fixedSize()
+                                .accessibilityLabel("Total recorded use, \(Tokens.spent(reading.total))")
+                        }
+                    }
+                    .font(Tokens.Typography.heading)
                     Text("\(Tokens.longDate(date)) · \(purpose.displayName)")
                         .font(Tokens.Typography.body)
                         .foregroundStyle(StoryStyle.supportingInk)
                 }
-                Spacer(minLength: Tokens.Space.s)
                 CloseButton(label: "Close app detail", help: "Close App Detail", action: onDismiss)
             }
             if let reading, !reading.visits.isEmpty {
@@ -126,10 +137,7 @@ struct StoryAppDetail: View {
     }
 
     private func dayStrip(_ reading: StoryAppDay) -> some View {
-        let calendar = Calendar.current
-        let midday = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: reading.bounds.start)
-            ?? reading.bounds.start.addingTimeInterval(reading.bounds.duration / 2)
-        return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             lane("App visits") { width in
                 ForEach(reading.visits) { visit in
                     Mark(interval: DateInterval(start: visit.start, end: visit.end), reading: reading,
@@ -144,10 +152,17 @@ struct StoryAppDetail: View {
             }
             GeometryReader { proxy in
                 ZStack(alignment: .topLeading) {
-                    Text("12am").fixedSize()
-                    Text("Noon").fixedSize()
-                        .position(x: proxy.size.width * reading.fraction(at: midday), y: proxy.size.height / 2)
-                    Text("12am").fixedSize().frame(maxWidth: .infinity, alignment: .trailing)
+                    ForEach(reading.ticks, id: \.self) { date in
+                        let label = hourLabel(date, in: reading)
+                        if date == reading.strip.start {
+                            Text(label).fixedSize()
+                        } else if date == reading.strip.end {
+                            Text(label).fixedSize().frame(maxWidth: .infinity, alignment: .trailing)
+                        } else {
+                            Text(label).fixedSize()
+                                .position(x: proxy.size.width * reading.fraction(at: date), y: proxy.size.height / 2)
+                        }
+                    }
                 }
             }
             .frame(height: 14.zoomed)
@@ -156,7 +171,21 @@ struct StoryAppDetail: View {
             .accessibilityHidden(true)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("App visits and focus sessions from midnight to midnight")
+        .accessibilityLabel("App visits and focus sessions, \(Tokens.timeRange(reading.strip.start, reading.strip.end))")
+    }
+
+    private func hourLabel(_ date: Date, in reading: StoryAppDay) -> String {
+        let calendar = Calendar.current
+        let minute = calendar.component(.minute, from: date)
+        let clock = minute == 0 ? DateFormats.hourLabel(date) : DateFormats.clockTime(date)
+        let zone = calendar.timeZone
+        let repeats = reading.ticks.contains {
+            $0 != date && calendar.isDate($0, inSameDayAs: date)
+                && calendar.component(.hour, from: $0) == calendar.component(.hour, from: date)
+                && calendar.component(.minute, from: $0) == minute
+                && zone.secondsFromGMT(for: $0) != zone.secondsFromGMT(for: date)
+        }
+        return repeats ? clock + (zone.abbreviation(for: date).map { " " + $0 } ?? "") : clock
     }
 
     private func lane<Marks: View>(_ label: String, @ViewBuilder marks: @escaping (CGFloat) -> Marks) -> some View {
@@ -188,7 +217,7 @@ struct StoryAppDetail: View {
             let start = width * reading.fraction(at: interval.start)
             let end = width * reading.fraction(at: interval.end)
             let shape = RoundedRectangle(cornerRadius: Tokens.Radius.bar)
-            let range = Tokens.timeRange(interval.start, interval.end)
+            let range = timeRange
             return Group {
                 if outlined {
                     shape.fill(ink.opacity(0.12))
@@ -203,6 +232,17 @@ struct StoryAppDetail: View {
             .help("\(title) · \(range)")
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(title), \(range)")
+        }
+
+        private var timeRange: String {
+            if reading.bounds.duration == 24 * 3_600 {
+                return Tokens.timeRange(interval.start, interval.end)
+            }
+            let zone = TimeZone.current
+            func label(_ date: Date) -> String {
+                DateFormats.clockTime(date) + (zone.abbreviation(for: date).map { " " + $0 } ?? "")
+            }
+            return "\(label(interval.start)) – \(label(interval.end))"
         }
     }
 
