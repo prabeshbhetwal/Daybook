@@ -4,10 +4,19 @@ private struct StoryStartsArrangingCardsKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct StoryShowsHeldCardKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     var storyStartsArrangingCards: Bool {
         get { self[StoryStartsArrangingCardsKey.self] }
         set { self[StoryStartsArrangingCardsKey.self] = newValue }
+    }
+
+    var storyShowsHeldCard: Bool {
+        get { self[StoryShowsHeldCardKey.self] }
+        set { self[StoryShowsHeldCardKey.self] = newValue }
     }
 }
 
@@ -72,7 +81,7 @@ struct StoryRail: View {
     /// What the briefing says of yesterday, held here and built again only when their
     /// cause changes: the rail redraws every second with the store.
     @State private var noteOffers = TodayNoteOffers()
-    /// The briefing's strongest focus window, read again only when the
+    /// The strongest focus window, read again only when the
     /// evidence changes.
     @State private var bestHours: WorkPatterns.FocusWindow?
     @Environment(\.storyStartsArrangingCards) private var startsArrangingCards
@@ -106,14 +115,11 @@ struct StoryRail: View {
                 cardsHeader(shownTiles)
             }
             // Cards are arranged on the dashboard; History shows them in that order.
-            if arrangement.isArranging {
-                RailArrangeList(kinds: shownTiles, title: cardTitle,
-                                place: { place($0, at: $1) }, finish: finishArranging)
-                    .transition(.opacity)
-            } else {
-                ForEach(shownTiles, id: \.self) { kind in
-                    restingTile(kind, canArrange: day == nil && shownTiles.count > 1, evidence: evidence)
-                }
+            RailArrangeList(kinds: shownTiles, spacing: StoryStyle.railSpacing(for: density),
+                            isEditing: arrangement.isArranging, canEdit: day == nil && shownTiles.count > 1,
+                            title: cardTitle, place: { place($0, at: $1) },
+                            begin: beginArranging, finish: finishArranging) { kind in
+                tile(kind, evidence: evidence).coachAnchor(Self.coachAnchor(for: kind))
             }
         }
         .padding(StoryStyle.railInsets(for: density))
@@ -136,35 +142,32 @@ struct StoryRail: View {
     }
 
     /// Names the cards and holds the control that puts them in order. It sits
-    /// above them, so it does not move away as they grow, and Done is where
-    /// Arrange Cards was.
+    /// above them, so it does not move away as they grow.
     private func cardsHeader(_ shownTiles: [StoryTileKind]) -> some View {
-        HStack(spacing: Tokens.Space.m) {
-            Text(arrangement.isArranging ? "Arrange cards" : "At a glance")
+        let editing = arrangement.isArranging
+        return HStack(spacing: Tokens.Space.m) {
+            Text("At a glance")
                 .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
-            if arrangement.isArranging {
-                if arrangement.order != StoryTileKind.allCases {
-                    Button("Reset") { resetOrder() }
-                        .buttonStyle(StoryLinkStyle())
-                        .help("Restore the default card order")
-                        .accessibilityLabel("Reset card order")
-                }
-                Button("Done", action: finishArranging)
-                    .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
-                    .help("Done arranging (Esc)")
-                    .accessibilityLabel("Done arranging cards")
-            } else if shownTiles.count > 1 {
-                Button("Arrange Cards", action: beginArranging)
+            if editing {
+                Button("Reset") { resetOrder() }
                     .buttonStyle(StoryLinkStyle())
-                    .help("Put these cards in any order")
+                    .help("Restore the default card order")
+                    .accessibilityLabel("Reset card order")
+                    .disabled(shownTiles == StoryTileKind.allCases.filter(shownTiles.contains))
+            }
+            if shownTiles.count > 1 {
+                IconButton(systemImage: editing ? "checkmark" : "pencil",
+                           help: editing ? "Done" : "Edit cards", prominent: editing,
+                           action: editing ? finishArranging : beginArranging)
             }
         }
         .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
     }
 
     private func beginArranging() {
+        selectedApp.text = ""
         arrangement.synchronise(settings.storyTileOrder)
         withAnimation(Tokens.Motion.animation(Tokens.Motion.swap, reduceMotion: reduceMotion)) {
             arrangement.begin()
@@ -174,18 +177,6 @@ struct StoryRail: View {
     private func finishArranging() {
         withAnimation(Tokens.Motion.animation(Tokens.Motion.swap, reduceMotion: reduceMotion)) {
             arrangement.finish()
-        }
-    }
-
-    @ViewBuilder private func restingTile(_ kind: StoryTileKind, canArrange: Bool,
-                                          evidence: StoryUsageBreakdown) -> some View {
-        let content = tile(kind, evidence: evidence).coachAnchor(Self.coachAnchor(for: kind))
-        if canArrange {
-            content
-                .contextMenu { Button("Arrange Cards", action: beginArranging) }
-                .accessibilityActions { Button("Arrange Cards", action: beginArranging) }
-        } else {
-            content
         }
     }
 
@@ -568,8 +559,12 @@ struct StoryRail: View {
     /// not say when someone was most productive.
     private var rhythmTile: some View {
         let blocks = reading.blocks
+        let window = store.isToday && day == nil ? bestHours : nil
+        let details = window == nil ? [] : [
+            HelpEntry("Best hours", "The bracket marks your usual two hours of strongest focus, based on your working days in Insights.")
+        ]
         return StoryTile(title: "Time of day", trailing: day.map { Tokens.dayLabel($0) },
-                         info: TimeOfDayChart.help) {
+                         info: TimeOfDayChart.help + details) {
             if let headline = TimeOfDayChart.headline(blocks) {
                 VStack(alignment: .leading, spacing: 2.zoomed) {
                     Text(headline)
@@ -584,7 +579,7 @@ struct StoryRail: View {
                     }
                 }
             }
-            TimeOfDayChart(blocks: blocks)
+            TimeOfDayChart(blocks: blocks, bestHours: window)
         }
     }
 
@@ -596,6 +591,7 @@ struct StoryRail: View {
         // counts it; the archive alone left today's dot empty mid-session.
         let today = store.todayTotal
         let todayCounts = today >= minimum
+        let todayDate = store.now()
         let past = store.streakDays().dropLast()
         let minimumText = Tokens.preciseDuration(minimum)
         return StoryTile(title: "Focus streak",
@@ -610,24 +606,21 @@ struct StoryRail: View {
                                                                       dots: past.count + 1)
                                              ? " Showing the last \(past.count + 1) days." : ""))]) {
             HStack(spacing: 3.zoomed) {
-                ForEach(Array(past.enumerated()), id: \.offset) { _, entry in
-                    streakDot(filled: entry.met ? 1 : 0)
-                        .help("\(Tokens.dayLabel(entry.day)) · \(entry.met ? "Met \(minimumText) minimum" : "Under \(minimumText) minimum")")
+                ForEach(Array(past), id: \.day) { entry in
+                    streakDot(filled: entry.met ? 1 : 0,
+                              label: StoryRailFigures.streakDayLabel(entry.day, met: entry.met, minimum: minimum))
                 }
-                streakDot(filled: min(1, today / max(1, minimum)), isToday: true)
-                    .help("Today · \(Tokens.preciseDuration(today)) of \(minimumText) minimum")
+                streakDot(filled: todayCounts ? 1 : min(1, today / max(1, minimum)), isToday: true,
+                          label: StoryRailFigures.streakDayLabel(todayDate, met: todayCounts,
+                                                                minimum: minimum, currentFocus: today))
             }
-            // The strip's news is which days met the minimum; the streak
-            // length is already the card's trailing figure.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Days met")
-            .accessibilityValue("\(past.filter(\.met).count + (todayCounts ? 1 : 0)) of the last \(past.count + 1)"
-                                + (todayCounts ? ", today included" : ", today still open"))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Recent streak days")
             if let first = past.first {
                 HStack {
                     Text(Tokens.dayLabel(first.day))
                     Spacer(minLength: Tokens.Space.xs)
-                    Text("Today")
+                    Text(todayCounts ? "Today" : "Today · still open")
                 }
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(StoryStyle.supportingInk)
@@ -657,7 +650,7 @@ struct StoryRail: View {
     /// One day of the streak. A counted day is filled and ticked, so it reads
     /// without colour; today is outlined and fills as focus accrues, so an
     /// unfinished today never looks like a missed day.
-    private func streakDot(filled: Double, isToday: Bool = false) -> some View {
+    private func streakDot(filled: Double, isToday: Bool = false, label: String) -> some View {
         let shape = Capsule(style: .continuous)
         return shape.fill(isToday ? Tokens.Colour.elevated : StoryStyle.emptyMark)
             .overlay(alignment: .leading) {
@@ -675,6 +668,10 @@ struct StoryRail: View {
             .overlay { if isToday { shape.strokeBorder(Tokens.Colour.focus, lineWidth: 1.5.zoomed) } }
             .clipShape(shape)
             .frame(height: 12.zoomed)
+            .contentShape(Rectangle())
+            .help(label)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(DurationText.spoken(in: label))
     }
 }
 

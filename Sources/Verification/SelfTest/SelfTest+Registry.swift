@@ -336,6 +336,8 @@ extension SelfTest {
             + GoalCategoryChangeChecks.tests
             + AwardEarningChecks.tests
             + StoryAgentTimelineChecks.tests
+            + StoryPanelChecks.tests
+            + RailDragWindowChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

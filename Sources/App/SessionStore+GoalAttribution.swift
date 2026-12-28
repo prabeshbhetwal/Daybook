@@ -11,6 +11,14 @@ struct GoalReading {
     let sources: [GoalSource]
     let hasOverlap: Bool
     let hasUsageArchive: Bool
+
+    var sourcesByCredit: [GoalSource] {
+        sources.sorted { left, right in
+            if hasUsageArchive, left.credited != right.credited { return left.credited > right.credited }
+            if left.session.start != right.session.start { return left.session.start > right.session.start }
+            return left.id.uuidString < right.id.uuidString
+        }
+    }
 }
 
 extension SessionStore {

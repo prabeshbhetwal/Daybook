@@ -20,7 +20,16 @@ extension Snapshotter {
             return FixtureFactory.store(for: .firstRun)
         case .storyArrangeCards, .storyBriefing:
             let store = FixtureFactory.storyInteractionStore(for: .storyLive)
-            if scenario == .storyBriefing { seedWorkPatterns(in: store, sparse: false) }
+            seedWorkPatterns(in: store, sparse: false)
+            if scenario == .storyArrangeCards { seedOpenStreak(in: store) }
+            return store
+        case .storyArrangeHeld:
+            let store = FixtureFactory.storyInteractionStore(for: .storyLive)
+            _ = store.startPomodoro()
+            return store
+        case .storyGoalDetail, .storyAppDetail:
+            let store = FixtureFactory.storyInteractionStore(for: scenario)
+            if scenario == .storyGoalDetail { seedAgentCredit(in: store) }
             return store
         case .projects:
             let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
@@ -49,6 +58,30 @@ extension Snapshotter {
             store.setDashboardVisible(true)
             return store
         }
+    }
+
+    private static func seedOpenStreak(in store: SessionStore) {
+        let calendar = store.periodCalendar
+        let today = calendar.startOfDay(for: store.now())
+        guard let previous = calendar.date(byAdding: .day, value: -1, to: today),
+              let start = calendar.date(bySettingHour: 15, minute: 30, second: 0, of: previous),
+              let end = calendar.date(bySettingHour: 21, minute: 0, second: 0, of: previous) else { return }
+        store.engine.store.streakMinimum = 5 * 3_600
+        store.engine.archive.append(SessionRecord(name: "Prepare the first map proof", workType: .deepWork,
+                                                  start: start, end: end, workSeconds: end.timeIntervalSince(start)))
+        store.refresh()
+    }
+
+    private static func seedAgentCredit(in store: SessionStore) {
+        let calendar = store.periodCalendar
+        guard let start = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: store.now()) else { return }
+        let end = start.addingTimeInterval(9 * 60)
+        store.engine.store.agentQuietPolicy = .countAsWork
+        let agent = AgentSpan(start: start, end: end, since: start, app: "com.apple.Terminal")
+        store.engine.archive.append(SessionRecord(name: "Run the parser checks", workType: .deepWork,
+                                                  start: start, end: end, workSeconds: end.timeIntervalSince(start),
+                                                  pausedSpans: [], agentSpans: [agent]))
+        store.refresh()
     }
 
     private static func workPatternsStore(sparse: Bool) -> SessionStore {

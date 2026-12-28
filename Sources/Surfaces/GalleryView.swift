@@ -282,7 +282,10 @@ enum FixtureFactory {
                 detectedApp: "us.zoom.xos"))
             use("us.zoom.xos", "Zoom", from: time(11, 5), to: time(11, 40))
         }
-        if scenario == .storyLive || scenario == .storyDecision {
+        if scenario == .storyAppDetail {
+            use(xcode, "Xcode", from: time(7, 35), to: time(8))
+        }
+        if [.storyLive, .storyDecision, .storyGoalDetail, .storyAppDetail].contains(scenario) {
             archive.append(SessionRecord(name: "Lunch", workType: .breakTime,
                 start: time(12, 10), end: time(13), workSeconds: 50 * 60))
             clock.value = scenario == .storyDecision ? time(13) : time(14, 41)

@@ -6,6 +6,7 @@ import SwiftUI
 /// mark; the headline above it says when focus peaked.
 struct TimeOfDayChart: View {
     let blocks: [RhythmBlock]
+    var bestHours: WorkPatterns.FocusWindow?
     var height: CGFloat = 60.zoomed
     /// The chart's width, measured, so the icons appear only where they fit.
     @State private var width: CGFloat = 0
@@ -53,7 +54,7 @@ struct TimeOfDayChart: View {
             }
             HStack(spacing: Self.gap) {
                 ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
-                    Color.clear.frame(height: 1).overlay(alignment: .leading) { // zoom: fixed
+                    Color.clear.frame(height: 14.zoomed).overlay(alignment: .leading) {
                         if index % 2 == 0 {
                             Text(DateFormats.hourLabel(block.start)).fixedSize()
                         }
@@ -65,10 +66,25 @@ struct TimeOfDayChart: View {
                     }
                 }
             }
-            .padding(.top, Tokens.Space.s)
             .font(Tokens.Typography.caption)
             .foregroundStyle(StoryStyle.supportingInk)
             .accessibilityHidden(true)
+            if let bestHours, let band = Self.bestHoursBand(bestHours) {
+                bestHoursBracket(band, window: bestHours)
+                HStack(spacing: Tokens.Space.xs) {
+                    bracket.frame(width: 12.zoomed, height: 5.zoomed)
+                        .accessibilityHidden(true)
+                    Text("Best hours · \(bestHours.title)")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                }
+                .padding(.top, Tokens.Space.xs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(bestHours.sentence)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Usual best hours, \(bestHours.title)")
+                .accessibilityHint(DurationText.spoken(in: bestHours.sentence))
+            }
         }
         .background(GeometryReader { proxy in
             Color.clear
@@ -77,6 +93,53 @@ struct TimeOfDayChart: View {
         })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Focus and app use by time of day")
+    }
+
+    static func bestHoursBand(_ window: WorkPatterns.FocusWindow?) -> Range<CGFloat>? {
+        guard let window, window.startHour >= 0, window.endHour <= 24,
+              window.startHour < window.endHour else { return nil }
+        return CGFloat(window.startHour) / 24 ..< CGFloat(window.endHour) / 24
+    }
+
+    private var bracket: some View {
+        HoursBracket().strokeBorder(StoryStyle.focus, lineWidth: 1.5.zoomed)
+    }
+
+    private func bestHoursBracket(_ band: Range<CGFloat>, window: WorkPatterns.FocusWindow) -> some View {
+        GeometryReader { proxy in
+            let span = bandSpan(band, width: proxy.size.width)
+            bracket
+                .frame(width: span.upperBound - span.lowerBound)
+                .contentShape(Rectangle())
+                .offset(x: span.lowerBound)
+                .help(window.sentence)
+        }
+        .frame(height: 7.zoomed)
+        .accessibilityHidden(true)
+    }
+
+    private struct HoursBracket: InsettableShape {
+        var insetAmount: CGFloat = 0
+
+        func path(in rect: CGRect) -> Path {
+            let box = rect.insetBy(dx: insetAmount, dy: insetAmount)
+            guard box.width > 0, box.height > 0 else { return Path() }
+            var path = Path()
+            path.move(to: CGPoint(x: box.minX, y: box.minY))
+            path.addLine(to: CGPoint(x: box.minX, y: box.maxY))
+            path.addLine(to: CGPoint(x: box.maxX, y: box.maxY))
+            path.addLine(to: CGPoint(x: box.maxX, y: box.minY))
+            return path
+        }
+
+        func inset(by amount: CGFloat) -> Self { Self(insetAmount: insetAmount + amount) }
+    }
+
+    private func bandSpan(_ band: Range<CGFloat>, width: CGFloat) -> ClosedRange<CGFloat> {
+        let pitch = width + Self.gap
+        let lower = min(width, max(0, pitch * band.lowerBound - Self.gap / 2))
+        let upper = min(width, pitch * band.upperBound - Self.gap / 2)
+        return lower...max(lower, upper)
     }
 
     @ViewBuilder private func column(_ block: RhythmBlock) -> some View {

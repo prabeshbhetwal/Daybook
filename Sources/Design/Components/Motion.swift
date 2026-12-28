@@ -22,12 +22,13 @@ private struct PressableLabel<Label: View>: View {
     @StateObject private var hovered = BoolBox()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.railEditingCards) private var editingCards
 
     var body: some View {
         label
             // A hover lifts a filled control a shade; a press settles it.
             .brightness(!enabled ? 0 : pressed ? -0.08 : (hovers && hovered.value) ? 0.05 : 0)
-            .opacity(enabled ? 1 : 0.45)
+            .opacity(enabled || editingCards ? 1 : 0.45)
             .scaleEffect(pressed && enabled && !reduceMotion ? 0.96 : 1)
             // Down is instant; up is the spring. The click is over before a
             // symmetric ease could show anything.

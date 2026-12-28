@@ -17,26 +17,19 @@ enum StoryTileKind: String, CaseIterable, Codable {
         }
     }
 
-    /// The mark beside the name while the cards are being arranged.
-    var symbolName: String {
-        switch self {
-        case .focus: return "target"
-        case .pomodoro: return "timer"
-        case .mac: return "laptopcomputer"
-        case .apps: return "square.grid.2x2"
-        case .rhythm: return "clock"
-        case .streak: return "flame"
+    /// Frames are in stored order and exclude any drag offsets. A card trades
+    /// places when its leading edge crosses the midpoint of the next card.
+    static func landing(from start: Int, top: CGFloat, frames: [CGRect]) -> Int {
+        guard frames.indices.contains(start), top.isFinite else { return start }
+        let held = frames[start]
+        var place = start
+        if top < held.minY {
+            while place > 0 && top < frames[place - 1].midY { place -= 1 }
+        } else {
+            let bottom = top + held.height
+            while place < frames.count - 1 && bottom > frames[place + 1].midY { place += 1 }
         }
-    }
-
-    /// The place a card picked up at `start` would take if it were let go
-    /// `offset` further down a list whose places are `stride` apart. A card
-    /// changes places once it covers more than half of its neighbour.
-    static func landing(from start: Int, offset: Double, stride: Double, count: Int) -> Int {
-        guard count > 0, stride > 0, offset.isFinite else { return start }
-        let reach = Double(count)
-        let moved = Int(min(reach, max(-reach, offset / stride)).rounded())
-        return min(count - 1, max(0, start + moved))
+        return place
     }
 
     /// Repairs a stored order into a complete, duplicate-free one. A stored

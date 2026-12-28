@@ -20,6 +20,89 @@ struct StoryAppEvidence: Equatable {
     }
 }
 
+/// A day strip keeps the original visits and the observed session intervals.
+/// The share uses their unions, so duplicate or overlapping intervals do not
+/// make any second of app use count twice.
+struct StoryAppDay {
+    let bounds: DateInterval
+    let visits: [AppUsageSession]
+    let focus: [DateInterval]
+    let shareInFocus: Double?
+    let total: TimeInterval
+    let strip: DateInterval
+    let ticks: [Date]
+
+    var longestVisit: TimeInterval? { visits.map(\.seconds).max() }
+
+    init(bounds: DateInterval, evidence: StoryAppEvidence, focus: [DateInterval], calendar: Calendar = .current) {
+        self.bounds = bounds
+        visits = evidence.visits
+        total = evidence.total
+        let focused = AgentLane.merged(focus)
+        self.focus = focused
+        let usage = AgentLane.merged(visits.map { DateInterval(start: $0.start, end: $0.end) })
+        let distinctUsage = usage.reduce(0) { $0 + $1.duration }
+        let during = usage.reduce(0) { sum, visit in
+            sum + HistoryAppLens.split(visit, by: focused).inside.reduce(0) { $0 + $1.duration }
+        }
+        shareInFocus = distinctUsage > 0 ? min(1, during / distinctUsage) : nil
+
+        let intervals = usage + focused
+        let strip = Self.stripBounds(for: intervals, within: bounds, calendar: calendar)
+        self.strip = strip
+        ticks = Self.axisTicks(in: strip, calendar: calendar)
+    }
+
+    func fraction(at date: Date) -> CGFloat {
+        guard strip.duration > 0 else { return 0 }
+        return min(1, max(0, date.timeIntervalSince(strip.start) / strip.duration))
+    }
+
+    private static func stripBounds(for intervals: [DateInterval], within day: DateInterval,
+                                    calendar: Calendar) -> DateInterval {
+        guard let first = intervals.map(\.start).min(), let last = intervals.map(\.end).max() else { return day }
+        var start = max(day.start, calendar.dateInterval(of: .hour, for: first)?.start ?? first)
+        let lastHour = calendar.dateInterval(of: .hour, for: last)
+        var end = min(day.end, lastHour?.start == last ? last : lastHour?.end ?? last)
+        let minimum = min(day.duration, 4 * 3_600)
+        var extendStart = true
+        while end.timeIntervalSince(start) < minimum {
+            // Alternate the extra hours so a short burst leaves space on
+            // both sides, except when midnight is already an edge.
+            if start > day.start, extendStart || end == day.end {
+                let previous = start.addingTimeInterval(-1)
+                start = max(day.start, calendar.dateInterval(of: .hour, for: previous)?.start
+                            ?? start.addingTimeInterval(-3_600))
+            } else if end < day.end {
+                end = min(day.end, nextHour(after: end, calendar: calendar))
+            } else {
+                break
+            }
+            extendStart.toggle()
+        }
+        return DateInterval(start: start, end: max(start, end))
+    }
+
+    private static func nextHour(after date: Date, calendar: Calendar) -> Date {
+        if let end = calendar.dateInterval(of: .hour, for: date)?.end, end > date { return end }
+        return date.addingTimeInterval(3_600)
+    }
+
+    private static func axisTicks(in strip: DateInterval, calendar: Calendar) -> [Date] {
+        var hours = [strip.start]
+        var next = nextHour(after: strip.start, calendar: calendar)
+        while next < strip.end {
+            hours.append(next)
+            next = nextHour(after: next, calendar: calendar)
+        }
+        if strip.end > strip.start { hours.append(strip.end) }
+        let last = hours.count - 1
+        let divisions = min(last, min(4, max(2, last / 2)))
+        guard divisions > 0 else { return hours }
+        return (0...divisions).map { hours[Int((Double($0 * last) / Double(divisions)).rounded())] }
+    }
+}
+
 extension SessionStore {
     var storyMoments: [StoryMoment] {
         storyMoments(on: selectedDay)

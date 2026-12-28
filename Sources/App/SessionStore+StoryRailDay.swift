@@ -17,6 +17,15 @@ struct StoryRailDay: Equatable {
 }
 
 extension SessionStore {
+    func storyAppDay(for bundleID: String, on day: Date) -> StoryAppDay? {
+        guard let bounds = Calendar.current.dateInterval(of: .day, for: day) else { return nil }
+        let focus = activeIntervals(of: engine.archive.records(on: day).filter(\.countsAsFocus),
+                                    running: engine.activeCountsAsFocus ? storyRunningSpan : nil,
+                                    within: bounds)
+        return StoryAppDay(bounds: bounds, evidence: storyAppEvidence(for: bundleID, period: nil, day: day),
+                           focus: focus)
+    }
+
     /// One day's rail figures, cached until the evidence changes (and, for
     /// today or any day the running session reaches into, until the minute
     /// turns over: yesterday's goal counts a session still open past midnight,

@@ -23,6 +23,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
 
     case workPatterns, workPatternsDetails, workPatternsSparse, dailyReview, projects, agentHistory, syncAndSharing
     case storyArrangeCards, storyBriefing, workPatternsEmpty, historyRail
+    case storyArrangeHeld, storyGoalDetail, storyAppDetail
 
     var id: String { rawValue }
 
@@ -36,6 +37,9 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .agentHistory: return "Agent History — recorded work"
         case .syncAndSharing: return "Settings — Sync and Sharing"
         case .storyArrangeCards: return "Story — arranging cards"
+        case .storyArrangeHeld: return "Story — a card held while arranging"
+        case .storyGoalDetail: return "Story — what counted towards the goal"
+        case .storyAppDetail: return "Story — an app’s visits over the day"
         case .storyBriefing: return "Today — briefing and cards"
         case .workPatternsEmpty: return "Insights — no focus recorded"
         case .historyRail: return "History — a selected day's cards"
@@ -190,7 +194,8 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
              .askPanelGoals, .reviewNotes, .storyShape, .storyMeeting, .storyLive, .storyAgents,
              .storyAgentsBusy, .storyAgentsBusyOpen, .storyDecision, .storyReport,
              .storyNameSuggestion, .storyNameSuggestionEarlier, .welcomeOpening, .welcomeStep,
-             .dailyReview, .projects, .agentHistory, .storyArrangeCards, .storyBriefing:
+             .dailyReview, .projects, .agentHistory, .storyArrangeCards, .storyBriefing,
+             .storyArrangeHeld, .storyGoalDetail, .storyAppDetail:
             return .story
         case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
@@ -226,6 +231,17 @@ enum SnapshotAppearance: String, CaseIterable, Hashable {
         case .dark: return .dark
         case .system: return .system
         }
+    }
+}
+
+private extension View {
+    func snapshotRailDetail() -> some View {
+        let shape = RoundedRectangle(cornerRadius: Tokens.Radius.nested)
+        return clipShape(shape)
+            .overlay(shape.strokeBorder(StoryStyle.line, lineWidth: 1))
+            .shadow(color: .black.opacity(0.2), radius: 12.zoomed, y: 5.zoomed)
+            .padding(.top, 110.zoomed)
+            .padding(.trailing, StoryLayout.railWidth + Tokens.Space.s)
     }
 }
 
@@ -416,14 +432,38 @@ enum Snapshotter {
                               navigation: navigation,
                               firstRun: coach(for: item.scenario),
                               presentsNativeSheets: false)
-            .snapshotAppearance(item.scenario == .awardsOLED ? .dark : item.appearance)
             .environment(\.storyEntryInitiallyOpen, item.scenario.opensStoryEntry)
             .environment(\.storyAgentGroupsInitiallyOpen, item.scenario == .storyAgentsBusyOpen)
-            .environment(\.storyStartsArrangingCards, item.scenario == .storyArrangeCards)
+            .environment(\.storyStartsArrangingCards, item.scenario == .storyArrangeCards || item.scenario == .storyArrangeHeld)
+            .environment(\.storyShowsHeldCard, item.scenario == .storyArrangeHeld)
             .environment(\.workPatternsScrollAnchor, item.scenario == .workPatternsDetails ? .bottom : nil)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .overlay(alignment: .topTrailing) {
+                storyRailDetail(for: item.scenario, store: store, navigation: navigation)
+            }
+            .snapshotAppearance(item.scenario == .awardsOLED ? .dark : item.appearance)
             .clipped()
             .background(Tokens.Colour.ground)
+    }
+
+    /// Still renders host the same contents as the native popovers next to
+    /// the rail. The capture window does not open a second native window.
+    @ViewBuilder private static func storyRailDetail(for scenario: SnapshotScenario, store: SessionStore,
+                                                     navigation: MainWindowModel) -> some View {
+        switch scenario {
+        case .storyGoalDetail:
+            if let reading = store.goalReading(on: store.selectedDay, includeSources: true) {
+                GoalExplanation(store: store, reading: reading, onSelectSession: {})
+                    .environment(\.openSessionReport) { navigation.openReport(for: $0) }
+                    .background(StoryStyle.card)
+                    .snapshotRailDetail()
+            }
+        case .storyAppDetail:
+            StoryAppDetail(store: store, bundleID: "com.apple.dt.Xcode", onDismiss: {})
+                .environment(\.openAppCategories) { navigation.openAppCategories(search: $0) }
+                .snapshotRailDetail()
+        default: EmptyView()
+        }
     }
 
     private static func focusPopover(
@@ -485,7 +525,8 @@ enum Snapshotter {
     static func store(for scenario: SnapshotScenario) -> SessionStore {
         switch scenario {
         case .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .projects, .agentHistory,
-             .syncAndSharing, .storyArrangeCards, .storyBriefing, .workPatternsEmpty:
+             .syncAndSharing, .storyArrangeCards, .storyArrangeHeld,
+             .storyGoalDetail, .storyAppDetail, .storyBriefing, .workPatternsEmpty:
             return workspaceStore(for: scenario)
         case .focusFirstRun:
             return FixtureFactory.store(for: .firstRun)
@@ -710,8 +751,10 @@ enum Snapshotter {
         let width: CGFloat = item.presentation == .minimum ? (980 + panel).zoomed : (1_160 + panel).zoomed
         let height: CGFloat
         switch item.scenario {
-        case .storyArrangeCards, .storyBriefing, .dailyReview, .historyRail:
+        case .storyBriefing, .dailyReview, .historyRail:
             return CGSize(width: width, height: 780.zoomed)
+        case .storyArrangeHeld, .storyGoalDetail, .storyAppDetail:
+            return CGSize(width: width, height: 900.zoomed)
         default: break
         }
         switch item.scenario.tab {
