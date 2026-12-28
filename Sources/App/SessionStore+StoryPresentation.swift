@@ -26,7 +26,7 @@ extension SessionStore {
     }
 
     func storyMoments(on day: Date, calendar: Calendar = .current,
-                      agentRuns: [AgentTimeline.Run]? = nil) -> [StoryMoment] {
+                      agentRuns: [AgentTimeline.Group]? = nil) -> [StoryMoment] {
         let bounds = calendar.dateInterval(of: .day, for: day)
         let runningIsOnDay = bounds.map { interval in
             engine.runningSpan.map { $0.end > interval.start && $0.start < interval.end } ?? false

@@ -6,6 +6,10 @@ enum StoryAgentTimelineChecks: CheckSuite {
         ("Connected runs split at session and day boundaries, and joined rows count only recorded time", outsideRuns),
         ("Waiting and uncertain agent work keep their place without a guessed duration", unknownEnds),
         ("Today reuses the agent projection through clock ticks and finished days refresh on agent evidence", projectionCache),
+        ("Nearby tools share a row and only confirmed working intervals add to its length", mixedTools),
+        ("Agent observations do not add gaps to the Mac timeline", gapCount),
+        ("Installed agent apps show their own icon and missing apps show the tool symbol", iconFallback),
+        ("A live second on a busy agent day reuses the agent timeline", busyDayTiming),
     ]
 
     private static let anchor = SelfTest.base
@@ -78,9 +82,10 @@ enum StoryAgentTimelineChecks: CheckSuite {
         let row = day.outside.first
         expect(day.outside.count == 1 && row?.start == at(120) && row?.end == at(120) && row?.duration == nil,
                "An uncertain end leaves one start mark with no duration, got \(day.outside)", &problems)
-        expect(row?.storySpoken.contains("End unknown") == true && row?.tool.name == "Cursor"
-               && row?.storySpoken.contains("private") == false && row?.id.contains("private") == false,
-               "The spoken row names the tool and uncertainty without private labels, got \(row?.storySpoken ?? "")", &problems)
+        let spoken = row?.runs.first?.storySpoken ?? ""
+        expect(spoken.contains("did not observe the end") && row?.tools.first?.name == "Cursor"
+               && !spoken.contains("private") && row?.id.contains("private") == false,
+               "The spoken row names the tool and uncertainty without private labels, got \(spoken)", &problems)
         let parallel = AgentTimeline.runs([unknown, work(120, 160, tool: tool)])
         expect(parallel.count == 2 && parallel.compactMap(\.duration) == [40],
                "A confirmed parallel run cannot give an uncertain run an end, got \(parallel)", &problems)
@@ -118,11 +123,11 @@ enum StoryAgentTimelineChecks: CheckSuite {
             store.attach(agentActivity: model)
             _ = store.storyDayProjection(on: today, calendar: calendar)
             model.noteWorkOutsideSession(ping: nil, t3Working: true, recording: true, at: clock.value)
-            let liveOutside = store.storyDayProjection(on: today, calendar: calendar).chronology.compactMap { item -> AgentTimeline.Run? in
+            let liveOutside = store.storyDayProjection(on: today, calendar: calendar).chronology.compactMap { item -> AgentTimeline.Group? in
                 if case .moment(.agent(let run)) = item { return run }
                 return nil
             }
-            expect(liveOutside.first?.ongoing == true && liveOutside.first?.duration == nil,
+            expect(liveOutside.first?.runs.first?.ongoing == true && liveOutside.first?.duration == nil,
                    "An open observed run appears before a length is known, got \(liveOutside)", &problems)
             model.noteWorkOutsideSession(ping: nil, t3Working: false, recording: false, at: clock.value)
             engine.start(workType: .deepWork, intent: "Check the parser")
@@ -169,6 +174,95 @@ enum StoryAgentTimelineChecks: CheckSuite {
             let cleared = store.storyDayProjection(on: yesterday, calendar: calendar)
             expect(cleared.chronology.isEmpty && store.historyTop().firstDay == today,
                    "Clearing agent evidence removes its cached row and day, got \(cleared.chronology.count) rows", &problems)
+            return problems
+        }
+    }
+
+    private static func mixedTools() -> [String] {
+        var problems: [String] = []
+        let unknown = AgentTimeline.Activity(tool: .init(adapterID: "antigravity"), kind: .working,
+                                             start: at(32), end: nil)
+        let wait = AgentTimeline.Activity(tool: .init(adapterID: "claude-code"), kind: .waiting(.approval),
+                                          start: at(40), end: at(44))
+        let activities = [work(10, 20), work(15, 25, tool: "cursor"),
+                          work(36, 41, tool: "gemini-cli"), wait, unknown, work(46, 50, tool: "codex-cli")]
+        let groups = AgentTimeline.groups(AgentTimeline.runs(activities), bridge: 12)
+        expect(groups.count == 1 && groups.first?.tools.count == 5,
+               "Three nearby ranges and their marks put all five tools in one row, got \(groups)", &problems)
+        expect(groups.first?.ranges == [interval(10, 25), interval(36, 41), interval(46, 50)]
+               && groups.first?.duration == 24,
+               "Overlap, unrecorded gaps, waits and the unknown end add no work, got \(groups.first?.ranges ?? [])", &problems)
+        expect(groups.first?.lanes.flatMap(\.marks).count == 2,
+               "The wait and the unknown start remain in their own lanes, got \(groups.first?.lanes ?? [])", &problems)
+        let separated = AgentTimeline.groups(AgentTimeline.runs(activities), bridge: 12, avoiding: [interval(29, 31)])
+        expect(separated.count == 2 && separated.first?.end == at(25),
+               "A session keeps the groups on its two sides apart, got \(separated)", &problems)
+        return problems
+    }
+
+    private static func gapCount() -> [String] {
+        var problems: [String] = []
+        let records = [
+            SessionRecord(name: "Read", workType: .deepWork, start: at(100), end: at(200), workSeconds: 100),
+            SessionRecord(name: "Write", workType: .deepWork, start: at(900), end: at(1_000), workSeconds: 100),
+        ]
+        let groups = AgentTimeline.groups(AgentTimeline.runs([work(310, 390), work(470, 560, tool: "cursor")]))
+        func gaps(with groups: [AgentTimeline.Group]) -> [DateInterval] {
+            StoryChronology.build(records: records, running: nil, usage: [], day: anchor,
+                                  now: at(1_100), agentRuns: groups).compactMap {
+                if case .unrecorded(let gap, _) = $0 { return gap }
+                return nil
+            }
+        }
+        let before = gaps(with: []), after = gaps(with: groups)
+        expect(before == [interval(200, 900)] && after == before,
+               "The same Mac recording has one gap regardless of agent activity, got \(before) and \(after)", &problems)
+        return problems
+    }
+
+    private static func iconFallback() -> [String] {
+        var problems: [String] = []
+        let codex = AgentTimeline.Tool(adapterID: "codex-cli")
+        let cursor = AgentTimeline.Tool(adapterID: "cursor")
+        let claude = AgentTimeline.Tool(adapterID: "claude-code")
+        expect(StoryAgentToolIcon.source(for: codex, available: { $0 == "com.openai.codex" }) == .app("com.openai.codex"),
+               "Codex uses its installed app icon", &problems)
+        expect(StoryAgentToolIcon.source(for: cursor, available: { _ in false }) == .symbol(cursor.symbol),
+               "A missing Cursor app uses its tool symbol", &problems)
+        expect(StoryAgentToolIcon.source(for: claude, available: { _ in true }) == .symbol(claude.symbol),
+               "Claude Code in a terminal keeps its own symbol", &problems)
+        expect(AgentTimeline.Tool.observed(in: "com.apple.Terminal") == nil,
+               "The terminal app cannot identify the tool being run in it", &problems)
+        return problems
+    }
+
+    private static func busyDayTiming() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let fixture = FixtureFactory.busyAgentTimeline(live: true)
+            let store = fixture.store
+            defer { try? FileManager.default.removeItem(at: fixture.directory) }
+            let day = Calendar.current.startOfDay(for: fixture.clock.value)
+            // Start from the same quiet input reading the next tick will see.
+            store.runTick()
+            let initial = store.storyAgentTimelineBuildCount
+            let start = ProcessInfo.processInfo.systemUptime
+            let projection = store.storyDayProjection(on: day)
+            let initialMS = (ProcessInfo.processInfo.systemUptime - start) * 1_000
+            let builds = store.storyAgentTimelineBuildCount
+            fixture.clock.advance(1)
+            let tick = ProcessInfo.processInfo.systemUptime
+            store.runTick()
+            _ = store.storyDayProjection(on: day)
+            let tickMS = (ProcessInfo.processInfo.systemUptime - tick) * 1_000
+            let rebuilds = store.storyAgentTimelineBuildCount - builds
+            print("STORY_AGENT_TIMING day_ms=\(initialMS) live_second_ms=\(tickMS) agent_builds=\(builds - initial) live_agent_builds=\(rebuilds)")
+            expect(projection.focusSessionCount == 4 && projection.chronology.contains(where: \.isLive)
+                   && store.agentWorkingItems.count == 2,
+                   "The measurement has four sessions and two working agents, got \(projection.focusSessionCount) and \(store.agentWorkingItems.count)",
+                   &problems)
+            expect(builds - initial == 1 && rebuilds == 0,
+                   "The first day builds once and the next live second reuses it, got \(builds - initial) and \(rebuilds)", &problems)
             return problems
         }
     }

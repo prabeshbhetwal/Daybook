@@ -4,6 +4,10 @@ private struct StoryEntryInitiallyOpenKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct StoryAgentGroupsInitiallyOpenKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private struct FocusExpandsEntryDetailsKey: EnvironmentKey {
     static let defaultValue = false
 }
@@ -80,6 +84,10 @@ struct DayStorySessionPresentation: Equatable {
 }
 
 extension EnvironmentValues {
+    var storyAgentGroupsInitiallyOpen: Bool {
+        get { self[StoryAgentGroupsInitiallyOpenKey.self] }
+        set { self[StoryAgentGroupsInitiallyOpenKey.self] = newValue }
+    }
     /// The session the sidebar describes, so the day can mark its cards.
     var pickedSessionThread: UUID? {
         get { self[PickedSessionThreadKey.self] }
@@ -120,6 +128,7 @@ struct DayStory: View {
     var onManageAppCategory: ((String) -> Void)? = nil
     @Environment(\.openAppCategories) private var openAppCategories
     @Environment(\.storyEntryInitiallyOpen) private var entryInitiallyOpen
+    @Environment(\.storyAgentGroupsInitiallyOpen) private var agentGroupsInitiallyOpen
     @Environment(\.focusExpandsEntryDetails) private var expandsDetails
     @Environment(\.focusShowsTimelineLabels) private var showsTimes
     @Environment(\.focusInterfaceDensity) private var density
@@ -388,7 +397,7 @@ struct DayStory: View {
                 case .agent(let run):
                     storyRow(time: run.start, tint: StoryStyle.supportingInk, dotSize: 5.zoomed,
                              isFirst: isFirst, isLast: isLast) {
-                        StoryAgentRunCard(run: run, isOpen: opened.ids.contains(item.id),
+                        StoryAgentGroupCard(group: run, isOpen: opened.ids.contains(item.id),
                                           onToggle: { toggle(item.id) })
                     }
                 case .appUse(let span, let seconds):
@@ -439,6 +448,11 @@ struct DayStory: View {
     /// appearance: an entry the reader then closes must stay closed.
     private func openInitialEntries() {
         guard opened.ids.isEmpty else { return }
+        if agentGroupsInitiallyOpen {
+            if let first = moments.first(where: { if case .agent = $0 { return true }; return false }) {
+                opened.ids.insert(first.id)
+            }
+        }
         let sessions = moments.compactMap { moment -> DaySession? in
             if case .entry(.session(let session)) = moment { return session }
             return nil
@@ -814,10 +828,9 @@ struct SessionEntryCard: View {
                         // The toolbar owns the live clock: a live card keeps the slot alone.
                         if let agentParticipation {
                             HStack(spacing: Tokens.Space.xs) {
-                                Image(systemName: agentParticipation.participant.symbol)
-                                    .font(Tokens.Typography.label)
-                                    .foregroundStyle(StoryStyle.supportingInk)
-                                    .help(agentParticipation.participant.title)
+                                StoryAgentIcons(tools: agentParticipation.participants,
+                                                showsPerson: agentParticipation.participant != .agent)
+                                    .help(agentParticipation.storyParticipants)
                                 rowDuration
                             }
                         } else {
@@ -985,7 +998,7 @@ struct SessionEntryCard: View {
                      : Tokens.timeRange(session.start, session.end))
         if let threadSummary { parts.append(threadSummary) }
         if let agentParticipation {
-            parts.append(agentParticipation.participant.title)
+            parts.append(agentParticipation.storyParticipants)
             if agentParticipation.tools.contains(where: { $0.kind.isWait }) { parts.append("Includes an agent wait") }
         }
         if liveStatus == nil { parts.append(Tokens.spent(session.worked)) }

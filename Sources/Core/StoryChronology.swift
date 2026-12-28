@@ -51,7 +51,7 @@ enum StoryMoment: Identifiable, Equatable {
     case machine(MachineEvent, resumed: Date?)
     /// Watching or listening outside a session (`LeisureBlock`): never focus and never a break.
     case leisure(LeisureBlock)
-    case agent(AgentTimeline.Run)
+    case agent(AgentTimeline.Group)
 
     var start: Date {
         switch self {
@@ -96,7 +96,7 @@ enum StoryChronology {
                       eventLogStart: Date? = nil, leisure: [LeisureBlock] = [], day: Date, now: Date,
                       calendar: Calendar = .current,
                       looseGapBridge: TimeInterval = FocusConstants.defaultLooseGapBridge,
-                      agentRuns: [AgentTimeline.Run] = []) -> [StoryMoment] {
+                      agentRuns: [AgentTimeline.Group] = []) -> [StoryMoment] {
         guard let bounds = calendar.dateInterval(of: .day, for: day) else { return [] }
         var entries = records.filter { $0.end > bounds.start && $0.start < bounds.end }
             .flatMap { record in
@@ -150,8 +150,9 @@ enum StoryChronology {
         // away classification. Tiny switch gaps and pauses already grouped into
         // a loose card are left implicit, not duplicated as separate gap rows.
         let keptRecorded = recorded.filter { $0.duration >= AppUsageConstants.minimumSegment }
-        let agentCoverage = agentRuns.filter { !$0.kind.isWait }.flatMap(\.ranges)
-        let coverage = merge(occupied + looseSpans + keptRecorded + agentCoverage)
+        // Agent observations are an overlay on the Mac's recording. They
+        // must not create new boundaries for its unrecorded-time rows.
+        let coverage = merge(occupied + looseSpans + keptRecorded)
         for pair in zip(coverage, coverage.dropFirst()) {
             if pair.1.start.timeIntervalSince(pair.0.end) >= 60 {
                 let gap = DateInterval(start: pair.0.end, end: pair.1.start)

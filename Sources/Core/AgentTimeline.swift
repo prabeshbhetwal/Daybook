@@ -28,20 +28,50 @@ enum AgentTimeline {
         let adapterID: String
 
         init(adapterID: String) {
-            self.adapterID = AgentAdapterRegistry.descriptor(for: adapterID)?.id
+            switch adapterID {
+            case "codex-app-server": self.adapterID = "codex-cli"
+            default: self.adapterID = AgentAdapterRegistry.descriptor(for: adapterID)?.id
                 ?? (AgentAdapterRegistry.isCustomAdapterID(adapterID) ? "custom" : "")
+            }
+        }
+
+        private init(knownID: String) {
+            adapterID = knownID
+        }
+
+        static func observed(in bundleID: String?) -> Self? {
+            switch bundleID {
+            case "com.openai.codex": return Self(knownID: "codex-cli")
+            case "com.anthropic.claudefordesktop": return Self(knownID: "claude-desktop")
+            case "com.todesktop.230313mzl4w4u92": return Self(knownID: "cursor")
+            case "com.google.antigravity": return Self(knownID: "antigravity")
+            case AgentPresence.t3CodeBundleID: return Self(knownID: "t3-code")
+            default: return nil
+            }
+        }
+
+        var bundleID: String? {
+            switch adapterID {
+            case "codex-cli": return "com.openai.codex"
+            case "claude-desktop": return "com.anthropic.claudefordesktop"
+            case "cursor": return "com.todesktop.230313mzl4w4u92"
+            case "antigravity": return "com.google.antigravity"
+            case "t3-code": return AgentPresence.t3CodeBundleID
+            default: return nil
+            }
         }
 
         var name: String {
             if adapterID == "custom" { return "Custom agent" }
+            if adapterID == "claude-desktop" { return "Claude" }
             return AgentAdapterRegistry.descriptor(for: adapterID)?.plainTitle ?? "Agent"
         }
 
         var symbol: String {
             switch adapterID {
             case "t3-code": return "square.stack.3d.up"
-            case "claude-code": return "sun.max"
-            case "codex-cli", "codex-app-server": return "terminal"
+            case "claude-code", "claude-desktop": return "sun.max"
+            case "codex-cli": return "terminal"
             case "gemini-cli", "antigravity": return "sparkles"
             case "cursor": return "cursorarrow.rays"
             case "opencode": return "chevron.left.forwardslash.chevron.right"
@@ -62,13 +92,6 @@ enum AgentTimeline {
             }
         }
 
-        var symbol: String {
-            switch self {
-            case .you: return "person"
-            case .both: return "person.badge.plus"
-            case .agent: return "cpu"
-            }
-        }
     }
 
     struct Participation: Equatable {
@@ -76,6 +99,7 @@ enum AgentTimeline {
         let you: [DateInterval]
         let agent: [DateInterval]
         let tools: [Run]
+        let participants: [Tool]
         let hasDeclaredWork: Bool
         let hasYou: Bool
 
@@ -108,9 +132,47 @@ enum AgentTimeline {
         let lane: [AgentSpan]
     }
 
+    struct Group: Identifiable, Equatable {
+        struct Lane: Identifiable, Equatable {
+            let tool: Tool
+            let work: [DateInterval]
+            let marks: [Run]
+            var id: Tool { tool }
+        }
+
+        let start: Date
+        let end: Date
+        let lanes: [Lane]
+        let runs: [Run]
+        let ranges: [DateInterval]
+        let duration: TimeInterval?
+
+        init(runs: [Run]) {
+            self.runs = runs
+            start = runs.map(\.start).min() ?? .distantPast
+            end = runs.map(\.end).max() ?? start
+            let working = runs.filter { !$0.kind.isWait }
+            ranges = AgentLane.merged((working.isEmpty ? runs : working).flatMap(\.ranges))
+            duration = ranges.isEmpty ? nil : ranges.reduce(0) { $0 + $1.duration }
+            lanes = AgentTimeline.orderedTools(runs.map(\.tool)).map { tool in
+                let evidence = runs.filter { $0.tool == tool }
+                return Lane(tool: tool,
+                            work: AgentLane.merged(evidence.filter { !$0.kind.isWait }.flatMap(\.ranges)),
+                            marks: evidence.filter { $0.kind.isWait || $0.ranges.isEmpty })
+            }
+        }
+
+        var id: String { "agent-group-\(start.timeIntervalSince1970)" }
+        var tools: [Tool] { lanes.map(\.tool) }
+    }
+
+    static func orderedTools(_ tools: [Tool]) -> [Tool] {
+        Set(tools).sorted { ($0.name, $0.adapterID) < ($1.name, $1.adapterID) }
+    }
+
     struct Day: Equatable {
         var sessions: [UUID: Participation] = [:]
-        var outside: [Run] = []
+        var outside: [Group] = []
     }
 
     static func day(in bounds: DateInterval, sessions: [Session], activity: [Activity]) -> Day {
@@ -133,7 +195,7 @@ enum AgentTimeline {
                 result.sessions[session.id] = detail
             }
         }
-        result.outside = runs(remaining, bridge: AgentPresence.window, avoiding: sessions.map(\.bounds))
+        result.outside = groups(runs(remaining), avoiding: sessions.map(\.bounds))
         return result
     }
 
@@ -146,10 +208,20 @@ enum AgentTimeline {
             $0.intersection(with: session.bounds).flatMap { $0.duration > 0 ? $0 : nil }
         }))
         let agent = confirmedWork(lane: lane, activity: activities, in: session.bounds)
+        let workTools = activities.filter { !$0.kind.isWait }.map(\.tool)
+        let connected = activities.filter { !$0.kind.isWait }.compactMap(\.range)
+        let namedLane = lane.compactMap { span -> Tool? in
+            let range = DateInterval(start: span.start, end: span.end)
+            guard !AgentLane.subtracting(connected, from: [range]).isEmpty else { return nil }
+            return Tool.observed(in: span.app)
+        }
+        let participants = orderedTools(workTools + namedLane)
         let unattendedSeconds = AgentLane.merged(unattended).reduce(0) { $0 + $1.duration }
         let hasYou = !you.isEmpty || session.worked > unattendedSeconds || lane.contains(where: \.isAlongside)
         return Participation(bounds: session.bounds, you: you, agent: agent,
-                             tools: runs(activities), hasDeclaredWork: lane.contains(where: \.isDeclared),
+                             tools: runs(activities),
+                             participants: participants.isEmpty && !lane.isEmpty ? [Tool(adapterID: "")] : participants,
+                             hasDeclaredWork: lane.contains(where: \.isDeclared),
                              hasYou: hasYou)
     }
 
@@ -158,6 +230,51 @@ enum AgentTimeline {
             .map { DateInterval(start: $0.start, end: $0.end) }
         let connected = activity.filter { !$0.kind.isWait }.compactMap { clipped($0, to: bounds)?.range }
         return AgentLane.merged(sessionRanges + connected)
+    }
+
+    static func groups(_ runs: [Run], bridge: TimeInterval = AgentPresence.window,
+                       avoiding occupied: [DateInterval] = []) -> [Group] {
+        func close(_ left: Date, _ right: Date) -> Bool {
+            right.timeIntervalSince(left) <= bridge
+                && !occupied.contains { $0.start < right && $0.end > left }
+        }
+        var confirmed: [[Run]] = []
+        var ends: [Date] = []
+        let ordered = runs.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+        for run in ordered where !run.ranges.isEmpty {
+            if let end = ends.last, run.start <= end || close(end, run.start) {
+                let index = confirmed.count - 1
+                confirmed[index].append(run)
+                ends[index] = max(end, run.end)
+            } else {
+                confirmed.append([run])
+                ends.append(run.end)
+            }
+        }
+        // Points can join nearby measured work. They never extend its reach
+        // for grouping another interval or contribute a duration.
+        let starts = confirmed.compactMap { $0.first?.start }
+        var points: [Group] = []
+        for run in ordered where run.ranges.isEmpty {
+            let nearest = starts.indices.filter {
+                if run.start < starts[$0] { return close(run.start, starts[$0]) }
+                if run.start > ends[$0] { return close(ends[$0], run.start) }
+                return true
+            }.min {
+                func distance(_ index: Int) -> TimeInterval {
+                    max(0, starts[index].timeIntervalSince(run.start), run.start.timeIntervalSince(ends[index]))
+                }
+                return distance($0) < distance($1)
+            }
+            if let nearest { confirmed[nearest].append(run) }
+            else { points.append(Group(runs: [run])) }
+        }
+        // Separate unknown starts of several tools at the same instant
+        // share a row, so every timeline identity is unique.
+        let unplaced = Dictionary(grouping: points, by: \.start).values.map {
+            Group(runs: $0.flatMap(\.runs).sorted { $0.id < $1.id })
+        }
+        return (confirmed.map(Group.init) + unplaced).sorted { $0.start < $1.start }
     }
 
     static func runs(_ activity: [Activity], bridge: TimeInterval = 0,

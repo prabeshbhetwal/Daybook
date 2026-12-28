@@ -1,5 +1,74 @@
 import SwiftUI
 
+struct StoryAgentToolIcon: View {
+    enum Source: Equatable {
+        case app(String)
+        case symbol(String)
+    }
+
+    let tool: AgentTimeline.Tool
+    var size: CGFloat = 15.zoomed
+
+    nonisolated static func source(for tool: AgentTimeline.Tool, available: (String) -> Bool) -> Source {
+        if let bundleID = tool.bundleID, available(bundleID) { return .app(bundleID) }
+        return .symbol(tool.symbol)
+    }
+
+    var body: some View {
+        switch Self.source(for: tool, available: { AppIconProvider.shared.icon(for: $0, size: size) != nil }) {
+        case .app(let id):
+            AppIcon(bundleID: id, size: size, appName: tool.name)
+        case .symbol(let name):
+            Image(systemName: name)
+                .font(Tokens.Typography.label)
+                .foregroundStyle(StoryStyle.focus)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+struct StoryAgentIcons: View {
+    let tools: [AgentTimeline.Tool]
+    var showsPerson = false
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.xs) {
+            if showsPerson {
+                Image(systemName: "person.fill")
+                    .font(Tokens.Typography.label)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+            ForEach(Array(tools.prefix(3)), id: \.self) { tool in
+                StoryAgentToolIcon(tool: tool)
+            }
+            if tools.count > 3 {
+                Text("+\(tools.count - 3)")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+        }
+        .fixedSize()
+        .accessibilityHidden(true)
+    }
+}
+
+extension AgentTimeline.Participation {
+    var storyParticipants: String {
+        let start: String
+        switch participant {
+        case .both where participants.count > 1: start = "You and agents worked"
+        case .agent where participants.count > 1: start = "Agents worked"
+        default: start = participant.title
+        }
+        let names = participants.map(\.name).joined(separator: ", ")
+        let waiting = AgentTimeline.orderedTools(tools.filter { $0.kind.isWait }.map(\.tool))
+            .map(\.name).joined(separator: ", ")
+        let people = names.isEmpty ? start : "\(start). Tools: \(names)"
+        return waiting.isEmpty ? people : "\(people). Waiting: \(waiting)"
+    }
+}
+
 extension AgentTimeline.Run {
     var storyStatus: String? {
         if let wait = kind.waitKind { return wait.displayName }
@@ -13,16 +82,18 @@ extension AgentTimeline.Run {
             return ongoing ? "Recorded \(range) so far" : range
         }
         let since = Tokens.timeOfDayOnly(start)
-        return ongoing ? "Since \(since)" : "Started \(since) · End unknown"
+        return ongoing ? "Since \(since)" : "Started \(since)"
     }
 
     var storySpoken: String {
-        [tool.name, storyStatus, storyTime, duration.map(Tokens.spent)].compactMap { $0 }.joined(separator: ", ")
+        let limit = ranges.isEmpty && !ongoing ? "Daybook did not observe the end" : nil
+        return [tool.name, storyStatus, storyTime, duration.map(Tokens.spent), limit]
+            .compactMap { $0 }.joined(separator: ", ")
     }
 }
 
-struct StoryAgentRunCard: View {
-    let run: AgentTimeline.Run
+struct StoryAgentGroupCard: View {
+    let group: AgentTimeline.Group
     let isOpen: Bool
     let onToggle: () -> Void
     @Environment(\.focusInterfaceDensity) private var density
@@ -34,36 +105,56 @@ struct StoryAgentRunCard: View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onToggle) {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
-                    Image(systemName: run.tool.symbol)
-                        .font(Tokens.Typography.label)
-                        .foregroundStyle(StoryStyle.supportingInk)
+                    StoryAgentIcons(tools: group.tools)
                     VStack(alignment: .leading, spacing: 2.zoomed) {
-                        Text(run.tool.name).font(Tokens.Typography.rowTitle)
+                        Text(title).font(Tokens.Typography.rowTitle).lineLimit(1)
                         if let caption {
                             Text(caption).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                         }
                     }
                     Spacer(minLength: Tokens.Space.s)
-                    StoryRowDuration(text: run.duration.map { Tokens.preciseDuration($0) }, isOpen: isOpen)
+                    StoryRowDuration(text: group.duration.map { Tokens.preciseDuration($0) }, isOpen: isOpen)
                 }
                 .padding(insets)
                 .contentShape(Rectangle())
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(run.storySpoken)
+                .accessibilityLabel(spoken)
             }
             .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: StoryStyle.entryRadius))
             .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
             .accessibilityHint(isOpen ? "Fold these times" : "Show when this happened")
-            .help(run.storySpoken)
+            .help(spoken)
 
             if isOpen {
                 VStack(alignment: .leading, spacing: Tokens.Space.s) {
                     Divider()
-                    if run.ranges.isEmpty {
-                        Text(run.storyTime)
-                    } else {
-                        ForEach(run.ranges, id: \.start) { range in
-                            Text(Tokens.timeRange(range.start, range.end))
+                    let bounds = DateInterval(start: group.start, end: group.end)
+                    Grid(alignment: .leading, horizontalSpacing: Tokens.Space.s, verticalSpacing: Tokens.Space.xs) {
+                        if bounds.duration > 0 {
+                            GridRow {
+                                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                                HStack {
+                                    Text(Tokens.timeOfDayOnly(bounds.start))
+                                    Spacer()
+                                    Text(Tokens.timeOfDayOnly(bounds.end))
+                                }
+                                .font(Tokens.Typography.caption)
+                            }
+                            .accessibilityHidden(true)
+                        }
+                        ForEach(group.lanes) { lane in
+                            GridRow {
+                                HStack(spacing: Tokens.Space.xs) {
+                                    StoryAgentToolIcon(tool: lane.tool)
+                                    Text(lane.tool.name).lineLimit(1).help(lane.tool.name)
+                                }
+                                .frame(maxWidth: 120.zoomed, alignment: .leading)
+                                StoryAgentTrack(bounds: bounds, ranges: lane.work, tint: StoryStyle.focus,
+                                                label: { _ in lane.tool.name }, markers: lane.marks)
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(group.runs.filter { $0.tool == lane.tool }
+                                .map(\.storySpoken).joined(separator: ". "))
                         }
                     }
                 }
@@ -80,11 +171,21 @@ struct StoryAgentRunCard: View {
     }
 
     private var caption: String? {
-        if !showsTimes { return run.storyStatus.map { "\($0) · \(run.storyTime)" } ?? run.storyTime }
-        if run.duration == nil, !run.ongoing {
-            return run.storyStatus.map { "\($0) · End unknown" } ?? "End unknown"
-        }
-        return run.storyStatus
+        if group.duration == nil { return "Started \(Tokens.timeOfDayOnly(group.start))" }
+        if group.runs.allSatisfy({ $0.kind.isWait }) { return "Waiting for you" }
+        return showsTimes ? nil : Tokens.timeRange(group.start, group.end)
+    }
+
+    private var title: String {
+        group.tools.count > 3 ? "\(group.tools.count) agents" : group.tools.map(\.name).joined(separator: ", ")
+    }
+
+    private var spoken: String {
+        let length = group.duration.map(Tokens.spent)
+        let summary = [group.tools.map(\.name).joined(separator: ", "), length, caption]
+            .compactMap { $0 }.joined(separator: ", ")
+        let marks = group.runs.filter { $0.kind.isWait || $0.ranges.isEmpty || $0.ongoing }.map(\.storySpoken)
+        return ([summary] + marks).joined(separator: ". ")
     }
 }
 
@@ -97,60 +198,19 @@ struct StoryAgentStrip: View {
         Grid(alignment: .leading, horizontalSpacing: Tokens.Space.s, verticalSpacing: 2.zoomed) {
             GridRow {
                 Text("You")
-                lane(detail.you, tint: StoryStyle.supportingInk, label: "You", markers: [])
+                StoryAgentTrack(bounds: detail.bounds, ranges: detail.you, tint: StoryStyle.supportingInk,
+                                label: { _ in "You" }, markers: [])
             }
             GridRow {
                 Text("Agent")
-                lane(detail.agent, tint: StoryStyle.focus, label: "Agent", markers: markers)
+                StoryAgentTrack(bounds: detail.bounds, ranges: detail.agent, tint: StoryStyle.focus,
+                                label: agentLabel(for:), markers: markers)
             }
         }
         .font(Tokens.Typography.caption)
         .foregroundStyle(StoryStyle.supportingInk)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
-    }
-
-    private func lane(_ ranges: [DateInterval], tint: Color, label: String,
-                      markers: [AgentTimeline.Run]) -> some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let markerSize = 12.zoomed
-            ZStack(alignment: .leading) {
-                Capsule().fill(StoryStyle.emptyMark).frame(height: 3.zoomed)
-                ForEach(ranges, id: \.start) { range in
-                    let start = x(range.start, width: width)
-                    let length = max(1.zoomed, x(range.end, width: width) - start)
-                    let name = label == "Agent" ? agentLabel(for: range) : label
-                    let time = Tokens.timeRange(range.start, range.end)
-                    Capsule()
-                        .fill(tint)
-                        .frame(width: min(width, length), height: 4.zoomed)
-                        .frame(height: 15.zoomed)
-                        .contentShape(Rectangle())
-                        .timingTip(name, time)
-                        .offset(x: min(start, max(0, width - length)))
-                }
-                ForEach(markers) { run in
-                    Image(systemName: run.kind.isWait ? "pause.circle.fill"
-                          : run.ongoing ? "circle.dotted" : "diamond")
-                        .font(Tokens.Typography.caption)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .frame(width: markerSize, height: 15.zoomed)
-                        .background(StoryStyle.card)
-                        .contentShape(Rectangle())
-                        .timingTip(run.tool.name, [run.storyStatus, run.storyTime].compactMap { $0 }.joined(separator: " · "))
-                        .offset(x: max(0, min(width - markerSize, x(run.start, width: width) - markerSize / 2)))
-                }
-            }
-            .frame(maxHeight: .infinity)
-        }
-        .frame(height: 15.zoomed)
-    }
-
-    private func x(_ date: Date, width: CGFloat) -> CGFloat {
-        guard detail.bounds.duration > 0 else { return 0 }
-        let share = date.timeIntervalSince(detail.bounds.start) / detail.bounds.duration
-        return width * CGFloat(min(1, max(0, share)))
     }
 
     private var markers: [AgentTimeline.Run] {
@@ -173,4 +233,55 @@ struct StoryAgentStrip: View {
         parts += markers.map(\.storySpoken)
         return parts.joined(separator: ". ")
     }
+}
+
+private struct StoryAgentTrack: View {
+    let bounds: DateInterval
+    let ranges: [DateInterval]
+    let tint: Color
+    let label: (DateInterval) -> String
+    let markers: [AgentTimeline.Run]
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let markerSize = 12.zoomed
+            ZStack(alignment: .leading) {
+                Capsule().fill(StoryStyle.emptyMark).frame(height: 3.zoomed)
+                ForEach(ranges, id: \.start) { range in
+                    let start = x(range.start, width: width)
+                    let length = max(1.zoomed, x(range.end, width: width) - start)
+                    let name = label(range)
+                    let time = Tokens.timeRange(range.start, range.end)
+                    Capsule()
+                        .fill(tint)
+                        .frame(width: min(width, length), height: 4.zoomed)
+                        .frame(height: 15.zoomed)
+                        .contentShape(Rectangle())
+                        .timingTip(name, time)
+                        .offset(x: min(start, max(0, width - length)))
+                }
+                ForEach(markers) { run in
+                    Image(systemName: run.kind.isWait ? "pause.circle.fill"
+                          : run.ongoing ? "circle.dotted" : "diamond")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .frame(width: markerSize, height: 15.zoomed)
+                        .background(StoryStyle.card)
+                        .contentShape(Rectangle())
+                        .timingTip(run.tool.name, run.storySpoken)
+                        .offset(x: max(0, min(width - markerSize, x(run.start, width: width) - markerSize / 2)))
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: 15.zoomed)
+    }
+
+    private func x(_ date: Date, width: CGFloat) -> CGFloat {
+        guard bounds.duration > 0 else { return 0 }
+        let share = date.timeIntervalSince(bounds.start) / bounds.duration
+        return width * CGFloat(min(1, max(0, share)))
+    }
+
 }
