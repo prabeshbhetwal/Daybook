@@ -5,8 +5,18 @@ extension Snapshotter {
         switch scenario {
         case .workPatterns, .workPatternsDetails, .workPatternsSparse, .workPatternsEmpty: navigation.openSheet(.patterns)
         case .dailyReview: navigation.openSheet(.dailyReview)
-        case .projects: navigation.openSheet(.projects)
-        case .agentHistory: navigation.openSheet(.agents)
+        case .projects, .projectsEmpty, .projectSuggestions:
+            navigation.showHistory(.projects)
+        case .projectHistoryDetail:
+            if let store = navigation.store {
+                let projects = store.projectHistorySnapshot(selectedProjectID: nil).projects
+                let id = projects.first(where: { $0.name == "Field Guide" })?.id
+                store.projectHistoryForm.select(id, projects: projects, now: store.now())
+            }
+            navigation.showHistory(.projects)
+        case .agentHistory, .agentHistoryEmpty: navigation.showAgentHistory(scope: .today)
+        case .agentHistoryWeek: navigation.showAgentHistory(scope: .week)
+        case .agentHistoryQuarter: navigation.showAgentHistory(scope: .quarter)
         case .syncAndSharing: navigation.jumpToSettingsPanel(section: .data, panelTitle: "Sync and Sharing")
         default: break
         }
@@ -22,28 +32,14 @@ extension Snapshotter {
             let store = FixtureFactory.storyInteractionStore(for: .storyLive)
             if scenario == .storyBriefing { seedWorkPatterns(in: store, sparse: false) }
             return store
-        case .projects:
-            let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
-            if let project = store.createProject(named: "Field Guide") {
-                let facts = store.projectHistorySnapshot(selectedProjectID: project.id).unassigned
-                for fact in facts.prefix(2) {
-                    _ = store.assignSession(threadID: fact.threadID, to: project.id)
-                }
-                let date = store.engine.snapshot().savedAt
-                _ = store.addProjectNote(projectID: project.id, date: date, text: "Review the trail maps before the next draft.")
-                _ = store.addProjectAccomplishment(projectID: project.id, date: date, title: "Finished the first map layout")
-            }
-            return store
-        case .agentHistory:
-            let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
-            let end = store.periodCalendar.date(bySettingHour: 8, minute: 30, second: 0,
-                                                of: store.now()) ?? store.now()
-            let start = end.addingTimeInterval(-45 * 60)
-            let span = AgentSpan(start: start.addingTimeInterval(15 * 60), end: end,
-                                 since: start.addingTimeInterval(15 * 60), app: "com.apple.Terminal")
-            store.engine.archive.append(SessionRecord(name: "Check the sample parser", workType: .deepWork,
-                start: start, end: end, workSeconds: 15 * 60, pausedSpans: [], agentSpans: [span]))
-            return store
+        case .projects, .projectHistoryDetail:
+            return projectSnapshotStore(suggestions: false)
+        case .projectSuggestions:
+            return projectSnapshotStore(suggestions: true)
+        case .agentHistory, .agentHistoryWeek, .agentHistoryQuarter:
+            return agentSnapshotStore()
+        case .projectsEmpty, .agentHistoryEmpty:
+            return FixtureFactory.store(for: .firstRun)
         default:
             let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
             store.setDashboardVisible(true)

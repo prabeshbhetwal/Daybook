@@ -157,6 +157,8 @@ struct AgentHistorySnapshot: Equatable {
     /// The latest rows. `rowCount` counts the older ones left out too.
     var rows: [AgentHistoryRow]
     var rowCount = 0
+    var olderRows: [AgentHistoryRow] = []
+    var chart: AgentHistoryChart?
     /// Nil when app use is not recorded: agent time alone is not a split.
     var split: AgentHistorySplit?
     var projects: [AgentHistoryProject] = []
@@ -439,12 +441,8 @@ enum AgentHistory {
         for interval in intervals {
             guard let clipped = interval.clipped(to: bounds) else { continue }
             let evidence: AgentHistoryEvidence = clipped.certainty == .confirmed ? .observed : .unknown
-            let title: String
-            if let kind = clipped.kind.waitKind {
-                title = "\(clipped.providerDisplayName) · \(kind.displayName)"
-            } else {
-                title = "\(clipped.providerDisplayName) · Working"
-            }
+            let tool = AgentHistoryChart.toolTitle(clipped.adapterID)
+            let title = "\(tool) · \(clipped.kind.waitKind?.displayName ?? "Working")"
             let detail: String
             if evidence == .unknown {
                 detail = "End not observed"
@@ -498,6 +496,10 @@ enum AgentHistory {
             waitsByTool: waitsByTool(intervals: intervals, outstanding: outstanding, in: bounds),
             rows: Array(allRows.prefix(shownRows)),
             rowCount: allRows.count,
+            olderRows: Array(allRows.dropFirst(shownRows)),
+            chart: AgentHistoryChart(scope: scope, bounds: bounds, calendar: calendar,
+                                     appUse: appUse, laneSpans: laneSpans, intervals: intervals,
+                                     outstanding: outstanding, adaptersEnabled: adaptersEnabled),
             split: split(appUse: appUse, laneSpans: laneSpans, intervals: intervals, in: bounds),
             projects: Array(projects(intervals, in: bounds).prefix(shownProjects)),
             returning: returning,

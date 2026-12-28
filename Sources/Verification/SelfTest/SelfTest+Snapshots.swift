@@ -63,7 +63,8 @@ extension SelfTest {
                 .storyOrigin, .storySplit, .storyAI, .focusHandedOff, .settingsLabs,
                 .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory,
                 .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .projects, .agentHistory,
-                .syncAndSharing, .storyArrangeCards, .storyBriefing, .workPatternsEmpty, .historyRail
+                .syncAndSharing, .storyArrangeCards, .storyBriefing, .workPatternsEmpty, .historyRail,
+                .projectHistoryDetail, .projectsEmpty, .projectSuggestions, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty
             ]
 
             expect(SnapshotScenario.allCases == required,

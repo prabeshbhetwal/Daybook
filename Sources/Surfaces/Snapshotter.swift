@@ -22,6 +22,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
 
     case workPatterns, workPatternsDetails, workPatternsSparse, dailyReview, projects, agentHistory, syncAndSharing
     case storyArrangeCards, storyBriefing, workPatternsEmpty, historyRail
+    case projectHistoryDetail, projectsEmpty, projectSuggestions, agentHistoryWeek, agentHistoryQuarter, agentHistoryEmpty
 
     var id: String { rawValue }
 
@@ -32,7 +33,13 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .workPatternsSparse: return "Insights — too little evidence"
         case .dailyReview: return "Review Today — the daily review sheet"
         case .projects: return "Projects — project history"
-        case .agentHistory: return "Agent History — recorded work"
+        case .agentHistory: return "Agents — work and waits today"
+        case .projectHistoryDetail: return "Projects — Field Guide"
+        case .projectsEmpty: return "Projects — no recorded sessions"
+        case .projectSuggestions: return "Projects — suggested projects"
+        case .agentHistoryWeek: return "Agents — work this week"
+        case .agentHistoryQuarter: return "Agents — work over 90 days"
+        case .agentHistoryEmpty: return "Agents — no activity recorded"
         case .syncAndSharing: return "Settings — Sync and Sharing"
         case .storyArrangeCards: return "Story — arranging cards"
         case .storyBriefing: return "Today — briefing and cards"
@@ -169,7 +176,9 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
             return .focus
         case .todayHistory, .todayHistoryExpanded:
             return .today
-        case .reviewHistorySelection, .historyRail, .historySession, .historySearch, .historyApp, .historySparse,
+        case .projects, .projectHistoryDetail, .projectsEmpty, .projectSuggestions,
+             .agentHistory, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty,
+             .reviewHistorySelection, .historyRail, .historySession, .historySearch, .historyApp, .historySparse,
              .historyFrontMonths, .historyFrontYears, .historyFrontMonth, .askPanelHistory, .reviewNotesHistory:
             return .review
         case .insightsEnough, .insightsEmpty, .workPatterns, .workPatternsDetails, .workPatternsSparse, .workPatternsEmpty:
@@ -179,7 +188,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .storyDay, .storyDayEntry, .askEmpty, .askAnswered, .askFailed, .askStopped, .askGoals, .askPanelStory,
              .askPanelGoals, .reviewNotes, .storyShape, .storyMeeting, .storyLive, .storyDecision, .storyReport,
              .storyNameSuggestion, .storyNameSuggestionEarlier, .welcomeOpening, .welcomeStep,
-             .dailyReview, .projects, .agentHistory, .storyArrangeCards, .storyBriefing:
+             .dailyReview, .storyArrangeCards, .storyBriefing:
             return .story
         case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
@@ -466,7 +475,9 @@ enum Snapshotter {
 
     static func store(for scenario: SnapshotScenario) -> SessionStore {
         switch scenario {
-        case .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .projects, .agentHistory,
+        case .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview,
+             .projects, .projectHistoryDetail, .projectsEmpty, .projectSuggestions,
+             .agentHistory, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty,
              .syncAndSharing, .storyArrangeCards, .storyBriefing, .workPatternsEmpty:
             return workspaceStore(for: scenario)
         case .focusFirstRun:
@@ -604,7 +615,9 @@ enum Snapshotter {
             navigation.nameSuggester?.responder = { _ in throw CocoaError(.featureUnsupported) }
         }
         switch scenario {
-        case .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .projects, .agentHistory,
+        case .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview,
+             .projects, .projectHistoryDetail, .projectsEmpty, .projectSuggestions,
+             .agentHistory, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty,
              .syncAndSharing, .workPatternsEmpty:
             openWorkspace(for: scenario, on: navigation)
         case .reviewHistorySelection, .historyRail, .askPanelHistory:
@@ -682,7 +695,9 @@ enum Snapshotter {
         let width: CGFloat = item.presentation == .minimum ? (980 + panel).zoomed : (1_160 + panel).zoomed
         let height: CGFloat
         switch item.scenario {
-        case .storyArrangeCards, .storyBriefing, .dailyReview, .historyRail:
+        case .storyArrangeCards, .storyBriefing, .dailyReview, .historyRail,
+             .projects, .projectsEmpty, .projectSuggestions, .agentHistory, .agentHistoryWeek,
+             .agentHistoryQuarter, .agentHistoryEmpty:
             return CGSize(width: width, height: 780.zoomed)
         default: break
         }

@@ -69,10 +69,6 @@ struct StoryChromeBar: View {
                 backSlot
             }
             workspaceControls
-            if navigation.workspace == .history {
-                panelLink(.projects, symbol: "folder")
-                panelLink(.agents, symbol: "point.3.connected.trianglepath.dotted")
-            }
             panelLink(.patterns, symbol: "chart.bar")
             if ChromeSessionControl.isShown(workspace: navigation.workspace) {
                 StorySessionControl(store: store,
@@ -82,8 +78,10 @@ struct StoryChromeBar: View {
                         .opacity.combined(with: .scale(scale: 0.9)), reduceMotion: reduceMotion))
                     .coachAnchor(.sessionControl)
             }
-            PomodoroChromeControl(store: store) {
-                navigation.openSettings(section: .pomodoro)
+            if navigation.workspace == .story || showsRunningPomodoro {
+                PomodoroChromeControl(store: store) {
+                    navigation.openSettings(section: .pomodoro)
+                }
             }
             if showsAsk {
                 AskChromeButton(isActive: navigation.askPanelOpen && navigation.askPlacement == .panel) {
@@ -147,10 +145,16 @@ struct StoryChromeBar: View {
             }
         }
         .onChange(of: navigation.workspace) { _, workspace in
-            if workspace != .history, historyCalendarShown.value {
-                historyCalendarShown.value = false
-            }
+            if workspace != .history { historyCalendarShown.value = false }
         }
+        .onChange(of: navigation.historyPage) { _, page in
+            if page != .timeline { historyCalendarShown.value = false }
+        }
+    }
+
+    private var showsRunningPomodoro: Bool {
+        guard let phase = store.activePomodoro?.phase else { return false }
+        return phase != .awaitingNextRound
     }
 
     /// The way back, in a slot that exists in every workspace. "‹ Story" used
@@ -193,18 +197,13 @@ struct StoryChromeBar: View {
             .layoutPriority(1)
             crossLinks
         case .history:
-            // History is one list, newest first: the bar names it and offers
-            // the calendar. Scrolling replaces paging, so there are no arrows.
             HStack(spacing: Tokens.Space.s) {
-                Text("History")
-                    .font(Tokens.Typography.heading)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: Tokens.Space.s)
-                jumpToDate
-                    .coachAnchor(.periodNav)
-                    .layoutPriority(1)
+                if navigation.historyPage == .timeline {
+                    jumpToDate
+                        .coachAnchor(.periodNav)
+                        .layoutPriority(1)
+                }
                 Spacer(minLength: Tokens.Space.s)
             }
             .frame(maxWidth: .infinity)

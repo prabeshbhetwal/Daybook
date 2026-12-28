@@ -290,8 +290,14 @@ extension SessionStore {
         powerOffAnnounced: Bool = false,
         tracker overrideTracker: AppUsageTracker? = nil,
         isInteractive: Bool = QuitTerminationGuard.isInteractiveSession,
+        confirmLosingProjectDrafts: (() -> Bool)? = nil,
         prompt: ((QuitNoteSaveFailure) -> QuitNoteSaveChoice)? = nil
     ) -> NSApplication.TerminateReply {
+        if projectHistoryForm.hasUnsavedEdits, isInteractive,
+           !QuitTerminationGuard.isSystemQuit(quit, powerOffAnnounced: powerOffAnnounced),
+           !(confirmLosingProjectDrafts ?? Self.confirmLosingProjectDrafts)() {
+            return .terminateCancel
+        }
         let activeTracker = overrideTracker ?? tracker
         return QuitTerminationGuard.evaluate(
             quit: quit,
@@ -309,5 +315,19 @@ extension SessionStore {
                 return (saved, error)
             },
             prompt: prompt)
+    }
+
+    private static func confirmLosingProjectDrafts() -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "You have unsaved project text."
+        alert.informativeText = "Cancel quitting to keep working on your drafts in History › Projects."
+        let cancel = alert.addButton(withTitle: "Cancel Quit")
+        cancel.keyEquivalent = "\r"
+        let quit = alert.addButton(withTitle: "Discard and Quit")
+        quit.hasDestructiveAction = true
+        quit.keyEquivalent = ""
+        NSApp?.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
     }
 }
