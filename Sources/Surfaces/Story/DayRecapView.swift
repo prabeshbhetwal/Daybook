@@ -1,79 +1,113 @@
 import SwiftUI
 
-/// Yesterday's figures at a glance: how the day compares with a typical one,
-/// then where the time went, longest first, each row with a bar scaled to the
-/// day's longest row, and when the focus peaked. All of it comes from `DayRecap`.
 struct DayRecapView: View {
-    let recap: DayRecap
+    let rhythm: DayReviewRhythm
+    let isCurrent: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s) {
-            if let delta = recap.delta { deltaChip(delta) }
-            group("Sessions", rows: recap.sessions, more: recap.moreSessions, noun: "session")
-            group("Apps", rows: recap.apps, more: recap.moreApps, noun: "app")
-            if let peak = recap.peak {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Peak").foregroundStyle(StoryStyle.supportingInk)
-                    Spacer(minLength: Tokens.Space.xs)
-                    Text(durations: "\(peak.label) · \(DurationText.compact(peak.focused))")
-                }
-                .font(Tokens.Typography.body.monospacedDigit())
-                .accessibilityElement(children: .combine)
-            }
-        }
-    }
-
-    private func deltaChip(_ delta: DayRecap.Delta) -> some View {
-        let ink = delta.isPartialDay
-            ? StoryStyle.supportingInk
-            : (delta.isAbove ? StoryStyle.successInk : StoryStyle.attentionInk)
-        return Label(delta.text, systemImage: delta.isAbove ? "arrow.up.right" : "arrow.down.right")
-            .font(Tokens.Typography.label.monospacedDigit())
-            .foregroundStyle(ink)
-            .padding(.horizontal, 8.zoomed)
-            .padding(.vertical, 3.zoomed)
-            .background(ink.opacity(0.13), in: Capsule())
-            .help(delta.detail)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(DurationText.spoken(in: delta.text))
-            .accessibilityHint(DurationText.spoken(in: delta.detail))
-    }
-
-    @ViewBuilder private func group(_ title: String, rows: [DayRecap.Row], more: Int, noun: String) -> some View {
-        if let longest = rows.first?.worked, longest > 0 {
-            VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                Text(title).font(Tokens.Typography.label).foregroundStyle(StoryStyle.supportingInk)
-                ForEach(rows.indices, id: \.self) { row(rows[$0], longest: longest) }
-                if more > 0 {
-                    Text("+ \(more) more \(noun)\(more == 1 ? "" : "s")")
-                        .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
-                }
-            }
-        }
-    }
-
-    private func row(_ row: DayRecap.Row, longest: TimeInterval) -> some View {
-        VStack(alignment: .leading, spacing: 2.zoomed) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(row.name)
-                    .lineLimit(1)
-                    .help(row.name)
-                Spacer(minLength: Tokens.Space.xs)
-                Text(durations: DurationText.compact(row.worked))
-                    .monospacedDigit()
-                    .fixedSize()
-            }
-            .font(Tokens.Typography.body)
-            GeometryReader { bar in
-                Capsule().fill(StoryStyle.line)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(Tokens.Palette.appUse)
-                            .frame(width: max(3.zoomed, bar.size.width * row.worked / longest))
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            StoryTile(title: "Against a usual day", trailing: nil, info: [
+                HelpEntry("Usual day", "Median of the days with focus in the preceding fortnight."),
+                HelpEntry("App switching", "Changes between recorded apps within a session, per hour of observed app use in focus. At least 15 minutes of coverage is needed.")
+            ]) {
+                if !rhythm.hasHistory {
+                    supporting("A few more days with focus will make a comparison possible.")
+                } else if rhythm.pairs.isEmpty {
+                    supporting("This day has no recorded focus to compare.")
+                } else {
+                    HStack(spacing: Tokens.Space.m) {
+                        key("This day", colour: StoryStyle.focus)
+                        key("Usual", colour: StoryStyle.emptyMark)
                     }
+                    ForEach(rhythm.pairs) { pair in comparison(pair) }
+                }
             }
-            .frame(height: 3.zoomed)
-            .accessibilityHidden(true)
+            if !rhythm.movedCategories.isEmpty {
+                StoryTile(title: "Where focus shifted", trailing: nil) {
+                    ForEach(rhythm.movedCategories) { category in
+                        HStack(spacing: Tokens.Space.s) {
+                            Image(systemName: category.delta > 0 ? "plus.circle.fill" : "minus.circle")
+                                .foregroundStyle(StoryStyle.ink(category.type.hue))
+                                .accessibilityHidden(true)
+                            Text(category.type.displayName).font(Tokens.Typography.body)
+                            Spacer(minLength: Tokens.Space.s)
+                            Text(durations: "\(category.delta > 0 ? "+" : "−")\(Tokens.duration(abs(category.delta)))")
+                                .font(Tokens.Typography.label.monospacedDigit())
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(categoryLabel(category))
+                        .help(categoryLabel(category))
+                    }
+                }
+            }
         }
-        .accessibilityElement(children: .combine)
+    }
+
+    private func comparison(_ pair: DayReviewRhythm.Pair) -> some View {
+        let title = isCurrent && pair.measure == .finish ? "Latest focus" : pair.measure.rawValue
+        let label = "\(title). This day \(formatted(pair.actual, measure: pair.measure)); "
+            + "usual \(formatted(pair.usual, measure: pair.measure)). \(pair.change.rawValue)."
+        let scale = max(pair.measure == .start || pair.measure == .finish ? 24 * 3_600 : 0,
+                        max(pair.actual, pair.usual))
+        return HStack(spacing: Tokens.Space.s) {
+            Text(title).font(Tokens.Typography.body)
+                .frame(width: 122.zoomed, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 3.zoomed) {
+                bar(pair.actual, scale: scale, colour: StoryStyle.focus)
+                bar(pair.usual, scale: scale, colour: StoryStyle.emptyMark)
+            }
+            Image(systemName: symbol(pair.change))
+                .font(Tokens.Typography.label)
+                .foregroundStyle(pair.change == .better ? StoryStyle.successInk : StoryStyle.supportingInk)
+                .frame(width: 16.zoomed)
+        }
+        .padding(.vertical, 3.zoomed)
+        .help(label)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(DurationText.spoken(in: label))
+    }
+
+    private func bar(_ value: Double, scale: Double, colour: Color) -> some View {
+        GeometryReader { geometry in
+            Capsule()
+                .fill(colour)
+                .frame(width: scale > 0 ? geometry.size.width * (value / scale) : 0)
+        }
+        .frame(height: 4.zoomed)
+    }
+
+    private func key(_ title: String, colour: Color) -> some View {
+        HStack(spacing: Tokens.Space.xs) {
+            Capsule().fill(colour).frame(width: 14.zoomed, height: 4.zoomed)
+            Text(title).font(Tokens.Typography.caption).foregroundStyle(StoryStyle.supportingInk)
+        }
+    }
+
+    private func symbol(_ change: DayReviewRhythm.Pair.Change) -> String {
+        switch change {
+        case .better: return "arrow.up.right"
+        case .same: return "equal"
+        case .different: return "diamond"
+        }
+    }
+
+    private func formatted(_ seconds: TimeInterval, measure: DayReviewRhythm.Pair.Measure) -> String {
+        switch measure {
+        case .focus, .longest: return Tokens.duration(seconds)
+        case .switches: return seconds.formatted(.number.precision(.fractionLength(1)))
+        case .start, .finish:
+            return DateFormats.clockTime(Date(timeIntervalSince1970: seconds), in: TimeZone(secondsFromGMT: 0))
+        }
+    }
+
+    private func categoryLabel(_ category: DayReviewRhythm.Category) -> String {
+        "\(category.type.displayName), \(DurationText.spoken(in: Tokens.duration(abs(category.delta)))) "
+            + (category.delta > 0 ? "more than usual" : "less than usual")
+    }
+
+    private func supporting(_ text: String) -> some View {
+        Text(text).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

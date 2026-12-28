@@ -96,7 +96,7 @@ struct DailyGoal {
                                   calendar: calendar)
     }
 
-    func typical() -> TimeInterval? { typicalByNow() }
+    func typical(overFullDay: Bool = false) -> TimeInterval? { typicalByNow(overFullDay: overFullDay) }
 
     // MARK: - Personal median
 
@@ -104,7 +104,7 @@ struct DailyGoal {
     /// the trailing `goalMedianWindowDays`. A pace sample requires both an
     /// active focused interval and usage recorded after its authoritative
     /// epoch; a historical raw session is not evidence for this comparison.
-    private func typicalByNow() -> TimeInterval? {
+    private func typicalByNow(overFullDay: Bool = false) -> TimeInterval? {
         let current = now()
         var reached: [TimeInterval] = []
         guard let firstAccurateDay = firstCompleteAccurateDay() else { return nil }
@@ -134,6 +134,10 @@ struct DailyGoal {
                 in: DateInterval(start: dayStart, end: dayEnd),
                 records: dayRecords, usage: dayUsage, running: nil, agent: agent)
             guard fullDay > 0 else { continue }
+            if overFullDay {
+                reached.append(fullDay)
+                continue
+            }
 
             // Eligibility is full-day focused activity; the stored sample is
             // the same local clock-time interval and may validly be zero.

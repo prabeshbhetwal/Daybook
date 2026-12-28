@@ -271,7 +271,7 @@ struct MainWindowView: View {
                 case .awards:
                     AwardsView(store: store, scrolls: insightsScrolls)
                 case .dailyReview:
-                    DailyReviewView(store: store, navigation: navigation,
+                    DailyReviewView(store: store, navigation: navigation, date: navigation.dayReviewDate,
                                     onFinish: navigation.closeSheet, onLeave: navigation.closeSheet)
                 case .projects:
                     ProjectHistoryView(store: store)
@@ -300,7 +300,7 @@ struct StoryCanvas: View {
             Group {
                 if scrolls {
                     ScrollViewReader { proxy in
-                        ScrollView { column }
+                        ScrollView { column { proxy.scrollTo($0, anchor: .center) } }
                             .onChange(of: store.awayQuestionRevealRequest) {
                                 if let id = store.storyAwayCardID(on: store.selectedDay) {
                                     proxy.scrollTo(id, anchor: .center)
@@ -308,7 +308,7 @@ struct StoryCanvas: View {
                             }
                     }
                 } else {
-                    column.frame(maxHeight: .infinity, alignment: .top)
+                    column().frame(maxHeight: .infinity, alignment: .top)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -341,10 +341,11 @@ struct StoryCanvas: View {
         }
     }
 
-    private var column: some View {
+    private func column(scrollToEntry: ((String) -> Void)? = nil) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
             DayStoryColumn(store: store, nameSuggester: navigation.nameSuggester, settings: settings,
-                           onReview: { navigation.openSheet(.dailyReview) })
+                           onReview: { navigation.openDayReview(store.selectedDay) },
+                           scrollToEntry: scrollToEntry)
             // A new day is a new reading, so it is a new view: stepping
             // forward nudges it in from the trailing edge, back from the
             // leading, and a jump settles in place.

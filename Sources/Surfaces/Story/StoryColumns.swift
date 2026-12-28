@@ -119,14 +119,15 @@ struct DayStoryColumn: View {
     @ObservedObject var store: SessionStore
     var nameSuggester: NameSuggester? = nil
     var settings: SettingsModel? = nil
-    /// Opens the review of today.
+    /// Opens the review of the displayed day.
     var onReview: (() -> Void)? = nil
+    var scrollToEntry: ((String) -> Void)? = nil
 
     var body: some View {
         ProjectedDayStoryColumn(store: store,
                                 projection: store.storyDayProjection(on: store.selectedDay),
                                 context: .main, nameSuggester: nameSuggester, settings: settings,
-                                onReview: store.isToday ? onReview : nil)
+                                onReview: onReview, scrollToEntry: scrollToEntry)
     }
 }
 
@@ -149,6 +150,7 @@ struct ProjectedDayStoryColumn: View {
     /// Offered beside the date: under the timeline it moved further away with
     /// every session.
     var onReview: (() -> Void)? = nil
+    var scrollToEntry: ((String) -> Void)? = nil
     @StateObject private var disclosure = StoryDisclosureState()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openWindow) private var openWindow
@@ -256,6 +258,14 @@ struct ProjectedDayStoryColumn: View {
 
     private func dayMasthead(expandable: [String]) -> some View {
         ViewThatFits(in: .horizontal) {
+            if let ribbon = store.dayRibbon(for: projection) {
+                HStack(spacing: Tokens.Space.m) {
+                    dateHeading.fixedSize()
+                    DayRibbonView(ribbon: ribbon, open: scrollToEntry == nil ? nil : revealEntry)
+                        .frame(minWidth: 96.zoomed, maxWidth: .infinity)
+                    mastheadActions(expandable)
+                }
+            }
             HStack(spacing: Tokens.Space.s) {
                 dateHeading.fixedSize()
                 Spacer(minLength: Tokens.Space.s)
@@ -267,6 +277,33 @@ struct ProjectedDayStoryColumn: View {
             }
         }
         .coachAnchor(.measured)
+    }
+
+    private func revealEntry(_ id: String) {
+        let fold = store.engine.store.quietFold
+        let rows = projection.chronology.groupingQuietRuns(minimumRun: fold == 0 ? Int.max : max(2, fold))
+        let nested = DayStory.nestingMidSessionBreaks(rows, store: store)
+        if let owner = nested.breaksBySessionKey.first(where: { _, breaks in
+            breaks.contains { node in
+                StoryMoment.entry(.rest(node.rest)).id == id
+                    || node.receipt.map { "decision-\($0.id.uuidString)" } == id
+            }
+        })?.key {
+            disclosure.ids.insert(owner)
+            scrollToEntry?(owner)
+            return
+        }
+        if let group = rows.first(where: { row in
+            if case .quiet(let run) = row { return run.moments.contains { $0.id == id } }
+            return false
+        }) {
+            disclosure.ids.insert(group.id)
+            disclosure.ids.insert(id)
+            scrollToEntry?(group.id)
+        } else {
+            disclosure.ids.insert(id)
+            scrollToEntry?(id)
+        }
     }
 
     private var dateHeading: some View {
@@ -282,9 +319,9 @@ struct ProjectedDayStoryColumn: View {
             if !projection.summaryFacts.isEmpty { measurementControl(showsTitle: false) }
             if !expandable.isEmpty { expandAll(expandable) }
             if let onReview {
-                Button("Review Today", action: onReview)
+                Button("Review Day", action: onReview)
                     .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
-                    .help("Review your sessions, notes and open decisions")
+                    .help("See what stood out and what is still open")
                     .padding(.leading, Tokens.Space.xs)
             }
         }

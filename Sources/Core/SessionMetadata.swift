@@ -102,6 +102,7 @@ struct SessionNextStep: Codable, Equatable {
     let text: String
     let savedAt: Date
     var dismissed = false
+    var completedAt: Date? = nil
 }
 
 extension SessionNextStep {
@@ -113,7 +114,8 @@ extension SessionNextStep {
                                                    debugDescription: "Empty next step")
         }
         self.init(text: text, savedAt: try container.decode(Date.self, forKey: .savedAt),
-                  dismissed: try container.decodeIfPresent(Bool.self, forKey: .dismissed) ?? false)
+                  dismissed: try container.decodeIfPresent(Bool.self, forKey: .dismissed) ?? false,
+                  completedAt: try container.decodeIfPresent(Date.self, forKey: .completedAt))
     }
 }
 

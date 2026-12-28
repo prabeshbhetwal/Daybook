@@ -20,6 +20,7 @@ final class ProjectHistoryArchive {
         var lastUndo: ProjectHistoryUndo?
         /// Absent in files from before offers could be taken together.
         var undoBatch: ProjectHistoryUndoBatch?
+        var dayAccomplishments: [DayReviewAccomplishment]?
     }
 
     private struct VersionStamp: Codable {
@@ -453,6 +454,26 @@ final class ProjectHistoryArchive {
         var next = document
         next.accomplishments.append(item)
         return commit(next) ? item : nil
+    }
+
+    func saveDayAccomplishment(id: UUID, day: String, title: String) -> Bool {
+        guard let cleaned = ProjectHistoryText.cleaned(title, limit: ProjectHistoryLimits.title) else {
+            lastWriteError = ProjectHistoryText.exceeds(title, limit: ProjectHistoryLimits.title)
+                ? "An accomplishment can be at most \(ProjectHistoryLimits.title) characters."
+                : "Enter what was finished."
+            return false
+        }
+        let item = DayReviewAccomplishment(id: id, day: day, title: cleaned)
+        var next = document
+        var items = next.dayAccomplishments ?? []
+        if let index = items.firstIndex(where: { $0.id == id }) {
+            if items[index] == item { return true }
+            lastWriteError = "That accomplishment has changed."
+            return false
+        }
+        items.append(item)
+        next.dayAccomplishments = items
+        return commit(next)
     }
 
     @discardableResult

@@ -22,14 +22,16 @@ extension SessionStore {
             if case .session(let session) = entry { return session }
             return nil
         }
-        let place = notePlace(forDayContaining: day)
         let hasFocus = sessions.contains(where: { $0.countsAsFocus && $0.worked > 0 })
         let current = calendar.isDate(day, inSameDayAs: now())
         let pending = current && hasUnresolvedAwayDecision
+        let rhythm = dayReviewRhythm(on: day)
+        let writing = dayReviewWriting(on: day)
+        let steps = dayReviewSteps(on: day, sessions: sessions)
         return DailyReviewSnapshot(
             day: day,
             figuresLine: hasFocus ? dailyReviewFiguresLine(projection) : "",
-            recap: hasFocus ? noteRecap(for: place, projection: projection) : nil,
+            recap: hasFocus ? noteRecap(for: notePlace(forDayContaining: day), projection: projection) : nil,
             sessionRunning: current && !pending && (sessions.contains(where: \.isRunning) || engine.state != .idle),
             pendingAway: pending,
             dayIsCurrent: current,
@@ -40,8 +42,77 @@ extension SessionStore {
             notes: dailyReviewNotes(sessions: sessions),
             sessions: sessions,
             nextActions: dailyReviewNextActions(dayIsCurrent: current),
-            canFinish: true)
+            canFinish: true,
+            ribbon: dayRibbon(for: projection, includesPace: false),
+            rhythm: rhythm,
+            headline: dayReviewHeadline(rhythm, on: day, writing: writing),
+            accomplishments: writing.day,
+            projectAccomplishments: writing.project,
+            openSteps: steps.open,
+            completedSteps: steps.completed,
+            agents: DailyReviewAgents(
+                yours: max(0, projection.focused - sessions.reduce(0) { $0 + $1.agent - $1.together }),
+                agents: sessions.reduce(0) { $0 + $1.agent },
+                together: sessions.reduce(0) { $0 + $1.together }))
     }
+
+    func dayReviewWriting(on day: Date) -> (day: [DayReviewAccomplishment], project: [ProjectHistoryAccomplishment]) {
+        let key = DailyGoalList.dayKey(day, calendar: periodCalendar)
+        let document = projectHistoryArchive.document
+        return ((document.dayAccomplishments ?? []).filter { $0.day == key },
+                document.accomplishments.filter { periodCalendar.isDate($0.date, inSameDayAs: day) })
+    }
+
+    func saveDayReviewAccomplishment(_ title: String, on day: Date, id: UUID) -> SessionMetadataWriteResult {
+        let key = DailyGoalList.dayKey(day, calendar: periodCalendar)
+        guard projectHistoryArchive.saveDayAccomplishment(id: id, day: key, title: title) else {
+            return .failed(projectHistoryArchive.lastWriteError ?? "Could not save the accomplishment.")
+        }
+        objectWillChange.send()
+        return .saved
+    }
+
+    func dayReviewHeadline(_ rhythm: DayReviewRhythm, on day: Date,
+                           writing: (day: [DayReviewAccomplishment], project: [ProjectHistoryAccomplishment])) -> String {
+        let current = periodCalendar.isDate(day, inSameDayAs: now())
+        let met = pastGoals(on: day)?.results.contains { $0.kind == .target && $0.met && $0.paused != true } ?? false
+        let currentMet = current && unifiedGoalRows(on: day).contains { $0.isTarget && $0.achieved >= $0.goal }
+        var first = met || currentMet
+        if first, let start = periodCalendar.dateInterval(of: .weekOfYear, for: day)?.start {
+            var cursor = start
+            while cursor < periodCalendar.startOfDay(for: day) {
+                guard let saved = pastGoals(on: cursor), !saved.results.isEmpty,
+                      !saved.results.contains(where: { $0.kind == .target && ($0.met || $0.unjudged == true) }),
+                      let next = periodCalendar.date(byAdding: .day, value: 1, to: cursor) else {
+                    first = false
+                    break
+                }
+                cursor = next
+            }
+        }
+        return rhythm.headline(accomplishment: writing.project.last?.title ?? writing.day.last?.title,
+                               firstGoalThisWeek: first, isCurrent: current)
+    }
+
+    private func dayReviewSteps(on day: Date, sessions: [DaySession])
+        -> (open: [DailyReviewStep], completed: [DailyReviewStep]) {
+        let ids = Set(sessions.flatMap(\.recordIDs))
+        var open: [DailyReviewStep] = []
+        var completed: [DailyReviewStep] = []
+        for record in engine.archive.records.reversed() {
+            guard let step = sessionMetadata(for: record.id)?.nextStep else { continue }
+            let row = DailyReviewStep(id: record.id,
+                                      sessionTitle: record.workType.sessionTitle(named: record.name), value: step)
+            if let completion = step.completedAt, periodCalendar.isDate(completion, inSameDayAs: day) {
+                completed.append(row)
+            } else if ids.contains(record.id), !step.dismissed, step.completedAt == nil {
+                open.append(row)
+            }
+        }
+        return (open, completed.sorted { ($0.value.completedAt ?? .distantPast) > ($1.value.completedAt ?? .distantPast) })
+    }
+
+    func dailyReviewPendingID() -> UUID? { engine.pendingDecisionID }
 
     /// Next actions already on Focus, capped the same way. A live session
     /// or a waiting away question leaves the list empty. An undone
@@ -137,7 +208,8 @@ extension SessionStore {
                 kind: .pendingAway,
                 title: "Answer what happened while you were away",
                 detail: detail,
-                link: .story))
+                link: .story,
+                visibleRange: range))
         }
         for receipt in engine.awayDecisions where !receipt.isResolved {
             guard dailyReviewDayOverlaps(receipt.range, day: day, calendar: calendar) else { continue }
@@ -147,7 +219,9 @@ extension SessionStore {
                 kind: .unansweredAway,
                 title: receipt.title,
                 detail: "\(Tokens.timeRange(receipt.range.start, receipt.range.end)) · \(DurationText.compact(receipt.range.duration))",
-                link: .story))
+                link: .story,
+                receipt: receipt,
+                visibleRange: calendar.dateInterval(of: .day, for: day)?.intersection(with: receipt.range)))
         }
         for session in naming {
             items.append(DailyReviewUnanswered(

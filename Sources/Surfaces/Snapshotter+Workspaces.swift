@@ -4,7 +4,9 @@ extension Snapshotter {
     static func openWorkspace(for scenario: SnapshotScenario, on navigation: MainWindowModel) {
         switch scenario {
         case .workPatterns, .workPatternsDetails, .workPatternsSparse, .workPatternsEmpty: navigation.openSheet(.patterns)
-        case .dailyReview: navigation.openSheet(.dailyReview)
+        case .dailyReview, .dailyReviewSparse: navigation.openSheet(.dailyReview)
+        case .dailyReviewPast:
+            if let day = navigation.store?.selectedDay { navigation.openDayReview(day) }
         case .projects: navigation.openSheet(.projects)
         case .agentHistory: navigation.openSheet(.agents)
         case .syncAndSharing: navigation.jumpToSettingsPanel(section: .data, panelTitle: "Sync and Sharing")
@@ -18,10 +20,10 @@ extension Snapshotter {
             return workPatternsStore(sparse: scenario == .workPatternsSparse)
         case .workPatternsEmpty:
             return FixtureFactory.store(for: .firstRun)
-        case .storyArrangeCards, .storyBriefing:
-            let store = FixtureFactory.storyInteractionStore(for: .storyLive)
-            if scenario == .storyBriefing { seedWorkPatterns(in: store, sparse: false) }
-            return store
+        case .storyArrangeCards:
+            return FixtureFactory.storyInteractionStore(for: .storyLive)
+        case .storyBriefing, .storyDayMidday, .storyDayEvening, .dailyReview, .dailyReviewPast, .dailyReviewSparse:
+            return dayReadingStore(for: scenario)
         case .projects:
             let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
             if let project = store.createProject(named: "Field Guide") {

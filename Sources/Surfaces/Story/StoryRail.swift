@@ -69,12 +69,6 @@ struct StoryRail: View {
     var day: Date?
     @StateObject private var selectedApp = TextBox()
     @StateObject private var arrangement = StoryRailArrangement()
-    /// What the briefing says of yesterday, held here and built again only when their
-    /// cause changes: the rail redraws every second with the store.
-    @State private var noteOffers = TodayNoteOffers()
-    /// The briefing's strongest focus window, read again only when the
-    /// evidence changes.
-    @State private var bestHours: WorkPatterns.FocusWindow?
     @Environment(\.storyStartsArrangingCards) private var startsArrangingCards
     @Environment(\.focusInterfaceDensity) private var density
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -84,25 +78,13 @@ struct StoryRail: View {
         // serves the visibility test, On this Mac and the goal card.
         let evidence = breakdown
         let shownTiles = visibleTiles(evidence)
-        // The model's availability costs about 215 µs a read: once per redraw.
-        let notesUsable = navigation.notes?.isUsable == true
         VStack(alignment: .leading, spacing: StoryStyle.railSpacing(for: density)) {
             if day == nil {
+                if store.isToday && !arrangement.isArranging {
+                    TodayBriefing(store: store, openReview: navigation.openDayReview)
+                }
                 BackupOfferNotice(settings: settings)
                 LoginOfferNotice(settings: settings, hasSession: store.hasRecordedASession)
-                // What today opens with stands above what it adds up to: below
-                // the cards, the briefing was off the bottom of most windows.
-                if store.isToday {
-                    TodayBriefing(store: store, writer: navigation.notes, usable: notesUsable,
-                                  offers: $noteOffers, window: bestHours,
-                                  openDay: { day in
-                                      // In History, like any other past day:
-                                      // it has the way back to today.
-                                      navigation.open(tab: .review)
-                                      navigation.openHistory(day: day)
-                                  },
-                                  openInsights: { navigation.openSheet(.patterns) })
-                }
                 cardsHeader(shownTiles)
             }
             // Cards are arranged on the dashboard; History shows them in that order.
@@ -120,12 +102,6 @@ struct StoryRail: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: Calendar.current.startOfDay(for: shownDay)) { selectedApp.text = "" }
         .onChange(of: settings.storyTileOrder) { _, order in arrangement.synchronise(order) }
-        .onChange(of: day == nil ? TodayNoteOffers.cause(store: store, usable: notesUsable) : nil, initial: true) {
-            if day == nil { noteOffers = TodayNoteOffers(store: store, usable: notesUsable) }
-        }
-        .onChange(of: day == nil && store.isToday ? store.bestHoursCause : nil, initial: true) { _, cause in
-            if cause != nil { bestHours = store.workPatternsSnapshot().windows.strongest }
-        }
         .onAppear {
             arrangement.synchronise(settings.storyTileOrder)
             if day == nil && startsArrangingCards && shownTiles.count > 1 { arrangement.begin() }

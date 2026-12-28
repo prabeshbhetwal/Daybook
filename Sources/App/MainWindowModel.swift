@@ -146,7 +146,7 @@ enum StorySheetKind: String, CaseIterable, Identifiable {
         case .awards: return "Awards"
         case .settings: return "Settings"
         case .ask: return "Ask Daybook"
-        case .dailyReview: return "Review Today"
+        case .dailyReview: return "Review Day"
         case .projects: return "Projects"
         case .patterns: return "Insights"
         case .agents: return "Agent History"
@@ -575,7 +575,18 @@ struct HistorySessionPick: Hashable {
     /// Settings window that fell behind the main window.
     @Published private(set) var settingsOpenRequest = 0
 
+    private(set) var dayReviewDate: Date?
+
+    func openDayReview(_ date: Date) {
+        presentSheet(.dailyReview, reviewDate: date)
+    }
+
     func openSheet(_ kind: StorySheetKind) {
+        presentSheet(kind)
+    }
+
+    private func presentSheet(_ kind: StorySheetKind, reviewDate: Date? = nil) {
+        dayReviewDate = reviewDate
         if reportSession != nil { reportSession = nil }
         sheet = kind
         if kind == .settings { settingsOpenRequest &+= 1 }

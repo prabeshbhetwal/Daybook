@@ -1,0 +1,85 @@
+import SwiftUI
+
+struct DayRibbonView: View {
+    let ribbon: DayRibbon
+    var open: ((String) -> Void)? = nil
+    var showsPace = true
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.s) {
+            GeometryReader { geometry in
+                ZStack(alignment: .topLeading) {
+                    ForEach(Array(ribbon.segments.enumerated()), id: \.offset) { _, segment in
+                        let lane = segment.kind == .agent
+                        let x = segment.span.start.timeIntervalSince(ribbon.span.start) / ribbon.span.duration
+                        let width = segment.span.duration / ribbon.span.duration
+                        mark(segment)
+                            .frame(width: geometry.size.width * width, height: lane ? 6.zoomed : 18.zoomed)
+                            .offset(x: geometry.size.width * x, y: lane ? 18.zoomed : 0)
+                    }
+                }
+            }
+            .frame(height: 24.zoomed)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Day ribbon")
+            if showsPace, let pace = ribbon.pace { paceMark(pace) }
+        }
+    }
+
+    @ViewBuilder private func mark(_ segment: DayRibbon.Segment) -> some View {
+        let period = Tokens.timeRange(segment.span.start, segment.span.end)
+        let label = "\(segment.title), \(period), \(DurationText.compact(segment.span.duration))"
+        if let open, let target = segment.target {
+            Button { open(target) } label: {
+                shape(segment.kind).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(label)
+            .accessibilityLabel(DurationText.spoken(in: label))
+            .accessibilityHint("Opens this entry on the timeline")
+        } else {
+            shape(segment.kind).help(label)
+                .accessibilityLabel(DurationText.spoken(in: label))
+        }
+    }
+
+    private func shape(_ kind: DayRibbon.Segment.Kind) -> some View {
+        let ink: Color
+        let height: CGFloat
+        switch kind {
+        case .focus(let category):
+            ink = Tokens.Palette.workType(category)
+            height = 8.zoomed
+        case .quiet:
+            ink = StoryStyle.emptyMark
+            height = 4.zoomed
+        case .gap:
+            ink = .clear
+            height = 4.zoomed
+        case .agent:
+            ink = StoryStyle.action
+            height = 2.zoomed
+        }
+        return RoundedRectangle(cornerRadius: Tokens.Radius.bar)
+            .fill(ink)
+            .frame(height: height)
+    }
+
+    private func paceMark(_ pace: DayRibbon.Pace) -> some View {
+        let title: String
+        let icon: String
+        switch pace.direction {
+        case .ahead: (title, icon) = ("Ahead of usual", "arrow.up.right")
+        case .level: (title, icon) = ("Level with usual", "equal")
+        case .behind: (title, icon) = ("Behind usual", "arrow.down.right")
+        }
+        let scope = pace.byNow ? "by this time" : "for a full day"
+        let detail = "\(title). Goal credit \(DurationText.compact(pace.actual)), usually \(DurationText.compact(pace.typical)) \(scope)."
+        return Image(systemName: icon)
+            .font(Tokens.Typography.label)
+            .foregroundStyle(pace.direction == .ahead ? StoryStyle.successInk : StoryStyle.supportingInk)
+            .help(detail)
+            .accessibilityLabel(DurationText.spoken(in: detail))
+    }
+}
