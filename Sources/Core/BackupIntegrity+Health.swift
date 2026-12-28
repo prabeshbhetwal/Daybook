@@ -173,7 +173,7 @@ extension BackupIntegrity {
                 var entries: [SessionMetadata]
             }
             if let document = try? decoder.decode(Document.self, from: data) {
-                return (1...2).contains(document.version)
+                return SessionMetadataArchive.supportedVersions.contains(document.version)
                     ? .ok
                     : .unsupported("Session notes were written by a newer Daybook.")
             }

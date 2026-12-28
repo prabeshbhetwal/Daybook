@@ -4,6 +4,8 @@ import Combine
 import AppKit
 
 extension SelfTest {
+    static let retiredCheck: (String, () -> [String]) = ("", { [] })
+
     /// Every check in run order. A check's position is its number in the
     /// output, and comments cite those numbers, so new checks go at the end.
     static var registeredTests: [(String, () -> [String])] {
@@ -214,7 +216,7 @@ extension SelfTest {
             + ActivitySnapshotChecks.tests
             + SessionPhaseStripChecks.tests
             + ActivityReviewFixChecks.tests
-            + DayRecapChecks.tests
+            + Array(repeating: retiredCheck, count: 5) // Former DayRecap formatting checks.
             + DailyReviewChecks.tests + ProjectHistoryChecks.tests
             + WorkPatternsChecks.tests + AgentHistoryChecks.tests + LockHandOffChecks.tests
             + SharingWorkspaceChecks.tests
@@ -340,6 +342,7 @@ extension SelfTest {
             + RailDragWindowChecks.tests
             + DayReadingChecks.tests
             + HistoryPagesChecks.tests
+            + DayReviewCompletionChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

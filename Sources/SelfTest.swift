@@ -80,6 +80,7 @@ enum SelfTest: CheckSuite {
         print("Daybook self-test")
         for (index, test) in tests.enumerated() {
             if let part, index % part.of != part.number - 1 { continue }
+            if test.0.isEmpty { continue } // Retired slots keep the numbers cited elsewhere.
             ran += 1
             let problems = test.1()
             let number = index < 9 ? " \(index + 1)" : "\(index + 1)"

@@ -257,20 +257,18 @@ enum DayReadingChecks: CheckSuite {
             guard store.mastheadRibbon(for: past)?.pace != nil else { return ["no historical pace in the timing fixture"] }
             let live = store.mastheadRibbon(for: current)
             let recap = store.todayCardReading()
-            let counts = (store.dayReadingCache.ribbonBuilds, store.dayReadingCache.cardBuilds,
-                          store.dayReadingCache.historyBuilds)
+            let counts = store.dayReadingBuildCounts
             clock.advance(1)
             store.updateTimeDrivenFigures()
             let next = store.storyDayProjection(on: day)
             expect(store.mastheadRibbon(for: next) == live && store.todayCardReading() == recap,
                    "a second changed the held ribbon or recap", &problems)
-            expect(counts == (store.dayReadingCache.ribbonBuilds, store.dayReadingCache.cardBuilds,
-                              store.dayReadingCache.historyBuilds),
+            expect(counts == store.dayReadingBuildCounts,
                    "a second rebuilt the held readings", &problems)
             clock.advance(60)
             store.updateTimeDrivenFigures()
             _ = store.todayCardReading()
-            expect(store.dayReadingCache.cardBuilds == counts.1 + 1 && store.dayReadingCache.historyBuilds == counts.2,
+            expect(store.dayReadingBuildCounts.card == counts.1 + 1 && store.dayReadingBuildCounts.history == counts.2,
                    "a minute did not reuse the fourteen-day comparison", &problems)
 
             let repetitions = 80

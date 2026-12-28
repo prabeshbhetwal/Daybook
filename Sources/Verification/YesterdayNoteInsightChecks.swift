@@ -12,7 +12,7 @@ import Foundation
 enum YesterdayNoteInsightChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
         ("Yesterday's facts weigh it against the typical day and leave out the night before's session", carriedOverDay),
-        ("Yesterday's figures line says what the goal counted when the focus outran it", countedGoal),
+        ("History note facts state the credit when recorded focus outran it", countedGoal),
         ("A session still running counts in the part of the day it ran in", runningPart),
         ("A typical day needs three days with focus among the fourteen before", baselineDays),
         ("Focus by part of the day follows the part edges, a part needs 40% to be named, and breaks count nowhere",
@@ -65,8 +65,6 @@ enum YesterdayNoteInsightChecks: CheckSuite {
         withDays { f, tuesday, problems in
             // 3h 30m of focus, of which Safari was in front for 1h.
             f.engine.store.dailyGoal = 7_200
-            let line = f.store.noteFiguresLine(for: tuesday)
-            expect(line == "3h 30m focus · 2 sessions\n1h towards 2h goal", "the figures line says “\(line)”", &problems)
             let goal = f.store.noteFacts(for: tuesday)?.lines.first { $0.hasPrefix("Daily goal") }
             expect(goal == "Daily goal: 2h; counted towards it: 1h of focus with hands-on app use; met: no",
                    "the goal line says \(String(describing: goal))", &problems)

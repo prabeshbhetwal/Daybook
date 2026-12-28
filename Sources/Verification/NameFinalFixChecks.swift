@@ -204,7 +204,7 @@ enum NameFinalFixChecks: CheckSuite {
     }
 }
 
-/// Actions use the same evidence that produced the offer. Ask and recap only
+/// Actions use the same evidence that produced the offer. Ask and History note facts only
 /// see names committed by the person, including edits to automatic sessions.
 extension NameFinalFixChecks {
     static let validationTests: [(String, () -> [String])] = [
@@ -212,7 +212,7 @@ extension NameFinalFixChecks {
         ("New app evidence and new categories invalidate cached name suggestions", changedEvidence),
         ("A personal rename of an automatic session joins earlier names until Undo", editedAutomatic),
         ("Live titles fall back when blank and retain manual edits without an AI offer", liveTitle),
-        ("Ask and recap follow a blank title, Name It, Undo and a manual edit", savedTitles),
+        ("Ask and History note facts follow a blank title, Name It, Undo and a manual edit", savedTitles),
     ]
 
     private static func staleActions() -> [String] {
@@ -288,8 +288,8 @@ extension NameFinalFixChecks {
             expect(f.store.renameSession(live, to: "Build v2"), "live rename failed", &problems)
             let detail = f.store.askLookupResult(.sessionDetail(.today, words: "Build"))
             expect(f.store.activeIntent == "Build v2" && detail.links.contains { $0.sessionName == "Build v2" }
-                       && f.store.noteRecap(for: place)?.sessions.first?.name == "Build v2",
-                   "the live edit did not reach Ask and recap: \(detail.text)", &problems)
+                       && f.store.noteFacts(for: place)?.text.contains("Build v2") == true,
+                   "the live edit did not reach Ask and History note facts: \(detail.text)", &problems)
         }
     }
 
@@ -303,9 +303,9 @@ extension NameFinalFixChecks {
                     expect(answer.text.contains(title) && answer.links.contains { $0.sessionName == title },
                            "expected \(title) in Ask and its source, got \(answer.text)", &problems)
                 }
-                let rows = f.store.noteRecap(for: place)?.sessions.map(\.name)
-                expect(rows == [title] && f.store.noteFacts(for: place)?.text.contains("\(title): ") == true,
-                       "expected \(title) in recap and note facts, got \(String(describing: rows))", &problems)
+                let facts = f.store.noteFacts(for: place)?.text
+                expect(facts?.contains("\(title): ") == true,
+                       "expected \(title) in History note facts, got \(facts ?? "none")", &problems)
             }
             let s = Support.make(f, Support.Calls()) { _ in .fresh("parser work") }
             Support.run(s)

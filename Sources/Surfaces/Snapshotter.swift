@@ -9,7 +9,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case historyFrontMonths, historyFrontYears, historyFrontMonth
     case insightsEnough, insightsEmpty, awardsEarned, awardsEmpty, awardsOpened, awardsOLED
     case askEmpty, askAnswered, askFailed, askStopped, askGoals, askPanelStory, askPanelHistory, askPanelGoals
-    case reviewNotes, reviewNotesHistory, storyDay, storyDayEntry
+    case reviewNotesHistory, storyDay, storyDayEntry
     case storyShape, storyMeeting, storyLive, storyAgents, storyAgentsBusy, storyAgentsBusyOpen
     case storyDecision, storyReport, storyNameSuggestion, storyNameSuggestionEarlier
     case welcomeOpening, welcomeStep
@@ -95,7 +95,6 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .askPanelStory: return "Ask — the side panel beside Story"
         case .askPanelHistory: return "Ask — the side panel beside History"
         case .askPanelGoals: return "Ask — the side panel with an answer whose sources open History and Awards"
-        case .reviewNotes: return "Review notes — yesterday"
         case .reviewNotesHistory: return "Review notes — a History day open under its week and month"
         case .storyDay: return "Story — the day"
         case .storyDayEntry: return "Story — an entry opened"
@@ -207,7 +206,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .awardsEarned, .awardsEmpty, .awardsOLED:
             return .awards
         case .storyDay, .storyDayEntry, .askEmpty, .askAnswered, .askFailed, .askStopped, .askGoals, .askPanelStory,
-             .askPanelGoals, .reviewNotes, .storyShape, .storyMeeting, .storyLive, .storyAgents,
+             .askPanelGoals, .storyShape, .storyMeeting, .storyLive, .storyAgents,
              .storyAgentsBusy, .storyAgentsBusyOpen, .storyDecision, .storyReport,
              .storyNameSuggestion, .storyNameSuggestionEarlier, .welcomeOpening, .welcomeStep,
              .dailyReview, .dailyReviewPast, .dailyReviewSparse,
@@ -636,7 +635,7 @@ enum Snapshotter {
         case .awardsEmpty:
             return FixtureFactory.store(for: .firstRun)
         case .storyDay, .storyDayEntry, .askEmpty, .askAnswered, .askFailed, .askStopped, .askGoals, .askPanelStory,
-             .askPanelGoals, .reviewNotes:
+             .askPanelGoals:
             let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
             store.setDashboardVisible(true)
             return store
@@ -694,7 +693,7 @@ enum Snapshotter {
                                    store: SessionStore) -> MainWindowModel {
         let navigation = MainWindowModel(opening: scenario.tab ?? .story, store: store)
         if rendersStills {
-            // A note a scenario shows is presented (`presentNotes`); any other
+            // A note a scenario shows is presented (`presentHistoryNote`); any other
             // fails as it would with the model not ready, and shows nothing.
             navigation.notes?.responder = { _ in throw CocoaError(.featureUnsupported) }
             // The same for a name: only the scenario that shows one is answered.
@@ -732,15 +731,13 @@ enum Snapshotter {
         case .askAnswered, .askFailed, .askStopped, .askGoals:
             navigation.openAsk()
             navigation.askModel?.present(turns: askTurns(for: scenario))
-        case .reviewNotes:
-            presentNotes(for: scenario, on: navigation, store: store)
         case .storyNameSuggestion:
             presentNameSuggestion(on: navigation, expecting: .fresh)
         case .storyNameSuggestionEarlier:
             presentNameSuggestion(on: navigation, expecting: .earlier)
         case .reviewNotesHistory:
             navigation.open(tab: .review)
-            if let day = presentNotes(for: scenario, on: navigation, store: store)?.start {
+            if let day = presentHistoryNote(on: navigation, store: store)?.start {
                 navigation.openHistory(day: day)
             }
         case .settingsActivityRules:

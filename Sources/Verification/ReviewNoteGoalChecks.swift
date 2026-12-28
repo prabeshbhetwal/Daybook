@@ -50,19 +50,18 @@ enum ReviewNoteGoalChecks: CheckSuite {
 
     private static func offersRebuilt() -> [String] {
         AskLookupChecks.withFixture { f, problems in
-            func cause() -> TodayNoteOffers.Cause { MainActor.assumeIsolated { TodayNoteOffers.cause(store: f.store, usable: true) } }
-            func offers() -> TodayNoteOffers { MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: true) } }
+            func cause() -> TodayCardReading.Cause { TodayCardReading.cause(store: f.store) }
             f.engine.store.dailyGoal = 3_600
             let before = cause()
-            let line = offers().yesterdayFigures
+            let first = f.store.todayCardReading()?.goal
             expect(cause() == before, "a store that did not change gave a different cause", &problems)
-            expect(line == "1h 30m focus · 1 session\nGoal met", "yesterday's line at a 1h goal is “\(line)”", &problems)
+            expect(first?.goal == 3_600 && first?.achieved == 3_600, "yesterday should have met its one-hour goal", &problems)
 
             f.engine.store.dailyGoal = 5_400
             let newGoal = cause()
             expect(newGoal != before, "a new goal left the cause as it was", &problems)
-            expect(offers().yesterdayFigures == "1h 30m focus · 1 session\n1h towards 1h 30m goal",
-                   "yesterday's line at a 1h 30m goal is “\(offers().yesterdayFigures)”", &problems)
+            let second = f.store.todayCardReading()?.goal
+            expect(second?.goal == 5_400 && second?.achieved == 3_600, "yesterday should have missed its longer goal", &problems)
 
             // Yesterday corrected: renamed here, as a correction moves the same revisions.
             guard let parser = Checks.session(on: Checks.day(f, back: 1), f) else {

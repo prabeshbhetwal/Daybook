@@ -68,6 +68,12 @@ struct TodayCardReading: Equatable {
 extension SessionStore {
     var dismissedDayReviewRecap: Date? { engine.store.yesterdayNoteDismissedDay }
 
+    #if DAYBOOK_VERIFICATION
+    var dayReadingBuildCounts: (ribbon: Int, card: Int, history: Int) {
+        (dayReadingCache.ribbonBuilds, dayReadingCache.cardBuilds, dayReadingCache.historyBuilds)
+    }
+    #endif
+
     func todayCardReading() -> TodayCardReading? {
         let key = TodayCardReading.cause(store: self)
         if let cached = dayReadingCache.card, cached.key == key { return cached.value }

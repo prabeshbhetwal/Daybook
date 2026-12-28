@@ -4,7 +4,7 @@ import Foundation
 /// per-stretch detail isolation when one thread has multiple stretches on a day.
 enum StretchAccountingChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
-        ("A multi-day session with pauses credits each day its unpaused work in the digest and recap",
+        ("A multi-day session with pauses credits each day its unpaused work in the digest",
          archivedPausedSpanClipping),
         ("A running session paused overnight credits only its unpaused minutes to today",
          runningPausedSpanClipping),
@@ -51,14 +51,7 @@ enum StretchAccountingChecks: CheckSuite {
         SelfTest.expectClose(todayRows.first?.worked ?? -1, record.workSeconds(on: today, calendar: calendar),
                              "digest and SessionRecord.workSeconds(on:) should agree", &problems)
 
-        let recap = DayRecap(NoteDayInput(date: today, isCurrent: false, sessions: todayRows,
-                                          sessionCount: 1, apps: [], focused: 60, goal: 14_400,
-                                          goalCredit: 60, typicalFocused: 0, typicalStretch: 0,
-                                          typicalDays: 0, longestStretch: nil, focusByPart: [:]))
-        SelfTest.expectClose(recap.sessions.first?.worked ?? -1, 60,
-                             "DayRecap should carry the pause-aware figure", &problems)
-
-        // A day covered entirely by a pause contributes 0s and must not add a 0m recap row.
+        // A day covered entirely by a pause contributes 0s and contributes no work.
         guard let twoDaysAgo = calendar.date(byAdding: .day, value: -2, to: today),
               let earlierStart = calendar.date(byAdding: .hour, value: 22, to: twoDaysAgo),
               let earlierPauseStart = calendar.date(byAdding: .hour, value: 23, to: twoDaysAgo) else {
@@ -76,12 +69,6 @@ enum StretchAccountingChecks: CheckSuite {
             }
         SelfTest.expectClose(middleDayRows.first?.worked ?? -1, 0,
                              "a day paused from midnight to midnight carries 0s", &problems)
-        let middleRecap = DayRecap(NoteDayInput(date: yesterday, isCurrent: false, sessions: middleDayRows,
-                                                sessionCount: 0, apps: [], focused: 0, goal: 14_400,
-                                                goalCredit: 0, typicalFocused: 0, typicalStretch: 0,
-                                                typicalDays: 0, longestStretch: nil, focusByPart: [:]))
-        expect(middleRecap.sessions.isEmpty,
-               "DayRecap should omit sessions with 0s on that day, got \(middleRecap.sessions)", &problems)
         return problems
     }
 

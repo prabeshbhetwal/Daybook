@@ -121,7 +121,7 @@ extension SessionNextStep {
 
 struct SessionMetadata: Codable, Equatable, Identifiable {
     private enum CodingKeys: String, CodingKey {
-        case recordID, note, power, activityShape, splitFrom, declinedSplits, headSummary
+        case recordID, note, power, activityShape, splitFrom, declinedSplits, headSummary, earlierCompletedSteps
         case storedNextStep = "nextStep"
     }
 
@@ -155,9 +155,20 @@ struct SessionMetadata: Codable, Equatable, Identifiable {
         }
         set {
             guard !hasUnreadableNextStep else { return }
+            if let old = nextStep, old.completedAt != nil, old != newValue {
+                earlierCompletedSteps = (earlierCompletedSteps ?? []) + [old]
+            }
             storedNextStep = newValue.map(StoredNextStep.readable)
         }
     }
+    private var earlierCompletedSteps: [SessionNextStep]?
+    var completedSteps: [SessionNextStep] {
+        var steps = earlierCompletedSteps ?? []
+        if let step = nextStep, step.completedAt != nil { steps.append(step) }
+        return steps
+    }
+    var hasCompletedSteps: Bool { nextStep?.completedAt != nil || earlierCompletedSteps?.isEmpty == false }
+    var hasNextStepWriting: Bool { hasStoredNextStep || hasCompletedSteps }
     var power: [PowerObservation]
     /// What the session's phases were, kept after the beats they came from expire. A sidecar
     /// written before this existed decodes it as nil, and an older build ignores the key.
@@ -172,7 +183,7 @@ struct SessionMetadata: Codable, Equatable, Identifiable {
     var id: UUID { recordID }
     /// Nothing left to keep: the archive drops an entry like this.
     var isEmpty: Bool {
-        note == nil && !hasStoredNextStep && power.isEmpty && activityShape == nil && splitFrom == nil && (declinedSplits ?? []).isEmpty
+        note == nil && !hasNextStepWriting && power.isEmpty && activityShape == nil && splitFrom == nil && (declinedSplits ?? []).isEmpty
             && headSummary == nil
     }
 
@@ -193,6 +204,7 @@ struct SessionMetadata: Codable, Equatable, Identifiable {
         } else if let raw = try container.decodeIfPresent(JSONValue.self, forKey: .storedNextStep) {
             storedNextStep = .unreadable(raw)
         }
+        earlierCompletedSteps = try container.decodeIfPresent([SessionNextStep].self, forKey: .earlierCompletedSteps)
         power = try container.decode([PowerObservation].self, forKey: .power)
         // A summary no run could have written is lost the same way: the readers of a stored one trust it.
         activityShape = (try? container.decodeIfPresent(SessionActivityShape.self, forKey: .activityShape))

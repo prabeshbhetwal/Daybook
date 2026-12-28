@@ -1,17 +1,6 @@
 import Foundation
 
-/// The optional end-of-day review's read model. It gathers unanswered
-/// activity, corrections, notes, the day's figures and the next actions
-/// Focus already offers. It writes nothing: Finish, Continue and every
-/// answer stay on the paths those surfaces already own.
 extension SessionStore {
-    /// Offered when today can be wrapped up, or when something is still
-    /// waiting for an answer. A running session does not hide an away
-    /// question; it does keep Wrap up from being the reason.
-    var dailyReviewOffered: Bool {
-        wrapUpOffered || hasUnresolvedAwayDecision || dailyReviewHasUnanswered()
-    }
-
     /// The review for `date`, or for today when `date` is nil. Days are
     /// `periodCalendar`'s, so a check can hand in its own calendar.
     func dailyReviewSnapshot(on date: Date? = nil) -> DailyReviewSnapshot {
@@ -22,17 +11,12 @@ extension SessionStore {
             if case .session(let session) = entry { return session }
             return nil
         }
-        let hasFocus = sessions.contains(where: { $0.countsAsFocus && $0.worked > 0 })
         let current = calendar.isDate(day, inSameDayAs: now())
-        let pending = current && hasUnresolvedAwayDecision
         let rhythm = dayReviewRhythm(on: day)
         let writing = dayReviewWriting(on: day)
         let steps = dayReviewSteps(on: day, sessions: sessions)
         return DailyReviewSnapshot(
             day: day,
-            figuresLine: hasFocus ? dailyReviewFiguresLine(projection) : "",
-            sessionRunning: current && !pending && (sessions.contains(where: \.isRunning) || engine.state != .idle),
-            pendingAway: pending,
             dayIsCurrent: current,
             unanswered: dailyReviewUnanswered(on: day, sessions: sessions, naming: reviewNamingTargets(projection),
                                               calendar: calendar),
@@ -40,8 +24,6 @@ extension SessionStore {
             recovery: dailyReviewRecovery(),
             notes: dailyReviewNotes(sessions: sessions),
             sessions: sessions,
-            nextActions: dailyReviewNextActions(dayIsCurrent: current),
-            canFinish: true,
             ribbon: dayRibbon(for: projection, includesPace: false),
             rhythm: rhythm,
             headline: dayReviewHeadline(rhythm, on: day),
@@ -120,64 +102,20 @@ extension SessionStore {
         var open: [DailyReviewStep] = []
         var completed: [DailyReviewStep] = []
         for record in engine.archive.records.reversed() {
-            guard let step = sessionMetadata(for: record.id)?.nextStep else { continue }
-            let row = DailyReviewStep(id: record.id,
-                                      sessionTitle: record.workType.sessionTitle(named: record.name), value: step)
-            if let completion = step.completedAt, periodCalendar.isDate(completion, inSameDayAs: day) {
-                completed.append(row)
-            } else if ids.contains(record.id), !step.dismissed, step.completedAt == nil {
-                open.append(row)
+            guard let metadata = sessionMetadata(for: record.id) else { continue }
+            let title = record.workType.sessionTitle(named: record.name)
+            for (index, step) in metadata.completedSteps.enumerated() {
+                guard let completion = step.completedAt, periodCalendar.isDate(completion, inSameDayAs: day) else { continue }
+                completed.append(DailyReviewStep(recordID: record.id, sessionTitle: title, value: step, completion: index))
+            }
+            if ids.contains(record.id), let step = metadata.nextStep, !step.dismissed, step.completedAt == nil {
+                open.append(DailyReviewStep(recordID: record.id, sessionTitle: title, value: step))
             }
         }
         return (open, completed.sorted { ($0.value.completedAt ?? .distantPast) > ($1.value.completedAt ?? .distantPast) })
     }
 
     func dailyReviewPendingID() -> UUID? { engine.pendingDecisionID }
-
-    /// Next actions already on Focus, capped the same way. A live session
-    /// or a waiting away question leaves the list empty. An undone
-    /// historical away answer does not.
-    func dailyReviewNextActions(dayIsCurrent: Bool = true) -> [DailyReviewNextAction] {
-        guard dayIsCurrent, !hasUnresolvedAwayDecision, engine.state == .idle else { return [] }
-        let threads = continuableThreads
-        if !threads.isEmpty {
-            return threads.prefix(3).map(DailyReviewNextAction.continueThread)
-        }
-        let starts = quickStarts.prefix(3).map(DailyReviewNextAction.quickStart)
-        return starts.isEmpty ? [.startSession] : Array(starts)
-    }
-
-    /// Re-reads idle state, a waiting away question and the action's own
-    /// eligibility immediately before dispatch. A session started after the
-    /// review drew must not be replaced by a stale Continue or Start.
-    @discardableResult
-    func takeDailyReviewNextAction(_ action: DailyReviewNextAction) -> Bool {
-        guard engine.state == .idle, !hasUnresolvedAwayDecision else { return false }
-        guard dailyReviewNextActions().contains(action) else { return false }
-        switch action {
-        case .continueThread(let thread):
-            guard continuableThreads.contains(where: { $0.threadID == thread.threadID }) else { return false }
-            continueThread(thread)
-            return engine.state != .idle
-        case .quickStart(let quick):
-            startQuick(quick)
-            return engine.state != .idle
-        case .startSession:
-            return true
-        }
-    }
-
-    /// Whether `action` is still the one Focus would offer right now.
-    func dailyReviewAllows(_ action: DailyReviewNextAction) -> Bool {
-        engine.state == .idle && !hasUnresolvedAwayDecision && dailyReviewNextActions().contains(action)
-    }
-
-    // MARK: - Figures from one projection
-
-    private func dailyReviewFiguresLine(_ projection: StoryDayProjection) -> String {
-        NoteFacts.figuresLine(focused: projection.focused, sessions: projection.focusSessionCount,
-                              goal: engine.store.dailyGoal, goalCredit: projection.goalCredit)
-    }
 
     /// A digest row can join short stretches or mix named and unnamed
     /// records. Offer only the exact stretch the editor will change.
@@ -189,23 +127,6 @@ extension SessionStore {
                   stretch.name.allSatisfy(\.isWhitespace) else { return nil }
             return stretch
         }
-    }
-
-    /// Unanswered items without building the full snapshot, for the offer.
-    private func dailyReviewHasUnanswered() -> Bool {
-        if hasUnresolvedAwayDecision { return true }
-        let calendar = periodCalendar
-        let day = calendar.startOfDay(for: now())
-        if engine.awayDecisions.contains(where: { !$0.isResolved && dailyReviewDayOverlaps($0.range, day: day, calendar: calendar) }) {
-            return true
-        }
-        let projection = storyDayProjection(on: day, calendar: calendar)
-        if !reviewNamingTargets(projection).isEmpty { return true }
-        let sessions = projection.sessions.compactMap { entry -> DaySession? in
-            if case .session(let session) = entry { return session }
-            return nil
-        }
-        return sessions.contains { correctionSuggestion(for: $0) != nil }
     }
 
     // MARK: - Unanswered

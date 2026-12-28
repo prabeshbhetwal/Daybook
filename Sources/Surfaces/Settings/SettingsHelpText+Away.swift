@@ -204,7 +204,7 @@ extension SettingsHelpText {
     #endif
 
     static let onDeviceAI = HelpEntry("Use on-device AI", """
-        Lets on-device AI write day notes, suggest names and categories and help History search. Each question \
+        Lets on-device AI write review notes in History, suggest names and categories, and help with History search. Each question \
         runs on this Mac in a fresh session, and nothing leaves it. Ask opens with ⌘K and can be configured \
         above.
         """)

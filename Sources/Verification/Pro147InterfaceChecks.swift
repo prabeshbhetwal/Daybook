@@ -14,7 +14,7 @@ enum Pro147InterfaceChecks: CheckSuite {
         ("The bar fits a small screen at the largest zoom", barFitsAtLargestZoom),
         ("Moving through lists says what is highlighted", highlightsAreSpoken),
         ("Session cards say durations in words", durationsAreSpokenInWords),
-        ("The review's next buttons say what they do", nextButtonsSayTheirAction),
+        SelfTest.retiredCheck, // The review's next buttons say what they do
         ("Offers of one name are one card, taken and undone together", offersGroupAndUndoTogether),
         ("A project says the time worked and its entries can be edited", projectTotalsAndEdits),
         ("Saving a category keeps what changed elsewhere", editorsSaveOnlyWhatChanged),
@@ -209,19 +209,6 @@ enum Pro147InterfaceChecks: CheckSuite {
             expect(label.contains("2 hours"), "the card should say its length in words: \(label)", &problems)
             expect(label.range(of: #"\b\d+[hms]\b"#, options: .regularExpression) == nil,
                    "a short unit is read as metres or seconds of arc: \(label)", &problems)
-            return problems
-        }
-    }
-
-    private static func nextButtonsSayTheirAction() -> [String] {
-        MainActor.assumeIsolated {
-            var problems: [String] = []
-            let quick = DailyReviewNextAction.quickStart(QuickStart(id: "a", name: "Notes", workType: .deepWork))
-            expect(quick.buttonTitle == "Start Notes", "the button said \(quick.buttonTitle)", &problems)
-            let thread = DailyReviewNextAction.continueThread(
-                ThreadSummary(threadID: UUID(), name: "Parser", workType: .deepWork, totalWorked: 60, segments: 1,
-                              firstStart: SelfTest.base, lastEnd: SelfTest.base, isRunning: false))
-            expect(thread.buttonTitle == "Continue Parser", "the button said \(thread.buttonTitle)", &problems)
             return problems
         }
     }

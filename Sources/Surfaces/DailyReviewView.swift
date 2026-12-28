@@ -316,7 +316,7 @@ struct DailyReviewView: View {
     @ViewBuilder private func nextStepHeading(_ step: DailyReviewStep) -> some View {
         Text("Next step · \(step.sessionTitle)").font(Tokens.Typography.label)
         Button("Mark Complete") {
-            switch store.changeNextStep(.complete, for: step.id, expecting: step.value) {
+            switch store.changeNextStep(.complete, for: step.recordID, expecting: step.value) {
             case .saved:
                 stepError = ""
                 Announcement.post("Next step completed")

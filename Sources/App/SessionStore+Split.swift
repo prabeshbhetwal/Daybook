@@ -87,7 +87,7 @@ extension SessionStore {
         let records = engine.archive.records
         guard !engine.archive.isReadOnly, !hasUnresolvedAwayDecision,
               let entry = metadataArchive.metadata(for: tailID), let link = entry.splitFrom,
-              !metadataArchive.isReadOnly, entry.note == nil, !entry.hasStoredNextStep,
+              !metadataArchive.isReadOnly, entry.note == nil, !entry.hasNextStepWriting,
               noteDraft(for: tailID).isEmpty,
               let tail = records.first(where: { $0.id == tailID }),
               let head = records.first(where: { $0.id == link.head }),
@@ -215,6 +215,9 @@ extension SessionStore {
             return "Session notes couldn't be verified, so this Undo was refused. Reopen Daybook and try again."
         }
         for record in records {
+            if metadataArchive.metadata(for: record.id)?.hasCompletedSteps == true {
+                return "Undo would remove a completed step from Day Review."
+            }
             if metadataArchive.metadata(for: record.id)?.hasStoredNextStep == true {
                 return "Clear the next step on this session before undoing this change."
             }

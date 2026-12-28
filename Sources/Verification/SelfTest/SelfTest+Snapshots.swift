@@ -51,7 +51,7 @@ extension SelfTest {
                 .insightsEnough, .insightsEmpty,
                 .awardsEarned, .awardsEmpty, .awardsOpened, .awardsOLED,
                 .askEmpty, .askAnswered, .askFailed, .askStopped, .askGoals, .askPanelStory, .askPanelHistory, .askPanelGoals,
-                .reviewNotes, .reviewNotesHistory,
+                .reviewNotesHistory,
                 .storyDay, .storyDayEntry,
                 .storyShape, .storyMeeting, .storyLive, .storyAgents, .storyAgentsBusy, .storyAgentsBusyOpen,
                 .storyDecision, .storyReport, .storyNameSuggestion,

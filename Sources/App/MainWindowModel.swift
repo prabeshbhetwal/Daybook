@@ -255,9 +255,7 @@ struct HistorySessionPick: Hashable {
 
     private var noteWriter: NoteWriter?
 
-    /// The review notes' writer, built on first read. The Today rail reads it
-    /// on every redraw, so a Mac that shows the rail holds one whether or not
-    /// a note is ever shown.
+    /// History's review note writer, built on first read.
     var notes: NoteWriter? {
         if noteWriter == nil, let store { noteWriter = NoteWriter(store: store) }
         return noteWriter

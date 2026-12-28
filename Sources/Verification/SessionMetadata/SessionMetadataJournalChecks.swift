@@ -328,7 +328,7 @@ enum SessionMetadataJournalChecks: CheckSuite {
         let recordID = UUID()
 
         let newer = folder()
-        try? JSONEncoder().encode(Snapshot(version: 3, entries: [SessionMetadata(recordID: recordID)]))
+        try? JSONEncoder().encode(Snapshot(version: SessionMetadataArchive.supportedVersions.upperBound + 1, entries: [SessionMetadata(recordID: recordID)]))
             .write(to: snapshot(newer))
         try? Data("{\"upserts\":[],\"removals\":[]}\n".utf8).write(to: journal(newer))
         let newerBefore = SessionMetadataChecks.sidecarBytes(in: newer)
