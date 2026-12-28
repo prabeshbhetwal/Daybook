@@ -154,6 +154,7 @@ struct DayStory: View {
             case .item(let item):
                 if case .moment(.entry(.session)) = item { ids.append(item.id) }
                 if case .moment(.appUse) = item { ids.append(item.id) }
+                if case .moment(.agent) = item { ids.append(item.id) }
                 if case .moment(.unrecorded(let span, let reason)) = item,
                    StoryGapCard.unfolds(reason, isExplained: isExplained(span)) {
                     ids.append(item.id)
@@ -384,6 +385,12 @@ struct DayStory: View {
                 case .leisure(let block):
                     storyRow(time: block.start, tint: Tokens.Palette.appUse, dotSize: 5.zoomed, isFirst: isFirst,
                              isLast: isLast) { LeisureBlockRow(block: block, appName: store.appName(of: block)) }
+                case .agent(let run):
+                    storyRow(time: run.start, tint: StoryStyle.supportingInk, dotSize: 5.zoomed,
+                             isFirst: isFirst, isLast: isLast) {
+                        StoryAgentRunCard(run: run, isOpen: opened.ids.contains(item.id),
+                                          onToggle: { toggle(item.id) })
+                    }
                 case .appUse(let span, let seconds):
                     storyRow(time: span.start, tint: Tokens.Palette.appUse, dotSize: 7.zoomed,
                              isFirst: isFirst, isLast: isLast) {
@@ -472,6 +479,9 @@ struct DayStory: View {
             let live = DayStorySessionPresentation.make(
                 session: session, isCurrentStoryDay: isCurrentStoryDay, store: store)
             let detail = isOpen ? store.openSessionDetail(session, in: projection) : nil
+            let agent = projection == nil
+                ? store.storyAgentParticipation(for: session, on: store.selectedDay)
+                : projection?.agentSessions[session.id]
             let sessionBreaks = nestedBreaks[key] ?? []
             let overrides = store.purposeOverrides
             let chronologyTree = isOpen ? SessionChronologyTree.build(
@@ -510,7 +520,7 @@ struct DayStory: View {
                 purposeOverrides: overrides,
                 catalogueGeneration: store.evidenceRevision.catalogue,
                 appPurposeGeneration: AppPurposeCatalog.shared.generation,
-                nestedBreaks: sessionBreaks)
+                nestedBreaks: sessionBreaks, agentParticipation: agent)
             let manageAppCategory: ((String) -> Void)? = onManageAppCategory
                 ?? openAppCategories.map { open in { open($0) } }
             SessionSpineContainer(tree: chronologyTree, store: store,
@@ -563,6 +573,7 @@ struct DayStory: View {
                                          treeState: treeState,
                                          nestedBreaks: sessionBreaks,
                                          onManageAppCategory: manageAppCategory,
+                                         agentParticipation: agent,
                                          rename: store.inlineDrafts.rename(session.id))
                     }).equatable()
                 }
@@ -742,6 +753,7 @@ struct SessionEntryCard: View {
     var treeState: SessionTreeState? = nil
     var nestedBreaks: [SessionChronologyTree.BreakNode] = []
     var onManageAppCategory: ((String) -> Void)? = nil
+    var agentParticipation: AgentTimeline.Participation? = nil
     /// Renaming happens in the card, in place, rather than in a sheet. The
     /// store keeps the draft, so it outlives the card.
     @ObservedObject var rename = RenameDraft()
@@ -800,8 +812,17 @@ struct SessionEntryCard: View {
                     Spacer(minLength: Tokens.Space.s)
                     VStack(alignment: .trailing, spacing: Tokens.Space.xs) {
                         // The toolbar owns the live clock: a live card keeps the slot alone.
-                        StoryRowDuration(text: liveStatus == nil ? Tokens.preciseDuration(session.worked) : nil,
-                                         isSession: true, isOpen: isOpen)
+                        if let agentParticipation {
+                            HStack(spacing: Tokens.Space.xs) {
+                                Image(systemName: agentParticipation.participant.symbol)
+                                    .font(Tokens.Typography.label)
+                                    .foregroundStyle(StoryStyle.supportingInk)
+                                    .help(agentParticipation.participant.title)
+                                rowDuration
+                            }
+                        } else {
+                            rowDuration
+                        }
                         if let powerSummary, let reading = powerSummary.lastReading {
                             ViewThatFits(in: .horizontal) {
                                 Label(reading.spoken, systemImage: reading.symbolName)
@@ -874,7 +895,12 @@ struct SessionEntryCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isPicked ? .isSelected : [])
-        .contextMenu { RowContextMenu(items: menuItems, perform: perform) }
+        .contextMenu {
+            if agentParticipation != nil, !isOpen {
+                Button("Show Agent Activity", action: onToggle)
+            }
+            RowContextMenu(items: menuItems, perform: perform)
+        }
         // On the card, not the Remove button: the menu removes a closed card
         // too, and the button is not drawn until the card opens.
         .confirmationDialog("Remove this session?", isPresented: $confirmingRemoval.value) {
@@ -891,6 +917,11 @@ struct SessionEntryCard: View {
     }
 
     // MARK: Right-click menu
+
+    private var rowDuration: some View {
+        StoryRowDuration(text: liveStatus == nil ? Tokens.preciseDuration(session.worked) : nil,
+                         isSession: true, isOpen: isOpen)
+    }
 
     private var menuItems: [SessionCardMenu.Item] {
         SessionCardMenu.items(for: SessionCardMenu.Facts(
@@ -953,6 +984,10 @@ struct SessionEntryCard: View {
                      ? "\((liveStatus ?? SessionStatus.running.words).lowercased()), started \(Tokens.timeOfDayOnly(session.start))"
                      : Tokens.timeRange(session.start, session.end))
         if let threadSummary { parts.append(threadSummary) }
+        if let agentParticipation {
+            parts.append(agentParticipation.participant.title)
+            if agentParticipation.tools.contains(where: { $0.kind.isWait }) { parts.append("Includes an agent wait") }
+        }
         if liveStatus == nil { parts.append(Tokens.spent(session.worked)) }
         if session.stretches > 1 { parts.append("\(session.stretches) stretches") }
         if let pomodoroSummary { parts.append(pomodoroSummary) }
@@ -968,6 +1003,7 @@ struct SessionEntryCard: View {
                 inlineEditor
             }
             Divider()
+            if let agentParticipation { StoryAgentStrip(detail: agentParticipation) }
             if let origin, origin.lines.first?.kind == .rule {
                 OriginMark(text: origin)
                 if let tree = chronologyTree, tree.categories.count > 1 {

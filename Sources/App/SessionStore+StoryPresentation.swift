@@ -25,8 +25,8 @@ extension SessionStore {
         storyMoments(on: selectedDay)
     }
 
-    func storyMoments(on day: Date) -> [StoryMoment] {
-        let calendar = Calendar.current
+    func storyMoments(on day: Date, calendar: Calendar = .current,
+                      agentRuns: [AgentTimeline.Run]? = nil) -> [StoryMoment] {
         let bounds = calendar.dateInterval(of: .day, for: day)
         let runningIsOnDay = bounds.map { interval in
             engine.runningSpan.map { $0.end > interval.start && $0.start < interval.end } ?? false
@@ -37,8 +37,9 @@ extension SessionStore {
                                           machineEvents: machineEvents(on: day),
                                           eventLogStart: machineEventLog?.events.first?.at,
                                           leisure: bounds.map(leisureBlocks(on:)) ?? [],
-                                          day: day, now: now(),
-                                          looseGapBridge: engine.store.looseGapBridge).reversed())
+                                          day: day, now: now(), calendar: calendar,
+                                          looseGapBridge: engine.store.looseGapBridge,
+                                          agentRuns: agentRuns ?? bounds.map { storyAgents(in: $0).timeline.outside } ?? []).reversed())
             .filter { moment in
                 if case .entry(.session(let session)) = moment, session.isRunning {
                     return runningIsOnDay

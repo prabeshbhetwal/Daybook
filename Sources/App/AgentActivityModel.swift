@@ -118,6 +118,7 @@ final class AgentActivityModel: ObservableObject {
     private var nextPruneRetryMonotonic: TimeInterval?
     private(set) var pruneAttemptCount = 0
     private var lastTickSecond: Int = 0
+    private var publishedArchiveRevision = -1
 
     /// Agent work seen while no session runs, one stretch per source.
     private struct OutsideRun {
@@ -763,6 +764,20 @@ final class AgentActivityModel: ObservableObject {
         return archive.anonymized(engine.intervals(at: moment) + open)
     }
 
+    /// The timeline needs the observed portion of a run. The other surfaces'
+    /// live intervals project open work and waits all the way to the clock.
+    func storyAgentIntervals(in bounds: DateInterval) -> [AgentActivityInterval] {
+        let outside = outsideRuns.map { interval(of: $0.value, id: $0.key) }
+        var byID: [UUID: AgentActivityInterval] = [:]
+        for item in engine.closedIntervals + outside where item.start < bounds.end && item.end > bounds.start {
+            byID[item.id] = item
+        }
+        for item in archive.intervals(in: bounds) { byID[item.id] = item }
+        return Array(byID.values)
+    }
+
+    var hasOpenOutsideAgentWork: Bool { !outsideRuns.isEmpty }
+
     /// Samples on the existing presence tick, during a session or outside
     /// one. SQLite is read off the main thread and a late answer cannot
     /// revive evidence cleared by a lock, sleep, or a disabled connection.
@@ -998,7 +1013,8 @@ final class AgentActivityModel: ObservableObject {
         let nextWorking = engine.workingItems
         let nextToday = accounting(on: now())
 
-        var changed = false
+        var changed = publishedArchiveRevision != archive.revision
+        publishedArchiveRevision = archive.revision
         if attentionItems != nextAttention {
             attentionItems = nextAttention
             changed = true

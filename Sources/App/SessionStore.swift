@@ -532,6 +532,8 @@ final class SessionStore: ObservableObject {
     /// bypass this bounded cache.
     var storyProjectionCache: [StoryDayProjectionCacheKey: StoryDayProjection] = [:]
     var storyProjectionCacheOrder: [StoryDayProjectionCacheKey] = []
+    let agentTimelineCache = StoryAgentTimelineCache()
+    var agentTimelineArchiveRevision = -1
     var reviewVisible = false
     var reviewRefreshPending = true
     /// Marks a ticker-only Review update: patch the current live day instead

@@ -22,7 +22,7 @@ struct HistoryTree: View {
     static let keyboardHint = "Up and down arrows move through the rows; Return opens or folds one; "
         + "left and right fold and open; Escape folds the deepest open row"
 
-    private var isEmptyArchive: Bool { !store.historyFilter.isActive && store.historyDays.isEmpty }
+    private var isEmptyArchive: Bool { !store.historyFilter.isActive && !store.hasHistoryTimelineEvidence }
 
     var body: some View {
         let insets = StoryStyle.columnInsets(for: density)

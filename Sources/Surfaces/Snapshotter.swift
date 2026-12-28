@@ -10,7 +10,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case insightsEnough, insightsEmpty, awardsEarned, awardsEmpty
     case askEmpty, askAnswered, askFailed, askStopped, askGoals, askPanelStory, askPanelHistory, askPanelGoals
     case reviewNotes, reviewNotesHistory, storyDay, storyDayEntry
-    case storyShape, storyMeeting, storyLive, storyDecision, storyReport, storyNameSuggestion, storyNameSuggestionEarlier
+    case storyShape, storyMeeting, storyLive, storyAgents, storyDecision, storyReport, storyNameSuggestion, storyNameSuggestionEarlier
     case welcomeOpening, welcomeStep
     case settingsGeneral, settingsFocus, settingsCategories, settingsAway, settingsBreaks, settingsPomodoro, settingsAutomatic
     case settingsActivityRules, settingsAppCategories, settingsTracking, settingsAppearance, settingsData, settingsUpdates, settingsAdvanced
@@ -82,6 +82,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .storyShape: return "Story — recorded shape and session actions"
         case .storyMeeting: return "Story — meeting evidence"
         case .storyLive: return "Story — current work first"
+        case .storyAgents: return "Story — a day with agents"
         case .storyDecision: return "Story — contextual decision and Undo"
         case .storyReport: return "Story — full session report"
         case .storyNameSuggestion: return "Story — name suggestion"
@@ -143,7 +144,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
 
     var opensStoryEntry: Bool {
         switch self {
-        case .storyDayEntry, .storyShape, .storyMeeting: return true
+        case .storyDayEntry, .storyShape, .storyMeeting, .storyAgents: return true
         default: return false
         }
     }
@@ -177,7 +178,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .awardsEarned, .awardsEmpty:
             return .awards
         case .storyDay, .storyDayEntry, .askEmpty, .askAnswered, .askFailed, .askStopped, .askGoals, .askPanelStory,
-             .askPanelGoals, .reviewNotes, .storyShape, .storyMeeting, .storyLive, .storyDecision, .storyReport,
+             .askPanelGoals, .reviewNotes, .storyShape, .storyMeeting, .storyLive, .storyAgents, .storyDecision, .storyReport,
              .storyNameSuggestion, .storyNameSuggestionEarlier, .welcomeOpening, .welcomeStep,
              .dailyReview, .projects, .agentHistory, .storyArrangeCards, .storyBriefing:
             return .story
@@ -557,6 +558,8 @@ enum Snapshotter {
             return store
         case .storyShape, .storyMeeting, .storyLive, .storyDecision, .storyReport:
             return FixtureFactory.storyInteractionStore(for: scenario)
+        case .storyAgents:
+            return FixtureFactory.storyAgentTimelineStore()
         case .storyNameSuggestion, .storyNameSuggestionEarlier:
             return nameSuggestionStore(earlier: scenario == .storyNameSuggestionEarlier)
         case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,

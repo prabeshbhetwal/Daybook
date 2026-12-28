@@ -9,8 +9,15 @@ extension SessionStore {
     /// agent activity arrays stay empty and existing tracking is unchanged.
     func attach(agentActivity model: AgentActivityModel) {
         self.agentActivity = model
-        model.onStateChanged = { [weak self] in
-            self?.syncAgentActivityReadModels()
+        model.onStateChanged = { [weak self, weak model] in
+            guard let self, let model else { return }
+            // A newly archived run can change a finished day's story without
+            // changing today's figures or the list of live agents.
+            if self.agentTimelineArchiveRevision != model.archive.revision {
+                self.agentTimelineArchiveRevision = model.archive.revision
+                self.objectWillChange.send()
+            }
+            self.syncAgentActivityReadModels()
         }
         syncAgentActivityReadModels()
     }

@@ -51,6 +51,7 @@ enum StoryMoment: Identifiable, Equatable {
     case machine(MachineEvent, resumed: Date?)
     /// Watching or listening outside a session (`LeisureBlock`): never focus and never a break.
     case leisure(LeisureBlock)
+    case agent(AgentTimeline.Run)
 
     var start: Date {
         switch self {
@@ -58,6 +59,7 @@ enum StoryMoment: Identifiable, Equatable {
         case .appUse(let span, _), .unrecorded(let span, _): return span.start
         case .machine(let event, _): return event.at
         case .leisure(let block): return block.start
+        case .agent(let run): return run.start
         }
     }
 
@@ -67,6 +69,7 @@ enum StoryMoment: Identifiable, Equatable {
         case .appUse(let span, _), .unrecorded(let span, _): return span.end
         case .machine(let event, _): return event.end
         case .leisure(let block): return block.end
+        case .agent(let run): return run.end
         }
     }
 
@@ -80,6 +83,7 @@ enum StoryMoment: Identifiable, Equatable {
         case .unrecorded(let span, _): return "gap-\(span.start.timeIntervalSince1970)"
         case .machine(let event, _): return "machine-\(event.kind.rawValue)-\(event.at.timeIntervalSince1970)"
         case .leisure(let block): return "leisure-" + block.id.uuidString
+        case .agent(let run): return run.id
         }
     }
 }
@@ -91,7 +95,8 @@ enum StoryChronology {
                       usage: [AppUsageSession], machineEvents: [MachineEvent] = [],
                       eventLogStart: Date? = nil, leisure: [LeisureBlock] = [], day: Date, now: Date,
                       calendar: Calendar = .current,
-                      looseGapBridge: TimeInterval = FocusConstants.defaultLooseGapBridge) -> [StoryMoment] {
+                      looseGapBridge: TimeInterval = FocusConstants.defaultLooseGapBridge,
+                      agentRuns: [AgentTimeline.Run] = []) -> [StoryMoment] {
         guard let bounds = calendar.dateInterval(of: .day, for: day) else { return [] }
         var entries = records.filter { $0.end > bounds.start && $0.start < bounds.end }
             .flatMap { record in
@@ -120,6 +125,7 @@ enum StoryChronology {
             return end > start ? DateInterval(start: start, end: end) : nil
         }
         var result = entries.map(StoryMoment.entry) + leisure.map(StoryMoment.leisure)
+            + agentRuns.map(StoryMoment.agent)
         // Represent app use not already explained by a session or named rest.
         let evidence = recorded.flatMap { subtract($0, occupied: occupied) }
         let loose = mergeLoose(evidence, occupied: occupied, usage: usage,
@@ -144,7 +150,8 @@ enum StoryChronology {
         // away classification. Tiny switch gaps and pauses already grouped into
         // a loose card are left implicit, not duplicated as separate gap rows.
         let keptRecorded = recorded.filter { $0.duration >= AppUsageConstants.minimumSegment }
-        let coverage = merge(occupied + looseSpans + keptRecorded)
+        let agentCoverage = agentRuns.filter { !$0.kind.isWait }.flatMap(\.ranges)
+        let coverage = merge(occupied + looseSpans + keptRecorded + agentCoverage)
         for pair in zip(coverage, coverage.dropFirst()) {
             if pair.1.start.timeIntervalSince(pair.0.end) >= 60 {
                 let gap = DateInterval(start: pair.0.end, end: pair.1.start)

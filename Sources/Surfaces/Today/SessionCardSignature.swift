@@ -53,6 +53,7 @@ struct SessionCardSignature: Equatable {
     var appPurposeGeneration: UInt64 = 0
     /// Mid-session breaks nested inside this session's chronological tree.
     var nestedBreaks: [SessionChronologyTree.BreakNode] = []
+    var agentParticipation: AgentTimeline.Participation? = nil
 
     /// The store-side reads, taken once for the card's stretches.
     static func noteFacts(of recordIDs: [UUID], in store: SessionStore)
