@@ -6,6 +6,7 @@ enum HistoryPagesChecks: CheckSuite {
         ("Project suggestions are read-only until accepted, assign only matching sessions and undo together", suggestionUndo),
         ("Weekly project bars clip a stretch at the week boundary", weeklyProjectBars),
         ("Agent charts union overlapping tools, split the day and exclude unknown waits from totals", agentChartIntervals),
+        ("Opening a project session reveals its exact row in Timeline even after a filtered search", projectSessionOpensTimeline),
     ]
 
     private static func draftsFollowPages() -> [String] {
@@ -137,6 +138,36 @@ enum HistoryPagesChecks: CheckSuite {
             problems.append("Expected a day column")
         }
         return problems
+    }
+
+    private static func projectSessionOpensTimeline() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let clock = TestClock(SelfTest.base)
+            let engine = SelfTest.makeEngine(clock)
+            let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
+            let start = clock.value.addingTimeInterval(-30 * 60)
+            let record = SessionRecord(name: "Compare the trail maps", workType: .deepWork,
+                                       start: start, end: clock.value, workSeconds: 30 * 60, pausedSpans: [])
+            _ = engine.archive.append(record)
+            guard let project = store.createProject(named: "Trail Survey"),
+                  store.assignSession(threadID: record.threadID, to: project.id),
+                  let session = store.projectHistorySnapshot(selectedProjectID: project.id).assigned.first else {
+                return ["Could not assign the fixture session to its project"]
+            }
+            let navigation = MainWindowModel(store: store)
+            navigation.showHistory(.timeline)
+            store.setHistoryQuery("An unrelated activity")
+            navigation.showHistory(.projects)
+            navigation.showProjectSession(session)
+            let pick = navigation.historySession
+            expect(navigation.historyPage == .timeline && !store.historyFilter.isActive,
+                   "Opening a project session should reveal Timeline without an unrelated filter", &problems)
+            expect(pick?.thread == record.threadID && pick?.scrollID == navigation.historyScrollTarget,
+                   "The exact assigned session should be selected and requested for scrolling, got \(String(describing: pick))",
+                   &problems)
+            return problems
+        }
     }
 
     private static func interval(_ tool: String, _ kind: AgentActivityIntervalKind, _ bounds: DateInterval,
