@@ -4,6 +4,7 @@ struct AgentHistoryDayColumns: View {
     let days: [AgentHistoryChart.Day]
     let scope: AgentHistoryScope
     let calendar: Calendar
+    let hasAppUse: Bool
     @State private var selectedDay: Date?
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -20,8 +21,10 @@ struct AgentHistoryDayColumns: View {
             .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
             dayAxis
             HStack(spacing: Tokens.Space.l) {
-                key("You", symbol: "square.fill", ink: StoryStyle.supportingInk)
-                key("Both", symbol: "square.split.2x1", ink: StoryStyle.action)
+                if hasAppUse {
+                    key("You", symbol: "square.fill", ink: StoryStyle.supportingInk)
+                    key("Both", symbol: "square.split.2x1", ink: StoryStyle.action)
+                }
                 key("Agent", symbol: "square.fill", ink: StoryStyle.action)
             }
             if let day = days.first(where: { $0.start == selectedDay }) {
@@ -73,7 +76,7 @@ struct AgentHistoryDayColumns: View {
             GeometryReader { geometry in
                 ForEach(Array(days.enumerated().filter {
                     let index = $0.offset
-                    return index == 0 || (index >= 8 && index < days.count - 6
+                    return index == 0 || (index >= 4 && index < days.count - 4
                         && calendar.component(.day, from: $0.element.start) == 1)
                 }), id: \.offset) { index, day in
                     let text = day.start.formatted(
@@ -114,7 +117,9 @@ struct AgentHistoryDayColumns: View {
     private func detail(_ day: AgentHistoryChart.Day) -> String {
         let date = Tokens.dayLabel(day.start)
         guard day.total > 0 else { return "\(date) · No activity recorded" }
+        let agent = "Agent \(AgentHistory.durationPhrase(day.agent))"
+        guard hasAppUse else { return "\(date) · \(agent)" }
         return "\(date) · You \(AgentHistory.durationPhrase(day.you)) · Both \(AgentHistory.durationPhrase(day.both))"
-            + " · Agent \(AgentHistory.durationPhrase(day.agent))"
+            + " · \(agent)"
     }
 }

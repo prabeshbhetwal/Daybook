@@ -67,7 +67,7 @@ extension AgentHistoryView {
                         .font(Tokens.Typography.rowTitle)
                     Spacer(minLength: 0)
                     if let link = AgentAttentionPresentation.verifiedSessionLink(for: item) {
-                        Button(link.label) { pendingLink = link }
+                        Button("Open Session…") { pendingLink = link }
                             .buttonStyle(StoryLinkStyle())
                             .accessibilityHint("Asks before opening \(link.destination)")
                     }

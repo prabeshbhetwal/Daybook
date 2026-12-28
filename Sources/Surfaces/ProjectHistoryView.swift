@@ -19,6 +19,9 @@ struct ProjectHistoryView: View {
     @State private var confirmingDiscard = false
     @State var sessionQuery = ""
     @State var sessionLimit = ProjectHistorySessionList.pageSize
+    @State var assignedSessionLimit = ProjectHistoryView.initialAssignedSessions
+
+    static let initialAssignedSessions = 3
     @State var pendingRemoval: PendingRemoval?
     @State var model = ProjectHistorySnapshot(
         projects: [], selectedProjectID: nil, assigned: [], unassigned: [], suggestions: [],
@@ -98,6 +101,7 @@ struct ProjectHistoryView: View {
             failedAt = nil
             sessionQuery = ""
             sessionLimit = ProjectHistorySessionList.pageSize
+            assignedSessionLimit = Self.initialAssignedSessions
             addingSessions = false
             renaming = false
             editorSections = []
@@ -168,7 +172,7 @@ struct ProjectHistoryView: View {
                         .disabled(model.isReadOnly || (model.addedSuggestedProject.map(form.isDirty(projectID:)) ?? false))
                 }
                 if selectedProject == nil {
-                    IconButton(systemImage: "plus", help: "New Project", label: "New Project") {
+                    IconButton(systemImage: "plus", help: "New Project", prominent: true, label: "New Project") {
                         addingProject = true
                         focus = .newProject
                     }
@@ -233,13 +237,32 @@ struct ProjectHistoryView: View {
                 if !model.suggestions.isEmpty { suggestions(model) }
                 unassignedSessions(model)
             }
-            datedWork(model)
-            accomplishments(model)
-            notes(model)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: Tokens.Space.m) {
+                    finishedWork(model)
+                        .frame(minWidth: 320.zoomed, maxWidth: .infinity, alignment: .topLeading)
+                    notes(model)
+                        .railCard()
+                        .frame(minWidth: 280.zoomed, maxWidth: .infinity, alignment: .topLeading)
+                }
+                VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                    finishedWork(model)
+                    notes(model).railCard()
+                }
+            }
             if renaming || renameIsDirty(project) { renameRow(project, readOnly: model.isReadOnly) }
             projectActions(project, readOnly: model.isReadOnly)
             failure(at: .footer)
         }
+    }
+
+    private func finishedWork(_ model: ProjectHistorySnapshot) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            datedWork(model)
+            Divider()
+            accomplishments(model)
+        }
+        .railCard()
     }
 
     private func renameIsDirty(_ project: ProjectHistoryProject) -> Bool {

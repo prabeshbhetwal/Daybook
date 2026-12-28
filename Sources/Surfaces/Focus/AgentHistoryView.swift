@@ -51,15 +51,8 @@ struct AgentHistoryView: View {
                 .font(Tokens.Typography.title)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: Tokens.Space.s)
-            Picker("Agent history period", selection: $scope) {
-                ForEach(AgentHistoryScope.allCases, id: \.self) { period in
-                    Text(period.title).tag(period)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.large)
-            .frame(width: 320.zoomed)
+            HistorySegmentedPicker(label: "Agent history period", options: AgentHistoryScope.allCases,
+                                   selection: $scope, title: { $0.title })
         }
     }
 

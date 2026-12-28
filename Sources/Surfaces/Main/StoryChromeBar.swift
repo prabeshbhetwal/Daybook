@@ -153,8 +153,8 @@ struct StoryChromeBar: View {
     }
 
     private var showsRunningPomodoro: Bool {
-        guard let phase = store.activePomodoro?.phase else { return false }
-        return phase != .awaitingNextRound
+        guard let pomodoro = store.activePomodoro else { return false }
+        return pomodoro.phase != .awaitingNextRound && !pomodoro.isPaused
     }
 
     /// The way back, in a slot that exists in every workspace. "‹ Story" used

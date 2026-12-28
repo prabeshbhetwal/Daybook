@@ -75,8 +75,13 @@ extension ProjectHistoryView {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
             } else {
-                ForEach(model.assigned) { fact in
+                ForEach(model.assigned.prefix(assignedSessionLimit)) { fact in
                     sessionRow(fact, assigned: true, model: model)
+                }
+                if model.assigned.count > assignedSessionLimit {
+                    let more = min(ProjectHistorySessionList.pageSize, model.assigned.count - assignedSessionLimit)
+                    Button("Show \(more) More Sessions") { assignedSessionLimit += more }
+                        .buttonStyle(StoryLinkStyle())
                 }
             }
         }
@@ -125,65 +130,34 @@ extension ProjectHistoryView {
 
     private func sessionRow(_ fact: ProjectHistorySessionFact, assigned: Bool, model: ProjectHistorySnapshot) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            if assigned && !fact.missing {
-                Button { openSession(fact) } label: {
-                    HStack(spacing: Tokens.Space.s) {
-                        Text(fact.name).font(Tokens.Typography.rowTitle)
-                        Image(systemName: "chevron.right").font(Tokens.Typography.caption)
-                    }
-                }
-                .buttonStyle(StoryLinkStyle())
-                .accessibilityLabel(sessionSpoken(fact, assigned: true))
-                .accessibilityHint("Opens this session in Timeline")
-            } else {
-                Text(fact.name)
-                    .font(Tokens.Typography.rowTitle)
-                    .accessibilityLabel(sessionSpoken(fact, assigned: assigned))
-            }
-            if fact.missing {
-                Text("This session is no longer in history.")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-            } else {
-                Text(durations: "\(Tokens.dayLabel(fact.start)) · \(Tokens.timeOfDayOnly(fact.start)) · \(DurationText.compact(fact.worked))")
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                if fact.splitsWorkedTime {
-                    Text(laneLine(fact))
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(StoryStyle.supportingInk)
-                        .accessibilityLabel(DurationText.spoken(in: laneLine(fact)))
-                }
-                ForEach(fact.recordIDs, id: \.self) { id in
-                    if let step = store.sessionMetadata(for: id)?.nextStep, !step.dismissed {
-                        Label(step.text, systemImage: "arrow.turn.down.right")
-                            .privacySensitive()
+            HStack(alignment: .top, spacing: Tokens.Space.m) {
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                    sessionHeading(fact, assigned: assigned)
+                    if fact.missing {
+                        Text("This session is no longer in history.")
                             .font(Tokens.Typography.body)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityLabel("Next step, \(step.text)")
+                            .foregroundStyle(StoryStyle.supportingInk)
+                    } else {
+                        sessionDetails(fact)
                     }
                 }
-                if let note = store.projectHistorySessionNote(for: fact) {
-                    Text(note).privacySensitive()
-                        .font(Tokens.Typography.body)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            HStack(spacing: Tokens.Space.s) {
+                Spacer(minLength: 0)
                 if assigned {
                     Button("Unassign") {
                         attempt(.session(fact.threadID),
                                 store.unassignSession(threadID: fact.threadID, in: model.selectedProjectID,
                                                       expecting: fact.recordIDs))
                     }
-                        .disabled(model.isReadOnly)
-                        .accessibilityLabel("Unassign \(sessionSpoken(fact, assigned: true))")
+                    .buttonStyle(StoryLinkStyle())
+                    .disabled(model.isReadOnly)
+                    .accessibilityLabel("Unassign \(sessionSpoken(fact, assigned: true))")
                 } else if let projectID = selectedProjectID {
                     Button("Assign") {
                         attempt(.session(fact.threadID), store.assignSession(threadID: fact.threadID, to: projectID))
                     }
-                        .disabled(model.isReadOnly || model.selectedProjectArchived)
-                        .accessibilityLabel("Assign \(sessionSpoken(fact, assigned: false)) to this project")
+                    .buttonStyle(StoryLinkStyle())
+                    .disabled(model.isReadOnly || model.selectedProjectArchived)
+                    .accessibilityLabel("Assign \(sessionSpoken(fact, assigned: false)) to this project")
                 }
             }
             failure(at: .session(fact.threadID))
@@ -193,6 +167,49 @@ extension ProjectHistoryView {
         .background(Tokens.Colour.surface,
                     in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private func sessionHeading(_ fact: ProjectHistorySessionFact, assigned: Bool) -> some View {
+        if assigned && !fact.missing {
+            Button { openSession(fact) } label: {
+                HStack(spacing: Tokens.Space.s) {
+                    Text(fact.name).font(Tokens.Typography.rowTitle)
+                    Image(systemName: "chevron.right").font(Tokens.Typography.caption)
+                }
+            }
+            .buttonStyle(StoryLinkStyle())
+            .accessibilityLabel(sessionSpoken(fact, assigned: true))
+            .accessibilityHint("Opens this session in Timeline")
+        } else {
+            Text(fact.name)
+                .font(Tokens.Typography.rowTitle)
+                .accessibilityLabel(sessionSpoken(fact, assigned: assigned))
+        }
+    }
+
+    @ViewBuilder private func sessionDetails(_ fact: ProjectHistorySessionFact) -> some View {
+        Text(durations: "\(Tokens.dayLabel(fact.start)) · \(Tokens.timeOfDayOnly(fact.start)) · \(DurationText.compact(fact.worked))")
+            .font(Tokens.Typography.body)
+            .foregroundStyle(StoryStyle.supportingInk)
+        if fact.splitsWorkedTime {
+            Text(durations: laneLine(fact))
+                .font(Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+        }
+        ForEach(fact.recordIDs, id: \.self) { id in
+            if let step = store.sessionMetadata(for: id)?.nextStep, !step.dismissed {
+                Label(step.text, systemImage: "arrow.turn.down.right")
+                    .privacySensitive()
+                    .font(Tokens.Typography.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("Next step, \(step.text)")
+            }
+        }
+        if let note = store.projectHistorySessionNote(for: fact) {
+            Text(note).privacySensitive()
+                .font(Tokens.Typography.body)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func laneLine(_ fact: ProjectHistorySessionFact) -> String {

@@ -13,16 +13,10 @@ struct HistoryPages: View {
                 Text("History")
                     .font(Tokens.Typography.title)
                     .accessibilityAddTraits(.isHeader)
-                Picker("History view", selection: Binding(get: { navigation.historyPage },
-                                                          set: { navigation.showHistory($0) })) {
-                    ForEach(HistoryPage.allCases) { page in
-                        Text(page.rawValue).tag(page)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.large)
-                .frame(width: 270.zoomed)
+                HistorySegmentedPicker(label: "History view", options: HistoryPage.allCases,
+                                       selection: Binding(get: { navigation.historyPage },
+                                                          set: { navigation.showHistory($0) }),
+                                       title: { $0.rawValue })
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, Tokens.Space.xl)
@@ -32,7 +26,10 @@ struct HistoryPages: View {
             case .timeline:
                 HistoryWorkspace(store: store, navigation: navigation, settings: settings,
                                  scrolls: timelineScrolls)
-                    .onAppear { store.setReviewVisible(true) }
+                    .onAppear {
+                        store.setReviewVisible(true)
+                        revealPickedSessionAfterMount()
+                    }
                     .onDisappear { store.setReviewVisible(false) }
             case .projects:
                 ProjectHistoryView(store: store, openSession: navigation.showProjectSession)
@@ -45,5 +42,16 @@ struct HistoryPages: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(StoryStyle.canvas)
+    }
+
+    private func revealPickedSessionAfterMount() {
+        guard let pick = navigation.historySession, !navigation.hasPendingHistorySearchFocus else { return }
+        let request = navigation.historyScrollRequest
+        DispatchQueue.main.async {
+            guard navigation.workspace == .history, navigation.historyPage == .timeline,
+                  navigation.historySession == pick, navigation.historyScrollRequest == request,
+                  !navigation.hasPendingHistorySearchFocus else { return }
+            navigation.revealHistory(target: pick.scrollID, focus: nil)
+        }
     }
 }

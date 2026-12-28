@@ -8,7 +8,7 @@ extension ProjectHistoryView {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260.zoomed), spacing: Tokens.Space.m)],
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 280.zoomed), spacing: Tokens.Space.m)],
                           alignment: .leading, spacing: Tokens.Space.m) {
                     ForEach(snapshot.projects) { project in
                         if let card = snapshot.cards[project.id] {
@@ -50,6 +50,8 @@ extension ProjectHistoryView {
             ProjectHistoryPicture(card: card)
         }
         .railCard()
+        .contentShape(Rectangle())
+        .onTapGesture { select(project.id, projects: projects) }
     }
 
     private func suggestedProjects(_ snapshot: ProjectHistorySnapshot) -> some View {
@@ -114,6 +116,7 @@ struct ProjectHistoryPicture: View {
                 Text(card.lastWorked.map { "Last worked \(Tokens.dayLabel($0))" } ?? "No sessions yet")
                 Spacer(minLength: 0)
                 Text(durations: "\(AgentHistory.durationPhrase(card.agent)) agent time")
+                    .help("Recorded agent time across the project's sessions")
             }
             .font(Tokens.Typography.body)
             .foregroundStyle(StoryStyle.supportingInk)

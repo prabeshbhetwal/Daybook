@@ -22,7 +22,8 @@ struct AgentHistoryPicture: View {
             if let axis = chart.axis, scope == .today {
                 AgentHistoryClock(lanes: chart.lanes, axis: axis, calendar: calendar)
             } else if !chart.days.isEmpty {
-                AgentHistoryDayColumns(days: chart.days, scope: scope, calendar: calendar)
+                AgentHistoryDayColumns(days: chart.days, scope: scope, calendar: calendar,
+                                       hasAppUse: chart.both != nil)
             }
         }
         .railCard()
@@ -45,7 +46,7 @@ private struct AgentHistoryClock: View {
     let lanes: [AgentHistoryChart.Lane]
     let axis: DateInterval
     let calendar: Calendar
-    @State private var selection: AgentHistoryChart.Block?
+    @State private var selectedBlockID: AgentHistoryChart.Block.ID?
     @Environment(\.colorSchemeContrast) private var contrast
 
     private var labelWidth: CGFloat { 122.zoomed }
@@ -114,7 +115,8 @@ private struct AgentHistoryClock: View {
             }
             .font(Tokens.Typography.caption)
             .foregroundStyle(StoryStyle.supportingInk)
-            if let selection {
+            if let selectedBlockID,
+               let selection = lanes.lazy.flatMap(\.tracks).flatMap({ $0 }).first(where: { $0.id == selectedBlockID }) {
                 Text(durations: detail(selection))
                     .font(Tokens.Typography.body)
             }
@@ -152,9 +154,9 @@ private struct AgentHistoryClock: View {
     }
 
     private func mark(_ block: AgentHistoryChart.Block, width: CGFloat, isHuman: Bool) -> some View {
-        let picked = selection?.id == block.id
+        let picked = selectedBlockID == block.id
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.bar)
-        return Button { selection = block } label: {
+        return Button { selectedBlockID = block.id } label: {
             Group {
                 switch block.kind {
                 case .work:
