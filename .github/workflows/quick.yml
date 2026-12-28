@@ -36,7 +36,7 @@ jobs:
           pools=(macos-26 xcode-27)
           runner="$(sed -n 's/^Runner: *//p' <<<"$MESSAGE" | tail -1)"
           case "$runner" in
-            macos-26|xcode-27|macos-15) ;;
+            macos-26|xcode-27) ;;
             *) runner="${pools[$((NUMBER % 2))]}" ;;
           esac
           echo "runner=$runner" >> "$GITHUB_OUTPUT"
@@ -69,6 +69,7 @@ jobs:
         run: |
           binary=.build/quick-app/Daybook.app/Contents/MacOS/Daybook
           [ -x "$binary" ] || exit 0
+          ditto -c -k --keepParent .build/quick-app/Daybook.app .build/quick/history-baseline-app.zip
           "$binary" --history-performance | tee .build/quick/history-performance.txt
       # A line "Snapshots: storyDay settingsGeneral" in the commit message
       # renders those scenes; "Snapshots: all" renders every one.
