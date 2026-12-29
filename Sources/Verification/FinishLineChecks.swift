@@ -1057,8 +1057,13 @@ enum FinishLineChecks: CheckSuite {
                    "saving Dismiss reminder failed", &problems)
             clock.value = date(2026, 11, 3, 8, 30, in: cal)
             store.refresh()
+            // Yesterday's review is still open, showing the reminder unedited.
+            let openReview = TomorrowIntentionDraft(reviewedDay: date(2026, 11, 2, 0, 0, in: cal))
+            openReview.syncIfClean(saved: "Clean inbox")
             store.dismissMorningIntention()
             expect(store.morningIntention == nil, "Dismiss should hide the morning reminder", &problems)
+            expect(store.commitTomorrowIntentionDraft(openReview) && store.morningIntention == nil,
+                   "finishing an unedited review must not bring a dismissed reminder back", &problems)
 
             // Start failure (ending a standalone break while history is read-only):
             // keeps the reminder text and shows the app's usual error message.

@@ -712,6 +712,20 @@ enum WaitingAgentOpenChecks: CheckSuite {
                    "clicking a named Session menu item after its wait disappeared must open nothing even when another agent waits, got \(menuOutcome) opens=\(openedAppCount)",
                    &problems)
 
+            // The same session waits again from another app. The old menu item opens
+            // nothing, and must not cost the new wait its Open button.
+            var movedWait = termWait
+            movedWait.requestID = "req-1b"
+            movedWait.timestamp = at(3.5)
+            movedWait.eventID = "race-open-1b"
+            movedWait.host = cursorHost
+            model.ingest(movedWait)
+            _ = store.openNamedWaitingAgent(menuAction)
+            let offered = store.agentAttentionItems.filter { store.waitingAgentTarget(for: $0).buttonTitle == "Open Cursor" }
+            expect(openedAppCount == 0 && offered.count == 2,
+                   "an outdated menu item took the Open button from \(2 - offered.count) waiting agents, opens=\(openedAppCount)",
+                   &problems)
+
             // Same race for a custom-tool link confirmation dialog left open while the wait resolves.
             let customWait = AgentActivityEvent(
                 schemaVersion: 1, provider: "acme", providerDisplayName: "Acme",

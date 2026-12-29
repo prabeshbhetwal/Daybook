@@ -201,7 +201,9 @@ extension SessionStore {
     func commitTomorrowIntentionDraft(_ draft: TomorrowIntentionDraft,
                                       saved: String? = nil) -> Bool {
         let currentSaved = saved ?? (tomorrowIntentionText(from: draft.reviewedDay) ?? "")
-        guard draft.isLoaded, draft.trimmedText != currentSaved else {
+        // Only an edit is saved. A reminder started or dismissed while the review
+        // was open reads as no saved text, and must not come back.
+        guard draft.isDirty, draft.trimmedText != currentSaved else {
             draft.error = ""
             return true
         }

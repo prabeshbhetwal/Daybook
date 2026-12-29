@@ -194,11 +194,9 @@ struct ParkedWorkCard: View {
                 }
                 Button("Resume") {
                     actionError = nil
-                    if let offer {
-                        store.startFromNextStep(offer)
-                    } else {
-                        store.resumeParkedWork(item)
-                    }
+                    // Works out the offer at the click: this one may have been
+                    // drawn before the work passed its hour, and Resume suits both.
+                    store.resumeParkedWork(item)
                 }
                 .buttonStyle(StoryActionStyle(tint: StoryStyle.ink(.blue)))
                 .accessibilityLabel("Resume \(item.title)")

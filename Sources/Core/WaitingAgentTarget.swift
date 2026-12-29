@@ -323,7 +323,9 @@ enum WaitingAgentTargetResolver {
     }
 
     /// Re-verifies a named Session menu action: acts ONLY on the exact session and
-    /// target it named. If that wait resolved or its target changed, does nothing.
+    /// target it named. If that wait resolved or its target changed, does nothing:
+    /// `.unavailable` is only for the named app failing its own check, because
+    /// the caller then stops offering that app.
     static func resolveForNamedAction(_ action: NamedWaitingAgentAction,
                                       in currentItems: [AgentAttentionItem],
                                       probeProcess: (Int32) -> LiveHostProcess?,
@@ -335,7 +337,7 @@ enum WaitingAgentTargetResolver {
         switch action.target {
         case .sessionLink(let expectedLink):
             guard let liveLink = verifiedCustomLink(for: current), liveLink == expectedLink else {
-                return .unavailable(item: current)
+                return .waitAlreadyResolved
             }
             return .resolved(item: current, target: .sessionLink(expectedLink))
         case .app(let expectedApp):
@@ -343,8 +345,10 @@ enum WaitingAgentTargetResolver {
             guard verifiedCustomLink(for: current) == nil,
                   let host = current.host,
                   host.process == expectedApp.process,
-                  host.bundleID == expectedApp.bundleID,
-                  host.process.pid != ownPID,
+                  host.bundleID == expectedApp.bundleID else {
+                return .waitAlreadyResolved
+            }
+            guard host.process.pid != ownPID,
                   host.bundleID != ownBundleID,
                   let live = probeProcess(expectedApp.process.pid),
                   !live.isTerminated,

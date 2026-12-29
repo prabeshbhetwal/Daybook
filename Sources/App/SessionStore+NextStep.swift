@@ -63,7 +63,11 @@ extension SessionStore {
     /// Neither editing nor accepting a reminder launches or activates an app.
     /// Only this explicit button starts a timer, at the current instant.
     func startFromNextStep(_ offer: FocusNextStep) {
-        guard focusNextStep == offer || parkedWorkOffer(for: offer.source.id) == offer else { return }
+        guard focusNextStep == offer || parkedWorkOffer(for: offer.source.id) == offer else {
+            // The offer went stale on screen. Redraw it, so the next click works.
+            objectWillChange.send()
+            return
+        }
         let record = offer.source
         let threadID = offer.action == .continueThread ? record.threadID : UUID()
         guard replaceSession(workType: record.workType, intent: record.name, threadID: threadID) else { return }

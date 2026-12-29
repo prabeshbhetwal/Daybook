@@ -197,13 +197,20 @@ enum ParkWorkChecks: CheckSuite {
                 return problems + ["first should still be continuable before expiry"]
             }
             f.clock.advance(3_600)
+            var redraws = 0
+            let watching = f.store.objectWillChange.sink { _ in redraws += 1 }
             f.store.startFromNextStep(preExpiry)
+            watching.cancel()
+            expect(redraws > 0, "a stale offer was refused without redrawing it", &problems)
             expect(f.engine.state == .idle, "stale pre-expiry offer started work after 60m deadline", &problems)
             guard let postExpiry = f.store.parkedWorkOffer(for: first.id),
                   postExpiry.action == .startAgain else {
                 return problems + ["expired parked item did not switch to startAgain"]
             }
-            f.store.startFromNextStep(postExpiry)
+            guard let expired = f.store.parkedWork.first(where: { $0.recordID == first.id }) else {
+                return problems + ["expired parked work left the list"]
+            }
+            f.store.resumeParkedWork(expired)
             expect(f.engine.state == .running && f.engine.activeThreadID != first.threadID && !activated,
                    "expired Resume kept old thread or launched an app", &problems)
             return problems
