@@ -21,13 +21,18 @@ final class AgentEventReceiver {
         let fd: Int32
         let readSource: DispatchSourceRead
         let timeoutTimer: DispatchSourceTimer
+        let peerHost: AgentHostEvidence?
         var buffer: Data
         var oversized = false
 
-        init(fd: Int32, readSource: DispatchSourceRead, timeoutTimer: DispatchSourceTimer) {
+        init(fd: Int32,
+             readSource: DispatchSourceRead,
+             timeoutTimer: DispatchSourceTimer,
+             peerHost: AgentHostEvidence?) {
             self.fd = fd
             self.readSource = readSource
             self.timeoutTimer = timeoutTimer
+            self.peerHost = peerHost
             self.buffer = Data()
             self.buffer.reserveCapacity(min(4_096, AgentEventValidator.maxPayloadBytes + 1))
         }
@@ -52,6 +57,7 @@ final class AgentEventReceiver {
     private let onEvents: ([AgentActivityEvent]) -> Void
     private let onRejected: ((AgentEventValidationError) -> Void)?
     private let now: () -> Date
+    private let hostResolver: (Int32, TimeInterval?) -> AgentHostEvidence?
 
     var isListening: Bool {
         stateLock.lock()
@@ -61,10 +67,12 @@ final class AgentEventReceiver {
 
     init(socketURL: URL = SessionArchive.defaultDirectory.appendingPathComponent(AgentAdapterRegistry.socketFileName),
          now: @escaping () -> Date = Date.init,
+         hostResolver: @escaping (Int32, TimeInterval?) -> AgentHostEvidence? = WaitingAgentOpener.resolveHostProcess,
          onEvents: @escaping ([AgentActivityEvent]) -> Void,
          onRejected: ((AgentEventValidationError) -> Void)? = nil) {
         self.socketURL = socketURL
         self.now = now
+        self.hostResolver = hostResolver
         self.onEvents = onEvents
         self.onRejected = onRejected
     }
@@ -218,11 +226,23 @@ final class AgentEventReceiver {
                 continue
             }
 
-            attachClient(clientFD)
+            // Capture kernel-verified sender PID while connected and resolve its
+            // owning regular app immediately before a short-lived hook exits.
+            let peerHost = Self.peerPID(of: clientFD).flatMap { hostResolver($0, nil) }
+            attachClient(clientFD, peerHost: peerHost)
         }
     }
 
-    private func attachClient(_ clientFD: Int32) {
+    private static func peerPID(of fd: Int32) -> Int32? {
+        var pid: pid_t = 0
+        var len = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) == 0, pid > 1 else {
+            return nil
+        }
+        return Int32(pid)
+    }
+
+    private func attachClient(_ clientFD: Int32, peerHost: AgentHostEvidence?) {
         _ = fcntl(clientFD, F_SETFD, FD_CLOEXEC)
         let flags = fcntl(clientFD, F_GETFL, 0)
         if flags >= 0 {
@@ -246,7 +266,10 @@ final class AgentEventReceiver {
             self?.finishClient(fd: clientFD)
         }
 
-        let connection = ClientConnection(fd: clientFD, readSource: readSource, timeoutTimer: timeoutTimer)
+        let connection = ClientConnection(fd: clientFD,
+                                          readSource: readSource,
+                                          timeoutTimer: timeoutTimer,
+                                          peerHost: peerHost)
         stateLock.lock()
         let accepted = running && activeClients.count < maxConcurrentClients
         if accepted {
@@ -318,7 +341,7 @@ final class AgentEventReceiver {
             let frame = Data(line)
             switch AgentAdapterRawEnvelope.normalizeIncoming(frame, fallbackTimestamp: moment) {
             case .success(let events):
-                collected.append(contentsOf: events)
+                collected.append(contentsOf: events.map { resolveEventHost($0, peerHost: connection.peerHost) })
             case .failure(let error):
                 onRejected?(error)
             }
@@ -326,6 +349,32 @@ final class AgentEventReceiver {
         if !collected.isEmpty {
             onEvents(collected)
         }
+    }
+
+    /// Combines kernel-verified peer process lineage with untrusted event host hints.
+    /// Untrusted event PIDs are validated against the live process tree (including
+    /// birth time when supplied); failed PID claims are dropped rather than trusted.
+    private func resolveEventHost(_ event: AgentActivityEvent, peerHost: AgentHostEvidence?) -> AgentActivityEvent {
+        var copy = event
+        if let peerHost {
+            copy.host = AgentHostEvidence.merge(existing: peerHost, incoming: event.host)
+            return copy
+        }
+        guard let reported = event.host else { return copy }
+        if let reportedProcess = reported.process {
+            guard let resolved = hostResolver(reportedProcess.pid, reportedProcess.startTime) else {
+                // Untrusted PID could not be verified (exited, reused, or foreign): drop it.
+                copy.host = nil
+                return copy
+            }
+            if let expectedBundle = reported.bundleID, resolved.bundleID != expectedBundle {
+                copy.host = nil
+                return copy
+            }
+            copy.host = AgentHostEvidence.merge(existing: resolved, incoming: reported)
+            return copy
+        }
+        return copy
     }
 }
 #endif

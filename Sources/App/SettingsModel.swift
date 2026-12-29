@@ -1180,13 +1180,24 @@ final class SettingsModel: ObservableObject {
     /// The coordinator's hot key takes the chord; false when macOS refused it.
     var applyGlobalShortcut: ((GlobalShortcut?) -> Bool)?
 
+    /// Registration status for the optional "Open the agent that needs you" shortcut.
+    @Published var openWaitingAgentShortcutStatus: HotKeyMonitor.Status = .off
+    /// Why the last recorded waiting-agent chord was refused, until one is taken.
+    @Published var openWaitingAgentShortcutMessage: String?
+    /// The coordinator's waiting-agent hot key takes the chord; false when macOS refused it.
+    var applyOpenWaitingAgentShortcut: ((GlobalShortcut?) -> Bool)?
+
     var globalShortcut: GlobalShortcut? { store.globalShortcut }
 
     /// Records a chord, or nil to turn the shortcut off. A chord that could
-    /// not be global is refused here; one another app holds is refused by
-    /// macOS through `applyGlobalShortcut`, and the one held is kept.
+    /// not be global or conflicts with another global action is refused here;
+    /// one another app holds is refused by macOS through `applyGlobalShortcut`,
+    /// and the one held is kept.
     func setGlobalShortcut(_ shortcut: GlobalShortcut?) {
-        if let shortcut, let reason = GlobalShortcut.refusal(modifiers: shortcut.modifiers) {
+        if let shortcut,
+           let reason = GlobalShortcut.refusal(for: shortcut,
+                                               conflictingWith: store.openWaitingAgentShortcut,
+                                               otherActionName: Self.openWaitingAgentShortcutTitle) {
             globalShortcutMessage = reason
             return
         }

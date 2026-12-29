@@ -110,6 +110,7 @@ class AsyncSocketEmitter:
             "adapter": "codex-app-server",
             "mode": "app_server",
             "sourceInstance": self.source_instance,
+            "senderPID": os.getpid(),
             "timestamp": int(time.time() * 1000),
             "payload": sanitized_rpc,
         }

@@ -62,6 +62,7 @@ final class SessionCommandState: ObservableObject {
         let isPomodoroPaused: Bool
         let canStartPomodoro: Bool
         let canPausePomodoro: Bool
+        let openWaitingAgentTitle: String?
 
         init(_ store: SessionStore) {
             let composition = store.focusSurfaceComposition
@@ -74,6 +75,11 @@ final class SessionCommandState: ObservableObject {
             isPomodoroPaused = store.activePomodoro?.isPaused == true
             canStartPomodoro = store.canStartPomodoro
             canPausePomodoro = store.canTogglePausePomodoro
+            #if MAS_BUILD
+            openWaitingAgentTitle = nil
+            #else
+            openWaitingAgentTitle = store.primaryWaitingAgentAction?.target.buttonTitle
+            #endif
         }
 
         /// The item is enabled exactly where the hero shows its button, and
@@ -113,6 +119,7 @@ final class SessionCommandState: ObservableObject {
 struct SessionCommands: Commands {
     let store: SessionStore
     @ObservedObject var state: SessionCommandState
+    var onOpenWaitingAgent: () -> Void = {}
     @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     private var mode: FocusSurfaceMode { state.snapshot.mode }
@@ -163,6 +170,12 @@ struct SessionCommands: Commands {
             Button("Stop") { store.stop() }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .stopSession))
                 .disabled(!isLive && !isOnBreak)
+            #if !MAS_BUILD
+            if let openTitle = state.snapshot.openWaitingAgentTitle {
+                Divider()
+                Button(openTitle) { onOpenWaitingAgent() }
+            }
+            #endif
         }
     }
 

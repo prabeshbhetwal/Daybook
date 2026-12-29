@@ -18,6 +18,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// is published, and tells VoiceOver's claim on the chord apart from
     /// another app's.
     let hotKey = HotKeyMonitor()
+    #if !MAS_BUILD
+    let waitingAgentHotKey = HotKeyMonitor(hotKeyID: 2, initialShortcut: nil)
+    #endif
     private let powerMonitor = PowerSourceMonitor()
     /// The engine is restored here, not in `applicationDidFinishLaunching`:
     /// SwiftUI draws the menu-bar label first, which builds the store, and the
@@ -874,10 +877,20 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         settings.applyGlobalShortcut = { [weak self] chord in self?.hotKey.apply(chord) ?? false }
         ShortcutRecordingCoordinator.shared.onRecordingChanged = { [weak self] recording in
             self?.hotKey.setSuspended(recording)
+            #if !MAS_BUILD
+            self?.waitingAgentHotKey.setSuspended(recording)
+            #endif
         }
         hotKey.$status
             .receive(on: DispatchQueue.main)
             .assign(to: &settings.$globalShortcutStatus)
+        #if !MAS_BUILD
+        wireWaitingAgentShortcut()
+        #endif
+    }
+
+    @MainActor func showBriefNotice(title: String, detail: String, symbolName: String, duration: TimeInterval) {
+        hud.show(title: title, detail: detail, symbolName: symbolName, duration: duration, undo: nil)
     }
 
     /// What the store reports back once a session is running: undone automatic
@@ -1108,6 +1121,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         agentActivity.shutdown()
         monitor.stop()
         hotKey.unregister()
+        #if !MAS_BUILD
+        waitingAgentHotKey.unregister()
+        #endif
         appearanceObservation?.invalidate()
         appearanceObservation = nil
         if let osThemeObserver {
@@ -1423,6 +1439,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             let delivered = self.store.handleApplicationActivation(
                 bundleID: app.bundleIdentifier,
                 name: app.localizedName ?? "Unknown")
+            if !self.store.agentAttentionItems.isEmpty {
+                self.store.refreshWaitingAgentTargets()
+            }
             self.sampleInput()
             if delivered { self.scheduleAutomation() }
         }

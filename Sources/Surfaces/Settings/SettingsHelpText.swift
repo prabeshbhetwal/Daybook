@@ -84,13 +84,22 @@ enum SettingsHelpText {
             """)
     ]
 
-    static let globalShortcutHelp: [HelpEntry] = [
-        HelpEntry("Start or end a session from any app", """
-            Press these keys in any app. With no session running, a focus session starts; with one running, \
-            it stops. Click the keys to record your own. Reset brings back Control-Option-Space, and Turn \
-            Off removes them.
-            """)
-    ]
+    static let globalShortcutHelp: [HelpEntry] = {
+        var entries = [
+            HelpEntry("Start or end a session from any app", """
+                Press these keys in any app. With no session running, a focus session starts; with one running, \
+                it stops. Click the keys to record your own. Reset brings back Control-Option-Space, and Turn \
+                Off removes them.
+                """)
+        ]
+        #if !MAS_BUILD
+        entries.append(HelpEntry("Open the agent that needs you", """
+            Press these keys in any app to jump to the coding agent that has waited longest. \
+            It starts off by default. Click to record your own keys, or Turn Off to clear them.
+            """))
+        #endif
+        return entries
+    }()
 
     static let windowShortcutsHelp: [HelpEntry] = [
         HelpEntry("Window shortcuts", """

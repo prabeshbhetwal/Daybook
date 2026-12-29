@@ -19,6 +19,7 @@ extension SettingsModel {
             skippedConfirmations = []
 
         case .keyboard:
+            setOpenWaitingAgentShortcut(nil)
             setGlobalShortcut(.standard)
             resetAllAppShortcuts()
 

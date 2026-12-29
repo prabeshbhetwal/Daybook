@@ -224,6 +224,14 @@ NORMALIZED_V1_SCHEMA = {
         "provenWaitKinds": _STR_LIST,
         "supportsParallelRequests": _SCALAR,
     },
+    "host": {
+        "pid": _SCALAR,
+        "processStartTime": _SCALAR,
+        "bundleID": _SCALAR,
+        "appName": _SCALAR,
+        "windowTitle": _SCALAR,
+        "windowNumber": _SCALAR,
+    },
 }
 
 
@@ -363,6 +371,7 @@ def main() -> int:
             envelope = {
                 "adapter": args.adapter,
                 "sourceInstance": source,
+                "senderPID": os.getppid(),
                 "timestamp": int(time.time() * 1000),
                 "payload": clean_payload,
             }

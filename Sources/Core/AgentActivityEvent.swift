@@ -337,6 +337,8 @@ struct AgentActivityEvent: Codable, Equatable {
     var capabilities: AgentCapabilities?
     /// Set only when the event opens or closes one tool call.
     var step: AgentStepPhase? = nil
+    /// Ephemeral local host app/window evidence (never persisted to AgentActivityArchive).
+    var host: AgentHostEvidence? = nil
 
     var effectiveAdapterID: String {
         if let adapterID, !adapterID.isEmpty { return adapterID }
@@ -471,6 +473,16 @@ enum AgentEventValidator {
         let workspace: WireWorkspace?
         let sessionLink: WireSessionLink?
         let capabilities: WireCapabilities?
+        let host: WireHost?
+    }
+
+    private struct WireHost: Decodable {
+        let pid: Int32?
+        let processStartTime: Double?
+        let bundleID: String?
+        let appName: String?
+        let windowTitle: String?
+        let windowNumber: Int?
     }
 
     private struct WireWorkspace: Decodable {
@@ -632,6 +644,16 @@ enum AgentEventValidator {
         let sessionLink = wire.sessionLink.flatMap {
             AgentSessionLink(url: $0.url, label: $0.label)
         }
+        let host = wire.host.flatMap {
+            AgentHostEvidence.sanitized(
+                bundleID: $0.bundleID,
+                appName: $0.appName,
+                pid: $0.pid,
+                startTime: $0.processStartTime,
+                windowTitle: $0.windowTitle,
+                windowNumber: $0.windowNumber,
+                verifiedByProcessTree: false)
+        }
         let displayName = cleanDisplayName(wire.providerDisplayName)
 
         return .success(AgentActivityEvent(
@@ -652,7 +674,8 @@ enum AgentEventValidator {
             eventID: cleanIdentifier(wire.eventID),
             workspace: workspace,
             sessionLink: sessionLink,
-            capabilities: capabilities
+            capabilities: capabilities,
+            host: host
         ))
     }
 

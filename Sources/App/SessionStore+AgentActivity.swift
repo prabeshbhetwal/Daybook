@@ -26,6 +26,7 @@ extension SessionStore {
     func syncAgentActivityReadModels() {
         guard let model = agentActivity else {
             if !agentAttentionItems.isEmpty { agentAttentionItems = [] }
+            if !waitingAgentTargets.isEmpty { waitingAgentTargets = [:] }
             if !agentWorkingItems.isEmpty { agentWorkingItems = [] }
             if agentTodayAccounting != .empty { agentTodayAccounting = .empty }
             return
@@ -34,6 +35,7 @@ extension SessionStore {
         if agentAttentionItems != model.attentionItems {
             agentAttentionItems = model.attentionItems
         }
+        refreshWaitingAgentTargets()
         if agentWorkingItems != model.workingItems {
             agentWorkingItems = model.workingItems
         }

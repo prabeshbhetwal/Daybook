@@ -120,6 +120,7 @@ struct AgentSessionSnapshot: Codable, Equatable, Identifiable {
     var capabilities: AgentCapabilities
     var lastEventAt: Date
     var lastObservedAt: Date
+    var host: AgentHostEvidence? = nil
 
     var id: String { key.storageKey }
 }
@@ -137,6 +138,33 @@ struct AgentAttentionItem: Equatable, Identifiable {
     let pendingCount: Int
     let waitingSince: Date
     let sessionLink: AgentSessionLink?
+    let host: AgentHostEvidence?
+
+    init(id: String,
+         sessionKey: AgentSessionKey,
+         adapterID: String,
+         providerDisplayName: String,
+         mode: AgentMode,
+         workspaceName: String?,
+         workspacePath: String?,
+         primaryWaitKind: AgentWaitKind,
+         pendingCount: Int,
+         waitingSince: Date,
+         sessionLink: AgentSessionLink?,
+         host: AgentHostEvidence? = nil) {
+        self.id = id
+        self.sessionKey = sessionKey
+        self.adapterID = adapterID
+        self.providerDisplayName = providerDisplayName
+        self.mode = mode
+        self.workspaceName = workspaceName
+        self.workspacePath = workspacePath
+        self.primaryWaitKind = primaryWaitKind
+        self.pendingCount = pendingCount
+        self.waitingSince = waitingSince
+        self.sessionLink = sessionLink
+        self.host = host
+    }
 }
 
 /// Compact read model for working agents (shown separately from human coding).
@@ -294,7 +322,8 @@ final class AgentActivityEngine {
                 primaryWaitKind: oldest.kind,
                 pendingCount: pending.count,
                 waitingSince: min(clampedSince, clampedOldest),
-                sessionLink: tracked.snapshot.sessionLink)
+                sessionLink: tracked.snapshot.sessionLink,
+                host: tracked.snapshot.host)
         }
         .sorted { lhs, rhs in
             if lhs.waitingSince != rhs.waitingSince { return lhs.waitingSince < rhs.waitingSince }
@@ -409,6 +438,7 @@ final class AgentActivityEngine {
             if let name = event.providerDisplayName, !name.isEmpty {
                 existing.snapshot.providerDisplayName = name
             }
+            existing.snapshot.host = AgentHostEvidence.merge(existing: existing.snapshot.host, incoming: event.host)
             existing.snapshot.lastObservedAt = observedNow
 
             let outcome = apply(event, to: &existing)
@@ -434,7 +464,8 @@ final class AgentActivityEngine {
                 sessionLink: isCustomAdapter ? event.sessionLink : nil,
                 capabilities: capabilities,
                 lastEventAt: event.timestamp,
-                lastObservedAt: observedNow),
+                lastObservedAt: observedNow,
+                host: event.host),
             openInterval: nil,
             lastEventTimestamp: event.timestamp,
             pendingByID: [:],

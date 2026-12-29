@@ -3,7 +3,7 @@ import AppKit
 
 enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case focusFirstRun, focusRunning, focusPaused, focusAwaitingDecision, focusSaveFailure, focusAutomatic, focusOnBreak
-    case focusAgentLane
+    case focusAgentLane, focusWaitingAgents
     case todayHistory, todayHistoryExpanded
     case reviewHistorySelection, historySession, historySearch, historyApp, historySparse
     case historyFrontMonths, historyFrontYears, historyFrontMonth
@@ -64,6 +64,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .focusAutomatic: return "Focus — automatic session, naming open"
         case .focusOnBreak: return "Focus — on a break"
         case .focusAgentLane: return "Focus — an agent worked while you were away"
+        case .focusWaitingAgents: return "Focus — waiting agents with honest Open actions"
         case .focusHandedOff: return "Focus — handed off to an agent"
         case .settingsLabs: return "Settings — Labs"
         case .settingsPermissions: return "Settings — Permissions"
@@ -173,7 +174,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     var presentations: [SnapshotPresentation] {
         switch self {
         case .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision, .focusSaveFailure,
-             .focusAutomatic, .focusOnBreak, .focusAgentLane, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
+             .focusAutomatic, .focusOnBreak, .focusAgentLane, .focusWaitingAgents, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
             return [.minimum, .comfortable, .popover]
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
              .dailyReviewNarrow:
@@ -192,7 +193,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     var tab: AppTab? {
         switch self {
         case .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision, .focusSaveFailure,
-             .focusAutomatic, .focusOnBreak, .focusAgentLane, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
+             .focusAutomatic, .focusOnBreak, .focusAgentLane, .focusWaitingAgents, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
             return .focus
         case .todayHistory, .todayHistoryExpanded:
             return .today
@@ -582,6 +583,8 @@ enum Snapshotter {
                                          app: "com.apple.Terminal")
             store.refresh()
             return store
+        case .focusWaitingAgents:
+            return waitingAgentStore()
         case .focusHandedOff:
             let store = FixtureFactory.store(for: .running)
             store.engine.store.offersHandOff = true
