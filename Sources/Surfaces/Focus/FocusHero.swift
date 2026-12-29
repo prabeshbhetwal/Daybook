@@ -647,12 +647,21 @@ struct FocusHero: View {
     /// One view for running, paused and watching, so the primary button and
     /// the clock stay the same controls, and keep the keyboard, as they change.
     private var liveBody: some View {
-        operationalBody(
+        let splitsCompactRow = compact && mode == .running && store.offersHandOff && !store.isHandedOff
+        return operationalBody(
             title: liveTitle,
             detail: liveDetail,
             quiet: isQuiet,
             primary: PrimaryTimerAction(title: primaryTimerTitle, symbol: isQuiet ? "play.fill" : "pause.fill",
-                                        help: isQuiet ? resumeHelp : pauseHelp)
+                                        help: isQuiet ? resumeHelp : pauseHelp),
+            extraControls: {
+                if splitsCompactRow {
+                    EqualWidthRow(spacing: 6.zoomed) {
+                        parkButton(fillsWidth: true)
+                        handOffButton(fillsWidth: true)
+                    }
+                }
+            }
         ) {
             if mode == .running {
                 if !store.isHandedOff {
@@ -661,8 +670,10 @@ struct FocusHero: View {
                     }
                     .help(awayHelp)
                 }
-                handOffButton(fillsWidth: compact)
-                parkButton(fillsWidth: compact)
+                if !splitsCompactRow {
+                    handOffButton(fillsWidth: compact)
+                    parkButton(fillsWidth: compact)
+                }
             }
             FocusActionButton(title: "Stop", symbol: "stop.fill", fillsWidth: compact) {
                 store.stop()
@@ -687,11 +698,12 @@ struct FocusHero: View {
         }
     }
 
-    private func operationalBody<Controls: View>(
+    private func operationalBody<ExtraControls: View, Controls: View>(
         title: String,
         detail: String?,
         quiet: Bool,
         primary: PrimaryTimerAction,
+        @ViewBuilder extraControls: () -> ExtraControls,
         @ViewBuilder secondaryControls: () -> Controls
     ) -> some View {
         VStack(alignment: compact ? .leading : .center,
@@ -730,6 +742,7 @@ struct FocusHero: View {
                 EqualWidthRow(spacing: 6.zoomed) {
                     secondaryControls()
                 }
+                extraControls()
             } else {
                 HStack(spacing: Tokens.Space.s) {
                     FocusActionButton(title: primary.title, symbol: primary.symbol, prominent: true) {

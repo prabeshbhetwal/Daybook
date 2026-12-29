@@ -339,12 +339,15 @@ enum ParkWorkChecks: CheckSuite {
             f.engine.store.pomodoroOnSessionStop = .endPomodoro
             f.engine.store.pomodoroAutoStartBreak = true
             f.engine.store.pomodoroPreset = .custom
-            f.engine.store.pomodoroCustom = PomodoroCustomConfig(workMinutes: 1, shortBreakMinutes: 1,
+            f.engine.store.pomodoroCustom = PomodoroCustomConfig(workMinutes: 2, shortBreakMinutes: 1,
                                                                  longBreakEvery: 4, longBreakMinutes: 5)
             expect(f.store.startPomodoro(), "could not start Pomodoro", &problems)
+            // Advance past minimumRecordedSession so the resumed stretch after the break is recordable.
+            f.clock.advance(70)
+            f.store.refresh()
             expect(f.store.beginParking(on: .focus), "could not open Park during Pomodoro", &problems)
             f.store.parkDraft?.text = "Before round ended"
-            f.clock.advance(65)
+            f.clock.advance(60)
             f.store.runTick()
             expect(!f.store.isOnBreak && f.engine.state == .running,
                    "Pomodoro auto-started a break while Park field was open", &problems)

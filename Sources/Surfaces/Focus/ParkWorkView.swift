@@ -162,13 +162,7 @@ struct ParkedWorkCard: View {
             HStack(alignment: .top, spacing: Tokens.Space.s) {
                 WorkTypeMark(workType: item.workType)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
-                    HStack(spacing: Tokens.Space.xs) {
-                        ParkedRelativeTimeText(parkedAt: item.parkedAt, clock: store.clock, now: store.now)
-                        Spacer(minLength: Tokens.Space.xs)
-                        if moreCount > 0 {
-                            moreButton(count: moreCount)
-                        }
-                    }
+                    ParkedRelativeTimeText(parkedAt: item.parkedAt, clock: store.clock, now: store.now)
                     Text(verbatim: item.title)
                         .font(Tokens.Typography.rowTitle)
                         .lineLimit(1)
@@ -184,6 +178,9 @@ struct ParkedWorkCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: Tokens.Space.s) {
+                if !compact && moreCount > 0 {
+                    moreButton(count: moreCount)
+                }
                 Button("Resume") {
                     actionError = nil
                     if let offer {
@@ -206,8 +203,13 @@ struct ParkedWorkCard: View {
                     case .failed(let message): actionError = message
                     }
                 }
+                if compact && moreCount > 0 {
+                    Spacer(minLength: Tokens.Space.xs)
+                    moreButton(count: moreCount)
+                }
             }
-            .fixedSize()
+            .frame(maxWidth: compact ? .infinity : nil, alignment: .leading)
+            .fixedSize(horizontal: !compact, vertical: true)
         }
     }
 
@@ -218,9 +220,11 @@ struct ParkedWorkCard: View {
             HStack(spacing: 3.zoomed) {
                 Text("+\(count) more")
                     .font(Tokens.Typography.caption)
+                    .lineLimit(1)
                 Image(systemName: showingMore ? "chevron.up" : "chevron.down")
                     .font(Tokens.Typography.caption)
             }
+            .fixedSize()
             .foregroundStyle(StoryStyle.supportingInk)
             .padding(.horizontal, Tokens.Space.xs)
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
