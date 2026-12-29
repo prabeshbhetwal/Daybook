@@ -75,6 +75,16 @@ extension SessionStore {
                 breakLog.closeLater(of: BreakPromptKind.kinds(of: tier), at: moment)
             }
         }
+        // After the finish line, no fresh automatic break reminder is offered.
+        // An offer already pending keeps its controls until answered or gone.
+        if isAfterFinishLine(at: moment) {
+            if pendingBreakPrompt == nil {
+                if breakCountdown != 0 { breakCountdown = 0 }
+                if isBreakDue { isBreakDue = false }
+                if nextBreakTier != nil { nextBreakTier = nil }
+            }
+            return
+        }
         let nextCountdown = result.next?.seconds ?? 0
         if breakCountdown != nextCountdown { breakCountdown = nextCountdown }
         let nextTier = result.next?.tier

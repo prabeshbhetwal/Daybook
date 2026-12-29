@@ -9,7 +9,8 @@ extension AppCoordinator {
     /// and only if the reminder is still due.
     @MainActor static func deliverBreakReminder(_ prompt: BreakPrompt, reachesScreen: Bool,
                                                 hud: RewardHUD, show: () -> Void) -> Bool {
-        guard reachesScreen, !(prompt.tier == .micro && hud.offersUndo) else { return false }
+        guard reachesScreen,
+              !(prompt.tier == .micro && (hud.offersUndo || hud.showsFinishLine)) else { return false }
         show()
         return true
     }

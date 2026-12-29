@@ -914,7 +914,7 @@ struct FocusHero: View {
     // MARK: - Goal support
 
     @ViewBuilder private var goalSupport: some View {
-        LiveHeroGoalSupport(clock: store.clock, compact: compact, quiet: store.isAfterFinishLine)
+        LiveHeroGoalSupport(clock: store.clock, compact: compact, quiet: store.isPastFinishLine)
     }
 
     /// Secondary actions stay explicit beside their buttons because they do

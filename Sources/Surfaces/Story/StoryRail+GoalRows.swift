@@ -19,7 +19,7 @@ extension StoryRail {
         let share = goal > 0 ? min(1, achieved / goal) : 0
         let detail: String?
         if isShowingToday {
-            if store.isAfterFinishLine {
+            if store.isPastFinishLine {
                 detail = store.isTrackingEnabled || share >= 1 ? nil : "App recording is off"
             } else {
                 detail = DailyGoalList.targetDetail(achieved: achieved, goal: goal, isRecording: store.isTrackingEnabled)

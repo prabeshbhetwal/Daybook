@@ -7,7 +7,7 @@ extension SessionStore {
     /// recorded under a different configuration.
     func ruleCoverageNotice(for day: StoryDayProjection) -> String? {
         let prefs = engine.store
-        guard day.isCurrentDay, prefs.activityRuleAutomationEnabled, !isAfterFinishLine else { return nil }
+        guard day.isCurrentDay, prefs.activityRuleAutomationEnabled else { return nil }
         let spans = day.chronology.compactMap { item -> DateInterval? in
             guard case .moment(.appUse(let span, _)) = item else { return nil }
             return span
@@ -32,7 +32,8 @@ extension SessionStore {
             } else if !prefs.guessUnassignedApps {
                 reason = "Only apps in rules can start sessions, and this app has no rule."
             } else { continue }
-            return "\(app.appName) has \(DurationText.precise(app.total)) outside sessions today. \(reason) Open a stretch below to log it."
+            let base = "\(app.appName) has \(DurationText.precise(app.total)) outside sessions today. \(reason)"
+            return isAfterFinishLine ? base : "\(base) Open a stretch below to log it."
         }
         return nil
     }

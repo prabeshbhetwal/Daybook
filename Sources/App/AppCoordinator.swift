@@ -260,8 +260,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             || store.isAway || engine.isHandedOff
         endSessionOfDeletedRuleIfNeeded(absent: absentFromDesk)
         let held = engine.state == .idle
-            && (store.automaticStartsHeld(at: moment, usage: usageSnapshot)
-                || store.isAfterFinishLine(at: moment))
+            && Self.automaticStartsHeld(store: store, at: moment, usage: usageSnapshot)
         let mayEvaluate = engine.store.usesFocusDetector && !decisionPending && !store.isOnBreak && !absentFromDesk
             && !held
         if mayEvaluate, let rules, engine.state == .idle {
@@ -373,20 +372,26 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         return ActivityAccounting.contiguousCoverage(intervals(sessions), endingAt: moment)
     }
 
-    private func activityRuleInput(at moment: Date = Date()) -> ActivityRuleInput {
-        let presence: ActivityPresence
-        if screenLocked { presence = .locked }
-        else if machineSleeping { presence = .sleeping }
-        else if case .paused(reason: .away) = engine.state { presence = .away }
-        // A break is stepping away: no rule starts or switches anything under it.
-        else if store.isOnBreak { presence = .away }
-        else { presence = .present }
+    /// Shared hold gate for both focus-detector and activity-rule automatic
+    /// starts. Crossing the finish line does not hold automatic sessions.
+    static func automaticStartsHeld(store: SessionStore, at moment: Date,
+                                    usage: AppUsageSnapshot) -> Bool {
+        store.automaticStartsHeld(at: moment, usage: usage)
+    }
+
+    static func makeActivityRuleInput(store: SessionStore,
+                                      tracker: AppUsageTracker,
+                                      usage: AppUsageArchive,
+                                      at moment: Date,
+                                      presence: ActivityPresence,
+                                      frontmost: String?,
+                                      foregroundGeneration: UInt64,
+                                      decisionPending: Bool) -> ActivityRuleInput {
+        let engine = store.engine
         let snapshot = store.effectiveUsageSnapshot ?? AppUsageSnapshot(archive: usage, tracker: tracker)
         let coverage = Self.recentCoverage(snapshot.sessions, endingAt: moment, endOrdered: snapshot.isEndOrdered)
-        let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let controlsAreForeground = frontmost == FocusConstants.bundleIdentifier
-        let held = store.automaticStartsHeld(at: moment, usage: snapshot)
-            || (engine.state == .idle && store.isAfterFinishLine(at: moment))
+        let held = Self.automaticStartsHeld(store: store, at: moment, usage: snapshot)
         return ActivityRuleInput(timestamp: moment,
             foregroundBundleID: tracker.currentBundleID,
             foregroundIsActive: frontmost == tracker.currentBundleID,
@@ -398,6 +403,25 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             rules: engine.store.activityRules, ownership: store.activityOwnership,
             pendingManualState: decisionPending || store.hasPendingManualActivityState,
             recordingCoverage: coverage)
+    }
+
+    private func activityRuleInput(at moment: Date = Date()) -> ActivityRuleInput {
+        let presence: ActivityPresence
+        if screenLocked { presence = .locked }
+        else if machineSleeping { presence = .sleeping }
+        else if case .paused(reason: .away) = engine.state { presence = .away }
+        // A break is stepping away: no rule starts or switches anything under it.
+        else if store.isOnBreak { presence = .away }
+        else { presence = .present }
+        return Self.makeActivityRuleInput(
+            store: store,
+            tracker: tracker,
+            usage: usage,
+            at: moment,
+            presence: presence,
+            frontmost: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+            foregroundGeneration: foregroundGeneration,
+            decisionPending: decisionPending)
     }
 
     private var decisionPending: Bool {
@@ -505,6 +529,37 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// The one HUD also carries Undo and break notices. The regular automation
     /// events and the manual-session heartbeat use the same delivery gate.
     @MainActor @discardableResult private func evaluateEarnedMoments(at moment: Date) -> RewardEngine? {
+        let present = !screenLocked && !machineSleeping && !store.isAway && !store.isAwaitingPresence
+        let displayAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+        return Self.evaluateEarnedMoments(
+            store: store,
+            hud: hud,
+            hasBreakHUD: breakHUD.isVisible,
+            present: present,
+            displayAsleep: displayAsleep,
+            idleSeconds: densityIdle.idleSeconds(),
+            at: moment,
+            pendingGoalMoment: &pendingGoalMoment,
+            openDayReview: { [weak self] day in
+                guard let self else { return }
+                self.mainWindow.openDayReview(day)
+                self.windowOpener?.reopen()
+            },
+            playHaptic: { [weak self] in self?.haptics.play($0) })
+    }
+
+    @MainActor @discardableResult
+    static func evaluateEarnedMoments(store: SessionStore,
+                                      hud: RewardHUD,
+                                      hasBreakHUD: Bool,
+                                      present: Bool,
+                                      displayAsleep: Bool,
+                                      idleSeconds: TimeInterval,
+                                      at moment: Date,
+                                      pendingGoalMoment: inout (day: Date, target: TimeInterval)?,
+                                      openDayReview: @escaping (Date) -> Void,
+                                      playHaptic: (HapticMoment) -> Void = { _ in }) -> RewardEngine? {
+        let engine = store.engine
         hud.dismissOutdatedStory(resolving: store.resolveAwardStory)
         // An automatic stop can reach the engine before the store has excluded
         // the backdated tail from its published goal figure.
@@ -513,90 +568,98 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         if !active || !enabled { store.observeEarnedAwards() }
         let rewards = RewardEngine(log: engine.store.rewardLog, now: { moment })
         let goal = rewards.goalMoment(store.goal)
-        let present = !screenLocked && !machineSleeping && !store.isAway && !store.isAwaitingPresence
         let inCall = !active && present && store.isInCall
         if active || inCall || !present { hud.dismissCelebration() }
-
-        if store.isAfterFinishLine(at: moment) {
-            if let goal { engine.store.rewardLog = rewards.recording(goal) }
-            pendingGoalMoment = nil
-            if !enabled { hud.dismissCelebration() }
-            evaluateFinishLine(at: moment, active: active, present: present, inCall: inCall)
-            return nil
-        }
 
         guard enabled else {
             if let goal { engine.store.rewardLog = rewards.recording(goal) }
             pendingGoalMoment = nil
-            hud.dismissCelebration()
+            hud.dismissCelebration(includingFinishLine: false)
+            evaluateFinishLine(store: store, hud: hud, hasBreakHUD: hasBreakHUD,
+                               at: moment, active: active, present: present,
+                               displayAsleep: displayAsleep, idleSeconds: idleSeconds,
+                               inCall: inCall, openDayReview: openDayReview, playHaptic: playHaptic)
             return nil
         }
 
-        let calendar = Calendar.current
+        let calendar = store.periodCalendar
         let today = calendar.startOfDay(for: moment)
         if goal != nil, pendingGoalMoment == nil { pendingGoalMoment = (today, store.goal.goal) }
         guard RewardEngine.permitsCelebration(isSessionActive: active, isInCall: inCall,
                                               hasHUD: hud.isVisible || hud.offersUndo, isPresent: present) else { return nil }
-        guard rewards.canShowEarning else { return nil }
 
-        // A session or call can run past midnight. Confirm that the finished
-        // record still proves the earlier goal before showing its moment.
-        if let pending = pendingGoalMoment, pending.day < today {
-            pendingGoalMoment = nil
-            let credit = store.focusedActiveSeconds(on: pending.day)
-            if let earlier = rewards.goalMoment(on: pending.day, goal: pending.target, credit: credit) {
-                engine.store.rewardLog = rewards.recording(earlier, earnedOn: pending.day)
-                hud.showCelebration(earlier)
-                haptics.play(.awardEarned)
+        if rewards.canShowEarning {
+            // A session or call can run past midnight. Confirm that the finished
+            // record still proves the earlier goal before showing its moment.
+            if let pending = pendingGoalMoment, pending.day < today {
+                pendingGoalMoment = nil
+                let credit = store.focusedActiveSeconds(on: pending.day)
+                if let earlier = rewards.goalMoment(on: pending.day, goal: pending.target, credit: credit) {
+                    engine.store.rewardLog = rewards.recording(earlier, earnedOn: pending.day)
+                    hud.showCelebration(earlier)
+                    playHaptic(.awardEarned)
+                    return nil
+                }
+            }
+            if let goal {
+                pendingGoalMoment = nil
+                engine.store.rewardLog = rewards.recording(goal)
+                hud.showCelebration(goal)
+                playHaptic(.awardEarned)
+                return nil
+            }
+            if pendingGoalMoment?.day == today { pendingGoalMoment = nil }
+
+            if let award = store.nextAwardCelebration(), store.settleAwardCelebration(award) {
+                var log = engine.store.rewardLog
+                log[RewardEngine.awardLogKey] = moment
+                engine.store.rewardLog = log
+                hud.showCelebration(Reward(kind: .milestone, title: award.title,
+                                           detail: award.earningLine(asOf: moment),
+                                           symbolName: award.symbolName, award: award))
+                playHaptic(.awardEarned)
                 return nil
             }
         }
-        if let goal {
-            pendingGoalMoment = nil
-            engine.store.rewardLog = rewards.recording(goal)
-            hud.showCelebration(goal)
-            haptics.play(.awardEarned)
-            return nil
-        }
-        if pendingGoalMoment?.day == today { pendingGoalMoment = nil }
 
-        if let award = store.nextAwardCelebration(), store.settleAwardCelebration(award) {
-            var log = engine.store.rewardLog
-            log[RewardEngine.awardLogKey] = moment
-            engine.store.rewardLog = log
-            hud.showCelebration(Reward(kind: .milestone, title: award.title,
-                                       detail: award.earningLine(asOf: moment),
-                                       symbolName: award.symbolName, award: award))
-            haptics.play(.awardEarned)
+        if store.isAfterFinishLine(at: moment) {
+            evaluateFinishLine(store: store, hud: hud, hasBreakHUD: hasBreakHUD,
+                               at: moment, active: active, present: present,
+                               displayAsleep: displayAsleep, idleSeconds: idleSeconds,
+                               inCall: inCall, openDayReview: openDayReview, playHaptic: playHaptic)
             return nil
         }
-        return rewards
+        return rewards.canShowEarning ? rewards : nil
     }
 
-    @MainActor private func evaluateFinishLine(at moment: Date, active: Bool, present: Bool, inCall: Bool) {
-        let displayAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+    @MainActor private static func evaluateFinishLine(store: SessionStore,
+                                                      hud: RewardHUD,
+                                                      hasBreakHUD: Bool,
+                                                      at moment: Date,
+                                                      active: Bool,
+                                                      present: Bool,
+                                                      displayAsleep: Bool,
+                                                      idleSeconds: TimeInterval,
+                                                      inCall: Bool,
+                                                      openDayReview: @escaping (Date) -> Void,
+                                                      playHaptic: (HapticMoment) -> Void) {
+        let reachesPerson = breakOverReachesPerson(
+            reachesScreen: present && !displayAsleep,
+            idleSeconds: idleSeconds)
         let decision = store.finishLineMomentDecision(
             at: moment,
             isSessionActive: active,
             isInCall: inCall,
-            hasBreakHUD: breakHUD.isVisible,
+            hasBreakHUD: hasBreakHUD,
             hasHUD: hud.isVisible || hud.offersUndo,
-            isAbsent: !present || displayAsleep)
-        switch decision {
-        case .none, .wait:
-            break
-        case .settleSilently:
-            store.settleFinishLineMoment(on: moment)
-        case .show:
-            guard let content = store.finishLineMomentContent(at: moment) else { return }
-            store.settleFinishLineMoment(on: moment)
-            hud.showFinishLine(title: content.title, detail: content.detail) { [weak self] in
-                guard let self else { return }
-                self.mainWindow.openDayReview(content.day)
-                self.windowOpener?.reopen()
-            }
-            haptics.play(.awardEarned)
+            isAbsent: !reachesPerson)
+        guard decision == .show,
+              let content = store.finishLineMomentContent(at: moment) else { return }
+        store.settleFinishLineMoment(on: moment)
+        hud.showFinishLine(title: content.title, detail: content.detail) {
+            openDayReview(content.day)
         }
+        playHaptic(.awardEarned)
     }
 
     /// Music counts only while a focused app is actually frontmost — a playlist

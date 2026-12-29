@@ -2,20 +2,23 @@ import Foundation
 
 /// Guards the workday Finish line: setting defaults and working-hours
 /// suggestion, same-day picker bounds, pure Core crossing/delivery decisions
-/// across time zones and daylight-saving transitions, editing after crossing,
-/// relaunch persistence, quiet behaviour, Day Review "First thing tomorrow",
-/// next-morning Start/Dismiss, and backup inclusion.
+/// across time zones and daylight-saving transitions, real coordinator paths
+/// for automatic sessions, goal celebrations, turn-taking, recent input, break
+/// offers, quiet behaviour, Day Review "First thing tomorrow" validation,
+/// midnight pinning, quit handling, 7-day morning reminder window, and backup.
 enum FinishLineChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
         ("Finish line starts off, suggests daytime working-hours end without copying working hours, clamps picker times, and restores defaults",
          settingsAndDefaults),
-        ("Finish line crossing and calm moment decisions hold across zones, daylight-saving days, busy states, rewards off, and missed days",
+        ("Finish line crossing and calm moment decisions hold across zones, daylight-saving days, busy states, previous dates, and missed days",
          coreCrossingAndDelivery),
-        ("Finish Day early, editing after crossing, and same-day relaunch never celebrate twice or interrupt a running session",
+        ("After the finish line, automatic sessions still start, goals still celebrate in turn with the finish card, empty desks wait, Eyes waits, and timed-out break offers do not block",
+         coordinatorAutomationGoalsAndTurns),
+        ("Finish Day answers with no focus and with milestones off, editing after crossing and relaunch never replay, and going back a date never replays",
          earlyFinishEditsAndRelaunch),
-        ("The header day strip shows the finish flag without future gaps and optional nudges go quiet after the line",
+        ("The header day strip shows the flag, quiet mode keeps saved next steps and coverage reasons, fresh break and name nudges go quiet, and setting off leaves nothing changed",
          ribbonFlagAndQuietNudges),
-        ("Day Review offers First thing tomorrow after the line, shows it once the next morning with Start and Dismiss, and backs it up",
+        ("First thing tomorrow validates Save and Finish identically, survives midnight and quit handling, carries Friday into Monday past automatic work, keeps text on Start failure, and expires after 7 days",
          firstThingTomorrowLifecycleAndBackup),
     ]
 
@@ -29,6 +32,19 @@ enum FinishLineChecks: CheckSuite {
     private static func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int,
                              in cal: Calendar) -> Date {
         cal.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: 0))!
+    }
+
+    /// A fixed-offset calendar in which `instant` falls around 15:00 local time,
+    /// so finish-line offsets (+5m, +66m) never clamp or cross midnight on any runner.
+    private static func middayCalendar(for instant: Date) -> Calendar {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        var offset = 15 - utc.component(.hour, from: instant)
+        if offset > 12 { offset -= 24 }
+        if offset < -11 { offset += 24 }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: offset * 3_600)!
+        return cal
     }
 
     // MARK: - 1. Settings & defaults
@@ -108,7 +124,7 @@ enum FinishLineChecks: CheckSuite {
         return problems
     }
 
-    // MARK: - 2. Pure Core crossing, DST, time zones, busy gates, rewards off, missed days
+    // MARK: - 2. Pure Core crossing, DST, time zones, busy gates, previous-date replay
 
     private static func coreCrossingAndDelivery() -> [String] {
         var problems: [String] = []
@@ -142,7 +158,6 @@ enum FinishLineChecks: CheckSuite {
             early: CalendarDay? = nil,
             settled: CalendarDay? = nil,
             focused: TimeInterval = 3_600,
-            rewards: Bool = true,
             session: Bool = false,
             call: Bool = false,
             onBreak: Bool = false,
@@ -153,16 +168,16 @@ enum FinishLineChecks: CheckSuite {
             FinishLine.MomentInput(
                 finishMinute: finishMinute, now: now, calendar: calendar,
                 finishedEarlyDay: early, settledDay: settled, focusedToday: focused,
-                rewardsEnabled: rewards, isSessionActive: session, isInCall: call,
+                isSessionActive: session, isInCall: call,
                 isOnBreak: onBreak, hasBreakDecision: breakDecision, isAbsent: absent, hasHUD: hud)
         }
 
         expect(FinishLine.evaluateMoment(makeInput(finishMinute: nil)) == .none,
                "off setting must never show", &problems)
         expect(FinishLine.evaluateMoment(makeInput(focused: 0)) == .none,
-               "a day with no focus must get no moment", &problems)
-        expect(FinishLine.evaluateMoment(makeInput(rewards: false)) == .settleSilently,
-               "rewards off must settle silently without showing", &problems)
+               "scheduled finish time on a day with no focus must stay silent", &problems)
+        expect(FinishLine.evaluateMoment(makeInput(early: today, focused: 0)) == .show,
+               "Finish Day chosen by the user must still answer with no focus", &problems)
         expect(FinishLine.evaluateMoment(makeInput(session: true)) == .wait,
                "running session must wait", &problems)
         expect(FinishLine.evaluateMoment(makeInput(call: true)) == .wait,
@@ -176,9 +191,15 @@ enum FinishLineChecks: CheckSuite {
         expect(FinishLine.evaluateMoment(makeInput(hud: true)) == .wait,
                "visible HUD must wait", &problems)
         expect(FinishLine.evaluateMoment(makeInput()) == .show,
-               "crossed, focused, clear and rewards on must show", &problems)
+               "crossed, focused, and clear must show", &problems)
         expect(FinishLine.evaluateMoment(makeInput(settled: today)) == .none,
                "already settled today must not show again", &problems)
+
+        // Going back to an earlier date (e.g., crossing the date line or clock step back)
+        // must treat every date up to and including the latest settled day as settled.
+        let previousDay = date(2026, 10, 20, 18, 5, in: cal)
+        expect(FinishLine.evaluateMoment(makeInput(now: previousDay, settled: today)) == .none,
+               "going back a date after settling must not replay the finish moment", &problems)
 
         // Missing the moment (asleep/quit across midnight) is never replayed the next day.
         let nextMorning = date(2026, 10, 22, 8, 30, in: cal)
@@ -193,7 +214,181 @@ enum FinishLineChecks: CheckSuite {
         return problems
     }
 
-    // MARK: - 3. Finish Day early, editing time after crossing, same-day relaunch
+    // MARK: - 3. Real coordinator paths: automation, goals + turn-taking, recent input, Eyes, timed-out break
+
+    private static func coordinatorAutomationGoalsAndTurns() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let suite = "fc-selftest-finishline-coord-\(UUID().uuidString)"
+            guard let defaults = MemoryDefaults.suite(named: suite) else { return ["could not create defaults"] }
+            defer { MemoryDefaults.remove(named: suite) }
+
+            let cal = calendar(zone: "Europe/Berlin")
+            let clock = TestClock(date(2026, 10, 21, 18, 10, in: cal))
+            let scratch = SelfTest.scratchDirectory()
+            let prefs = PersistenceStore(defaults: defaults)
+            prefs.finishLineMinute = 17 * 60 + 30
+            prefs.dailyGoal = 30 * 60
+            prefs.rewardsEnabled = true
+            let rule = ActivityRule(name: "Build", workType: .deepWork,
+                                    bundleIDs: ["com.apple.dt.Xcode"], isEnabled: true, startAfter: 60)
+            prefs.activityRules = [rule]
+            prefs.activityRuleAutomationEnabled = true
+
+            let archive = SessionArchive(directory: scratch, calendar: cal, now: { clock.value })
+            let usage = AppUsageArchive(directory: scratch, calendar: cal, now: { clock.value })
+            let tracker = AppUsageTracker(archive: usage, ownBundleID: FocusConstants.bundleIdentifier,
+                                          idle: .disabled, now: { clock.value })
+            let engine = SessionEngine(store: prefs, archive: archive, ownBundleID: FocusConstants.bundleIdentifier,
+                                       schedulesDwell: false, now: { clock.value })
+            let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
+            store.periodCalendarBase = cal
+            store.attach(tracker: tracker, usage: usage)
+            store.refresh()
+
+            // 3a. Automatic session MUST still start after the finish line through the real coordinator input.
+            expect(store.isPastFinishLine, "18:10 must be past 17:30 finish line", &problems)
+            tracker.appActivated(bundleID: "com.apple.dt.Xcode", name: "Xcode")
+            var detector = ActivityRuleDetector()
+            let firstInput = AppCoordinator.makeActivityRuleInput(
+                store: store, tracker: tracker, usage: usage, at: clock.value,
+                presence: .present, frontmost: "com.apple.dt.Xcode",
+                foregroundGeneration: 1, decisionPending: false)
+            expect(firstInput.automationEnabled,
+                   "activity rule automation must stay enabled after the finish line", &problems)
+            _ = detector.evaluate(firstInput)
+
+            clock.advance(65)
+            let secondInput = AppCoordinator.makeActivityRuleInput(
+                store: store, tracker: tracker, usage: usage, at: clock.value,
+                presence: .present, frontmost: "com.apple.dt.Xcode",
+                foregroundGeneration: 1, decisionPending: false)
+            let result = detector.evaluate(secondInput)
+            if case .start(let action) = result {
+                let record = store.applyAutomaticActivity(action)
+                store.catchUpWithEngine()
+                expect(record != nil && store.state == .running && store.isAutoSession && store.activeIntent == "Build",
+                       "automatic session should start after the finish line, got state=\(store.state) auto=\(store.isAutoSession)",
+                       &problems)
+            } else {
+                problems.append("activity rule detector should emit .start after finish line, got \(result)")
+            }
+
+            // Focus-detector hold gate also does not hold automatic starts just because the finish line passed.
+            clock.advance(35 * 60)
+            store.stop()
+            store.catchUpWithEngine()
+            // Clear manual stop's brief hold by advancing past it so we check the finish-line gate alone.
+            prefs.automaticStartsHeldSince = nil
+            let snap = store.effectiveUsageSnapshot ?? AppUsageSnapshot(archive: usage, tracker: tracker)
+            expect(!AppCoordinator.automaticStartsHeld(store: store, at: clock.value, usage: snap),
+                   "automaticStartsHeld must not hold starts because of the finish line", &problems)
+
+            // 3b. Goal reached after the finish line is STILL celebrated, never silently fired,
+            // and takes turns with the finish card; optional rewards stay quiet.
+            store.refresh()
+            expect(store.goal.isMet, "35m session should meet 30m daily goal, got \(store.goal.achieved)", &problems)
+            let hud = RewardHUD()
+            defer { hud.dismissCelebration() }
+            var pendingGoal: (day: Date, target: TimeInterval)? = nil
+            var openedDay: Date? = nil
+
+            // Pass 1: goal celebration shows first; finish card waits its turn.
+            let rewardsPass1 = AppCoordinator.evaluateEarnedMoments(
+                store: store, hud: hud, hasBreakHUD: false, present: true, displayAsleep: false,
+                idleSeconds: 0, at: clock.value, pendingGoalMoment: &pendingGoal,
+                openDayReview: { openedDay = $0 })
+            expect(rewardsPass1 == nil, "goal delivery pass returns nil for optional rewards", &problems)
+            expect(hud.displayedMedal == .dailyGoal,
+                   "goal reached after finish line must still be celebrated, got \(String(describing: hud.displayedMedal))",
+                   &problems)
+            expect(prefs.finishLineSettledDay == nil,
+                   "finish card must wait while goal celebration is on screen", &problems)
+
+            // Pass 2 while goal card is visible: neither replaces the other.
+            _ = AppCoordinator.evaluateEarnedMoments(
+                store: store, hud: hud, hasBreakHUD: false, present: true, displayAsleep: false,
+                idleSeconds: 0, at: clock.value.addingTimeInterval(2), pendingGoalMoment: &pendingGoal,
+                openDayReview: { openedDay = $0 })
+            expect(hud.displayedMedal == .dailyGoal && prefs.finishLineSettledDay == nil,
+                   "finish card must not replace a visible goal celebration", &problems)
+
+            // Goal card dismisses. Now test empty desk (idleSeconds > 10): finish card must wait!
+            hud.dismissCelebration()
+            _ = AppCoordinator.evaluateEarnedMoments(
+                store: store, hud: hud, hasBreakHUD: false, present: true, displayAsleep: false,
+                idleSeconds: 15, at: clock.value.addingTimeInterval(6), pendingGoalMoment: &pendingGoal,
+                openDayReview: { openedDay = $0 })
+            expect(!hud.showsFinishLine && prefs.finishLineSettledDay == nil,
+                   "finish card must wait when the desk is empty (idle > 10s)", &problems)
+
+            // Person returns (idleSeconds <= 10): finish card shows and optional rewards stay nil.
+            let rewardsAfterGoal = AppCoordinator.evaluateEarnedMoments(
+                store: store, hud: hud, hasBreakHUD: false, present: true, displayAsleep: false,
+                idleSeconds: 2, at: clock.value.addingTimeInterval(10), pendingGoalMoment: &pendingGoal,
+                openDayReview: { openedDay = $0 })
+            expect(rewardsAfterGoal == nil, "optional rewards must stay quiet after the finish line", &problems)
+            expect(hud.showsFinishLine, "finish card should take its turn once goal celebration dismisses", &problems)
+            expect(prefs.finishLineSettledDay == CalendarDay(clock.value, calendar: cal),
+                   "showing finish card should settle today", &problems)
+            expect(openedDay == nil, "openDayReview runs only when the button is clicked", &problems)
+
+            // 3c. Eyes reminder waits while the finish card is visible, and delivers once it leaves.
+            let eyesPrompt = BreakPrompt(tier: .micro, worked: 20 * 60, appName: "Xcode")
+            var eyesShown = 0
+            let blocked = AppCoordinator.deliverBreakReminder(eyesPrompt, reachesScreen: true, hud: hud) { eyesShown += 1 }
+            expect(!blocked && eyesShown == 0, "Eyes reminder must wait while finish card is visible", &problems)
+            hud.dismissCelebration()
+            let allowed = AppCoordinator.deliverBreakReminder(eyesPrompt, reachesScreen: true, hud: hud) { eyesShown += 1 }
+            expect(allowed && eyesShown == 1, "Eyes reminder should deliver once finish card is gone", &problems)
+
+            // 3d. A timed-out break offer must NOT block the finish card all evening.
+            guard let breakFixture = BreakStoreChecks.make() else {
+                return problems + ["could not create isolated break fixture"]
+            }
+            defer { breakFixture.close() }
+            let breakCal = middayCalendar(for: breakFixture.clock.value)
+            breakFixture.store.periodCalendarBase = breakCal
+            let nowParts = breakCal.dateComponents([.hour, .minute], from: breakFixture.clock.value)
+            let currentMinute = (nowParts.hour ?? 10) * 60 + (nowParts.minute ?? 0)
+            // Put finish line 5 minutes ahead so the break reminder is offered before the line.
+            let lineMinute = FinishLine.clampedMinute(currentMinute + 5)
+            breakFixture.persistence.finishLineMinute = lineMinute
+            breakFixture.work(-55, 0)
+            breakFixture.store.onBreakDue = { _ in true }
+            breakFixture.store.refresh()
+            guard let prompt = breakFixture.store.pendingBreakPrompt else {
+                return problems + ["expected a pending main break prompt before the line"]
+            }
+            // Cross the finish line while the break prompt is still active on screen.
+            breakFixture.clock.advance(6 * 60)
+            breakFixture.store.intent = "Afternoon session"
+            breakFixture.store.start()
+            breakFixture.store.catchUpWithEngine()
+            breakFixture.clock.advance(60)
+            breakFixture.store.stop()
+            breakFixture.store.catchUpWithEngine()
+            let whileOfferLive = breakFixture.store.finishLineMomentDecision(
+                at: breakFixture.clock.value, isSessionActive: false, isInCall: false,
+                hasBreakHUD: false, hasHUD: false, isAbsent: false)
+            expect(whileOfferLive == .wait,
+                   "an active unanswered break offer must make the finish card wait, got \(whileOfferLive)", &problems)
+
+            // Now the break offer times out (unanswered): menu-bar actions outlive the card,
+            // but the timed-out prompt must no longer block the finish card.
+            breakFixture.store.breakPromptUnanswered(prompt)
+            expect(breakFixture.store.pendingBreakPrompt != nil,
+                   "menu-bar answers should still outlive the timed-out break card", &problems)
+            let afterTimeout = breakFixture.store.finishLineMomentDecision(
+                at: breakFixture.clock.value, isSessionActive: false, isInCall: false,
+                hasBreakHUD: false, hasHUD: false, isAbsent: false)
+            expect(afterTimeout == .show,
+                   "a timed-out break offer must not block the finish card all evening, got \(afterTimeout)", &problems)
+            return problems
+        }
+    }
+
+    // MARK: - 4. Finish Day early (with & without focus, milestones off), edits, relaunch, previous date
 
     private static func earlyFinishEditsAndRelaunch() -> [String] {
         MainActor.assumeIsolated {
@@ -203,28 +398,88 @@ enum FinishLineChecks: CheckSuite {
             defer { MemoryDefaults.remove(named: suite) }
 
             let cal = calendar(zone: "Europe/Berlin")
-            let clock = TestClock(date(2026, 10, 21, 15, 0, in: cal))
+            let clock = TestClock(date(2026, 10, 20, 18, 5, in: cal))
             let scratch = SelfTest.scratchDirectory()
             let prefs = PersistenceStore(defaults: defaults)
             prefs.finishLineMinute = 18 * 60
+            prefs.rewardsEnabled = false
             let archive = SessionArchive(directory: scratch, calendar: cal, now: { clock.value })
             let engine = SessionEngine(store: prefs, archive: archive, ownBundleID: FocusConstants.bundleIdentifier,
                                        schedulesDwell: false, now: { clock.value })
             let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
             store.periodCalendarBase = cal
+            store.refresh()
 
-            // Start a session at 15:00 and run for 45 minutes.
+            let hud = RewardHUD()
+            defer { hud.dismissCelebration() }
+            var pendingGoal: (day: Date, target: TimeInterval)? = nil
+
+            // 4a. Scheduled crossing with NO focus today stays silent.
+            _ = AppCoordinator.evaluateEarnedMoments(
+                store: store, hud: hud, hasBreakHUD: false, present: true, displayAsleep: false,
+                idleSeconds: 0, at: clock.value, pendingGoalMoment: &pendingGoal, openDayReview: { _ in })
+            expect(!hud.showsFinishLine && prefs.finishLineSettledDay == nil,
+                   "scheduled finish time on a zero-focus day must stay silent", &problems)
+
+            // 4b. Choosing Finish Day early with NO focus today AND Celebrate milestones OFF
+            // still answers with neutral wording and no invented figures.
+            clock.value = date(2026, 10, 21, 14, 0, in: cal)
+            store.refresh()
+            expect(store.canFinishEarlyToday && !store.isPastFinishLine,
+                   "published finish-line flags should reflect before-line state", &problems)
+            store.finishDayEarly()
+            store.catchUpWithEngine()
+            expect(store.isPastFinishLine && !store.canFinishEarlyToday,
+                   "finishDayEarly should update published finish-line flags", &problems)
+            let zeroContent = store.finishLineMomentContent(at: clock.value)
+            expect(zeroContent?.title == "That's the day" && zeroContent?.detail == "No focus recorded today.",
+                   "Finish Day with no focus should use neutral wording, got \(String(describing: zeroContent))",
+                   &problems)
+            _ = AppCoordinator.evaluateEarnedMoments(
+                store: store, hud: hud, hasBreakHUD: false, present: true, displayAsleep: false,
+                idleSeconds: 0, at: clock.value, pendingGoalMoment: &pendingGoal, openDayReview: { _ in })
+            expect(hud.showsFinishLine,
+                   "Finish Day with no focus and milestones off must still show the calm card", &problems)
+            // Running evaluateEarnedMoments again with milestones off must NOT dismiss the open finish card.
+            _ = AppCoordinator.evaluateEarnedMoments(
+                store: store, hud: hud, hasBreakHUD: false, present: true, displayAsleep: false,
+                idleSeconds: 0, at: clock.value.addingTimeInterval(1), pendingGoalMoment: &pendingGoal,
+                openDayReview: { _ in })
+            expect(hud.showsFinishLine,
+                   "having Celebrate milestones off must not dismiss a visible finish card", &problems)
+            hud.dismissCelebration()
+
+            // 4c. Previous-date replay through the real store: settled on 21 Oct,
+            // going back to 20 Oct (even with focus) must not replay.
+            clock.value = date(2026, 10, 20, 15, 0, in: cal)
+            store.intent = "Earlier work"
+            store.start()
+            store.catchUpWithEngine()
+            clock.advance(20 * 60)
+            store.stop()
+            store.catchUpWithEngine()
+            clock.value = date(2026, 10, 20, 18, 15, in: cal)
+            let onPreviousDate = store.finishLineMomentDecision(
+                at: clock.value, isSessionActive: false, isInCall: false,
+                hasBreakHUD: false, hasHUD: false, isAbsent: false)
+            expect(onPreviousDate == .none,
+                   "going back to a date before finishLineSettledDay must never replay, got \(onPreviousDate)",
+                   &problems)
+
+            // 4d. Next day (22 Oct): Finish Day early while a session runs waits until stop,
+            // survives relaunch on same day, and editing finish time later never replays.
+            clock.value = date(2026, 10, 22, 15, 0, in: cal)
+            prefs.rewardsEnabled = true
+            store.refresh()
             store.intent = "Draft notes"
             store.start()
             store.catchUpWithEngine()
             clock.advance(45 * 60)
 
-            // User chooses Finish Day earlier while the session is still running:
-            // line crosses without stopping the running session, and the moment waits.
-            expect(store.canFinishDayEarly, "should be able to finish day early before 18:00", &problems)
+            expect(store.canFinishEarlyToday, "should be able to finish day early before 18:00", &problems)
             store.finishDayEarly()
             store.catchUpWithEngine()
-            expect(store.isAfterFinishLine && !store.canFinishDayEarly,
+            expect(store.isPastFinishLine && !store.canFinishEarlyToday,
                    "finishDayEarly should cross today's line", &problems)
             expect(store.state == .running, "finishDayEarly must not interrupt a running session", &problems)
             let whileRunning = store.finishLineMomentDecision(
@@ -232,7 +487,6 @@ enum FinishLineChecks: CheckSuite {
                 hasBreakHUD: false, hasHUD: false, isAbsent: false)
             expect(whileRunning == .wait, "moment must wait while session runs, got \(whileRunning)", &problems)
 
-            // Once the session stops, the calm moment is ready with focused time and highlight.
             store.stop()
             store.catchUpWithEngine()
             let afterStop = store.finishLineMomentDecision(
@@ -251,7 +505,8 @@ enum FinishLineChecks: CheckSuite {
                                                schedulesDwell: false, now: { clock.value })
             let reopened = SessionStore(engine: reopenedEngine, schedulesTicker: false, now: { clock.value })
             reopened.periodCalendarBase = cal
-            expect(reopened.isAfterFinishLine, "relaunch on same day after Finish Day must stay crossed", &problems)
+            reopened.refresh()
+            expect(reopened.isPastFinishLine, "relaunch on same day after Finish Day must stay crossed", &problems)
             let onRelaunch = reopened.finishLineMomentDecision(
                 at: clock.value, isSessionActive: false, isInCall: false,
                 hasBreakHUD: false, hasHUD: false, isAbsent: false)
@@ -261,10 +516,11 @@ enum FinishLineChecks: CheckSuite {
             // and still does NOT celebrate a second time at 19:00.
             let model = SettingsModel(store: prefs, isTrackingEnabled: true, onChange: { reopened.refresh() },
                                       onTrackingChanged: { _ in }, now: { clock.value }, calendar: { cal })
-            model.finishLineTime = date(2026, 10, 21, 19, 0, in: cal)
-            expect(!reopened.isAfterFinishLine, "moving finish time to 19:00 at 16:05 puts line ahead again", &problems)
-            clock.value = date(2026, 10, 21, 19, 5, in: cal)
-            expect(reopened.isAfterFinishLine, "at 19:05 the edited 19:00 line is crossed", &problems)
+            model.finishLineTime = date(2026, 10, 22, 19, 0, in: cal)
+            expect(!reopened.isPastFinishLine, "moving finish time to 19:00 at 16:05 puts line ahead again", &problems)
+            clock.value = date(2026, 10, 22, 19, 5, in: cal)
+            reopened.refresh()
+            expect(reopened.isPastFinishLine, "at 19:05 the edited 19:00 line is crossed", &problems)
             let secondCross = reopened.finishLineMomentDecision(
                 at: clock.value, isSessionActive: false, isInCall: false,
                 hasBreakHUD: false, hasHUD: false, isAbsent: false)
@@ -286,7 +542,7 @@ enum FinishLineChecks: CheckSuite {
         }
     }
 
-    // MARK: - 4. Ribbon flag and quiet nudges
+    // MARK: - 5. Ribbon flag, quiet nudges, fresh breaks & name suggestions, setting off
 
     private static func ribbonFlagAndQuietNudges() -> [String] {
         MainActor.assumeIsolated {
@@ -304,7 +560,7 @@ enum FinishLineChecks: CheckSuite {
             expect(!ribbon.segments.contains { $0.span.end > store.now().addingTimeInterval(1) },
                    "ribbon must not create future gap segments after now", &problems)
 
-            // Even with rewards off, the flag and quiet behaviour remain.
+            // Quiet fixture (Activity Rules enabled + real next-step prompt + saved next step):
             let quiet = Snapshotter.finishLineStore(for: .finishLineQuiet)
             quiet.engine.store.rewardsEnabled = false
             quiet.refresh()
@@ -312,10 +568,37 @@ enum FinishLineChecks: CheckSuite {
             let quietRibbon = quiet.mastheadRibbon(for: quietProjection)
             expect(quietRibbon?.finishLine != nil, "flag must remain when rewards are off", &problems)
             expect(quietRibbon?.pace == nil, "pace mark must go quiet after the finish line", &problems)
-            expect(quiet.nextStepPrompt == nil && quiet.focusNextStep == nil,
-                   "start-a-session next-step offers must go quiet after the line", &problems)
-            expect(quiet.ruleCoverageNotice(for: quietProjection) == nil,
-                   "rule coverage nudge must go quiet after the line", &problems)
+            expect(quiet.nextStepPrompt == nil,
+                   "prompt asking to write a new next step must go quiet after the line", &problems)
+            expect(quiet.focusNextStep?.step.text == "Ask for the revised elevation notes",
+                   "saved next step must stay offered after the finish line, got \(String(describing: quiet.focusNextStep))",
+                   &problems)
+            let quietCoverage = quiet.ruleCoverageNotice(for: quietProjection)
+            expect(quietCoverage?.contains("this app has no rule.") == true,
+                   "rule coverage reason must stay after the finish line, got \(String(describing: quietCoverage))",
+                   &problems)
+            expect(quietCoverage?.contains("Open a stretch below to log it.") == false,
+                   "rule coverage log-it invitation must go quiet after the finish line, got \(String(describing: quietCoverage))",
+                   &problems)
+
+            // With Finish line OFF, nothing differs from baseline behaviour.
+            quiet.engine.store.finishLineMinute = nil
+            quiet.engine.store.finishLineEarlyDay = nil
+            quiet.refresh()
+            let offProjection = quiet.storyDayProjection(on: quiet.now())
+            let offRibbon = quiet.mastheadRibbon(for: offProjection)
+            expect(!quiet.isPastFinishLine && !quiet.canFinishEarlyToday,
+                   "setting off must clear published finish-line flags", &problems)
+            expect(offRibbon?.finishLine == nil && offRibbon?.pace != nil,
+                   "setting off must remove finish flag and keep pace mark", &problems)
+            expect(quiet.nextStepPrompt != nil,
+                   "setting off must leave the real next-step prompt visible", &problems)
+            expect(quiet.focusNextStep?.step.text == "Ask for the revised elevation notes",
+                   "setting off must keep the saved next step visible", &problems)
+            let offCoverage = quiet.ruleCoverageNotice(for: offProjection)
+            expect(offCoverage?.contains("Open a stretch below to log it.") == true,
+                   "setting off must keep the full rule coverage wording, got \(String(describing: offCoverage))",
+                   &problems)
 
             // CompactGoalPresentation omits behind/ahead pace wording when quiet.
             let behindGoal = GoalProgress(goal: 4 * 3_600, achieved: 3_600, typical: 2 * 3_600)
@@ -323,11 +606,122 @@ enum FinishLineChecks: CheckSuite {
             let hushed = CompactGoalPresentation(behindGoal, quiet: true)
             expect(loud.paceLine.contains("behind") && !hushed.paceLine.contains("behind") && hushed.paceLine.isEmpty,
                    "quiet goal presentation must drop pace wording, got '\(hushed.paceLine)'", &problems)
+
+            // Fresh automatic break reminders go quiet after the line, while an existing
+            // offer on screen and any user-started break timer stay as they are.
+            guard let breakFixture = BreakStoreChecks.make() else {
+                return problems + ["could not create isolated break fixture"]
+            }
+            defer { breakFixture.close() }
+            let breakCal = middayCalendar(for: breakFixture.clock.value)
+            breakFixture.store.periodCalendarBase = breakCal
+            let parts = breakCal.dateComponents([.hour, .minute], from: breakFixture.clock.value)
+            let nowMin = (parts.hour ?? 10) * 60 + (parts.minute ?? 0)
+            breakFixture.persistence.finishLineMinute = FinishLine.clampedMinute(nowMin + 5)
+            var dueCount = 0
+            breakFixture.store.onBreakDue = { _ in dueCount += 1; return true }
+            breakFixture.work(-55, 0)
+            breakFixture.store.refresh()
+            guard let existingOffer = breakFixture.store.pendingBreakPrompt else {
+                return problems + ["expected break offer before the finish line"]
+            }
+            // Cross the finish line: existing offer stays intact, no fresh offer fires.
+            breakFixture.clock.advance(6 * 60)
+            breakFixture.store.refresh()
+            expect(breakFixture.store.pendingBreakPrompt == existingOffer && dueCount == 1,
+                   "an existing break offer must stay on screen after crossing the finish line", &problems)
+            // Dismiss the existing offer, then work another hour after the line: no fresh reminder fires.
+            breakFixture.store.skipBreak(existingOffer)
+            breakFixture.work(6, 66)
+            breakFixture.go(toMinute: 66)
+            breakFixture.store.refresh()
+            expect(dueCount == 1 && breakFixture.store.pendingBreakPrompt == nil && !breakFixture.store.isBreakDue,
+                   "fresh automatic break reminders must go quiet after the line, got dueCount=\(dueCount)", &problems)
+            // User-started break timer still works after the line.
+            breakFixture.store.startBreak()
+            expect(breakFixture.store.isOnBreak, "user-started break must still run after the line", &problems)
+
+            // Fresh session-name suggestions go quiet after the line, while one already on screen stays.
+            problems += nameSuggestionsQuietAfterFinishLine()
             return problems
         }
     }
 
-    // MARK: - 5. First thing tomorrow + next morning Start/Dismiss + backup
+    @MainActor private static func nameSuggestionsQuietAfterFinishLine() -> [String] {
+        var problems: [String] = []
+        let suite = "fc-selftest-finishline-names-\(UUID().uuidString)"
+        guard let defaults = MemoryDefaults.suite(named: suite) else { return ["could not create defaults"] }
+        defer { MemoryDefaults.remove(named: suite) }
+
+        let cal = calendar(zone: "Europe/Berlin")
+        let clock = TestClock(date(2026, 10, 21, 17, 20, in: cal))
+        let scratch = SelfTest.scratchDirectory()
+        let prefs = PersistenceStore(defaults: defaults)
+        prefs.useAppleIntelligence = true
+        prefs.finishLineMinute = 17 * 60 + 30
+        let archive = SessionArchive(directory: scratch, calendar: cal, now: { clock.value })
+        let usage = AppUsageArchive(directory: scratch, calendar: cal, now: { clock.value })
+        let metadata = SessionMetadataArchive(directory: scratch)
+        let r1 = SessionRecord(name: "", workType: .deepWork,
+                               start: date(2026, 10, 21, 9, 0, in: cal),
+                               end: date(2026, 10, 21, 9, 40, in: cal), workSeconds: 40 * 60)
+        let r2 = SessionRecord(name: "", workType: .deepWork,
+                               start: date(2026, 10, 21, 14, 0, in: cal),
+                               end: date(2026, 10, 21, 14, 40, in: cal), workSeconds: 40 * 60)
+        archive.append(r1)
+        archive.append(r2)
+        _ = metadata.saveNote("rewrote cache eviction logic", for: r1.id)
+        _ = metadata.saveNote("fixed export table alignment", for: r2.id)
+
+        let engine = SessionEngine(store: prefs, archive: archive, ownBundleID: FocusConstants.bundleIdentifier,
+                                   schedulesDwell: false, now: { clock.value })
+        let store = SessionStore(engine: engine, schedulesTicker: false, metadataArchive: metadata,
+                                 now: { clock.value })
+        store.periodCalendarBase = cal
+        let tracker = AppUsageTracker(archive: usage, ownBundleID: FocusConstants.bundleIdentifier,
+                                      idle: .disabled, now: { clock.value })
+        store.attach(tracker: tracker, usage: usage)
+        store.refresh()
+
+        let suggester = NameSuggester(store: store)
+        var asks = 0
+        suggester.responder = { _ in
+            asks += 1
+            return asks == 1 ? .fresh("Cache eviction") : .fresh("Export alignment")
+        }
+        // Before the finish line: first suggestion is offered.
+        suggester.refresh()
+        _ = InstalledAppCatalog.turnRunLoop(until: { !suggester.isAsking }, timeout: 5)
+        expect(suggester.current?.name == "Cache eviction" && asks == 1,
+               "before the line, first name suggestion should be offered, got \(String(describing: suggester.current?.name))",
+               &problems)
+
+        // Cross the finish line: the suggestion already on screen stays intact.
+        clock.value = date(2026, 10, 21, 17, 45, in: cal)
+        store.refresh()
+        suggester.refresh()
+        _ = InstalledAppCatalog.turnRunLoop(until: { !suggester.isAsking }, timeout: 5)
+        expect(suggester.current?.name == "Cache eviction" && asks == 1,
+               "suggestion already on screen must stay after crossing the finish line", &problems)
+
+        // Answering it clears the card and does NOT offer or ask for the second unnamed session.
+        suggester.keep()
+        _ = InstalledAppCatalog.turnRunLoop(until: { !suggester.isAsking }, timeout: 5)
+        expect(suggester.current == nil && asks == 1,
+               "after the finish line, no fresh name suggestion may be offered (asks=\(asks))", &problems)
+
+        // A fresh suggester started after the finish line asks nothing and offers nothing.
+        let fresh = NameSuggester(store: store)
+        var freshAsks = 0
+        fresh.responder = { _ in freshAsks += 1; return .fresh("Late work") }
+        fresh.refresh()
+        _ = InstalledAppCatalog.turnRunLoop(until: { !fresh.isAsking }, timeout: 5)
+        expect(fresh.current == nil && freshAsks == 0,
+               "fresh name suggestions must stay quiet after the finish line (asks=\(freshAsks))", &problems)
+        return problems
+    }
+
+    // MARK: - 6. First thing tomorrow: validation, midnight, quit, Friday->Monday, 7-day expiry, Start failure, backup
 
     private static func firstThingTomorrowLifecycleAndBackup() -> [String] {
         MainActor.assumeIsolated {
@@ -337,6 +731,7 @@ enum FinishLineChecks: CheckSuite {
             defer { MemoryDefaults.remove(named: suite) }
 
             let cal = calendar(zone: "Europe/Berlin")
+            // Wednesday 21 Oct 2026 at 15:00
             let clock = TestClock(date(2026, 10, 21, 15, 0, in: cal))
             let scratch = SelfTest.scratchDirectory()
             let prefs = PersistenceStore(defaults: defaults)
@@ -352,7 +747,7 @@ enum FinishLineChecks: CheckSuite {
                    "Day Review before the line must not show First thing tomorrow", &problems)
 
             // After the line, Day Review offers First thing tomorrow on today, not on past days.
-            clock.value = date(2026, 10, 21, 18, 0, in: cal)
+            clock.value = date(2026, 10, 21, 23, 50, in: cal)
             store.refresh()
             expect(store.dailyReviewSnapshot().showsTomorrowIntention,
                    "Day Review after the line must offer First thing tomorrow", &problems)
@@ -360,19 +755,43 @@ enum FinishLineChecks: CheckSuite {
             expect(!store.dailyReviewSnapshot(on: yesterday).showsTomorrowIntention,
                    "past Day Review must not show First thing tomorrow", &problems)
 
-            // Overlong text is refused without truncation; latest save overwrites the previous entry.
+            // Overlong text with the shared Save/Finish commit fails validation, sets draft.error,
+            // marks unsaved work, and blocks interactive quit instead of closing silently.
+            let reviewedDay = cal.startOfDay(for: clock.value)
+            let draft = store.inlineDrafts.tomorrowIntention(for: reviewedDay, calendar: cal)
             let overlong = String(repeating: "a", count: FinishLine.intentionCharacterLimit + 1)
-            if case .saved = store.saveTomorrowIntention(overlong, from: clock.value) {
-                problems.append("overlong First thing tomorrow should be refused")
-            }
-            expect(store.saveTomorrowIntention("First draft", from: clock.value) == .saved,
-                   "saving First thing tomorrow failed", &problems)
-            expect(store.saveTomorrowIntention("Ship the release notes", from: clock.value) == .saved,
-                   "updating First thing tomorrow failed", &problems)
-            expect(store.dailyReviewSnapshot().tomorrowIntention == "Ship the release notes",
-                   "Day Review should read back the latest First thing tomorrow", &problems)
-            expect(store.morningIntention == nil,
-                   "First thing tomorrow must not show on the evening it was written", &problems)
+            draft.edit(overlong, in: store)
+            expect(store.holdsUnsavedWork, "unsaved First thing tomorrow draft must register in holdsUnsavedWork", &problems)
+            expect(!store.commitTomorrowIntentionDraft(draft) && !draft.error.isEmpty,
+                   "overlong text with Save or Finish must fail validation and populate error", &problems)
+            var quitFailure: QuitNoteSaveFailure?
+            let quitReply = store.prepareForTermination(quit: nil, isInteractive: true, prompt: { failure in
+                quitFailure = failure
+                return .cancelQuit
+            })
+            expect(quitReply == .terminateCancel && quitFailure?.failedReminders == 1,
+                   "quitting with an invalid First thing tomorrow draft must prompt and cancel, got \(String(describing: quitFailure))",
+                   &problems)
+
+            // Midnight passes while Day Review is open: draft stays tied to the reviewed day (21 Oct -> forDay 22 Oct).
+            draft.edit("Ship the release notes", in: store)
+            clock.value = date(2026, 10, 22, 0, 10, in: cal)
+            store.refresh()
+            expect(store.commitTomorrowIntentionDraft(draft) && draft.error.isEmpty,
+                   "valid draft saved after midnight should commit against the pinned reviewed day", &problems)
+            expect(prefs.firstThingTomorrow?.forDay == CalendarDay(date(2026, 10, 22, 0, 0, in: cal), calendar: cal),
+                   "midnight commit must target 22 Oct (day after reviewed 21 Oct), got \(String(describing: prefs.firstThingTomorrow?.forDay))",
+                   &problems)
+
+            // Valid unsaved draft is automatically saved during quit handling.
+            let quitDay = date(2026, 10, 22, 18, 30, in: cal)
+            clock.value = quitDay
+            store.refresh()
+            let quitDraft = store.inlineDrafts.tomorrowIntention(for: quitDay, calendar: cal)
+            quitDraft.edit("Check the survey numbers", in: store)
+            let attempt = store.saveNoteDraftsForQuit()
+            expect(attempt.allSaved && prefs.firstThingTomorrow?.text == "Check the survey numbers",
+                   "quit handling must save a valid unsaved First thing tomorrow draft", &problems)
 
             // Included in backup preferences.plist.
             expect(prefs.backupSnapshot["fc.firstThingTomorrow"] != nil,
@@ -392,40 +811,114 @@ enum FinishLineChecks: CheckSuite {
                 problems.append("backup creation failed: \(error)")
             }
 
-            // Next morning at 08:30: shows once at start of day, Start begins that session and consumes it.
-            clock.value = date(2026, 10, 22, 8, 30, in: cal)
+            // Friday note (23 Oct evening -> forDay Saturday 24 Oct) is there on Monday (26 Oct),
+            // survives automatic morning work, hides only while a session runs, hides when Finish line
+            // is off, and is dropped after 7 days (Saturday 31 Oct).
+            clock.value = date(2026, 10, 23, 18, 0, in: cal) // Friday
             store.refresh()
-            expect(store.morningIntention?.text == "Ship the release notes",
-                   "next morning should show First thing tomorrow, got \(String(describing: store.morningIntention))",
+            expect(store.saveTomorrowIntention("Finish the field guide maps", from: clock.value) == .saved,
+                   "saving Friday intention failed", &problems)
+            expect(store.morningIntention == nil,
+                   "First thing tomorrow must not show on the evening it was written", &problems)
+
+            // Monday 26 Oct morning (2 days after Saturday forDay): shown!
+            clock.value = date(2026, 10, 26, 8, 30, in: cal)
+            store.refresh()
+            expect(store.morningIntention?.text == "Finish the field guide maps",
+                   "Friday note must be shown on Monday morning, got \(String(describing: store.morningIntention))",
                    &problems)
+
+            // Automatic session runs Monday 08:35..08:55: hidden while running, back once stopped!
+            expect(store.startAutomatically(workType: .deepWork, name: "Morning mail",
+                                            backdatedTo: clock.value, because: "Automatic rule"),
+                   "automatic session should start on Monday morning", &problems)
+            store.catchUpWithEngine()
+            expect(store.morningIntention == nil,
+                   "morning reminder must hide while a session is running", &problems)
+            clock.advance(20 * 60)
+            expect(store.stopAutomatically(endingAt: clock.value), "automatic session should stop cleanly", &problems)
+            store.catchUpWithEngine()
+            expect(store.finishLineFocusedSeconds(at: clock.value) >= 19 * 60,
+                   "automatic work should record focus today", &problems)
+            expect(store.morningIntention?.text == "Finish the field guide maps",
+                   "automatic focus work must not make the Friday note vanish before it is seen", &problems)
+
+            // Turning Finish line off hides the morning reminder; turning it back on restores it.
+            prefs.finishLineMinute = nil
+            store.refresh()
+            expect(store.morningIntention == nil, "morning reminder must hide when Finish line is off", &problems)
+            prefs.finishLineMinute = 17 * 60 + 30
+            store.refresh()
+            expect(store.morningIntention?.text == "Finish the field guide maps",
+                   "turning Finish line back on should show the still-eligible reminder", &problems)
+
+            // Day 6 after Saturday forDay (Friday 30 Oct): still eligible (< 7 days).
+            clock.value = date(2026, 10, 30, 8, 30, in: cal)
+            store.refresh()
+            expect(store.morningIntention?.text == "Finish the field guide maps",
+                   "reminder on day 6 should still show", &problems)
+
+            // Day 7 after Saturday forDay (Saturday 31 Oct): dropped!
+            clock.value = date(2026, 10, 31, 8, 30, in: cal)
+            store.refresh()
+            expect(store.morningIntention == nil && prefs.firstThingTomorrow == nil,
+                   "reminder must be dropped after 7 days", &problems)
+
+            // Start & Dismiss flow + Start failure keeps the reminder text and publishes the usual error.
+            clock.value = date(2026, 11, 1, 18, 0, in: cal)
+            store.refresh()
+            expect(store.saveTomorrowIntention("Review pull request", from: clock.value) == .saved,
+                   "saving reminder for Start/Dismiss check failed", &problems)
+            clock.value = date(2026, 11, 2, 8, 30, in: cal)
+            store.refresh()
             expect(store.startMorningIntention(), "Start should begin the planned session", &problems)
             store.catchUpWithEngine()
-            expect(store.state == .running && store.activeIntent == "Ship the release notes",
-                   "Start should run a session named 'Ship the release notes', got '\(store.activeIntent)'", &problems)
+            expect(store.state == .running && store.activeIntent == "Review pull request",
+                   "Start should run a session named 'Review pull request', got '\(store.activeIntent)'", &problems)
             expect(store.morningIntention == nil, "after Start, morning reminder must not reappear", &problems)
             clock.advance(5 * 60)
             store.stop()
             store.catchUpWithEngine()
-            expect(store.morningIntention == nil, "after stopping, consumed morning reminder must stay gone", &problems)
+            expect(store.morningIntention == nil, "after stopping, consumed reminder must stay gone", &problems)
 
-            // Dismiss path: write on 22 Oct evening, dismiss on 23 Oct morning, verify it never returns.
-            clock.value = date(2026, 10, 22, 18, 0, in: cal)
-            expect(store.saveTomorrowIntention("Review pull request", from: clock.value) == .saved,
-                   "saving second day's intention failed", &problems)
-            clock.value = date(2026, 10, 23, 8, 0, in: cal)
+            // Dismiss path.
+            clock.value = date(2026, 11, 2, 18, 0, in: cal)
+            expect(store.saveTomorrowIntention("Clean inbox", from: clock.value) == .saved,
+                   "saving Dismiss reminder failed", &problems)
+            clock.value = date(2026, 11, 3, 8, 30, in: cal)
             store.refresh()
-            expect(store.morningIntention?.text == "Review pull request",
-                   "23 Oct morning should show the saved intention", &problems)
             store.dismissMorningIntention()
             expect(store.morningIntention == nil, "Dismiss should hide the morning reminder", &problems)
 
-            // Skipping a day: an intention for 24 Oct does not show on 25 Oct.
-            clock.value = date(2026, 10, 23, 18, 0, in: cal)
-            expect(store.saveTomorrowIntention("Check metrics", from: clock.value) == .saved,
-                   "saving 24 Oct intention failed", &problems)
-            clock.value = date(2026, 10, 25, 8, 0, in: cal)
-            store.refresh()
-            expect(store.morningIntention == nil, "a missed day's intention must not show two days later", &problems)
+            // Start failure (ending a standalone break against a read-only archive):
+            // keeps the reminder text and shows the app's usual error message.
+            let roSuite = "fc-selftest-finishline-ro-\(UUID().uuidString)"
+            guard let roDefaults = MemoryDefaults.suite(named: roSuite) else { return problems + ["could not create ro defaults"] }
+            defer { MemoryDefaults.remove(named: roSuite) }
+            let roPrefs = PersistenceStore(defaults: roDefaults)
+            roPrefs.finishLineMinute = 17 * 60 + 30
+            let roClock = TestClock(date(2026, 11, 4, 8, 30, in: cal))
+            roPrefs.firstThingTomorrow = TomorrowIntention(
+                text: "Keep this reminder on failure",
+                forDay: CalendarDay(roClock.value, calendar: cal),
+                dismissed: false)
+            let roArchive = SessionArchive(directory: SelfTest.scratchDirectory(), calendar: cal,
+                                           now: { roClock.value }, writeOverride: { _ in "Disk full." })
+            let roEngine = SessionEngine(store: roPrefs, archive: roArchive, ownBundleID: FocusConstants.bundleIdentifier,
+                                         schedulesDwell: false, now: { roClock.value })
+            let roStore = SessionStore(engine: roEngine, schedulesTicker: false,
+                                       now: { roClock.value }, readDisplayAwake: { true })
+            roStore.periodCalendarBase = cal
+            roStore.refresh()
+            roStore.startBreak()
+            expect(roStore.isOnBreak, "standalone break should start before testing Start failure", &problems)
+            roClock.advance(2 * 60)
+            expect(!roStore.startMorningIntention(),
+                   "Start should fail when ending the active break cannot write to the archive", &problems)
+            expect(roStore.morningIntention?.text == "Keep this reminder on failure",
+                   "failed Start must keep the morning reminder text intact", &problems)
+            expect(roStore.focusOperationFailure != nil,
+                   "failed Start must publish the app's usual error message", &problems)
             return problems
         }
     }

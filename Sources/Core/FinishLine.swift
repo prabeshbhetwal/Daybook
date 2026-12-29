@@ -21,6 +21,9 @@ enum FinishLine {
     static let allowedMinutes = minimumMinute...maximumMinute
     static let defaultMinute = 18 * 60
     static let intentionCharacterLimit = 120
+    /// Calendar days from `forDay` (inclusive) that a morning reminder stays
+    /// eligible before expiring (days 0...6 show; day 7+ is dropped).
+    static let morningIntentionExpiryDays = 7
 
     static func clampedMinute(_ minute: Int) -> Int {
         min(max(minute, minimumMinute), maximumMinute)
@@ -84,7 +87,6 @@ enum FinishLine {
         let finishedEarlyDay: CalendarDay?
         let settledDay: CalendarDay?
         let focusedToday: TimeInterval
-        let rewardsEnabled: Bool
         let isSessionActive: Bool
         let isInCall: Bool
         let isOnBreak: Bool
@@ -94,18 +96,13 @@ enum FinishLine {
     }
 
     enum MomentDecision: Equatable {
-        /// Nothing to show (feature off, not crossed, already settled today, or
-        /// no recorded focus today).
+        /// Nothing to show (feature off, not crossed, already settled on or
+        /// after this day, or scheduled crossing with no recorded focus today).
         case none
-        /// Crossed with focus, but a session, call, break, break decision,
-        /// absence, or another HUD is currently under way — wait until clear.
+        /// Crossed, but a session, call, break, active break decision, absence,
+        /// or another HUD is currently under way — wait until clear.
         case wait
-        /// Crossed with focus while celebrations ("Celebrate milestones") are
-        /// off — mark today settled silently so turning celebrations on later
-        /// does not replay it.
-        case settleSilently
-        /// Crossed, focused, clear, and celebrations on — show the calm moment
-        /// once and settle today.
+        /// Crossed and clear — show the calm moment once and settle today.
         case show
     }
 
@@ -119,9 +116,9 @@ enum FinishLine {
             return .none
         }
         let today = CalendarDay(input.now, calendar: input.calendar)
-        guard input.settledDay != today else { return .none }
-        guard input.focusedToday > 0 else { return .none }
-        guard input.rewardsEnabled else { return .settleSilently }
+        if let settled = input.settledDay, today <= settled { return .none }
+        let finishedEarlyToday = input.finishedEarlyDay == today
+        guard finishedEarlyToday || input.focusedToday > 0 else { return .none }
         if input.isSessionActive || input.isInCall || input.isOnBreak
             || input.hasBreakDecision || input.isAbsent || input.hasHUD {
             return .wait
@@ -130,8 +127,10 @@ enum FinishLine {
     }
 
     /// Detail copy for the calm end-of-day moment: focused time plus one true
-    /// highlight from the existing Day Review reading.
+    /// highlight from the existing Day Review reading, or neutral wording when
+    /// Finish Day was chosen with no focus recorded today.
     static func momentDetail(focused: TimeInterval, highlight: String) -> String {
+        guard focused > 0 else { return "No focus recorded today." }
         let amount = focused < 60 ? DurationText.precise(focused) : DurationText.compact(focused)
         let trimmed = highlight.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "\(amount) focused." }
@@ -157,20 +156,35 @@ enum FinishLine {
         return CalendarDay(tomorrow, calendar: calendar)
     }
 
-    /// Returns the reminder to show once at the start of the target morning, or
-    /// nil when absent, dismissed, for another day, once work has begun, after
-    /// today's finish line, or while an away question waits.
+    /// Whether a reminder is past its 7-day window as of `now` in `calendar`.
+    static func isMorningIntentionExpired(_ intention: TomorrowIntention,
+                                          at now: Date,
+                                          calendar: Calendar) -> Bool {
+        guard let from = intention.forDay.start(in: calendar),
+              let to = CalendarDay(now, calendar: calendar).start(in: calendar),
+              let days = calendar.dateComponents([.day], from: from, to: to).day else {
+            return false
+        }
+        return days >= morningIntentionExpiryDays
+    }
+
+    /// Returns the reminder to show from `forDay` onwards (dropped after 7
+    /// days), or nil when Finish line is off, absent, dismissed, not yet
+    /// eligible, expired, while a session is running, after today's finish
+    /// line, or while an away question waits.
     static func activeMorningIntention(_ intention: TomorrowIntention?,
+                                       finishLineEnabled: Bool,
                                        at now: Date,
                                        calendar: Calendar,
-                                       focusedToday: TimeInterval,
                                        isSessionActive: Bool,
                                        isAfterFinishLine: Bool,
                                        hasPendingDecision: Bool) -> TomorrowIntention? {
-        guard let intention, !intention.dismissed else { return nil }
-        let today = CalendarDay(now, calendar: calendar)
-        guard intention.forDay == today else { return nil }
-        guard focusedToday <= 0, !isSessionActive, !isAfterFinishLine, !hasPendingDecision else {
+        guard finishLineEnabled, let intention, !intention.dismissed else { return nil }
+        guard !isSessionActive, !isAfterFinishLine, !hasPendingDecision else { return nil }
+        guard let from = intention.forDay.start(in: calendar),
+              let to = CalendarDay(now, calendar: calendar).start(in: calendar),
+              let days = calendar.dateComponents([.day], from: from, to: to).day,
+              days >= 0, days < morningIntentionExpiryDays else {
             return nil
         }
         return intention

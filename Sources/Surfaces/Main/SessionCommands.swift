@@ -75,7 +75,7 @@ final class SessionCommandState: ObservableObject {
             isPomodoroPaused = store.activePomodoro?.isPaused == true
             canStartPomodoro = store.canStartPomodoro
             canPausePomodoro = store.canTogglePausePomodoro
-            canFinishDayEarly = store.canFinishDayEarly
+            canFinishDayEarly = store.canFinishEarlyToday
         }
 
         /// The item is enabled exactly where the hero shows its button, and

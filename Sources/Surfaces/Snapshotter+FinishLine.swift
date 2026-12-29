@@ -17,6 +17,25 @@ extension Snapshotter {
             store.engine.store.dailyGoal = 4 * 3_600
             store.engine.store.streakMinimum = 5 * 3_600
             store.engine.store.finishLineSettledDay = CalendarDay(store.now(), calendar: store.periodCalendar)
+            // Enable Activity Rules with an uncovered focused stretch outside
+            // sessions today, so the quiet fixture verifies the factual reason
+            // stays while the "Open a stretch below to log it." invitation goes quiet.
+            store.engine.store.activityRuleAutomationEnabled = true
+            store.engine.store.guessUnassignedApps = false
+            let cal = store.periodCalendar
+            let today = cal.startOfDay(for: store.now())
+            let outsideStart = cal.date(bySettingHour: 16, minute: 15, second: 0, of: today) ?? today
+            let outsideEnd = cal.date(bySettingHour: 16, minute: 40, second: 0, of: today) ?? outsideStart
+            _ = store.usage?.record(AppUsageSession(bundleID: "com.apple.dt.Xcode", appName: "Xcode",
+                                                    start: outsideStart, end: outsideEnd))
+            // Create a real next-step prompt on today's latest unnamed focus
+            // stretch: it goes quiet after the finish line while the earlier
+            // saved next step stays offered.
+            if let promptTarget = store.engine.archive.records(on: store.now()).last(where: {
+                $0.countsAsFocus && store.sessionMetadata(for: $0.id)?.hasStoredNextStep != true
+            }) {
+                store.nextStepPromptID = promptTarget.id
+            }
         } else if scenario == .finishLineReview {
             _ = store.saveTomorrowIntention("Finish the field guide maps before lunch", from: store.now())
         } else if scenario == .finishLineMorning {

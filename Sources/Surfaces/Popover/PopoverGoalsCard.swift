@@ -19,7 +19,7 @@ struct PopoverGoalsCard: View {
                 SectionHeader(title: "Today’s goals", compact: true)
                 ForEach(rows) {
                     PopoverGoalRow(row: $0, trackingEnabled: store.isTrackingEnabled,
-                                   quietAfterFinishLine: store.isAfterFinishLine)
+                                   quietAfterFinishLine: store.isPastFinishLine)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

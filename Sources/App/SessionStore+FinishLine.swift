@@ -36,7 +36,8 @@ extension SessionStore {
         guard engine.store.finishLineMinute != nil else { return false }
         let moment = now()
         let today = CalendarDay(moment, calendar: periodCalendar)
-        guard engine.store.finishLineSettledDay != today else { return false }
+        if let settled = engine.store.finishLineSettledDay, today <= settled { return false }
+        if engine.store.finishLineEarlyDay == today { return true }
         return finishLineFocusedSeconds(at: moment) > 0
     }
 
@@ -55,13 +56,12 @@ extension SessionStore {
     }
 
     /// Today's recorded focus seconds in `periodCalendar` (including any live
-    /// focus stretch), matching Day Review's own focus accounting without
-    /// scanning earlier days.
+    /// focus stretch), using the day-scoped archive query.
     func finishLineFocusedSeconds(at moment: Date) -> TimeInterval {
         let calendar = periodCalendar
         guard let bounds = calendar.dateInterval(of: .day, for: moment) else { return 0 }
-        var total = engine.archive.records
-            .filter { $0.countsAsFocus && $0.end > bounds.start && $0.start < bounds.end }
+        var total = engine.archive.records(on: moment)
+            .filter { $0.countsAsFocus }
             .reduce(0.0) { $0 + $1.workSeconds(in: (bounds.start, bounds.end)) }
         if let live = runningThread(), engine.activeCountsAsFocus, moment > live.start {
             total += live.workSeconds(in: (bounds.start, bounds.end), now: moment)
@@ -69,45 +69,80 @@ extension SessionStore {
         return total
     }
 
+    /// True only while `pendingBreakPrompt` still awaits a live answer in the
+    /// break log; a prompt that already timed out (`.unanswered`) does not keep
+    /// blocking the finish-line moment all evening.
+    var hasActiveBreakPrompt: Bool {
+        guard let prompt = pendingBreakPrompt else { return false }
+        guard let entry = breakLog.prompts.first(where: { $0.id == prompt.id }) else { return false }
+        return entry.outcome == nil
+    }
+
     /// Pure delivery decision for the coordinator's earned-moments gate.
+    /// Returns early before reading any focus when the setting is off, not yet
+    /// crossed, or already settled.
     func finishLineMomentDecision(at moment: Date,
                                   isSessionActive: Bool,
                                   isInCall: Bool,
                                   hasBreakHUD: Bool,
                                   hasHUD: Bool,
                                   isAbsent: Bool) -> FinishLine.MomentDecision {
+        guard let finishMinute = engine.store.finishLineMinute else { return .none }
         let calendar = periodCalendar
+        let earlyDay = engine.store.finishLineEarlyDay
+        guard FinishLine.isCrossed(finishMinute: finishMinute,
+                                   at: moment,
+                                   calendar: calendar,
+                                   finishedEarlyDay: earlyDay) else {
+            return .none
+        }
+        let today = CalendarDay(moment, calendar: calendar)
+        let settledDay = engine.store.finishLineSettledDay
+        if let settled = settledDay, today <= settled { return .none }
+        let focused = earlyDay == today ? 0 : finishLineFocusedSeconds(at: moment)
         let input = FinishLine.MomentInput(
-            finishMinute: engine.store.finishLineMinute,
+            finishMinute: finishMinute,
             now: moment,
             calendar: calendar,
-            finishedEarlyDay: engine.store.finishLineEarlyDay,
-            settledDay: engine.store.finishLineSettledDay,
-            focusedToday: finishLineFocusedSeconds(at: moment),
-            rewardsEnabled: engine.store.rewardsEnabled,
+            finishedEarlyDay: earlyDay,
+            settledDay: settledDay,
+            focusedToday: focused,
             isSessionActive: isSessionActive,
             isInCall: isInCall,
             isOnBreak: isOnBreak,
-            hasBreakDecision: pendingBreakPrompt != nil || hasBreakHUD,
+            hasBreakDecision: hasBreakHUD || hasActiveBreakPrompt,
             isAbsent: isAbsent,
             hasHUD: hasHUD)
         return FinishLine.evaluateMoment(input)
     }
 
-    /// Marks today's finish-line moment as settled so it is never shown twice
-    /// on the same local day (including across relaunches or time edits).
+    /// Marks today's finish-line moment as settled without ever moving the
+    /// settled date backward, so going back a date never replays it.
     func settleFinishLineMoment(on moment: Date) {
-        engine.store.finishLineSettledDay = CalendarDay(moment, calendar: periodCalendar)
+        let today = CalendarDay(moment, calendar: periodCalendar)
+        if let existing = engine.store.finishLineSettledDay, existing >= today {
+            updateTicker()
+            return
+        }
+        engine.store.finishLineSettledDay = today
         updateTicker()
     }
 
     /// Copy and target day for the calm "That's the day" HUD, built directly
-    /// from the existing Day Review reading.
+    /// from the existing Day Review reading. Choosing Finish Day with no focus
+    /// still answers with neutral wording and no invented figures.
     func finishLineMomentContent(at moment: Date) -> (title: String, detail: String, day: Date)? {
         let calendar = periodCalendar
         let day = calendar.startOfDay(for: moment)
+        let today = CalendarDay(moment, calendar: calendar)
+        let finishedEarlyToday = engine.store.finishLineEarlyDay == today
         let rhythm = dayReviewRhythm(on: day, readsApps: false)
-        guard rhythm.actual.focused > 0 else { return nil }
+        if rhythm.actual.focused <= 0 {
+            guard finishedEarlyToday else { return nil }
+            return (title: "That's the day",
+                    detail: FinishLine.momentDetail(focused: 0, highlight: ""),
+                    day: day)
+        }
         let highlight = dayReviewHeadline(rhythm, on: day)
         return (title: "That's the day",
                 detail: FinishLine.momentDetail(focused: rhythm.actual.focused, highlight: highlight),
@@ -146,26 +181,69 @@ extension SessionStore {
         return .saved
     }
 
-    /// The morning reminder active right now, or nil once started, dismissed,
-    /// focused, past the finish line, or on any other day.
+    /// Validated save shared by Day Review's Save and Finish buttons.
+    /// Returns `true` when unchanged or saved, `false` (leaving `draft.error`
+    /// set and the sheet open) when validation fails.
+    @discardableResult
+    func commitTomorrowIntentionDraft(_ draft: TomorrowIntentionDraft,
+                                      saved: String? = nil) -> Bool {
+        let currentSaved = saved ?? (tomorrowIntentionText(from: draft.reviewedDay) ?? "")
+        guard draft.isLoaded, draft.trimmedText != currentSaved else {
+            draft.error = ""
+            return true
+        }
+        switch saveTomorrowIntention(draft.text, from: draft.reviewedDay) {
+        case .saved:
+            draft.markSaved(draft.trimmedText)
+            return true
+        case .failed(let message):
+            draft.error = message
+            draft.savedNotice = false
+            return false
+        }
+    }
+
+    /// Drops an expired morning reminder once 7 calendar days have passed
+    /// since its earliest eligible day.
+    func pruneExpiredMorningIntention(at moment: Date) {
+        guard let saved = engine.store.firstThingTomorrow,
+              FinishLine.isMorningIntentionExpired(saved, at: moment, calendar: periodCalendar) else { return }
+        engine.store.firstThingTomorrow = nil
+    }
+
+    /// The morning reminder active right now, or nil when Finish line is off,
+    /// absent, dismissed, expired (7+ days), while a session is running, after
+    /// today's finish line, or while an away question waits.
     var morningIntention: TomorrowIntention? {
+        guard engine.store.finishLineMinute != nil,
+              let saved = engine.store.firstThingTomorrow,
+              !saved.dismissed else { return nil }
         let moment = now()
         return FinishLine.activeMorningIntention(
-            engine.store.firstThingTomorrow,
+            saved,
+            finishLineEnabled: true,
             at: moment,
             calendar: periodCalendar,
-            focusedToday: finishLineFocusedSeconds(at: moment),
-            isSessionActive: engine.state != .idle || isOnBreak,
+            isSessionActive: engine.state != .idle,
             isAfterFinishLine: isAfterFinishLine(at: moment),
             hasPendingDecision: hasUnresolvedAwayDecision)
     }
 
     /// Starts a focus session with the morning reminder's name and consumes it
-    /// so it does not show again.
+    /// so it does not show again. If Start fails, keeps the reminder and shows
+    /// the app's usual error message.
     @discardableResult
     func startMorningIntention() -> Bool {
         guard let intention = morningIntention else { return false }
-        guard start(intent: intention.text, workType: workType) else { return false }
+        guard start(intent: intention.text, workType: workType) else {
+            if correctionError == nil {
+                publishCorrectionError(engine.awayDecisionError
+                    ?? (hasUnresolvedAwayDecision
+                        ? "Answer the away question first."
+                        : "Couldn't start that session. Your reminder was kept."))
+            }
+            return false
+        }
         var consumed = intention
         consumed.dismissed = true
         engine.store.firstThingTomorrow = consumed
@@ -173,7 +251,7 @@ extension SessionStore {
         return true
     }
 
-    /// Dismisses the morning reminder so it will not reappear today.
+    /// Dismisses the morning reminder so it will not reappear.
     func dismissMorningIntention() {
         guard var intention = engine.store.firstThingTomorrow, !intention.dismissed else { return }
         intention.dismissed = true

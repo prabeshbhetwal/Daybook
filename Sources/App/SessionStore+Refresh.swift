@@ -160,6 +160,7 @@ extension SessionStore {
             } else { reviewRefreshPending = true }
             if insightsVisible { refreshInsights() } else { insightsRefreshPending = true }
             refreshBreak()
+            pruneExpiredMorningIntention(at: moment)
             updateTicker()
             // The launch sweep first, so a record at the edge of the 90 days is written before its beats go.
             writeActivitySnapshotsAfterStop()
@@ -207,6 +208,11 @@ extension SessionStore {
         publish(\.isHandedOff, engine.isHandedOff)
         publish(\.offersHandOff, engine.store.offersHandOff)
         publish(\.isPastFinishLine, isAfterFinishLine(at: moment))
+        publish(\.canFinishEarlyToday, FinishLine.canFinishEarly(
+            finishMinute: engine.store.finishLineMinute,
+            at: moment,
+            calendar: periodCalendar,
+            finishedEarlyDay: engine.store.finishLineEarlyDay))
         publish(\.threadElapsed, engine.state == .idle ? 0 : threadBaseSeconds + stretchToday)
         publish(\.todayTotal, engine.todayTotal)
         publish(\.sessionsToday, engine.sessionsToday)

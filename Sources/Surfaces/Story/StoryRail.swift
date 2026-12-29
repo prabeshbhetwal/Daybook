@@ -575,7 +575,7 @@ struct StoryRail: View {
         // counts it; the archive alone left today's dot empty mid-session.
         let today = store.todayTotal
         let todayCounts = today >= minimum
-        let quietStreak = isShowingToday && store.isAfterFinishLine && !todayCounts
+        let quietStreak = isShowingToday && store.isPastFinishLine && !todayCounts
         let todayDate = store.now()
         let past = store.streakDays().dropLast()
         let minimumText = Tokens.preciseDuration(minimum)

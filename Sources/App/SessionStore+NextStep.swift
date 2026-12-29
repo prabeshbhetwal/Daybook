@@ -49,7 +49,7 @@ extension SessionStore {
     }
 
     var focusNextStep: FocusNextStep? {
-        guard engine.state == .idle, !automationWaits, !isAfterFinishLine, let id = featuredStepID,
+        guard engine.state == .idle, !automationWaits, let id = featuredStepID,
               let step = sessionMetadata(for: id)?.nextStep, !step.dismissed else { return nil }
         let index = currentContinuationIndex
         let moment = now()

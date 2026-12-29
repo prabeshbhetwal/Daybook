@@ -204,6 +204,10 @@ final class RewardHUD {
     /// Whether the card on screen still offers Undo. A celebration waits for
     /// it to go rather than take the Undo away with it.
     var offersUndo: Bool { model.undo != nil && !answered && !panel.ignoresMouseEvents && panel.isVisible }
+    /// Whether the finish-line moment card is currently on screen.
+    var showsFinishLine: Bool { panel.isVisible && !panel.ignoresMouseEvents && model.medal == .finishLine }
+    /// The medal currently on screen, if any.
+    var displayedMedal: MedalDesign? { panel.isVisible && !panel.ignoresMouseEvents ? model.medal : nil }
     var isVisible: Bool { panel.isVisible }
     /// Bumped on every `show`/`dismiss`. A fade-out's completion handler is
     /// scheduled up to 0.3s in the future; checking this before it acts on the
@@ -429,8 +433,9 @@ final class RewardHUD {
         fadeOutAndOrderOut(generation: generation)
     }
 
-    func dismissCelebration() {
-        guard model.medal != nil, panel.isVisible else { return }
+    func dismissCelebration(includingFinishLine: Bool = true) {
+        guard let medal = model.medal, panel.isVisible else { return }
+        if !includingFinishLine && medal == .finishLine { return }
         dismiss()
         panel.orderOut(nil)
     }

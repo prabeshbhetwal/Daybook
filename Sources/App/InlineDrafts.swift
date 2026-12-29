@@ -78,6 +78,66 @@ struct NextStepPlace: Hashable {
     var compact = false
 }
 
+/// "First thing tomorrow" text being written in Day Review, keyed by the
+/// reviewed day so midnight cannot detach it and quit handling can save it.
+final class TomorrowIntentionDraft: ObservableObject, FormDraft {
+    let reviewedDay: Date
+    @Published var isLoaded = false
+    @Published var text = ""
+    @Published var error = ""
+    @Published var savedNotice = false
+    var savedText = ""
+
+    init(reviewedDay: Date) {
+        self.reviewedDay = reviewedDay
+    }
+
+    var trimmedText: String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var isDirty: Bool { isLoaded && trimmedText != savedText }
+
+    var isOpen: Bool { isDirty }
+
+    /// Typed non-empty text that a quit save still needs to write.
+    var unsavedText: String? {
+        let typed = trimmedText
+        return isLoaded && !typed.isEmpty && typed != savedText ? typed : nil
+    }
+
+    func syncIfClean(saved: String) {
+        guard !isLoaded || !isDirty else { return }
+        savedText = saved
+        text = saved
+        isLoaded = true
+    }
+
+    func edit(_ value: String, in store: SessionStore) {
+        isLoaded = true
+        text = value
+        error = ""
+        savedNotice = false
+        store.openForms.track(self)
+    }
+
+    func markSaved(_ cleaned: String) {
+        isLoaded = true
+        savedText = cleaned
+        text = cleaned
+        error = ""
+        savedNotice = true
+    }
+
+    func resetToSaved(_ saved: String) {
+        isLoaded = true
+        savedText = saved
+        text = saved
+        error = ""
+        savedNotice = false
+    }
+}
+
 /// Text being written in a row of the day. The store keeps it, not the row, so
 /// closing the card, ending the session, changing page or passing midnight
 /// cannot take it away.
@@ -85,6 +145,7 @@ final class InlineDrafts {
     private var renames: [UUID: RenameDraft] = [:]
     private var breakNames: [UUID: BreakNameDraft] = [:]
     private(set) var nextSteps: [NextStepPlace: NextStepDraft] = [:]
+    private(set) var tomorrowIntentions: [CalendarDay: TomorrowIntentionDraft] = [:]
 
     func rename(_ sessionID: UUID) -> RenameDraft {
         if let draft = renames[sessionID] { return draft }
@@ -104,6 +165,14 @@ final class InlineDrafts {
         if let draft = nextSteps[place] { return draft }
         let draft = NextStepDraft()
         nextSteps[place] = draft
+        return draft
+    }
+
+    func tomorrowIntention(for day: Date, calendar: Calendar) -> TomorrowIntentionDraft {
+        let key = CalendarDay(day, calendar: calendar)
+        if let draft = tomorrowIntentions[key] { return draft }
+        let draft = TomorrowIntentionDraft(reviewedDay: calendar.startOfDay(for: day))
+        tomorrowIntentions[key] = draft
         return draft
     }
 
