@@ -48,7 +48,15 @@ extension SettingsSearchEngine {
                 panelTitle: "Haptics", section: .haptics,
                 keywords: ["preview", "haptic", "trackpad"]),
         ]
+        let waitingAgentShortcutEntries: [SettingsSearchEntry] = []
         #else
+        let waitingAgentShortcutEntries: [SettingsSearchEntry] = [
+            SettingsSearchEntry(
+                id: "keyboard.waitingAgent", title: "Open the agent that needs you",
+                subtitle: "Record a global shortcut to jump to the longest-waiting AI coding agent.",
+                panelTitle: "Global shortcut", section: .keyboard,
+                keywords: ["agent", "waiting", "open agent", "hotkey", "global shortcut", "keybinding", "jump", "terminal"])
+        ]
         let permissionsEntry = SettingsSearchEntry(
             id: "permissions.checklist", title: "Permissions",
             subtitle: siteSignalAvailable
@@ -132,6 +140,7 @@ extension SettingsSearchEngine {
             subtitle: "Record a global keyboard shortcut to toggle focus from anywhere.",
             panelTitle: "Global shortcut", section: .keyboard,
             keywords: ["hotkey", "global shortcut", "keybinding", "chord", "control option space", "shortcuts"]),
+        ] + waitingAgentShortcutEntries + [
         SettingsSearchEntry(
             id: "keyboard.park", title: "Park running work from any app",
             subtitle: "Record an optional global shortcut to save where you were when interrupted.",

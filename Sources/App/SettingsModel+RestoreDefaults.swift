@@ -20,6 +20,7 @@ extension SettingsModel {
 
         case .keyboard:
             setParkGlobalShortcut(nil)
+            setOpenWaitingAgentShortcut(nil)
             setGlobalShortcut(.standard)
             resetAllAppShortcuts()
 

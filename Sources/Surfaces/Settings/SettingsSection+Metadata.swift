@@ -38,8 +38,13 @@ extension SettingsSection {
         case .permissions:
             return ["Permissions"]
         case .keyboard:
+            #if MAS_BUILD
             return ["Keyboard", "Global shortcut", "Start or end a session from any app",
                     "Park running work from any app", "Window shortcuts"]
+            #else
+            return ["Keyboard", "Global shortcut", "Start or end a session from any app",
+                    "Park running work from any app", "Open the agent that needs you", "Window shortcuts"]
+            #endif
         case .haptics:
             return ["Haptic feedback", "Strength", "Style", "Length", "Try haptic feedback"]
         case .focus:

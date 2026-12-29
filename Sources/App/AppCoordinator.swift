@@ -18,8 +18,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// is published, and tells VoiceOver's claim on the chord apart from
     /// another app's.
     let hotKey = HotKeyMonitor()
-    let parkHotKey = HotKeyMonitor(id: 2, defaultShortcut: nil)
+    let parkHotKey = HotKeyMonitor(hotKeyID: 3, initialShortcut: nil)
     @MainActor private lazy var parkWorkPanel = ParkWorkPanel(store: store)
+    #if !MAS_BUILD
+    let waitingAgentHotKey = HotKeyMonitor(hotKeyID: 2, initialShortcut: nil)
+    #endif
     private let powerMonitor = PowerSourceMonitor()
     /// The engine is restored here, not in `applicationDidFinishLaunching`:
     /// SwiftUI draws the menu-bar label first, which builds the store, and the
@@ -1012,6 +1015,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         ShortcutRecordingCoordinator.shared.onRecordingChanged = { [weak self] recording in
             self?.hotKey.setSuspended(recording)
             self?.parkHotKey.setSuspended(recording)
+            #if !MAS_BUILD
+            self?.waitingAgentHotKey.setSuspended(recording)
+            #endif
         }
         hotKey.$status
             .receive(on: DispatchQueue.main)
@@ -1019,6 +1025,13 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         parkHotKey.$status
             .receive(on: DispatchQueue.main)
             .assign(to: &settings.$parkGlobalShortcutStatus)
+        #if !MAS_BUILD
+        wireWaitingAgentShortcut()
+        #endif
+    }
+
+    @MainActor func showBriefNotice(title: String, detail: String, symbolName: String, duration: TimeInterval) {
+        hud.show(title: title, detail: detail, symbolName: symbolName, duration: duration, undo: nil)
     }
 
     /// What the store reports back once a session is running: undone automatic
@@ -1250,6 +1263,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         monitor.stop()
         hotKey.unregister()
         parkHotKey.unregister()
+        #if !MAS_BUILD
+        waitingAgentHotKey.unregister()
+        #endif
         appearanceObservation?.invalidate()
         appearanceObservation = nil
         if let osThemeObserver {

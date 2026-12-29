@@ -64,6 +64,7 @@ final class SessionCommandState: ObservableObject {
         let canStartPomodoro: Bool
         let canPausePomodoro: Bool
         let canFinishDayEarly: Bool
+        let waitingAgentAction: NamedWaitingAgentAction?
 
         init(_ store: SessionStore) {
             let composition = store.focusSurfaceComposition
@@ -78,6 +79,11 @@ final class SessionCommandState: ObservableObject {
             canStartPomodoro = store.canStartPomodoro
             canPausePomodoro = store.canTogglePausePomodoro
             canFinishDayEarly = store.canFinishEarlyToday
+            #if MAS_BUILD
+            waitingAgentAction = nil
+            #else
+            waitingAgentAction = store.primaryNamedWaitingAgentAction
+            #endif
         }
 
         /// The item is enabled exactly where the hero shows its button, and
@@ -117,6 +123,7 @@ final class SessionCommandState: ObservableObject {
 struct SessionCommands: Commands {
     let store: SessionStore
     @ObservedObject var state: SessionCommandState
+    var onOpenWaitingAgent: (NamedWaitingAgentAction) -> Void = { _ in }
     @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     private var mode: FocusSurfaceMode { state.snapshot.mode }
@@ -172,6 +179,12 @@ struct SessionCommands: Commands {
             Divider()
             Button("Finish Day") { store.finishDayEarly() }
                 .disabled(!state.snapshot.canFinishDayEarly)
+            #if !MAS_BUILD
+            if let action = state.snapshot.waitingAgentAction, let openTitle = action.buttonTitle {
+                Divider()
+                Button(openTitle) { onOpenWaitingAgent(action) }
+            }
+            #endif
         }
     }
 

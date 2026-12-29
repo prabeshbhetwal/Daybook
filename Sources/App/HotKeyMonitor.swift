@@ -1,15 +1,17 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// A global chord, ⌃⌥Space unless the user recorded another (or unset by
-/// default for optional shortcuts), via Carbon's `RegisterEventHotKey`, which
-/// needs no Accessibility grant — unlike `NSEvent.addGlobalMonitorForEvents`.
+/// A global keyboard shortcut registered via Carbon's `RegisterEventHotKey`,
+/// which needs no Accessibility grant — unlike `NSEvent.addGlobalMonitorForEvents`.
 /// Verified: registration returns `noErr` with no TCC prompt.
 ///
-/// ⌃⌥Space is also VoiceOver's own VO-Space, "activate this item". Held while
-/// VoiceOver runs, it would take that command from every app and start or
-/// stop a session instead, so the chord is let go for as long as VoiceOver
-/// is on and taken back when it turns off.
+/// Control-Option chords (such as ⌃⌥Space) are also VoiceOver's own VO modifier.
+/// Held while VoiceOver runs, they would steal that command from every app, so
+/// any Control-Option chord is let go for as long as VoiceOver is on and taken
+/// back when it turns off.
+///
+/// Multiple `HotKeyMonitor` instances may coexist with distinct `hotKeyID`s,
+/// sharing one Carbon event handler that dispatches on `EventHotKeyID`.
 ///
 /// Registration failure (another app owns the combination) is logged and
 /// recorded in `status`; the feature is simply absent and nothing else breaks.
@@ -18,7 +20,7 @@ final class HotKeyMonitor: ObservableObject {
     enum Status: Equatable {
         /// Not started, or stopped at quit.
         case off
-        /// The shortcut is active from any app.
+        /// The chord is registered with macOS and active.
         case registered
         /// Let go because VoiceOver is running; it comes back when VoiceOver stops.
         case yieldedToVoiceOver
@@ -34,58 +36,33 @@ final class HotKeyMonitor: ObservableObject {
     /// instead of being recorded.
     private(set) var isSuspended = false
     private let hotKeyID: UInt32
-    private var isRegistered = false
     private var hotKeyRef: EventHotKeyRef?
+    private var isRegisteredWithDispatcher = false
     private var voiceOverObservation: NSKeyValueObservation?
-    private static var sharedHandlerRef: EventHandlerRef?
-    private static var handlers: [UInt32: () -> Void] = [:]
 
     private static let signature: OSType = 0x4643_5459   // 'FCTY'
+    private static let dispatcherLock = NSLock()
+    private static var handlers: [UInt32: () -> Void] = [:]
+    private static var sharedHandlerRef: EventHandlerRef?
 
-    init(id: UInt32 = 1, defaultShortcut: GlobalShortcut? = .standard) {
-        self.hotKeyID = id
-        self.shortcut = defaultShortcut
+    init(hotKeyID: UInt32 = 1, initialShortcut: GlobalShortcut? = .standard) {
+        self.hotKeyID = hotKeyID
+        self.shortcut = initialShortcut
     }
 
     /// Returns whether the chord is held now. False when VoiceOver is running
     /// as well as on failure; `status` says which.
     @discardableResult
     func register(_ shortcut: GlobalShortcut?, onFire: @escaping () -> Void) -> Bool {
-        guard !isRegistered else { return status == .registered }
+        guard !isRegisteredWithDispatcher else { return status == .registered }
         self.shortcut = shortcut
 
-        if HotKeyMonitor.sharedHandlerRef == nil {
-            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
-                                     eventKind: UInt32(kEventHotKeyPressed))
-            let installStatus = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
-                guard let event else { return OSStatus(eventNotHandledErr) }
-                var firedID = EventHotKeyID()
-                let paramStatus = GetEventParameter(
-                    event,
-                    EventParamName(kEventParamDirectObject),
-                    EventParamType(typeEventHotKeyID),
-                    nil,
-                    MemoryLayout<EventHotKeyID>.size,
-                    nil,
-                    &firedID
-                )
-                guard paramStatus == noErr, firedID.signature == HotKeyMonitor.signature else {
-                    return OSStatus(eventNotHandledErr)
-                }
-                let id = firedID.id
-                DispatchQueue.main.async { HotKeyMonitor.handlers[id]?() }
-                return noErr
-            }, 1, &spec, nil, &HotKeyMonitor.sharedHandlerRef)
-
-            guard installStatus == noErr else {
-                Diagnostics.log("hot key handler install failed: \(installStatus)")
-                status = .unavailable
-                return false
-            }
+        guard Self.installHandler(for: hotKeyID, onFire: onFire) else {
+            status = .unavailable
+            return false
         }
+        isRegisteredWithDispatcher = true
 
-        HotKeyMonitor.handlers[hotKeyID] = onFire
-        isRegistered = true
         voiceOverObservation = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self] _, _ in
             DispatchQueue.main.async { self?.holdUnlessVoiceOverRuns() }
         }
@@ -117,7 +94,7 @@ final class HotKeyMonitor: ObservableObject {
     }
 
     private func holdUnlessVoiceOverRuns() {
-        guard isRegistered, !isSuspended else { return }
+        guard isRegisteredWithDispatcher, !isSuspended else { return }
         guard let shortcut else {
             releaseChord()
             status = .off
@@ -129,17 +106,17 @@ final class HotKeyMonitor: ObservableObject {
             return
         }
         guard hotKeyRef == nil else { return }
-        let hotKeyID = EventHotKeyID(signature: HotKeyMonitor.signature, id: self.hotKeyID)
+        let eventID = EventHotKeyID(signature: HotKeyMonitor.signature, id: hotKeyID)
         let result = RegisterEventHotKey(shortcut.keyCode,
                                          shortcut.modifiers,
-                                         hotKeyID,
+                                         eventID,
                                          GetApplicationEventTarget(),
                                          0,
                                          &hotKeyRef)
         if result == noErr {
             status = .registered
         } else {
-            Diagnostics.log("hot key registration failed (\(result)); shortcut unavailable")
+            Diagnostics.log("hot key \(hotKeyID) registration failed (\(result)); shortcut unavailable")
             hotKeyRef = nil
             status = .unavailable
         }
@@ -156,18 +133,74 @@ final class HotKeyMonitor: ObservableObject {
         voiceOverObservation?.invalidate()
         voiceOverObservation = nil
         releaseChord()
-        if isRegistered {
-            isRegistered = false
-            HotKeyMonitor.handlers.removeValue(forKey: hotKeyID)
-            if HotKeyMonitor.handlers.isEmpty, let ref = HotKeyMonitor.sharedHandlerRef {
-                RemoveEventHandler(ref)
-                HotKeyMonitor.sharedHandlerRef = nil
-            }
+        if isRegisteredWithDispatcher {
+            isRegisteredWithDispatcher = false
+            Self.removeHandler(for: hotKeyID)
         }
         status = .off
     }
 
     deinit {
         unregister()
+    }
+
+    // MARK: - Shared Carbon Event Handler
+
+    private static func installHandler(for id: UInt32, onFire: @escaping () -> Void) -> Bool {
+        dispatcherLock.lock()
+        defer { dispatcherLock.unlock() }
+        if sharedHandlerRef == nil {
+            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
+                                     eventKind: UInt32(kEventHotKeyPressed))
+            var ref: EventHandlerRef?
+            let installStatus = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+                guard let event else { return OSStatus(eventNotHandledErr) }
+                var pressedID = EventHotKeyID()
+                let paramStatus = GetEventParameter(
+                    event,
+                    EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID),
+                    nil,
+                    MemoryLayout<EventHotKeyID>.size,
+                    nil,
+                    &pressedID)
+                guard paramStatus == noErr, pressedID.signature == HotKeyMonitor.signature else {
+                    return OSStatus(eventNotHandledErr)
+                }
+                let id = pressedID.id
+                DispatchQueue.main.async { HotKeyMonitor.dispatch(id: id) }
+                return noErr
+            }, 1, &spec, nil, &ref)
+            guard installStatus == noErr, let ref else {
+                Diagnostics.log("hot key handler install failed: \(installStatus)")
+                return false
+            }
+            sharedHandlerRef = ref
+        }
+        handlers[id] = onFire
+        return true
+    }
+
+    private static func removeHandler(for id: UInt32) {
+        dispatcherLock.lock()
+        handlers.removeValue(forKey: id)
+        let refToRemove: EventHandlerRef?
+        if handlers.isEmpty {
+            refToRemove = sharedHandlerRef
+            sharedHandlerRef = nil
+        } else {
+            refToRemove = nil
+        }
+        dispatcherLock.unlock()
+        if let refToRemove {
+            RemoveEventHandler(refToRemove)
+        }
+    }
+
+    static func dispatch(id: UInt32) {
+        dispatcherLock.lock()
+        let action = handlers[id]
+        dispatcherLock.unlock()
+        action?()
     }
 }

@@ -6,11 +6,13 @@ extension SettingsGroups {
     var keyboard: some View {
         VStack(alignment: .leading, spacing: layout.panelSpacing) {
             SurfacePanel(title: "Global shortcut", layout: layout) {
-                VStack(alignment: .leading, spacing: Tokens.Space.m) {
-                    globalShortcutRow
-                    Divider()
-                    parkGlobalShortcutRow
-                }
+                globalShortcutRow
+                rowDivider
+                parkGlobalShortcutRow
+                #if !MAS_BUILD
+                rowDivider
+                openWaitingAgentShortcutRow
+                #endif
             }
             SurfacePanel(title: "Window shortcuts", layout: layout) {
                 WindowShortcutsSection(model: model)
@@ -115,6 +117,53 @@ extension SettingsGroups {
             return "Off by default. Record a shortcut to park running work from any app."
         }
     }
+    #if !MAS_BUILD
+    private var openWaitingAgentShortcutRow: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            HStack(alignment: .center, spacing: Tokens.Space.m) {
+                Text("Open the agent that needs you")
+                    .font(Tokens.Typography.settingsRow)
+                Spacer(minLength: Tokens.Space.m)
+                HStack(spacing: Tokens.Space.xs) {
+                    ShortcutRecorder(shortcut: model.openWaitingAgentShortcut,
+                                     onRecord: { model.setOpenWaitingAgentShortcut($0) },
+                                     onClear: { model.setOpenWaitingAgentShortcut(nil) })
+                    if model.openWaitingAgentShortcut != nil {
+                        Button("Turn Off") { model.setOpenWaitingAgentShortcut(nil) }
+                            .buttonStyle(.zoomedBordered)
+                            .accessibilityLabel("Turn Off")
+                            .accessibilityHint("Turns off the shortcut to open the agent that needs you")
+                    }
+                }
+            }
+            explanation(Self.openWaitingAgentShortcutDetail(model.openWaitingAgentShortcutStatus,
+                                                            shortcut: model.openWaitingAgentShortcut))
+            if let message = model.openWaitingAgentShortcutMessage {
+                Text(message)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(Tokens.Colour.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(minHeight: layout.rowHeight)
+        .announcesChanges(to: model.openWaitingAgentShortcutMessage)
+    }
+
+    static func openWaitingAgentShortcutDetail(_ status: HotKeyMonitor.Status,
+                                               shortcut: GlobalShortcut? = nil) -> String {
+        let chord = shortcut?.spoken ?? "The shortcut"
+        switch status {
+        case .registered:
+            return "\(chord) brings the longest-waiting coding agent forward from any app."
+        case .yieldedToVoiceOver:
+            return "Off while VoiceOver is on. Record a chord without Control-Option to use it now."
+        case .unavailable:
+            return "Another app is using \(chord). Record a different one."
+        case .off:
+            return "Off by default. Record a shortcut to jump to a waiting coding agent from any app."
+        }
+    }
+    #endif
 
     /// Pause and Away sit side by side on the bar and read as one thing
     /// until pressed; the keyboard list is where the difference is written down.

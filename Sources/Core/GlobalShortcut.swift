@@ -25,10 +25,18 @@ struct GlobalShortcut: Codable, Equatable {
             ? "Add Control or Option. Command alone belongs to every app's menus." : nil
     }
 
-    /// Carbon registers chords by physical key code and modifiers, regardless
-    /// of the printed label under a different keyboard layout.
-    func sameChord(as other: GlobalShortcut) -> Bool {
-        keyCode == other.keyCode && modifiers == other.modifiers
+    /// Refuses a global chord that cannot be global or is already bound to another
+    /// Daybook global action.
+    static func refusal(for candidate: GlobalShortcut,
+                        conflictingWith other: GlobalShortcut?,
+                        otherActionName: String) -> String? {
+        if let reason = refusal(modifiers: candidate.modifiers) {
+            return reason
+        }
+        if let other, other.keyCode == candidate.keyCode, other.modifiers == candidate.modifiers {
+            return "\(candidate.glyphs) is already used for “\(otherActionName)”."
+        }
+        return nil
     }
 
     /// Control-Option is VoiceOver's own modifier, so every such chord is a

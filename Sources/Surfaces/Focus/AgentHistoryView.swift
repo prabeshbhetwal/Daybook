@@ -6,7 +6,7 @@ struct AgentHistoryView: View {
     @Binding var scope: AgentHistoryScope
     let openSettings: () -> Void
     @State var historyOpen = false
-    @State var pendingLink: AgentAttentionPresentation.VerifiedSessionLink?
+    @State var pendingLink: WaitingAgentTarget.VerifiedCustomLink?
 
     var body: some View {
         let _ = store.liveMinuteTick
@@ -39,12 +39,14 @@ struct AgentHistoryView: View {
             if let pending = pendingLink {
                 Button("Open \(pending.destination)") {
                     pendingLink = nil
-                    if let url = pending.confirmedURL(in: store.agentAttentionItems) {
-                        NSWorkspace.shared.open(url)
-                    }
+                    _ = store.confirmOpenWaitingAgentLink(pending)
                 }
             }
             Button("Cancel", role: .cancel) { pendingLink = nil }
+        } message: {
+            if let pending = pendingLink {
+                Text("This custom adapter link opens \(pending.destination).\n\(pending.url.absoluteString)")
+            }
         }
     }
 

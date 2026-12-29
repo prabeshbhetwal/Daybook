@@ -1182,18 +1182,22 @@ final class SettingsModel: ObservableObject {
     /// The coordinator's hot key takes the chord; false when macOS refused it.
     var applyGlobalShortcut: ((GlobalShortcut?) -> Bool)?
 
+    /// Registration status for the optional "Open the agent that needs you" shortcut.
+    @Published var openWaitingAgentShortcutStatus: HotKeyMonitor.Status = .off
+    /// Why the last recorded waiting-agent chord was refused, until one is taken.
+    @Published var openWaitingAgentShortcutMessage: String?
+    /// The coordinator's waiting-agent hot key takes the chord; false when macOS refused it.
+    var applyOpenWaitingAgentShortcut: ((GlobalShortcut?) -> Bool)?
+
     var globalShortcut: GlobalShortcut? { store.globalShortcut }
 
     /// Records a chord, or nil to turn the shortcut off. A chord that could
-    /// not be global is refused here; one another app holds is refused by
-    /// macOS through `applyGlobalShortcut`, and the one held is kept.
+    /// not be global or conflicts with another global action is refused here;
+    /// one another app holds is refused by macOS through `applyGlobalShortcut`,
+    /// and the one held is kept.
     func setGlobalShortcut(_ shortcut: GlobalShortcut?) {
-        if let shortcut, let reason = GlobalShortcut.refusal(modifiers: shortcut.modifiers) {
+        if let shortcut, let reason = refusal(of: shortcut, for: .session) {
             globalShortcutMessage = reason
-            return
-        }
-        if let shortcut, let park = store.parkGlobalShortcut, shortcut.sameChord(as: park) {
-            globalShortcutMessage = "\(shortcut.glyphs) is already used to park running work."
             return
         }
         if let shortcut, let apply = applyGlobalShortcut, !apply(shortcut) {
@@ -1216,12 +1220,8 @@ final class SettingsModel: ObservableObject {
     /// Records an optional global shortcut for parking running work, or nil
     /// to turn it off. Unset by default.
     func setParkGlobalShortcut(_ shortcut: GlobalShortcut?) {
-        if let shortcut, let reason = GlobalShortcut.refusal(modifiers: shortcut.modifiers) {
+        if let shortcut, let reason = refusal(of: shortcut, for: .park) {
             parkGlobalShortcutMessage = reason
-            return
-        }
-        if let shortcut, let existing = store.globalShortcut, shortcut.sameChord(as: existing) {
-            parkGlobalShortcutMessage = "\(shortcut.glyphs) is already used to start or end a session."
             return
         }
         if let shortcut, let apply = applyParkGlobalShortcut, !apply(shortcut) {

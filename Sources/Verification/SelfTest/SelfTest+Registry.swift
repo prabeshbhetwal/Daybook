@@ -347,6 +347,7 @@ extension SelfTest {
             + HistoryGridPerformanceChecks.tests
             + FinishLineChecks.tests
             + ParkWorkChecks.tests
+            + WaitingAgentOpenChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

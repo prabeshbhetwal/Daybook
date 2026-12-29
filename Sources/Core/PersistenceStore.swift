@@ -109,6 +109,7 @@ final class PersistenceStore {
         static let welcomeLeftAt = "fc.welcomeLeftAt"
         static let globalShortcut = "fc.globalShortcut"
         static let parkGlobalShortcut = "fc.parkGlobalShortcut"
+        static let openWaitingAgentShortcut = "fc.openWaitingAgentShortcut"
         static let appShortcuts = "fc.appShortcuts"
         static let skippedConfirmations = "fc.skippedConfirmations"
         static let nameSuggestionKept = "fc.nameSuggestionKept"
@@ -1000,6 +1001,22 @@ final class PersistenceStore {
         }
     }
 
+    /// Optional global chord to jump to the longest-waiting coding agent.
+    /// Absent means off (unset by default).
+    var openWaitingAgentShortcut: GlobalShortcut? {
+        get {
+            guard defaults.object(forKey: Key.openWaitingAgentShortcut) != nil else { return nil }
+            return decode(GlobalShortcutPreference.self, forKey: Key.openWaitingAgentShortcut)?.shortcut
+        }
+        set {
+            if let newValue {
+                _ = encodeAndStore(GlobalShortcutPreference(shortcut: newValue), forKey: Key.openWaitingAgentShortcut)
+            } else {
+                defaults.removeObject(forKey: Key.openWaitingAgentShortcut)
+            }
+        }
+    }
+
     /// Per-action overrides for Daybook's in-app window shortcuts. Missing
     /// entries use each action's default chord.
     var appShortcutOverrides: [String: AppShortcutBinding] {
@@ -1507,7 +1524,7 @@ final class PersistenceStore {
                     Key.retiredContinueWindow, Key.defaultWorkType, Key.menuBarShowsTime,
                     Key.showsMenuBarIcon, Key.dockIconMode, Key.nameCategoryKept,
                     Key.paceWindowDays, Key.suggestionWindowDays, Key.breakTiersDisabled,
-                    Key.quietFold, Key.looseGapBridge, Key.welcomeLeftAt, Key.globalShortcut, Key.parkGlobalShortcut, Key.appShortcuts, Key.skippedConfirmations,
+                    Key.quietFold, Key.looseGapBridge, Key.welcomeLeftAt, Key.globalShortcut, Key.parkGlobalShortcut, Key.openWaitingAgentShortcut, Key.appShortcuts, Key.skippedConfirmations,
                     Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupFolderBookmark, Key.backupLog,
                     Key.backupOfferPending, Key.loginOfferPending, Key.recentActivities, Key.onboarded,
                     Key.activePomodoro, Key.pomodoroPreset, Key.pomodoroCustom, Key.pomodoroCycleMode,

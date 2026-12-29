@@ -44,7 +44,7 @@ extension SelfTest {
             var problems: [String] = []
             let required: [SnapshotScenario] = [
                 .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision,
-                .focusSaveFailure, .focusAutomatic, .focusOnBreak, .focusAgentLane,
+                .focusSaveFailure, .focusAutomatic, .focusOnBreak, .focusAgentLane, .focusWaitingAgents,
                 .todayHistory, .todayHistoryExpanded,
                 .reviewHistorySelection, .historySession, .historySearch, .historyApp, .historySparse,
                 .historyFrontMonths, .historyFrontYears, .historyFrontMonth,

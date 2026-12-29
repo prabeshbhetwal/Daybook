@@ -84,17 +84,27 @@ enum SettingsHelpText {
             """)
     ]
 
-    static let globalShortcutHelp: [HelpEntry] = [
-        HelpEntry("Start or end a session from any app", """
-            Press these keys in any app. With no session running, a focus session starts; with one running, \
-            it stops. Click the keys to record your own. Reset brings back Control-Option-Space, and Turn \
-            Off removes them.
-            """),
-        HelpEntry("Park running work from any app", """
-            Press these keys in any app while a focus session runs to save where you were and end the \
-            session. Off by default. Click the keys to record a shortcut, or Turn Off to clear it.
-            """)
-    ]
+    static let globalShortcutHelp: [HelpEntry] = {
+        var entries = [
+            HelpEntry("Start or end a session from any app", """
+                Press these keys in any app. With no session running, a focus session starts; with one running, \
+                it stops. Click the keys to record your own. Reset brings back Control-Option-Space, and Turn \
+                Off removes them.
+                """),
+            HelpEntry("Park running work from any app", """
+                Press these keys in any app while a focus session runs to save where you were and end the \
+                session. Off by default. Click the keys to record a shortcut, or Turn Off to clear it.
+                """)
+        ]
+        #if !MAS_BUILD
+        entries.append(HelpEntry("Open the agent that needs you", """
+            Press these keys in any app to jump to the coding agent that has waited longest. \
+            Sessions in tmux, SSH or detached shells may have no Open button. Click to record keys, \
+            or Turn Off to clear them.
+            """))
+        #endif
+        return entries
+    }()
 
     static let windowShortcutsHelp: [HelpEntry] = [
         HelpEntry("Window shortcuts", """

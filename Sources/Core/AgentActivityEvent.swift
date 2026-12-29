@@ -337,6 +337,8 @@ struct AgentActivityEvent: Codable, Equatable {
     var capabilities: AgentCapabilities?
     /// Set only when the event opens or closes one tool call.
     var step: AgentStepPhase? = nil
+    /// Ephemeral local host app/window evidence (never persisted to AgentActivityArchive).
+    var host: AgentHostEvidence? = nil
 
     var effectiveAdapterID: String {
         if let adapterID, !adapterID.isEmpty { return adapterID }
