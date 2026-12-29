@@ -11,6 +11,8 @@ private final class RewardHUDContentModel: ObservableObject {
     @Published var detail: String = ""
     @Published var symbolName: String = "checkmark.circle.fill"
     @Published var undo: (() -> Void)?
+    @Published var actionTitle: String?
+    @Published var action: (() -> Void)?
     @Published var medal: MedalDesign?
     @Published var medalSettled = true
 }
@@ -18,6 +20,7 @@ private final class RewardHUDContentModel: ObservableObject {
 private struct RewardHUDView: View {
     @ObservedObject var model: RewardHUDContentModel
     let onUndoTapped: () -> Void
+    let onActionTapped: () -> Void
     let onBackgroundTapped: () -> Void
     let onHover: (Bool) -> Void
 
@@ -90,6 +93,11 @@ private struct RewardHUDView: View {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let actionTitle = model.actionTitle, model.action != nil {
+                Button(actionTitle, action: onActionTapped)
+                    .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                    .padding(.top, Tokens.Space.xs)
             }
         }
         .multilineTextAlignment(.center)
@@ -230,6 +238,7 @@ final class RewardHUD {
 
         let hostingView = FirstMouseHostingView(rootView: RewardHUDView(model: model,
                                                                   onUndoTapped: {},
+                                                                  onActionTapped: {},
                                                                   onBackgroundTapped: {},
                                                                   onHover: { _ in }))
         panel.contentView = hostingView
@@ -242,6 +251,7 @@ final class RewardHUD {
         hostingView.rootView = RewardHUDView(
             model: model,
             onUndoTapped: { [weak self] in self?.handleUndo() },
+            onActionTapped: { [weak self] in self?.handleAction() },
             onBackgroundTapped: { [weak self] in self?.dismiss() },
             onHover: { [weak self] in self?.setHovered($0) })
         zoomFollower = ZoomFollower { [weak self] in self?.zoomChanged() }
@@ -263,6 +273,22 @@ final class RewardHUD {
         model.medal = Self.design(for: reward)
         return RewardHUDView(model: model,
                              onUndoTapped: {},
+                             onActionTapped: {},
+                             onBackgroundTapped: {},
+                             onHover: { _ in })
+    }
+
+    static func snapshotViewForFinishLine(title: String, detail: String) -> some View {
+        let model = RewardHUDContentModel()
+        model.title = title
+        model.detail = detail
+        model.symbolName = "flag.checkered"
+        model.medal = .finishLine
+        model.actionTitle = "Open Day Review"
+        model.action = {}
+        return RewardHUDView(model: model,
+                             onUndoTapped: {},
+                             onActionTapped: {},
                              onBackgroundTapped: {},
                              onHover: { _ in })
     }
@@ -278,6 +304,12 @@ final class RewardHUD {
         displayedAward = reward.award
     }
 
+    func showFinishLine(title: String, detail: String, openReview: @escaping () -> Void) {
+        show(title: title, detail: detail, symbolName: "flag.checkered",
+             duration: FocusConstants.breakHUDSeconds, medal: .finishLine,
+             undo: nil, actionTitle: "Open Day Review", action: openReview)
+    }
+
     func dismissOutdatedStory(resolving resolve: (Award) -> Award) {
         guard panel.isVisible, let award = displayedAward,
               award.earning?.session != resolve(award).earning?.session else { return }
@@ -290,7 +322,9 @@ final class RewardHUD {
     func show(title: String, detail: String, symbolName: String,
               duration: TimeInterval = FocusConstants.hudDisplaySeconds,
               medal: MedalDesign? = nil,
-              undo: (() -> Void)?) {
+              undo: (() -> Void)?,
+              actionTitle: String? = nil,
+              action: (() -> Void)? = nil) {
         generation += 1
         let thisGeneration = generation
 
@@ -307,6 +341,8 @@ final class RewardHUD {
         model.detail = detail
         model.symbolName = symbolName
         model.undo = undo
+        model.actionTitle = actionTitle
+        model.action = action
         model.medal = medal
         model.medalSettled = !settlesMedal
 
@@ -404,6 +440,15 @@ final class RewardHUD {
         answered = true
         let action = model.undo
         model.undo = nil
+        dismiss()
+        action?()
+    }
+
+    private func handleAction() {
+        guard !answered else { return }
+        answered = true
+        let action = model.action
+        model.action = nil
         dismiss()
         action?()
     }

@@ -135,6 +135,10 @@ final class PersistenceStore {
         static let pomodoroAutoStartNextRound = "fc.pomodoroAutoStartNextRound"
         static let pomodoroWorkEndSound = "fc.pomodoroWorkEndSound"
         static let pomodoroBreakReminderPolicy = "fc.pomodoroBreakReminderPolicy"
+        static let finishLineMinute = "fc.finishLineMinute"
+        static let finishLineEarlyDay = "fc.finishLineEarlyDay"
+        static let finishLineSettledDay = "fc.finishLineSettledDay"
+        static let firstThingTomorrow = "fc.firstThingTomorrow"
     }
 
     private let defaults: UserDefaults
@@ -1398,6 +1402,55 @@ final class PersistenceStore {
         defaults.removeObject(forKey: key)
     }
 
+    // MARK: - Finish line
+
+    /// Minute of the local day when the workday finish line sits (`06:00` to
+    /// `23:59`), or nil when Finish line is off (default).
+    var finishLineMinute: Int? {
+        get {
+            guard let value = defaults.object(forKey: Key.finishLineMinute) as? NSNumber,
+                  CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+            return FinishLine.clampedMinute(value.intValue)
+        }
+        set {
+            if let newValue {
+                defaults.set(FinishLine.clampedMinute(newValue), forKey: Key.finishLineMinute)
+            } else {
+                defaults.removeObject(forKey: Key.finishLineMinute)
+            }
+        }
+    }
+
+    /// Local calendar day on which the user chose Finish Day early.
+    var finishLineEarlyDay: CalendarDay? {
+        get { decode(CalendarDay.self, forKey: Key.finishLineEarlyDay) }
+        set {
+            if let newValue { _ = encodeAndStore(newValue, forKey: Key.finishLineEarlyDay) }
+            else { defaults.removeObject(forKey: Key.finishLineEarlyDay) }
+        }
+    }
+
+    /// Local calendar day whose finish-line moment has already been shown or
+    /// settled silently (when celebrations are off), preventing duplicates.
+    var finishLineSettledDay: CalendarDay? {
+        get { decode(CalendarDay.self, forKey: Key.finishLineSettledDay) }
+        set {
+            if let newValue { _ = encodeAndStore(newValue, forKey: Key.finishLineSettledDay) }
+            else { defaults.removeObject(forKey: Key.finishLineSettledDay) }
+        }
+    }
+
+    /// Latest dated "First thing tomorrow" reminder written in Day Review after
+    /// the finish line. Limited to the single latest entry and backed up with
+    /// the rest of Daybook's `fc.` preferences.
+    var firstThingTomorrow: TomorrowIntention? {
+        get { decode(TomorrowIntention.self, forKey: Key.firstThingTomorrow) }
+        set {
+            if let newValue { _ = encodeAndStore(newValue, forKey: Key.firstThingTomorrow) }
+            else { defaults.removeObject(forKey: Key.firstThingTomorrow) }
+        }
+    }
+
     /// Every preference this app stores, for a backup: its own `fc.` keys and
     /// nothing from the shared global domain.
     var backupSnapshot: [String: Any] {
@@ -1448,7 +1501,9 @@ final class PersistenceStore {
                     Key.pomodoroOvertimeDisplay, Key.pomodoroIdleStartBehavior, Key.pomodoroOnSessionStop,
                     Key.pomodoroPauseBehavior, Key.pomodoroAwayBehavior, Key.pomodoroHandOffBehavior,
                     Key.pomodoroAutoStartBreak, Key.pomodoroAutoStartNextRound, Key.pomodoroWorkEndSound,
-                    Key.pomodoroBreakReminderPolicy] + SiteSignalSettings.keys + AIAssignSetting.keys
+                    Key.pomodoroBreakReminderPolicy,
+                    Key.finishLineMinute, Key.finishLineEarlyDay, Key.finishLineSettledDay,
+                    Key.firstThingTomorrow] + SiteSignalSettings.keys + AIAssignSetting.keys
         for key in keys { defaults.removeObject(forKey: key) }
         // And the unreadable values kept aside from those keys, but nothing else.
         for stored in defaults.dictionaryRepresentation().keys

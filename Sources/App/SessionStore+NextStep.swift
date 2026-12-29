@@ -43,12 +43,13 @@ extension SessionStore {
     }
 
     var nextStepPrompt: SessionRecord? {
-        guard engine.state == .idle, !automationWaits, let id = nextStepPromptID else { return nil }
+        guard engine.state == .idle, !automationWaits, !isAfterFinishLine,
+              let id = nextStepPromptID else { return nil }
         return currentContinuationIndex.latestWork(id, now: now())
     }
 
     var focusNextStep: FocusNextStep? {
-        guard engine.state == .idle, !automationWaits, let id = featuredStepID,
+        guard engine.state == .idle, !automationWaits, !isAfterFinishLine, let id = featuredStepID,
               let step = sessionMetadata(for: id)?.nextStep, !step.dismissed else { return nil }
         let index = currentContinuationIndex
         let moment = now()

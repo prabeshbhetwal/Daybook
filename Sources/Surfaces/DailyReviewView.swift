@@ -11,6 +11,7 @@ struct DailyReviewView: View {
     @FocusState private var renameFocused: Bool
     @FocusState private var accomplishmentFocused: Bool
     @FocusState private var editAccomplishmentFocused: Bool
+    @FocusState private var tomorrowFocused: Bool
     @State private var renaming: DaySession?
     @State private var renameDraft = ""
     @State private var renameError = ""
@@ -19,6 +20,10 @@ struct DailyReviewView: View {
     @State private var accomplishmentError = ""
     @State private var editingAccomplishment: DayReviewAccomplishment?
     @State private var editedTitle = ""
+    @State private var tomorrowDraft = ""
+    @State private var tomorrowLoaded = false
+    @State private var tomorrowError = ""
+    @State private var tomorrowSavedNotice = false
     @State private var stepError = ""
 
     var body: some View {
@@ -34,6 +39,7 @@ struct DailyReviewView: View {
                     }
                     VStack(alignment: .leading, spacing: Tokens.Space.xl) {
                         rhythmColumn(review)
+                        if review.showsTomorrowIntention { tomorrowCard(review) }
                         if review.agents.agents > 0 { agentCard(review.agents) }
                         workCard(review)
                         stillOpen(review)
@@ -48,7 +54,14 @@ struct DailyReviewView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Day Review")
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button("Finish", action: onFinish)
+            Button("Finish") {
+                if review.showsTomorrowIntention, tomorrowLoaded,
+                   tomorrowDraft.trimmingCharacters(in: .whitespacesAndNewlines) != (review.tomorrowIntention ?? ""),
+                   !FinishLine.intentionExceedsLimit(tomorrowDraft) {
+                    _ = store.saveTomorrowIntention(tomorrowDraft, from: review.day)
+                }
+                onFinish()
+            }
                 .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
                 .focused($finishFocused)
                 .help("Close Day Review")
@@ -70,6 +83,11 @@ struct DailyReviewView: View {
                 form = OpenInlineForm(name: "Accomplishment") {
                     accomplishment = ""
                     accomplishmentError = ""
+                }
+            } else if tomorrowFocused && tomorrowLoaded && tomorrowDraft != (review.tomorrowIntention ?? "") && form == nil {
+                form = OpenInlineForm(name: "First thing tomorrow") {
+                    tomorrowDraft = review.tomorrowIntention ?? ""
+                    tomorrowError = ""
                 }
             }
         }
@@ -97,11 +115,63 @@ struct DailyReviewView: View {
 
     private func rightColumn(_ review: DailyReviewSnapshot) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            if review.showsTomorrowIntention { tomorrowCard(review) }
             workCard(review)
             if review.agents.agents > 0 { agentCard(review.agents) }
             stillOpen(review)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func tomorrowCard(_ review: DailyReviewSnapshot) -> some View {
+        let saved = review.tomorrowIntention ?? ""
+        let current = tomorrowLoaded ? tomorrowDraft : saved
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        let textBinding = Binding<String>(
+            get: { tomorrowLoaded ? tomorrowDraft : saved },
+            set: {
+                tomorrowLoaded = true
+                tomorrowDraft = $0
+                tomorrowSavedNotice = false
+            }
+        )
+        return StoryTile(title: "First thing tomorrow", trailing: nil) {
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                TextField("First thing tomorrow", text: textBinding)
+                    .textFieldStyle(.roundedBorder)
+                    .font(Tokens.Typography.control)
+                    .focused($tomorrowFocused)
+                    .onSubmit { saveTomorrow(current, on: review.day) }
+                    .submitScope()
+                    .privacySensitive()
+                    .accessibilityLabel("First thing tomorrow")
+                Button("Save") { saveTomorrow(current, on: review.day) }
+                    .buttonStyle(StoryLinkStyle())
+                    .accessibilityLabel("Save first thing tomorrow")
+                    .disabled(trimmed == saved)
+            }
+            if !tomorrowError.isEmpty {
+                failure(tomorrowError)
+            } else if tomorrowSavedNotice {
+                Text(trimmed.isEmpty ? "Cleared." : "Saved for tomorrow morning.")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+        }
+    }
+
+    private func saveTomorrow(_ value: String, on day: Date) {
+        switch store.saveTomorrowIntention(value, from: day) {
+        case .saved:
+            tomorrowLoaded = true
+            tomorrowDraft = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            tomorrowError = ""
+            tomorrowSavedNotice = true
+            Announcement.post(tomorrowDraft.isEmpty ? "Cleared first thing tomorrow" : "Saved for tomorrow morning")
+        case .failed(let error):
+            tomorrowError = error
+            tomorrowSavedNotice = false
+        }
     }
 
     private func workCard(_ review: DailyReviewSnapshot) -> some View {

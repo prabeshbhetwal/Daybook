@@ -157,7 +157,7 @@ struct CompactGoalPresentation: Equatable {
     let target: String
     let paceLine: String
 
-    init(_ goal: GoalProgress) {
+    init(_ goal: GoalProgress, quiet: Bool = false) {
         let achieved = Tokens.preciseDuration(goal.achieved)
         let target = Tokens.preciseDuration(goal.goal)
         self.achieved = achieved
@@ -169,6 +169,9 @@ struct CompactGoalPresentation: Equatable {
         if goal.isMet {
             shortPace = "Goal met"
             fullPace = "Daily goal met"
+        } else if quiet {
+            shortPace = nil
+            fullPace = ""
         } else if let ahead = goal.aheadBy {
             if ahead >= 60 {
                 let duration = Tokens.preciseDuration(ahead)
@@ -193,7 +196,10 @@ struct CompactGoalPresentation: Equatable {
         // spoken label whichever is drawn.
         short = shortPace.map { "\(achieved) / \(target) · \($0)" } ?? "\(achieved) / \(target)"
         bare = "\(achieved) / \(target)"
-        accessibility = DurationText.spoken(in: "Daily goal. \(achieved) of \(target). \(fullPace)")
+        accessibility = DurationText.spoken(
+            in: fullPace.isEmpty
+                ? "Daily goal. \(achieved) of \(target)."
+                : "Daily goal. \(achieved) of \(target). \(fullPace)")
         paceLine = fullPace
     }
 }
@@ -908,7 +914,7 @@ struct FocusHero: View {
     // MARK: - Goal support
 
     @ViewBuilder private var goalSupport: some View {
-        LiveHeroGoalSupport(clock: store.clock, compact: compact)
+        LiveHeroGoalSupport(clock: store.clock, compact: compact, quiet: store.isAfterFinishLine)
     }
 
     /// Secondary actions stay explicit beside their buttons because they do
@@ -1257,10 +1263,11 @@ private struct LiveHeroThreadSummary: View {
 private struct LiveHeroGoalSupport: View {
     @ObservedObject var clock: SessionClockModel
     let compact: Bool
+    var quiet = false
 
     var body: some View {
         if compact {
-            let presentation = CompactGoalPresentation(clock.goal)
+            let presentation = CompactGoalPresentation(clock.goal, quiet: quiet)
             // Whichever of the three fits: the full line, the line without
             // "Today", the bare figures. Each is true; none of them is an
             // ellipsis where the pace should be.
@@ -1283,14 +1290,16 @@ private struct LiveHeroGoalSupport: View {
                          label: DurationText.percent(min(clock.goal.share, 9.99)),
                          isMet: clock.goal.isMet)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
-                    let presentation = CompactGoalPresentation(clock.goal)
+                    let presentation = CompactGoalPresentation(clock.goal, quiet: quiet)
                     Text(durations: "Today · \(presentation.achieved) of \(presentation.target)")
                         .font(Tokens.Typography.body.monospacedDigit())
-                    Text(durations: presentation.paceLine)
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(clock.goal.isMet
-                                         ? AnyShapeStyle(StoryStyle.successInk)
-                                         : AnyShapeStyle(StoryStyle.supportingInk))
+                    if !presentation.paceLine.isEmpty {
+                        Text(durations: presentation.paceLine)
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(clock.goal.isMet
+                                             ? AnyShapeStyle(StoryStyle.successInk)
+                                             : AnyShapeStyle(StoryStyle.supportingInk))
+                    }
                 }
             }
             .frame(maxWidth: 360.zoomed, alignment: .center)

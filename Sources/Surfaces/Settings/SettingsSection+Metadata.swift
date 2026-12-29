@@ -44,7 +44,8 @@ extension SettingsSection {
         case .focus:
             return ["Daily focus goal", "Category and app goals", "Add Goal", "App limit", "Usual pace compares with",
                     "Streak counts a day after", "Celebrate milestones", "New sessions start as",
-                    "Suggest activities from", "Keep sessions longer than", "Continue and Start Again"]
+                    "Suggest activities from", "Keep sessions longer than", "Finish line", "Finish time",
+                    "Continue and Start Again"]
         case .categories:
             return ["Session categories", "Categories", "New Session Category", "New Category", "Category name",
                     "Icon", "Colour", "Daily goal", "Retire", "Restore",
@@ -134,7 +135,7 @@ extension SettingsSection {
         case .keyboard: return []
         case .haptics: return [.haptics, .hapticStrength, .hapticStyle, .hapticDuration]
         case .focus: return [.dailyGoal, .paceWindow, .suggestionWindow, .streakMinimum, .rewards, .defaultCategory,
-                             .minimumSession]
+                             .minimumSession, .finishLine]
         case .categories: return [.categories]
         case .away: return [.idlePause, .breakThreshold, .longAwayCap, .fullPromptAfter]
         case .breaks: return [.reminders, .breakRhythm, .breakWeekdays, .breakOverrides, .workingHours, .breakEyes,
@@ -200,6 +201,8 @@ extension SettingsControlKey {
         case .handOff: return ["Agent", "Step back", "Cloud task", "Hand off"]
         case .handOffLock: return ["Screen lock", "Lock", "Hand off", "Cloud task"]
         case .breakRhythm: return BreakPreset.allCases.map(\.title)
+        case .finishLine: return ["End of day", "Finish day", "Finish time", "Wrap up", "Quiet hours", "Workday",
+                                  "First thing tomorrow"]
         case .backupSchedule: return ["iCloud", "Schedule", "Copy"]
         case .backupDestination: return ["iCloud Drive", "Folder", "External disk"]
         // Rows say "on-device AI"; Apple's name for its model still finds them.

@@ -176,6 +176,7 @@ final class SessionStore: ObservableObject {
     @Published var pomodoroIdleStartBehavior: PomodoroIdleStartBehavior = .startFocusSession
 
     @Published var isTrackingEnabled = true
+    @Published var isPastFinishLine = false
     @Published var pendingActivityChoice: ActivityQuietChoice?
     @Published var automaticActivityRecord: AutomaticActivityRecord?
     @Published var activityAutomationError: String?

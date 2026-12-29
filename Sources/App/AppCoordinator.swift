@@ -259,7 +259,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let absentFromDesk = screenLocked || machineSleeping || store.isAwaitingPresence
             || store.isAway || engine.isHandedOff
         endSessionOfDeletedRuleIfNeeded(absent: absentFromDesk)
-        let held = engine.state == .idle && store.automaticStartsHeld(at: moment, usage: usageSnapshot)
+        let held = engine.state == .idle
+            && (store.automaticStartsHeld(at: moment, usage: usageSnapshot)
+                || store.isAfterFinishLine(at: moment))
         let mayEvaluate = engine.store.usesFocusDetector && !decisionPending && !store.isOnBreak && !absentFromDesk
             && !held
         if mayEvaluate, let rules, engine.state == .idle {
@@ -384,6 +386,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let controlsAreForeground = frontmost == FocusConstants.bundleIdentifier
         let held = store.automaticStartsHeld(at: moment, usage: snapshot)
+            || (engine.state == .idle && store.isAfterFinishLine(at: moment))
         return ActivityRuleInput(timestamp: moment,
             foregroundBundleID: tracker.currentBundleID,
             foregroundIsActive: frontmost == tracker.currentBundleID,
@@ -510,6 +513,18 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         if !active || !enabled { store.observeEarnedAwards() }
         let rewards = RewardEngine(log: engine.store.rewardLog, now: { moment })
         let goal = rewards.goalMoment(store.goal)
+        let present = !screenLocked && !machineSleeping && !store.isAway && !store.isAwaitingPresence
+        let inCall = !active && present && store.isInCall
+        if active || inCall || !present { hud.dismissCelebration() }
+
+        if store.isAfterFinishLine(at: moment) {
+            if let goal { engine.store.rewardLog = rewards.recording(goal) }
+            pendingGoalMoment = nil
+            if !enabled { hud.dismissCelebration() }
+            evaluateFinishLine(at: moment, active: active, present: present, inCall: inCall)
+            return nil
+        }
+
         guard enabled else {
             if let goal { engine.store.rewardLog = rewards.recording(goal) }
             pendingGoalMoment = nil
@@ -520,9 +535,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: moment)
         if goal != nil, pendingGoalMoment == nil { pendingGoalMoment = (today, store.goal.goal) }
-        let present = !screenLocked && !machineSleeping && !store.isAway && !store.isAwaitingPresence
-        let inCall = !active && present && store.isInCall
-        if active || inCall || !present { hud.dismissCelebration() }
         guard RewardEngine.permitsCelebration(isSessionActive: active, isInCall: inCall,
                                               hasHUD: hud.isVisible || hud.offersUndo, isPresent: present) else { return nil }
         guard rewards.canShowEarning else { return nil }
@@ -559,6 +571,32 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             return nil
         }
         return rewards
+    }
+
+    @MainActor private func evaluateFinishLine(at moment: Date, active: Bool, present: Bool, inCall: Bool) {
+        let displayAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+        let decision = store.finishLineMomentDecision(
+            at: moment,
+            isSessionActive: active,
+            isInCall: inCall,
+            hasBreakHUD: breakHUD.isVisible,
+            hasHUD: hud.isVisible || hud.offersUndo,
+            isAbsent: !present || displayAsleep)
+        switch decision {
+        case .none, .wait:
+            break
+        case .settleSilently:
+            store.settleFinishLineMoment(on: moment)
+        case .show:
+            guard let content = store.finishLineMomentContent(at: moment) else { return }
+            store.settleFinishLineMoment(on: moment)
+            hud.showFinishLine(title: content.title, detail: content.detail) { [weak self] in
+                guard let self else { return }
+                self.mainWindow.openDayReview(content.day)
+                self.windowOpener?.reopen()
+            }
+            haptics.play(.awardEarned)
+        }
     }
 
     /// Music counts only while a focused app is actually frontmost — a playlist

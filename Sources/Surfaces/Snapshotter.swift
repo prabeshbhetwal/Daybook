@@ -26,6 +26,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case storyArrangeHeld, storyGoalDetail, storyAppDetail
     case storyDayMidday, storyDayEvening, dailyReviewPast, dailyReviewSparse, dailyReviewNarrow
     case projectHistoryDetail, projectsEmpty, projectSuggestions, agentHistoryWeek, agentHistoryQuarter, agentHistoryEmpty
+    case finishLineRibbon, finishLineQuiet, finishLineMoment, finishLineReview, finishLineMorning
 
     var id: String { rawValue }
 
@@ -40,6 +41,11 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .dailyReviewNarrow: return "Day Review — stacked columns"
         case .storyDayMidday: return "Today — midday with no recap card"
         case .storyDayEvening: return "Today — the evening recap"
+        case .finishLineRibbon: return "Today — finish flag on the day strip"
+        case .finishLineQuiet: return "Today — quiet after the finish line"
+        case .finishLineMoment: return "Finish line — calm end-of-day moment"
+        case .finishLineReview: return "Day Review — First thing tomorrow after the line"
+        case .finishLineMorning: return "Today — First thing today at the start of the morning"
         case .projects: return "Projects — project history"
         case .agentHistory: return "Agents — work and waits today"
         case .projectHistoryDetail: return "Projects — Field Guide"
@@ -176,7 +182,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
              .focusAutomatic, .focusOnBreak, .focusAgentLane, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
             return [.minimum, .comfortable, .popover]
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
-             .dailyReviewNarrow:
+             .dailyReviewNarrow, .finishLineMoment:
             return [.compact]
         default:
             return isReviewCard ? [.compact] : [.minimum, .comfortable]
@@ -211,7 +217,8 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
              .storyNameSuggestion, .storyNameSuggestionEarlier, .welcomeOpening, .welcomeStep,
              .dailyReview, .dailyReviewPast, .dailyReviewSparse,
              .storyArrangeCards, .storyArrangeHeld, .storyGoalDetail, .storyAppDetail,
-             .storyBriefing, .storyDayMidday, .storyDayEvening:
+             .storyBriefing, .storyDayMidday, .storyDayEvening,
+             .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning:
             return .story
         case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
@@ -219,7 +226,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
              .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory, .syncAndSharing:
             return .settings
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
-             .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow:
+             .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow, .finishLineMoment:
             return nil
         }
     }
@@ -535,6 +542,10 @@ enum Snapshotter {
             return AnyView(RewardHUD.snapshotView(for: reward)
                 .snapshotAppearance(item.appearance)
                 .fixedSize(horizontal: false, vertical: true))
+        case .finishLineMoment:
+            return AnyView(finishLineMomentView()
+                .snapshotAppearance(item.appearance)
+                .fixedSize(horizontal: false, vertical: true))
         case .awardsOpened:
             return AnyView(AwardDetailView(award: openedAward()).snapshotAppearance(item.appearance))
         case .settingsHelp:
@@ -553,7 +564,8 @@ enum Snapshotter {
              .projects, .projectHistoryDetail, .projectsEmpty, .projectSuggestions,
              .agentHistory, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty, .syncAndSharing,
              .storyArrangeCards, .storyArrangeHeld, .storyGoalDetail, .storyAppDetail,
-             .storyBriefing, .storyDayMidday, .storyDayEvening, .workPatternsEmpty:
+             .storyBriefing, .storyDayMidday, .storyDayEvening, .workPatternsEmpty,
+             .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning:
             return workspaceStore(for: scenario)
         case .focusFirstRun:
             return FixtureFactory.store(for: .firstRun)
@@ -653,7 +665,7 @@ enum Snapshotter {
              .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory:
             return FixtureFactory.store(for: .running)
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
-             .storyOrigin, .storySplit, .storyAI:
+             .storyOrigin, .storySplit, .storyAI, .finishLineMoment:
             return FixtureFactory.store(for: .firstRun)
         case .welcomeOpening, .welcomeStep:
             // The welcome is read on a day with nothing in it, which is the
@@ -704,7 +716,7 @@ enum Snapshotter {
              .dailyReviewSparse, .dailyReviewNarrow,
              .projects, .projectHistoryDetail, .projectsEmpty, .projectSuggestions,
              .agentHistory, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty,
-             .syncAndSharing, .workPatternsEmpty:
+             .syncAndSharing, .workPatternsEmpty, .finishLineReview:
             openWorkspace(for: scenario, on: navigation)
         case .reviewHistorySelection, .historyRail, .askPanelHistory:
             navigation.open(tab: .review)
@@ -780,6 +792,7 @@ enum Snapshotter {
         let height: CGFloat
         switch item.scenario {
         case .storyBriefing, .storyDayMidday, .storyDayEvening, .dailyReview, .dailyReviewPast, .dailyReviewSparse,
+             .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning,
              .historyRail, .projects, .projectsEmpty, .projectSuggestions, .agentHistory, .agentHistoryWeek,
              .agentHistoryQuarter, .agentHistoryEmpty:
             return CGSize(width: width, height: 780.zoomed)

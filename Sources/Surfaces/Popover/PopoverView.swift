@@ -112,8 +112,10 @@ struct PopoverView: View {
                 .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
                     .strokeBorder(Tokens.Colour.danger.opacity(0.24), lineWidth: 1))
             }
+            MorningIntentionCard(store: store, compact: true)
             PopoverGoalsCard(store: store, dense: metrics.dense)
-            if store.focusSurfaceComposition.showsContinuationSection {
+            if store.focusSurfaceComposition.showsContinuationSection,
+               !(store.isIdle && store.isAfterFinishLine) {
                 ContinueTodaySection(store: store, limit: 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .card(padding: metrics.dense ? Tokens.Space.m : Tokens.Space.l,

@@ -7,7 +7,7 @@ extension SessionStore {
     /// recorded under a different configuration.
     func ruleCoverageNotice(for day: StoryDayProjection) -> String? {
         let prefs = engine.store
-        guard day.isCurrentDay, prefs.activityRuleAutomationEnabled else { return nil }
+        guard day.isCurrentDay, prefs.activityRuleAutomationEnabled, !isAfterFinishLine else { return nil }
         let spans = day.chronology.compactMap { item -> DateInterval? in
             guard case .moment(.appUse(let span, _)) = item else { return nil }
             return span

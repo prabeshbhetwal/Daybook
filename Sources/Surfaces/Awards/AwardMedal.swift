@@ -79,6 +79,7 @@ struct MedalDesign {
     }
 
     static let dailyGoal = MedalDesign(.seal, "checkmark", .brass)
+    static let finishLine = MedalDesign(.round, "flag.checkered", .jade)
 
     private var stops: (Color, Color) {
         switch finish {

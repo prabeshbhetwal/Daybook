@@ -34,7 +34,9 @@ extension SessionStore {
             agents: DailyReviewAgents(
                 yours: sessions.reduce(0) { $0 + max(0, $1.worked - $1.agent + $1.together) },
                 agents: sessions.reduce(0) { $0 + $1.agent },
-                together: sessions.reduce(0) { $0 + $1.together }))
+                together: sessions.reduce(0) { $0 + $1.together }),
+            showsTomorrowIntention: current && isAfterFinishLine,
+            tomorrowIntention: current && isAfterFinishLine ? tomorrowIntentionText(from: day) : nil)
     }
 
     func dayReviewWriting(on day: Date) -> (day: [DayReviewAccomplishment], project: [ProjectHistoryAccomplishment]) {
