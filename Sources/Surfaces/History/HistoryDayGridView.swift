@@ -154,7 +154,8 @@ private struct HistoryGridMonth: View {
                     }
                     .onContinuousHover { phase in
                         if case .active(let point) = phase, let index = geometry.index(at: point) {
-                            link.day = block.cells[index].day
+                            let day = block.cells[index].day
+                            if link.day != day { link.day = day }
                         }
                     }
                 }
@@ -311,16 +312,14 @@ private struct HistoryGridPaint: View, Animatable {
         let shape = RoundedRectangle(cornerRadius: 3.zoomed, style: .continuous)
         let point = pointedDay
         return Canvas { context, _ in
-            for (index, cell) in block.cells.enumerated() {
-                let rect = geometry.target(for: index).insetBy(dx: geometry.gap / 2, dy: geometry.gap / 2)
-                let alpha = opacity.values[index]
-                if alpha == 1 {
-                    paint(cell, in: rect, shape: shape, pointed: point == cell.day, context: context)
-                } else {
-                    var faded = context
-                    faded.opacity = alpha
-                    faded.drawLayer { paint(cell, in: rect, shape: shape, pointed: point == cell.day, context: $0) }
-                }
+            let alpha = opacity.values[0]
+            if alpha < 1, block.cells.indices.allSatisfy({ opacity.values[$0] == alpha }) {
+                // Cells do not overlap. A whole faded month can share one layer.
+                var faded = context
+                faded.opacity = alpha
+                faded.drawLayer { paintCells(shape: shape, pointedDay: point, context: $0, applyCellOpacity: false) }
+            } else {
+                paintCells(shape: shape, pointedDay: point, context: context, applyCellOpacity: true)
             }
         }
         .allowsHitTesting(false)
@@ -335,6 +334,23 @@ private struct HistoryGridPaint: View, Animatable {
                 #endif
                 pointedDay = day
             }
+    }
+
+    private func paintCells(shape: RoundedRectangle, pointedDay: Date?, context: GraphicsContext,
+                            applyCellOpacity: Bool) {
+        for (index, cell) in block.cells.enumerated() {
+            let rect = geometry.target(for: index).insetBy(dx: geometry.gap / 2, dy: geometry.gap / 2)
+            let pointed = pointedDay == cell.day
+            let alpha = applyCellOpacity ? opacity.values[index] : 1
+            var ink = context
+            ink.opacity = alpha
+            if alpha < 1, cell.isToday || (cell.kind != .toCome && (pointed || contrast == .increased)) {
+                // Only overlapping fill and outline need to be composited first.
+                ink.drawLayer { paint(cell, in: rect, shape: shape, pointed: pointed, context: $0) }
+            } else {
+                paint(cell, in: rect, shape: shape, pointed: pointed, context: ink)
+            }
+        }
     }
 
     private func paint(_ cell: HistoryGridCell, in rect: CGRect, shape: RoundedRectangle, pointed: Bool,

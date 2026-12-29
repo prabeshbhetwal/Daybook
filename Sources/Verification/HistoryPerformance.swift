@@ -136,11 +136,13 @@ enum HistoryPerformance {
             samples[name, default: []].append(Sample(wall: Double(elapsedWall) / 1e6,
                                                        cpu: Double(elapsedCPU) / 1e6, work: counts, elapsed: times))
         }
-        var variants: [Omission] = [.none, .none, .none]
-        if CommandLine.arguments.contains("--history-ablation") { variants += [.grid, .rows] }
-        for (trial, variant) in variants.enumerated() {
+        var variants: [(Omission, tracePublications: Bool)] = [(.none, false), (.none, false), (.none, false)]
+        if CommandLine.arguments.contains("--history-ablation") { variants += [(.grid, false), (.rows, false)] }
+        if months == 5, CommandLine.arguments.contains("--history-publication-trace") { variants += [(.none, true)] }
+        for (trial, entry) in variants.enumerated() {
+            let (variant, tracePublications) = entry
             omission = variant
-            let suffix = variant == .none ? "" : "-without-\(variant.rawValue)"
+            let suffix = tracePublications ? "-trace" : variant == .none ? "" : "-without-\(variant.rawValue)"
             let suite = "fc-selftest-history-performance-\(trial)"
             defer { MemoryDefaults.remove(named: suite) }
             guard let defaults = MemoryDefaults.suite(named: suite) else {
@@ -177,7 +179,7 @@ enum HistoryPerformance {
                 navigation.objectWillChange.sink { Self.count("nav.publish") },
                 store.objectWillChange.sink {
                     Self.count("store.publish")
-                    if monthTrace != nil, monthPublications.count < 4 {
+                    if tracePublications, monthTrace != nil, monthPublications.count < 4 {
                         monthPublications.append(Array(Thread.callStackSymbols.prefix(30)))
                     }
                 }
@@ -211,7 +213,7 @@ enum HistoryPerformance {
                 guard let place = path.first(where: { $0.level == level }) else {
                     throw Failure(message: "missing \(level) in fixture path")
                 }
-                if level == .month && trial == 0 { monthTrace = [] }
+                if level == .month && (trial == 0 || tracePublications) { monthTrace = [] }
                 take("open-\(level)" + suffix, layout: host) {
                     let opening = begin("period.navigation")
                     navigation.openHistory(place: place)
