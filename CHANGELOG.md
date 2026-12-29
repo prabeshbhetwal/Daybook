@@ -12,6 +12,7 @@ This file drives both GitHub Release notes and in-app update descriptions.
 
 ### History and agents
 - Switch between Timeline, Projects and Agents within History. Open a project to see its work over time, or use Agents to see when you and your tools worked together and when they waited for you.
+- Moving across the History calendar highlights each day without refreshing the whole calendar. The legend stays clear at larger zoom levels.
 - The Today timeline marks time you worked together and shows work an agent did on its own.
 
 ### Awards and goals
