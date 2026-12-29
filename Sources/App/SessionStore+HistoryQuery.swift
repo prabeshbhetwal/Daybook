@@ -6,7 +6,13 @@ import Foundation
 /// menu and the field cannot disagree.
 extension SessionStore {
     func setHistoryQuery(_ text: String) {
-        historySearchText = text
+        // The field can send its existing text back as it gives up keyboard focus.
+        // A replay still refolds menu filters without publishing an unchanged string.
+        let textChanged = historySearchText != text
+        #if DAYBOOK_VERIFICATION
+        if !textChanged { HistoryPerformance.count("search.text.replay") }
+        #endif
+        if textChanged { historySearchText = text }
         foldHistorySearch()
     }
 

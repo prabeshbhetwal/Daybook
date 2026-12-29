@@ -13,6 +13,7 @@ enum HistorySearchRefoldChecks: CheckSuite {
         ("An app name typed before the names load is read once they do", namesLoadLate),
         ("A zone change rebuilds a typed period in the new zone", zoneChange),
         ("Reading the text again publishes nothing when nothing moved", quiet),
+        ("Committing unchanged search text does not redraw History", unchangedText),
         ("A length reads .5h, 1h30m and a unit given after the second number only", lengths),
     ]
 
@@ -104,6 +105,25 @@ enum HistorySearchRefoldChecks: CheckSuite {
             navigation.reconcileHistory()
             tap.cancel()
             expect(published == 0, "an unchanged reading published \(published) times", &problems)
+        }
+    }
+
+    private static func unchangedText() -> [String] {
+        fixture { f, problems in
+            for text in ["", "Thesis"] {
+                f.store.setHistoryQuery(text)
+                var published = 0
+                let tap = f.store.objectWillChange.sink { published += 1 }
+                f.store.setHistoryQuery(text)
+                tap.cancel()
+                expect(published == 0, "committing unchanged text published \(published) times", &problems)
+            }
+            f.store.setHistoryQuery("")
+            f.store.setHistoryApp("com.apple.Safari")
+            expect(f.store.historyFilter.appBundleID == "com.apple.Safari",
+                   "the fixture did not apply the menu filter", &problems)
+            f.store.clearHistoryFilters()
+            expect(!f.store.historyFilter.isActive, "clearing an empty field left a menu filter active", &problems)
         }
     }
 
