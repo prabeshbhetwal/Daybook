@@ -25,6 +25,12 @@ struct GlobalShortcut: Codable, Equatable {
             ? "Add Control or Option. Command alone belongs to every app's menus." : nil
     }
 
+    /// Carbon registers chords by physical key code and modifiers, regardless
+    /// of the printed label under a different keyboard layout.
+    func sameChord(as other: GlobalShortcut) -> Bool {
+        keyCode == other.keyCode && modifiers == other.modifiers
+    }
+
     /// Control-Option is VoiceOver's own modifier, so every such chord is a
     /// VoiceOver command while it runs and has to be let go for that long.
     var isVoiceOverChord: Bool {

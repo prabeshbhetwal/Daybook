@@ -190,7 +190,7 @@ extension ProjectHistoryView {
                 .foregroundStyle(StoryStyle.supportingInk)
         }
         ForEach(fact.recordIDs, id: \.self) { id in
-            if let step = store.sessionMetadata(for: id)?.nextStep, !step.dismissed {
+            if let step = store.sessionMetadata(for: id)?.nextStep, !step.dismissed, step.hasText {
                 Label(step.text, systemImage: "arrow.turn.down.right")
                     .privacySensitive()
                     .font(Tokens.Typography.body)

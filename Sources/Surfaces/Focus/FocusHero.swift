@@ -251,6 +251,7 @@ struct FocusHero: View {
     /// The window's session strip: compact spacing, toolbar layout.
     private var isStrip: Bool { compact && wide }
     private var isQuiet: Bool { mode == .paused || mode == .watching }
+    private var captureSurface: ParkCaptureSurface { compact && !wide ? .popover : .focus }
 
     var body: some View {
         let _ = shortcuts
@@ -268,6 +269,10 @@ struct FocusHero: View {
                 ordinaryBody
             } else {
                 decisionBody
+            }
+            if store.showsParkCapture(on: captureSurface) {
+                ParkWorkField(store: store, compact: compact)
+                    .transition(Tokens.Motion.transition(.opacity, reduceMotion: reduceMotion))
             }
             if let failure = store.focusOperationFailure {
                 FocusOperationFailure(store: store, failure: failure)
@@ -324,7 +329,8 @@ struct FocusHero: View {
     private var chromeUnderline: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if asksAwayQuestion, !mode.showsOrdinaryControls { decisionBody }
-            if mode == .idle { FocusNextSteps(store: store, compact: false) }
+            if store.showsParkCapture(on: .focus) { ParkWorkField(store: store, compact: false) }
+            if mode == .idle { FocusNextSteps(store: store, surface: .focus, compact: false) }
             stripWrapLines
             if let failure = store.focusOperationFailure {
                 FocusOperationFailure(store: store, failure: failure)
@@ -338,7 +344,9 @@ struct FocusHero: View {
     static func underlineHasContent(_ store: SessionStore, asksAwayQuestion: Bool = true) -> Bool {
         let composition = store.focusSurfaceComposition
         return (asksAwayQuestion && !composition.mode.showsOrdinaryControls)
-            || (composition.mode == .idle && (store.nextStepPrompt != nil || store.focusNextStep != nil))
+            || store.showsParkCapture(on: .focus)
+            || (composition.mode == .idle
+                && (store.nextStepPrompt != nil || store.focusNextStep != nil || !store.visibleParkedWork(on: .focus).isEmpty))
             || detail(for: composition.mode, store: store, isStrip: true) != nil
             || showsAutomaticRow(composition, isStrip: true, naming: store.isNamingAutomaticSession)
             || store.focusOperationFailure != nil
@@ -461,6 +469,16 @@ struct FocusHero: View {
         }
     }
 
+    @ViewBuilder private func parkButton(fillsWidth: Bool = false) -> some View {
+        if store.canPark {
+            FocusActionButton(title: "Park", symbol: "bookmark", iconOnly: isTightBar,
+                              fillsWidth: fillsWidth) {
+                store.parkRunningWork(on: captureSurface)
+            }
+            .help("End this session and save where you were")
+        }
+    }
+
     /// Running or stopped, the first button is the same one changing its
     /// word, so pressing it does not send the keyboard somewhere else.
     @ViewBuilder private var liveControls: some View {
@@ -481,6 +499,7 @@ struct FocusHero: View {
                         .help(awayHelp)
                 }
                 handOffButton()
+                parkButton()
             }
             FocusActionButton(title: "Stop", symbol: "stop.fill", iconOnly: isTightBar) { store.stop() }
                 .help(stopHelp)
@@ -630,12 +649,21 @@ struct FocusHero: View {
     /// One view for running, paused and watching, so the primary button and
     /// the clock stay the same controls, and keep the keyboard, as they change.
     private var liveBody: some View {
-        operationalBody(
+        let splitsCompactRow = compact && mode == .running && store.offersHandOff && !store.isHandedOff
+        return operationalBody(
             title: liveTitle,
             detail: liveDetail,
             quiet: isQuiet,
             primary: PrimaryTimerAction(title: primaryTimerTitle, symbol: isQuiet ? "play.fill" : "pause.fill",
-                                        help: isQuiet ? resumeHelp : pauseHelp)
+                                        help: isQuiet ? resumeHelp : pauseHelp),
+            extraControls: {
+                if splitsCompactRow {
+                    EqualWidthRow(spacing: 6.zoomed) {
+                        parkButton(fillsWidth: true)
+                        handOffButton(fillsWidth: true)
+                    }
+                }
+            }
         ) {
             if mode == .running {
                 if !store.isHandedOff {
@@ -644,7 +672,10 @@ struct FocusHero: View {
                     }
                     .help(awayHelp)
                 }
-                handOffButton(fillsWidth: compact)
+                if !splitsCompactRow {
+                    handOffButton(fillsWidth: compact)
+                    parkButton(fillsWidth: compact)
+                }
             }
             FocusActionButton(title: "Stop", symbol: "stop.fill", fillsWidth: compact) {
                 store.stop()
@@ -669,11 +700,12 @@ struct FocusHero: View {
         }
     }
 
-    private func operationalBody<Controls: View>(
+    private func operationalBody<ExtraControls: View, Controls: View>(
         title: String,
         detail: String?,
         quiet: Bool,
         primary: PrimaryTimerAction,
+        @ViewBuilder extraControls: () -> ExtraControls,
         @ViewBuilder secondaryControls: () -> Controls
     ) -> some View {
         VStack(alignment: compact ? .leading : .center,
@@ -712,6 +744,7 @@ struct FocusHero: View {
                 EqualWidthRow(spacing: 6.zoomed) {
                     secondaryControls()
                 }
+                extraControls()
             } else {
                 HStack(spacing: Tokens.Space.s) {
                     FocusActionButton(title: primary.title, symbol: primary.symbol, prominent: true) {

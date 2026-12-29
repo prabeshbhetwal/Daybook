@@ -22,17 +22,23 @@ enum FocusContinuationSource {
                      quickStarts: [QuickStart],
                      limit: Int,
                      featured: FocusNextStep? = nil,
+                     parked: [ParkedWorkItem] = [],
                      excluding current: (name: String, workType: WorkType)? = nil) -> [FocusContinuationRow] {
-        let count = min(3, max(0, limit)) - (featured == nil ? 0 : 1)
+        let count = min(3, max(0, limit)) - (featured == nil ? 0 : 1) - (parked.isEmpty ? 0 : 1)
         guard count > 0 else { return [] }
-        // The saved reminder already offers its own action. Never repeat
-        // the same thread or offer a conflicting quick start beside it.
+        // The saved reminder and parked work card already offer their own
+        // actions. Never repeat the same thread or offer a conflicting quick
+        // start beside them.
         let featuredKey = featured.map { ContinuationPolicy.activityKey(name: $0.source.name, workType: $0.source.workType) }
+        let parkedThreads = Set(parked.map(\.threadID))
+        let parkedKeys = Set(parked.map(\.activityKey))
         let currentKey = current.map { ContinuationPolicy.activityKey(name: $0.name, workType: $0.workType) }
         let otherThreads = threads.filter { thread in
+            if parkedThreads.contains(thread.threadID) { return false }
+            let key = ContinuationPolicy.activityKey(name: thread.name, workType: thread.workType)
+            if parkedKeys.contains(key) { return false }
             guard let featuredKey else { return true }
-            return thread.threadID != featured?.source.threadID
-                && ContinuationPolicy.activityKey(name: thread.name, workType: thread.workType) != featuredKey
+            return thread.threadID != featured?.source.threadID && key != featuredKey
         }
         if !otherThreads.isEmpty {
             return otherThreads.prefix(count).map(FocusContinuationRow.thread)
@@ -42,7 +48,7 @@ enum FocusContinuationSource {
         // not an action.
         let offered = quickStarts.filter { quick in
             let key = ContinuationPolicy.activityKey(name: quick.name, workType: quick.workType)
-            return key != featuredKey && key != currentKey
+            return key != featuredKey && !parkedKeys.contains(key) && key != currentKey
         }
         return offered.prefix(count).map(FocusContinuationRow.quickStart)
     }
@@ -71,13 +77,16 @@ struct FocusContinuations: View {
 
     var body: some View {
         let featured = store.focusNextStep
+        let parked = store.isIdle && !store.automationWaits ? store.parkedWork : []
+        let visibleParked = store.isIdle && !store.automationWaits ? store.visibleParkedWork(on: .popover) : []
         let rows = FocusContinuationSource.rows(
             threads: store.continuableThreads, quickStarts: store.quickStarts, limit: limit,
-            featured: featured, excluding: isSwitching ? (store.activeIntent, store.activeWorkType) : nil)
+            featured: featured, parked: parked,
+            excluding: isSwitching ? (store.activeIntent, store.activeWorkType) : nil)
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            FocusNextSteps(store: store, compact: compact)
-            if !rows.isEmpty || featured == nil {
-                if featured != nil || store.nextStepPrompt != nil {
+            FocusNextSteps(store: store, surface: .popover, compact: compact)
+            if !rows.isEmpty || (featured == nil && visibleParked.isEmpty) {
+                if featured != nil || !visibleParked.isEmpty || store.nextStepPrompt != nil {
                     Divider().padding(.vertical, Tokens.Space.xs)
                 }
                 HStack(spacing: Tokens.Space.xs) {

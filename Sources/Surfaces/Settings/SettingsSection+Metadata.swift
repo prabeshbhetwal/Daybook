@@ -38,7 +38,8 @@ extension SettingsSection {
         case .permissions:
             return ["Permissions"]
         case .keyboard:
-            return ["Keyboard", "Global shortcut", "Start or end a session from any app", "Window shortcuts"]
+            return ["Keyboard", "Global shortcut", "Start or end a session from any app",
+                    "Park running work from any app", "Window shortcuts"]
         case .haptics:
             return ["Haptic feedback", "Strength", "Style", "Length", "Try haptic feedback"]
         case .focus:

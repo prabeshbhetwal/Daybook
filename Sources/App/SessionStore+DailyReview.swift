@@ -119,7 +119,8 @@ extension SessionStore {
                 guard let completion = step.completedAt, periodCalendar.isDate(completion, inSameDayAs: day) else { continue }
                 completed.append(DailyReviewStep(recordID: record.id, sessionTitle: title, value: step, completion: index))
             }
-            if ids.contains(record.id), let step = metadata.nextStep, !step.dismissed, step.completedAt == nil {
+            if ids.contains(record.id), let step = metadata.nextStep, !step.dismissed,
+               step.completedAt == nil, step.hasText {
                 open.append(DailyReviewStep(recordID: record.id, sessionTitle: title, value: step))
             }
         }
@@ -283,6 +284,7 @@ extension SessionStore {
         case .awayDecision?: return "Retry saving the away answer"
         case .legacy?: return "Retry the away answer"
         case .ending?: return "Retry ending the session"
+        case .parking?: return "Retry parking the session"
         case .discarding?: return "Retry discarding the session"
         case .longAway?: return "Retry saving the long absence"
         case nil: return "Retry"

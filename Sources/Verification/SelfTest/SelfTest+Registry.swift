@@ -346,6 +346,7 @@ extension SelfTest {
             + AwardPrivacyAndClosureChecks.tests
             + HistoryGridPerformanceChecks.tests
             + FinishLineChecks.tests
+            + ParkWorkChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

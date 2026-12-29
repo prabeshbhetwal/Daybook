@@ -89,6 +89,10 @@ enum SettingsHelpText {
             Press these keys in any app. With no session running, a focus session starts; with one running, \
             it stops. Click the keys to record your own. Reset brings back Control-Option-Space, and Turn \
             Off removes them.
+            """),
+        HelpEntry("Park running work from any app", """
+            Press these keys in any app while a focus session runs to save where you were and end the \
+            session. Off by default. Click the keys to record a shortcut, or Turn Off to clear it.
             """)
     ]
 

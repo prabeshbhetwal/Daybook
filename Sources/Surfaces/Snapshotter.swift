@@ -27,6 +27,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case storyDayMidday, storyDayEvening, dailyReviewPast, dailyReviewSparse, dailyReviewNarrow
     case projectHistoryDetail, projectsEmpty, projectSuggestions, agentHistoryWeek, agentHistoryQuarter, agentHistoryEmpty
     case finishLineRibbon, finishLineQuiet, finishLineMoment, finishLineReview, finishLineMorning
+    case focusParking, focusParked, focusParkedMultiple
 
     var id: String { rawValue }
 
@@ -69,6 +70,9 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .focusSaveFailure: return "Focus — answer not saved"
         case .focusAutomatic: return "Focus — automatic session, naming open"
         case .focusOnBreak: return "Focus — on a break"
+        case .focusParking: return "Focus — parking running work"
+        case .focusParked: return "Focus — parked work ready to resume"
+        case .focusParkedMultiple: return "Focus — multiple parked sessions"
         case .focusAgentLane: return "Focus — an agent worked while you were away"
         case .focusHandedOff: return "Focus — handed off to an agent"
         case .settingsLabs: return "Settings — Labs"
@@ -179,7 +183,8 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     var presentations: [SnapshotPresentation] {
         switch self {
         case .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision, .focusSaveFailure,
-             .focusAutomatic, .focusOnBreak, .focusAgentLane, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
+             .focusAutomatic, .focusOnBreak, .focusParking, .focusParked, .focusParkedMultiple,
+             .focusAgentLane, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
             return [.minimum, .comfortable, .popover]
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
              .dailyReviewNarrow, .finishLineMoment:
@@ -198,7 +203,8 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     var tab: AppTab? {
         switch self {
         case .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision, .focusSaveFailure,
-             .focusAutomatic, .focusOnBreak, .focusAgentLane, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
+             .focusAutomatic, .focusOnBreak, .focusParking, .focusParked, .focusParkedMultiple,
+             .focusAgentLane, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
             return .focus
         case .todayHistory, .todayHistoryExpanded:
             return .today
@@ -460,6 +466,7 @@ enum Snapshotter {
             .environment(\.storyStartsArrangingCards, item.scenario == .storyArrangeCards || item.scenario == .storyArrangeHeld)
             .environment(\.storyShowsHeldCard, item.scenario == .storyArrangeHeld)
             .environment(\.workPatternsScrollAnchor, item.scenario == .workPatternsDetails ? .bottom : nil)
+            .environment(\.parkedWorkInitiallyExpanded, item.scenario == .focusParkedMultiple)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .overlay(alignment: .topTrailing) {
                 storyRailDetail(for: item.scenario, store: store, navigation: navigation)
@@ -494,11 +501,14 @@ enum Snapshotter {
         settings: SettingsModel
     ) -> AnyView {
         let metrics = PopoverMetrics.fitting(popoverScreen)
-        let store = store(for: item.scenario)
+        let store = item.scenario == .focusParking
+            ? parkWorkStore(for: .focusParking, presentation: .popover)
+            : store(for: item.scenario)
         let view = PopoverView(store: store,
                                settings: settings,
                                metricsOverride: metrics,
                                scrolls: false)
+            .environment(\.parkedWorkInitiallyExpanded, item.scenario == .focusParkedMultiple)
             .snapshotAppearance(item.appearance)
             .frame(width: metrics.width)
             .fixedSize(horizontal: false, vertical: true)
@@ -586,6 +596,8 @@ enum Snapshotter {
             let store = FixtureFactory.store(for: .running)
             store.startBreak()
             return store
+        case .focusParking, .focusParked, .focusParkedMultiple:
+            return parkWorkStore(for: scenario)
         case .focusAgentLane:
             // 45 minutes on the clock: 11 typed, then an agent's run to now.
             let store = FixtureFactory.store(for: .running)

@@ -14,6 +14,11 @@ extension SessionStore {
         guard !hasUnresolvedAwayDecision else {
             publishCorrectionError("Answer the away question first."); return false
         }
+        // Resume continues the whole record, so a cut would leave the parked note on one half of it.
+        guard !parkedWork.contains(where: { $0.recordID == recordID }) else {
+            publishCorrectionError("This session is parked. Resume or dismiss it in Today before splitting it.")
+            return false
+        }
         // What the steps below are worked out from is then what earlier ones left, or the cut waits.
         guard !waitsForOwedWork(on: [recordID], blocked: settleOwedWork()) else { return false }
         guard let record = engine.archive.records.first(where: { $0.id == recordID }),

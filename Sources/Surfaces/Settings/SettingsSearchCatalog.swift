@@ -133,6 +133,11 @@ extension SettingsSearchEngine {
             panelTitle: "Global shortcut", section: .keyboard,
             keywords: ["hotkey", "global shortcut", "keybinding", "chord", "control option space", "shortcuts"]),
         SettingsSearchEntry(
+            id: "keyboard.park", title: "Park running work from any app",
+            subtitle: "Record an optional global shortcut to save where you were when interrupted.",
+            panelTitle: "Global shortcut", section: .keyboard,
+            keywords: ["park", "interrupt", "hotkey", "global shortcut", "keybinding", "chord", "where were you"]),
+        SettingsSearchEntry(
             id: "keyboard.reference", title: "Window shortcuts",
             subtitle: "View and customise session, Pomodoro, navigation and view keyboard shortcuts.",
             panelTitle: "Window shortcuts", section: .keyboard,

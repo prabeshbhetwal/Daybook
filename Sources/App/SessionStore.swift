@@ -667,6 +667,10 @@ final class SessionStore: ObservableObject {
     /// are projected from session metadata, never preferences or the name field.
     @Published var nextStepPromptID: UUID?
     var featuredStepID: UUID?
+    /// Active "Where were you?" field editing a session that has just been parked.
+    @Published var parkDraft: ParkWorkDraft?
+    var parkedWorkCache: ParkedWorkCache?
+    var parkedWorkCacheBuildCount = 0
     var yesterdayStampCache: (day: Date, end: Date, usageID: ObjectIdentifier,
                               revision: Int, overlay: Int, stamp: Int)?
     var tracker: AppUsageTracker?

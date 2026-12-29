@@ -6,7 +6,11 @@ extension SettingsGroups {
     var keyboard: some View {
         VStack(alignment: .leading, spacing: layout.panelSpacing) {
             SurfacePanel(title: "Global shortcut", layout: layout) {
-                globalShortcutRow
+                VStack(alignment: .leading, spacing: Tokens.Space.m) {
+                    globalShortcutRow
+                    Divider()
+                    parkGlobalShortcutRow
+                }
             }
             SurfacePanel(title: "Window shortcuts", layout: layout) {
                 WindowShortcutsSection(model: model)
@@ -63,6 +67,52 @@ extension SettingsGroups {
             return "Another app is using \(chord). Record a different one."
         case .off:
             return "Off. Record a shortcut to turn it on."
+        }
+    }
+
+    private var parkGlobalShortcutRow: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            HStack(alignment: .center, spacing: Tokens.Space.m) {
+                Text("Park running work from any app")
+                    .font(Tokens.Typography.settingsRow)
+                Spacer(minLength: Tokens.Space.m)
+                HStack(spacing: Tokens.Space.xs) {
+                    ShortcutRecorder(shortcut: model.parkGlobalShortcut,
+                                     onRecord: { model.setParkGlobalShortcut($0) },
+                                     onClear: { model.setParkGlobalShortcut(nil) })
+                    if model.parkGlobalShortcut != nil {
+                        Button("Turn Off") { model.setParkGlobalShortcut(nil) }
+                            .buttonStyle(.zoomedBordered)
+                            .accessibilityLabel("Turn Off park shortcut")
+                            .accessibilityHint("Turns the park global shortcut off")
+                    }
+                }
+            }
+            explanation(Self.parkGlobalShortcutDetail(model.parkGlobalShortcutStatus,
+                                                      shortcut: model.parkGlobalShortcut))
+            if let message = model.parkGlobalShortcutMessage {
+                Text(message)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(Tokens.Colour.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(minHeight: layout.rowHeight)
+        .announcesChanges(to: model.parkGlobalShortcutMessage)
+    }
+
+    static func parkGlobalShortcutDetail(_ status: HotKeyMonitor.Status,
+                                         shortcut: GlobalShortcut?) -> String {
+        let chord = shortcut?.spoken ?? "The shortcut"
+        switch status {
+        case .registered:
+            return "\(chord) opens the park field from any app while a session runs."
+        case .yieldedToVoiceOver:
+            return "Off while VoiceOver is on. Record a chord without Control-Option to use it now."
+        case .unavailable:
+            return "Another app is using \(chord). Record a different one."
+        case .off:
+            return "Off by default. Record a shortcut to park running work from any app."
         }
     }
 
