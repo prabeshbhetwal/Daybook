@@ -23,6 +23,9 @@ struct HistorySessionRow: View {
     @Environment(\.openSessionReport) private var openSessionReport
 
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("sessionRow.body")
+        #endif
         HistorySpineItem(time: Tokens.timeOfDayOnly(session.start),
                          dot: .filled(Tokens.Palette.workType(session.workType))) {
             Button(action: onSelect) { card }

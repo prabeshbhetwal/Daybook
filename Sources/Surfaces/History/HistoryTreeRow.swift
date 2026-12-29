@@ -24,6 +24,10 @@ struct HistoryTreeRow: View {
     private var today: Date { store.now() }
 
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("row.body")
+        let _ = HistoryPerformance.count(isOpen ? "row.open.body" : "row.closed.body")
+        #endif
         // Only the unfolded day needs a full Story. Today's projection is intentionally uncached.
         let projection = isOpen && row.place.level == .day ? store.storyDayProjection(on: row.place.start) : nil
         VStack(alignment: .leading, spacing: 0) {
