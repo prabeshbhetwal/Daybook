@@ -104,12 +104,13 @@ class AsyncSocketEmitter:
         self.socket_path = socket_path
         self.source_instance = source_instance
         self.q: "queue.Queue[tuple[bytes, bool] | None]" = queue.Queue(maxsize=256)
+        # Final messages the full queue had no room for. Sent once it empties.
+        self.waiting_finals: "list[bytes]" = []
+        self.finals_lock = threading.Lock()
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
-    def emit(self, sanitized_rpc: dict) -> None:
-        if not sanitized_rpc:
-            return
+    def _frame(self, sanitized_rpc: dict) -> bytes:
         envelope = {
             "adapter": "codex-app-server",
             "mode": "app_server",
@@ -117,34 +118,63 @@ class AsyncSocketEmitter:
             "timestamp": int(time.time() * 1000),
             "payload": sanitized_rpc,
         }
+        return json.dumps(envelope, separators=(",", ":")).encode("utf-8")
+
+    def emit(self, sanitized_rpc: dict) -> None:
+        if not sanitized_rpc:
+            return
         try:
-            frame = json.dumps(envelope, separators=(",", ":")).encode("utf-8")
-            if len(frame) <= MAX_BYTES:
-                self.q.put_nowait((frame, sanitized_rpc.get("method") in FINAL_METHODS))
+            frame = self._frame(sanitized_rpc)
+            if len(frame) > MAX_BYTES:
+                return
+            final = sanitized_rpc.get("method") in FINAL_METHODS
+            try:
+                self.q.put_nowait((frame, final))
+            except queue.Full:
+                if final:
+                    with self.finals_lock:
+                        self.waiting_finals.append(frame)
         except Exception:
             pass
 
+    def _take_waiting_finals(self) -> "list[bytes]":
+        with self.finals_lock:
+            frames, self.waiting_finals = self.waiting_finals, []
+        return frames
+
+    @staticmethod
+    def _batches(frames: "list[bytes]") -> "list[bytes]":
+        """Joins frames into newline-separated sends within the receiver's cap."""
+        batches: "list[bytes]" = []
+        for frame in frames:
+            if batches and len(batches[-1]) + 1 + len(frame) <= MAX_BYTES:
+                batches[-1] += b"\n" + frame
+            else:
+                batches.append(frame)
+        return batches
+
     def close(self, dangling: "list[str]") -> None:
         # Closing waits only half a second. Ordinary messages still queued would
-        # use that up and leave an ended thread looking alive, so drop them.
-        kept = []
+        # use that up and leave an ended thread looking alive, so drop them and
+        # send every thread's ending together.
+        finals = []
         while True:
             try:
                 item = self.q.get_nowait()
             except queue.Empty:
                 break
             if item is not None and item[1]:
-                kept.append(item)
-        for item in kept:
-            try:
-                self.q.put_nowait(item)
-            except queue.Full:
-                break
+                finals.append(item[0])
+        finals += self._take_waiting_finals()
         for tid in dangling:
-            self.emit({"method": "source/disconnected", "params": {"threadId": tid}})
+            frame = self._frame({"method": "source/disconnected", "params": {"threadId": tid}})
+            if len(frame) <= MAX_BYTES:
+                finals.append(frame)
         try:
+            for batch in self._batches(finals):
+                self.q.put_nowait((batch, True))
             self.q.put_nowait(None)
-        except Exception:
+        except queue.Full:
             pass
         self.thread.join(timeout=0.5)
 
@@ -153,31 +183,37 @@ class AsyncSocketEmitter:
             item = self.q.get()
             if item is None:
                 return
-            if not self.socket_path or not os.path.exists(self.socket_path):
-                continue
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self._send(item[0])
+            if self.q.empty():
+                for batch in self._batches(self._take_waiting_finals()):
+                    self._send(batch)
+
+    def _send(self, data: bytes) -> None:
+        if not self.socket_path or not os.path.exists(self.socket_path):
+            return
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(SOCKET_TIMEOUT_SEC)
+            sock.connect(self.socket_path)
+            sock.sendall(data + b"\n")
+            # Half-close writes so the receiver sees EOF while keeping the
+            # kernel peer link alive until it reads our PID and closes.
+            sock.shutdown(socket.SHUT_WR)
+            deadline = time.monotonic() + CLOSE_WAIT_SEC
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                sock.settimeout(remaining)
+                if not sock.recv(1):
+                    break
+        except OSError:
+            pass
+        finally:
             try:
-                sock.settimeout(SOCKET_TIMEOUT_SEC)
-                sock.connect(self.socket_path)
-                sock.sendall(item[0] + b"\n")
-                # Half-close writes so the receiver sees EOF while keeping the
-                # kernel peer link alive until it reads our PID and closes.
-                sock.shutdown(socket.SHUT_WR)
-                deadline = time.monotonic() + CLOSE_WAIT_SEC
-                while True:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        break
-                    sock.settimeout(remaining)
-                    if not sock.recv(1):
-                        break
+                sock.close()
             except OSError:
                 pass
-            finally:
-                try:
-                    sock.close()
-                except OSError:
-                    pass
 
 
 def main() -> int:

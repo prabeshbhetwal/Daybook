@@ -1233,12 +1233,16 @@ enum WaitingAgentOpenChecks: CheckSuite {
             problems.append("failed to run codex bridge: \(error)")
         }
 
-        // Codex ending with messages still queued: the thread must be reported as
-        // disconnected, and nothing about it may arrive afterwards.
+        // Codex ending with a full queue: every thread must end on its own last
+        // word, closed or disconnected, with nothing about it arriving later.
         let burstCode = """
         import json
-        for i in range(120):
-            print(json.dumps({"method": "turn/started", "params": {"threadId": "burst", "turn": {"id": f"t-{i}"}}}), flush=True)
+        def say(method, thread, **more):
+            print(json.dumps({"method": method, "params": {"threadId": thread, **more}}), flush=True)
+        for i in range(600):
+            say("turn/started", f"burst-{i % 6}", turn={"id": f"t-{i}"})
+        say("thread/closed", "burst-0")
+        say("thread/closed", "burst-1")
         """
         let burstProc = Process()
         burstProc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -1249,17 +1253,18 @@ enum WaitingAgentOpenChecks: CheckSuite {
         do {
             try burstProc.run()
             burstProc.waitUntilExit()
-            func burstTypes() -> [AgentEventType] {
+            func lastWords() -> [AgentEventType?] {
                 lock.lock(); defer { lock.unlock() }
-                return receivedEvents.filter { $0.sessionID == "burst" }.map(\.eventType)
+                return (0..<6).map { n in receivedEvents.last { $0.sessionID == "burst-\(n)" }?.eventType }
             }
+            let expected: [AgentEventType?] = (0..<6).map { $0 < 2 ? .sessionEnded : .sourceDisconnected }
             let burstDeadline = Date().addingTimeInterval(3.0)
-            while Date() < burstDeadline, burstTypes().last != .sourceDisconnected {
+            while Date() < burstDeadline, lastWords() != expected {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.02))
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-            expect(burstProc.terminationStatus == 0 && burstTypes().last == .sourceDisconnected,
-                   "a bridge closing with a full queue must end on the disconnect, got \(burstTypes().suffix(3)) of \(burstTypes().count), code=\(burstProc.terminationStatus)",
+            expect(burstProc.terminationStatus == 0 && lastWords() == expected,
+                   "a bridge closing with a full queue must report every thread's end, got \(lastWords()), code=\(burstProc.terminationStatus)",
                    &problems)
         } catch {
             problems.append("failed to run codex bridge with a full queue: \(error)")

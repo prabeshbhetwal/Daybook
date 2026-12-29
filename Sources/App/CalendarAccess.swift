@@ -360,7 +360,7 @@ final class CalendarAccess: ObservableObject {
                 self.cachedAt = self.now()
                 self.cancelRenewal?()
                 self.cancelRenewal = self.runLater(Self.renewalDelay) { [weak self] in
-                    self?.refreshIfNeeded(force: true)
+                    self?.refreshIfNeeded()
                 }
                 self.onUpdated?()
             }

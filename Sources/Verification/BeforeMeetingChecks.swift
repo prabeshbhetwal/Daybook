@@ -42,6 +42,8 @@ enum BeforeMeetingChecks: CheckSuite {
         var fetchCount = 0
         var fetchedRanges: [(start: Date, end: Date)] = []
         var observerCount = 0
+        /// Returns only events inside the range asked for, as EventKit does.
+        var honoursRange = false
         private var handlers: [UUID: () -> Void] = [:]
 
         /// Optional hook returning a custom snapshot per fetch so async tests
@@ -68,7 +70,7 @@ enum BeforeMeetingChecks: CheckSuite {
             fetchCount += 1
             fetchedRanges.append((start, end))
             if let onFetch { return onFetch() }
-            return (calendars, events)
+            return (calendars, honoursRange ? events.filter { $0.end > start && $0.start < end } : events)
         }
 
         func observeChanges(_ handler: @escaping () -> Void) -> () -> Void {
@@ -587,6 +589,7 @@ enum BeforeMeetingChecks: CheckSuite {
 
             let reader = AsyncFakeCalendarReader()
             reader.status = .fullAccess
+            reader.honoursRange = true
             // Far meeting (8 hours away, outside fetch horizon): ticker must stay OFF.
             reader.events = [
                 CalendarEvent(title: "Late sync",
@@ -604,6 +607,7 @@ enum BeforeMeetingChecks: CheckSuite {
             store.attach(calendar: access)
             store.refresh()
 
+            expect(access.events.isEmpty, "the first read must not reach a meeting eight hours away", &problems)
             expect(!store.hasScheduledTicker && store.beforeMeetingCard == nil,
                    "with recording off and no nearby meeting, existing ticker must stay off", &problems)
 
