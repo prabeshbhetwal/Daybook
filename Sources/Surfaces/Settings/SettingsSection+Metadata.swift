@@ -51,7 +51,7 @@ extension SettingsSection {
             return ["Daily focus goal", "Category and app goals", "Add Goal", "App limit", "Usual pace compares with",
                     "Streak counts a day after", "Celebrate milestones", "New sessions start as",
                     "Suggest activities from", "Keep sessions longer than", "Finish line", "Finish time",
-                    "Continue and Start Again"]
+                    "Continue and Start Again", "Use my calendar"]
         case .categories:
             return ["Session categories", "Categories", "New Session Category", "New Category", "Category name",
                     "Icon", "Colour", "Daily goal", "Retire", "Restore",
@@ -141,7 +141,7 @@ extension SettingsSection {
         case .keyboard: return []
         case .haptics: return [.haptics, .hapticStrength, .hapticStyle, .hapticDuration]
         case .focus: return [.dailyGoal, .paceWindow, .suggestionWindow, .streakMinimum, .rewards, .defaultCategory,
-                             .minimumSession, .finishLine]
+                             .minimumSession, .finishLine, .useCalendar]
         case .categories: return [.categories]
         case .away: return [.idlePause, .breakThreshold, .longAwayCap, .fullPromptAfter]
         case .breaks: return [.reminders, .breakRhythm, .breakWeekdays, .breakOverrides, .workingHours, .breakEyes,
@@ -218,6 +218,7 @@ extension SettingsControlKey {
         case .categories: return ["Categories", "Session categories", "Work types", "New category"]
         case .appCategories: return ["Coding", "AI", "Browser", "Messaging", "Communication", "Research", "Media",
                                      "Utility", "Purpose", "Kind of work", "Custom app category", "New app category"]
+        case .useCalendar: return ["Calendar", "Meetings", "Events", "Schedule", "Free time", "Before meeting", "Gap"]
         default: return []
         }
     }

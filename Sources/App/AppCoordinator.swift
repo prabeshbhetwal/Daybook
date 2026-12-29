@@ -44,12 +44,17 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     private(set) lazy var siteSignal = SiteSignalModel.live(defaults: .standard)
     /// Opt-in structured AI agent activity & handoff model (off by default).
     private(set) lazy var agentActivity = AgentActivityModel.live(defaults: .standard)
+    /// Opt-in memory-only calendar reader for free time before meetings (off by default).
+    private(set) lazy var calendarAccess = CalendarAccess.live(
+        isEnabled: { [weak self] in self?.engine.store.useCalendar ?? false })
     /// Live permission status and guided repair for onboarding and Settings.
     private(set) lazy var permissions: PermissionsModel = PermissionsModel.live(
         haptics: haptics,
         isHapticsEnabled: { [weak self] in self?.engine.store.hapticsEnabled ?? false },
         enableHaptics: { [weak self] in self?.settings.hapticsEnabled = true },
-        siteSignalState: { [weak self] in self?.siteSignal.state ?? .unavailable })
+        siteSignalState: { [weak self] in self?.siteSignal.state ?? .unavailable },
+        calendarStatus: { [weak self] in self?.calendarAccess.permissionStatus ?? .notEnabled },
+        isCalendarEnabled: { [weak self] in self?.engine.store.useCalendar ?? false })
     private var engineRestored = false
     /// The status item's view of the store: republishes only what it shows.
     private(set) lazy var menuBarLabel = MenuBarLabelModel(store: store)
@@ -902,6 +907,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         #endif
         AgentPings.listen { [weak store] in store?.lastAgentPing = Date() }
         store.attach(agentActivity: agentActivity)
+        calendarAccess.onUpdated = { [weak self] in
+            self?.store.handleCalendarUpdate()
+            self?.permissions.refresh()
+        }
+        store.attach(calendar: calendarAccess)
         // Apps the purpose rules do not know fall back to what they declare
         // about themselves.
         PurposeMap.declaredCategory = { AppCategoryReader.shared.category(for: $0) }
@@ -952,6 +962,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         siteSignal.onSignalConfigurationChanged = { [weak self] in
             self?.store.clearOpenSiteSignal()
+            self?.permissions.refresh()
+        }
+        settings.onCalendarChanged = { [weak self] enabled in
+            self?.calendarAccess.setEnabled(enabled)
+            self?.store.handleCalendarUpdate()
             self?.permissions.refresh()
         }
         store.refresh()
@@ -1540,6 +1555,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self.engine.transition(on: .awayEnded)
             _ = self.store.applyLongAwayResult()
             let releasedDeferredAutomation = self.resumeTracking(at: moment)
+            self.calendarAccess.invalidateAndRefreshIfEnabled()
             if wasAwaiting && self.store.pendingAway != nil {
                 Task { @MainActor in self.awayPrompter.reopenIfPending() }
             }
@@ -1558,6 +1574,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self.machineSleeping = false
             self.store.noteMachineWake()
             self.prepareTrackingResume()
+            self.calendarAccess.invalidateAndRefreshIfEnabled()
             self.store.refresh()
             self.sampleInput()
         }
@@ -1572,6 +1589,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self.machineSleeping = false
             self.store.noteDisplayWake()
             self.prepareTrackingResume()
+            self.calendarAccess.invalidateAndRefreshIfEnabled()
             self.store.refresh()
             self.sampleInput()
         }

@@ -39,6 +39,8 @@ extension SettingsModel {
             suggestionWindowDays = 30
             minimumRecordedSession = FocusConstants.minimumRecordedSession
             finishLineEnabled = false
+            useCalendar = false
+            excludedCalendarIDs = []
 
         case .automatic:
             autoSessionsEnabled = true

@@ -105,6 +105,16 @@ extension SessionStore {
         return parkedWork.filter { $0.recordID != editingID }
     }
 
+    /// Parked work a person can already see on `surface`: the one the card leads
+    /// with, and the one whose "Where were you?" field is open. The rest wait
+    /// behind the card's count, so another card may still suggest them.
+    func parkedWorkInView(on surface: ParkCaptureSurface) -> [ParkedWorkItem] {
+        guard engine.state == .idle, !automationWaits else { return [] }
+        let editingID = showsParkCapture(on: surface) ? parkDraft?.recordID : nil
+        let leadID = visibleParkedWork(on: surface).first?.recordID
+        return parkedWork.filter { $0.recordID == leadID || $0.recordID == editingID }
+    }
+
     /// True while a focus session is actively running and can be parked.
     var canPark: Bool {
         engine.state == .running

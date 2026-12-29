@@ -170,7 +170,10 @@ struct ParkedWorkCard: View {
             HStack(alignment: .top, spacing: Tokens.Space.s) {
                 WorkTypeMark(workType: item.workType)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
-                    ParkedRelativeTimeText(parkedAt: item.parkedAt, clock: store.clock, now: store.now)
+                    ParkedRelativeTimeText(
+                        parkedAt: item.parkedAt,
+                        fitReason: BeforeMeetingPresentation.parkedFitReason(card: store.beforeMeetingCard, item: item),
+                        clock: store.clock, now: store.now)
                     Text(verbatim: item.title)
                         .font(Tokens.Typography.rowTitle)
                         .lineLimit(1)
@@ -248,13 +251,15 @@ struct ParkedWorkCard: View {
 /// minute from the store's single ticker without adding a view timer.
 private struct ParkedRelativeTimeText: View {
     let parkedAt: Date
+    /// How long this work usually takes, when it fits before the next meeting.
+    let fitReason: String?
     @ObservedObject var clock: SessionClockModel
     let now: () -> Date
 
     var body: some View {
         let _ = clock.storyMinute
         let ago = Tokens.relative(parkedAt, from: now())
-        Text("Parked · \(ago)")
+        Text(["Parked", ago, fitReason].compactMap { $0 }.joined(separator: " · "))
             .font(Tokens.Typography.caption)
             .foregroundStyle(StoryStyle.supportingInk)
             .lineLimit(1)

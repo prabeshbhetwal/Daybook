@@ -115,6 +115,8 @@ extension SessionStore {
         let result = metadataArchive.update(id) { $0.nextStep = value }
         if result == .saved {
             refreshNextSteps()
+            // The meeting card may suggest this very step.
+            refreshBeforeMeeting()
             objectWillChange.send()
         }
         return result

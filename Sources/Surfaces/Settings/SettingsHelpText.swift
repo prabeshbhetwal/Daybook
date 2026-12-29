@@ -10,7 +10,7 @@ enum SettingsHelpText {
             "Menu bar, Dock and login": menuBar, "Ask Daybook": ask,
             "Global shortcut": globalShortcutHelp, "Window shortcuts": windowShortcutsHelp,
             "Haptics": haptics, "Confirmations": confirmations, "Interface": interface, "Today": story,
-            "Goal": goal, "Starting and ending": startingAndEnding, "Session categories": categories,
+            "Goal": goal, "Starting and ending": startingAndEnding, "Calendar": calendar, "Session categories": categories,
             "On-device AI": onDeviceAIPanel, "Automatic sessions": automatic,
             "Activity rules": activityRules, "App categories": appCategories, "Rules": rules, "New rule": ruleForm, "Edit rule": ruleForm,
             "Stepping away": steppingAway, "Apps working for you": appsWorking,
@@ -266,6 +266,13 @@ enum SettingsHelpText {
             """),
         HelpEntry("Continue and Start Again", ContinuationPolicy.explanation
             + " Add Next Step keeps a reminder in Focus and the menu bar. Edit or clear it on the session.")
+    ]
+
+    static let calendar: [HelpEntry] = [
+        HelpEntry("Use my calendar", """
+            Shows free time before your next meeting and one task that fits. Event details stay in memory \
+            only; Daybook saves only which calendars you turned off, by identifier, never names or events.
+            """)
     ]
 
     static let categories: [HelpEntry] = [

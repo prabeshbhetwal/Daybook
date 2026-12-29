@@ -28,6 +28,7 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
     case projectHistoryDetail, projectsEmpty, projectSuggestions, agentHistoryWeek, agentHistoryQuarter, agentHistoryEmpty
     case finishLineRibbon, finishLineQuiet, finishLineMoment, finishLineReview, finishLineMorning
     case focusParking, focusParked, focusParkedMultiple
+    case beforeMeetingSuggestion, beforeMeetingFreeTimeOnly, beforeMeetingRunningSoon, beforeMeetingSettingsDenied
 
     var id: String { rawValue }
 
@@ -55,6 +56,10 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .agentHistoryWeek: return "Agents — work this week"
         case .agentHistoryQuarter: return "Agents — work over 90 days"
         case .agentHistoryEmpty: return "Agents — no activity recorded"
+        case .beforeMeetingSuggestion: return "Before meeting — free time and fitting suggestion"
+        case .beforeMeetingFreeTimeOnly: return "Before meeting — under 10 minutes, free time alone"
+        case .beforeMeetingRunningSoon: return "Before meeting — quiet line during a session"
+        case .beforeMeetingSettingsDenied: return "Settings — Calendar access blocked"
         case .syncAndSharing: return "Settings — Sync and Sharing"
         case .storyArrangeCards: return "Story — arranging cards"
         case .storyArrangeHeld: return "Story — a card held while arranging"
@@ -185,7 +190,8 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision, .focusSaveFailure,
              .focusAutomatic, .focusOnBreak, .focusParking, .focusParked, .focusParkedMultiple,
-             .focusAgentLane, .focusWaitingAgents, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
+             .focusAgentLane, .focusWaitingAgents, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic,
+             .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon:
             return [.minimum, .comfortable, .popover]
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
              .dailyReviewNarrow, .finishLineMoment:
@@ -205,7 +211,8 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision, .focusSaveFailure,
              .focusAutomatic, .focusOnBreak, .focusParking, .focusParked, .focusParkedMultiple,
-             .focusAgentLane, .focusWaitingAgents, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic:
+             .focusAgentLane, .focusWaitingAgents, .focusHandedOff, .activityRuleAmbiguity, .activityRuleAutomatic,
+             .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon:
             return .focus
         case .todayHistory, .todayHistoryExpanded:
             return .today
@@ -230,7 +237,8 @@ enum SnapshotScenario: String, CaseIterable, Identifiable, Hashable {
         case .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,
              .settingsTracking, .settingsAppearance, .settingsData, .settingsUpdates, .settingsAdvanced,
              .settingsActivityRules, .settingsAppCategories, .settingsLabs,
-             .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory, .syncAndSharing:
+             .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory, .syncAndSharing,
+             .beforeMeetingSettingsDenied:
             return .settings
         case .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
              .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow, .finishLineMoment:
@@ -468,6 +476,7 @@ enum Snapshotter {
             .environment(\.storyShowsHeldCard, item.scenario == .storyArrangeHeld)
             .environment(\.workPatternsScrollAnchor, item.scenario == .workPatternsDetails ? .bottom : nil)
             .environment(\.parkedWorkInitiallyExpanded, item.scenario == .focusParkedMultiple)
+            .environment(\.calendarAccess, beforeMeetingCalendarAccess(for: item.scenario))
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .overlay(alignment: .topTrailing) {
                 storyRailDetail(for: item.scenario, store: store, navigation: navigation)
@@ -578,6 +587,10 @@ enum Snapshotter {
              .storyBriefing, .storyDayMidday, .storyDayEvening, .workPatternsEmpty,
              .finishLineRibbon, .finishLineQuiet, .finishLineReview, .finishLineMorning:
             return workspaceStore(for: scenario)
+        case .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon:
+            return beforeMeetingStore(for: scenario)
+        case .beforeMeetingSettingsDenied:
+            return FixtureFactory.store(for: .running)
         case .focusFirstRun:
             return FixtureFactory.store(for: .firstRun)
         case .focusRunning:
@@ -783,6 +796,8 @@ enum Snapshotter {
             // The editor open on the made category, the way "Edit categories…"
             // in a picker lands here.
             navigation.openCategoryEditor(.edit(WorkType(rawValue: Snapshotter.fixtureCategoryID)))
+        case .beforeMeetingSettingsDenied:
+            navigation.jumpToSettingsPanel(section: .focus, panelTitle: "Calendar")
         default:
             if let section = scenario.settingsSection {
                 navigation.settingsSection = section
@@ -862,6 +877,9 @@ enum Snapshotter {
                 WorkTypeDefinition(id: Snapshotter.fixtureCategoryID, name: "Client calls",
                                    symbolName: "phone.fill", hue: .green, countsWhileWatching: true)
             ]
+        }
+        if item.scenario == .beforeMeetingSettingsDenied {
+            persistence.useCalendar = true
         }
         let dataDirectory = settingsDataDirectory
         let diagnostics = SettingsDiagnostics(

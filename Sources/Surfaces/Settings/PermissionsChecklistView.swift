@@ -9,16 +9,20 @@ struct PermissionsChecklistView: View {
     @ObservedObject var permissions: PermissionsModel
     var compact = false
     @Environment(\.siteSignal) private var siteSignal
+    @Environment(\.calendarAccess) private var calendarAccess
 
     var body: some View {
-        PermissionsChecklistBody(permissions: permissions, siteSignal: siteSignal, compact: compact)
+        PermissionsChecklistBody(permissions: permissions, siteSignal: siteSignal,
+                                 calendarAccess: calendarAccess, compact: compact)
     }
 }
 
 private struct PermissionsChecklistBody: View {
     @ObservedObject var permissions: PermissionsModel
     @ObservedObject var siteSignal: SiteSignalModel
+    @ObservedObject var calendarAccess: CalendarAccess
     let compact: Bool
+    @Environment(\.openSettingsSection) private var openSettingsSection
     @State private var showInputFixSteps = false
     @State private var showAccessibilityFixSteps = false
 
@@ -47,16 +51,21 @@ private struct PermissionsChecklistBody: View {
         }
         .onAppear {
             siteSignal.refreshTrust()
+            calendarAccess.refreshAuthorization()
             permissions.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             siteSignal.refreshTrust()
+            calendarAccess.refreshAuthorization()
             permissions.refresh()
         }
         .onChange(of: siteSignal.trusted) { _, _ in
             permissions.refresh()
         }
         .onChange(of: siteSignal.isOn) { _, _ in
+            permissions.refresh()
+        }
+        .onChange(of: calendarAccess.authorization) { _, _ in
             permissions.refresh()
         }
     }
@@ -207,14 +216,38 @@ private struct PermissionsChecklistBody: View {
                 case .restricted:
                     EmptyView()
                 }
+            } else if permission == .calendar {
+                calendarTrailingControls(status: status)
             } else {
                 standardTrailingControls(for: permission, status: status)
             }
             #else
-            standardTrailingControls(for: permission, status: status)
+            if permission == .calendar {
+                calendarTrailingControls(status: status)
+            } else {
+                standardTrailingControls(for: permission, status: status)
+            }
             #endif
         }
         .fixedSize()
+    }
+
+    @ViewBuilder
+    private func calendarTrailingControls(status: PermissionStatus) -> some View {
+        // Never prompt macOS directly from onboarding or the permissions list:
+        // opt-in goes through Settings › Sessions & Goals › Calendar.
+        switch status {
+        case .granted, .restricted:
+            EmptyView()
+        case .denied, .needsApproval:
+            Button("Open Settings") { permissions.openSettings(for: .calendar) }
+                .buttonStyle(.zoomedBordered)
+        case .notEnabled, .notRequested:
+            if !compact, let openSettingsSection {
+                Button("Calendar Settings") { openSettingsSection(.focus) }
+                    .buttonStyle(.zoomedBordered)
+            }
+        }
     }
 
     @ViewBuilder

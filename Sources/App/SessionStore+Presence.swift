@@ -536,11 +536,13 @@ extension SessionStore {
                 usage?.clockMoved(by: jump.moved, during: began < last ? DateInterval(start: began, end: last) : nil)
                 watchingCache = nil
                 lastTrafficRead = nil
+                calendarAccess?.invalidateAndRefreshIfEnabled()
             }
             if jump.slept {
                 beginSystemAway(trigger: .systemSleep, lastSeen: jump.lastSeen)
                 tracker?.suspend(at: jump.lastSeen)
                 noteMachineWake()
+                calendarAccess?.invalidateAndRefreshIfEnabled()
                 if let front = frontmostApplication() {
                     prepareTrackingResume(bundleID: front.bundleID, name: front.name)
                 }

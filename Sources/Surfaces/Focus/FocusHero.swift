@@ -330,6 +330,16 @@ struct FocusHero: View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if asksAwayQuestion, !mode.showsOrdinaryControls { decisionBody }
             if store.showsParkCapture(on: .focus) { ParkWorkField(store: store, compact: false) }
+            if mode == .idle, let card = store.beforeMeetingCard {
+                BeforeMeetingCardView(
+                    store: store,
+                    card: card,
+                    compact: false,
+                    showsSuggestionRow: BeforeMeetingPresentation.showsSuggestionRow(
+                        card: card, featured: store.focusNextStep, parked: store.parkedWorkInView(on: .focus)
+                    )
+                )
+            }
             if mode == .idle { FocusNextSteps(store: store, surface: .focus, compact: false) }
             stripWrapLines
             if let failure = store.focusOperationFailure {
@@ -346,7 +356,9 @@ struct FocusHero: View {
         return (asksAwayQuestion && !composition.mode.showsOrdinaryControls)
             || store.showsParkCapture(on: .focus)
             || (composition.mode == .idle
-                && (store.nextStepPrompt != nil || store.focusNextStep != nil || !store.visibleParkedWork(on: .focus).isEmpty))
+                && (store.beforeMeetingCard != nil || store.nextStepPrompt != nil || store.focusNextStep != nil
+                    || !store.visibleParkedWork(on: .focus).isEmpty))
+            || (composition.mode != .idle && store.beforeMeetingSessionLine != nil)
             || detail(for: composition.mode, store: store, isStrip: true) != nil
             || showsAutomaticRow(composition, isStrip: true, naming: store.isNamingAutomaticSession)
             || store.focusOperationFailure != nil
@@ -569,6 +581,9 @@ struct FocusHero: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        if let meetingLine = store.beforeMeetingSessionLine {
+            BeforeMeetingSessionLine(line: meetingLine)
+        }
         if showsAutomaticRow { automaticControls }
     }
 
@@ -738,6 +753,9 @@ struct FocusHero: View {
                         .foregroundStyle(StoryStyle.supportingInk)
                         .multilineTextAlignment(compact ? .leading : .center)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if let meetingLine = store.beforeMeetingSessionLine {
+                    BeforeMeetingSessionLine(line: meetingLine)
                 }
             }
             if compact {

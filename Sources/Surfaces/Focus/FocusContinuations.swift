@@ -121,13 +121,16 @@ struct FocusContinuations: View {
         switch row {
         case .thread(let thread):
             let apps = store.threadApps(thread)
+            let fitReason = isSwitching
+                ? nil
+                : BeforeMeetingPresentation.threadFitReason(card: store.beforeMeetingCard, thread: thread)
             continuationButton(enabled: !thread.isRunning,
                                action: { store.continueThread(thread) }) {
                 FocusContinuationLabel(
                     title: thread.workType.sessionTitle(named: thread.name),
-                    detail: threadDetail(thread, apps: apps),
+                    detail: threadDetail(thread, apps: apps, fitReason: fitReason),
                     shorterDetails: FocusContinuationDetail.shorter(
-                        category: thread.workType.displayName, app: apps.primary?.appName),
+                        category: thread.workType.displayName, app: apps.primary?.appName, note: fitReason),
                     action: thread.isRunning ? .current
                         : isSwitching ? .switchTo : .duration(thread.totalWorked),
                     workType: thread.workType, compact: compact)
@@ -165,9 +168,9 @@ struct FocusContinuations: View {
         }
     }
 
-    private func threadDetail(_ thread: ThreadSummary, apps: ThreadApps) -> String {
+    private func threadDetail(_ thread: ThreadSummary, apps: ThreadApps, fitReason: String?) -> String {
         FocusContinuationDetail.full(category: thread.workType.displayName,
-                                     app: apps.primary?.appName, stretches: thread.segments)
+                                     app: apps.primary?.appName, stretches: thread.segments, note: fitReason)
     }
 }
 
@@ -175,16 +178,24 @@ struct FocusContinuations: View {
 /// does not fit: the count of stretches first, then the app. A name cut to
 /// "Chrome ·…" says less than no name.
 enum FocusContinuationDetail {
-    static func full(category: String, app: String?, stretches: Int) -> String {
+    static func full(category: String, app: String?, stretches: Int, note: String? = nil) -> String {
         var parts = [category]
         if let app { parts.append(app) }
         if stretches > 1 { parts.append("\(stretches) stretches") }
+        if let note { parts.append(note) }
         return parts.joined(separator: " · ")
     }
 
-    static func shorter(category: String, app: String?) -> [String] {
-        guard let app else { return [category] }
-        return [category + " · " + app, category]
+    static func shorter(category: String, app: String?, note: String? = nil) -> [String] {
+        var variants: [String] = []
+        if let note {
+            if let app { variants.append("\(category) · \(app) · \(note)") }
+            variants.append("\(category) · \(note)")
+            variants.append(note)
+        }
+        if let app { variants.append(category + " · " + app) }
+        variants.append(category)
+        return variants
     }
 }
 

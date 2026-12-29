@@ -95,6 +95,9 @@ extension SessionStore {
         // A configured finish line with focus today still needs a heartbeat so
         // crossing it while idle delivers the calm moment even with recording off.
         if awaitsFinishLineMoment { return true }
+        // A nearby meeting keeps Focus counting down and clearing on time even
+        // when app recording is off, only while the calendar option is on.
+        if needsBeforeMeetingTicker { return true }
         return engine.state != .idle && !engine.state.isPaused
     }
 
@@ -161,6 +164,7 @@ extension SessionStore {
             } else { reviewRefreshPending = true }
             if insightsVisible { refreshInsights() } else { insightsRefreshPending = true }
             refreshBreak()
+            refreshBeforeMeeting(at: moment)
             updateTicker()
             // The launch sweep first, so a record at the edge of the 90 days is written before its beats go.
             writeActivitySnapshotsAfterStop()
@@ -289,7 +293,8 @@ extension SessionStore {
             let frame = liveFrame(at: moment)
             let minute = Calendar.current.dateInterval(of: .minute, for: moment)?.start
             let minuteChanged = minute != cachedTypicalMinute
-            guard frame != lastLiveFrame || minuteChanged else { return }
+            let beforeMeetingBoundary = beforeMeetingCrossedBoundary(at: moment)
+            guard frame != lastLiveFrame || minuteChanged || beforeMeetingBoundary else { return }
             if frame.day != lastLiveFrame?.day { refreshThread() }
             if minuteChanged { refreshTypical(at: moment) }
             refreshLiveFigures(at: moment)
@@ -314,6 +319,10 @@ extension SessionStore {
                 reviewLiveTailRefreshPending = true
             }
             if minuteChanged && hasLiveTail { liveMinuteTick &+= 1 }
+            if minuteChanged || beforeMeetingBoundary {
+                refreshBeforeMeeting(at: moment)
+                updateTicker()
+            }
             if minuteChanged {
                 if dashboardVisible || !parkedWork.isEmpty { clock.storyMinute = minute }
                 if insightsVisible { refreshInsights() }

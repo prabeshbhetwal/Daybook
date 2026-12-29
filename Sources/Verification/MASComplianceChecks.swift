@@ -319,16 +319,16 @@ enum MASComplianceChecks: CheckSuite {
             // Mac App Store flavor invariants.
             expect(SignalGate.passing.isEmpty && !SignalGate.isOn(.siteKind, macOSMajor: 27),
                    "MAS_BUILD must unconditionally close SignalGate", &problems)
-            expect(DaybookPermission.allCases == [.microphone, .speechRecognition, .loginItem],
-                   "MAS_BUILD must expose only Microphone, Speech Recognition and Login Item, got \(DaybookPermission.allCases)",
+            expect(DaybookPermission.allCases == [.calendar, .microphone, .speechRecognition, .loginItem],
+                   "MAS_BUILD must expose only Calendars, Microphone, Speech Recognition and Login Item, got \(DaybookPermission.allCases)",
                    &problems)
             expect(SettingsPage.about.title == "About" && !SettingsPage.about.supportsRestoreDefaults,
                    "MAS_BUILD About page must be titled About with no update defaults reset", &problems)
             let disclosure = SettingsPrivacyDisclosure.current
-            expect(disclosure.sections.map(\.id) == ["stored-locally", "learning-and-files", "leaves-this-mac"],
+            expect(disclosure.sections.map(\.id) == ["stored-locally", "learning-and-files", "leaves-this-mac", "calendar"],
                    "MAS_BUILD privacy disclosure must omit Site signal and AI coding tools, got \(disclosure.sections.map(\.id))",
                    &problems)
-            expect(disclosure.sections.last?.subtitle == "Four things, each optional"
+            expect(disclosure.sections.first(where: { $0.id == "leaves-this-mac" })?.subtitle == "Four things, each optional"
                    && !disclosure.storageDetail.contains("GitHub")
                    && !disclosure.storageDetail.contains("Sparkle"),
                    "MAS_BUILD privacy disclosure must list four things with zero GitHub/Sparkle mentions", &problems)
