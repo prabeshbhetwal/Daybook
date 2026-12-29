@@ -525,7 +525,7 @@ ${FLAVOR_PLIST_KEYS}
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Spoken session notes are turned into text, on this Mac where your language allows it.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Daybook reads upcoming event titles, times, status and availability in memory only to show free time before meetings.</string>
+	<string>Daybook reads upcoming event titles, times, status and availability in memory only to show free time before meetings. Daybook saves locally only which calendars you turned off, by identifier, never names or events.</string>
 ${ICON_KEYS}
 </dict>
 </plist>
@@ -708,20 +708,48 @@ if [ "${signed}" -ne 1 ]; then
 fi
 echo "Signed (${SIGN_LABEL}): ${APP_DIR}"
 
-# Confirm the calendar entitlement survived signing on the outer bundle without
-# leaking onto nested Sparkle components.
-APP_ENTITLEMENTS="$(codesign -d --entitlements :- "${APP_DIR}" 2>/dev/null || true)"
-if ! echo "${APP_ENTITLEMENTS}" | grep -q '<key>com.apple.security.personal-information.calendars</key>'; then
-  echo "error: signed bundle is missing com.apple.security.personal-information.calendars entitlement" >&2
-  exit 1
-fi
-if [ "${MAS}" -eq 0 ] && [ -d "${APP_DIR}/Contents/Frameworks/Sparkle.framework" ]; then
-  if codesign -d --entitlements :- "${APP_DIR}/Contents/Frameworks/Sparkle.framework" 2>/dev/null \
-      | grep -q '<key>com.apple.security.personal-information.calendars</key>'; then
-    echo "error: nested Sparkle.framework unexpectedly inherited the calendars entitlement" >&2
-    exit 1
-  fi
-fi
+# Confirm the final signature carries com.apple.security.personal-information.calendars
+# as boolean true, Info.plist carries a non-empty purpose string, and nested
+# Sparkle components do not inherit the calendars entitlement.
+verify_calendar_bundle_metadata() {
+  local app="$1"
+  python3 - "${app}" "${MAS}" <<'PY'
+import os, plistlib, subprocess, sys
+
+app = sys.argv[1]
+is_mas = sys.argv[2] == "1"
+
+def load_entitlements(target):
+    raw = subprocess.check_output(
+        ["codesign", "-d", "--entitlements", ":-", target],
+        stderr=subprocess.DEVNULL,
+    )
+    start = raw.find(b"<?xml")
+    if start < 0:
+        return {}
+    return plistlib.loads(raw[start:])
+
+ent = load_entitlements(app)
+val = ent.get("com.apple.security.personal-information.calendars")
+if type(val) is not bool or val is not True:
+    sys.exit(f"error: signed bundle {app} must have com.apple.security.personal-information.calendars = true")
+
+plist_path = os.path.join(app, "Contents", "Info.plist")
+with open(plist_path, "rb") as fh:
+    info = plistlib.load(fh)
+desc = info.get("NSCalendarsFullAccessUsageDescription")
+if not isinstance(desc, str) or not desc.strip():
+    sys.exit(f"error: {plist_path} must have a non-empty NSCalendarsFullAccessUsageDescription")
+
+if not is_mas:
+    sparkle = os.path.join(app, "Contents", "Frameworks", "Sparkle.framework")
+    if os.path.isdir(sparkle):
+        sparkle_ent = load_entitlements(sparkle)
+        if "com.apple.security.personal-information.calendars" in sparkle_ent:
+            sys.exit("error: nested Sparkle.framework unexpectedly inherited com.apple.security.personal-information.calendars")
+PY
+}
+verify_calendar_bundle_metadata "${APP_DIR}"
 
 verify_mas_bundle() {
   local app="$1"
@@ -772,18 +800,33 @@ verify_mas_bundle() {
       fail=1
     fi
   done
-  local ent_out
-  ent_out="$(codesign -d --entitlements :- "${app}" 2>/dev/null || true)"
-  if ! echo "${ent_out}" | grep -q '<key>com.apple.security.app-sandbox</key>'; then
-    echo "error: MAS bundle signature is missing com.apple.security.app-sandbox" >&2
-    fail=1
-  fi
-  if ! echo "${ent_out}" | grep -q '<key>com.apple.security.personal-information.calendars</key>'; then
-    echo "error: MAS bundle signature is missing com.apple.security.personal-information.calendars" >&2
-    fail=1
-  fi
-  if ! echo "${ent_out}" | grep -q '<string>iCloud.com.prabesh.daybook</string>'; then
-    echo "error: MAS bundle signature is missing iCloud.com.prabesh.daybook entitlement" >&2
+  if ! python3 - "${app}" "${plist}" <<'PY'
+import plistlib, subprocess, sys
+
+app, plist_path = sys.argv[1], sys.argv[2]
+with open(plist_path, "rb") as fh:
+    info = plistlib.load(fh)
+desc = info.get("NSCalendarsFullAccessUsageDescription")
+if not isinstance(desc, str) or not desc.strip():
+    sys.exit("error: MAS Info.plist must have a non-empty NSCalendarsFullAccessUsageDescription")
+
+raw = subprocess.check_output(
+    ["codesign", "-d", "--entitlements", ":-", app],
+    stderr=subprocess.DEVNULL,
+)
+start = raw.find(b"<?xml")
+if start < 0:
+    sys.exit("error: MAS bundle signature has no XML entitlements plist")
+ent = plistlib.loads(raw[start:])
+for key in ("com.apple.security.app-sandbox", "com.apple.security.personal-information.calendars"):
+    val = ent.get(key)
+    if type(val) is not bool or val is not True:
+        sys.exit(f"error: MAS bundle signature must have {key} = true")
+containers = ent.get("com.apple.developer.icloud-container-identifiers") or []
+if "iCloud.com.prabesh.daybook" not in containers:
+    sys.exit("error: MAS bundle signature is missing iCloud.com.prabesh.daybook entitlement")
+PY
+  then
     fail=1
   fi
   if [ "${fail}" -ne 0 ]; then

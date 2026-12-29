@@ -15,29 +15,10 @@ protocol CalendarEventReading: AnyObject {
     func observeChanges(_ handler: @escaping () -> Void) -> () -> Void
 }
 
-/// Live macOS 14+ EventKit reader. Lazily constructs `EKEventStore` only when
-/// calendar access is actually requested, observed or read, so keeping
-/// "Use my calendar" off touches nothing in EventKit at launch.
+/// Live macOS 14+ EventKit reader. Never creates an `EKEventStore` until
+/// calendar access is explicitly requested, observed or read, and never shares
+/// an `EKEventStore` instance across threads.
 final class EventKitCalendarReader: CalendarEventReading {
-    private let lock = NSLock()
-    private var eventStore: EKEventStore?
-
-    private func store() -> EKEventStore {
-        lock.lock()
-        defer { lock.unlock() }
-        if let existing = eventStore { return existing }
-        let created = EKEventStore()
-        eventStore = created
-        return created
-    }
-
-    private func resetStore() {
-        lock.lock()
-        let existing = eventStore
-        lock.unlock()
-        existing?.reset()
-    }
-
     func authorizationStatus() -> CalendarAuthorizationStatus {
         switch EKEventStore.authorizationStatus(for: .event) {
         case .fullAccess: return .fullAccess
@@ -50,16 +31,17 @@ final class EventKitCalendarReader: CalendarEventReading {
     }
 
     func requestFullAccess(completion: @escaping (Bool) -> Void) {
-        let eventStore = store()
-        eventStore.requestFullAccessToEvents { [weak self] granted, _ in
-            if granted { self?.resetStore() }
+        let requester = EKEventStore()
+        requester.requestFullAccessToEvents { granted, _ in
             DispatchQueue.main.async { completion(granted) }
         }
     }
 
     func fetchSnapshot(from start: Date, to end: Date) -> (calendars: [CalendarInfo], events: [CalendarEvent]) {
         guard authorizationStatus().canReadEvents, end > start else { return ([], []) }
-        let eventStore = store()
+        // Fresh store on the background fetch queue avoids any cross-thread
+        // EKEventStore sharing and always reflects newly granted access.
+        let eventStore = EKEventStore()
         let ekCalendars = eventStore.calendars(for: .event)
         let calendars = ekCalendars
             .map { CalendarInfo(id: $0.calendarIdentifier, title: $0.title) }
@@ -88,15 +70,20 @@ final class EventKitCalendarReader: CalendarEventReading {
     }
 
     func observeChanges(_ handler: @escaping () -> Void) -> () -> Void {
-        let eventStore = store()
+        // Keep a dedicated main-thread observer store alive only while
+        // calendar reading is on and authorized so EKEventStoreChanged fires.
+        let observerStore = EKEventStore()
         let token = NotificationCenter.default.addObserver(
             forName: .EKEventStoreChanged,
-            object: eventStore,
+            object: observerStore,
             queue: .main
         ) { _ in
             handler()
         }
-        return { NotificationCenter.default.removeObserver(token) }
+        return {
+            NotificationCenter.default.removeObserver(token)
+            _ = observerStore
+        }
     }
 }
 
@@ -109,8 +96,9 @@ final class InertCalendarReader: CalendarEventReading {
 }
 
 /// Coordinates EventKit authorization, `EKEventStoreChanged` observation and
-/// off-main-thread cached reading. Never adds a timer, never prompts at launch
-/// and never writes calendar content to disk, logs or backups.
+/// off-main-thread cached reading. Makes zero EventKit calls while the setting
+/// is off, never adds a timer, never prompts at launch and never writes
+/// calendar content to disk, logs or backups.
 final class CalendarAccess: ObservableObject {
     /// How long cached events remain valid before the app's existing refresh
     /// triggers a quiet background re-read (`EKEventStoreChanged` refreshes sooner).
@@ -132,13 +120,20 @@ final class CalendarAccess: ObservableObject {
     private let now: () -> Date
     private let workQueue: (@escaping () -> Void) -> Void
     private let deliver: (@escaping () -> Void) -> Void
+    private let notificationCenter: NotificationCenter
 
+    /// Synchronises request invalidation between the main thread and `workQueue`
+    /// so a read queued before switching off neither starts nor publishes, and
+    /// an out-of-order older fetch can never overwrite a newer one.
+    private let gate = NSLock()
+    private var activeEnabled: Bool
+    private var activeRequestID: UInt64 = 0
+
+    private var inFlightRequestID: UInt64?
     private var cachedRange: (start: Date, end: Date)?
     private var cachedAt: Date?
     private var stopObserving: (() -> Void)?
-    private var generation: UInt64 = 0
-    private var isFetching = false
-    private var needsRefetch = false
+    private var systemObservers: [NSObjectProtocol] = []
 
     static let inert = CalendarAccess(
         reader: InertCalendarReader(),
@@ -165,56 +160,88 @@ final class CalendarAccess: ObservableObject {
          isEnabled: @escaping () -> Bool,
          now: @escaping () -> Date = Date.init,
          workQueue: @escaping (@escaping () -> Void) -> Void,
-         deliver: @escaping (@escaping () -> Void) -> Void) {
+         deliver: @escaping (@escaping () -> Void) -> Void,
+         notificationCenter: NotificationCenter = .default) {
         self.reader = reader
         self.isEnabled = isEnabled
         self.now = now
         self.workQueue = workQueue
         self.deliver = deliver
-        self.authorization = reader.authorizationStatus()
-        if isEnabled(), authorization.canReadEvents {
+        self.notificationCenter = notificationCenter
+        let enabled = isEnabled()
+        self.activeEnabled = enabled
+        // With the option off, make zero EventKit calls (including authorizationStatus).
+        self.authorization = enabled ? reader.authorizationStatus() : .notDetermined
+        if enabled, authorization.canReadEvents {
             startObservingIfNeeded()
             refreshIfNeeded(force: true)
         }
     }
 
     deinit {
-        stopObserving?()
+        stopAllObservers()
     }
 
     var permissionStatus: PermissionStatus {
         BeforeMeeting.permissionStatus(enabled: isEnabled(), authorization: authorization)
     }
 
-    /// Re-reads macOS authorization without prompting. Clears the in-memory
-    /// cache immediately if access was revoked or the setting was turned off.
+    /// Reads authorization once when the user explicitly clicks "Use my calendar"
+    /// from off to on in Settings, before deciding whether to show the consent alert.
+    @discardableResult
+    func probeAuthorizationForOptIn() -> CalendarAuthorizationStatus {
+        let latest = reader.authorizationStatus()
+        if latest != authorization { authorization = latest }
+        return latest
+    }
+
+    /// Re-reads macOS authorization without prompting, only while the option is on.
+    /// Makes zero EventKit calls when off. Drops the old snapshot immediately on
+    /// any access change.
     func refreshAuthorization() {
+        guard isEnabled() else {
+            let cleared = clearCacheAndObserver(enabled: false)
+            if cleared { onUpdated?() }
+            return
+        }
         let latest = reader.authorizationStatus()
         let changed = latest != authorization
         if changed { authorization = latest }
-        guard isEnabled(), authorization.canReadEvents else {
-            let cleared = clearCacheAndObserver()
+        guard authorization.canReadEvents else {
+            let cleared = clearCacheAndObserver(enabled: true)
             if changed || cleared { onUpdated?() }
             return
         }
         startObservingIfNeeded()
-        if changed || cachedAt == nil {
+        if changed {
+            dropSnapshotAndBumpRequest(enabled: true)
+            onUpdated?()
+            refreshIfNeeded(force: true)
+        } else if cachedAt == nil {
             refreshIfNeeded(force: true)
         }
     }
 
     /// Called when the user turns "Use my calendar" on or off in Settings.
     /// Never prompts on its own; prompting goes through `requestAccess`.
+    /// Turning off makes zero EventKit calls and cancels any queued or in-flight read.
     func setEnabled(_ enabled: Bool) {
+        guard enabled else {
+            _ = clearCacheAndObserver(enabled: false)
+            onUpdated?()
+            return
+        }
         let latest = reader.authorizationStatus()
         let changed = latest != authorization
         if changed { authorization = latest }
-        if !enabled || !authorization.canReadEvents {
-            let cleared = clearCacheAndObserver()
-            if changed || cleared || !enabled { onUpdated?() }
+        guard authorization.canReadEvents else {
+            _ = clearCacheAndObserver(enabled: true)
+            onUpdated?()
             return
         }
+        dropSnapshotAndBumpRequest(enabled: true)
         startObservingIfNeeded()
+        onUpdated?()
         refreshIfNeeded(force: true)
     }
 
@@ -226,13 +253,21 @@ final class CalendarAccess: ObservableObject {
                 return
             }
             self.deliver {
+                guard self.isEnabled() else {
+                    _ = self.clearCacheAndObserver(enabled: false)
+                    self.onUpdated?()
+                    completion?(false)
+                    return
+                }
                 let latest = self.reader.authorizationStatus()
                 self.authorization = latest
-                if self.isEnabled(), latest.canReadEvents {
+                if latest.canReadEvents {
+                    self.dropSnapshotAndBumpRequest(enabled: true)
                     self.startObservingIfNeeded()
+                    self.onUpdated?()
                     self.refreshIfNeeded(force: true)
                 } else {
-                    _ = self.clearCacheAndObserver()
+                    _ = self.clearCacheAndObserver(enabled: true)
                     self.onUpdated?()
                 }
                 completion?(latest.canReadEvents)
@@ -240,41 +275,66 @@ final class CalendarAccess: ObservableObject {
         }
     }
 
+    /// Drops the old snapshot immediately and fetches fresh events if enabled
+    /// and authorized. Called on `EKEventStoreChanged`, wake, day change and
+    /// time-zone change. Makes zero EventKit calls when off.
+    func invalidateAndRefreshIfEnabled() {
+        guard isEnabled() else {
+            let cleared = clearCacheAndObserver(enabled: false)
+            if cleared { onUpdated?() }
+            return
+        }
+        dropSnapshotAndBumpRequest(enabled: true)
+        onUpdated?()
+        refreshIfNeeded(force: true)
+    }
+
     /// Triggers an off-main-thread read only when calendar use is enabled,
     /// access is granted and the in-memory cache is missing or stale.
     func refreshIfNeeded(force: Bool = false) {
+        guard isEnabled() else {
+            let cleared = clearCacheAndObserver(enabled: false)
+            if cleared { onUpdated?() }
+            return
+        }
         let latest = reader.authorizationStatus()
         let statusChanged = latest != authorization
         if statusChanged { authorization = latest }
-        guard isEnabled(), authorization.canReadEvents else {
-            let cleared = clearCacheAndObserver()
+        guard authorization.canReadEvents else {
+            let cleared = clearCacheAndObserver(enabled: true)
             if statusChanged || cleared { onUpdated?() }
             return
+        }
+        if statusChanged {
+            dropSnapshotAndBumpRequest(enabled: true)
+            onUpdated?()
         }
         startObservingIfNeeded()
         let moment = now()
         if !force, !statusChanged, isCacheFresh(at: moment) {
             return
         }
-        if isFetching {
-            needsRefetch = true
+        if !force, !statusChanged, let inFlightRequestID, isCurrentRequest(inFlightRequestID) {
             return
         }
-        isFetching = true
-        needsRefetch = false
-        let fetchGeneration = generation
+        let requestID = beginRequest()
+        inFlightRequestID = requestID
         let start = moment.addingTimeInterval(-Self.fetchLookback)
         let end = moment.addingTimeInterval(Self.fetchHorizon)
         let reader = self.reader
         workQueue { [weak self] in
+            // A read queued before switching off or superseded by a newer request
+            // must neither start reading EventKit nor publish.
+            guard let self, self.isCurrentRequest(requestID) else { return }
             let snapshot = reader.fetchSnapshot(from: start, to: end)
-            self?.deliver { [weak self] in
+            self.deliver { [weak self] in
                 guard let self else { return }
-                self.isFetching = false
-                guard fetchGeneration == self.generation,
+                if self.inFlightRequestID == requestID {
+                    self.inFlightRequestID = nil
+                }
+                guard self.isCurrentRequest(requestID),
                       self.isEnabled(),
                       self.authorization.canReadEvents else {
-                    self.needsRefetch = false
                     return
                 }
                 self.calendars = snapshot.calendars
@@ -282,10 +342,6 @@ final class CalendarAccess: ObservableObject {
                 self.cachedRange = (start, end)
                 self.cachedAt = self.now()
                 self.onUpdated?()
-                if self.needsRefetch {
-                    self.needsRefetch = false
-                    self.refreshIfNeeded(force: true)
-                }
             }
         }
     }
@@ -300,23 +356,62 @@ final class CalendarAccess: ObservableObject {
     }
 
     private func startObservingIfNeeded() {
-        guard stopObserving == nil else { return }
-        stopObserving = reader.observeChanges { [weak self] in
-            self?.refreshIfNeeded(force: true)
+        if stopObserving == nil {
+            stopObserving = reader.observeChanges { [weak self] in
+                self?.invalidateAndRefreshIfEnabled()
+            }
+        }
+        if systemObservers.isEmpty {
+            let names: [Notification.Name] = [.NSCalendarDayChanged, .NSSystemTimeZoneDidChange]
+            systemObservers = names.map { name in
+                notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    self?.invalidateAndRefreshIfEnabled()
+                }
+            }
         }
     }
 
-    @discardableResult
-    private func clearCacheAndObserver() -> Bool {
-        generation &+= 1
-        needsRefetch = false
+    private func stopAllObservers() {
         stopObserving?()
         stopObserving = nil
+        for token in systemObservers {
+            notificationCenter.removeObserver(token)
+        }
+        systemObservers.removeAll()
+    }
+
+    private func beginRequest() -> UInt64 {
+        gate.lock()
+        defer { gate.unlock() }
+        activeEnabled = true
+        activeRequestID &+= 1
+        return activeRequestID
+    }
+
+    private func isCurrentRequest(_ id: UInt64) -> Bool {
+        gate.lock()
+        defer { gate.unlock() }
+        return activeEnabled && activeRequestID == id
+    }
+
+    @discardableResult
+    private func dropSnapshotAndBumpRequest(enabled: Bool) -> Bool {
+        gate.lock()
+        activeEnabled = enabled
+        activeRequestID &+= 1
+        gate.unlock()
+        inFlightRequestID = nil
         let hadData = !events.isEmpty || !calendars.isEmpty || cachedAt != nil
         if !events.isEmpty { events = [] }
         if !calendars.isEmpty { calendars = [] }
         cachedRange = nil
         cachedAt = nil
         return hadData
+    }
+
+    @discardableResult
+    private func clearCacheAndObserver(enabled: Bool) -> Bool {
+        stopAllObservers()
+        return dropSnapshotAndBumpRequest(enabled: enabled)
     }
 }

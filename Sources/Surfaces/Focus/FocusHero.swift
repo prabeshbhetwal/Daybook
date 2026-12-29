@@ -319,7 +319,14 @@ struct FocusHero: View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if asksAwayQuestion, !mode.showsOrdinaryControls { decisionBody }
             if mode == .idle, let card = store.beforeMeetingCard {
-                BeforeMeetingCardView(store: store, card: card, compact: false)
+                BeforeMeetingCardView(
+                    store: store,
+                    card: card,
+                    compact: false,
+                    showsSuggestionRow: BeforeMeetingPresentation.showsSuggestionRow(
+                        card: card, featured: store.focusNextStep
+                    )
+                )
             }
             if mode == .idle { FocusNextSteps(store: store, compact: false) }
             stripWrapLines

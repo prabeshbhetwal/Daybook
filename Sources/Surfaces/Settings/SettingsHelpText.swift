@@ -252,8 +252,8 @@ enum SettingsHelpText {
 
     static let calendar: [HelpEntry] = [
         HelpEntry("Use my calendar", """
-            Shows how much free time you have before your next meeting and suggests one piece of work that fits. \
-            Daybook reads titles, times, status and availability in memory only and never saves calendar details.
+            Shows free time before your next meeting and one task that fits. Event details stay in memory \
+            only; Daybook saves only which calendars you turned off, by identifier, never names or events.
             """)
     ]
 

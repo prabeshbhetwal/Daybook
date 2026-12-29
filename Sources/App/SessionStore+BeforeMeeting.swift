@@ -6,15 +6,71 @@ extension SessionStore {
     func attach(calendar: CalendarAccess) {
         calendarAccess = calendar
         refreshBeforeMeeting()
+        updateTicker()
     }
 
-    /// Gathers candidate work for the before-meeting suggestion in priority
-    /// order: open next steps first, then continuable threads and recent work.
-    /// Additional work lists (such as parked work) can be spliced here without
-    /// changing Core's fit calculation.
+    /// True while calendar reading is on, granted and a qualifying meeting is
+    /// ongoing or near enough that Focus needs the existing ticker to show,
+    /// count down and clear the card on time even with app recording off.
+    var needsBeforeMeetingTicker: Bool {
+        guard engine.store.useCalendar,
+              let calendarAccess,
+              calendarAccess.authorization.canReadEvents else {
+            return false
+        }
+        if beforeMeetingCard != nil || beforeMeetingSessionLine != nil {
+            return true
+        }
+        return BeforeMeeting.hasNearbyEvent(
+            in: calendarAccess.events,
+            now: now(),
+            excludedCalendarIDs: engine.store.excludedCalendarIDs,
+            horizon: CalendarAccess.fetchHorizon
+        )
+    }
+
+    /// True when the clock has crossed a meeting start, end, 3-hour entry,
+    /// 10-minute suggestion threshold or 5-minute warning boundary since the
+    /// last before-meeting evaluation.
+    func beforeMeetingCrossedBoundary(at moment: Date) -> Bool {
+        guard engine.store.useCalendar,
+              let calendarAccess,
+              calendarAccess.authorization.canReadEvents else {
+            return beforeMeetingCard != nil || beforeMeetingSessionLine != nil
+        }
+        let events = calendarAccess.events
+        let excluded = engine.store.excludedCalendarIDs
+        let mode = currentBeforeMeetingMode
+        if mode == .idle, !isAway, !isOnBreak, !hasUnresolvedAwayDecision {
+            let liveMeeting = BeforeMeeting.nextMeeting(
+                from: events, now: moment, excludedCalendarIDs: excluded
+            )
+            if liveMeeting != beforeMeetingCard?.meeting { return true }
+            if let card = beforeMeetingCard {
+                let liveGap = card.meeting.start.timeIntervalSince(moment)
+                let wasSuggestable = card.gap >= BeforeMeeting.minimumGapForSuggestion
+                let isSuggestable = liveGap >= BeforeMeeting.minimumGapForSuggestion
+                if wasSuggestable != isSuggestable { return true }
+            }
+            return false
+        }
+        if (mode == .running || mode == .paused || mode == .watching),
+           !isAway, !isOnBreak, !hasUnresolvedAwayDecision {
+            let liveLine = BeforeMeeting.sessionWarningLine(
+                events: events, now: moment, excludedCalendarIDs: excluded
+            )
+            return liveLine != beforeMeetingSessionLine
+        }
+        return beforeMeetingCard != nil || beforeMeetingSessionLine != nil
+    }
+
+    /// Gathers candidate open work for the before-meeting suggestion in priority
+    /// order: open next steps first, then continuable threads. Finished work is
+    /// never offered. Additional open work (such as parked work) can be spliced
+    /// here without changing Core's fit calculation.
     func beforeMeetingCandidates(at moment: Date) -> [BeforeMeetingCandidate] {
         let index = currentContinuationIndex
-        let openSteps: [(savedAt: Date, record: SessionRecord, step: SessionNextStep)] = engine.archive.records
+        let openSteps: [(savedAt: Date, record: SessionRecord, step: SessionNextStep)] = index.latestByActivity.values
             .compactMap { record in
                 guard let step = sessionMetadata(for: record.id)?.nextStep,
                       !step.dismissed,
@@ -46,21 +102,20 @@ extension SessionStore {
             ))
         }
 
-        for quick in quickStarts {
-            candidates.append(BeforeMeetingCandidate(
-                name: quick.name,
-                workType: quick.workType,
-                note: nil,
-                action: .startQuick
-            ))
-        }
-
         return candidates
     }
 
+    /// Called by `CalendarAccess.onUpdated` so Focus and the ticker react
+    /// immediately when calendar events arrive, change or clear.
+    func handleCalendarUpdate() {
+        refreshBeforeMeeting()
+        updateTicker()
+    }
+
     /// Recomputes the idle Focus card and the running-session 5-minute quiet
-    /// line from the in-memory calendar cache. Uses the app's existing refresh
-    /// and minute tick without adding a new timer.
+    /// line from the in-memory calendar cache. Checks that a qualifying meeting
+    /// exists before touching candidates or the archive, and reuses cached
+    /// typical-session lengths across minute ticks.
     func refreshBeforeMeeting(at moment: Date? = nil) {
         let moment = moment ?? now()
         guard engine.store.useCalendar, let calendarAccess else {
@@ -75,25 +130,39 @@ extension SessionStore {
 
         let events = calendarAccess.events
         let excluded = engine.store.excludedCalendarIDs
-        // Read `engine.state`, not the async-hopped published mirror `state`,
-        // so synchronous `refresh()` after start/stop/break/away sees the live state.
-        let mode = FocusSurfaceComposition(
-            state: engine.state,
-            hasPendingDecision: hasUnresolvedAwayDecision,
-            isAutomatic: isAutoSession,
-            isOnBreak: isOnBreak,
-            canTakeBreak: canTakeBreak
-        ).mode
+        let mode = currentBeforeMeetingMode
 
         if mode == .idle, !isAway, !isOnBreak, !hasUnresolvedAwayDecision {
-            let candidates = beforeMeetingCandidates(at: moment)
-            let card = BeforeMeeting.card(
-                events: events,
-                candidates: candidates,
-                records: engine.archive.records,
-                now: moment,
-                excludedCalendarIDs: excluded
-            )
+            // Check for a qualifying meeting BEFORE touching candidates or history.
+            guard let meeting = BeforeMeeting.nextMeeting(
+                from: events, now: moment, excludedCalendarIDs: excluded
+            ) else {
+                publishBeforeMeeting(card: nil, sessionLine: nil)
+                return
+            }
+            let gap = meeting.start.timeIntervalSince(moment)
+            guard gap > 0 else {
+                publishBeforeMeeting(card: nil, sessionLine: nil)
+                return
+            }
+            let suggestion: BeforeMeetingSuggestion?
+            if gap >= BeforeMeeting.minimumGapForSuggestion {
+                let candidates = beforeMeetingCandidates(at: moment)
+                if candidates.isEmpty {
+                    suggestion = nil
+                } else {
+                    let history = beforeMeetingTypicalHistory(at: moment)
+                    suggestion = BeforeMeeting.chooseSuggestion(
+                        gap: gap,
+                        candidates: candidates,
+                        history: history,
+                        now: moment
+                    )
+                }
+            } else {
+                suggestion = nil
+            }
+            let card = BeforeMeeting.card(meeting: meeting, gap: gap, suggestion: suggestion)
             publishBeforeMeeting(card: card, sessionLine: nil)
         } else if (mode == .running || mode == .paused || mode == .watching),
                   !isAway, !isOnBreak, !hasUnresolvedAwayDecision {
@@ -108,39 +177,121 @@ extension SessionStore {
         }
     }
 
-    /// Starts the suggested work using Daybook's existing next-step, continue
-    /// and quick-start paths.
+    /// Starts the suggested work using Daybook's existing next-step and continue
+    /// paths. Rechecks at click time that Focus is still idle, calendar is on and
+    /// granted, the same work is still open, and it still fits the remaining gap;
+    /// otherwise refreshes the card and does nothing. Never replaces a running session.
     func startBeforeMeetingSuggestion(_ suggestion: BeforeMeetingSuggestion) {
-        guard !hasUnresolvedAwayDecision else { return }
-        let quick = QuickStart(id: suggestion.candidate.activityKey,
-                               name: suggestion.candidate.name,
-                               workType: suggestion.candidate.workType)
-        switch suggestion.candidate.action {
-        case .nextStep(let recordID, _):
+        let moment = now()
+        guard engine.state == .idle,
+              !isAway, !isOnBreak, !hasUnresolvedAwayDecision,
+              engine.store.useCalendar,
+              let calendarAccess,
+              calendarAccess.authorization.canReadEvents else {
+            refreshBeforeMeeting(at: moment)
+            return
+        }
+        guard let meeting = BeforeMeeting.nextMeeting(
+            from: calendarAccess.events,
+            now: moment,
+            excludedCalendarIDs: engine.store.excludedCalendarIDs
+        ) else {
+            refreshBeforeMeeting(at: moment)
+            return
+        }
+        let gap = meeting.start.timeIntervalSince(moment)
+        guard gap >= BeforeMeeting.minimumGapForSuggestion else {
+            refreshBeforeMeeting(at: moment)
+            return
+        }
+
+        let liveCandidates = beforeMeetingCandidates(at: moment)
+        guard let liveCandidate = liveCandidates.first(where: { candidate in
+            candidate.activityKey == suggestion.candidate.activityKey
+                && Self.matchesCandidateAction(candidate.action, expected: suggestion.candidate.action)
+        }) else {
+            refreshBeforeMeeting(at: moment)
+            return
+        }
+
+        let history = beforeMeetingTypicalHistory(at: moment)
+        guard let typical = history.typical(forActivityKey: liveCandidate.activityKey, now: moment),
+              typical.duration > 0,
+              typical.duration <= gap else {
+            refreshBeforeMeeting(at: moment)
+            return
+        }
+
+        switch liveCandidate.action {
+        case .nextStep(let recordID, let continuesThread):
             if let featured = focusNextStep, featured.source.id == recordID {
                 startFromNextStep(featured)
                 return
             }
-            let moment = now()
-            if let record = currentContinuationIndex.latestWork(recordID, now: moment) {
-                let expired = ContinuationPolicy.hasExpired(end: record.end, now: moment)
-                let threadID = expired ? UUID() : record.threadID
-                guard replaceSession(workType: record.workType, intent: record.name, threadID: threadID) else {
-                    return
-                }
-                refresh()
-            } else {
-                startQuick(quick)
+            guard let record = currentContinuationIndex.latestWork(recordID, now: moment) else {
+                refreshBeforeMeeting(at: moment)
+                return
             }
+            let threadID = continuesThread ? record.threadID : UUID()
+            guard replaceSession(workType: record.workType, intent: record.name, threadID: threadID) else {
+                refreshBeforeMeeting(at: moment)
+                return
+            }
+            refresh()
         case .continueThread(let threadID):
-            if let thread = continuableThreads.first(where: { $0.threadID == threadID }) {
-                continueThread(thread)
-            } else {
-                startQuick(quick)
+            guard let thread = continuableThreads.first(where: { $0.threadID == threadID }) else {
+                refreshBeforeMeeting(at: moment)
+                return
             }
-        case .startQuick:
-            startQuick(quick)
+            continueThread(thread)
         }
+    }
+
+    private static func matchesCandidateAction(_ live: BeforeMeetingCandidate.Action,
+                                               expected: BeforeMeetingCandidate.Action) -> Bool {
+        switch (live, expected) {
+        case (.nextStep(let liveID, _), .nextStep(let expectedID, _)):
+            return liveID == expectedID
+        case (.continueThread(let liveThread), .continueThread(let expectedThread)):
+            return liveThread == expectedThread
+        default:
+            return false
+        }
+    }
+
+    private var currentBeforeMeetingMode: FocusSurfaceMode {
+        // Read `engine.state`, not the async-hopped published mirror `state`,
+        // so synchronous `refresh()` after start/stop/break/away sees the live state.
+        FocusSurfaceComposition(
+            state: engine.state,
+            hasPendingDecision: hasUnresolvedAwayDecision,
+            isAutomatic: isAutoSession,
+            isOnBreak: isOnBreak,
+            canTakeBreak: canTakeBreak
+        ).mode
+    }
+
+    private func beforeMeetingTypicalHistory(at moment: Date) -> BeforeMeeting.TypicalHistory {
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: moment)
+        let revision = engine.archive.revision
+        let catalogue = WorkTypeCatalog.shared.generation
+        let timeZone = calendar.timeZone.identifier
+        if let cached = beforeMeetingHistoryCache,
+           cached.revision == revision,
+           cached.catalogue == catalogue,
+           cached.day == day,
+           cached.timeZone == timeZone {
+            return cached.history
+        }
+        let history = BeforeMeeting.TypicalHistory(
+            records: engine.archive.records,
+            referenceDay: day,
+            calendar: calendar
+        )
+        beforeMeetingHistoryCache = (revision, catalogue, day, timeZone, history)
+        beforeMeetingHistoryBuildCount &+= 1
+        return history
     }
 
     private func publishBeforeMeeting(card: BeforeMeetingCard?, sessionLine: String?) {

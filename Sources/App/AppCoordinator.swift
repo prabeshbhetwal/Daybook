@@ -772,7 +772,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         AgentPings.listen { [weak store] in store?.lastAgentPing = Date() }
         store.attach(agentActivity: agentActivity)
         calendarAccess.onUpdated = { [weak self] in
-            self?.store.refreshBeforeMeeting()
+            self?.store.handleCalendarUpdate()
             self?.permissions.refresh()
         }
         store.attach(calendar: calendarAccess)
@@ -830,7 +830,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         settings.onCalendarChanged = { [weak self] enabled in
             self?.calendarAccess.setEnabled(enabled)
-            self?.store.refreshBeforeMeeting()
+            self?.store.handleCalendarUpdate()
             self?.permissions.refresh()
         }
         store.refresh()
@@ -1390,6 +1390,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self.engine.transition(on: .awayEnded)
             _ = self.store.applyLongAwayResult()
             let releasedDeferredAutomation = self.resumeTracking(at: moment)
+            self.calendarAccess.invalidateAndRefreshIfEnabled()
             if wasAwaiting && self.store.pendingAway != nil {
                 Task { @MainActor in self.awayPrompter.reopenIfPending() }
             }
@@ -1408,6 +1409,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self.machineSleeping = false
             self.store.noteMachineWake()
             self.prepareTrackingResume()
+            self.calendarAccess.invalidateAndRefreshIfEnabled()
             self.store.refresh()
             self.sampleInput()
         }
@@ -1422,6 +1424,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self.machineSleeping = false
             self.store.noteDisplayWake()
             self.prepareTrackingResume()
+            self.calendarAccess.invalidateAndRefreshIfEnabled()
             self.store.refresh()
             self.sampleInput()
         }

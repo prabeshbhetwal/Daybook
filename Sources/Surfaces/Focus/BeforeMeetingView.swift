@@ -1,14 +1,81 @@
 import SwiftUI
 
+/// Presentation rules keeping the before-meeting suggestion from duplicating
+/// an existing Next step or Continue row on screen. When the suggested work
+/// matches a visible row below, the meeting card keeps its free-time bar and
+/// shaded fit span while omitting the duplicate row, and the existing row
+/// carries the "Usually N min" note.
+enum BeforeMeetingPresentation {
+    static func matchesNextStep(_ suggestion: BeforeMeetingSuggestion,
+                                featured: FocusNextStep) -> Bool {
+        if case .nextStep(let recordID, _) = suggestion.candidate.action,
+           recordID == featured.source.id {
+            return true
+        }
+        if case .continueThread(let threadID) = suggestion.candidate.action,
+           threadID == featured.source.threadID {
+            return true
+        }
+        return suggestion.candidate.activityKey
+            == ContinuationPolicy.activityKey(name: featured.source.name,
+                                              workType: featured.source.workType)
+    }
+
+    static func matchesThread(_ suggestion: BeforeMeetingSuggestion,
+                              thread: ThreadSummary) -> Bool {
+        if case .continueThread(let threadID) = suggestion.candidate.action,
+           threadID == thread.threadID {
+            return true
+        }
+        return suggestion.candidate.activityKey
+            == ContinuationPolicy.activityKey(name: thread.name,
+                                              workType: thread.workType)
+    }
+
+    static func nextStepFitReason(card: BeforeMeetingCard?,
+                                  featured: FocusNextStep?) -> String? {
+        guard let suggestion = card?.suggestion, let featured,
+              matchesNextStep(suggestion, featured: featured) else {
+            return nil
+        }
+        return suggestion.reason
+    }
+
+    static func threadFitReason(card: BeforeMeetingCard?,
+                                thread: ThreadSummary) -> String? {
+        guard let suggestion = card?.suggestion,
+              matchesThread(suggestion, thread: thread) else {
+            return nil
+        }
+        return suggestion.reason
+    }
+
+    static func showsSuggestionRow(card: BeforeMeetingCard,
+                                   featured: FocusNextStep?,
+                                   visibleRows: [FocusContinuationRow] = []) -> Bool {
+        guard let suggestion = card.suggestion else { return false }
+        if let featured, matchesNextStep(suggestion, featured: featured) {
+            return false
+        }
+        for row in visibleRows {
+            if case .thread(let thread) = row, matchesThread(suggestion, thread: thread) {
+                return false
+            }
+        }
+        return true
+    }
+}
+
 /// One small idle card shown when a qualifying meeting starts within 3 hours:
 /// a visual bar of the free time, the countdown headline and, when the gap is
-/// at least 10 minutes and existing work fits from past history, one suggestion
-/// with Start.
+/// at least 10 minutes and existing work fits from past history (and is not
+/// already shown directly below), one suggestion with Start.
 struct BeforeMeetingCardView: View {
     @ObservedObject var store: SessionStore
     let card: BeforeMeetingCard
     var compact = false
     var dense = false
+    var showsSuggestionRow = true
 
     var body: some View {
         let content = VStack(alignment: .leading, spacing: Tokens.Space.s) {
@@ -35,7 +102,7 @@ struct BeforeMeetingCardView: View {
                 isTight: card.gap < BeforeMeeting.minimumGapForSuggestion
             )
 
-            if let suggestion = card.suggestion {
+            if showsSuggestionRow, let suggestion = card.suggestion {
                 suggestionRow(suggestion)
             }
         }
@@ -101,7 +168,7 @@ struct BeforeMeetingCardView: View {
         switch suggestion.candidate.action {
         case .nextStep(_, continuesThread: true), .continueThread:
             base = "Continues this session from now"
-        case .nextStep(_, continuesThread: false), .startQuick:
+        case .nextStep(_, continuesThread: false):
             base = "Starts a new session from now"
         }
         return DurationText.spoken(in: "\(suggestion.reason). \(base)")

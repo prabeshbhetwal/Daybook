@@ -66,12 +66,22 @@ struct NextStepControl: View {
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: Tokens.Space.xs))
                     : AnyLayout(HStackLayout(spacing: Tokens.Space.m))
                 let state = step.completedAt != nil ? " · Completed" : step.dismissed ? " · Dismissed" : ""
+                let fitReason = offer.flatMap {
+                    BeforeMeetingPresentation.nextStepFitReason(card: store.beforeMeetingCard, featured: $0)
+                }
                 layout {
                     VStack(alignment: .leading, spacing: 2.zoomed) {
-                        Text(verbatim: "Next step · \(title)\(state)")
-                            .font(Tokens.Typography.label)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                            .lineLimit(1)
+                        HStack(spacing: 0) {
+                            Text(verbatim: "Next step · \(title)\(state)")
+                                .lineLimit(1)
+                            if let fitReason {
+                                Text(verbatim: " · \(fitReason)")
+                                    .fixedSize()
+                            }
+                        }
+                        .font(Tokens.Typography.label)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .accessibilityElement(children: .combine)
                         Text(verbatim: step.text)
                             .font(Tokens.Typography.body)
                             .lineLimit(isSession ? nil : 2)

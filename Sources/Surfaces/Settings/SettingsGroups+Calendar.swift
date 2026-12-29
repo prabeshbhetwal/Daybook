@@ -61,11 +61,11 @@ private struct CalendarSettingsPanel: View {
             Text(BeforeMeeting.consentExplanation)
         }
         .onAppear {
-            calendar.refreshAuthorization()
+            if model.useCalendar { calendar.refreshAuthorization() }
             permissions.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            calendar.refreshAuthorization()
+            if model.useCalendar { calendar.refreshAuthorization() }
             permissions.refresh()
         }
     }
@@ -80,8 +80,7 @@ private struct CalendarSettingsPanel: View {
                     permissions.refresh()
                     return
                 }
-                calendar.refreshAuthorization()
-                if calendar.authorization == .notDetermined {
+                if calendar.probeAuthorizationForOptIn() == .notDetermined {
                     showingConsentPrompt = true
                 } else {
                     model.useCalendar = true

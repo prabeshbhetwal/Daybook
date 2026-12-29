@@ -80,7 +80,24 @@ struct PopoverView: View {
             HeroCard(store: store, intentFocused: $intentFocused,
                      dense: metrics.dense)
             if store.focusSurfaceComposition.mode == .idle, let card = store.beforeMeetingCard {
-                BeforeMeetingCardView(store: store, card: card, compact: true, dense: metrics.dense)
+                let featured = store.focusNextStep
+                let visibleRows = store.focusSurfaceComposition.showsContinuationSection
+                    ? FocusContinuationSource.rows(
+                        threads: store.continuableThreads,
+                        quickStarts: store.quickStarts,
+                        limit: 3,
+                        featured: featured
+                    )
+                    : []
+                BeforeMeetingCardView(
+                    store: store,
+                    card: card,
+                    compact: true,
+                    dense: metrics.dense,
+                    showsSuggestionRow: BeforeMeetingPresentation.showsSuggestionRow(
+                        card: card, featured: featured, visibleRows: visibleRows
+                    )
+                )
             }
             if store.focusSurfaceComposition.mode != .awaitingDecision || store.isPomodoroActive {
                 PopoverPomodoroSection(store: store,

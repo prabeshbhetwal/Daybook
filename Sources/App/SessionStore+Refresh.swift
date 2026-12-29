@@ -92,6 +92,9 @@ extension SessionStore {
         if engine.state == .paused(reason: .idle) || engine.state == .paused(reason: .watching) { return true }
         // An app waiting for a person is delivered only by a sample.
         if pendingWakeActivation != nil { return true }
+        // A nearby meeting keeps Focus counting down and clearing on time even
+        // when app recording is off, only while the calendar option is on.
+        if needsBeforeMeetingTicker { return true }
         return engine.state != .idle && !engine.state.isPaused
     }
 
@@ -280,7 +283,8 @@ extension SessionStore {
             let frame = liveFrame(at: moment)
             let minute = Calendar.current.dateInterval(of: .minute, for: moment)?.start
             let minuteChanged = minute != cachedTypicalMinute
-            guard frame != lastLiveFrame || minuteChanged else { return }
+            let beforeMeetingBoundary = beforeMeetingCrossedBoundary(at: moment)
+            guard frame != lastLiveFrame || minuteChanged || beforeMeetingBoundary else { return }
             if frame.day != lastLiveFrame?.day { refreshThread() }
             if minuteChanged { refreshTypical(at: moment) }
             refreshLiveFigures(at: moment)
@@ -305,8 +309,11 @@ extension SessionStore {
                 reviewLiveTailRefreshPending = true
             }
             if minuteChanged && hasLiveTail { liveMinuteTick &+= 1 }
-            if minuteChanged {
+            if minuteChanged || beforeMeetingBoundary {
                 refreshBeforeMeeting(at: moment)
+                updateTicker()
+            }
+            if minuteChanged {
                 if dashboardVisible { clock.storyMinute = minute }
                 if insightsVisible { refreshInsights() }
                 else if hasLiveTail { insightsRefreshPending = true }

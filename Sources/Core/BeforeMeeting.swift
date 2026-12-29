@@ -64,14 +64,13 @@ struct UpcomingMeeting: Equatable {
     let end: Date
 }
 
-/// One piece of existing work that could be started before the next meeting.
+/// One piece of existing open work that could be started before the next meeting.
 /// Callers supply candidates in priority order through a single gather function
 /// so additional sources (such as parked work) plug in cleanly.
 struct BeforeMeetingCandidate: Equatable {
     enum Action: Equatable {
         case nextStep(recordID: UUID, continuesThread: Bool)
         case continueThread(UUID)
-        case startQuick
     }
 
     let name: String
@@ -130,13 +129,83 @@ enum BeforeMeeting {
     static let minimumGapForSuggestion: TimeInterval = 10 * 60
     /// During a running session, show one quiet line from 5 minutes before.
     static let sessionWarningLead: TimeInterval = 5 * 60
-    /// Minimum completed past sessions of an activity before claiming it fits.
+    /// Minimum completed past focus sessions of an activity before claiming it fits.
     static let minimumPastSessions = 3
+    /// Only focus sessions from the last 60 days inform typical session length.
+    static let historyWindowDays = 60
+    /// Focus sessions shorter than 5 minutes are ignored when computing typical length.
+    static let minimumSessionLength: TimeInterval = 5 * 60
 
     /// One-sentence explanation shown when turning on "Use my calendar".
     static let consentExplanation =
         "Daybook reads only event titles, start and end times, status and availability in memory, "
-        + "and never saves calendar details to disk."
+        + "and saves locally only which calendars you turned off, by identifier, never names or events."
+
+    /// Pre-grouped focus session lengths from the recent history window so
+    /// minute ticks look up typical durations in O(1) without rescanning the archive.
+    struct TypicalHistory: Equatable {
+        struct Entry: Equatable {
+            let end: Date
+            let duration: TimeInterval
+        }
+
+        private let entriesByActivity: [String: [Entry]]
+
+        init(records: [SessionRecord],
+             referenceDay: Date,
+             calendar: Calendar = .current) {
+            // Keep one extra day of slack before `referenceDay - 60d` so any
+            // time-of-day cutoff during `referenceDay` sees every qualifying session.
+            let floor = calendar.date(byAdding: .day, value: -(historyWindowDays + 1), to: referenceDay)
+                ?? referenceDay.addingTimeInterval(-TimeInterval(historyWindowDays + 1) * 86_400)
+            var byActivityAndThread: [String: [UUID: (end: Date, duration: TimeInterval)]] = [:]
+            for record in records {
+                guard record.countsAsFocus,
+                      record.workSeconds > 0,
+                      record.start <= record.end,
+                      record.end >= floor else { continue }
+                let key = ContinuationPolicy.activityKey(name: record.name, workType: record.workType)
+                var threads = byActivityAndThread[key] ?? [:]
+                if let existing = threads[record.threadID] {
+                    threads[record.threadID] = (
+                        end: max(existing.end, record.end),
+                        duration: existing.duration + record.workSeconds
+                    )
+                } else {
+                    threads[record.threadID] = (end: record.end, duration: record.workSeconds)
+                }
+                byActivityAndThread[key] = threads
+            }
+            var grouped: [String: [Entry]] = [:]
+            grouped.reserveCapacity(byActivityAndThread.count)
+            for (key, threads) in byActivityAndThread {
+                let qualifying = threads.values.compactMap { thread -> Entry? in
+                    guard thread.duration >= minimumSessionLength else { return nil }
+                    return Entry(end: thread.end, duration: thread.duration)
+                }
+                if !qualifying.isEmpty {
+                    grouped[key] = qualifying
+                }
+            }
+            self.entriesByActivity = grouped
+        }
+
+        func typical(forActivityKey key: String,
+                     now: Date,
+                     calendar: Calendar = .current) -> (duration: TimeInterval, count: Int)? {
+            guard let entries = entriesByActivity[key], entries.count >= minimumPastSessions else {
+                return nil
+            }
+            let cutoff = calendar.date(byAdding: .day, value: -historyWindowDays, to: now)
+                ?? now.addingTimeInterval(-TimeInterval(historyWindowDays) * 86_400)
+            let lengths = entries.compactMap { entry -> TimeInterval? in
+                guard entry.end <= now, entry.end >= cutoff else { return nil }
+                return entry.duration
+            }
+            guard lengths.count >= minimumPastSessions else { return nil }
+            return (duration: lengths.median, count: lengths.count)
+        }
+    }
 
     /// Selects the next qualifying meeting within `lookahead` after `now`.
     /// Returns nil when a qualifying meeting is already under way, or when none
@@ -170,59 +239,83 @@ enum BeforeMeeting {
                                end: next.end)
     }
 
-    /// The user's typical (median) completed session length for one activity,
-    /// grouped by session thread. Returns nil with fewer than 3 past sessions.
+    /// True when a qualifying meeting is ongoing or starts within `horizon`.
+    /// Used by the existing ticker keep-alive so Focus updates on time even
+    /// when app recording is off, without ticking when no event is near.
+    static func hasNearbyEvent(in events: [CalendarEvent],
+                               now: Date,
+                               excludedCalendarIDs: Set<String> = [],
+                               horizon: TimeInterval) -> Bool {
+        events.contains { event in
+            guard event.countsAsMeeting, !excludedCalendarIDs.contains(event.calendarID) else {
+                return false
+            }
+            if event.start <= now && now < event.end { return true }
+            let delta = event.start.timeIntervalSince(now)
+            return delta > 0 && delta <= horizon
+        }
+    }
+
+    /// The user's typical (median) completed focus session length for one activity
+    /// from the last 60 days, ignoring sessions under 5 minutes. Returns nil with
+    /// fewer than 3 qualifying past sessions.
     static func typicalDuration(forName name: String,
                                 workType: WorkType,
                                 in records: [SessionRecord],
-                                now: Date) -> (duration: TimeInterval, count: Int)? {
+                                now: Date,
+                                calendar: Calendar = .current) -> (duration: TimeInterval, count: Int)? {
+        let history = TypicalHistory(records: records,
+                                     referenceDay: calendar.startOfDay(for: now),
+                                     calendar: calendar)
         let key = ContinuationPolicy.activityKey(name: name, workType: workType)
-        let byKey = pastSessionLengthsByActivity(in: records, now: now)
-        guard let lengths = byKey[key], lengths.count >= minimumPastSessions else { return nil }
-        return (duration: lengths.median, count: lengths.count)
+        return history.typical(forActivityKey: key, now: now, calendar: calendar)
     }
 
     /// Picks the first candidate (in caller-supplied priority order) whose
-    /// typical session length from at least 3 past sessions is no longer than `gap`.
+    /// typical focus session length from at least 3 qualifying past sessions is
+    /// no longer than `gap`.
     static func chooseSuggestion(gap: TimeInterval,
                                  candidates: [BeforeMeetingCandidate],
-                                 records: [SessionRecord],
-                                 now: Date) -> BeforeMeetingSuggestion? {
+                                 history: TypicalHistory,
+                                 now: Date,
+                                 calendar: Calendar = .current) -> BeforeMeetingSuggestion? {
         guard gap >= minimumGapForSuggestion, !candidates.isEmpty else { return nil }
-        let byKey = pastSessionLengthsByActivity(in: records, now: now)
         var seenKeys = Set<String>()
         for candidate in candidates {
             let key = candidate.activityKey
             guard seenKeys.insert(key).inserted else { continue }
-            guard let lengths = byKey[key], lengths.count >= minimumPastSessions else { continue }
-            let typical = lengths.median
-            guard typical > 0, typical <= gap else { continue }
+            guard let typical = history.typical(forActivityKey: key, now: now, calendar: calendar) else {
+                continue
+            }
+            guard typical.duration > 0, typical.duration <= gap else { continue }
             return BeforeMeetingSuggestion(
                 candidate: candidate,
-                typicalDuration: typical,
-                pastSessionCount: lengths.count,
-                reason: typicalReason(duration: typical)
+                typicalDuration: typical.duration,
+                pastSessionCount: typical.count,
+                reason: typicalReason(duration: typical.duration)
             )
         }
         return nil
     }
 
-    /// Builds the idle Focus card, or nil when no meeting is within 3 hours or
-    /// one is currently under way.
-    static func card(events: [CalendarEvent],
-                     candidates: [BeforeMeetingCandidate],
-                     records: [SessionRecord],
-                     now: Date,
-                     excludedCalendarIDs: Set<String> = []) -> BeforeMeetingCard? {
-        guard let meeting = nextMeeting(from: events,
-                                        now: now,
-                                        excludedCalendarIDs: excludedCalendarIDs,
-                                        lookahead: lookahead) else {
-            return nil
-        }
-        let gap = meeting.start.timeIntervalSince(now)
+    /// Convenience overload for pure tests that pass records directly.
+    static func chooseSuggestion(gap: TimeInterval,
+                                 candidates: [BeforeMeetingCandidate],
+                                 records: [SessionRecord],
+                                 now: Date,
+                                 calendar: Calendar = .current) -> BeforeMeetingSuggestion? {
+        guard gap >= minimumGapForSuggestion, !candidates.isEmpty else { return nil }
+        let history = TypicalHistory(records: records,
+                                     referenceDay: calendar.startOfDay(for: now),
+                                     calendar: calendar)
+        return chooseSuggestion(gap: gap, candidates: candidates, history: history, now: now, calendar: calendar)
+    }
+
+    /// Builds a card for a meeting that has already been selected.
+    static func card(meeting: UpcomingMeeting,
+                     gap: TimeInterval,
+                     suggestion: BeforeMeetingSuggestion?) -> BeforeMeetingCard? {
         guard gap > 0 else { return nil }
-        let suggestion = chooseSuggestion(gap: gap, candidates: candidates, records: records, now: now)
         let gapShare = min(1, max(0, gap / lookahead))
         let suggestionShare = suggestion.map { min(gapShare, max(0, $0.typicalDuration / lookahead)) }
         return BeforeMeetingCard(
@@ -233,6 +326,27 @@ enum BeforeMeeting {
             suggestion: suggestion,
             suggestionShare: suggestionShare
         )
+    }
+
+    /// Builds the idle Focus card, or nil when no meeting is within 3 hours or
+    /// one is currently under way.
+    static func card(events: [CalendarEvent],
+                     candidates: [BeforeMeetingCandidate],
+                     records: [SessionRecord],
+                     now: Date,
+                     excludedCalendarIDs: Set<String> = [],
+                     calendar: Calendar = .current) -> BeforeMeetingCard? {
+        guard let meeting = nextMeeting(from: events,
+                                        now: now,
+                                        excludedCalendarIDs: excludedCalendarIDs,
+                                        lookahead: lookahead) else {
+            return nil
+        }
+        let gap = meeting.start.timeIntervalSince(now)
+        guard gap > 0 else { return nil }
+        let suggestion = chooseSuggestion(gap: gap, candidates: candidates, records: records,
+                                          now: now, calendar: calendar)
+        return card(meeting: meeting, gap: gap, suggestion: suggestion)
     }
 
     /// Quiet one-line warning for the existing session area during a session,
@@ -291,21 +405,5 @@ enum BeforeMeeting {
         let remainder = minutes % 60
         if remainder == 0 { return "\(hours) hr" }
         return "\(hours) hr \(remainder) min"
-    }
-
-    // MARK: - Past session grouping
-
-    private static func pastSessionLengthsByActivity(in records: [SessionRecord],
-                                                     now: Date) -> [String: [TimeInterval]] {
-        var totalsByActivityAndThread: [String: [UUID: TimeInterval]] = [:]
-        for record in records {
-            guard !record.workType.isBreak,
-                  record.workSeconds > 0,
-                  record.start <= record.end,
-                  record.end <= now else { continue }
-            let key = ContinuationPolicy.activityKey(name: record.name, workType: record.workType)
-            totalsByActivityAndThread[key, default: [:]][record.threadID, default: 0] += record.workSeconds
-        }
-        return totalsByActivityAndThread.mapValues { Array($0.values) }
     }
 }

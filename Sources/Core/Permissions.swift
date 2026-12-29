@@ -49,7 +49,7 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
             return "Reads only the kind of site in the front tab of confirmed browsers and discards the address immediately. Never reads page titles or page content."
         #endif
         case .calendar:
-            return "Reads upcoming event titles, times, status and availability in memory only to show free time before meetings. Never saves calendar details."
+            return "Reads upcoming event titles, times, status and availability in memory only to show free time before meetings. Saves only which calendars you turned off, by identifier, never names or events."
         case .microphone:
             return "Used only while you press the microphone button to dictate a session note."
         case .speechRecognition:

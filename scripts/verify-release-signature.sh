@@ -43,8 +43,27 @@ if [ -n "${DAYBOOK_EXPECTED_CERT_SHA1:-}" ]; then
 fi
 
 AUTHORITY="$(echo "${INFO}" | grep '^Authority=' | head -1 | sed 's/^Authority=//' || true)"
-ENTITLEMENTS="$(codesign -d --entitlements :- "${APP}" 2>/dev/null || true)"
-echo "${ENTITLEMENTS}" | grep -q '<key>com.apple.security.personal-information.calendars</key>' \
-  || fail "${APP} signature is missing com.apple.security.personal-information.calendars entitlement"
+python3 - "${APP}" <<'PY' || fail "${APP} failed calendar entitlement or Info.plist verification"
+import os, plistlib, subprocess, sys
+
+app = sys.argv[1]
+raw = subprocess.check_output(
+    ["codesign", "-d", "--entitlements", ":-", app],
+    stderr=subprocess.DEVNULL,
+)
+start = raw.find(b"<?xml")
+if start < 0:
+    sys.exit("missing XML entitlements plist in signature")
+ent = plistlib.loads(raw[start:])
+val = ent.get("com.apple.security.personal-information.calendars")
+if type(val) is not bool or val is not True:
+    sys.exit("com.apple.security.personal-information.calendars must be boolean true")
+plist_path = os.path.join(app, "Contents", "Info.plist")
+with open(plist_path, "rb") as fh:
+    info = plistlib.load(fh)
+desc = info.get("NSCalendarsFullAccessUsageDescription")
+if not isinstance(desc, str) or not desc.strip():
+    sys.exit("NSCalendarsFullAccessUsageDescription must be a non-empty string")
+PY
 echo "Verified persistent signature: ${AUTHORITY:-unknown}"
 echo "  ${DR_LINE}"

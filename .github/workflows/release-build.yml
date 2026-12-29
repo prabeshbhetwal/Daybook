@@ -57,7 +57,20 @@ jobs:
           ditto -x -k Daybook.zip "$RUNNER_TEMP/packed"
           DAYBOOK_PREBUILT_APP="$RUNNER_TEMP/packed/Daybook.app" ./build.sh --release
           cmp Daybook.app/Contents/Info.plist "$RUNNER_TEMP/packed/Daybook.app/Contents/Info.plist"
-          codesign -d --entitlements :- Daybook.app 2>/dev/null | grep -q '<key>com.apple.security.personal-information.calendars</key>'
+          python3 - Daybook.app <<'PY'
+          import os, plistlib, subprocess, sys
+          app = sys.argv[1]
+          raw = subprocess.check_output(["codesign", "-d", "--entitlements", ":-", app], stderr=subprocess.DEVNULL)
+          start = raw.find(b"<?xml")
+          assert start >= 0, "missing XML entitlements plist"
+          ent = plistlib.loads(raw[start:])
+          val = ent.get("com.apple.security.personal-information.calendars")
+          assert type(val) is bool and val is True, f"expected calendars entitlement true, got {val!r}"
+          with open(os.path.join(app, "Contents", "Info.plist"), "rb") as fh:
+              info = plistlib.load(fh)
+          desc = info.get("NSCalendarsFullAccessUsageDescription")
+          assert isinstance(desc, str) and desc.strip(), "missing NSCalendarsFullAccessUsageDescription"
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Daybook-release

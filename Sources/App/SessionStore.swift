@@ -95,6 +95,12 @@ final class SessionStore: ObservableObject {
     var agentActivity: AgentActivityModel?
     /// Optional memory-only calendar reader for free time before meetings.
     var calendarAccess: CalendarAccess?
+    /// Cached 60-day focus-session typical lengths, keyed by archive revision,
+    /// category catalog generation, local calendar day and time zone.
+    var beforeMeetingHistoryCache: (revision: Int, catalogue: Int, day: Date, timeZone: String, history: BeforeMeeting.TypicalHistory)?
+    /// Count of typical-history rebuilds (for verification that minute ticks and
+    /// meeting-less refreshes do not rescan history).
+    var beforeMeetingHistoryBuildCount = 0
     /// Idle Focus card for a meeting within 3 hours; nil otherwise or when calendar is off.
     @Published var beforeMeetingCard: BeforeMeetingCard?
     /// Quiet one-line warning shown in the existing session area from 5 minutes before a meeting.

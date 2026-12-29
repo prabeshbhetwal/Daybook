@@ -53,8 +53,9 @@ extension SettingsPrivacyDisclosure {
                     lead: "Memory only",
                     text: "Off by default. When you turn on Use my calendar, Daybook reads only event titles, "
                         + "start and end times, status and availability in memory to show free time before "
-                        + "meetings. Calendar titles, attendees and times are never written to disk, logs, "
-                        + "backups, Ask Daybook or AI prompts.")
+                        + "meetings. Daybook saves locally only which calendars were turned off, by an "
+                        + "identifier, never calendar names, event titles, attendees or times, and leaves "
+                        + "calendar preferences out of backups, logs, Ask Daybook and AI prompts.")
             ]
         )
     }
