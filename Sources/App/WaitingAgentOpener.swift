@@ -122,7 +122,7 @@ enum WaitingAgentOpener {
     private static func readExactProcessIdentity(pid: Int32) -> AgentProcessIdentity? {
         guard pid > 1 else { return nil }
         var info = proc_bsdinfo()
-        let expectedSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        let expectedSize = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, expectedSize) == expectedSize,
               info.pbi_uid == geteuid(),
               info.pbi_status != SZOMB else {

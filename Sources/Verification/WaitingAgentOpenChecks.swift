@@ -883,6 +883,16 @@ enum WaitingAgentOpenChecks: CheckSuite {
             }
         }
 
+        // Scenario C: unconnected/unavailable peer descriptor yields nil peer PID.
+        let unconnectedFD = socket(AF_UNIX, SOCK_STREAM, 0)
+        if unconnectedFD >= 0 {
+            defer { close(unconnectedFD) }
+            expect(AgentEventReceiver.peerPID(of: unconnectedFD) == nil,
+                   "unconnected socket must return nil peer PID", &problems)
+        }
+        expect(AgentEventReceiver.peerPID(of: -1) == nil,
+               "invalid socket descriptor must return nil peer PID", &problems)
+
         return problems
     }
 
@@ -890,6 +900,8 @@ enum WaitingAgentOpenChecks: CheckSuite {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return }
         defer { close(fd) }
+        var noSigPipe: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
@@ -913,6 +925,11 @@ enum WaitingAgentOpenChecks: CheckSuite {
             guard let base = raw.baseAddress else { return }
             _ = write(fd, base, raw.count)
         }
+        // Half-close writes to deliver EOF while keeping the kernel peer link alive
+        // until AgentEventReceiver accepts and queries LOCAL_PEERPID.
+        _ = shutdown(fd, SHUT_WR)
+        var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        _ = poll(&pfd, 1, 500)
     }
     #endif
 }

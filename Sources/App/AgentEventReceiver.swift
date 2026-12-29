@@ -218,6 +218,11 @@ final class AgentEventReceiver {
                 break
             }
 
+            // Capture kernel-verified sender PID immediately while connected (before a
+            // fast-closing client tears down the peer link), then verify peer UID and
+            // resolve its owning regular app off the main thread.
+            let kernelPeerPID = Self.peerPID(of: clientFD)
+
             // Enforce per-user peer UID check on macOS.
             var peerUID: uid_t = 0
             var peerGID: gid_t = 0
@@ -226,17 +231,15 @@ final class AgentEventReceiver {
                 continue
             }
 
-            // Capture kernel-verified sender PID while connected and resolve its
-            // owning regular app immediately on the receiver queue (off main thread).
-            let peerHost = Self.peerPID(of: clientFD).flatMap { hostResolver($0) }
+            let peerHost = kernelPeerPID.flatMap { hostResolver($0) }
             attachClient(clientFD, peerHost: peerHost)
         }
     }
 
-    private static func peerPID(of fd: Int32) -> Int32? {
+    static func peerPID(of fd: Int32) -> Int32? {
         var pid: pid_t = 0
         var len = socklen_t(MemoryLayout<pid_t>.size)
-        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) == 0, pid > 1 else {
+        guard fd >= 0, getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) == 0, pid > 1 else {
             return nil
         }
         return Int32(pid)
