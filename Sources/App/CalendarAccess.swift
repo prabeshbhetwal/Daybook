@@ -215,8 +215,8 @@ final class CalendarAccess: ObservableObject {
         startObservingIfNeeded()
         if changed {
             dropSnapshotAndBumpRequest(enabled: true)
-            onUpdated?()
             refreshIfNeeded(force: true)
+            onUpdated?()
         } else if cachedAt == nil {
             refreshIfNeeded(force: true)
         }
@@ -241,8 +241,10 @@ final class CalendarAccess: ObservableObject {
         }
         dropSnapshotAndBumpRequest(enabled: true)
         startObservingIfNeeded()
-        onUpdated?()
+        // The read is queued before listeners hear, here and below: Focus asks
+        // for a refresh when told, and would otherwise queue the same read twice.
         refreshIfNeeded(force: true)
+        onUpdated?()
     }
 
     /// Explicit opt-in prompt invoked only when turning on "Use my calendar" in Settings.
@@ -264,8 +266,8 @@ final class CalendarAccess: ObservableObject {
                 if latest.canReadEvents {
                     self.dropSnapshotAndBumpRequest(enabled: true)
                     self.startObservingIfNeeded()
-                    self.onUpdated?()
                     self.refreshIfNeeded(force: true)
+                    self.onUpdated?()
                 } else {
                     _ = self.clearCacheAndObserver(enabled: true)
                     self.onUpdated?()
@@ -285,8 +287,8 @@ final class CalendarAccess: ObservableObject {
             return
         }
         dropSnapshotAndBumpRequest(enabled: true)
-        onUpdated?()
         refreshIfNeeded(force: true)
+        onUpdated?()
     }
 
     /// Triggers an off-main-thread read only when calendar use is enabled,
@@ -307,7 +309,6 @@ final class CalendarAccess: ObservableObject {
         }
         if statusChanged {
             dropSnapshotAndBumpRequest(enabled: true)
-            onUpdated?()
         }
         startObservingIfNeeded()
         let moment = now()
@@ -344,6 +345,7 @@ final class CalendarAccess: ObservableObject {
                 self.onUpdated?()
             }
         }
+        if statusChanged { onUpdated?() }
     }
 
     private func isCacheFresh(at moment: Date) -> Bool {
