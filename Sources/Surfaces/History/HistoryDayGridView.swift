@@ -233,18 +233,19 @@ struct HistoryGridGeometry {
     let cellSize: CGFloat
     let gap: CGFloat
     var pitch: CGFloat { cellSize + gap }
-    var columns: Int { (block.leadingBlanks + block.cells.count + 6) / 7 }
-    var size: CGSize { CGSize(width: CGFloat(columns) * pitch, height: 7 * pitch) }
+    private var weekdays: Int { HistoryDayGridBuilder.weekdayLetters.count }
+    var columns: Int { (block.leadingBlanks + block.cells.count + weekdays - 1) / weekdays }
+    var size: CGSize { CGSize(width: CGFloat(columns) * pitch, height: CGFloat(weekdays) * pitch) }
 
     func target(for index: Int) -> CGRect {
         let slot = index + block.leadingBlanks
-        return CGRect(x: CGFloat(slot / 7) * pitch, y: CGFloat(slot % 7) * pitch,
+        return CGRect(x: CGFloat(slot / weekdays) * pitch, y: CGFloat(slot % weekdays) * pitch,
                       width: pitch, height: pitch)
     }
 
     func index(at point: CGPoint) -> Int? {
         guard CGRect(origin: .zero, size: size).contains(point) else { return nil }
-        let index = Int(point.x / pitch) * 7 + Int(point.y / pitch) - block.leadingBlanks
+        let index = Int(point.x / pitch) * weekdays + Int(point.y / pitch) - block.leadingBlanks
         return block.cells.indices.contains(index) ? index : nil
     }
 }
