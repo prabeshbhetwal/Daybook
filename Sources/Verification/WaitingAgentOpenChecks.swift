@@ -1234,13 +1234,14 @@ enum WaitingAgentOpenChecks: CheckSuite {
         }
 
         // Codex ending with a full queue: every thread must end on its own last
-        // word, closed or disconnected, with nothing about it arriving later.
+        // word, closed or disconnected, with nothing about it arriving later. Two
+        // hundred threads need several sends, which must share the half second.
         let burstCode = """
         import json
         def say(method, thread, **more):
             print(json.dumps({"method": method, "params": {"threadId": thread, **more}}), flush=True)
         for i in range(600):
-            say("turn/started", f"burst-{i % 6}", turn={"id": f"t-{i}"})
+            say("turn/started", f"burst-{i % 200}", turn={"id": f"t-{i}"})
         say("thread/closed", "burst-0")
         say("thread/closed", "burst-1")
         """
@@ -1255,16 +1256,17 @@ enum WaitingAgentOpenChecks: CheckSuite {
             burstProc.waitUntilExit()
             func lastWords() -> [AgentEventType?] {
                 lock.lock(); defer { lock.unlock() }
-                return (0..<6).map { n in receivedEvents.last { $0.sessionID == "burst-\(n)" }?.eventType }
+                let last = Dictionary(receivedEvents.map { ($0.sessionID, $0.eventType) }, uniquingKeysWith: { $1 })
+                return (0..<200).map { last["burst-\($0)"] }
             }
-            let expected: [AgentEventType?] = (0..<6).map { $0 < 2 ? .sessionEnded : .sourceDisconnected }
+            let expected: [AgentEventType?] = (0..<200).map { $0 < 2 ? .sessionEnded : .sourceDisconnected }
             let burstDeadline = Date().addingTimeInterval(3.0)
             while Date() < burstDeadline, lastWords() != expected {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.02))
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
             expect(burstProc.terminationStatus == 0 && lastWords() == expected,
-                   "a bridge closing with a full queue must report every thread's end, got \(lastWords()), code=\(burstProc.terminationStatus)",
+                   "a bridge closing with a full queue must report every thread's end, missing \(zip(lastWords(), expected).filter { $0 != $1 }.count) of 200, code=\(burstProc.terminationStatus)",
                    &problems)
         } catch {
             problems.append("failed to run codex bridge with a full queue: \(error)")
