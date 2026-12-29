@@ -890,7 +890,7 @@ enum FinishLineChecks: CheckSuite {
             store.dismissMorningIntention()
             expect(store.morningIntention == nil, "Dismiss should hide the morning reminder", &problems)
 
-            // Start failure (ending a standalone break against a read-only archive):
+            // Start failure (ending a standalone break while history is read-only):
             // keeps the reminder text and shows the app's usual error message.
             let roSuite = "fc-selftest-finishline-ro-\(UUID().uuidString)"
             guard let roDefaults = MemoryDefaults.suite(named: roSuite) else { return problems + ["could not create ro defaults"] }
@@ -902,8 +902,12 @@ enum FinishLineChecks: CheckSuite {
                 text: "Keep this reminder on failure",
                 forDay: CalendarDay(roClock.value, calendar: cal),
                 dismissed: false)
-            let roArchive = SessionArchive(directory: SelfTest.scratchDirectory(), calendar: cal,
+            let roDir = SelfTest.scratchDirectory()
+            try? FileManager.default.createDirectory(at: roDir, withIntermediateDirectories: true)
+            try? Data("not json".utf8).write(to: roDir.appendingPathComponent("sessions.json"))
+            let roArchive = SessionArchive(directory: roDir, calendar: cal,
                                            now: { roClock.value }, writeOverride: { _ in "Disk full." })
+            expect(roArchive.isReadOnly, "corrupt archive whose rewrite fails should enter read-only mode", &problems)
             let roEngine = SessionEngine(store: roPrefs, archive: roArchive, ownBundleID: FocusConstants.bundleIdentifier,
                                          schedulesDwell: false, now: { roClock.value })
             let roStore = SessionStore(engine: roEngine, schedulesTicker: false,
@@ -914,7 +918,7 @@ enum FinishLineChecks: CheckSuite {
             expect(roStore.isOnBreak, "standalone break should start before testing Start failure", &problems)
             roClock.advance(2 * 60)
             expect(!roStore.startMorningIntention(),
-                   "Start should fail when ending the active break cannot write to the archive", &problems)
+                   "Start should fail when ending the active break cannot write to read-only history", &problems)
             expect(roStore.morningIntention?.text == "Keep this reminder on failure",
                    "failed Start must keep the morning reminder text intact", &problems)
             expect(roStore.focusOperationFailure != nil,
