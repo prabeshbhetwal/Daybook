@@ -97,7 +97,7 @@ final class SessionStore: ObservableObject {
     var calendarAccess: CalendarAccess?
     /// Cached 60-day focus-session typical lengths, keyed by archive revision,
     /// category catalog generation, local calendar day and time zone.
-    var beforeMeetingHistoryCache: (revision: Int, catalogue: Int, day: Date, timeZone: String, history: BeforeMeeting.TypicalHistory)?
+    var beforeMeetingHistoryCache: (revision: Int, catalogue: UInt64, day: Date, timeZone: String, history: BeforeMeeting.TypicalHistory)?
     /// Count of typical-history rebuilds (for verification that minute ticks and
     /// meeting-less refreshes do not rescan history).
     var beforeMeetingHistoryBuildCount = 0
