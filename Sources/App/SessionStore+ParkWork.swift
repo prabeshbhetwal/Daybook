@@ -97,10 +97,11 @@ extension SessionStore {
         }
     }
 
-    /// Parked work shown in the idle card, excluding any record currently open
-    /// in the "Where were you?" field so the same session never shows twice.
-    var visibleParkedWork: [ParkedWorkItem] {
-        guard let editingID = parkDraft?.recordID else { return parkedWork }
+    /// Parked work shown in the idle card on `surface`, leaving out the record
+    /// whose "Where were you?" field is open there, so it never shows twice. A
+    /// field open somewhere else hides nothing here: that surface may be closed.
+    func visibleParkedWork(on surface: ParkCaptureSurface) -> [ParkedWorkItem] {
+        guard showsParkCapture(on: surface), let editingID = parkDraft?.recordID else { return parkedWork }
         return parkedWork.filter { $0.recordID != editingID }
     }
 
@@ -175,7 +176,7 @@ extension SessionStore {
         case .failed:
             let message = engine.awayDecisionError ?? "This session couldn't be saved. Try again."
             publishCorrectionError(message)
-            correctionRetry = .ending(threadID: origin.0, sessionStart: origin.1)
+            correctionRetry = .parking(threadID: origin.0, sessionStart: origin.1, surface: surface)
             refresh()
             return .failed(message)
         case .recorded(let record):

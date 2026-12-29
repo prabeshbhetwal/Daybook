@@ -14,6 +14,8 @@ enum SessionCorrectionRetry {
     case awayDecision(UserDecision, label: String?, reviewing: Bool, expectedID: UUID)
     case legacy(record: SessionRecord, decision: UserDecision, target: SessionRecord?)
     case ending(threadID: UUID, sessionStart: Date)
+    /// A Park whose session could not be saved: Retry parks it, it does not only stop it.
+    case parking(threadID: UUID, sessionStart: Date, surface: ParkCaptureSurface)
     case discarding(threadID: UUID, sessionStart: Date, resumeTracking: Bool)
     case longAway(LongAwayTransitionRequest, resumeTracking: Bool)
 
@@ -45,7 +47,7 @@ enum SessionCorrectionRetry {
             return transaction.removed.contains(record) && after.contains {
                 $0.legacyOriginalRecord == record && $0.decision == decision
             }
-        case .ending(let thread, let start):
+        case .ending(let thread, let start), .parking(let thread, let start, _):
             return transaction.before.threadID == thread && transaction.before.sessionStart == start
                 && transaction.before.kind != .idle && transaction.after.kind == .idle
                 && (transaction.operation == .endStretch || (transaction.operation == nil

@@ -300,17 +300,20 @@ enum ParkWorkChecks: CheckSuite {
                    "retried parked work mismatch: \(store.parkedWork)", &problems)
             f.engine.discard()
 
-            // 2. Session save itself refused: ordinary Stop failure & retry, park nothing.
+            // 2. Session save itself refused: nothing is parked, and Retry parks the session rather than only ending it.
+            var refuseArchive = true
             let failDir = SelfTest.scratchDirectory()
             defer { try? FileManager.default.removeItem(at: failDir) }
             let failArchive = SessionArchive(directory: failDir, now: { f.clock.value },
-                                             writeOverride: { _ in "Archive read-only" })
+                                             writeOverride: { _ in refuseArchive ? "Archive read-only" : nil })
             let failEngine = SessionEngine(store: PersistenceStore(defaults: f.defaults),
                                            archive: failArchive, ownBundleID: "fc.park.fail",
                                            schedulesDwell: false, now: { f.clock.value })
             let failStore = SessionStore(engine: failEngine, schedulesTicker: false,
+                                         metadataArchive: SessionMetadataArchive(directory: failDir),
                                          now: { f.clock.value }, frontmostApplication: { nil })
             failEngine.start(workType: .deepWork, intent: "Blocked stop")
+            let blockedID = failEngine.activeRecordID
             f.clock.advance(120)
             failStore.refresh()
             let stopFailed = failStore.parkRunningWork(on: .focus)
@@ -321,7 +324,26 @@ enum ParkWorkChecks: CheckSuite {
             expect(failEngine.state == .running && !failStore.isParkFieldOpen
                    && failStore.parkedWork.isEmpty && failStore.correctionError != nil
                    && failStore.canRetryCorrection,
-                   "refused session stop did not use ordinary Stop failure/retry or parked anyway", &problems)
+                   "refused session stop offered no retry or parked anyway", &problems)
+            refuseArchive = false
+            _ = failStore.retryLastCorrection()
+            expect(failEngine.state == .idle && failStore.parkedWork.map(\.recordID) == [blockedID],
+                   "Retry after a refused Park ended the session without parking it", &problems)
+
+            // 3. An ordinary Stop that is refused still leaves the app trip out, so coming back does not count it.
+            let tripDir = SelfTest.scratchDirectory()
+            defer { try? FileManager.default.removeItem(at: tripDir) }
+            let tripEngine = SessionEngine(store: PersistenceStore(defaults: f.defaults),
+                                           archive: SessionArchive(directory: tripDir, now: { f.clock.value },
+                                                                   writeOverride: { _ in "Archive read-only" }),
+                                           ownBundleID: "fc.park.trip", schedulesDwell: false, now: { f.clock.value })
+            tripEngine.start(workType: .deepWork, intent: "Coding", isAuto: true)
+            f.clock.advance(360)
+            tripEngine.tripUnderWay = { end in end.addingTimeInterval(-120) }
+            expect(!tripEngine.stop() && tripEngine.state == .running, "the refused Stop ended the session", &problems)
+            tripEngine.tripUnderWay = { _ in nil }
+            expect(tripEngine.elapsed == 240,
+                   "a refused Stop counted the app trip as work: \(tripEngine.elapsed)", &problems)
             return problems
         }
     }
@@ -409,11 +431,18 @@ enum ParkWorkChecks: CheckSuite {
                    && !f.store.showsParkCapture(on: .focus),
                    "floating ParkWorkPanel did not present on .panel", &problems)
 
+            // A field open elsewhere never hides the card here: that surface may be closed.
+            expect(f.store.visibleParkedWork(on: .focus).map(\.recordID) == [id]
+                   && f.store.visibleParkedWork(on: .popover).map(\.recordID) == [id],
+                   "a field open in the panel hid the parked card in Focus or the menu bar", &problems)
+
             // Focus takes over ownership of the single field -> floating panel must close immediately.
             f.store.moveParkField(to: .focus)
             expect(!panel.isPresented && !f.store.showsParkCapture(on: .panel)
                    && f.store.showsParkCapture(on: .focus),
                    "floating panel stayed open after Focus took over", &problems)
+            expect(f.store.visibleParkedWork(on: .focus).isEmpty,
+                   "the session being edited in Focus also showed as a card there", &problems)
             return problems
         }
     }
@@ -455,6 +484,17 @@ enum ParkWorkChecks: CheckSuite {
             }
             expect(r.store.parkedWork.first?.recordID == id,
                    "parked automatic session lost its parkedWork entry", &problems)
+
+            // Splitting it by hand waits too, and works again once it is no longer parked.
+            let cut = SplitAutomaticChecks.start.addingTimeInterval(1_800)
+            let tail = SplitTail(name: "Design", workType: .admin, source: .user, nameByApp: false)
+            expect(!r.store.splitSession(recordID: id, at: cut, tail: tail)
+                   && r.engine.archive.records.count == 1,
+                   "a parked session was split by hand", &problems)
+            if let item = r.store.parkedWork.first { _ = r.store.dismissParkedWork(item) }
+            expect(r.store.splitSession(recordID: id, at: cut, tail: tail)
+                   && r.engine.archive.records.count == 2,
+                   "a dismissed parked session could not be split by hand", &problems)
             return problems
         }
     }
@@ -587,7 +627,7 @@ enum ParkWorkChecks: CheckSuite {
                     let menu = metrics.width - 2 * (metrics.outerPadding + Tokens.Space.l)
                     for compact in [true, false] {
                         let budget = compact ? menu : 900.zoomed
-                        let card = VStack { ParkedWorkCard(store: f.store, compact: compact) }
+                        let card = VStack { ParkedWorkCard(store: f.store, surface: .focus, compact: compact) }
                             .environment(\.parkedWorkInitiallyExpanded, true)
                             .zoomRoot()
                         let size = NSHostingController(rootView: card).sizeThatFits(

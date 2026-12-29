@@ -115,13 +115,14 @@ private struct ParkWorkFieldBody: View {
 /// shows twice.
 struct ParkedWorkCard: View {
     @ObservedObject var store: SessionStore
+    let surface: ParkCaptureSurface
     let compact: Bool
     @State private var showingMore = false
     @State private var actionError: String?
     @Environment(\.parkedWorkInitiallyExpanded) private var initiallyExpanded
 
     var body: some View {
-        let items = store.visibleParkedWork
+        let items = store.visibleParkedWork(on: surface)
         if let primary = items.first {
             let rest = Array(items.dropFirst())
             VStack(alignment: .leading, spacing: Tokens.Space.s) {

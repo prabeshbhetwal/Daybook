@@ -273,6 +273,7 @@ extension SessionStore {
         case .awayDecision?: return "Retry saving the away answer"
         case .legacy?: return "Retry the away answer"
         case .ending?: return "Retry ending the session"
+        case .parking?: return "Retry parking the session"
         case .discarding?: return "Retry discarding the session"
         case .longAway?: return "Retry saving the long absence"
         case nil: return "Retry"

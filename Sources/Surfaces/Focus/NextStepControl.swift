@@ -4,11 +4,12 @@ import SwiftUI
 /// Neither showing a reminder nor entering the editor touches the Start field.
 struct FocusNextSteps: View {
     @ObservedObject var store: SessionStore
+    let surface: ParkCaptureSurface
     let compact: Bool
 
     var body: some View {
-        if store.isIdle, !store.automationWaits, !store.visibleParkedWork.isEmpty {
-            ParkedWorkCard(store: store, compact: compact)
+        if store.isIdle, !store.automationWaits, !store.visibleParkedWork(on: surface).isEmpty {
+            ParkedWorkCard(store: store, surface: surface, compact: compact)
         }
         if let record = store.nextStepPrompt {
             NextStepControl(store: store, recordID: record.id, title: record.workType.sessionTitle(named: record.name),

@@ -324,7 +324,7 @@ struct FocusHero: View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if asksAwayQuestion, !mode.showsOrdinaryControls { decisionBody }
             if store.showsParkCapture(on: .focus) { ParkWorkField(store: store, compact: false) }
-            if mode == .idle { FocusNextSteps(store: store, compact: false) }
+            if mode == .idle { FocusNextSteps(store: store, surface: .focus, compact: false) }
             stripWrapLines
             if let failure = store.focusOperationFailure {
                 FocusOperationFailure(store: store, failure: failure)
@@ -340,7 +340,7 @@ struct FocusHero: View {
         return (asksAwayQuestion && !composition.mode.showsOrdinaryControls)
             || store.showsParkCapture(on: .focus)
             || (composition.mode == .idle
-                && (store.nextStepPrompt != nil || store.focusNextStep != nil || !store.visibleParkedWork.isEmpty))
+                && (store.nextStepPrompt != nil || store.focusNextStep != nil || !store.visibleParkedWork(on: .focus).isEmpty))
             || detail(for: composition.mode, store: store, isStrip: true) != nil
             || showsAutomaticRow(composition, isStrip: true, naming: store.isNamingAutomaticSession)
             || store.focusOperationFailure != nil

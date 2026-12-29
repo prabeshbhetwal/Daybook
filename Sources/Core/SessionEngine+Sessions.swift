@@ -17,6 +17,13 @@ extension SessionEngine {
             totalPausedDuration += trip.duration
             addPausedSpan(trip.start, trip.end)
         }
+        // A refused Stop keeps the app trip out of the session, as leaving did.
+        // Only a refused Park puts it back: that session carries on untouched.
+        func unbankRefusedParkTrip() {
+            guard precomputed != nil else { return }
+            totalPausedDuration = savedPausedDuration
+            pausedSpans = savedPausedSpans
+        }
         let record = candidate.record
         let additions = (record.map { [$0] } ?? []) + (rest.map { [$0] } ?? [])
         let owned = awayDecisions.filter { $0.threadID == activeThreadID && $0.sessionStart == sessionStartDate }
@@ -51,8 +58,7 @@ extension SessionEngine {
             awayDecisionError = result.error
             guard result.didCommit else {
                 awayDecisions = before.awayDecisions ?? []
-                totalPausedDuration = savedPausedDuration
-                pausedSpans = savedPausedSpans
+                unbankRefusedParkTrip()
                 return false
             }
             correctionGeneration += 1
@@ -61,10 +67,7 @@ extension SessionEngine {
         } else if !additions.isEmpty, let error = archive.edit(adding: additions, allowsEviction: true) {
             awayDecisionError = error
             let recorded = additions.allSatisfy { archive.records.contains($0) }
-            if !recorded {
-                totalPausedDuration = savedPausedDuration
-                pausedSpans = savedPausedSpans
-            }
+            if !recorded { unbankRefusedParkTrip() }
             return recorded
         }
         // A rest refused earlier is retried with each stretch archived here.

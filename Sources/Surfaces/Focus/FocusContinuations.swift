@@ -78,13 +78,13 @@ struct FocusContinuations: View {
     var body: some View {
         let featured = store.focusNextStep
         let parked = store.isIdle && !store.automationWaits ? store.parkedWork : []
-        let visibleParked = store.isIdle && !store.automationWaits ? store.visibleParkedWork : []
+        let visibleParked = store.isIdle && !store.automationWaits ? store.visibleParkedWork(on: .popover) : []
         let rows = FocusContinuationSource.rows(
             threads: store.continuableThreads, quickStarts: store.quickStarts, limit: limit,
             featured: featured, parked: parked,
             excluding: isSwitching ? (store.activeIntent, store.activeWorkType) : nil)
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-            FocusNextSteps(store: store, compact: compact)
+            FocusNextSteps(store: store, surface: .popover, compact: compact)
             if !rows.isEmpty || (featured == nil && visibleParked.isEmpty) {
                 if featured != nil || !visibleParked.isEmpty || store.nextStepPrompt != nil {
                     Divider().padding(.vertical, Tokens.Space.xs)
