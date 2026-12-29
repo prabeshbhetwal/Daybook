@@ -54,6 +54,7 @@ final class SessionCommandState: ObservableObject {
         let mode: FocusSurfaceMode
         let isAway: Bool
         let isHandedOff: Bool
+        let canPark: Bool
         /// The hero's own question: is a Take a break control shown?
         let offersTakeBreak: Bool
         /// The reminder waiting for an answer, for its Later and Skip.
@@ -68,6 +69,7 @@ final class SessionCommandState: ObservableObject {
             mode = composition.mode
             isAway = store.isAway
             isHandedOff = store.isHandedOff
+            canPark = store.canPark
             offersTakeBreak = composition.offersTakeBreak
             pendingBreak = store.pendingBreakPrompt
             isPomodoroActive = store.isPomodoroActive
@@ -130,6 +132,8 @@ struct SessionCommands: Commands {
             Button("Step Away") { store.markAway() }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .stepAway))
                 .disabled(mode != .running || state.snapshot.isHandedOff)
+            Button("Park…") { store.beginParking(on: .focus) }
+                .disabled(!state.snapshot.canPark)
             // One item, like Pause and Resume: it ends the break it started.
             Button(isOnBreak ? "End Break" : "Take a Break") {
                 if store.isOnBreak { store.endBreak() } else { store.startBreak() }

@@ -67,7 +67,8 @@ extension SelfTest {
                 .syncAndSharing, .storyArrangeCards, .storyBriefing, .workPatternsEmpty, .historyRail,
                 .storyArrangeHeld, .storyGoalDetail, .storyAppDetail,
                 .storyDayMidday, .storyDayEvening, .dailyReviewPast, .dailyReviewSparse, .dailyReviewNarrow,
-                .projectHistoryDetail, .projectsEmpty, .projectSuggestions, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty
+                .projectHistoryDetail, .projectsEmpty, .projectSuggestions, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty,
+                .focusParking, .focusParked, .focusParkedMultiple
             ]
 
             expect(SnapshotScenario.allCases == required,

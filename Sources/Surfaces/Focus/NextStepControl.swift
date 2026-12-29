@@ -7,6 +7,9 @@ struct FocusNextSteps: View {
     let compact: Bool
 
     var body: some View {
+        if store.isIdle, !store.automationWaits, !store.parkedWork.isEmpty {
+            ParkedWorkCard(store: store, compact: compact)
+        }
         if let record = store.nextStepPrompt {
             NextStepControl(store: store, recordID: record.id, title: record.workType.sessionTitle(named: record.name),
                             prompt: true, compact: compact)
@@ -65,18 +68,21 @@ struct NextStepControl: View {
                 let layout = compact
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: Tokens.Space.xs))
                     : AnyLayout(HStackLayout(spacing: Tokens.Space.m))
+                let prefix = step.isParked ? "Parked" : "Next step"
                 let state = step.completedAt != nil ? " · Completed" : step.dismissed ? " · Dismissed" : ""
                 layout {
                     VStack(alignment: .leading, spacing: 2.zoomed) {
-                        Text(verbatim: "Next step · \(title)\(state)")
+                        Text(verbatim: "\(prefix) · \(title)\(state)")
                             .font(Tokens.Typography.label)
                             .foregroundStyle(StoryStyle.supportingInk)
                             .lineLimit(1)
-                        Text(verbatim: step.text)
-                            .font(Tokens.Typography.body)
-                            .lineLimit(isSession ? nil : 2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .privacySensitive()
+                        if step.hasText {
+                            Text(verbatim: step.text)
+                                .font(Tokens.Typography.body)
+                                .lineLimit(isSession ? nil : 2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .privacySensitive()
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     ChipFlow(spacing: Tokens.Space.m) {

@@ -266,6 +266,23 @@ extension SessionStore {
                 if firstError == nil { firstError = message }
             }
         }
+        if let draft = parkDraft, draft.sessionEnded {
+            let original = sessionMetadata(for: draft.recordID)?.nextStep
+            let normalized = ParkedWork.normalizedText(draft.text)
+            if original?.parkedAt == draft.parkedAt && original?.text == normalized {
+                cancelParking()
+            } else {
+                switch changeNextStep(.park(draft.text, at: draft.parkedAt), for: draft.recordID, expecting: original) {
+                case .saved:
+                    cancelParking()
+                case .failed(let message):
+                    failedCount += 1
+                    failedNextSteps += 1
+                    draft.error = message
+                    if firstError == nil { firstError = message }
+                }
+            }
+        }
         return QuitNoteSaveAttempt(
             allSaved: failedCount == 0,
             failedCount: failedCount,

@@ -1,0 +1,250 @@
+import SwiftUI
+
+private struct ParkedWorkInitiallyExpandedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var parkedWorkInitiallyExpanded: Bool {
+        get { self[ParkedWorkInitiallyExpandedKey.self] }
+        set { self[ParkedWorkInitiallyExpandedKey.self] = newValue }
+    }
+}
+
+/// One small field to save where you were when interrupted. Typing is optional:
+/// Return parks at the moment Park was pressed; Escape cancels and leaves the
+/// running session untouched.
+struct ParkWorkField: View {
+    @ObservedObject var store: SessionStore
+    var compact = false
+
+    var body: some View {
+        if let draft = store.parkDraft {
+            ParkWorkFieldBody(store: store, draft: draft, compact: compact)
+                .id(draft.recordID)
+        }
+    }
+}
+
+private struct ParkWorkFieldBody: View {
+    @ObservedObject var store: SessionStore
+    @ObservedObject var draft: ParkWorkDraft
+    let compact: Bool
+    @FocusState private var fieldFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            HStack(spacing: Tokens.Space.s) {
+                Text(verbatim: draft.sessionEnded ? "Save where you left off · \(draft.title)" : "Park · \(draft.title)")
+                    .font(Tokens.Typography.label)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .lineLimit(1)
+                if draft.sessionEnded {
+                    Text("Session ended at \(Tokens.timeOfDayOnly(draft.parkedAt))")
+                        .font(Tokens.Typography.caption)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .lineLimit(1)
+                }
+            }
+            let layout = compact
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: Tokens.Space.xs))
+                : AnyLayout(HStackLayout(spacing: Tokens.Space.s))
+            layout {
+                TextField("Where were you?", text: $draft.text)
+                    .textFieldStyle(.roundedBorder)
+                    .font(Tokens.Typography.body)
+                    .privacySensitive()
+                    .focused($fieldFocused)
+                    .frame(maxWidth: compact ? .infinity : 360.zoomed)
+                    .accessibilityLabel("Where were you?")
+                    .accessibilityHint("Optional. Return parks the session. Escape cancels.")
+                    .onSubmit { _ = store.confirmParking() }
+                    .submitScope()
+                    .onAppear {
+                        DispatchQueue.main.async {
+                            if store.isParking && !store.hasUnresolvedAwayDecision {
+                                fieldFocused = true
+                            }
+                        }
+                    }
+                HStack(spacing: Tokens.Space.s) {
+                    Button(draft.sessionEnded && draft.error != nil ? "Try Again" : "Park") {
+                        _ = store.confirmParking()
+                    }
+                    .buttonStyle(StoryActionStyle(tint: StoryStyle.ink(.blue)))
+                    .accessibilityLabel(draft.sessionEnded && draft.error != nil
+                        ? "Try saving parked work again" : "Park \(draft.title)")
+                    Button("Cancel") { store.cancelParking() }
+                        .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                        .accessibilityLabel(draft.sessionEnded ? "Close without saving note" : "Cancel parking")
+                }
+                .fixedSize()
+            }
+            if let error = draft.error {
+                Text(error)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(Tokens.Colour.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(compact ? Tokens.Space.s : Tokens.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(StoryStyle.well,
+                    in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
+            .strokeBorder(StoryStyle.line, lineWidth: 1))
+        .onExitCommand { store.cancelParking() }
+        .preference(key: OpenInlineFormKey.self,
+                    value: OpenInlineForm(name: "Park work", cancel: { store.cancelParking() }))
+        .announcesChanges(to: draft.error)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Park work")
+    }
+}
+
+/// Idle card showing the newest parked work — name, optional words, how long
+/// ago, and Resume — plus a small count that opens the rest when several are
+/// parked. Replaces the ordinary next-step row for parked sessions so nothing
+/// shows twice.
+struct ParkedWorkCard: View {
+    @ObservedObject var store: SessionStore
+    let compact: Bool
+    @State private var showingMore = false
+    @State private var actionError: String?
+    @Environment(\.parkedWorkInitiallyExpanded) private var initiallyExpanded
+
+    var body: some View {
+        let items = store.parkedWork
+        if let primary = items.first {
+            let rest = Array(items.dropFirst())
+            VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                parkedRow(primary, moreCount: rest.count)
+                if showingMore && !rest.isEmpty {
+                    Divider()
+                    VStack(alignment: .leading, spacing: Tokens.Space.s) {
+                        ForEach(rest) { item in
+                            parkedRow(item, moreCount: 0)
+                        }
+                    }
+                }
+                if let actionError {
+                    Text(actionError)
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(Tokens.Colour.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(compact ? Tokens.Space.s : Tokens.Space.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(StoryStyle.well,
+                        in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
+                .strokeBorder(StoryStyle.line, lineWidth: 1))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Parked work")
+            .announcesChanges(to: actionError)
+            .onAppear {
+                if initiallyExpanded && !rest.isEmpty { showingMore = true }
+            }
+            .onChange(of: rest.isEmpty) { _, empty in
+                if empty { showingMore = false }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func parkedRow(_ item: ParkedWorkItem, moreCount: Int) -> some View {
+        let offer = store.parkedWorkOffer(for: item.recordID)
+        let layout = compact
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Tokens.Space.xs))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: Tokens.Space.m))
+        layout {
+            HStack(alignment: .top, spacing: Tokens.Space.s) {
+                WorkTypeMark(workType: item.workType)
+                VStack(alignment: .leading, spacing: 2.zoomed) {
+                    HStack(spacing: Tokens.Space.xs) {
+                        ParkedRelativeTimeText(parkedAt: item.parkedAt, clock: store.clock, now: store.now)
+                        Spacer(minLength: Tokens.Space.xs)
+                        if moreCount > 0 {
+                            moreButton(count: moreCount)
+                        }
+                    }
+                    Text(verbatim: item.title)
+                        .font(Tokens.Typography.rowTitle)
+                        .lineLimit(1)
+                    if let words = item.stepText {
+                        Text(verbatim: words)
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(StoryStyle.supportingInk)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .privacySensitive()
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: Tokens.Space.s) {
+                Button("Resume") {
+                    actionError = nil
+                    if let offer {
+                        store.startFromNextStep(offer)
+                    } else {
+                        store.resumeParkedWork(item)
+                    }
+                }
+                .buttonStyle(StoryActionStyle(tint: StoryStyle.ink(.blue)))
+                .accessibilityLabel("Resume \(item.title)")
+                .accessibilityHint(offer?.action == .continueThread
+                    ? "Adds a stretch to the same session from now"
+                    : "Starts a new session from now")
+                .help(ContinuationPolicy.explanation)
+                IconButton(systemImage: "xmark",
+                           help: "Dismiss parked work",
+                           label: "Dismiss parked work for \(item.title)") {
+                    switch store.dismissParkedWork(item) {
+                    case .saved: actionError = nil
+                    case .failed(let message): actionError = message
+                    }
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    private func moreButton(count: Int) -> some View {
+        Button {
+            showingMore.toggle()
+        } label: {
+            HStack(spacing: 3.zoomed) {
+                Text("+\(count) more")
+                    .font(Tokens.Typography.caption)
+                Image(systemName: showingMore ? "chevron.up" : "chevron.down")
+                    .font(Tokens.Typography.caption)
+            }
+            .foregroundStyle(StoryStyle.supportingInk)
+            .padding(.horizontal, Tokens.Space.xs)
+            .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(StoryPressStyle(hovers: true, cornerRadius: Tokens.Radius.well))
+        .help(showingMore ? "Hide other parked work" : "Show \(count) more parked")
+        .accessibilityLabel(showingMore ? "Hide \(count) more parked" : "Show \(count) more parked")
+    }
+}
+
+/// Observes `SessionClockModel.storyMinute` so "how long ago" refreshes once a
+/// minute from the store's single ticker without adding a view timer.
+private struct ParkedRelativeTimeText: View {
+    let parkedAt: Date
+    @ObservedObject var clock: SessionClockModel
+    let now: () -> Date
+
+    var body: some View {
+        let _ = clock.storyMinute
+        let ago = Tokens.relative(parkedAt, from: now())
+        Text("Parked · \(ago)")
+            .font(Tokens.Typography.caption)
+            .foregroundStyle(StoryStyle.supportingInk)
+            .lineLimit(1)
+    }
+}

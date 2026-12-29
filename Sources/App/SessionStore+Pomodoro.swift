@@ -745,9 +745,9 @@ extension SessionStore {
         guard let pomo = pomodoroEngine.active, pomo.phase == .workOvertime else { return }
         pomodoroAutoBreakHeld = false
         if engine.store.pomodoroAutoStartBreak && canTakeBreak && !engine.isHandedOff {
-            // Nor does it start during a call: it would pause the session and
-            // speak over it. Take a break still works there.
-            guard hasRecentInput, !isInCall else {
+            // Nor does it start during a call or while the user is typing in
+            // the Park field: it would pause the session underneath them.
+            guard hasRecentInput, !isInCall, !isParking else {
                 pomodoroAutoBreakHeld = true
                 return
             }
@@ -766,7 +766,7 @@ extension SessionStore {
     private var hasRecentInput: Bool { presenceGate.latestQuiet < 60 }
 
     private func deliverPomodoroWorkDonePrompt(_ pomo: ActivePomodoro) {
-        guard hasRecentInput, !screenLocked, readDisplayAwake(), !isAwaitingPresence,
+        guard hasRecentInput, !screenLocked, readDisplayAwake(), !isAwaitingPresence, !isParking,
               !(engine.state == .running && engine.currentNonCountingStart != nil) else { return }
         if onPomodoroWorkDone?(pomo) == true {
             pomodoroEngine.markWorkDoneNoticed()

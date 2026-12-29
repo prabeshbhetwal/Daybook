@@ -18,6 +18,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// is published, and tells VoiceOver's claim on the chord apart from
     /// another app's.
     let hotKey = HotKeyMonitor()
+    let parkHotKey = HotKeyMonitor(id: 2, defaultShortcut: nil)
+    @MainActor private lazy var parkWorkPanel = ParkWorkPanel(store: store)
     private let powerMonitor = PowerSourceMonitor()
     /// The engine is restored here, not in `applicationDidFinishLaunching`:
     /// SwiftUI draws the menu-bar label first, which builds the store, and the
@@ -637,6 +639,21 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func parkFromHotKey() {
+        if store.hasUnresolvedAwayDecision {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.mainWindow.open(tab: .focus)
+                _ = self.awayPrompter.presentPendingDecision()
+            }
+            return
+        }
+        guard store.beginParking(on: .panel) else { return }
+        Task { @MainActor [weak self] in
+            self?.parkWorkPanel.show()
+        }
+    }
+
     override init() {
         self.engine = SessionEngine()
         super.init()
@@ -871,13 +888,21 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         hotKey.register(engine.store.globalShortcut) { [weak self] in
             self?.toggleSessionFromHotKey()
         }
+        parkHotKey.register(engine.store.parkGlobalShortcut) { [weak self] in
+            self?.parkFromHotKey()
+        }
         settings.applyGlobalShortcut = { [weak self] chord in self?.hotKey.apply(chord) ?? false }
+        settings.applyParkGlobalShortcut = { [weak self] chord in self?.parkHotKey.apply(chord) ?? false }
         ShortcutRecordingCoordinator.shared.onRecordingChanged = { [weak self] recording in
             self?.hotKey.setSuspended(recording)
+            self?.parkHotKey.setSuspended(recording)
         }
         hotKey.$status
             .receive(on: DispatchQueue.main)
             .assign(to: &settings.$globalShortcutStatus)
+        parkHotKey.$status
+            .receive(on: DispatchQueue.main)
+            .assign(to: &settings.$parkGlobalShortcutStatus)
     }
 
     /// What the store reports back once a session is running: undone automatic
@@ -1108,6 +1133,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         agentActivity.shutdown()
         monitor.stop()
         hotKey.unregister()
+        parkHotKey.unregister()
         appearanceObservation?.invalidate()
         appearanceObservation = nil
         if let osThemeObserver {

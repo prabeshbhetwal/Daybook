@@ -108,6 +108,7 @@ final class PersistenceStore {
         static let onboarded = "fc.onboarded"
         static let welcomeLeftAt = "fc.welcomeLeftAt"
         static let globalShortcut = "fc.globalShortcut"
+        static let parkGlobalShortcut = "fc.parkGlobalShortcut"
         static let appShortcuts = "fc.appShortcuts"
         static let skippedConfirmations = "fc.skippedConfirmations"
         static let nameSuggestionKept = "fc.nameSuggestionKept"
@@ -982,6 +983,19 @@ final class PersistenceStore {
         }
     }
 
+    /// Optional global shortcut to park running work from any app. Unset by default.
+    var parkGlobalShortcut: GlobalShortcut? {
+        get {
+            guard defaults.object(forKey: Key.parkGlobalShortcut) != nil else { return nil }
+            return decode(GlobalShortcutPreference.self, forKey: Key.parkGlobalShortcut)?.shortcut
+        }
+        set {
+            if let data = try? encoder.encode(GlobalShortcutPreference(shortcut: newValue)) {
+                defaults.set(data, forKey: Key.parkGlobalShortcut)
+            }
+        }
+    }
+
     /// Per-action overrides for Daybook's in-app window shortcuts. Missing
     /// entries use each action's default chord.
     var appShortcutOverrides: [String: AppShortcutBinding] {
@@ -1440,7 +1454,7 @@ final class PersistenceStore {
                     Key.retiredContinueWindow, Key.defaultWorkType, Key.menuBarShowsTime,
                     Key.showsMenuBarIcon, Key.dockIconMode, Key.nameCategoryKept,
                     Key.paceWindowDays, Key.suggestionWindowDays, Key.breakTiersDisabled,
-                    Key.quietFold, Key.looseGapBridge, Key.welcomeLeftAt, Key.globalShortcut, Key.appShortcuts, Key.skippedConfirmations,
+                    Key.quietFold, Key.looseGapBridge, Key.welcomeLeftAt, Key.globalShortcut, Key.parkGlobalShortcut, Key.appShortcuts, Key.skippedConfirmations,
                     Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupFolderBookmark, Key.backupLog,
                     Key.backupOfferPending, Key.loginOfferPending, Key.recentActivities, Key.onboarded,
                     Key.activePomodoro, Key.pomodoroPreset, Key.pomodoroCustom, Key.pomodoroCycleMode,

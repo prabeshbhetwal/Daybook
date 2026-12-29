@@ -108,7 +108,8 @@ extension SessionStore {
                 guard let completion = step.completedAt, periodCalendar.isDate(completion, inSameDayAs: day) else { continue }
                 completed.append(DailyReviewStep(recordID: record.id, sessionTitle: title, value: step, completion: index))
             }
-            if ids.contains(record.id), let step = metadata.nextStep, !step.dismissed, step.completedAt == nil {
+            if ids.contains(record.id), let step = metadata.nextStep, !step.dismissed,
+               step.completedAt == nil, step.hasText {
                 open.append(DailyReviewStep(recordID: record.id, sessionTitle: title, value: step))
             }
         }

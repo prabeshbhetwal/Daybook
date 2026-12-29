@@ -19,6 +19,7 @@ extension SettingsModel {
             skippedConfirmations = []
 
         case .keyboard:
+            setParkGlobalShortcut(nil)
             setGlobalShortcut(.standard)
             resetAllAppShortcuts()
 

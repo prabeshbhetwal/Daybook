@@ -1190,6 +1190,10 @@ final class SettingsModel: ObservableObject {
             globalShortcutMessage = reason
             return
         }
+        if let shortcut, shortcut == store.parkGlobalShortcut {
+            globalShortcutMessage = "\(shortcut.glyphs) is already used to park running work."
+            return
+        }
         if let shortcut, let apply = applyGlobalShortcut, !apply(shortcut) {
             let kept = store.globalShortcut.map { "\($0.glyphs) is kept." } ?? "The shortcut stays off."
             globalShortcutMessage = "\(shortcut.glyphs) is taken by another app. \(kept)"
@@ -1198,6 +1202,34 @@ final class SettingsModel: ObservableObject {
         if shortcut == nil { _ = applyGlobalShortcut?(nil) }
         globalShortcutMessage = nil
         write { store.globalShortcut = shortcut }
+    }
+
+    /// Whether the optional Park global shortcut is active.
+    @Published var parkGlobalShortcutStatus: HotKeyMonitor.Status = .off
+    @Published var parkGlobalShortcutMessage: String?
+    var applyParkGlobalShortcut: ((GlobalShortcut?) -> Bool)?
+
+    var parkGlobalShortcut: GlobalShortcut? { store.parkGlobalShortcut }
+
+    /// Records an optional global shortcut for parking running work, or nil
+    /// to turn it off. Unset by default.
+    func setParkGlobalShortcut(_ shortcut: GlobalShortcut?) {
+        if let shortcut, let reason = GlobalShortcut.refusal(modifiers: shortcut.modifiers) {
+            parkGlobalShortcutMessage = reason
+            return
+        }
+        if let shortcut, shortcut == store.globalShortcut {
+            parkGlobalShortcutMessage = "\(shortcut.glyphs) is already used to start or end a session."
+            return
+        }
+        if let shortcut, let apply = applyParkGlobalShortcut, !apply(shortcut) {
+            let kept = store.parkGlobalShortcut.map { "\($0.glyphs) is kept." } ?? "The shortcut stays off."
+            parkGlobalShortcutMessage = "\(shortcut.glyphs) is taken by another app. \(kept)"
+            return
+        }
+        if shortcut == nil { _ = applyParkGlobalShortcut?(nil) }
+        parkGlobalShortcutMessage = nil
+        write { store.parkGlobalShortcut = shortcut }
     }
 
     /// Registered, but macOS will not open the app at login until the user

@@ -146,6 +146,7 @@ extension SessionStore {
             // A rename in the session's card claims it; the Name row it left
             // open has nothing left to ask, and must not hold an update.
             if isNamingAutomaticSession && !isAutoSession { isNamingAutomaticSession = false }
+            reconcileParkDraftAfterRefresh()
             automaticActivityRecord = engine.activeAutomaticAction.map {
                 AutomaticActivityRecord(action: $0, resultingRecordID: engine.activeRecordID)
             }
@@ -305,7 +306,7 @@ extension SessionStore {
             }
             if minuteChanged && hasLiveTail { liveMinuteTick &+= 1 }
             if minuteChanged {
-                if dashboardVisible { clock.storyMinute = minute }
+                if dashboardVisible || !parkedWork.isEmpty { clock.storyMinute = minute }
                 if insightsVisible { refreshInsights() }
                 else if hasLiveTail { insightsRefreshPending = true }
             }
