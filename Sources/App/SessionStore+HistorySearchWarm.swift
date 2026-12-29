@@ -28,6 +28,10 @@ extension SessionStore {
     /// Reads the next few sessions and says where to go on from, nil at the end.
     /// Gathering the sessions is a slice of its own.
     func warmHistorySearchSlice(from index: Int) -> Int? {
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("search.warm")
+        defer { HistoryPerformance.end("search.warm", measurement) }
+        #endif
         let builds = historySearchIndexBuildCount
         let entries = historySearchEntries(HistorySearchIndex.Shape(workType: nil, everyStretch: false))
         guard historySearchIndexBuildCount == builds else { return 0 }

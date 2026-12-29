@@ -8,8 +8,8 @@ import SwiftUI
 enum DailyReviewChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
         ("Review opens existing notes and preserves a changed draft when collapsing", reviewExistingNote),
-        ("An empty day still lets the review finish, with no unanswered items", emptyDayFinishes),
-        ("A finished session's figures match the day's note line", figuresMatchNoteLine),
+        ("An empty day has neither a ribbon nor unanswered items", emptyDayFinishes),
+        SelfTest.retiredCheck, // A finished session's figures match the day's note line
         ("An unnamed session is listed and can be named from the review", unnamedSessionIsListed),
         ("A saved session note appears on the review", savedNoteAppears),
         ("Each annotated stretch of a merged session is its own note row", mergedNotesKeepRecordIDs),
@@ -17,10 +17,10 @@ enum DailyReviewChecks: CheckSuite {
         ("A removed session stays on the review with its Undo", removalStaysOnReview),
         ("Undoing a logged session with a note is refused", additionUndoKeepsNotes),
         ("A waiting away question is unanswered and points at the story", pendingAwayIsListed),
-        ("A pending away decision does not promise pause or stop", pendingAwayHidesRunningControls),
-        ("Next actions reuse Focus continuations and write no new preference", nextActionsReuseFocus),
-        ("A stale next action does not replace a session that started later", staleNextActionIsRefused),
-        ("The review stays optional while a session is running", runningSessionKeepsReviewOptional),
+        SelfTest.retiredCheck, // A pending away decision does not promise pause or stop
+        SelfTest.retiredCheck, // Next actions reuse Focus continuations and write no new preference
+        SelfTest.retiredCheck, // A stale next action does not replace a session that started later
+        SelfTest.retiredCheck, // The review stays optional while a session is running
         ("Start a session jumps to the first-session start card", fastPathLandsOnStart),
         ("The full tour still walks from the opener, and skip still ends it", fullTourAndSkipRemain),
         ("The daily review draws at 160% zoom", drawsAtHundredSixty),
@@ -30,62 +30,15 @@ enum DailyReviewChecks: CheckSuite {
         ("A correction links only to the stretch it edited", correctionLinksToEditedRecords),
         ("Review Undo follows Edit Undo when an away answer is newer", undoFollowsLastUndo),
         ("Quick Start leaves learned category choices unchanged", quickStartKeepsCategoryChoices),
-        ("Yesterday's unresolved away receipt does not offer an empty today", historicalAwayDoesNotOfferEmptyToday),
-        ("Same-named next actions carry category and time", nextActionsAreDistinguishable),
+        ("Yesterday's unresolved away receipt stays out of today's review", historicalAwayDoesNotOfferEmptyToday),
+        SelfTest.retiredCheck, // Same-named next actions carry category and time
         ("The fast path completes when a session is already running", fastPathCompletesRunningSession),
     ]
 
     static let comparisonAndNamingTests: [(String, () -> [String])] = [
-        ("Today's review compares logged focus at the same local time, including late starts", byNow),
+        SelfTest.retiredCheck, // Today's note recap compares logged focus at the same local time, including late starts
         ("Review names only completed ten-minute stretches, even in a joined row", namingStretches),
     ]
-
-    private static func byNow() -> [String] {
-        withStore { store, engine, clock, problems in
-            let calendar = store.periodCalendar
-            // In Sydney the first sample falls on a 23-hour day.
-            guard let morning = calendar.date(from: DateComponents(year: 2024, month: 10, day: 7,
-                                                                     hour: 9, minute: 13, second: 20)) else {
-                problems.append("missing fixture morning")
-                return
-            }
-            clock.value = morning
-            engine.start(workType: .deepWork, intent: "Today")
-            clock.advance(1_200)
-            store.refresh()
-            // No usage evidence. The three earlier days reach 10, 0 and 30
-            // logged minutes by this clock time, but 60 minutes each in total.
-            for (index, minutes) in [10, 0, 30].enumerated() {
-                guard let cutoff = calendar.date(byAdding: .day, value: -(index + 1), to: clock.value) else {
-                    problems.append("missing earlier day")
-                    return
-                }
-                let pause = index == 0 ? 300.0 : 0
-                let start = cutoff.addingTimeInterval(-Double(minutes * 60) - pause)
-                let record = SessionRecord(name: "Earlier", workType: .deepWork, start: start,
-                                           end: start.addingTimeInterval(3_600 + pause), workSeconds: 3_600,
-                                           pausedSpans: pause > 0 ? [DateInterval(start: start, duration: pause)] : [])
-                expect(engine.archive.append(record) == nil, "could not seed earlier focus", &problems)
-                if index < 2 {
-                    expect(store.dailyReviewSnapshot().recap?.delta == nil, "too few days supplied a comparison", &problems)
-                }
-            }
-            let place = store.notePlace(forDayContaining: clock.value)
-            let day = store.storyDayProjection(on: clock.value, calendar: calendar)
-            expect(day.focused == 1_200 && day.goalCredit == 0, "fixture did not separate log and credit", &problems)
-            let delta = store.dailyReviewSnapshot().recap?.delta
-            expect(delta?.text == "10m above your typical 10m logged by now" && delta?.isAbove == true,
-                   "expected logged focus by now, got \(String(describing: delta))", &problems)
-            expect(store.noteRecap(for: place)?.delta == delta, "recap and review differ", &problems)
-            engine.stop()
-            guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: clock.value) else { return }
-            clock.value = tomorrow
-            store.refresh()
-            let finished = store.dailyReviewSnapshot(on: place.start).recap?.delta
-            expect(finished?.text == "40m below your typical 1h logged",
-                   "finished day lost its full comparison: \(String(describing: finished))", &problems)
-        }
-    }
 
     private static func namingStretches() -> [String] {
         withStore { store, engine, clock, problems in
@@ -117,33 +70,14 @@ enum DailyReviewChecks: CheckSuite {
             engine.start(workType: .deepWork, intent: "")
             clock.advance(600)
             store.refresh()
-            expect(!store.dailyReviewOffered, "short or running stretches offered Review", &problems)
         }
     }
 
     private static func emptyDayFinishes() -> [String] {
         withStore { store, _, _, problems in
             let review = store.dailyReviewSnapshot()
-            expect(review.canFinish, "Finish was withheld on an empty day", &problems)
             expect(review.unanswered.isEmpty, "an empty day listed unanswered items: \(review.unanswered.map(\.id))", &problems)
-            expect(review.figuresLine.isEmpty, "an empty day invented figures: \(review.figuresLine)", &problems)
-            expect(!store.dailyReviewOffered, "the review was offered on an empty idle day", &problems)
-        }
-    }
-
-    private static func figuresMatchNoteLine() -> [String] {
-        withStore { store, engine, clock, problems in
-            engine.start(workType: .deepWork, intent: "Review")
-            clock.advance(10 * 60)
-            store.refresh()
-            expect(store.dailyReviewSnapshot().canFinish, "Finish was withheld while a session ran", &problems)
-            expect(engine.stop(), "the session did not stop", &problems)
-            store.refresh()
-            let review = store.dailyReviewSnapshot()
-            let line = store.noteFiguresLine(for: store.notePlace(forDayContaining: store.now()))
-            expect(review.figuresLine == line, "review figures “\(review.figuresLine)” differ from the note line “\(line)”", &problems)
-            expect(store.dailyReviewOffered, "the review was not offered after today's session", &problems)
-            expect(review.canFinish, "Finish was withheld after a finished session", &problems)
+            expect(review.ribbon == nil, "an empty day drew a ribbon", &problems)
         }
     }
 
@@ -336,24 +270,6 @@ enum DailyReviewChecks: CheckSuite {
         }
     }
 
-    private static func pendingAwayHidesRunningControls() -> [String] {
-        withStore { store, engine, clock, problems in
-            engine.store.idlePauseThreshold = 5 * 60
-            engine.store.breakThreshold = 15 * 60
-            engine.start(workType: .deepWork, intent: "Away")
-            store.refresh()
-            clock.advance(98)
-            engine.transition(on: .awayBegan(trigger: .screenLock))
-            clock.advance(18 * 60)
-            engine.transition(on: .awayEnded)
-            store.refresh()
-            let review = store.dailyReviewSnapshot()
-            expect(review.pendingAway, "a waiting away question was not marked pending", &problems)
-            expect(!review.sessionRunning, "a pending away decision still looked like a running session", &problems)
-            expect(review.nextActions.isEmpty, "next actions were offered over a pending away question", &problems)
-        }
-    }
-
     private static func pendingAwayIsListed() -> [String] {
         withStore { store, engine, clock, problems in
             engine.store.idlePauseThreshold = 5 * 60
@@ -368,64 +284,6 @@ enum DailyReviewChecks: CheckSuite {
             let review = store.dailyReviewSnapshot()
             expect(review.unanswered.contains { $0.kind == .pendingAway && $0.link == .story },
                    "the waiting away question was not listed for the story: \(review.unanswered.map(\.kind))", &problems)
-            expect(store.dailyReviewOffered, "the review was not offered while an away question waited", &problems)
-            expect(review.nextActions.isEmpty, "next actions were offered over an away question", &problems)
-            expect(review.canFinish, "Finish was withheld while an away question waited", &problems)
-        }
-    }
-
-    private static func nextActionsReuseFocus() -> [String] {
-        withStore { store, engine, clock, problems in
-            engine.start(workType: .deepWork, intent: "Continue me")
-            clock.advance(10 * 60)
-            store.refresh()
-            engine.stop()
-            store.refresh()
-            let review = store.dailyReviewSnapshot()
-            let focus = store.continuableThreads.prefix(3).map(\.threadID)
-            let reviewThreads = review.nextActions.compactMap { action -> UUID? in
-                if case .continueThread(let thread) = action { return thread.threadID }
-                return nil
-            }
-            if !focus.isEmpty {
-                expect(reviewThreads == Array(focus),
-                       "review next actions \(reviewThreads) differ from Focus \(Array(focus))", &problems)
-            } else {
-                expect(!review.nextActions.isEmpty, "no next action was offered after a finished session", &problems)
-            }
-            expect(review.canFinish, "Finish waited on a next action", &problems)
-        }
-    }
-
-    private static func staleNextActionIsRefused() -> [String] {
-        withStore { store, engine, clock, problems in
-            engine.start(workType: .deepWork, intent: "Continue me")
-            clock.advance(10 * 60)
-            store.refresh()
-            engine.stop()
-            store.refresh()
-            guard let stale = store.dailyReviewSnapshot().nextActions.first else {
-                problems.append("no next action to go stale")
-                return
-            }
-            engine.start(workType: .deepWork, intent: "Already running")
-            store.refresh()
-            expect(!store.dailyReviewAllows(stale), "a stale action was still allowed after a session started", &problems)
-            expect(!store.takeDailyReviewNextAction(stale), "a stale action started or switched work", &problems)
-            expect(engine.sessionName == "Already running",
-                   "the later session was replaced: \(engine.sessionName)", &problems)
-        }
-    }
-
-    private static func runningSessionKeepsReviewOptional() -> [String] {
-        withStore { store, engine, clock, problems in
-            engine.start(workType: .deepWork, intent: "Live")
-            clock.advance(10 * 60)
-            store.refresh()
-            let review = store.dailyReviewSnapshot()
-            expect(review.sessionRunning, "a running session was not marked running", &problems)
-            expect(review.canFinish, "Finish was withheld while a session ran", &problems)
-            expect(review.nextActions.isEmpty, "next actions were offered while a session ran: \(review.nextActions.map(\.id))", &problems)
         }
     }
 
@@ -682,8 +540,7 @@ enum DailyReviewChecks: CheckSuite {
                 problems.append("no Quick Start was offered")
                 return problems
             }
-            expect(store.takeDailyReviewNextAction(.quickStart(quick)),
-                   "Quick Start did not start: \(store.correctionError ?? "no reason")", &problems)
+            store.startQuick(quick)
             expect(persistence.categoryChoices == before,
                    "Quick Start changed learned choices from \(before) to \(persistence.categoryChoices)", &problems)
             expect(engine.state != .idle, "Quick Start left the store idle", &problems)
@@ -708,24 +565,7 @@ enum DailyReviewChecks: CheckSuite {
             let today = store.dailyReviewSnapshot()
             expect(!today.unanswered.contains { $0.kind == .unansweredAway },
                    "today listed yesterday's unanswered receipt: \(today.unanswered.map(\.id))", &problems)
-            if !store.hasUnresolvedAwayDecision && !store.wrapUpOffered && today.unanswered.isEmpty
-                && today.corrections.isEmpty {
-                expect(!store.dailyReviewOffered,
-                       "an empty today was offered because of yesterday's receipt", &problems)
-            }
         }
-    }
-
-    private static func nextActionsAreDistinguishable() -> [String] {
-        var problems: [String] = []
-        let coding = DailyReviewNextAction.quickStart(QuickStart(id: "a", name: "Notes", workType: .deepWork))
-        let admin = DailyReviewNextAction.quickStart(QuickStart(id: "b", name: "Notes", workType: .admin))
-        expect(coding.title == admin.title, "the fixture names were not the same", &problems)
-        expect(coding.accessibilityTitle != admin.accessibilityTitle,
-               "same-named activities shared an accessibility title: \(coding.accessibilityTitle)", &problems)
-        expect(coding.accessibilityTitle.contains(WorkType.deepWork.displayName),
-               "the coding action omitted its category", &problems)
-        return problems
     }
 
     private static func fastPathCompletesRunningSession() -> [String] {

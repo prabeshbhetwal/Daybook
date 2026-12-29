@@ -185,17 +185,30 @@ enum StoryStyle {
 /// the chrome's History and Insights, "Show all visits", "Undo", "Retry" —
 /// where before half of them were AppKit's borderless text button and half
 /// were this, two vocabularies for one kind of thing.
+private struct RailEditingCardsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// A card keeps its reading appearance while its controls are disabled for editing.
+    var railEditingCards: Bool {
+        get { self[RailEditingCardsKey.self] }
+        set { self[RailEditingCardsKey.self] = newValue }
+    }
+}
+
 struct StoryLinkStyle: ButtonStyle {
     var tint: Color = StoryStyle.action
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.railEditingCards) private var editingCards
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Tokens.Typography.label)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(enabled ? AnyShapeStyle(tint) : AnyShapeStyle(.secondary)) // ink: quiet, a disabled control
+            .foregroundStyle(enabled || editingCards ? AnyShapeStyle(tint) : AnyShapeStyle(.secondary)) // ink: quiet, a disabled control
             .padding(.horizontal, Tokens.Space.s)
             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
             .contentShape(Rectangle())
@@ -223,6 +236,7 @@ struct StoryPressStyle: ButtonStyle {
     var cornerRadius: CGFloat? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.railEditingCards) private var editingCards
 
     func makeBody(configuration: Configuration) -> some View {
         let radius = cornerRadius ?? Tokens.Radius.control
@@ -234,7 +248,7 @@ struct StoryPressStyle: ButtonStyle {
             }
         }
         .contentShape(.focusEffect, RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.45)
+        .opacity(enabled || editingCards ? (configuration.isPressed ? 0.6 : 1) : 0.45)
         .scaleEffect(enabled && configuration.isPressed && !reduceMotion ? 0.985 : 1)
         .animation(Tokens.Motion.animation(configuration.isPressed ? Tokens.Motion.press
                                                                    : Tokens.Motion.release,

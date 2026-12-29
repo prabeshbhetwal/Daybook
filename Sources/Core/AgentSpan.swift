@@ -40,6 +40,15 @@ struct AgentSpan: Codable, Equatable {
 /// The Agent lane's arithmetic. Pure; the engine records the spans, and goals
 /// and views read them through here.
 enum AgentLane {
+    /// Recorded agent work clipped to a display interval, with overlapping
+    /// observations drawn only once. Pass the record's counted lane here.
+    static func intervals(_ spans: [AgentSpan], in bounds: DateInterval) -> [DateInterval] {
+        merged(spans.compactMap { span in
+            span.clipped(from: bounds.start, to: bounds.end)
+                .map { DateInterval(start: $0.start, end: $0.end) }
+        })
+    }
+
     /// `spans` cut to `bounds` and clear of `paused`: the lane only where the
     /// session counted. A pause moved back over an agent's run (the long-away
     /// cap) takes that run out of the lane with it.

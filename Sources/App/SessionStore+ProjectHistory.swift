@@ -1,6 +1,6 @@
 import Foundation
 
-/// Read models the project-history sheet draws. Views never open the archive.
+/// Read models for the Projects page.
 struct ProjectHistorySnapshot: Equatable {
     var projects: [ProjectHistoryProject]
     var selectedProjectID: UUID?
@@ -18,6 +18,11 @@ struct ProjectHistorySnapshot: Equatable {
     var canUndo: Bool
     var isReadOnly: Bool
     var selectedProjectArchived: Bool
+    var cards: [UUID: ProjectHistoryCard] = [:]
+    var offers: [ProjectHistoryOffer] = []
+    var addedSuggestedProject: UUID?
+    var undoSteps: [ProjectHistoryUndo] = []
+    var weekStart: Date? = nil
 }
 
 extension SessionStore {
@@ -70,6 +75,15 @@ extension SessionStore {
             foldedNames: cached.folded
         ).filter { selectedProjectID == nil || $0.projectID == selectedProjectID }
 
+        let projects = archive.projects
+        let moment = now()
+        let calendar = periodCalendar
+        let cards = Dictionary(projects.lazy
+            .filter { selectedProjectID == nil || $0.id == selectedProjectID }
+            .map { project in
+                let records = (ownedByProject[project.id] ?? []).compactMap { recordsByID[$0] }
+                return (project.id, ProjectHistoryCard(records: records, now: moment, calendar: calendar))
+            }, uniquingKeysWith: { first, _ in first })
         return ProjectHistorySnapshot(
             projects: archive.projects,
             selectedProjectID: selectedProjectID,
@@ -84,11 +98,42 @@ extension SessionStore {
             saveFailure: archive.lastWriteError,
             integrityFailure: archive.integrityFailure,
             undoTitle: archive.undoTitle,
-            canUndo: archive.document.lastUndo != nil,
+            canUndo: archive.undoTitle != nil,
             isReadOnly: archive.isReadOnly,
-            selectedProjectArchived: selectedProjectID.flatMap { archive.project(id: $0)?.archived } ?? false
+            selectedProjectArchived: selectedProjectID.flatMap { archive.project(id: $0)?.archived } ?? false,
+            cards: cards,
+            offers: selectedProjectID == nil ? projectOffers(unassigned: unassigned, projects: projects) : [],
+            addedSuggestedProject: archive.document.addedSuggestedProject,
+            undoSteps: archive.undoSteps,
+            weekStart: ProjectHistoryCard.weekStart(at: moment, calendar: calendar)
         )
     }
+
+    private func projectOffers(unassigned: [ProjectHistorySessionFact],
+                               projects: [ProjectHistoryProject]) -> [ProjectHistoryOffer] {
+        let intervals = AgentHistory.bounds(scope: .quarter, now: now(), calendar: periodCalendar)
+            .map { agentActivity?.archive.intervals(in: $0) ?? [] } ?? []
+        return ProjectHistoryOffer.suggestions(sessions: unassigned,
+                                               toolNames: ProjectHistoryOffer.toolNames(in: intervals),
+                                               projects: projects)
+    }
+
+    func addSuggestedProject(_ suggestion: ProjectHistoryOffer) -> Bool {
+        let latest = projectHistorySnapshot(selectedProjectID: nil)
+        guard let offer = latest.offers.first(where: { $0.id == suggestion.id }),
+              !latest.isReadOnly, latest.integrityFailure == nil else { return false }
+        let sessions = latest.unassigned.filter { ProjectHistoryText.folded($0.name) == offer.id }
+        let saved = projectHistoryArchive.addSuggestedProject(name: offer.name, sessions: sessions)
+        objectWillChange.send()
+        return saved
+    }
+
+    var projectHistoryRevisions: [Int] {
+        [engine.archive.revision, metadataArchive.revision, projectHistoryArchive.revision,
+         agentActivity?.archive.revision ?? -1]
+    }
+
+    var projectHistoryWeekStart: Date { ProjectHistoryCard.weekStart(at: now(), calendar: periodCalendar) }
 
     @discardableResult
     func createProject(named name: String) -> ProjectHistoryProject? {
@@ -233,6 +278,10 @@ extension SessionStore {
 
     @discardableResult
     func undoProjectHistory() -> Bool {
+        if let undone = projectHistoryArchive.undoSuggestedProject() {
+            objectWillChange.send()
+            return undone
+        }
         guard let undo = projectHistoryArchive.document.lastUndo else { return false }
         let ok = projectHistoryArchive.applyUndo(undo)
         objectWillChange.send()

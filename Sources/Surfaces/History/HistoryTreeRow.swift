@@ -24,6 +24,10 @@ struct HistoryTreeRow: View {
     private var today: Date { store.now() }
 
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("row.body")
+        let _ = HistoryPerformance.count(isOpen ? "row.open.body" : "row.closed.body")
+        #endif
         // Only the unfolded day needs a full Story. Today's projection is intentionally uncached.
         let projection = isOpen && row.place.level == .day ? store.storyDayProjection(on: row.place.start) : nil
         VStack(alignment: .leading, spacing: 0) {
@@ -218,7 +222,7 @@ struct HistoryTreeRow: View {
                 // The dashboard's own day, for this date: the same headline, the
                 // same timeline, the same cards.
                 ProjectedDayStoryColumn(store: store, projection: projection,
-                                        context: .main, isHistory: true)
+                                        context: .main, isHistory: true, onReview: navigation.openDayReview)
                     .environment(\.pickedSessionThread, pickedThread)
                     .padding(.vertical, Tokens.Space.m)
                     .padding(.leading, Tokens.Space.s)

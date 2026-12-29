@@ -51,6 +51,9 @@ struct HistoryJournalRail: View {
     @Environment(\.focusInterfaceDensity) private var density
 
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("rail.body")
+        #endif
         let scope = self.scope
         if store.historyFilter.isActive, !scope.isSession {
             // The tree's open day or period is hidden behind the results;
@@ -163,6 +166,9 @@ struct HistoryPeriodRail: View {
     }
 
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("periodRail.body")
+        #endif
         let calendar = SessionStore.historyCalendar
         let top = store.historyTop()
         let read = Self.reading(for: place, top: top, calendar: calendar)
@@ -382,6 +388,9 @@ struct HistorySessionRail: View {
     @Environment(\.openSessionReport) private var openSessionReport
 
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("sessionRail.body")
+        #endif
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
             if store.historyFilter.isActive {
                 Button {

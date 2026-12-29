@@ -47,8 +47,6 @@ enum ReviewNoteStoreEdgeChecks: CheckSuite {
                    "the facts say \(facts?.lines ?? []), not 2 sessions", &problems)
             expect(facts?.observations.contains("Focus ran as 3 stretches averaging 40m") == true,
                    "the observations are \(facts?.observations ?? [])", &problems)
-            let line = f.store.noteFiguresLine(for: sunday)
-            expect(line == "2h focus · 2 sessions\n0m towards 4h goal", "the figures line says “\(line)”", &problems)
         }
     }
 
@@ -57,7 +55,7 @@ enum ReviewNoteStoreEdgeChecks: CheckSuite {
     private static func doneAfterMidnight() -> [String] {
         AskLookupChecks.withFixture { f, problems in
             let tuesday = f.store.notePlace(forDayContaining: moment(f, back: 1, 12))
-            expect(f.store.yesterdayNotePlace() == tuesday, "the notice is for \(String(describing: f.store.yesterdayNotePlace()))",
+            expect(f.store.todayCardReading()?.yesterday == tuesday, "the notice is for \(String(describing: f.store.todayCardReading()?.yesterday))",
                    &problems)
             f.engine.start(workType: .deepWork, intent: "Review")
             f.clock.advance(30 * 60)
@@ -68,8 +66,8 @@ enum ReviewNoteStoreEdgeChecks: CheckSuite {
             f.store.dismissYesterdayNote(tuesday)
             expect(f.store.engine.store.yesterdayNoteDismissedDay == tuesday.start,
                    "Done recorded \(String(describing: f.store.engine.store.yesterdayNoteDismissedDay)), not Tuesday", &problems)
-            expect(f.store.yesterdayNotePlace() == wednesday,
-                   "the new day's offer is \(String(describing: f.store.yesterdayNotePlace()))", &problems)
+            expect(f.store.todayCardReading()?.yesterday == wednesday,
+                   "the new day's offer is \(String(describing: f.store.todayCardReading()?.yesterday))", &problems)
         }
     }
 

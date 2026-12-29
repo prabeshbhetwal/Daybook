@@ -231,6 +231,10 @@ extension SessionStore {
     }
 
     func refreshInsights() {
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("scope.insights")
+        defer { HistoryPerformance.end("scope.insights", measurement) }
+        #endif
         guard let usage else {
             insightDaySurface = .empty(range: .day)
             insightWeekSurface = .empty(range: .week)

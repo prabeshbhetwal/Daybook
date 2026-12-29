@@ -257,9 +257,8 @@ Daybook keeps these measures apart and names each one on screen:
   permissions always open Settings for you to change directly.
 - Every answer lists where it came from, and each source opens that place in
   the app.
-- The same on-device AI writes short review notes about your days (Yesterday,
-  and Wrap up today), suggests names for unnamed sessions, and helps History's
-  search understand unusual questions. Nothing is sent anywhere to do it, and
+- The same on-device AI writes short review notes in History, suggests names for unnamed sessions,
+  and helps History search understand unusual questions. Nothing is sent anywhere to do it, and
   Settings can turn it off.
 
 ### Breaks that fit how you work
@@ -297,13 +296,13 @@ Daybook keeps these measures apart and names each one on screen:
 
 ### Review a day and plan the next one
 
-- Choose **Review Today**, beside the date, to resolve uncertain activity or
-  revisit a correction.
+- Choose **Review Day**, beside the date, to compare that day with a usual day,
+  record accomplishments, and answer anything still open.
   Save the next step on a completed session. Continue it within one hour of
   stopping, or start a new session later. The gap stays outside your session.
 - Open the focus total for the calculation and the sessions behind it.
-  **Today’s briefing**, at the top of the side panel, recalls yesterday and your
-  best focus hours. It works without Apple Intelligence.
+  The side panel shows **Yesterday** early in the day and **Your day so far**
+  in the evening when you have recorded focus.
 - **Projects** connects sessions across days. **Insights** charts your focus by
   day, category, hour and weekday, how long you focus before a pause, and what a
   five-working-day experiment changed.

@@ -24,6 +24,17 @@ enum StoryRailFigures {
                 HelpEntry("How many", count)]
     }
 
+    static func streakDayLabel(_ day: Date, met: Bool, minimum: TimeInterval,
+                               currentFocus: TimeInterval? = nil) -> String {
+        let date = Tokens.dayLabel(day)
+        let target = Tokens.preciseDuration(minimum)
+        if let currentFocus {
+            let state = met ? "Earned" : "Still open"
+            return "Today, \(date) · \(state) · \(Tokens.preciseDuration(currentFocus)) of \(target) minimum"
+        }
+        return "\(date) · \(met ? "Met" : "Under") \(target) minimum"
+    }
+
     struct MacRows: Equatable {
         /// The goal's own figure: app use that counted as focus.
         let duringFocus: Int

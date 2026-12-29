@@ -71,7 +71,7 @@ extension SelfTest {
                "the run reports the literal days that bound it", &problems)
 
         let awards = Awards.all(from: facts, calendar: calendar)
-        expect(awards.count == 6, "six awards are offered", &problems)
+        expect(awards.count == 11, "five records and medals plus six hour tiers are offered, got \(awards.count)", &problems)
         expect(Set(awards.map(\.id)).count == awards.count, "each award has its own identity", &problems)
         expect(awards.first(where: { $0.id == "steady-focus" })?.isEarned == true,
                "ten half-hour days earn the milestone", &problems)

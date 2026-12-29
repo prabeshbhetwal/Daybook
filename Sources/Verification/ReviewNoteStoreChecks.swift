@@ -17,22 +17,20 @@ enum ReviewNoteStoreChecks: CheckSuite {
         ("Today and this week are current, so their notes wait for a request", currentPeriods),
         ("A period still running or cut short is not compared with the whole one before it", partialPeriodsNotCompared),
         ("The Yesterday notice is offered once per day until dismissed", yesterdayOffer),
-        ("Yesterday's figures line is right when History has never been open", figuresLineWithoutHistory),
-        ("Wrap up today is offered only when today has a session and none is running", wrapUpOffer),
-        ("A day's, a week's and the Yesterday line's goal figures use the store's goal and the day's goal credit", goalLines),
-        ("Yesterday's factual recap is offered when on-device notes are unusable, and Wrap up today is not",
+        SelfTest.retiredCheck, // Yesterday's figures line is right when History has never been open
+        SelfTest.retiredCheck, // Wrap up today is offered only when today has a session and none is running
+        ("A day's and a week's note facts use the store's goal and the day's goal credit", goalLines),
+        ("Yesterday's ribbon works with or without on-device AI",
          recapOfferedWithoutNotes),
-        ("Dismissing yesterday's recap, an empty day and a date rollover still hold when notes are unusable",
-         recapDismissalEmptyAndRollover),
+        SelfTest.retiredCheck, // Dismissing yesterday's recap, an empty day and a date rollover still hold when notes are unusable
         ("Changing the Agent at work rule rebuilds yesterday's recap and its goal figures",
          recapFollowsAgentGoalRule),
         ("A usage correction to yesterday rebuilds the recap, and today's live use does not",
          recapFollowsYesterdayUsage),
         ("Renaming an overnight running session rebuilds yesterday's recap with the new name",
          recapFollowsOvernightRename),
-        ("Yesterday's offer reuses one projection for the figures, the recap and the prose facts",
-         offerReusesOneProjection),
-        ("An in-place rename rebuilds Yesterday's prose from the offer's new facts",
+        SelfTest.retiredCheck, // Yesterday's offer reuses one projection for the figures, the recap and the prose facts
+        ("An in-place rename refreshes a History note's facts",
          proseFollowsRenamedFacts),
         ("A cross-midnight overlay leaves yesterday's usage stamp still until idle rolls it back",
          yesterdayStampIgnoresAdvancingOverlay),
@@ -194,10 +192,10 @@ enum ReviewNoteStoreChecks: CheckSuite {
     private static func yesterdayOffer() -> [String] {
         AskLookupChecks.withFixture { f, problems in
             let tuesday = f.store.notePlace(forDayContaining: moment(f, back: 1, 12))
-            expect(f.store.yesterdayNotePlace() == tuesday, "yesterday's offer is \(String(describing: f.store.yesterdayNotePlace()))",
+            expect(f.store.todayCardReading()?.yesterday == tuesday, "yesterday's offer is \(String(describing: f.store.todayCardReading()?.yesterday))",
                    &problems)
             f.store.dismissYesterdayNote(tuesday)
-            expect(f.store.yesterdayNotePlace() == nil, "the offer came back after Done", &problems)
+            expect(f.store.todayCardReading()?.yesterday == nil, "the offer came back after Done", &problems)
 
             // Wednesday gets a session; on Thursday it is the new yesterday.
             f.engine.start(workType: .deepWork, intent: "Review")
@@ -205,49 +203,9 @@ enum ReviewNoteStoreChecks: CheckSuite {
             expect(f.engine.stop(), "the session did not stop", &problems)
             let wednesday = f.store.notePlace(forDayContaining: f.clock.value)
             f.clock.value = f.calendar.date(byAdding: .day, value: 1, to: f.clock.value)!
-            expect(f.store.yesterdayNotePlace() == wednesday, "the next day's offer is \(String(describing: f.store.yesterdayNotePlace()))",
+            expect(f.store.todayCardReading()?.yesterday == wednesday, "the next day's offer is \(String(describing: f.store.todayCardReading()?.yesterday))",
                    &problems)
 
-            // A day with only a recorded break has no note to offer.
-            let lunch = f.calendar.date(bySettingHour: 8, minute: 0, second: 0, of: f.clock.value)!
-            let rest = SessionRecord(name: "Lunch", workType: .breakTime, start: lunch,
-                                     end: lunch.addingTimeInterval(30 * 60), workSeconds: 1_800)
-            expect(f.engine.archive.append(rest) == nil, "the break was not saved", &problems)
-            f.clock.value = f.calendar.date(byAdding: .day, value: 1, to: f.clock.value)!
-            expect(f.store.yesterdayNotePlace() == nil, "a break-only day is offered", &problems)
-        }
-    }
-
-    /// The Story is the only thing open, so History has not refreshed: the
-    /// line must come from the day itself.
-    private static func figuresLineWithoutHistory() -> [String] {
-        AskLookupChecks.withFixture { f, problems in
-            let tuesday = f.store.notePlace(forDayContaining: moment(f, back: 1, 12))
-            let line = f.store.noteFiguresLine(for: tuesday)
-            // The goal has a line of its own under the figures.
-            expect(line == "1h 30m focus · 1 session\n1h towards 4h goal", "the line says “\(line)”", &problems)
-            f.store.setReviewVisible(true)
-            let summary = f.store.historySummary(for: tuesday)
-            expect(line.hasPrefix("\(DurationText.compact(summary.focused)) focus · \(summary.sessions) session\n"),
-                   "the line “\(line)” differs from History's \(summary.focused)s over \(summary.sessions)", &problems)
-        }
-    }
-
-    private static func wrapUpOffer() -> [String] {
-        AskLookupChecks.withFixture { f, problems in
-            expect(!f.store.wrapUpOffered, "Wrap up is offered with no session today", &problems)
-            f.engine.start(workType: .deepWork, intent: "Review")
-            f.clock.advance(10 * 60)
-            expect(!f.store.wrapUpOffered, "Wrap up is offered while a session runs", &problems)
-            expect(f.engine.stop(), "the session did not stop", &problems)
-            expect(f.store.wrapUpOffered, "Wrap up is not offered after today's session", &problems)
-            f.engine.start(workType: .deepWork, intent: "Review")
-            f.clock.advance(10 * 60)
-            expect(!f.store.wrapUpOffered, "Wrap up is offered while a second session runs", &problems)
-            expect(f.engine.stop(), "the second session did not stop", &problems)
-            expect(f.store.wrapUpOffered, "Wrap up is not offered after the second session", &problems)
-            f.clock.value = f.calendar.date(byAdding: .day, value: 1, to: f.clock.value)!
-            expect(!f.store.wrapUpOffered, "Wrap up is offered on a day with no session", &problems)
         }
     }
 
@@ -266,8 +224,6 @@ enum ReviewNoteStoreChecks: CheckSuite {
             let weekMet = f.store.noteFacts(for: week)?.observations ?? []
             expect(weekMet.contains("Goal met on 1 of 2 days with focus"),
                    "a 1h goal, met on Tuesday only, says \(weekMet)", &problems)
-            let metLine = f.store.noteFiguresLine(for: tuesday)
-            expect(metLine == "1h 30m focus · 1 session\nGoal met", "the Yesterday line at a 1h goal says “\(metLine)”", &problems)
 
             // 1h 30m is Tuesday's focus, not its credit: a goal set there is missed.
             f.engine.store.dailyGoal = 5_400
@@ -276,9 +232,6 @@ enum ReviewNoteStoreChecks: CheckSuite {
             let weekMissed = f.store.noteFacts(for: week)?.observations ?? []
             expect(weekMissed.contains("Goal met on 0 of 2 days with focus"),
                    "a 1h 30m goal, met on no day, says \(weekMissed)", &problems)
-            let missedLine = f.store.noteFiguresLine(for: tuesday)
-            expect(missedLine == "1h 30m focus · 1 session\n1h towards 1h 30m goal",
-                   "the Yesterday line at a 1h 30m goal says “\(missedLine)”", &problems)
         }
     }
 
@@ -287,51 +240,12 @@ enum ReviewNoteStoreChecks: CheckSuite {
     private static func recapOfferedWithoutNotes() -> [String] {
         AskLookupChecks.withFixture { f, problems in
             let tuesday = f.store.notePlace(forDayContaining: moment(f, back: 1, 12))
-            let offers = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
-            expect(offers.yesterday == tuesday, "unusable notes hid yesterday: \(String(describing: offers.yesterday))",
-                   &problems)
-            expect(offers.yesterdayFigures.hasPrefix("1h 30m focus · 1 session"),
-                   "the unusable-notes figures line says “\(offers.yesterdayFigures)”", &problems)
-            expect(offers.yesterdayRecap != nil, "unusable notes left yesterday without a recap", &problems)
-            expect(offers.yesterdayRecap == f.store.noteRecap(for: tuesday),
-                   "the offered recap differs from the day's own figures", &problems)
-
-            f.engine.start(workType: .deepWork, intent: "Review")
-            f.clock.advance(10 * 60)
-            expect(f.engine.stop(), "the session did not stop", &problems)
-            let usable = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: true) }
-            expect(usable.yesterday == tuesday, "usable notes dropped yesterday: \(String(describing: usable.yesterday))",
-                   &problems)
-        }
-    }
-
-    /// Dismissal, a day with no focus session, and midnight still decide the
-    /// recap when the model cannot write.
-    private static func recapDismissalEmptyAndRollover() -> [String] {
-        AskLookupChecks.withFixture { f, problems in
-            func offers() -> TodayNoteOffers {
-                MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
-            }
-            let tuesday = f.store.notePlace(forDayContaining: moment(f, back: 1, 12))
-            expect(offers().yesterday == tuesday, "the recap is for \(String(describing: offers().yesterday))",
-                   &problems)
-            f.store.dismissYesterdayNote(tuesday)
-            expect(offers().yesterday == nil, "the recap came back after Done", &problems)
-
-            f.engine.start(workType: .deepWork, intent: "Review")
-            f.clock.advance(30 * 60)
-            expect(f.engine.stop(), "the session did not stop", &problems)
-            let wednesday = f.store.notePlace(forDayContaining: f.clock.value)
-            f.clock.value = f.calendar.date(byAdding: .day, value: 1, to: f.clock.value)!
-            expect(offers().yesterday == wednesday, "the next day's recap is \(String(describing: offers().yesterday))",
-                   &problems)
-
-            let lunch = f.calendar.date(bySettingHour: 8, minute: 0, second: 0, of: f.clock.value)!
-            let rest = SessionRecord(name: "Lunch", workType: .breakTime, start: lunch,
-                                     end: lunch.addingTimeInterval(30 * 60), workSeconds: 1_800)
-            expect(f.engine.archive.append(rest) == nil, "the break was not saved", &problems)
-            f.clock.value = f.calendar.date(byAdding: .day, value: 1, to: f.clock.value)!
-            expect(offers().yesterday == nil, "a break-only day offered a recap", &problems)
+            f.engine.store.useAppleIntelligence = false
+            let factual = f.store.todayCardReading()
+            expect(factual?.yesterday == tuesday && factual?.ribbon != nil,
+                   "turning off AI hid yesterday's ribbon", &problems)
+            f.engine.store.useAppleIntelligence = true
+            expect(f.store.todayCardReading() == factual, "AI changed the factual card", &problems)
         }
     }
 
@@ -347,34 +261,11 @@ enum ReviewNoteStoreChecks: CheckSuite {
             expect(f.engine.archive.append(agent) == nil, "the agent session was not saved", &problems)
             f.engine.store.dailyGoal = 5_400
             f.engine.store.agentQuietPolicy = .trackSeparately
-            func cause() -> TodayNoteOffers.Cause {
-                MainActor.assumeIsolated { TodayNoteOffers.cause(store: f.store, usable: false) }
-            }
-            func offers() -> TodayNoteOffers {
-                MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
-            }
-            let separate = cause()
-            let separateLine = offers().yesterdayFigures
-            let separateCredit = f.store.storyDayProjection(on: f.store.notePlace(forDayContaining: start).start,
-                                                            calendar: f.calendar).goalCredit
+            let separate = f.store.todayCardReading()?.goal
             f.engine.store.agentQuietPolicy = .countAsWork
-            expect(cause() != separate, "changing Agent at work left the offer cause as it was", &problems)
-            let countedLine = offers().yesterdayFigures
-            let countedCredit = f.store.storyDayProjection(on: f.store.notePlace(forDayContaining: start).start,
-                                                           calendar: f.calendar).goalCredit
-            expect(countedCredit != separateCredit,
-                   "the fixture's goal credit did not move with the rule: \(separateCredit) then \(countedCredit)",
-                   &problems)
-            expect(separateLine.contains("towards 1h 30m goal"),
-                   "with agent time left out, yesterday's line is “\(separateLine)”", &problems)
-            expect(countedLine.contains("Goal met"),
-                   "with agent time counted, yesterday's line is “\(countedLine)”", &problems)
-            expect(countedLine != separateLine,
-                   "yesterday's figures stayed “\(countedLine)” after the rule changed", &problems)
-            expect(offers().yesterdayFacts == nil, "unusable notes still built prose facts", &problems)
-            let prose = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: true) }
-            expect(prose.yesterdayFacts == nil,
-                   "countAsWork still offered Yesterday prose from hands-on wording", &problems)
+            let counted = f.store.todayCardReading()?.goal
+            expect(separate?.achieved == 3_600 && counted?.achieved == 7_200,
+                   "credit did not move with the Agent at work rule: \(String(describing: separate)) then \(String(describing: counted))", &problems)
         }
     }
 
@@ -383,26 +274,20 @@ enum ReviewNoteStoreChecks: CheckSuite {
     private static func recapFollowsYesterdayUsage() -> [String] {
         AskLookupChecks.withFixture { f, problems in
             guard let usage = f.store.usage else { problems.append("the fixture has no app use"); return }
-            func cause() -> TodayNoteOffers.Cause {
-                MainActor.assumeIsolated { TodayNoteOffers.cause(store: f.store, usable: false) }
-            }
-            func offers() -> TodayNoteOffers {
-                MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
-            }
+            func cause() -> TodayCardReading.Cause { TodayCardReading.cause(store: f.store) }
             let before = cause()
             let recorded = AppUsageSession(bundleID: "com.example.editor", appName: "Editor",
                                            start: moment(f, back: 1, 16), end: moment(f, back: 1, 16, 30))
             expect(usage.record(recorded), "yesterday's extra app use was not saved", &problems)
             expect(cause() != before, "a write to yesterday left the offer cause as it was", &problems)
-            let withEditor = offers().yesterdayRecap?.apps.map(\.name) ?? []
-            expect(withEditor.contains("Editor"), "the recap apps are \(withEditor)", &problems)
+            let withEditor = f.store.todayCardReading()?.ribbon?.span.end
+            expect(withEditor == recorded.end, "yesterday's ribbon did not reach the new app use", &problems)
 
             var shortened = recorded
             shortened.end = moment(f, back: 1, 16, 10)
             expect(usage.checkpoint(shortened), "the idle correction was not saved", &problems)
-            let corrected = offers()
-            let editor = corrected.yesterdayRecap?.apps.first { $0.name == "Editor" }?.worked
-            expect(editor == 600, "the recap kept Editor at \(String(describing: editor)) after the cutoff", &problems)
+            let corrected = f.store.todayCardReading()?.ribbon?.span.end
+            expect(corrected == shortened.end, "yesterday's ribbon did not shorten after the cutoff", &problems)
 
             let afterYesterday = cause()
             let todayUse = AppUsageSession(bundleID: "com.example.editor", appName: "Editor",
@@ -421,12 +306,10 @@ enum ReviewNoteStoreChecks: CheckSuite {
                    &problems)
             f.clock.value = f.calendar.date(byAdding: .day, value: 1, to: f.calendar.startOfDay(for: f.clock.value))!
             f.clock.advance(30 * 60)
-            func cause() -> TodayNoteOffers.Cause {
-                MainActor.assumeIsolated { TodayNoteOffers.cause(store: f.store, usable: false) }
-            }
+            func cause() -> TodayCardReading.Cause { TodayCardReading.cause(store: f.store) }
             let before = cause()
             let archive = f.store.noteEvidence.sessions
-            guard let live = f.store.storyDayProjection(on: before.today.span.start, calendar: f.calendar)
+            guard let live = f.store.storyDayProjection(on: f.store.selectedDay, calendar: f.calendar)
                     .sessions.compactMap({ entry -> DaySession? in
                         if case .session(let session) = entry, session.isRunning { return session }
                         return nil
@@ -438,58 +321,30 @@ enum ReviewNoteStoreChecks: CheckSuite {
             expect(f.store.noteEvidence.sessions == archive,
                    "the overnight rename moved the archive revision, so this proves nothing", &problems)
             expect(cause() != before, "the overnight rename left the offer cause as it was", &problems)
-            let names = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: false) }
-                .yesterdayRecap?.sessions.map(\.name) ?? []
+            let names = f.store.todayCardReading()?.ribbon?.segments.map(\.title) ?? []
             expect(names.contains("Dawn shift"), "yesterday's recap still says \(names)", &problems)
         }
     }
 
-    /// The offer's figures, recap and facts come from one yesterday reading.
-    private static func offerReusesOneProjection() -> [String] {
-        AskLookupChecks.withFixture { f, problems in
-            let offer = f.store.yesterdayOffer(includeFacts: true)
-            expect(offer != nil, "yesterday had no offer", &problems)
-            guard let offer else { return }
-            expect(offer.figures == f.store.noteFiguresLine(for: offer.place),
-                   "the offer figures “\(offer.figures)” differ from the day's line", &problems)
-            expect(offer.recap == f.store.noteRecap(for: offer.place),
-                   "the offer recap differs from the day's recap", &problems)
-            expect(offer.facts == f.store.noteFacts(for: offer.place),
-                   "the offer facts differ from the day's facts", &problems)
-            let held = MainActor.assumeIsolated { TodayNoteOffers(store: f.store, usable: true) }
-            expect(held.yesterdayFacts == offer.facts, "Today's offer dropped the precomputed facts", &problems)
-            expect(held.yesterdayEvidence == offer.evidence, "Today's offer dropped the evidence held with those facts",
-                   &problems)
-        }
-    }
-
-    /// Prepared facts must move with the offer. Reusing the previous facts
-    /// after a rename would leave the old paragraph beside the new figures.
+    /// A History note is written again when a renamed session changes its facts.
     private static func proseFollowsRenamedFacts() -> [String] {
         ReviewNoteWriterChecks.withWriter { f, writer, model, problems in
             writer.responder = model.answer(ReviewNoteWriterChecks.plain)
-            var offers = TodayNoteOffers(store: f.store, usable: true)
-            guard let place = offers.yesterday, let first = offers.yesterdayFacts else {
-                problems.append("yesterday had no prose facts")
-                return
-            }
-            writer.request(place, requested: false, facts: first)
+            let place = ReviewNoteWriterChecks.day(f, back: 1)
+            let first = f.store.noteFacts(for: place)
+            writer.request(place, requested: false)
             expect(ReviewNoteWriterChecks.settle(writer, place), "the first note never settled", &problems)
             guard let parser = ReviewNoteWriterChecks.session(on: place, f) else {
                 problems.append("yesterday has no session to rename")
                 return
             }
             expect(f.store.renameSession(parser, to: "Lexer"), "the rename was refused", &problems)
-            writer.request(place, requested: false, facts: first)
-            expect(model.calls == 1, "reusing the old facts wrote the note again after \(model.calls) calls", &problems)
-
-            offers = TodayNoteOffers(store: f.store, usable: true)
-            expect(offers.yesterdayFacts != first, "the rebuilt offer kept the pre-rename facts", &problems)
-            expect(offers.yesterdayFacts?.text.contains("Lexer") == true,
-                   "the rebuilt facts say \(offers.yesterdayFacts?.text ?? "none")", &problems)
-            writer.request(place, requested: false, facts: offers.yesterdayFacts)
+            let revised = f.store.noteFacts(for: place)
+            expect(revised != first && revised?.text.contains("Lexer") == true,
+                   "the rebuilt History facts say \(revised?.text ?? "none")", &problems)
+            writer.request(place, requested: false)
             expect(ReviewNoteWriterChecks.settle(writer, place) && model.calls == 2
-                   && model.facts.last == offers.yesterdayFacts,
+                   && model.facts.last == revised,
                    "the writer was not given the renamed facts after \(model.calls) calls", &problems)
         }
     }

@@ -21,6 +21,7 @@ final class SessionStore: ObservableObject {
     lazy var categoryCorrections = CorrectionsStore(directory: engine.archive.dataDirectoryURL)
     /// Optional project history beside the session archive. One archive per store.
     lazy var projectHistoryArchive = ProjectHistoryArchive(directory: engine.archive.dataDirectoryURL, now: now)
+    let dayReadingCache = DayReadingCache()
     /// What personal sync must remember about sessions that are gone.
     lazy var sharingMemory = SharingMemory(directory: engine.archive.dataDirectoryURL)
     /// Sessions the last import removed, which its Undo can still put back. Read from the receipt once.
@@ -116,6 +117,7 @@ final class SessionStore: ObservableObject {
     /// Today's goals as last written to the day's snapshot, so the snapshot is
     /// rewritten only when the goals change.
     var goalSnapshotToday: (key: String, items: [DailyGoalItem])?
+    var awardClosingGoalDay: Date?
     /// Whether yesterday was a perfect day, kept so the rail's per-second redraws do
     /// not read the recorded results; cleared when results are written.
     var yesterdayPerfectCache: (day: String, dailyGoal: TimeInterval, evidence: EvidenceRevision, agentGoalRule: AgentGoalRule, runningStart: Date?, perfect: Bool)?
@@ -429,8 +431,10 @@ final class SessionStore: ObservableObject {
                       agentGoalRule: AgentGoalRule, streakMinimum: TimeInterval,
                       goalItems: [DailyGoalItem], goalResults: [String: [DailyGoalResult]],
                       appPurposeGeneration: UInt64, historyAppNamesCount: Int,
-                      minute: Int, live: LiveSessionKey,
+                      minute: Int, live: LiveSessionKey, includingRunning: Bool, calendar: Calendar,
                       facts: AwardFacts, goalAwards: [Award])?
+    lazy var earnedAwardArchive = AwardArchive(directory: engine.archive.dataDirectoryURL, now: now())
+    var awardObservation: AwardObservation?
     /// A day's holes before its away answers split them, from the last time
     /// its story was built: a piece of one is named by the whole hole.
     var storyHoles: [Date: [DateInterval]] = [:]
@@ -532,6 +536,8 @@ final class SessionStore: ObservableObject {
     /// bypass this bounded cache.
     var storyProjectionCache: [StoryDayProjectionCacheKey: StoryDayProjection] = [:]
     var storyProjectionCacheOrder: [StoryDayProjectionCacheKey] = []
+    let agentTimelineCache = StoryAgentTimelineCache()
+    var agentTimelineArchiveRevision = -1
     var reviewVisible = false
     var reviewRefreshPending = true
     /// Marks a ticker-only Review update: patch the current live day instead
@@ -633,6 +639,7 @@ final class SessionStore: ObservableObject {
     /// Periodic heartbeat from the existing 1 Hz ticker so single-app stretches
     /// and auto-pause timeouts evaluate without waiting for an app switch.
     var onAutomationHeartbeat: (() -> Void)?
+    var onRewardHeartbeat: (() -> Void)?
 
     // Internal for SessionStore+Dashboard.swift; views still never touch this.
     let engine: SessionEngine

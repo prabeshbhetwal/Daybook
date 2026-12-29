@@ -72,6 +72,13 @@ struct ProjectHistoryAccomplishment: Codable, Equatable, Identifiable {
     }
 }
 
+/// A user-written accomplishment scoped to a local calendar day.
+struct DayReviewAccomplishment: Codable, Equatable, Identifiable {
+    let id: UUID
+    let day: String
+    let title: String
+}
+
 /// A name-match offer. Accepting assigns; dismissing hides this pair until
 /// Undo. Neither writes session history.
 struct ProjectHistorySuggestion: Equatable, Identifiable {
@@ -217,6 +224,7 @@ enum ProjectHistoryUndo: Codable, Equatable {
     case deletedWork(ProjectHistoryWorkItem)
     case deletedNote(ProjectHistoryNote)
     case deletedAccomplishment(ProjectHistoryAccomplishment)
+    case changedDayAccomplishment(original: DayReviewAccomplishment, replacement: DayReviewAccomplishment?, index: Int)
 
     var title: String {
         switch self {
@@ -226,6 +234,8 @@ enum ProjectHistoryUndo: Codable, Equatable {
         case .deletedWork: return "Undo work removal"
         case .deletedNote: return "Undo note removal"
         case .deletedAccomplishment: return "Undo accomplishment removal"
+        case .changedDayAccomplishment(_, let replacement, _):
+            return replacement == nil ? "Undo accomplishment removal" : "Undo accomplishment edit"
         }
     }
 
@@ -245,6 +255,7 @@ enum ProjectHistoryUndo: Codable, Equatable {
             return note.projectID == projectID
         case .deletedAccomplishment(let item):
             return item.projectID == projectID
+        case .changedDayAccomplishment: return false
         }
     }
 }

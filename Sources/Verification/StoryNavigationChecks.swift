@@ -29,6 +29,11 @@ enum StoryNavigationChecks {
             if navigation.reviewSelectedDate != yesterday {
                 failures.append("Jump to date did not open the day: \(String(describing: navigation.reviewSelectedDate))")
             }
+            navigation.openSheet(.dailyReview)
+            if navigation.dayReviewDate != yesterday || store.selectedDay != storyDay {
+                failures.append("The Day Review command should keep History's selected day and leave Today alone")
+            }
+            navigation.closeSheet()
             if let thread = store.journalThreads(on: yesterday, only: nil).first {
                 navigation.selectHistory(session: thread, on: yesterday)
                 if navigation.historySession?.thread != thread { failures.append("picking a session did not select it") }

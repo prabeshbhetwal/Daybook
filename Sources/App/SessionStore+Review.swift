@@ -52,6 +52,10 @@ extension SessionStore {
     }
 
     private func rebuildReview(period requestedPeriod: TrackingPeriod?, rebuildingHistory: Bool) {
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("review.rebuild")
+        defer { HistoryPerformance.end("review.rebuild", measurement) }
+        #endif
         // Consume requests before publication. A synchronous observer may queue
         // a new mutation while these values publish; never erase that request
         // at the end of the rebuild.

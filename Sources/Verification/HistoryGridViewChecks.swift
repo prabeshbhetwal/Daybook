@@ -86,6 +86,9 @@ enum HistoryGridViewChecks: CheckSuite {
         expect(seven == [0..<6, 6..<12], "room for seven still puts six in a row, got \(seven)", &problems)
         let four = rows(4 * 100 + 3 * 14)
         expect(four == [0..<4, 4..<8, 8..<12], "room for four gives three rows of four, got \(four)", &problems)
+        let zoomed = HistoryDayGridView.rows(blockWidths: [79.8, 79.8, 121.8, 79.8],
+                                            fitting: 420, gap: 14 * 1.4, mostPerRow: 6)
+        expect(zoomed == [0..<4], "the fitted row at 140% must not wrap into the legend, got \(zoomed)", &problems)
         let narrow = rows(50)
         expect(narrow == (0..<12).map { $0..<($0 + 1) },
                "a width under one block gives one block per row, got \(narrow)", &problems)

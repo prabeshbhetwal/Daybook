@@ -502,11 +502,14 @@ extension SessionStore {
         // this feature exists for. Every few seconds is enough for a
         // countdown shown in minutes, and keeps the archive walk off 1 Hz.
         if tick % SessionStore.breakCheckSeconds == 0 { refreshBreak() }
-        if tick % SessionStore.automationHeartbeatSeconds == 0 { keepHoldForWorkAppInFront() }
-        if tick % SessionStore.automationHeartbeatSeconds == 0,
-           engine.store.usesFocusDetector,
-           tracker?.currentBundleID != nil || (engine.state == .paused(reason: .manual) && engine.activeIsAuto) {
-            onAutomationHeartbeat?()
+        if tick % SessionStore.automationHeartbeatSeconds == 0 {
+            keepHoldForWorkAppInFront()
+            if engine.store.usesFocusDetector,
+               tracker?.currentBundleID != nil || (engine.state == .paused(reason: .manual) && engine.activeIsAuto) {
+                onAutomationHeartbeat?()
+            } else {
+                onRewardHeartbeat?()
+            }
         }
         updateTimeDrivenFigures()
     }

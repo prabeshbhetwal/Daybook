@@ -32,6 +32,8 @@ struct DailyReviewUnanswered: Identifiable, Equatable {
     let title: String
     let detail: String
     let link: DailyReviewLink
+    var receipt: AwayDecisionReceipt? = nil
+    var visibleRange: DateInterval? = nil
 }
 
 struct DailyReviewCorrection: Identifiable, Equatable {
@@ -62,76 +64,41 @@ struct DailyReviewNote: Identifiable, Equatable {
     let session: DaySession
 }
 
-/// A next action already offered by Focus. The review does not keep a
-/// second copy of it.
-enum DailyReviewNextAction: Equatable, Identifiable {
-    case continueThread(ThreadSummary)
-    case quickStart(QuickStart)
-    case startSession
-
-    var id: String {
-        switch self {
-        case .continueThread(let thread): return "thread-\(thread.threadID.uuidString)"
-        case .quickStart(let quick): return "quick-\(quick.id)"
-        case .startSession: return "start"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .continueThread(let thread):
-            return thread.workType.sessionTitle(named: thread.name)
-        case .quickStart(let quick):
-            return quick.workType.sessionTitle(named: quick.name)
-        case .startSession:
-            return "Start a session"
-        }
-    }
-
-    /// The button says what pressing it does: it starts a session at once.
-    var buttonTitle: String {
-        switch self {
-        case .continueThread: return "Continue \(title)"
-        case .quickStart: return "Start \(title)"
-        case .startSession: return title
-        }
-    }
-
-    /// Distinguishes same-named activities in different categories, and
-    /// names the time a continuation last ran.
-    var accessibilityTitle: String {
-        switch self {
-        case .continueThread(let thread):
-            return "Continue \(thread.workType.sessionTitle(named: thread.name)), \(thread.workType.displayName), last \(Tokens.timeOfDayOnly(thread.lastEnd))"
-        case .quickStart(let quick):
-            return "Start \(quick.workType.sessionTitle(named: quick.name)), \(quick.workType.displayName)"
-        case .startSession:
-            return "Start a session"
-        }
-    }
-}
-
 /// Everything the end-of-day review draws, read from figures the rest of
 /// the app already computes. Nothing here is stored.
 struct DailyReviewSnapshot: Equatable {
     let day: Date
-    let figuresLine: String
-    let recap: DayRecap?
-    let sessionRunning: Bool
-    /// A live away question is waiting. Historical unanswered receipts do
-    /// not set this, so they leave next actions available.
-    let pendingAway: Bool
     let dayIsCurrent: Bool
     let unanswered: [DailyReviewUnanswered]
     let corrections: [DailyReviewCorrection]
     let recovery: DailyReviewRecovery?
     let notes: [DailyReviewNote]
     let sessions: [DaySession]
-    let nextActions: [DailyReviewNextAction]
-    /// Always true: Finish never waits on a form.
-    let canFinish: Bool
+    let ribbon: DayRibbon?
+    let rhythm: DayReviewRhythm
+    let headline: String
+    let accomplishments: [DayReviewAccomplishment]
+    let projectWork: [ProjectFinishedWork]
+    let openSteps: [DailyReviewStep]
+    let completedSteps: [DailyReviewStep]
+    let agents: DailyReviewAgents
+}
 
-    var isEmptyDay: Bool {
-        figuresLine.isEmpty && unanswered.isEmpty && corrections.isEmpty && notes.isEmpty
+struct DailyReviewStep: Identifiable, Equatable {
+    struct ID: Hashable {
+        let recordID: UUID
+        let completion: Int?
     }
+
+    let recordID: UUID
+    let sessionTitle: String
+    let value: SessionNextStep
+    var completion: Int? = nil
+    var id: ID { ID(recordID: recordID, completion: completion) }
+}
+
+struct DailyReviewAgents: Equatable {
+    let yours: TimeInterval
+    let agents: TimeInterval
+    let together: TimeInterval
 }

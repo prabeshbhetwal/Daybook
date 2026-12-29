@@ -166,7 +166,7 @@ extension SettingsSearchEngine {
             keywords: ["top apps", "rail apps", "card", "count"]),
         SettingsSearchEntry(
             id: "story.visits", title: "Recent app visits",
-            subtitle: "How many latest visits list when clicking an app.",
+            subtitle: "How many recent rows fit in the expanded app visits list.",
             panelTitle: "Today", section: .story,
             keywords: ["sessions per app", "visits", "history"]),
 

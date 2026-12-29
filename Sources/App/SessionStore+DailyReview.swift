@@ -1,17 +1,6 @@
 import Foundation
 
-/// The optional end-of-day review's read model. It gathers unanswered
-/// activity, corrections, notes, the day's figures and the next actions
-/// Focus already offers. It writes nothing: Finish, Continue and every
-/// answer stay on the paths those surfaces already own.
 extension SessionStore {
-    /// Offered when today can be wrapped up, or when something is still
-    /// waiting for an answer. A running session does not hide an away
-    /// question; it does keep Wrap up from being the reason.
-    var dailyReviewOffered: Bool {
-        wrapUpOffered || hasUnresolvedAwayDecision || dailyReviewHasUnanswered()
-    }
-
     /// The review for `date`, or for today when `date` is nil. Days are
     /// `periodCalendar`'s, so a check can hand in its own calendar.
     func dailyReviewSnapshot(on date: Date? = nil) -> DailyReviewSnapshot {
@@ -22,16 +11,20 @@ extension SessionStore {
             if case .session(let session) = entry { return session }
             return nil
         }
-        let place = notePlace(forDayContaining: day)
-        let hasFocus = sessions.contains(where: { $0.countsAsFocus && $0.worked > 0 })
         let current = calendar.isDate(day, inSameDayAs: now())
-        let pending = current && hasUnresolvedAwayDecision
+        let rhythm = dayReviewRhythm(on: day)
+        let writing = dayReviewWriting(on: day)
+        let steps = dayReviewSteps(on: day, sessions: sessions)
+        let ribbon = dayRibbon(for: projection, includesPace: false)
+        let agentRanges = AgentLane.merged(ribbon?.segments.filter { $0.kind == .agent }.map(\.span) ?? [])
+        let agentSeconds = agentRanges.reduce(0) { $0 + $1.duration }
+        let yourSeconds = sessions.reduce(0) { $0 + max(0, $1.worked - $1.agent + $1.together) }
+        let timedHuman = AgentLane.merged(projection.agentSessions.values.flatMap(\.you))
+        let timedHumanSeconds = timedHuman.reduce(0) { $0 + $1.duration }
+        let eitherSeconds = AgentLane.merged(timedHuman + agentRanges).reduce(0) { $0 + $1.duration }
+        let sharedSeconds = max(0, timedHumanSeconds + agentSeconds - eitherSeconds)
         return DailyReviewSnapshot(
             day: day,
-            figuresLine: hasFocus ? dailyReviewFiguresLine(projection) : "",
-            recap: hasFocus ? noteRecap(for: place, projection: projection) : nil,
-            sessionRunning: current && !pending && (sessions.contains(where: \.isRunning) || engine.state != .idle),
-            pendingAway: pending,
             dayIsCurrent: current,
             unanswered: dailyReviewUnanswered(on: day, sessions: sessions, naming: reviewNamingTargets(projection),
                                               calendar: calendar),
@@ -39,54 +32,99 @@ extension SessionStore {
             recovery: dailyReviewRecovery(),
             notes: dailyReviewNotes(sessions: sessions),
             sessions: sessions,
-            nextActions: dailyReviewNextActions(dayIsCurrent: current),
-            canFinish: true)
+            ribbon: ribbon,
+            rhythm: rhythm,
+            headline: dayReviewHeadline(rhythm, on: day),
+            accomplishments: writing.day,
+            projectWork: writing.project,
+            openSteps: steps.open,
+            completedSteps: steps.completed,
+            agents: DailyReviewAgents(yours: yourSeconds, agents: agentSeconds,
+                                      together: min(yourSeconds, agentSeconds, sharedSeconds)))
     }
 
-    /// Next actions already on Focus, capped the same way. A live session
-    /// or a waiting away question leaves the list empty. An undone
-    /// historical away answer does not.
-    func dailyReviewNextActions(dayIsCurrent: Bool = true) -> [DailyReviewNextAction] {
-        guard dayIsCurrent, !hasUnresolvedAwayDecision, engine.state == .idle else { return [] }
-        let threads = continuableThreads
-        if !threads.isEmpty {
-            return threads.prefix(3).map(DailyReviewNextAction.continueThread)
+    func dayReviewWriting(on day: Date) -> (day: [DayReviewAccomplishment], project: [ProjectFinishedWork]) {
+        let key = DailyGoalList.dayKey(day, calendar: periodCalendar)
+        let document = projectHistoryArchive.document
+        let calendar = periodCalendar
+        let finished = ProjectFinishedWork.ordered(
+            work: document.work.filter { calendar.isDate($0.date, inSameDayAs: day) },
+            accomplishments: document.accomplishments.filter { calendar.isDate($0.date, inSameDayAs: day) })
+        return ((document.dayAccomplishments ?? []).filter { $0.day == key }, finished)
+    }
+
+    func saveDayReviewAccomplishment(_ title: String, on day: Date, id: UUID) -> SessionMetadataWriteResult {
+        let key = DailyGoalList.dayKey(day, calendar: periodCalendar)
+        guard projectHistoryArchive.saveDayAccomplishment(id: id, day: key, title: title) else {
+            return .failed(projectHistoryArchive.lastWriteError ?? "Could not save the accomplishment.")
         }
-        let starts = quickStarts.prefix(3).map(DailyReviewNextAction.quickStart)
-        return starts.isEmpty ? [.startSession] : Array(starts)
+        objectWillChange.send()
+        return .saved
     }
 
-    /// Re-reads idle state, a waiting away question and the action's own
-    /// eligibility immediately before dispatch. A session started after the
-    /// review drew must not be replaced by a stale Continue or Start.
-    @discardableResult
-    func takeDailyReviewNextAction(_ action: DailyReviewNextAction) -> Bool {
-        guard engine.state == .idle, !hasUnresolvedAwayDecision else { return false }
-        guard dailyReviewNextActions().contains(action) else { return false }
-        switch action {
-        case .continueThread(let thread):
-            guard continuableThreads.contains(where: { $0.threadID == thread.threadID }) else { return false }
-            continueThread(thread)
-            return engine.state != .idle
-        case .quickStart(let quick):
-            startQuick(quick)
-            return engine.state != .idle
-        case .startSession:
-            return true
+    func changeDayReviewAccomplishment(_ original: DayReviewAccomplishment,
+                                       title: String?) -> SessionMetadataWriteResult {
+        guard projectHistoryArchive.changeDayAccomplishment(original, title: title) else {
+            return .failed(projectHistoryArchive.lastWriteError ?? "Could not save the accomplishment.")
         }
+        objectWillChange.send()
+        return .saved
     }
 
-    /// Whether `action` is still the one Focus would offer right now.
-    func dailyReviewAllows(_ action: DailyReviewNextAction) -> Bool {
-        engine.state == .idle && !hasUnresolvedAwayDecision && dailyReviewNextActions().contains(action)
+    func dayReviewAccomplishmentUndo(on day: Date) -> ProjectHistoryUndo? {
+        guard let undo = projectHistoryArchive.document.lastUndo,
+              case .changedDayAccomplishment(let item, _, _) = undo,
+              item.day == DailyGoalList.dayKey(day, calendar: periodCalendar) else { return nil }
+        return undo
     }
 
-    // MARK: - Figures from one projection
-
-    private func dailyReviewFiguresLine(_ projection: StoryDayProjection) -> String {
-        NoteFacts.figuresLine(focused: projection.focused, sessions: projection.focusSessionCount,
-                              goal: engine.store.dailyGoal, goalCredit: projection.goalCredit)
+    func undoDayReviewAccomplishment(_ undo: ProjectHistoryUndo) -> SessionMetadataWriteResult {
+        guard projectHistoryArchive.document.lastUndo == undo, undoProjectHistory() else {
+            return .failed(projectHistoryArchive.lastWriteError ?? "That accomplishment changed before Undo.")
+        }
+        return .saved
     }
+
+    func dayReviewHeadline(_ rhythm: DayReviewRhythm, on day: Date) -> String {
+        let current = periodCalendar.isDate(day, inSameDayAs: now())
+        let met = pastGoals(on: day)?.results.contains { $0.kind == .target && $0.met && $0.paused != true } ?? false
+        let currentMet = current && unifiedGoalRows(on: day).contains { $0.isTarget && $0.achieved >= $0.goal }
+        var first = met || currentMet
+        if first, let start = periodCalendar.dateInterval(of: .weekOfYear, for: day)?.start {
+            var cursor = start
+            while cursor < periodCalendar.startOfDay(for: day) {
+                guard let saved = pastGoals(on: cursor), !saved.results.isEmpty,
+                      !saved.results.contains(where: { $0.kind == .target && ($0.met || $0.unjudged == true) }),
+                      let next = periodCalendar.date(byAdding: .day, value: 1, to: cursor) else {
+                    first = false
+                    break
+                }
+                cursor = next
+            }
+        }
+        return rhythm.headline(firstGoalThisWeek: first, isCurrent: current)
+    }
+
+    private func dayReviewSteps(on day: Date, sessions: [DaySession])
+        -> (open: [DailyReviewStep], completed: [DailyReviewStep]) {
+        let ids = Set(sessions.flatMap(\.recordIDs))
+        var open: [DailyReviewStep] = []
+        var completed: [DailyReviewStep] = []
+        for record in engine.archive.records.reversed() {
+            guard let metadata = sessionMetadata(for: record.id) else { continue }
+            let title = record.workType.sessionTitle(named: record.name)
+            for (index, step) in metadata.completedSteps.enumerated() {
+                guard let completion = step.completedAt, periodCalendar.isDate(completion, inSameDayAs: day) else { continue }
+                completed.append(DailyReviewStep(recordID: record.id, sessionTitle: title, value: step, completion: index))
+            }
+            if ids.contains(record.id), let step = metadata.nextStep, !step.dismissed, step.completedAt == nil {
+                open.append(DailyReviewStep(recordID: record.id, sessionTitle: title, value: step))
+            }
+        }
+        return (open, completed.sorted { ($0.value.completedAt ?? .distantPast) > ($1.value.completedAt ?? .distantPast) })
+    }
+
+    func dailyReviewPendingID() -> UUID? { engine.pendingDecisionID }
 
     /// A digest row can join short stretches or mix named and unnamed
     /// records. Offer only the exact stretch the editor will change.
@@ -100,32 +138,21 @@ extension SessionStore {
         }
     }
 
-    /// Unanswered items without building the full snapshot, for the offer.
-    private func dailyReviewHasUnanswered() -> Bool {
-        if hasUnresolvedAwayDecision { return true }
-        let calendar = periodCalendar
-        let day = calendar.startOfDay(for: now())
-        if engine.awayDecisions.contains(where: { !$0.isResolved && dailyReviewDayOverlaps($0.range, day: day, calendar: calendar) }) {
-            return true
-        }
-        let projection = storyDayProjection(on: day, calendar: calendar)
-        if !reviewNamingTargets(projection).isEmpty { return true }
-        let sessions = projection.sessions.compactMap { entry -> DaySession? in
-            if case .session(let session) = entry { return session }
-            return nil
-        }
-        return sessions.contains { correctionSuggestion(for: $0) != nil }
-    }
-
     // MARK: - Unanswered
 
     private func dailyReviewUnanswered(on day: Date, sessions: [DaySession],
                                        naming: [DaySession], calendar: Calendar) -> [DailyReviewUnanswered] {
         var items: [DailyReviewUnanswered] = []
-        if calendar.isDate(day, inSameDayAs: now()), hasUnresolvedAwayDecision {
-            let range = engine.pendingAwayRange ?? pendingAwayRange
+        let pendingRange = (engine.pendingAwayRange ?? pendingAwayRange).map {
+            DateInterval(start: $0.start, end: max($0.start, $0.end))
+        }
+        let localPendingRange = pendingRange.flatMap { range in
+            calendar.dateInterval(of: .day, for: day)?.intersection(with: range)
+        }
+        if hasUnresolvedAwayDecision,
+           calendar.isDate(day, inSameDayAs: now()) || (localPendingRange?.duration ?? 0) > 0 {
             let detail: String
-            if let range {
+            if let range = localPendingRange ?? pendingRange {
                 detail = "\(Tokens.timeRange(range.start, range.end)) is waiting for an answer."
             } else if let away = pendingAway {
                 detail = "\(DurationText.compact(away)) away is waiting for an answer."
@@ -137,7 +164,8 @@ extension SessionStore {
                 kind: .pendingAway,
                 title: "Answer what happened while you were away",
                 detail: detail,
-                link: .story))
+                link: .story,
+                visibleRange: localPendingRange))
         }
         for receipt in engine.awayDecisions where !receipt.isResolved {
             guard dailyReviewDayOverlaps(receipt.range, day: day, calendar: calendar) else { continue }
@@ -147,7 +175,9 @@ extension SessionStore {
                 kind: .unansweredAway,
                 title: receipt.title,
                 detail: "\(Tokens.timeRange(receipt.range.start, receipt.range.end)) · \(DurationText.compact(receipt.range.duration))",
-                link: .story))
+                link: .story,
+                receipt: receipt,
+                visibleRange: calendar.dateInterval(of: .day, for: day)?.intersection(with: receipt.range)))
         }
         for session in naming {
             items.append(DailyReviewUnanswered(

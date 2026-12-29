@@ -8,6 +8,7 @@ final class HistoryTreeCache {
     let calendar: Calendar
     let top: HistoryTop
     let byDate: [Date: HistoryDay]
+    let agentDates: Set<Date>
     var cachedToday: HistoryDay? { byDate[top.today] }
     // Keep the last result per place, never a series of ticker snapshots.
     static let placeLimit = 64
@@ -28,11 +29,19 @@ final class HistoryTreeCache {
     /// Each place's seconds by category, by place id, with today left out.
     var categories: [String: [WorkType: TimeInterval]] = [:]
 
-    init(key: JournalKey, calendar: Calendar, days: [HistoryDay], today: Date) {
+    init(key: JournalKey, calendar: Calendar, days: [HistoryDay], today: Date, agentDates: Set<Date> = []) {
         self.key = key
         self.calendar = calendar
-        top = HistoryTreeBuilder.top(days: days, today: today, calendar: calendar)
-        byDate = HistoryTreeBuilder.index(days, calendar: calendar)
+        self.agentDates = agentDates
+        let recorded = Set(days.map { calendar.startOfDay(for: $0.date) })
+        let withAgents = days + agentDates.subtracting(recorded).map(Self.agentDay(on:))
+        top = HistoryTreeBuilder.top(days: withAgents, today: today, calendar: calendar)
+        byDate = HistoryTreeBuilder.index(withAgents, calendar: calendar)
+    }
+
+    static func agentDay(on date: Date) -> HistoryDay {
+        HistoryDay(date: date, tracked: 0, focused: 0, sessions: 0, appBundleIDs: [], workTypes: [],
+                   hasAgentActivity: true)
     }
 }
 
@@ -50,6 +59,8 @@ extension SessionStore {
     func historyTop() -> HistoryTop {
         tree().top
     }
+
+    var hasHistoryTimelineEvidence: Bool { !historyDays.isEmpty || !tree().agentDates.isEmpty }
 
     /// One archive pass per opened week. A running stretch can reach back
     /// across midnight, so never keep its digest after this read.
@@ -223,22 +234,31 @@ extension SessionStore {
     private func liveToday(_ state: HistoryTreeCache) -> HistoryDay? {
         // Newest first. Stop at the first past day even when today is empty.
         guard let first = historyDays.first(where: { $0.date < state.top.span.end }),
-              first.date >= state.top.today else { return nil }
+              first.date >= state.top.today else {
+            return state.agentDates.contains(state.top.today) ? HistoryTreeCache.agentDay(on: state.top.today) : nil
+        }
         return first
     }
 
     private func tree() -> HistoryTreeCache {
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("tree.read")
+        defer { HistoryPerformance.end("tree.read", measurement) }
+        #endif
         let calendar = periodCalendar
         let key = JournalKey(evidence: evidenceRevision, indexGeneration: historyIndexGeneration,
                              dayCount: historyDays.count, oldest: historyDays.last?.date)
         let today = calendar.startOfDay(for: now())
+        let agentDates = storyAgentHistoryDates(calendar: calendar)
         // refreshHistory drops the tree if a live checkpoint touched a past
         // day. Today's overlay and beats alone do not change the archive.
         if let cached = historyTreeCache, cached.calendar == calendar, cached.top.today == today,
            cached.key.indexGeneration == key.indexGeneration, cached.key.dayCount == key.dayCount,
-           cached.key.oldest == key.oldest, cached.key.evidence.sameArchive(as: key.evidence) { return cached }
+           cached.key.oldest == key.oldest, cached.agentDates == agentDates,
+           cached.key.evidence.sameArchive(as: key.evidence) { return cached }
         historyTreeComputeCount &+= 1
-        let fresh = HistoryTreeCache(key: key, calendar: calendar, days: historyDays, today: today)
+        let fresh = HistoryTreeCache(key: key, calendar: calendar, days: historyDays,
+                                     today: today, agentDates: agentDates)
         historyTreeCache = fresh
         return fresh
     }

@@ -162,7 +162,8 @@ enum BackupIntegrity {
         "break-log.json", "pomodoro-log.json", "machine-events.jsonl",
         "ambient-power.json", "correction-history.json", "leisure.json",
         "corrections.json", "ai-labels.json", DataBackup.preferencesFile,
-        ProjectHistoryArchive.fileName, WorkPatterns.sidecarFileName
+        ProjectHistoryArchive.fileName, WorkPatterns.sidecarFileName,
+        AwardArchive.fileName, AwardArchive.recoveryName
     ]
 
     static func isIgnoredMetadata(_ name: String) -> Bool {

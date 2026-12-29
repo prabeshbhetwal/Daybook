@@ -3,6 +3,23 @@
 All notable user-facing changes to Daybook are documented here.
 This file drives both GitHub Release notes and in-app update descriptions.
 
+## [1.19.0] - 2026-12-29
+
+### Today and Day Review
+- See when you focused, took a break or worked with an agent in the strip beside the date. Select a segment to open it on the timeline.
+- Day Review compares the day with your usual pattern and brings completed work, notes and unfinished business together. Completed next steps stay in view when you add another.
+- Use the pencil to move cards in place. Goal details show what each session contributed, and app details show when you used each app.
+
+### History and agents
+- Switch between Timeline, Projects and Agents within History. Open a project to see its work over time, or use Agents to see when you and your tools worked together and when they waited for you.
+- Moving across the History calendar highlights each day without refreshing the whole calendar. The legend stays clear at larger zoom levels.
+- The Today timeline marks time you worked together and shows work an agent did on its own.
+
+### Awards and goals
+- Your focus hours fill a path towards the next milestone. Each earned medal keeps its date and shows the work behind it. You can copy the medal as an image.
+- New medals appear at a pause, after any call has ended. Turn celebrations off in Settings if you prefer.
+- Changing a session's category updates the goal for the day it was recorded on, including days that have closed.
+
 ## [1.18.0] - 2026-12-28
 
 ### Your time is counted correctly

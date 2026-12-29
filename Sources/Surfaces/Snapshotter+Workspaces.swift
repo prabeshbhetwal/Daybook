@@ -4,9 +4,21 @@ extension Snapshotter {
     static func openWorkspace(for scenario: SnapshotScenario, on navigation: MainWindowModel) {
         switch scenario {
         case .workPatterns, .workPatternsDetails, .workPatternsSparse, .workPatternsEmpty: navigation.openSheet(.patterns)
-        case .dailyReview: navigation.openSheet(.dailyReview)
-        case .projects: navigation.openSheet(.projects)
-        case .agentHistory: navigation.openSheet(.agents)
+        case .dailyReview, .dailyReviewSparse, .dailyReviewNarrow: navigation.openSheet(.dailyReview)
+        case .dailyReviewPast:
+            if let day = navigation.store?.selectedDay { navigation.openDayReview(day) }
+        case .projects, .projectsEmpty, .projectSuggestions:
+            navigation.showHistory(.projects)
+        case .projectHistoryDetail:
+            if let store = navigation.store {
+                let projects = store.projectHistorySnapshot(selectedProjectID: nil).projects
+                let id = projects.first(where: { $0.name == "Field Guide" })?.id
+                store.projectHistoryForm.select(id, projects: projects, now: store.now())
+            }
+            navigation.showHistory(.projects)
+        case .agentHistory, .agentHistoryEmpty: navigation.showAgentHistory(scope: .today)
+        case .agentHistoryWeek: navigation.showAgentHistory(scope: .week)
+        case .agentHistoryQuarter: navigation.showAgentHistory(scope: .quarter)
         case .syncAndSharing: navigation.jumpToSettingsPanel(section: .data, panelTitle: "Sync and Sharing")
         default: break
         }
@@ -18,37 +30,59 @@ extension Snapshotter {
             return workPatternsStore(sparse: scenario == .workPatternsSparse)
         case .workPatternsEmpty:
             return FixtureFactory.store(for: .firstRun)
-        case .storyArrangeCards, .storyBriefing:
+        case .storyArrangeCards:
             let store = FixtureFactory.storyInteractionStore(for: .storyLive)
-            if scenario == .storyBriefing { seedWorkPatterns(in: store, sparse: false) }
+            seedWorkPatterns(in: store, sparse: false)
+            seedOpenStreak(in: store)
             return store
-        case .projects:
-            let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
-            if let project = store.createProject(named: "Field Guide") {
-                let facts = store.projectHistorySnapshot(selectedProjectID: project.id).unassigned
-                for fact in facts.prefix(2) {
-                    _ = store.assignSession(threadID: fact.threadID, to: project.id)
-                }
-                let date = store.engine.snapshot().savedAt
-                _ = store.addProjectNote(projectID: project.id, date: date, text: "Review the trail maps before the next draft.")
-                _ = store.addProjectAccomplishment(projectID: project.id, date: date, title: "Finished the first map layout")
-            }
+        case .storyArrangeHeld:
+            let store = FixtureFactory.storyInteractionStore(for: .storyLive)
+            _ = store.startPomodoro()
             return store
-        case .agentHistory:
-            let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
-            let end = store.periodCalendar.date(bySettingHour: 8, minute: 30, second: 0,
-                                                of: store.now()) ?? store.now()
-            let start = end.addingTimeInterval(-45 * 60)
-            let span = AgentSpan(start: start.addingTimeInterval(15 * 60), end: end,
-                                 since: start.addingTimeInterval(15 * 60), app: "com.apple.Terminal")
-            store.engine.archive.append(SessionRecord(name: "Check the sample parser", workType: .deepWork,
-                start: start, end: end, workSeconds: 15 * 60, pausedSpans: [], agentSpans: [span]))
+        case .storyGoalDetail, .storyAppDetail:
+            let store = FixtureFactory.storyInteractionStore(for: scenario)
+            if scenario == .storyGoalDetail { seedAgentCredit(in: store) }
             return store
+        case .storyBriefing, .storyDayMidday, .storyDayEvening, .dailyReview, .dailyReviewPast, .dailyReviewSparse,
+             .dailyReviewNarrow:
+            return dayReadingStore(for: scenario)
+        case .projects, .projectHistoryDetail:
+            return projectSnapshotStore(suggestions: false)
+        case .projectSuggestions:
+            return projectSnapshotStore(suggestions: true)
+        case .agentHistory, .agentHistoryWeek, .agentHistoryQuarter:
+            return agentSnapshotStore()
+        case .projectsEmpty, .agentHistoryEmpty:
+            return FixtureFactory.store(for: .firstRun)
         default:
             let store = FixtureFactory.store(for: .idleWithHistory, accurateUsage: true)
             store.setDashboardVisible(true)
             return store
         }
+    }
+
+    private static func seedOpenStreak(in store: SessionStore) {
+        let calendar = store.periodCalendar
+        let today = calendar.startOfDay(for: store.now())
+        guard let previous = calendar.date(byAdding: .day, value: -1, to: today),
+              let start = calendar.date(bySettingHour: 15, minute: 30, second: 0, of: previous),
+              let end = calendar.date(bySettingHour: 21, minute: 0, second: 0, of: previous) else { return }
+        store.engine.store.streakMinimum = 5 * 3_600
+        store.engine.archive.append(SessionRecord(name: "Prepare the first map proof", workType: .deepWork,
+                                                  start: start, end: end, workSeconds: end.timeIntervalSince(start)))
+        store.refresh()
+    }
+
+    private static func seedAgentCredit(in store: SessionStore) {
+        let calendar = store.periodCalendar
+        guard let start = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: store.now()) else { return }
+        let end = start.addingTimeInterval(9 * 60)
+        store.engine.store.agentQuietPolicy = .countAsWork
+        let agent = AgentSpan(start: start, end: end, since: start, app: "com.apple.Terminal")
+        store.engine.archive.append(SessionRecord(name: "Run the parser checks", workType: .deepWork,
+                                                  start: start, end: end, workSeconds: end.timeIntervalSince(start),
+                                                  pausedSpans: [], agentSpans: [agent]))
+        store.refresh()
     }
 
     private static func workPatternsStore(sparse: Bool) -> SessionStore {

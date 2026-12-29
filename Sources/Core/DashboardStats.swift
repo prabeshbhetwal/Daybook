@@ -591,7 +591,7 @@ struct DashboardStats {
     /// than interruption evidence. A thread resumed after a gap is still one
     /// thread, so the change from the app it left to the app it came back to
     /// counts.
-    private static func appSwitches(in rangesByThread: [UUID: [DateInterval]],
+    static func appSwitches(in rangesByThread: [UUID: [DateInterval]],
                                     usage: [(bundleID: String, start: Date, end: Date)]) -> Int {
         var switches = 0
         for ranges in rangesByThread.values {

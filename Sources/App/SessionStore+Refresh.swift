@@ -305,6 +305,7 @@ extension SessionStore {
             }
             if minuteChanged && hasLiveTail { liveMinuteTick &+= 1 }
             if minuteChanged {
+                if dashboardVisible { clock.storyMinute = minute }
                 if insightsVisible { refreshInsights() }
                 else if hasLiveTail { insightsRefreshPending = true }
             }

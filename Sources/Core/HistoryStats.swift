@@ -17,6 +17,8 @@ struct HistoryDay: Identifiable, Equatable {
     /// Distinct focus session threads that contributed work on this day, so
     /// multi-day periods deduplicate cross-midnight or multi-day sessions.
     var threadIDs: Set<UUID> = []
+    /// Used by the History timeline's presentation index for agent-only days.
+    var hasAgentActivity = false
 
     var id: Date { date }
 }

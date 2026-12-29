@@ -29,7 +29,6 @@ struct PeriodNote: View {
     let insets: EdgeInsets
     /// Whether the note stands on a card. Its link does not: an empty card
     /// round a link read as a summary that had failed to load.
-    let onCard: Bool
     /// Whether the model was usable when the parent built this view. The
     /// writer does not publish when the switch changes, so a view that read
     /// it in its own body could be skipped as unchanged; read here, in the
@@ -41,24 +40,19 @@ struct PeriodNote: View {
     /// note that stays on screen. Passed in for the reason `usable` is: the
     /// writer does not publish them.
     private let evidence: AnyHashable
-    /// Facts already built for this place, so Yesterday's prose does not
-    /// project the day again. Nil asks the store, as History does.
-    private let facts: NoteFacts?
     /// Whether the person pressed the link in this view, so only a note they
     /// asked for in front of them is announced to VoiceOver.
     @State private var asked = false
     @State private var copied = false
     @State private var copiedTask: Task<Void, Never>?
 
-    init(writer: NoteWriter, place: HistoryPlace, evidence: some Hashable, facts: NoteFacts? = nil,
-         trigger: Trigger, insets: EdgeInsets = EdgeInsets(), onCard: Bool = false) {
+    init(writer: NoteWriter, place: HistoryPlace, evidence: some Hashable,
+         trigger: Trigger, insets: EdgeInsets = EdgeInsets()) {
         self.writer = writer
         self.place = place
         self.evidence = AnyHashable(evidence)
-        self.facts = facts
         self.trigger = trigger
         self.insets = insets
-        self.onCard = onCard
         usable = writer.isUsable
     }
 
@@ -84,7 +78,6 @@ struct PeriodNote: View {
 
     var body: some View {
         let shown = self.shown
-        let card = onCard && Self.holdsNote(shown)
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             switch shown {
             case .link(let label)?:
@@ -123,31 +116,16 @@ struct PeriodNote: View {
                 EmptyView()
             }
         }
-        .padding(shown == nil || (onCard && !card) ? EdgeInsets() : insets)
+        .padding(shown == nil ? EdgeInsets() : insets)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if card {
-                let shape = RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
-                shape.fill(StoryStyle.card)
-                    .overlay(shape.strokeBorder(StoryStyle.line, lineWidth: 1))
-            }
-        }
         .onAppear(perform: write)
         .onChange(of: usable) { _, usable in if usable { write() } else { writer.cancelAll() } }
         .onChange(of: evidence) { write() }
-        .onChange(of: facts) { write() }
         .onDisappear {
             copiedTask?.cancel()
             writer.cancel(place)
         }
         .announcesChanges(to: asked ? announcement : nil)
-    }
-
-    private static func holdsNote(_ shown: Shown?) -> Bool {
-        switch shown {
-        case .writing?, .written?, .failure?: return true
-        case .link?, nil: return false
-        }
     }
 
     private func written(_ note: WrittenNote) -> some View {
@@ -191,7 +169,7 @@ struct PeriodNote: View {
     /// forgotten, so its link is back.
     private func write() {
         switch trigger {
-        case .automatic: writer.request(place, requested: false, facts: facts)
+        case .automatic: writer.request(place, requested: false)
         case .onRequest: writer.forgetIfStale(place)
         }
     }

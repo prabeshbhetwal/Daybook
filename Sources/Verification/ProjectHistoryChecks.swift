@@ -376,7 +376,7 @@ enum ProjectHistoryChecks: CheckSuite {
         let directory = SelfTest.scratchDirectory()
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appendingPathComponent(ProjectHistoryArchive.fileName)
-        let future = Data(#"{"version":2,"projects":"changed"}"#.utf8)
+        let future = Data(#"{"version":\#(ProjectHistoryArchive.version + 1),"projects":"changed"}"#.utf8)
         try? future.write(to: file)
         let archive = ProjectHistoryArchive(directory: directory, now: { clock.value })
         expect(archive.isReadOnly,

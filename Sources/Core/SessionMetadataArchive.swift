@@ -13,7 +13,10 @@ final class SessionMetadataArchive {
     /// 1 cannot see the journal, so it must not write over the snapshot; it
     /// reads version 2 as newer and keeps the metadata read-only. A version 1
     /// file is rewritten as version 2 before the first journal line.
-    private static let version = 2
+    private static let journalVersion = 2
+    /// Older builds discard completion details when rewriting a readable entry.
+    private static let completionVersion = 3
+    static let supportedVersions = 1...completionVersion
     /// One change since the snapshot: every entry it touched, written whole,
     /// and every entry it removed. A change is one line, so a write cut short
     /// loses the whole change and never half of one, such as power moved out
@@ -90,7 +93,10 @@ final class SessionMetadataArchive {
     /// Whether a file still holds what a person wrote about a session that was removed: the snapshot and
     /// earlier journal lines keep it until the snapshot is next written.
     private var holdsRemovedEntries = false
-    private static func holdsWriting(_ entry: SessionMetadata) -> Bool { entry.note != nil || entry.hasStoredNextStep }
+    private static func holdsWriting(_ entry: SessionMetadata) -> Bool { entry.note != nil || entry.hasNextStepWriting }
+    private var canAppendToJournal: Bool {
+        (snapshotVersion ?? 0) >= Self.journalVersion && FileManager.default.fileExists(atPath: fileURL.path)
+    }
 
     init(directory: URL = SessionArchive.defaultDirectory,
          writeOverride: ((Data) -> String?)? = nil) {
@@ -182,7 +188,7 @@ final class SessionMetadataArchive {
         metadata.power.sort(by: PowerObservation.earlier)
         let line = JournalLine(reading: .init(recordID: recordID, observation: observation))
         do {
-            if snapshotVersion == Self.version, FileManager.default.fileExists(atPath: fileURL.path) {
+            if canAppendToJournal {
                 try appendToJournal(line)
             } else {
                 var snapshotEntries = cache
@@ -299,7 +305,7 @@ final class SessionMetadataArchive {
             if FileManager.default.fileExists(atPath: fileURL.path) {
                 let data = try Data(contentsOf: fileURL)
                 if let document = try? JSONDecoder().decode(Document.self, from: data) {
-                    guard (1...Self.version).contains(document.version) else {
+                    guard Self.supportedVersions.contains(document.version) else {
                         loadFailure = "Session notes and power readings were written by a newer version of Daybook and are read-only. Update Daybook to change them."
                         return
                     }
@@ -446,14 +452,19 @@ final class SessionMetadataArchive {
         if let loadFailure { return .failed(loadFailure) }
         guard candidate != cache else { return .saved }
         do {
-            if snapshotVersion == Self.version, FileManager.default.fileExists(atPath: fileURL.path) {
+            let version = (snapshotVersion ?? 0) >= Self.completionVersion || candidate.values.contains(where: \.hasCompletedSteps)
+                ? Self.completionVersion : Self.journalVersion
+            if canAppendToJournal {
+                // Stamp the current state first. If the old journal could not be removed,
+                // its lines replay before the new change and cannot undo that change.
+                if snapshotVersion != version { try writeSnapshot(cache, version: version) }
                 try appendToJournal(line ?? JournalLine(
                     upserts: candidate.values.filter { cache[$0.recordID] != $0 }
                         .sorted { $0.recordID.uuidString < $1.recordID.uuidString },
                     removals: cache.keys.filter { candidate[$0] == nil }
                         .sorted { $0.uuidString < $1.uuidString }))
             } else {
-                try writeSnapshot(candidate)
+                try writeSnapshot(candidate, version: version)
             }
         } catch let refused as WriteRefused {
             return .failed(refused.message)
@@ -489,8 +500,9 @@ final class SessionMetadataArchive {
     /// absorbed. If removing fails, replaying those lines over the snapshot
     /// changes nothing: whole entries are set again in order, and a reading
     /// the snapshot already holds loads as the same reading.
-    private func writeSnapshot(_ entries: [UUID: SessionMetadata]) throws {
-        let document = Document(version: Self.version, entries: entries.values.sorted {
+    private func writeSnapshot(_ entries: [UUID: SessionMetadata], version requested: Int? = nil) throws {
+        let version = requested ?? max(Self.journalVersion, snapshotVersion ?? 0)
+        let document = Document(version: version, entries: entries.values.sorted {
             $0.recordID.uuidString < $1.recordID.uuidString
         })
         let encoder = JSONEncoder()
@@ -499,7 +511,7 @@ final class SessionMetadataArchive {
         if let message = writeOverride?(data) { throw WriteRefused(message: message) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try data.write(to: fileURL, options: .atomic)
-        snapshotVersion = Self.version
+        snapshotVersion = version
         if journal.remove() { journalEntries = 0; holdsRemovedEntries = false }
     }
 }

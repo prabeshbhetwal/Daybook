@@ -49,11 +49,12 @@ extension SelfTest {
                 .reviewHistorySelection, .historySession, .historySearch, .historyApp, .historySparse,
                 .historyFrontMonths, .historyFrontYears, .historyFrontMonth,
                 .insightsEnough, .insightsEmpty,
-                .awardsEarned, .awardsEmpty,
+                .awardsEarned, .awardsEmpty, .awardsOpened, .awardsOLED,
                 .askEmpty, .askAnswered, .askFailed, .askStopped, .askGoals, .askPanelStory, .askPanelHistory, .askPanelGoals,
-                .reviewNotes, .reviewNotesHistory,
+                .reviewNotesHistory,
                 .storyDay, .storyDayEntry,
-                .storyShape, .storyMeeting, .storyLive, .storyDecision, .storyReport, .storyNameSuggestion,
+                .storyShape, .storyMeeting, .storyLive, .storyAgents, .storyAgentsBusy, .storyAgentsBusyOpen,
+                .storyDecision, .storyReport, .storyNameSuggestion,
                 .storyNameSuggestionEarlier, .welcomeOpening, .welcomeStep,
                 .settingsGeneral, .settingsFocus, .settingsCategories, .settingsAway, .settingsBreaks, .settingsPomodoro, .settingsAutomatic,
                 .settingsActivityRules, .settingsAppCategories, .settingsTracking, .settingsAppearance, .settingsData,
@@ -63,7 +64,10 @@ extension SelfTest {
                 .storyOrigin, .storySplit, .storyAI, .focusHandedOff, .settingsLabs,
                 .settingsPermissions, .settingsKeyboard, .settingsHaptics, .settingsAIAgents, .settingsStory,
                 .workPatterns, .workPatternsDetails, .workPatternsSparse, .dailyReview, .projects, .agentHistory,
-                .syncAndSharing, .storyArrangeCards, .storyBriefing, .workPatternsEmpty, .historyRail
+                .syncAndSharing, .storyArrangeCards, .storyBriefing, .workPatternsEmpty, .historyRail,
+                .storyArrangeHeld, .storyGoalDetail, .storyAppDetail,
+                .storyDayMidday, .storyDayEvening, .dailyReviewPast, .dailyReviewSparse, .dailyReviewNarrow,
+                .projectHistoryDetail, .projectsEmpty, .projectSuggestions, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty
             ]
 
             expect(SnapshotScenario.allCases == required,
@@ -78,7 +82,7 @@ extension SelfTest {
             let matrix = Set(Snapshotter.matrix)
             let appearances = SnapshotAppearance.allCases
             for scenario in required {
-                for appearance in appearances {
+                for appearance in scenario.appearances {
                     expect(matrix.contains(where: {
                         $0.scenario == scenario && $0.appearance == appearance
                     }), "\(scenario.rawValue) must render in \(appearance.rawValue)",
@@ -102,12 +106,12 @@ extension SelfTest {
             }
 
             let compactScenarios: Set<SnapshotScenario> = [
-                .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .settingsHelp, .storyPhases,
-                .storyOrigin, .storySplit, .storyAI
+                .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
+                .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow
             ]
             let shellScenarios = required.filter { !compactScenarios.contains($0) }
             for scenario in shellScenarios {
-                for appearance in appearances {
+                for appearance in scenario.appearances {
                     for presentation in [SnapshotPresentation.minimum,
                                          SnapshotPresentation.comfortable] {
                         expect(matrix.contains(SnapshotRender(

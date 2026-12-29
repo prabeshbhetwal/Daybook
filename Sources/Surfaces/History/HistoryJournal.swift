@@ -10,6 +10,9 @@ struct HistoryWorkspace: View {
     var scrolls = true
 
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("workspace.body")
+        #endif
         HStack(alignment: .top, spacing: 0) {
             HistoryTree(store: store, navigation: navigation, scrolls: scrolls)
             Divider()

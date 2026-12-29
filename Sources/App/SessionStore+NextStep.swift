@@ -16,6 +16,7 @@ struct FocusNextStep: Equatable {
 enum NextStepChange {
     case save(String)
     case dismiss
+    case complete
     case clear
 }
 
@@ -95,6 +96,11 @@ extension SessionStore {
             value = SessionNextStep(text: text, savedAt: moment)
         case .dismiss:
             guard var step = original else { return .failed("No next step to dismiss.") }
+            step.dismissed = true
+            value = step
+        case .complete:
+            guard var step = original, step.completedAt == nil else { return .failed("This next step is already complete.") }
+            step.completedAt = moment
             step.dismissed = true
             value = step
         case .clear:

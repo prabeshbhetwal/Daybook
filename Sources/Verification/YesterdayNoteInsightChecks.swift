@@ -10,9 +10,29 @@ import Foundation
 /// 9:13), with Lexer for 1h at 9 am on Sat 11 and Sun 12 Nov and a night
 /// session from 11 pm Monday to 2 am Tuesday added.
 enum YesterdayNoteInsightChecks: CheckSuite {
+    // Keep the shared peak check at its former number and retire its card-only neighbours.
+    static let formerRecapTests: [(String, () -> [String])] = [
+        SelfTest.retiredCheck, // The recap sorts rows longest first, keeps three and counts the rest.
+        SelfTest.retiredCheck, // The recap compares the day with a typical one, and says nothing for under a minute.
+        ("A History day's note facts name the peak part only when it holds a fair share", peakPart),
+        SelfTest.retiredCheck, // A recap row's compact duration is spoken in minutes, not metres.
+        SelfTest.retiredCheck, // A recap comparison's compact durations are spoken in minutes and hours.
+    ]
+
+    private static func peakPart() -> [String] {
+        var problems: [String] = []
+        let afternoon = NoteDayPart.peak(of: [.morning: 3_600, .afternoon: 17_340])
+        expect(afternoon?.part == .afternoon && afternoon?.focused == 17_340,
+               "the peak is \(String(describing: afternoon))", &problems)
+        expect(NoteDayPart.peak(of: [.morning: 3_000, .afternoon: 3_100, .evening: 3_000, .night: 3_000]) == nil,
+               "a part under 40% supplied a peak", &problems)
+        expect(NoteDayPart.peak(of: [.morning: 30]) == nil, "under a minute supplied a peak", &problems)
+        return problems
+    }
+
     static let tests: [(String, () -> [String])] = [
         ("Yesterday's facts weigh it against the typical day and leave out the night before's session", carriedOverDay),
-        ("Yesterday's figures line says what the goal counted when the focus outran it", countedGoal),
+        ("History note facts state the credit when recorded focus outran it", countedGoal),
         ("A session still running counts in the part of the day it ran in", runningPart),
         ("A typical day needs three days with focus among the fourteen before", baselineDays),
         ("Focus by part of the day follows the part edges, a part needs 40% to be named, and breaks count nowhere",
@@ -65,8 +85,6 @@ enum YesterdayNoteInsightChecks: CheckSuite {
         withDays { f, tuesday, problems in
             // 3h 30m of focus, of which Safari was in front for 1h.
             f.engine.store.dailyGoal = 7_200
-            let line = f.store.noteFiguresLine(for: tuesday)
-            expect(line == "3h 30m focus · 2 sessions\n1h towards 2h goal", "the figures line says “\(line)”", &problems)
             let goal = f.store.noteFacts(for: tuesday)?.lines.first { $0.hasPrefix("Daily goal") }
             expect(goal == "Daily goal: 2h; counted towards it: 1h of focus with hands-on app use; met: no",
                    "the goal line says \(String(describing: goal))", &problems)

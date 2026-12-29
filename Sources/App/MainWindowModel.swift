@@ -74,6 +74,14 @@ enum MainReadingWorkspace: String, CaseIterable {
     case history
 }
 
+enum HistoryPage: String, CaseIterable, Identifiable {
+    case timeline = "Timeline"
+    case projects = "Projects"
+    case agents = "Agents"
+
+    var id: Self { self }
+}
+
 enum MainWindowFocusTarget: Equatable {
     case sessionControls
     case settings
@@ -135,9 +143,9 @@ enum AppearancePreference: String, CaseIterable {
 /// The panels attached over the story. History is a reading workspace and
 /// session controls are an in-window strip, so neither is a sheet.
 enum StorySheetKind: String, CaseIterable, Identifiable {
-    case awards, settings, ask, dailyReview, projects, patterns, agents
+    case awards, settings, ask, dailyReview, patterns
 
-    static let readingPanels: [Self] = [.dailyReview, .projects, .patterns, .agents]
+    static let readingPanels: [Self] = [.dailyReview, .patterns]
 
     var id: String { rawValue }
 
@@ -146,10 +154,8 @@ enum StorySheetKind: String, CaseIterable, Identifiable {
         case .awards: return "Awards"
         case .settings: return "Settings"
         case .ask: return "Ask Daybook"
-        case .dailyReview: return "Review Today"
-        case .projects: return "Projects"
+        case .dailyReview: return "Day Review"
         case .patterns: return "Insights"
-        case .agents: return "Agent History"
         }
     }
 }
@@ -169,6 +175,8 @@ struct HistorySessionPick: Hashable {
 /// a place; what is showing is `workspace`, `sheet` and the session strip.
 @MainActor final class MainWindowModel: ObservableObject {
     @Published private(set) var workspace: MainReadingWorkspace = .story
+    @Published private(set) var historyPage: HistoryPage = .timeline
+    @Published private(set) var agentHistoryScope: AgentHistoryScope = .today
     @Published private(set) var requestedDate: Date?
     /// Bumped when the journal should bring the selection into view.
     @Published private(set) var historyScrollRequest = 0
@@ -247,9 +255,7 @@ struct HistorySessionPick: Hashable {
 
     private var noteWriter: NoteWriter?
 
-    /// The review notes' writer, built on first read. The Today rail reads it
-    /// on every redraw, so a Mac that shows the rail holds one whether or not
-    /// a note is ever shown.
+    /// History's review note writer, built on first read.
     var notes: NoteWriter? {
         if noteWriter == nil, let store { noteWriter = NoteWriter(store: store) }
         return noteWriter
@@ -306,23 +312,13 @@ struct HistorySessionPick: Hashable {
             focusSessionControls()
             return
         }
+        if tab == .review || tab == .insights {
+            showHistory(.timeline)
+            return
+        }
         animated(Tokens.Motion.swap) {
             reportSession = nil
             switch tab {
-            case .review:
-                // History is the reading page across spans; the archive's
-                // days feed its search.
-                workspace = .history
-                sheet = nil
-                // The opening path is read from the index, so it is brought
-                // up to date first; nothing is rebuilt when nothing changed.
-                store?.setReviewVisible(true)
-                prepareHistory()
-            case .insights:
-                workspace = .history
-                sheet = nil
-                store?.setReviewVisible(true)
-                prepareHistory()
             case .story:
                 workspace = .story
                 sheet = nil
@@ -330,7 +326,7 @@ struct HistorySessionPick: Hashable {
                 sheet = .awards
             case .settings:
                 sheet = .settings
-            case .today, .focus:
+            case .today, .focus, .review, .insights:
                 sheet = nil
             }
         }
@@ -347,6 +343,37 @@ struct HistorySessionPick: Hashable {
             workspace = .story
             sheet = nil
             store?.selectDay(offset: 0)
+        }
+    }
+
+    func showHistory(_ page: HistoryPage) {
+        animated(Tokens.Motion.swap) {
+            reportSession = nil
+            sheet = nil
+            historyPage = page
+            workspace = .history
+            if page == .timeline {
+                store?.setReviewVisible(true)
+                prepareHistory()
+            } else {
+                consumeHistorySearchFocus()
+            }
+        }
+    }
+
+    func showAgentHistory(scope: AgentHistoryScope) {
+        agentHistoryScope = scope
+        if workspace != .history || historyPage != .agents { showHistory(.agents) }
+    }
+
+    func showProjectSession(_ session: ProjectHistorySessionFact) {
+        guard !session.missing else { return }
+        store?.clearHistoryFilters()
+        showHistory(.timeline)
+        openHistory(day: session.start)
+        selectHistory(session: session.threadID, on: session.start)
+        if let pick = historySession {
+            revealHistory(target: pick.scrollID, focus: .session(thread: pick.thread, day: pick.day))
         }
     }
 
@@ -575,7 +602,20 @@ struct HistorySessionPick: Hashable {
     /// Settings window that fell behind the main window.
     @Published private(set) var settingsOpenRequest = 0
 
+    private(set) var dayReviewDate: Date?
+
+    func openDayReview(_ date: Date) {
+        presentSheet(.dailyReview, reviewDate: date)
+    }
+
     func openSheet(_ kind: StorySheetKind) {
+        let date = kind == .dailyReview && workspace == .history && historyPage == .timeline
+            ? reviewSelectedDate : nil
+        presentSheet(kind, reviewDate: date)
+    }
+
+    private func presentSheet(_ kind: StorySheetKind, reviewDate: Date? = nil) {
+        dayReviewDate = reviewDate
         if reportSession != nil { reportSession = nil }
         sheet = kind
         if kind == .settings { settingsOpenRequest &+= 1 }
@@ -620,7 +660,7 @@ struct HistorySessionPick: Hashable {
     /// model stays live only while History is showing.
     private func refreshStory() {
         guard let store else { return }
-        store.setReviewVisible(workspace == .history)
+        store.setReviewVisible(workspace == .history && historyPage == .timeline)
         store.refreshDashboard()
     }
 

@@ -25,6 +25,9 @@ struct HistoryPeriodRow: View {
     }
 
     var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("periodRow.body")
+        #endif
         let line = sentence(HistoryRowText.sentence(row, today: store.historyTop().today))
             .font(Tokens.Typography.rowTitle.monospacedDigit())
         let detail = HistoryRowText.detail(facts, row: row, calendar: SessionStore.historyCalendar)

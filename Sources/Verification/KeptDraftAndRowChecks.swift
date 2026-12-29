@@ -192,9 +192,9 @@ enum KeptDraftAndRowChecks: CheckSuite {
             let store = FixtureFactory.store(for: .running)
             defer { FixtureFactory.cleanUp() }
             let navigation = MainWindowModel(store: store)
-            navigation.openSheet(.projects)
+            navigation.showHistory(.projects)
             navigation.revealApplication()
-            expect(navigation.sheet == .projects, "Open Daybook closed Projects", &problems)
+            expect(navigation.workspace == .history && navigation.historyPage == .projects, "Open Daybook closed Projects", &problems)
             navigation.openSheet(.settings)
             navigation.revealApplication()
             expect(navigation.sheet == nil, "the Settings route outlived Open Daybook", &problems)

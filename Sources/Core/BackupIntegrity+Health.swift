@@ -44,6 +44,7 @@ extension BackupIntegrity {
         "leisure.json",
         "corrections.json",
         "ai-labels.json",
+        AwardArchive.fileName, AwardArchive.recoveryName,
         ProjectHistoryArchive.fileName, WorkPatterns.sidecarFileName,
         SharingWorkspace.sidecarFileName, SharingWorkspace.pendingFileName, SharingWorkspace.undoFileName
     ]
@@ -148,6 +149,11 @@ extension BackupIntegrity {
     private static func validateArchive(name: String, data: Data) -> ArchiveCheck {
         let decoder = JSONDecoder()
         switch name {
+        case AwardArchive.fileName, AwardArchive.recoveryName:
+            if let version = AwardArchive.version(of: data), version != 1 {
+                return .unsupported("Awards were written by a newer Daybook.")
+            }
+            return AwardArchive.decode(data) == nil ? .invalid : .ok
         case "sessions.json":
             return (try? decoder.decode([SessionRecord].self, from: data)) != nil ? .ok : .invalid
         case "app-usage.json":
@@ -167,7 +173,7 @@ extension BackupIntegrity {
                 var entries: [SessionMetadata]
             }
             if let document = try? decoder.decode(Document.self, from: data) {
-                return (1...2).contains(document.version)
+                return SessionMetadataArchive.supportedVersions.contains(document.version)
                     ? .ok
                     : .unsupported("Session notes were written by a newer Daybook.")
             }
@@ -223,7 +229,8 @@ extension BackupIntegrity {
             guard let document = try? decoder.decode(ProjectHistoryArchive.Document.self, from: data) else {
                 return .invalid
             }
-            return document.version == ProjectHistoryArchive.version ? .ok : .unsupported("Unknown project history version")
+            return ProjectHistoryArchive.supportedVersions.contains(document.version)
+                ? .ok : .unsupported("Unknown project history version")
         case WorkPatterns.sidecarFileName:
             struct Patterns: Decodable {
                 let version: Int
