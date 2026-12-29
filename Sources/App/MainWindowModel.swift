@@ -609,7 +609,9 @@ struct HistorySessionPick: Hashable {
     }
 
     func openSheet(_ kind: StorySheetKind) {
-        presentSheet(kind)
+        let date = kind == .dailyReview && workspace == .history && historyPage == .timeline
+            ? reviewSelectedDate : nil
+        presentSheet(kind, reviewDate: date)
     }
 
     private func presentSheet(_ kind: StorySheetKind, reviewDate: Date? = nil) {

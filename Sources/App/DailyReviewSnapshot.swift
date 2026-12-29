@@ -78,7 +78,7 @@ struct DailyReviewSnapshot: Equatable {
     let rhythm: DayReviewRhythm
     let headline: String
     let accomplishments: [DayReviewAccomplishment]
-    let projectAccomplishments: [ProjectHistoryAccomplishment]
+    let projectWork: [ProjectFinishedWork]
     let openSteps: [DailyReviewStep]
     let completedSteps: [DailyReviewStep]
     let agents: DailyReviewAgents

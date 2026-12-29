@@ -12,7 +12,8 @@ enum DayReadingChecks: CheckSuite {
         ("Ribbon actions open the selected entry, including inside a folded run", ribbonActions),
         ("Second ticks reuse the ribbon and recap, and minute ticks reuse earlier comparisons", readingCost),
         ("Day Review writing survives reopening and protects the new project history fields", savedWriting),
-        ("A session with unknown pause times keeps its category colour on the ribbon", unknownPauses)
+        ("A session with unknown pause times keeps its category colour on the ribbon", unknownPauses),
+        ("Day Review includes both kinds of finished project work on their saved day", projectWork)
     ]
 
     private static func cardChanges() -> [String] {
@@ -180,6 +181,30 @@ enum DayReadingChecks: CheckSuite {
         expect(level.change == .same && level.barValues.actual == level.barValues.usual,
                "the equal mark had two different lengths", &problems)
         return problems
+    }
+
+    private static func projectWork() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let store = Snapshotter.dayReadingStore(for: .dailyReview)
+            defer { FixtureFactory.cleanUp() }
+            let calendar = store.periodCalendar
+            let today = calendar.startOfDay(for: store.now())
+            guard let day = calendar.date(byAdding: .day, value: -2, to: today),
+                  let earlier = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day),
+                  let later = calendar.date(bySettingHour: 11, minute: 0, second: 0, of: day),
+                  let project = store.createProject(named: "Field guide") else { return ["Could not prepare project work"] }
+            expect(store.addProjectAccomplishment(projectID: project.id, date: earlier, title: "Drafted the map"),
+                   "the earlier accomplishment did not save", &problems)
+            expect(store.addProjectWork(projectID: project.id, date: later, title: "Checked the routes", detail: ""),
+                   "the finished work did not save", &problems)
+            let past = store.dailyReviewSnapshot(on: day).projectWork.map(\.title)
+            expect(past == ["Checked the routes", "Drafted the map"],
+                   "the selected day should show both entries in date order, got \(past)", &problems)
+            expect(store.dailyReviewSnapshot().projectWork.isEmpty,
+                   "the entries should stay on their saved day", &problems)
+            return problems
+        }
     }
 
     private static func ribbonActions() -> [String] {

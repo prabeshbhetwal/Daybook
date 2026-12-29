@@ -222,7 +222,7 @@ struct HistoryTreeRow: View {
                 // The dashboard's own day, for this date: the same headline, the
                 // same timeline, the same cards.
                 ProjectedDayStoryColumn(store: store, projection: projection,
-                                        context: .main, isHistory: true)
+                                        context: .main, isHistory: true, onReview: navigation.openDayReview)
                     .environment(\.pickedSessionThread, pickedThread)
                     .padding(.vertical, Tokens.Space.m)
                     .padding(.leading, Tokens.Space.s)

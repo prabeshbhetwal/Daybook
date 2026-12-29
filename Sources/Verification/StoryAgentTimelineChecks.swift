@@ -133,6 +133,7 @@ enum StoryAgentTimelineChecks: CheckSuite {
             engine.start(workType: .deepWork, intent: "Check the parser")
             clock.advance(3)
             let before = store.storyDayProjection(on: yesterday, calendar: calendar)
+            expect(store.mastheadRibbon(for: before) == nil, "An empty day has no ribbon", &problems)
             _ = store.storyDayProjection(on: today, calendar: calendar)
             let builds = store.storyAgentTimelineBuildCount
             clock.advance(1)
@@ -154,6 +155,11 @@ enum StoryAgentTimelineChecks: CheckSuite {
             let ids = after.chronology.filter { if case .moment(.agent) = $0 { return true }; return false }.map(\.id)
             expect(ids.count == 1 && DayStory.expandableIDs(in: after.chronology).contains(where: { ids.contains($0) }),
                    "Finished day sees the new agent row and Expand All can open it, got \(ids)", &problems)
+            let ribbon = store.mastheadRibbon(for: after)
+            let workSpan = DateInterval(start: yesterday.addingTimeInterval(600), duration: 600)
+            let marks = ribbon?.segments.filter { $0.kind == .agent } ?? []
+            expect(ribbon?.span == workSpan && marks.map(\.span) == [workSpan] && marks.compactMap(\.target) == ids,
+                   "The confirmed agent-only day should draw its interval linked to the timeline row, got \(marks)", &problems)
             var branch: HistoryPlace?
             var agentDay: HistoryRow?
             for _ in HistoryLevel.allCases {
@@ -174,6 +180,19 @@ enum StoryAgentTimelineChecks: CheckSuite {
             let cleared = store.storyDayProjection(on: yesterday, calendar: calendar)
             expect(cleared.chronology.isEmpty && store.historyTop().firstDay == today,
                    "Clearing agent evidence removes its cached row and day, got \(cleared.chronology.count) rows", &problems)
+            expect(store.mastheadRibbon(for: cleared) == nil, "Cleared work should leave no ribbon", &problems)
+            do {
+                try archive.append(AgentActivityInterval(sessionKey: key, providerDisplayName: "Codex",
+                    adapterID: "codex-cli", kind: .waiting(.approval), certainty: .confirmed,
+                    start: workSpan.start, end: workSpan.end, workspace: nil))
+                try archive.append(AgentActivityInterval(sessionKey: key, providerDisplayName: "Codex",
+                    adapterID: "codex-cli", kind: .working, certainty: .uncertainEnded,
+                    start: workSpan.end, end: workSpan.end.addingTimeInterval(600), workspace: nil))
+            } catch { return problems + ["Could not write scratch wait and uncertain end: \(error)"] }
+            let unknown = store.storyDayProjection(on: yesterday, calendar: calendar)
+            expect(unknown.chronology.contains { if case .moment(.agent) = $0 { return true }; return false }
+                   && store.mastheadRibbon(for: unknown) == nil,
+                   "Waits and unknown ends can have timeline rows without drawing work", &problems)
             return problems
         }
     }

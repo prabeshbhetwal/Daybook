@@ -18,6 +18,7 @@ struct StoryDayProjection: Identifiable {
     let integrityNote: String?
     let isCurrentDay: Bool
     var agentSessions: [UUID: AgentTimeline.Participation] = [:]
+    var agentTimelineGeneration = 0
 
     var id: String { "story-day-\(date.timeIntervalSince1970)" }
 
@@ -275,7 +276,8 @@ extension SessionStore {
             sessions: entries, apps: apps, sessionDetails: details,
             stretchDetails: stretchDetails,
             integrityNote: integrityNote, isCurrentDay: isCurrent,
-            agentSessions: agents?.timeline.sessions ?? [:])
+            agentSessions: agents?.timeline.sessions ?? [:],
+            agentTimelineGeneration: agents?.generation ?? 0)
         if !isCurrent, !runningTouchesDay, !overlayTouchesDay, !pendingAwayTouchesDay {
             storyProjectionCache[key] = projection
             storyProjectionCacheOrder.removeAll { $0 == key }

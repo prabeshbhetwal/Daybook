@@ -106,7 +106,7 @@ struct DailyReviewView: View {
 
     private func workCard(_ review: DailyReviewSnapshot) -> some View {
         StoryTile(title: "What got done", trailing: nil) {
-            ForEach(review.projectAccomplishments) { item in accomplishmentRow(item.title) }
+            ForEach(review.projectWork) { item in accomplishmentRow(item.title) }
             ForEach(review.accomplishments) { item in editableAccomplishmentRow(item) }
             ForEach(review.completedSteps) { step in
                 accomplishmentRow(step.value.text)

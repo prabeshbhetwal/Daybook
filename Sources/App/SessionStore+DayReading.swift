@@ -12,6 +12,7 @@ final class DayReadingCache {
         let live: SessionStore.LiveSessionKey
         let name: String?
         let decisionRevision: Int
+        let agentTimelineGeneration: Int
         let machineEvents: Int
         let leisureBlocks: Int
         let pomodoroRevision: Int
@@ -53,6 +54,7 @@ struct TodayCardReading: Equatable {
         let evidence: SessionStore.NoteEvidence
         let yesterday: SessionStore.YesterdayNoteEvidence
         let writing: Int
+        let agentArchiveRevision: Int?
         let dismissed: Date?
     }
 
@@ -61,6 +63,7 @@ struct TodayCardReading: Equatable {
               zone: store.periodCalendar.timeZone, live: store.state,
               evidence: store.noteEvidence, yesterday: store.yesterdayNoteEvidence,
               writing: store.projectHistoryArchive.revision,
+              agentArchiveRevision: store.agentActivity?.archive.revision,
               dismissed: store.dismissedDayReviewRecap)
     }
 }
@@ -128,6 +131,7 @@ extension SessionStore {
             usageID: usage.map { ObjectIdentifier($0) },
             overlay: moves ? tracker?.overlayRevision : nil, live: moves ? liveSessionKey : .idle,
             name: live ? engine.sessionName : nil, decisionRevision: engine.decisionHistoryRevision,
+            agentTimelineGeneration: projection.agentTimelineGeneration,
             machineEvents: machineEventLog?.events.count ?? 0, leisureBlocks: leisureStore.blocks.count,
             pomodoroRevision: pomodoroLog.revision, looseGapBridge: engine.store.looseGapBridge,
             paceWindow: engine.store.paceWindowDays)
@@ -153,10 +157,11 @@ extension SessionStore {
         let pieces = projection.chronology.flatMap { item in
             ribbonPieces(item, in: bounds, records: records, live: live)
         }
-        let occupied = pieces.filter { $0.kind != .gap && $0.kind != .agent }
-        guard let first = occupied.map(\.span.start).min(), let last = occupied.map(\.span.end).max()
+        let activity = pieces.filter { $0.kind != .gap }
+        guard let first = activity.map(\.span.start).min(), let last = activity.map(\.span.end).max()
         else { return nil }
         let span = DateInterval(start: first, end: projection.isCurrentDay ? end : last)
+        let occupied = activity.filter { $0.kind != .agent }
         let gaps = AgentLane.subtracting(occupied.map(\.span), from: [span]).flatMap { hole -> [DayRibbon.Segment] in
             let known = pieces.filter { $0.kind == .gap }.compactMap { piece -> DayRibbon.Segment? in
                 guard let overlap = piece.span.intersection(with: hole), overlap.duration > 0 else { return nil }
@@ -167,7 +172,7 @@ extension SessionStore {
             }
         }
         let segments = (occupied + gaps).sorted { $0.span.start < $1.span.start }
-            + pieces.filter { $0.kind == .agent }.sorted { $0.span.start < $1.span.start }
+            + activity.filter { $0.kind == .agent }.sorted { $0.span.start < $1.span.start }
         return DayRibbon(span: span, segments: segments,
                          pace: includesPace ? dayRibbonPace(for: projection) : nil)
     }
@@ -202,6 +207,12 @@ extension SessionStore {
                 DayRibbon.Segment(span: $0, kind: .agent, title: "Agent at work", target: item.id)
             }
             return work + paused + uncertain + agents
+        case .moment(.agent(let group)):
+            let confirmed = AgentLane.merged(group.lanes.flatMap(\.work))
+            return confirmed.compactMap { range in
+                guard let span = bounds.intersection(with: range), span.duration > 0 else { return nil }
+                return DayRibbon.Segment(span: span, kind: .agent, title: "Agent at work", target: item.id)
+            }
         case .moment(let moment):
             guard moment.end > moment.start,
                   let span = bounds.intersection(with: DateInterval(start: moment.start, end: moment.end)),

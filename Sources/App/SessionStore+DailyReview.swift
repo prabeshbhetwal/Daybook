@@ -28,7 +28,7 @@ extension SessionStore {
             rhythm: rhythm,
             headline: dayReviewHeadline(rhythm, on: day),
             accomplishments: writing.day,
-            projectAccomplishments: writing.project,
+            projectWork: writing.project,
             openSteps: steps.open,
             completedSteps: steps.completed,
             agents: DailyReviewAgents(
@@ -37,11 +37,14 @@ extension SessionStore {
                 together: sessions.reduce(0) { $0 + $1.together }))
     }
 
-    func dayReviewWriting(on day: Date) -> (day: [DayReviewAccomplishment], project: [ProjectHistoryAccomplishment]) {
+    func dayReviewWriting(on day: Date) -> (day: [DayReviewAccomplishment], project: [ProjectFinishedWork]) {
         let key = DailyGoalList.dayKey(day, calendar: periodCalendar)
         let document = projectHistoryArchive.document
-        return ((document.dayAccomplishments ?? []).filter { $0.day == key },
-                document.accomplishments.filter { periodCalendar.isDate($0.date, inSameDayAs: day) })
+        let calendar = periodCalendar
+        let finished = ProjectFinishedWork.ordered(
+            work: document.work.filter { calendar.isDate($0.date, inSameDayAs: day) },
+            accomplishments: document.accomplishments.filter { calendar.isDate($0.date, inSameDayAs: day) })
+        return ((document.dayAccomplishments ?? []).filter { $0.day == key }, finished)
     }
 
     func saveDayReviewAccomplishment(_ title: String, on day: Date, id: UUID) -> SessionMetadataWriteResult {

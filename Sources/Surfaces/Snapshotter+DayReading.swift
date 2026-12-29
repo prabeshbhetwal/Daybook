@@ -81,6 +81,10 @@ extension Snapshotter {
             store.selectDay(offset: 1)
             _ = store.saveDayReviewAccomplishment("Mapped the first section of the trail",
                                                  on: store.selectedDay, id: UUID())
+            if let project = store.createProject(named: "Field guide") {
+                _ = store.addProjectWork(projectID: project.id, date: store.selectedDay,
+                                         title: "Checked the route distances", detail: "")
+            }
         }
         store.setDashboardVisible(true)
         store.refresh()
