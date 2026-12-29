@@ -57,7 +57,7 @@ final class AgentEventReceiver {
     private let onEvents: ([AgentActivityEvent]) -> Void
     private let onRejected: ((AgentEventValidationError) -> Void)?
     private let now: () -> Date
-    private let hostResolver: (Int32, TimeInterval?) -> AgentHostEvidence?
+    private let hostResolver: (Int32) -> AgentHostEvidence?
 
     var isListening: Bool {
         stateLock.lock()
@@ -67,7 +67,7 @@ final class AgentEventReceiver {
 
     init(socketURL: URL = SessionArchive.defaultDirectory.appendingPathComponent(AgentAdapterRegistry.socketFileName),
          now: @escaping () -> Date = Date.init,
-         hostResolver: @escaping (Int32, TimeInterval?) -> AgentHostEvidence? = WaitingAgentOpener.resolveHostProcess,
+         hostResolver: @escaping (Int32) -> AgentHostEvidence? = WaitingAgentOpener.resolveHostProcess,
          onEvents: @escaping ([AgentActivityEvent]) -> Void,
          onRejected: ((AgentEventValidationError) -> Void)? = nil) {
         self.socketURL = socketURL
@@ -227,8 +227,8 @@ final class AgentEventReceiver {
             }
 
             // Capture kernel-verified sender PID while connected and resolve its
-            // owning regular app immediately before a short-lived hook exits.
-            let peerHost = Self.peerPID(of: clientFD).flatMap { hostResolver($0, nil) }
+            // owning regular app immediately on the receiver queue (off main thread).
+            let peerHost = Self.peerPID(of: clientFD).flatMap { hostResolver($0) }
             attachClient(clientFD, peerHost: peerHost)
         }
     }
@@ -341,7 +341,12 @@ final class AgentEventReceiver {
             let frame = Data(line)
             switch AgentAdapterRawEnvelope.normalizeIncoming(frame, fallbackTimestamp: moment) {
             case .success(let events):
-                collected.append(contentsOf: events.map { resolveEventHost($0, peerHost: connection.peerHost) })
+                collected.append(contentsOf: events.map { event in
+                    var copy = event
+                    // App evidence comes exclusively from the kernel socket peer.
+                    copy.host = connection.peerHost
+                    return copy
+                })
             case .failure(let error):
                 onRejected?(error)
             }
@@ -349,32 +354,6 @@ final class AgentEventReceiver {
         if !collected.isEmpty {
             onEvents(collected)
         }
-    }
-
-    /// Combines kernel-verified peer process lineage with untrusted event host hints.
-    /// Untrusted event PIDs are validated against the live process tree (including
-    /// birth time when supplied); failed PID claims are dropped rather than trusted.
-    private func resolveEventHost(_ event: AgentActivityEvent, peerHost: AgentHostEvidence?) -> AgentActivityEvent {
-        var copy = event
-        if let peerHost {
-            copy.host = AgentHostEvidence.merge(existing: peerHost, incoming: event.host)
-            return copy
-        }
-        guard let reported = event.host else { return copy }
-        if let reportedProcess = reported.process {
-            guard let resolved = hostResolver(reportedProcess.pid, reportedProcess.startTime) else {
-                // Untrusted PID could not be verified (exited, reused, or foreign): drop it.
-                copy.host = nil
-                return copy
-            }
-            if let expectedBundle = reported.bundleID, resolved.bundleID != expectedBundle {
-                copy.host = nil
-                return copy
-            }
-            copy.host = AgentHostEvidence.merge(existing: resolved, incoming: reported)
-            return copy
-        }
-        return copy
     }
 }
 #endif

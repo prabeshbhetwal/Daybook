@@ -1,7 +1,7 @@
 import Foundation
 
 /// Outcome of trying to jump to a waiting AI coding agent from a row button,
-/// menu bar command, or global shortcut.
+/// named Session menu item, or global shortcut.
 enum WaitingAgentOpenOutcome: Equatable {
     case opened(WaitingAgentTarget)
     case needsLinkConfirmation(WaitingAgentTarget.VerifiedCustomLink)
@@ -11,86 +11,86 @@ enum WaitingAgentOpenOutcome: Equatable {
 }
 
 /// Bridges `WaitingAgentTargetResolver` and `WaitingAgentEnvironment` onto
-/// `SessionStore` so surfaces read precomputed targets without querying live
-/// processes or windows inside SwiftUI view bodies.
+/// `SessionStore`. Display targets are pure O(1) projections from peer-proven
+/// wait evidence (zero process scans in views, ticks, or refreshes); clicking
+/// checks only the single stored host PID.
 extension SessionStore {
 
-    /// Recomputes proven Open targets for every currently waiting agent.
-    func refreshWaitingAgentTargets() {
-        let items = agentAttentionItems
-        guard !items.isEmpty else {
-            if !waitingAgentTargets.isEmpty { waitingAgentTargets = [:] }
-            return
-        }
-        let bundleIDs = Set(items.compactMap { $0.host?.bundleID })
-        let liveApps = waitingAgentEnvironment.liveApps(bundleIDs)
-        var next: [String: WaitingAgentTarget] = [:]
-        next.reserveCapacity(items.count)
-        for item in items {
-            next[item.id] = WaitingAgentTargetResolver.resolve(
-                for: item,
-                liveApps: liveApps,
-                ownPID: waitingAgentEnvironment.ownPID,
-                ownBundleID: waitingAgentEnvironment.ownBundleID)
-        }
-        if waitingAgentTargets != next {
-            waitingAgentTargets = next
+    /// Drops stale-process entries that no longer correspond to any waiting agent.
+    func pruneStaleWaitingAgentProcesses() {
+        guard !staleWaitingAgentProcesses.isEmpty else { return }
+        let active = Set(agentAttentionItems.compactMap { $0.host?.process })
+        let pruned = staleWaitingAgentProcesses.intersection(active)
+        if pruned != staleWaitingAgentProcesses {
+            staleWaitingAgentProcesses = pruned
         }
     }
 
-    /// Precomputed target for a waiting agent row in SwiftUI views.
+    /// Pure O(1) target for rendering a waiting agent row (never inspects processes).
     func waitingAgentTarget(for item: AgentAttentionItem) -> WaitingAgentTarget {
-        waitingAgentTargets[item.id] ?? .none
+        WaitingAgentTargetResolver.displayTarget(
+            for: item,
+            ownPID: waitingAgentEnvironment.ownPID,
+            ownBundleID: waitingAgentEnvironment.ownBundleID,
+            staleProcesses: staleWaitingAgentProcesses)
     }
 
-    /// Longest-waiting agent that currently has a proven Open target, for menu bar
-    /// actions and status summaries.
-    var primaryWaitingAgentAction: (item: AgentAttentionItem, target: WaitingAgentTarget)? {
+    /// Specific session and target to offer in the Session menu bar item.
+    var primaryNamedWaitingAgentAction: NamedWaitingAgentAction? {
         for item in agentAttentionItems {
             let target = waitingAgentTarget(for: item)
             if target.isActionable {
-                return (item, target)
+                return NamedWaitingAgentAction(sessionKey: item.sessionKey, target: target)
             }
         }
         return nil
     }
 
     /// Opens the specific waiting agent for `sessionKey` after re-checking that
-    /// the wait is still active and its target is still live.
+    /// the wait is still active. Custom links resolve first with zero process probes;
+    /// app targets probe ONLY that single stored PID.
     /// Never approves anything for the agent and never modifies the user's session.
     @discardableResult
     func openWaitingAgent(sessionKey: AgentSessionKey) -> WaitingAgentOpenOutcome {
-        let items = agentAttentionItems
-        let bundleIDs = Set(items.compactMap { $0.host?.bundleID })
-        let liveApps = waitingAgentEnvironment.liveApps(bundleIDs)
         let resolution = WaitingAgentTargetResolver.resolveForClick(
             sessionKey: sessionKey,
-            in: items,
-            liveApps: liveApps,
+            in: agentAttentionItems,
+            probeProcess: waitingAgentEnvironment.probeProcess,
             ownPID: waitingAgentEnvironment.ownPID,
             ownBundleID: waitingAgentEnvironment.ownBundleID)
         return executeOpenResolution(resolution)
     }
 
-    /// Opens the longest-waiting agent (global shortcut & menu bar command).
+    /// Opens ONLY the exact session and target named by a Session menu item.
+    /// If that wait resolved or its target changed, does nothing.
+    @discardableResult
+    func openNamedWaitingAgent(_ action: NamedWaitingAgentAction) -> WaitingAgentOpenOutcome {
+        let resolution = WaitingAgentTargetResolver.resolveForNamedAction(
+            action,
+            in: agentAttentionItems,
+            probeProcess: waitingAgentEnvironment.probeProcess,
+            ownPID: waitingAgentEnvironment.ownPID,
+            ownBundleID: waitingAgentEnvironment.ownBundleID)
+        return executeOpenResolution(resolution)
+    }
+
+    /// Global shortcut action: picks the longest-waiting actionable agent at press time.
     /// Returns `.nothingWaiting` when no agent needs attention.
     /// Never approves anything for the agent and never modifies the user's session.
     @discardableResult
     func openLongestWaitingAgent() -> WaitingAgentOpenOutcome {
         let items = agentAttentionItems
         guard !items.isEmpty else { return .nothingWaiting }
-        let bundleIDs = Set(items.compactMap { $0.host?.bundleID })
-        let liveApps = waitingAgentEnvironment.liveApps(bundleIDs)
         let resolution = WaitingAgentTargetResolver.resolveLongestWaiting(
             in: items,
-            liveApps: liveApps,
+            probeProcess: waitingAgentEnvironment.probeProcess,
             ownPID: waitingAgentEnvironment.ownPID,
             ownBundleID: waitingAgentEnvironment.ownBundleID)
         switch resolution {
         case .nothingWaiting:
             return .nothingWaiting
         case .unavailable(let item):
-            refreshWaitingAgentTargets()
+            markHostStaleIfPresent(for: item)
             return .unavailable(item)
         case .resolved(let item, let target):
             return performTargetOpen(target, for: item)
@@ -112,10 +112,9 @@ extension SessionStore {
     private func executeOpenResolution(_ resolution: WaitingAgentTargetResolver.ClickResolution) -> WaitingAgentOpenOutcome {
         switch resolution {
         case .waitAlreadyResolved:
-            refreshWaitingAgentTargets()
             return .waitAlreadyResolved
         case .unavailable(let item):
-            refreshWaitingAgentTargets()
+            markHostStaleIfPresent(for: item)
             return .unavailable(item)
         case .resolved(let item, let target):
             return performTargetOpen(target, for: item)
@@ -126,16 +125,22 @@ extension SessionStore {
         switch target {
         case .sessionLink(let link):
             return .needsLinkConfirmation(link)
-        case .window, .app:
-            let opened = waitingAgentEnvironment.openTarget(target)
+        case .app(let app):
+            let opened = waitingAgentEnvironment.openApp(app)
             if !opened {
-                refreshWaitingAgentTargets()
+                staleWaitingAgentProcesses.insert(app.process)
                 return .unavailable(item)
             }
             return .opened(target)
         case .none:
-            refreshWaitingAgentTargets()
+            markHostStaleIfPresent(for: item)
             return .unavailable(item)
+        }
+    }
+
+    private func markHostStaleIfPresent(for item: AgentAttentionItem) {
+        if let process = item.host?.process {
+            staleWaitingAgentProcesses.insert(process)
         }
     }
 }

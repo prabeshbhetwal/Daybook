@@ -152,7 +152,6 @@ export default {
                 adapter: "opencode",
                 mode: "cli_interactive",
                 sourceInstance,
-                senderPID: process.pid,
                 timestamp: ev.created || Date.now(),
                 payload: {
                   type: "location.shutdown",
@@ -168,7 +167,6 @@ export default {
             adapter: "opencode",
             mode: "cli_interactive",
             sourceInstance,
-            senderPID: process.pid,
             timestamp: ev.created || Date.now(),
             payload: sanitized,
           });

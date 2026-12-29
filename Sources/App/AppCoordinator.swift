@@ -1439,9 +1439,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             let delivered = self.store.handleApplicationActivation(
                 bundleID: app.bundleIdentifier,
                 name: app.localizedName ?? "Unknown")
-            if !self.store.agentAttentionItems.isEmpty {
-                self.store.refreshWaitingAgentTargets()
-            }
             self.sampleInput()
             if delivered { self.scheduleAutomation() }
         }

@@ -197,7 +197,7 @@ final class HotKeyMonitor: ObservableObject {
         }
     }
 
-    private static func dispatch(id: UInt32) {
+    static func dispatch(id: UInt32) {
         dispatcherLock.lock()
         let action = handlers[id]
         dispatcherLock.unlock()

@@ -2,9 +2,9 @@ import Foundation
 
 extension Snapshotter {
     /// Fixture showing several waiting AI coding agents ordered longest-wait-first
-    /// with honest per-row Open actions: app fallback ("Open Terminal"), matched
-    /// window ("Open Cursor window"), custom-tool link ("Open session"), and an
-    /// unprovable/quit host (no button).
+    /// with honest per-row Open actions: peer-proven apps ("Open Terminal",
+    /// "Open Cursor"), custom-tool link ("Open session"), and an unprovable peer
+    /// (no button).
     static func waitingAgentStore() -> SessionStore {
         let store = FixtureFactory.store(for: .running)
         let now = store.now()
@@ -21,42 +21,19 @@ extension Snapshotter {
             startsReceiver: false,
             now: { now })
 
-        let terminalStart = now.addingTimeInterval(-3_600).timeIntervalSince1970
-        let cursorStart = now.addingTimeInterval(-2_400).timeIntervalSince1970
-        let quitAppStart = now.addingTimeInterval(-1_800).timeIntervalSince1970
+        let terminalID = AgentProcessIdentity(pid: 4100, startTimeSec: 1_700_000_000, startTimeUsec: 123_456)
+        let cursorID = AgentProcessIdentity(pid: 4200, startTimeSec: 1_700_000_010, startTimeUsec: 654_321)
 
         store.waitingAgentEnvironment = WaitingAgentEnvironment(
-            liveApps: { _ in
-                [
-                    LiveHostApp(
-                        pid: 4100,
-                        startTime: terminalStart,
-                        bundleID: "com.apple.Terminal",
-                        localizedName: "Terminal",
-                        windows: []),
-                    LiveHostApp(
-                        pid: 4200,
-                        startTime: cursorStart,
-                        bundleID: "com.todesktop.230313mzl4w4u92",
-                        localizedName: "Cursor",
-                        windows: [
-                            LiveHostWindow(title: "api-server — Cursor",
-                                           documentPath: "/Users/you/Projects/api-server",
-                                           windowIndex: 0),
-                            LiveHostWindow(title: "notes — Cursor",
-                                           documentPath: "/Users/you/Projects/notes",
-                                           windowIndex: 1),
-                        ]),
-                ]
-            },
-            openTarget: { _ in true },
+            probeProcess: { _ in nil },
+            openApp: { _ in true },
             openConfirmedURL: { _ in true },
             ownPID: 999,
             ownBundleID: FocusConstants.bundleIdentifier)
 
         store.attach(agentActivity: model)
 
-        // 1. Longest wait (6m): Claude Code in Terminal (app-level only -> "Open Terminal")
+        // 1. Longest wait (6m): Claude Code hosted in Terminal -> "Open Terminal"
         model.ingest(AgentActivityEvent(
             schemaVersion: 1,
             provider: "claude-code",
@@ -76,14 +53,12 @@ extension Snapshotter {
             workspace: AgentWorkspace(path: "/Users/you/Projects/Daybook"),
             sessionLink: nil,
             capabilities: AgentCapabilities(provenWaitKinds: [.approval, .input], supportsParallelRequests: false),
-            host: AgentHostEvidence.sanitized(
+            host: AgentHostEvidence(
                 bundleID: "com.apple.Terminal",
                 appName: "Terminal",
-                pid: 4100,
-                startTime: terminalStart,
-                verifiedByProcessTree: true)))
+                process: terminalID)))
 
-        // 2. Second wait (2m): Codex in Cursor with matching window -> "Open Cursor window"
+        // 2. Second wait (2m): Codex hosted in Cursor -> "Open Cursor"
         model.ingest(AgentActivityEvent(
             schemaVersion: 1,
             provider: "codex",
@@ -103,12 +78,10 @@ extension Snapshotter {
             workspace: AgentWorkspace(path: "/Users/you/Projects/api-server"),
             sessionLink: nil,
             capabilities: AgentCapabilities(provenWaitKinds: [.approval, .input], supportsParallelRequests: true),
-            host: AgentHostEvidence.sanitized(
+            host: AgentHostEvidence(
                 bundleID: "com.todesktop.230313mzl4w4u92",
                 appName: "Cursor",
-                pid: 4200,
-                startTime: cursorStart,
-                verifiedByProcessTree: true)))
+                process: cursorID)))
 
         // 3. Third wait (1m): Custom adapter with verified HTTPS session link -> "Open session"
         model.ingest(AgentActivityEvent(
@@ -132,14 +105,14 @@ extension Snapshotter {
             capabilities: AgentCapabilities(provenWaitKinds: [.approval, .input, .review], supportsParallelRequests: true),
             host: nil))
 
-        // 4. Shortest wait (20s): Gemini CLI whose hosting app has quit -> no Open button
+        // 4. Shortest wait (20s): Gemini CLI with no provable peer host -> no Open button
         model.ingest(AgentActivityEvent(
             schemaVersion: 1,
             provider: "gemini-cli",
             providerDisplayName: "Gemini CLI",
             adapterID: "gemini-cli",
             mode: .cliInteractive,
-            sourceInstance: "snap-quit",
+            sourceInstance: "snap-tmux",
             sessionID: "gemini-scratch",
             turnID: nil,
             requestID: "req-gemini-1",
@@ -152,12 +125,7 @@ extension Snapshotter {
             workspace: AgentWorkspace(path: "/Users/you/Projects/scratch"),
             sessionLink: nil,
             capabilities: AgentCapabilities(provenWaitKinds: [.approval], supportsParallelRequests: false),
-            host: AgentHostEvidence.sanitized(
-                bundleID: "com.mitchellh.ghostty",
-                appName: "Ghostty",
-                pid: 4300,
-                startTime: quitAppStart,
-                verifiedByProcessTree: true)))
+            host: nil))
 
         store.syncAgentActivityReadModels()
         return store

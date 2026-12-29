@@ -193,61 +193,13 @@ struct AgentAdapterRawEnvelope {
             timestamp = fallbackTimestamp
         }
         let sanitizedPayload = stripSensitiveFields(from: payloadDict)
-        let reportedHost = extractHostEvidence(from: rawObject)
         let envelope = AgentAdapterRawEnvelope(
             adapterID: adapterID,
             mode: mode,
             sourceInstance: sourceInstance,
             timestamp: timestamp,
             payload: sanitizedPayload)
-        switch AgentAdapterNormalizer.normalize(envelope) {
-        case .success(let events):
-            guard let reportedHost else { return .success(events) }
-            let enriched = events.map { event -> AgentActivityEvent in
-                var copy = event
-                copy.host = AgentHostEvidence.merge(existing: copy.host, incoming: reportedHost)
-                return copy
-            }
-            return .success(enriched)
-        case .failure(let error):
-            return .failure(error)
-        }
-    }
-
-    private static func extractHostEvidence(from rawObject: [String: Any]) -> AgentHostEvidence? {
-        let hostDict = rawObject["host"] as? [String: Any]
-        let senderPID = int32Value(rawObject["senderPID"]) ?? int32Value(hostDict?["pid"])
-        let startTime: TimeInterval? = {
-            if let num = hostDict?["processStartTime"] as? Double, num.isFinite, num > 0 {
-                return num > 100_000_000_000 ? num / 1000.0 : num
-            }
-            if let num = hostDict?["processStartTime"] as? Int, num > 0 {
-                let d = Double(num)
-                return d > 100_000_000_000 ? d / 1000.0 : d
-            }
-            return nil
-        }()
-        let windowNumber: Int? = {
-            if let n = hostDict?["windowNumber"] as? Int { return n }
-            if let n = hostDict?["windowNumber"] as? Double, let exact = Int(exactly: n) { return exact }
-            return nil
-        }()
-        return AgentHostEvidence.sanitized(
-            bundleID: hostDict?["bundleID"] as? String,
-            appName: hostDict?["appName"] as? String,
-            pid: senderPID,
-            startTime: startTime,
-            windowTitle: hostDict?["windowTitle"] as? String,
-            windowNumber: windowNumber,
-            verifiedByProcessTree: false)
-    }
-
-    private static func int32Value(_ raw: Any?) -> Int32? {
-        if let n = raw as? Int, let exact = Int32(exactly: n) { return exact }
-        if let n = raw as? Int32 { return n }
-        if let n = raw as? Int64, let exact = Int32(exactly: n) { return exact }
-        if let n = raw as? Double, let exact = Int32(exactly: n) { return exact }
-        return nil
+        return AgentAdapterNormalizer.normalize(envelope)
     }
 
     /// Recursively strips sensitive keys (prompts, commands, tool inputs/outputs,

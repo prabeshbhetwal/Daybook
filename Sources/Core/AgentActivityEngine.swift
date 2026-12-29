@@ -234,6 +234,12 @@ final class AgentActivityEngine {
         /// Tool calls that began and have not been seen to finish. Kept across
         /// a silence, so the finish can prove the work never stopped.
         var openSteps = 0
+        /// Peer-proven host observed across the live session (conflicted if two
+        /// distinct proven hosts claim the same live session).
+        var sessionHost: AgentHostBinding? = nil
+        /// Host bound to the currently open wait; a later connection with a
+        /// different proven host marks this `.conflicted` so no app button shows.
+        var waitHost: AgentHostBinding? = nil
     }
 
     private struct OpenInterval {
@@ -323,7 +329,7 @@ final class AgentActivityEngine {
                 pendingCount: pending.count,
                 waitingSince: min(clampedSince, clampedOldest),
                 sessionLink: tracked.snapshot.sessionLink,
-                host: tracked.snapshot.host)
+                host: tracked.waitHost?.provenHost)
         }
         .sorted { lhs, rhs in
             if lhs.waitingSince != rhs.waitingSince { return lhs.waitingSince < rhs.waitingSince }
@@ -419,6 +425,9 @@ final class AgentActivityEngine {
                     return .endedSessionIgnored
                 }
                 existing.snapshot.state = .idle(since: event.timestamp)
+                existing.sessionHost = nil
+                existing.waitHost = nil
+                existing.snapshot.host = nil
             }
 
             // Update non-sensitive metadata when reliably provided.
@@ -438,7 +447,7 @@ final class AgentActivityEngine {
             if let name = event.providerDisplayName, !name.isEmpty {
                 existing.snapshot.providerDisplayName = name
             }
-            existing.snapshot.host = AgentHostEvidence.merge(existing: existing.snapshot.host, incoming: event.host)
+            recordIncomingHost(event.host, eventType: event.eventType, on: &existing)
             existing.snapshot.lastObservedAt = observedNow
 
             let outcome = apply(event, to: &existing)
@@ -454,6 +463,7 @@ final class AgentActivityEngine {
             }
         }
 
+        let initialSessionHost: AgentHostBinding? = event.host.map { .proven($0) }
         var created = TrackedSession(
             snapshot: AgentSessionSnapshot(
                 key: key,
@@ -469,7 +479,9 @@ final class AgentActivityEngine {
             openInterval: nil,
             lastEventTimestamp: event.timestamp,
             pendingByID: [:],
-            resolvedTombstones: [:])
+            resolvedTombstones: [:],
+            sessionHost: initialSessionHost,
+            waitHost: nil)
 
         let outcome = apply(event, to: &created)
         sessions[key] = created
@@ -739,6 +751,7 @@ final class AgentActivityEngine {
                    let only = tracked.pendingByID[Self.defaultUnkeyedWaitID],
                    !tracked.snapshot.capabilities.supportsParallelRequests {
                     tracked.pendingByID.removeValue(forKey: only.requestID)
+                    tracked.waitHost = nil
                     closeOpenInterval(&tracked, at: ts, certainty: .confirmed)
                     openInterval(&tracked, kind: .working, at: workingStart)
                     tracked.snapshot.state = .working(since: workingStart)
@@ -787,7 +800,9 @@ final class AgentActivityEngine {
             tracked.pendingByID[reqID] = pending
 
             if !wasWaiting {
-                // Transition from working/idle/unknown into confirmed waiting.
+                // Transition from working/idle/unknown into confirmed waiting:
+                // bind the wait's host to the peer-proven host (or conflicted if hosts disagreed).
+                bindWaitHost(incoming: event.host, on: &tracked)
                 closeOpenInterval(&tracked, at: ts, certainty: .confirmed)
                 openInterval(&tracked, kind: .waiting(kind), at: clampedOpenedAt)
             }
@@ -823,6 +838,7 @@ final class AgentActivityEngine {
             }
 
             if tracked.pendingByID.isEmpty {
+                tracked.waitHost = nil
                 closeOpenInterval(&tracked, at: effectiveEnd, certainty: .confirmed)
                 // After resolution: approved resumes working; rejected/cancelled/unknown
                 // transitions to working or idle depending on next signal — we enter
@@ -857,6 +873,7 @@ final class AgentActivityEngine {
                 tracked.pendingByID.removeAll()
             }
             closeOpenInterval(&tracked, at: ts, certainty: .confirmed)
+            tracked.waitHost = nil
             tracked.openSteps = 0
             tracked.snapshot.state = .idle(since: ts)
             return .applied
@@ -874,6 +891,9 @@ final class AgentActivityEngine {
                 tracked.pendingByID.removeAll()
             }
             closeOpenInterval(&tracked, at: endAt, certainty: certainty)
+            tracked.waitHost = nil
+            tracked.sessionHost = nil
+            tracked.snapshot.host = nil
             tracked.openSteps = 0
             tracked.snapshot.state = .ended(at: endAt, reason: reason)
             return .applied
@@ -885,11 +905,70 @@ final class AgentActivityEngine {
         }
     }
 
+    private func recordIncomingHost(_ incoming: AgentHostEvidence?,
+                                    eventType: AgentEventType,
+                                    on tracked: inout TrackedSession) {
+        guard let incoming else { return }
+        switch tracked.sessionHost {
+        case nil:
+            tracked.sessionHost = .proven(incoming)
+            tracked.snapshot.host = incoming
+        case .proven(let existing):
+            if existing != incoming {
+                tracked.sessionHost = .conflicted
+                tracked.snapshot.host = nil
+            }
+        case .conflicted:
+            tracked.snapshot.host = nil
+        }
+
+        // While a wait is open, a later connection claiming the same session with a
+        // different proven host (or injecting one where the wait had none) conflicts
+        // the open wait instead of silently replacing its host.
+        if tracked.snapshot.state.isWaiting,
+           eventType != .turnIdle,
+           eventType != .sessionEnded,
+           eventType != .sourceDisconnected {
+            switch tracked.waitHost {
+            case .proven(let bound) where bound == incoming:
+                break
+            case .proven, .conflicted, nil:
+                tracked.waitHost = .conflicted
+            }
+        }
+    }
+
+    private func bindWaitHost(incoming: AgentHostEvidence?, on tracked: inout TrackedSession) {
+        switch tracked.sessionHost {
+        case .conflicted:
+            tracked.waitHost = .conflicted
+        case .proven(let prior):
+            if let incoming, incoming != prior {
+                tracked.sessionHost = .conflicted
+                tracked.snapshot.host = nil
+                tracked.waitHost = .conflicted
+            } else {
+                tracked.waitHost = .proven(prior)
+            }
+        case nil:
+            if let incoming {
+                tracked.sessionHost = .proven(incoming)
+                tracked.snapshot.host = incoming
+                tracked.waitHost = .proven(incoming)
+            } else {
+                tracked.waitHost = nil
+            }
+        }
+    }
+
     private func markUnknown(_ tracked: inout TrackedSession, at moment: Date, reason: AgentUnknownReason) {
         let clamped = max(tracked.snapshot.lastEventAt, moment)
         // Only silence during work leaves a tool call that may still be running.
         if !(reason == .staleTimeout && tracked.snapshot.state.isWorking) { tracked.openSteps = 0 }
         tracked.pendingByID.removeAll()
+        tracked.waitHost = nil
+        tracked.sessionHost = nil
+        tracked.snapshot.host = nil
         closeOpenInterval(&tracked, at: clamped, certainty: .uncertainEnded)
         tracked.snapshot.state = .unknown(since: clamped, reason: reason)
         tracked.snapshot.lastEventAt = clamped

@@ -1194,6 +1194,12 @@ final class SettingsModel: ObservableObject {
     /// one another app holds is refused by macOS through `applyGlobalShortcut`,
     /// and the one held is kept.
     func setGlobalShortcut(_ shortcut: GlobalShortcut?) {
+        #if MAS_BUILD
+        if let shortcut, let reason = GlobalShortcut.refusal(modifiers: shortcut.modifiers) {
+            globalShortcutMessage = reason
+            return
+        }
+        #else
         if let shortcut,
            let reason = GlobalShortcut.refusal(for: shortcut,
                                                conflictingWith: store.openWaitingAgentShortcut,
@@ -1201,6 +1207,7 @@ final class SettingsModel: ObservableObject {
             globalShortcutMessage = reason
             return
         }
+        #endif
         if let shortcut, let apply = applyGlobalShortcut, !apply(shortcut) {
             let kept = store.globalShortcut.map { "\($0.glyphs) is kept." } ?? "The shortcut stays off."
             globalShortcutMessage = "\(shortcut.glyphs) is taken by another app. \(kept)"

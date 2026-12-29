@@ -87,9 +87,9 @@ final class SessionStore: ObservableObject {
     /// Live AI agent handoffs waiting for human approval, input or review.
     /// Empty when every adapter is off; strictly separate from human coding totals.
     @Published var agentAttentionItems: [AgentAttentionItem] = []
-    /// Precomputed honest Open targets for each currently waiting agent (keyed by item ID).
-    @Published var waitingAgentTargets: [String: WaitingAgentTarget] = [:]
-    /// Injectable environment for inspecting live host apps/windows and opening a waiting agent.
+    /// Stored host processes confirmed exited or reused at click time, hiding stale buttons.
+    @Published var staleWaitingAgentProcesses: Set<AgentProcessIdentity> = []
+    /// Injectable environment for single-PID probing and opening a waiting agent.
     var waitingAgentEnvironment: WaitingAgentEnvironment = .live
     /// Live AI agent sessions actively working (shown separately from human coding).
     @Published var agentWorkingItems: [AgentWorkingItem] = []

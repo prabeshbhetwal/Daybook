@@ -62,7 +62,7 @@ final class SessionCommandState: ObservableObject {
         let isPomodoroPaused: Bool
         let canStartPomodoro: Bool
         let canPausePomodoro: Bool
-        let openWaitingAgentTitle: String?
+        let waitingAgentAction: NamedWaitingAgentAction?
 
         init(_ store: SessionStore) {
             let composition = store.focusSurfaceComposition
@@ -76,9 +76,9 @@ final class SessionCommandState: ObservableObject {
             canStartPomodoro = store.canStartPomodoro
             canPausePomodoro = store.canTogglePausePomodoro
             #if MAS_BUILD
-            openWaitingAgentTitle = nil
+            waitingAgentAction = nil
             #else
-            openWaitingAgentTitle = store.primaryWaitingAgentAction?.target.buttonTitle
+            waitingAgentAction = store.primaryNamedWaitingAgentAction
             #endif
         }
 
@@ -119,7 +119,7 @@ final class SessionCommandState: ObservableObject {
 struct SessionCommands: Commands {
     let store: SessionStore
     @ObservedObject var state: SessionCommandState
-    var onOpenWaitingAgent: () -> Void = {}
+    var onOpenWaitingAgent: (NamedWaitingAgentAction) -> Void = { _ in }
     @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     private var mode: FocusSurfaceMode { state.snapshot.mode }
@@ -171,9 +171,9 @@ struct SessionCommands: Commands {
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .stopSession))
                 .disabled(!isLive && !isOnBreak)
             #if !MAS_BUILD
-            if let openTitle = state.snapshot.openWaitingAgentTitle {
+            if let action = state.snapshot.waitingAgentAction, let openTitle = action.buttonTitle {
                 Divider()
-                Button(openTitle) { onOpenWaitingAgent() }
+                Button(openTitle) { onOpenWaitingAgent(action) }
             }
             #endif
         }

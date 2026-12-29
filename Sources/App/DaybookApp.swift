@@ -354,7 +354,7 @@ struct DaybookApp: App {
             MainWindowCommands(navigation: coordinator.mainWindow)
             SessionCommands(store: coordinator.store,
                             state: coordinator.sessionCommandState,
-                            onOpenWaitingAgent: { coordinator.openWaitingAgentFromAction() })
+                            onOpenWaitingAgent: { coordinator.openNamedWaitingAgentFromMenu($0) })
             EditCommands(store: coordinator.store, state: editCommands)
             ZoomCommands(settings: coordinator.settings)
             #if !MAS_BUILD
