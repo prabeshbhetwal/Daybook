@@ -55,6 +55,9 @@ OBSERVED_METHODS = {
     "serverRequest/resolved",
 }
 
+# Messages that end a thread. They still go out when the bridge is closing.
+FINAL_METHODS = {"thread/closed", "thread/archived", "thread/deleted"}
+
 
 def sanitize_rpc_message(msg: dict) -> dict:
     method = msg.get("method")
@@ -100,7 +103,7 @@ class AsyncSocketEmitter:
     def __init__(self, socket_path: str, source_instance: str):
         self.socket_path = socket_path
         self.source_instance = source_instance
-        self.q: "queue.Queue[bytes | None]" = queue.Queue(maxsize=256)
+        self.q: "queue.Queue[tuple[bytes, bool] | None]" = queue.Queue(maxsize=256)
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
@@ -117,11 +120,28 @@ class AsyncSocketEmitter:
         try:
             frame = json.dumps(envelope, separators=(",", ":")).encode("utf-8")
             if len(frame) <= MAX_BYTES:
-                self.q.put_nowait(frame)
+                self.q.put_nowait((frame, sanitized_rpc.get("method") in FINAL_METHODS))
         except Exception:
             pass
 
-    def close(self) -> None:
+    def close(self, dangling: "list[str]") -> None:
+        # Closing waits only half a second. Ordinary messages still queued would
+        # use that up and leave an ended thread looking alive, so drop them.
+        kept = []
+        while True:
+            try:
+                item = self.q.get_nowait()
+            except queue.Empty:
+                break
+            if item is not None and item[1]:
+                kept.append(item)
+        for item in kept:
+            try:
+                self.q.put_nowait(item)
+            except queue.Full:
+                break
+        for tid in dangling:
+            self.emit({"method": "source/disconnected", "params": {"threadId": tid}})
         try:
             self.q.put_nowait(None)
         except Exception:
@@ -139,7 +159,7 @@ class AsyncSocketEmitter:
             try:
                 sock.settimeout(SOCKET_TIMEOUT_SEC)
                 sock.connect(self.socket_path)
-                sock.sendall(item + b"\n")
+                sock.sendall(item[0] + b"\n")
                 # Half-close writes so the receiver sees EOF while keeping the
                 # kernel peer link alive until it reads our PID and closes.
                 sock.shutdown(socket.SHUT_WR)
@@ -226,7 +246,7 @@ def main() -> int:
                         tid = params.get("threadId") or (params.get("thread") or {}).get("id")
                         if tid:
                             with lock:
-                                if clean["method"] in ("thread/closed", "thread/archived", "thread/deleted"):
+                                if clean["method"] in FINAL_METHODS:
                                     closed_threads.add(tid)
                                     open_threads.discard(tid)
                                 else:
@@ -238,9 +258,7 @@ def main() -> int:
         exit_code = proc.wait()
         with lock:
             dangling = list(open_threads - closed_threads)
-        for tid in dangling:
-            emitter.emit({"method": "source/disconnected", "params": {"threadId": tid}})
-        emitter.close()
+        emitter.close(dangling)
 
     return exit_code
 

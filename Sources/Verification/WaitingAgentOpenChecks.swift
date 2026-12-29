@@ -485,6 +485,24 @@ enum WaitingAgentOpenChecks: CheckSuite {
                &problems)
         engine.ingest(makeEvent(.waitResolved, minute: 14, host: hostB, requestID: "r-clean-next"))
 
+        // Case 4: Parallel requests. One without proof never borrows the app of
+        // another that has been answered; one with its own proof keeps its button.
+        for (session, secondHost) in [("parallel-unproven", nil), ("parallel-proven", hostA)] as [(String, AgentHostEvidence?)] {
+            func hostShown() -> AgentHostEvidence? {
+                engine.attentionItems.first { $0.sessionKey.sessionID == session }?.host
+            }
+            engine.ingest(makeEvent(.waitOpened, minute: 15, host: hostA, sessionID: session, requestID: "p-1"))
+            engine.ingest(makeEvent(.waitOpened, minute: 16, host: secondHost, sessionID: session, requestID: "p-2"))
+            expect(hostShown() == hostA, "\(session): the first request's own app must show while it waits", &problems)
+            engine.ingest(makeEvent(.waitResolved, minute: 17, host: hostA, sessionID: session, requestID: "p-1"))
+            expect(engine.attentionItems.contains { $0.sessionKey.sessionID == session },
+                   "\(session): the second request must still wait", &problems)
+            expect(hostShown() == secondHost,
+                   "\(session): after the first answer expected \(String(describing: secondHost)), got \(String(describing: hostShown()))",
+                   &problems)
+            engine.ingest(makeEvent(.waitResolved, minute: 18, host: hostA, sessionID: session, requestID: "p-2"))
+        }
+
         // Custom-tool session link remains available even when peer hosts disagree within an open wait.
         let customLink = AgentSessionLink(url: "https://acme.example.com/s/1", label: "Open session")
         engine.ingest(makeEvent(.waitOpened, minute: 15, host: hostA,
@@ -1213,6 +1231,38 @@ enum WaitingAgentOpenChecks: CheckSuite {
                    &problems)
         } catch {
             problems.append("failed to run codex bridge: \(error)")
+        }
+
+        // Codex ending with messages still queued: the thread must be reported as
+        // disconnected, and nothing about it may arrive afterwards.
+        let burstCode = """
+        import json
+        for i in range(120):
+            print(json.dumps({"method": "turn/started", "params": {"threadId": "burst", "turn": {"id": f"t-{i}"}}}), flush=True)
+        """
+        let burstProc = Process()
+        burstProc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        burstProc.arguments = [bridgeScript.path, "--socket", socketURL.path, "--", "/usr/bin/python3", "-c", burstCode]
+        burstProc.standardInput = Pipe()
+        burstProc.standardOutput = FileHandle.nullDevice
+        burstProc.standardError = FileHandle.nullDevice
+        do {
+            try burstProc.run()
+            burstProc.waitUntilExit()
+            func burstTypes() -> [AgentEventType] {
+                lock.lock(); defer { lock.unlock() }
+                return receivedEvents.filter { $0.sessionID == "burst" }.map(\.eventType)
+            }
+            let burstDeadline = Date().addingTimeInterval(3.0)
+            while Date() < burstDeadline, burstTypes().last != .sourceDisconnected {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            expect(burstProc.terminationStatus == 0 && burstTypes().last == .sourceDisconnected,
+                   "a bridge closing with a full queue must end on the disconnect, got \(burstTypes().suffix(3)) of \(burstTypes().count), code=\(burstProc.terminationStatus)",
+                   &problems)
+        } catch {
+            problems.append("failed to run codex bridge with a full queue: \(error)")
         }
 
         // 10c. Never-closing receiver: both real hook script and real codex bridge return promptly within their ~0.25 s bound!

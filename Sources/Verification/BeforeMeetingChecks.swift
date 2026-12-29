@@ -1014,6 +1014,25 @@ enum BeforeMeetingChecks: CheckSuite {
             expect(BeforeMeetingPresentation.showsSuggestionRow(card: cardC, featured: nil, parked: []),
                    "parked work out of view may still be suggested", &problems)
 
+            // While its "Where were you?" field is open it cannot be resumed, so
+            // the card suggests other work, and returns to it when the field closes.
+            store.parkDraft = ParkWorkDraft(recordID: apiLatest.id, title: apiLatest.name, parkedAt: apiLatest.end,
+                                            surface: .focus, markerSaved: true,
+                                            original: store.sessionMetadata(for: apiLatest.id)?.nextStep)
+            store.refreshBeforeMeeting()
+            if let cardWhileParking = store.beforeMeetingCard, let other = cardWhileParking.suggestion {
+                expect(other.candidate.name != "API review"
+                       && BeforeMeetingPresentation.showsSuggestionRow(
+                        card: cardWhileParking, featured: store.focusNextStep,
+                        parked: store.parkedWorkInView(on: .focus)),
+                       "an open Park field must leave other fitting work to start, got \(other.candidate.name)", &problems)
+            } else {
+                problems.append("an open Park field hid every suggestion")
+            }
+            store.closeParkField()
+            expect(store.beforeMeetingCard?.suggestion?.candidate.name == "API review",
+                   "closing the Park field must bring the parked suggestion back", &problems)
+
             // Dismissing it moves the suggestion on at once, not a minute later.
             _ = store.dismissParkedWork(parkedItem)
             expect(store.beforeMeetingCard != nil

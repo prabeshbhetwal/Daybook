@@ -237,6 +237,9 @@ final class AgentActivityEngine {
         /// waits or from non-waiting session events; disagreement within the open
         /// wait marks it `.conflicted` (no app button), and the next wait starts clean.
         var waitHost: AgentHostBinding? = nil
+        /// Open requests whose own opening event proved `waitHost`. Once none of
+        /// them is left, a request still waiting must not borrow their app.
+        var hostProvenBy: Set<String> = []
     }
 
     private struct OpenInterval {
@@ -800,11 +803,13 @@ final class AgentActivityEngine {
                 // Transition from working/idle/unknown into confirmed waiting:
                 // start clean strictly from this wait's own peer-proven host.
                 tracked.waitHost = event.host.map { .proven($0) }
+                tracked.hostProvenBy = []
                 closeOpenInterval(&tracked, at: ts, certainty: .confirmed)
                 openInterval(&tracked, kind: .waiting(kind), at: clampedOpenedAt)
             } else {
                 recordOpenWaitHost(event.host, on: &tracked)
             }
+            if event.host != nil { tracked.hostProvenBy.insert(reqID) }
             let sorted = sortedPending(tracked.pendingByID)
             let waitStart = clampedToClearFloor(sorted.first?.openedAt ?? clampedOpenedAt)
             tracked.snapshot.state = .waiting(since: waitStart, pending: sorted)
@@ -853,6 +858,10 @@ final class AgentActivityEngine {
             } else {
                 // Other pending requests are STILL blocked: session remains waiting!
                 recordOpenWaitHost(event.host, on: &tracked)
+                tracked.hostProvenBy.remove(resolvedWait.requestID)
+                if case .proven = tracked.waitHost, tracked.hostProvenBy.isEmpty {
+                    tracked.waitHost = nil
+                }
                 let remaining = sortedPending(tracked.pendingByID)
                 let oldestStart = clampedToClearFloor(remaining.first?.openedAt ?? effectiveEnd)
                 tracked.snapshot.state = .waiting(since: oldestStart, pending: remaining)

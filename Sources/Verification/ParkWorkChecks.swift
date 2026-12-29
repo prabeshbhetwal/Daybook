@@ -316,7 +316,7 @@ enum ParkWorkChecks: CheckSuite {
             let blockedID = failEngine.activeRecordID
             f.clock.advance(120)
             failStore.refresh()
-            let stopFailed = failStore.parkRunningWork(on: .focus)
+            let stopFailed = failStore.parkRunningWork(on: .panel)
             if case .failed = stopFailed {
             } else {
                 problems.append("refused session save did not fail: \(stopFailed)")
@@ -329,6 +329,8 @@ enum ParkWorkChecks: CheckSuite {
             _ = failStore.retryLastCorrection()
             expect(failEngine.state == .idle && failStore.parkedWork.map(\.recordID) == [blockedID],
                    "Retry after a refused Park ended the session without parking it", &problems)
+            expect(failStore.showsParkCapture(on: .focus),
+                   "Retry after a refused shortcut Park left the note field on a panel nobody can see", &problems)
 
             // 3. An ordinary Stop that is refused still leaves the app trip out, so coming back does not count it.
             let tripDir = SelfTest.scratchDirectory()

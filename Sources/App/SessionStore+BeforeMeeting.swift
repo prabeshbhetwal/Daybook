@@ -66,8 +66,10 @@ extension SessionStore {
 
     /// Gathers candidate open work for the before-meeting suggestion in priority
     /// order: open next steps first, parked work among them, then continuable
-    /// threads. Finished work is never offered. Past the finish line nothing is:
-    /// the day is over, so the card keeps only the time until the meeting.
+    /// threads. Finished work is never offered, nor is work whose "Where were
+    /// you?" field is open: it was put down a moment ago. Past the finish line
+    /// nothing is: the day is over, so the card keeps only the time until the
+    /// meeting.
     func beforeMeetingCandidates(at moment: Date) -> [BeforeMeetingCandidate] {
         guard !isAfterFinishLine(at: moment) else { return [] }
         let index = currentContinuationIndex
@@ -108,6 +110,11 @@ extension SessionStore {
             ))
         }
 
+        if let parking = parkDraft?.recordID,
+           let record = engine.archive.records.first(where: { $0.id == parking }) {
+            let key = ContinuationPolicy.activityKey(name: record.name, workType: record.workType)
+            candidates.removeAll { $0.activityKey == key }
+        }
         return candidates
     }
 

@@ -106,13 +106,11 @@ extension SessionStore {
     }
 
     /// Parked work a person can already see on `surface`: the one the card leads
-    /// with, and the one whose "Where were you?" field is open. The rest wait
-    /// behind the card's count, so another card may still suggest them.
+    /// with. The rest wait behind the card's count, so another card may still
+    /// suggest them.
     func parkedWorkInView(on surface: ParkCaptureSurface) -> [ParkedWorkItem] {
         guard engine.state == .idle, !automationWaits else { return [] }
-        let editingID = showsParkCapture(on: surface) ? parkDraft?.recordID : nil
-        let leadID = visibleParkedWork(on: surface).first?.recordID
-        return parkedWork.filter { $0.recordID == leadID || $0.recordID == editingID }
+        return Array(visibleParkedWork(on: surface).prefix(1))
     }
 
     /// True while a focus session is actively running and can be parked.
@@ -257,6 +255,8 @@ extension SessionStore {
         guard let draft = parkDraft else { return }
         openForms.untrack(draft)
         parkDraft = nil
+        // The work just parked can be suggested again.
+        refreshBeforeMeeting()
     }
 
     /// Moves the single open "Where were you?" field to another surface (for
