@@ -181,6 +181,11 @@ extension SettingsSearchEngine {
             panelTitle: "Starting and ending", section: .focus,
             keywords: ["minimum session", "short sessions", "discard"]),
         SettingsSearchEntry(
+            id: "focus.finishline", title: "Finish line",
+            subtitle: "Set an end time for your workday and quiet optional nudges after it.",
+            panelTitle: "Starting and ending", section: .focus,
+            keywords: ["end of day", "finish day", "finish time", "wrap up", "quiet", "workday", "first thing tomorrow"]),
+        SettingsSearchEntry(
             id: "focus.continue", title: "Continue and Start Again",
             subtitle: ContinuationPolicy.explanation,
             panelTitle: "Starting and ending", section: .focus,

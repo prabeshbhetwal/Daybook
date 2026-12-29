@@ -314,6 +314,12 @@ extension SessionStore {
             guard draft != saved, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             if !saveNote(for: recordID) { allSaved = false }
         }
+        for (_, draft) in inlineDrafts.tomorrowIntentions.sorted(by: { $0.key < $1.key }) {
+            guard let typed = draft.unsavedText else { continue }
+            guard let target = FinishLine.nextDay(after: draft.reviewedDay, calendar: periodCalendar) else { continue }
+            if let existing = engine.store.firstThingTomorrow, existing.forDay > target { continue }
+            if saveTomorrowIntention(typed, from: draft.reviewedDay) != .saved { allSaved = false }
+        }
         return allSaved
     }
 

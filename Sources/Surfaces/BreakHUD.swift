@@ -167,6 +167,7 @@ final class BreakHUD {
     /// Pauses auto-dismiss while the pointer hovers over the HUD.
     private var isHovered = false
     private var zoomFollower: ZoomFollower?
+    var isVisible: Bool { panel.isVisible }
 
     init() {
         let panel = NonActivatingHUDPanel(

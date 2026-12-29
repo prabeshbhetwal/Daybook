@@ -92,6 +92,9 @@ extension SessionStore {
         if engine.state == .paused(reason: .idle) || engine.state == .paused(reason: .watching) { return true }
         // An app waiting for a person is delivered only by a sample.
         if pendingWakeActivation != nil { return true }
+        // A configured finish line with focus today still needs a heartbeat so
+        // crossing it while idle delivers the calm moment even with recording off.
+        if awaitsFinishLineMoment { return true }
         return engine.state != .idle && !engine.state.isPaused
     }
 
@@ -203,6 +206,12 @@ extension SessionStore {
         if clock.isT3Working != isT3Working { clock.isT3Working = isT3Working }
         publish(\.isHandedOff, engine.isHandedOff)
         publish(\.offersHandOff, engine.store.offersHandOff)
+        publish(\.isPastFinishLine, isAfterFinishLine(at: moment))
+        publish(\.canFinishEarlyToday, FinishLine.canFinishEarly(
+            finishMinute: engine.store.finishLineMinute,
+            at: moment,
+            calendar: periodCalendar,
+            finishedEarlyDay: engine.store.finishLineEarlyDay))
         publish(\.threadElapsed, engine.state == .idle ? 0 : threadBaseSeconds + stretchToday)
         publish(\.todayTotal, engine.todayTotal)
         publish(\.sessionsToday, engine.sessionsToday)

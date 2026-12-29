@@ -31,4 +31,12 @@ struct DayRibbon: Equatable {
     let span: DateInterval
     let segments: [Segment]
     let pace: Pace?
+    var finishLine: Date? = nil
+
+    /// The full span drawn by the strip: extends to cover today's finish flag
+    /// without altering the recorded `span` or introducing future gaps.
+    var displaySpan: DateInterval {
+        guard let finishLine else { return span }
+        return DateInterval(start: min(span.start, finishLine), end: max(span.end, finishLine))
+    }
 }

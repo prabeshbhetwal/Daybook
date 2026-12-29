@@ -246,6 +246,10 @@ enum SettingsHelpText {
             A session shorter than this is not saved. If you set 1 minute, a session you stop after 40 \
             seconds leaves nothing behind. Breaks and time away shorter than this are not saved either.
             """),
+        HelpEntry("Finish line", """
+            Marks the end of your workday on the day strip between 6:00 am and 11:59 pm. After that time, \
+            optional nudges go quiet for the rest of the day while recording and sessions you start carry on.
+            """),
         HelpEntry("Continue and Start Again", ContinuationPolicy.explanation
             + " Add Next Step keeps a reminder in Focus and the menu bar. Edit or clear it on the session.")
     ]

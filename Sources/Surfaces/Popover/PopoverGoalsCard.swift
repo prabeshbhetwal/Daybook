@@ -17,7 +17,10 @@ struct PopoverGoalsCard: View {
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: Tokens.Space.s) {
                 SectionHeader(title: "Today’s goals", compact: true)
-                ForEach(rows) { PopoverGoalRow(row: $0, trackingEnabled: store.isTrackingEnabled) }
+                ForEach(rows) {
+                    PopoverGoalRow(row: $0, trackingEnabled: store.isTrackingEnabled,
+                                   quietAfterFinishLine: store.isPastFinishLine)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .card(padding: dense ? Tokens.Space.m : Tokens.Space.l,
@@ -29,6 +32,7 @@ struct PopoverGoalsCard: View {
 private struct PopoverGoalRow: View {
     let row: UnifiedGoalRow
     let trackingEnabled: Bool
+    var quietAfterFinishLine = false
 
     var body: some View {
         switch row.kind {
@@ -44,7 +48,9 @@ private struct PopoverGoalRow: View {
     private var targetRow: some View {
         let achieved = Tokens.duration(row.achieved)
         let target = Tokens.duration(row.goal)
-        let detail = DailyGoalList.targetDetail(achieved: row.achieved, goal: row.goal, isRecording: trackingEnabled)
+        let detail: String? = quietAfterFinishLine
+            ? (trackingEnabled || row.isMet ? nil : "App recording is off")
+            : DailyGoalList.targetDetail(achieved: row.achieved, goal: row.goal, isRecording: trackingEnabled)
         let tint = row.hue.map(Tokens.Palette.hue) ?? StoryStyle.focus
         let targetHelp = "\(row.name) · \(achieved) / \(target)"
             + (row.isMet ? " · Goal met" : detail.map { " · \($0)" } ?? "")

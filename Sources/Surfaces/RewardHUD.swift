@@ -11,6 +11,8 @@ private final class RewardHUDContentModel: ObservableObject {
     @Published var detail: String = ""
     @Published var symbolName: String = "checkmark.circle.fill"
     @Published var undo: (() -> Void)?
+    @Published var actionTitle: String?
+    @Published var action: (() -> Void)?
     @Published var medal: MedalDesign?
     @Published var medalSettled = true
 }
@@ -18,6 +20,7 @@ private final class RewardHUDContentModel: ObservableObject {
 private struct RewardHUDView: View {
     @ObservedObject var model: RewardHUDContentModel
     let onUndoTapped: () -> Void
+    let onActionTapped: () -> Void
     let onBackgroundTapped: () -> Void
     let onHover: (Bool) -> Void
 
@@ -90,6 +93,11 @@ private struct RewardHUDView: View {
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let actionTitle = model.actionTitle, model.action != nil {
+                Button(actionTitle, action: onActionTapped)
+                    .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
+                    .padding(.top, Tokens.Space.xs)
             }
         }
         .multilineTextAlignment(.center)
@@ -192,10 +200,17 @@ final class RewardHUD {
     private let hostingView: FirstMouseHostingView<RewardHUDView>
     private let model = RewardHUDContentModel()
     private var dismissWorkItem: DispatchWorkItem?
+    private var maxDurationWorkItem: DispatchWorkItem?
+    /// Total time the finish-line card may stay on screen, hover included.
+    nonisolated static let finishLineMaxDisplaySeconds: TimeInterval = 30
     private var displayedAward: Award?
     /// Whether the card on screen still offers Undo. A celebration waits for
     /// it to go rather than take the Undo away with it.
     var offersUndo: Bool { model.undo != nil && !answered && !panel.ignoresMouseEvents && panel.isVisible }
+    /// Whether the finish-line moment card is currently on screen.
+    var showsFinishLine: Bool { panel.isVisible && !panel.ignoresMouseEvents && model.medal == .finishLine }
+    /// The medal currently on screen, if any.
+    var displayedMedal: MedalDesign? { panel.isVisible && !panel.ignoresMouseEvents ? model.medal : nil }
     var isVisible: Bool { panel.isVisible }
     /// Bumped on every `show`/`dismiss`. A fade-out's completion handler is
     /// scheduled up to 0.3s in the future; checking this before it acts on the
@@ -230,6 +245,7 @@ final class RewardHUD {
 
         let hostingView = FirstMouseHostingView(rootView: RewardHUDView(model: model,
                                                                   onUndoTapped: {},
+                                                                  onActionTapped: {},
                                                                   onBackgroundTapped: {},
                                                                   onHover: { _ in }))
         panel.contentView = hostingView
@@ -242,6 +258,7 @@ final class RewardHUD {
         hostingView.rootView = RewardHUDView(
             model: model,
             onUndoTapped: { [weak self] in self?.handleUndo() },
+            onActionTapped: { [weak self] in self?.handleAction() },
             onBackgroundTapped: { [weak self] in self?.dismiss() },
             onHover: { [weak self] in self?.setHovered($0) })
         zoomFollower = ZoomFollower { [weak self] in self?.zoomChanged() }
@@ -263,6 +280,22 @@ final class RewardHUD {
         model.medal = Self.design(for: reward)
         return RewardHUDView(model: model,
                              onUndoTapped: {},
+                             onActionTapped: {},
+                             onBackgroundTapped: {},
+                             onHover: { _ in })
+    }
+
+    static func snapshotViewForFinishLine(title: String, detail: String) -> some View {
+        let model = RewardHUDContentModel()
+        model.title = title
+        model.detail = detail
+        model.symbolName = "flag.checkered"
+        model.medal = .finishLine
+        model.actionTitle = "Open Day Review"
+        model.action = {}
+        return RewardHUDView(model: model,
+                             onUndoTapped: {},
+                             onActionTapped: {},
                              onBackgroundTapped: {},
                              onHover: { _ in })
     }
@@ -278,6 +311,15 @@ final class RewardHUD {
         displayedAward = reward.award
     }
 
+    func showFinishLine(title: String, detail: String,
+                        duration: TimeInterval = FocusConstants.breakHUDSeconds,
+                        maximumDuration: TimeInterval = RewardHUD.finishLineMaxDisplaySeconds,
+                        openReview: @escaping () -> Void) {
+        show(title: title, detail: detail, symbolName: "flag.checkered",
+             duration: duration, maximumDuration: maximumDuration, medal: .finishLine,
+             undo: nil, actionTitle: "Open Day Review", action: openReview)
+    }
+
     func dismissOutdatedStory(resolving resolve: (Award) -> Award) {
         guard panel.isVisible, let award = displayedAward,
               award.earning?.session != resolve(award).earning?.session else { return }
@@ -289,13 +331,18 @@ final class RewardHUD {
     ///   not enough to read a reason and act on it.
     func show(title: String, detail: String, symbolName: String,
               duration: TimeInterval = FocusConstants.hudDisplaySeconds,
+              maximumDuration: TimeInterval? = nil,
               medal: MedalDesign? = nil,
-              undo: (() -> Void)?) {
+              undo: (() -> Void)?,
+              actionTitle: String? = nil,
+              action: (() -> Void)? = nil) {
         generation += 1
         let thisGeneration = generation
 
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
+        maxDurationWorkItem?.cancel()
+        maxDurationWorkItem = nil
         displayedAward = nil
         answered = false
         isHovered = false
@@ -307,6 +354,8 @@ final class RewardHUD {
         model.detail = detail
         model.symbolName = symbolName
         model.undo = undo
+        model.actionTitle = actionTitle
+        model.action = action
         model.medal = medal
         model.medalSettled = !settlesMedal
 
@@ -342,6 +391,14 @@ final class RewardHUD {
         // a listener hears it once and needs time to act on it elsewhere.
         let shownFor = NSWorkspace.shared.isVoiceOverEnabled ? duration * 3 : duration
         scheduleAutoDismiss(after: shownFor, generation: thisGeneration)
+        if let cap = maximumDuration {
+            let hardCap = NSWorkspace.shared.isVoiceOverEnabled ? max(cap, shownFor) : cap
+            let capItem = DispatchWorkItem { [weak self] in
+                self?.fadeOutAndOrderOut(generation: thisGeneration)
+            }
+            maxDurationWorkItem = capItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + hardCap, execute: capItem)
+        }
     }
 
     private func scheduleAutoDismiss(after delay: TimeInterval, generation thisGeneration: Int) {
@@ -355,8 +412,8 @@ final class RewardHUD {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
     }
 
-    private func setHovered(_ hovered: Bool) {
-        guard isHovered != hovered else { return }
+    func setHovered(_ hovered: Bool) {
+        guard !panel.ignoresMouseEvents, isHovered != hovered else { return }
         isHovered = hovered
         if hovered {
             dismissWorkItem?.cancel()
@@ -389,12 +446,15 @@ final class RewardHUD {
         generation += 1
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
+        maxDurationWorkItem?.cancel()
+        maxDurationWorkItem = nil
         FloatingHUDStack.shared.unregister(panel)
         fadeOutAndOrderOut(generation: generation)
     }
 
-    func dismissCelebration() {
-        guard model.medal != nil, panel.isVisible else { return }
+    func dismissCelebration(includingFinishLine: Bool = true) {
+        guard let medal = model.medal, panel.isVisible else { return }
+        if !includingFinishLine && medal == .finishLine { return }
         dismiss()
         panel.orderOut(nil)
     }
@@ -408,10 +468,23 @@ final class RewardHUD {
         action?()
     }
 
+    private func handleAction() {
+        guard !answered else { return }
+        answered = true
+        let action = model.action
+        model.action = nil
+        dismiss()
+        action?()
+    }
+
     private func fadeOutAndOrderOut(generation: Int) {
         guard panel.isVisible, generation == self.generation else { return }
         panel.ignoresMouseEvents = true
         isHovered = false
+        dismissWorkItem?.cancel()
+        dismissWorkItem = nil
+        maxDurationWorkItem?.cancel()
+        maxDurationWorkItem = nil
         FloatingHUDStack.shared.unregister(panel)
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.alphaValue = 0

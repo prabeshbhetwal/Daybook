@@ -82,6 +82,8 @@ struct DailyReviewSnapshot: Equatable {
     let openSteps: [DailyReviewStep]
     let completedSteps: [DailyReviewStep]
     let agents: DailyReviewAgents
+    var showsTomorrowIntention: Bool = false
+    var tomorrowIntention: String? = nil
 }
 
 struct DailyReviewStep: Identifiable, Equatable {

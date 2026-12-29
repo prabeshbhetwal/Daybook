@@ -62,6 +62,7 @@ final class SessionCommandState: ObservableObject {
         let isPomodoroPaused: Bool
         let canStartPomodoro: Bool
         let canPausePomodoro: Bool
+        let canFinishDayEarly: Bool
 
         init(_ store: SessionStore) {
             let composition = store.focusSurfaceComposition
@@ -74,6 +75,7 @@ final class SessionCommandState: ObservableObject {
             isPomodoroPaused = store.activePomodoro?.isPaused == true
             canStartPomodoro = store.canStartPomodoro
             canPausePomodoro = store.canTogglePausePomodoro
+            canFinishDayEarly = store.canFinishEarlyToday
         }
 
         /// The item is enabled exactly where the hero shows its button, and
@@ -163,6 +165,9 @@ struct SessionCommands: Commands {
             Button("Stop") { store.stop() }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .stopSession))
                 .disabled(!isLive && !isOnBreak)
+            Divider()
+            Button("Finish Day") { store.finishDayEarly() }
+                .disabled(!state.snapshot.canFinishDayEarly)
         }
     }
 

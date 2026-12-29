@@ -41,7 +41,7 @@ struct AwardMedal: View {
     }
 }
 
-struct MedalDesign {
+struct MedalDesign: Equatable {
     enum Outline { case round, oval, shield, arch, cutSquare, sun, seal, hexagon, octagon, diamond, crest, keystone, pennant }
     enum Metal { case brass, silver, bronze, copper, slate, jade, enamel }
 
@@ -79,6 +79,7 @@ struct MedalDesign {
     }
 
     static let dailyGoal = MedalDesign(.seal, "checkmark", .brass)
+    static let finishLine = MedalDesign(.round, "flag.checkered", .jade)
 
     private var stops: (Color, Color) {
         switch finish {

@@ -69,6 +69,7 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
     case handOffLock
     case streakMinimum
     case minimumSession
+    case finishLine
     case defaultCategory
     case openAtLogin
     case menuBarTime
@@ -153,6 +154,7 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
         case .handOffLock: return \SettingsModel.handOffSurvivesScreenLock
         case .streakMinimum: return \SettingsModel.streakMinimum
         case .minimumSession: return \SettingsModel.minimumRecordedSession
+        case .finishLine: return \SettingsModel.finishLineEnabled
         case .defaultCategory: return \SettingsModel.defaultWorkType
         case .openAtLogin: return \SettingsModel.opensAtLogin
         case .menuBarTime: return \SettingsModel.menuBarShowsTime

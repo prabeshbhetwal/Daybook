@@ -11,7 +11,9 @@ struct DayRibbonView: View {
     }
 
     var body: some View {
-        HStack(spacing: Tokens.Space.xs) {
+        let displaySpan = ribbon.displaySpan
+        let duration = max(1, displaySpan.duration)
+        return HStack(spacing: Tokens.Space.xs) {
             GeometryReader { geometry in
                 ZStack(alignment: .topLeading) {
                     Capsule().fill(StoryStyle.emptyMark.opacity(0.5))
@@ -20,11 +22,15 @@ struct DayRibbonView: View {
                         .accessibilityHidden(true)
                     ForEach(Array(ribbon.segments.enumerated()), id: \.offset) { _, segment in
                         let lane = segment.kind == .agent
-                        let x = segment.span.start.timeIntervalSince(ribbon.span.start) / ribbon.span.duration
-                        let width = segment.span.duration / ribbon.span.duration
+                        let x = segment.span.start.timeIntervalSince(displaySpan.start) / duration
+                        let width = segment.span.duration / duration
                         mark(segment)
                             .frame(width: geometry.size.width * width, height: lane ? 6.zoomed : 24.zoomed)
                             .offset(x: geometry.size.width * x, y: lane ? 18.zoomed : 0)
+                    }
+                    if let finishLine = ribbon.finishLine {
+                        let fraction = min(1, max(0, finishLine.timeIntervalSince(displaySpan.start) / duration))
+                        finishFlag(at: finishLine, in: geometry.size.width, fraction: fraction)
                     }
                 }
             }
@@ -33,6 +39,26 @@ struct DayRibbonView: View {
             .accessibilityLabel("Day ribbon")
             if showsPace, let pace = ribbon.pace { paceMark(pace) }
         }
+    }
+
+    private func finishFlag(at finishLine: Date, in width: CGFloat, fraction: Double) -> some View {
+        let flagWidth = 10.zoomed
+        let rawX = width * fraction
+        let clampedX = min(max(rawX, flagWidth / 2), max(flagWidth / 2, width - flagWidth / 2))
+        let timeText = Tokens.timeOfDay(finishLine)
+        return VStack(spacing: 0) {
+            Image(systemName: "flag.checkered")
+                .font(Tokens.Typography.micro)
+                .foregroundStyle(StoryStyle.supportingInk)
+            Rectangle()
+                .fill(StoryStyle.supportingInk.opacity(0.6))
+                .frame(width: 1, height: 10.zoomed)
+        }
+        .frame(width: flagWidth, height: 24.zoomed, alignment: .bottom)
+        .offset(x: clampedX - flagWidth / 2, y: 0)
+        .help("Finish line · \(timeText)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Finish line at \(timeText)")
     }
 
     @ViewBuilder private func mark(_ segment: DayRibbon.Segment) -> some View {

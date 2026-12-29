@@ -40,7 +40,9 @@ extension SessionStore {
             openSteps: steps.open,
             completedSteps: steps.completed,
             agents: DailyReviewAgents(yours: yourSeconds, agents: agentSeconds,
-                                      together: min(yourSeconds, agentSeconds, sharedSeconds)))
+                                      together: min(yourSeconds, agentSeconds, sharedSeconds)),
+            showsTomorrowIntention: current && isAfterFinishLine,
+            tomorrowIntention: current && isAfterFinishLine ? tomorrowIntentionText(from: day) : nil)
     }
 
     func dayReviewWriting(on day: Date) -> (day: [DayReviewAccomplishment], project: [ProjectFinishedWork]) {

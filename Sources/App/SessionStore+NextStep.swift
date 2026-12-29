@@ -43,7 +43,8 @@ extension SessionStore {
     }
 
     var nextStepPrompt: SessionRecord? {
-        guard engine.state == .idle, !automationWaits, let id = nextStepPromptID else { return nil }
+        guard engine.state == .idle, !automationWaits, !isAfterFinishLine,
+              let id = nextStepPromptID else { return nil }
         return currentContinuationIndex.latestWork(id, now: now())
     }
 
