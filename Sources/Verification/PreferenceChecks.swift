@@ -23,7 +23,7 @@ enum PreferenceChecks {
         let engine: SessionEngine
         lazy var store = SessionStore(engine: engine, schedulesTicker: false, now: { PreferenceChecks.noon })
         lazy var settings = SettingsModel(store: persistence, isTrackingEnabled: false,
-                                          onChange: { [unowned self] in self.store.refresh() },
+                                          onChange: { [weak self] in self?.store.refresh() },
                                           onTrackingChanged: { _ in },
                                           dataDirectory: directory)
 

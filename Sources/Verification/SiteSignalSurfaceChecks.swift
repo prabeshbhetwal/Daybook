@@ -34,10 +34,12 @@ enum SiteSignalSurfaceChecks: CheckSuite {
             suite = "fc-selftest-site-surface-\(name)-\(UUID().uuidString)"
             defaults = MemoryDefaults.suite(named: suite) ?? .standard
             settings = SiteSignalSettings(defaults: defaults)
+            // Weak: a rendered panel can outlive its rig and still answer when a
+            // later check says the app became active.
             model = SiteSignalModel(settings: settings, gateOn: gateOn,
-                                    isTrusted: { [unowned self] in self.trusted },
-                                    promptForTrust: { [unowned self] in self.prompts += 1 },
-                                    open: { [unowned self] in self.opened.append($0) },
+                                    isTrusted: { [weak self] in self?.trusted ?? false },
+                                    promptForTrust: { [weak self] in self?.prompts += 1 },
+                                    open: { [weak self] in self?.opened.append($0) },
                                     webLinkApps: { SiteSignalSurfaceChecks.apps })
         }
 
