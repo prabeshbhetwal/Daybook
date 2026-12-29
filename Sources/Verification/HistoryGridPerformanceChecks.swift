@@ -70,6 +70,11 @@ enum HistoryGridPerformanceChecks: CheckSuite {
         return hosted(view, size: CGSize(width: 800, height: 400)) { host in
             var problems: [String] = []
             expect(HistoryPerformance.counts["grid.body", default: 0] > 0, "the grid never drew", &problems)
+            let initial = HistoryPerformance.counts
+            expect(initial["grid.paint.body", default: 0] >= grid.blocks.count,
+                   "the fixture never drew a canvas for each month: \(initial)", &problems)
+            expect(initial["grid.outline.body", default: 0] <= 2,
+                   "opening the grid installed an outline observer for every day: \(initial)", &problems)
             HistoryPerformance.counts.removeAll()
             HistoryPerformance.outlinedDays = []
             if crossesMonth {

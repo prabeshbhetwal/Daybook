@@ -134,37 +134,33 @@ private struct HistoryGridMonth: View {
 
     @State private var spotlight: HistoryGridDimming?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    private var cellSize: CGFloat { 12.zoomed }
     private var gap: CGFloat { 3.zoomed }
-    /// A day answers over half the gap on each side too.
-    private var hitSize: CGFloat { cellSize + gap }
 
     var body: some View {
         #if DAYBOOK_VERIFICATION
         let _ = HistoryPerformance.count("grid.month.body")
         #endif
         let lowering = spotlight ?? dimming(pointer: link.span, focus: link.focusedSpan)
-        let columns = (block.leadingBlanks + block.cells.count + 6) / 7
+        let geometry = HistoryGridGeometry(block: block, cellSize: 12.zoomed, gap: gap)
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             monthName(block)
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(0..<columns, id: \.self) { column in
-                    VStack(spacing: 0) {
-                        ForEach(0..<7, id: \.self) { row in
-                            let index = column * 7 + row - block.leadingBlanks
-                            if block.cells.indices.contains(index) {
-                                dayCell(block.cells[index], lowering: lowering)
-                            } else {
-                                Color.clear.frame(width: hitSize, height: hitSize)
-                            }
+            HistoryGridPaint(block: block, link: link, geometry: geometry,
+                             opacity: HistoryGridOpacity(block.cells.map { lowering.lowers($0.day) ? 0.4 : 1 }))
+                .animation(Tokens.Motion.animation(Tokens.Motion.hover, reduceMotion: reduceMotion), value: lowering)
+                .overlay {
+                    // The drawing and its native controls share the same fixed hit rectangles.
+                    HistoryGridTargets(geometry: geometry) {
+                        ForEach(Array(block.cells.enumerated()), id: \.element.day) { _, cell in dayTarget(cell) }
+                    }
+                    .onContinuousHover { phase in
+                        if case .active(let point) = phase, let index = geometry.index(at: point) {
+                            link.day = block.cells[index].day
                         }
                     }
                 }
-            }
-            // The outer half gaps lie outside the block, so nothing moves.
-            .padding(-gap / 2)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                // The outer half gaps lie outside the block, so nothing moves.
+                .padding(-gap / 2)
         }
         .contentShape(Rectangle())
         .onHover { inside in
@@ -216,39 +212,55 @@ private struct HistoryGridMonth: View {
         }
     }
 
-    private func dayCell(_ cell: HistoryGridCell, lowering: HistoryGridDimming) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 3.zoomed, style: .continuous)
-        let dimmed = lowering.lowers(cell.day)
-        let readout = HistoryGridWords.readout(cell, calendar: calendar)
-        let tile = ZStack {
-            switch cell.kind {
-            case .toCome:
-                shape.strokeBorder(FocusRamp.toCome, lineWidth: 1) // zoom: fixed, a hairline
-            case .recorded(let step):
-                shape.fill(FocusRamp.fill(step))
-                if step != .none, contrast == .increased {
-                    shape.strokeBorder(Tokens.Colour.line, lineWidth: 1) // zoom: fixed, a hairline
-                }
-            }
-            HistoryGridOutline(cell: cell, link: link)
-        }
-        .frame(width: cellSize, height: cellSize)
-        .opacity(dimmed ? 0.4 : 1)
-        .animation(Tokens.Motion.animation(Tokens.Motion.hover, reduceMotion: reduceMotion), value: dimmed)
-        .frame(width: hitSize, height: hitSize)
-        .contentShape(Rectangle())
+    private func dayTarget(_ cell: HistoryGridCell) -> some View {
+        let target = Color.clear.contentShape(Rectangle())
         return Group {
             if cell.kind != .toCome {
-                Button { onPickDay(cell.day) } label: { tile }
+                Button { onPickDay(cell.day) } label: { target }
                     .buttonStyle(.plain)
             } else {
-                tile
+                target
             }
         }
-        // Leaving a cell keeps it in the readout until the pointer leaves the
-        // month, so crossing a blank corner does not flicker.
-        .onHover { inside in if inside { link.day = cell.day } }
-        .help(readout)
+        .help(HistoryGridWords.readout(cell, calendar: calendar))
+    }
+}
+
+/// Monday is the first row. Each day's target includes half the gap on all sides.
+struct HistoryGridGeometry {
+    let block: HistoryGridBlock
+    let cellSize: CGFloat
+    let gap: CGFloat
+    var pitch: CGFloat { cellSize + gap }
+    var columns: Int { (block.leadingBlanks + block.cells.count + 6) / 7 }
+    var size: CGSize { CGSize(width: CGFloat(columns) * pitch, height: 7 * pitch) }
+
+    func target(for index: Int) -> CGRect {
+        let slot = index + block.leadingBlanks
+        return CGRect(x: CGFloat(slot / 7) * pitch, y: CGFloat(slot % 7) * pitch,
+                      width: pitch, height: pitch)
+    }
+
+    func index(at point: CGPoint) -> Int? {
+        guard CGRect(origin: .zero, size: size).contains(point) else { return nil }
+        let index = Int(point.x / pitch) * 7 + Int(point.y / pitch) - block.leadingBlanks
+        return block.cells.indices.contains(index) ? index : nil
+    }
+}
+
+private struct HistoryGridTargets: Layout {
+    let geometry: HistoryGridGeometry
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        geometry.size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (index, view) in subviews.enumerated() {
+            let target = geometry.target(for: index)
+            view.place(at: CGPoint(x: bounds.minX + target.minX, y: bounds.minY + target.minY),
+                       anchor: .topLeading, proposal: ProposedViewSize(target.size))
+        }
     }
 }
 
@@ -278,28 +290,91 @@ private enum HistoryGridDimming: Equatable {
     }
 }
 
-/// Only the old and new cells need to change their outlines on a pointer move.
-private struct HistoryGridOutline: View {
-    let cell: HistoryGridCell
+/// One drawing and one pointer subscription for a month. The buttons lie
+/// above this canvas, so focus, menus, help and VoiceOver are native.
+private struct HistoryGridPaint: View, Animatable {
+    let block: HistoryGridBlock
     let link: HistoryGridLink
-    @State private var hovered = false
+    let geometry: HistoryGridGeometry
+    var opacity: HistoryGridOpacity
+    @State private var pointedDay: Date?
+    @Environment(\.colorSchemeContrast) private var contrast
+    var animatableData: HistoryGridOpacity {
+        get { opacity }
+        set { opacity = newValue }
+    }
 
     var body: some View {
         #if DAYBOOK_VERIFICATION
-        let _ = HistoryPerformance.drawOutline(cell.day)
+        let _ = HistoryPerformance.count("grid.paint.body")
         #endif
-        let ink: Color
-        if cell.isToday {
-            ink = hovered ? StoryStyle.focus : .primary
-        } else if hovered, cell.kind != .toCome {
-            ink = Color.primary.opacity(0.65)
-        } else {
-            ink = .clear
+        let shape = RoundedRectangle(cornerRadius: 3.zoomed, style: .continuous)
+        let point = pointedDay
+        return Canvas { context, _ in
+            for (index, cell) in block.cells.enumerated() {
+                let rect = geometry.target(for: index).insetBy(dx: geometry.gap / 2, dy: geometry.gap / 2)
+                let alpha = opacity.values[index]
+                if alpha == 1 {
+                    paint(cell, in: rect, shape: shape, pointed: point == cell.day, context: context)
+                } else {
+                    var faded = context
+                    faded.opacity = alpha
+                    faded.drawLayer { paint(cell, in: rect, shape: shape, pointed: point == cell.day, context: $0) }
+                }
+            }
         }
-        return RoundedRectangle(cornerRadius: 3.zoomed, style: .continuous)
-            .strokeBorder(ink, lineWidth: 1.5.zoomed)
-            .onReceive(link.$day.map { $0 == cell.day }.removeDuplicates()) { hovered = $0 }
-            .allowsHitTesting(false)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onReceive(link.$day.map { day in day.flatMap { block.month.holds($0) ? $0 : nil } }
+            .removeDuplicates()) { day in
+                #if DAYBOOK_VERIFICATION
+                if day != pointedDay {
+                    if let pointedDay { HistoryPerformance.drawOutline(pointedDay) }
+                    if let day { HistoryPerformance.drawOutline(day) }
+                }
+                #endif
+                pointedDay = day
+            }
+    }
+
+    private func paint(_ cell: HistoryGridCell, in rect: CGRect, shape: RoundedRectangle, pointed: Bool,
+                       context: GraphicsContext) {
+        func outline(_ color: Color, width: CGFloat) {
+            context.stroke(shape.inset(by: width / 2).path(in: rect), with: .color(color), lineWidth: width)
+        }
+        switch cell.kind {
+        case .toCome:
+            outline(FocusRamp.toCome, width: 1) // zoom: fixed, a hairline
+        case .recorded(let step):
+            context.fill(shape.path(in: rect), with: .color(FocusRamp.fill(step)))
+            if step != .none, contrast == .increased {
+                outline(Tokens.Colour.line, width: 1) // zoom: fixed, a hairline
+            }
+        }
+        if cell.isToday {
+            outline(pointed ? StoryStyle.focus : .primary, width: 1.5.zoomed)
+        } else if pointed, cell.kind != .toCome {
+            outline(Color.primary.opacity(0.65), width: 1.5.zoomed)
+        }
+    }
+}
+
+/// A month has at most 31 days. Interpolating their opacity together keeps
+/// the existing spotlight fade for whole months and partial weeks alike.
+private struct HistoryGridOpacity: VectorArithmetic {
+    var values: SIMD32<Double>
+
+    init(_ values: [Double]) {
+        self.values = .zero
+        for (index, value) in values.enumerated() { self.values[index] = value }
+    }
+
+    private init(_ values: SIMD32<Double>) { self.values = values }
+    static let zero = Self(SIMD32<Double>.zero)
+    static func + (lhs: Self, rhs: Self) -> Self { Self(lhs.values + rhs.values) }
+    static func - (lhs: Self, rhs: Self) -> Self { Self(lhs.values - rhs.values) }
+    mutating func scale(by rhs: Double) { values *= rhs }
+    var magnitudeSquared: Double { (values * values).sum() }
     }
 }
 

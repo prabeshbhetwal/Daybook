@@ -19,6 +19,7 @@ enum HistoryPerformance {
         outlinedDays?.insert(day)
     }
     private static var monthTrace: [String]?
+    private static var monthPublications: [[String]] = []
     private static let traceEvents: Set<String> = ["nav.publish", "store.publish", "scroll.request",
                                           "tree.body", "grid.body", "overview.body", "rail.body",
                                           "flush.layout", "flush.display", "flush.events",
@@ -174,7 +175,12 @@ enum HistoryPerformance {
             let navigation = MainWindowModel(store: store)
             let publications = [
                 navigation.objectWillChange.sink { Self.count("nav.publish") },
-                store.objectWillChange.sink { Self.count("store.publish") }
+                store.objectWillChange.sink {
+                    Self.count("store.publish")
+                    if monthTrace != nil, monthPublications.count < 4 {
+                        monthPublications.append(Array(Thread.callStackSymbols.prefix(30)))
+                    }
+                }
             ]
             defer { publications.forEach { $0.cancel() } }
             let window = NSWindow(contentRect: NSRect(x: -4_000, y: -4_000, width: 1200, height: 800),
@@ -213,7 +219,11 @@ enum HistoryPerformance {
                 }
                 if let trace = monthTrace {
                     print("HISTORY \(months)m month trace \(trace.joined(separator: " > "))")
+                    for stack in monthPublications {
+                        print("HISTORY \(months)m month store publication\n\(stack.joined(separator: "\n"))")
+                    }
                     monthTrace = nil
+                    monthPublications.removeAll(keepingCapacity: true)
                 }
                 try require(navigation.historyOpen.last == place, "\(level) did not open")
             }

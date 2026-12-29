@@ -8,6 +8,7 @@ enum HistoryGridViewChecks: CheckSuite {
         ("The legend states its steps in hours", legendWords),
         ("Month blocks wrap by whole months, six to a row", wholeMonthRows),
         ("A block speaks its month, its total and each recorded day", blockSpeech),
+        ("Month grid hit targets follow the painted days and skip blank corners", dayTargets),
         ("Weekday letters sit beside the first row of months only", lettersBesideFirstRow),
         ("The grid draws inside its column at 980 and at 160% zoom", drawsInsideColumn),
         ("A period with no days in the grid dims nothing", dimsOnlyAPeriodInTheGrid)
@@ -115,6 +116,24 @@ enum HistoryGridViewChecks: CheckSuite {
         expect(!toCome.isEmpty, "the fixture has days to come in November", &problems)
         expect(children.count == 15 && Set(children).isDisjoint(with: toCome),
                "November's children are its 15 recorded days and no day to come, got \(children.count)", &problems)
+        return problems
+    }
+
+    private static func dayTargets() -> [String] {
+        guard let block = grid(autumn)?.blocks.first else { return ["the fixture has no first month"] }
+        let geometry = HistoryGridGeometry(block: block, cellSize: 16.8, gap: 4.2)
+        var problems: [String] = []
+        for index in block.cells.indices {
+            let target = geometry.target(for: index)
+            let centre = CGPoint(x: target.midX, y: target.midY)
+            let gap = CGPoint(x: target.minX + 1, y: target.minY + 1)
+            expect(geometry.index(at: centre) == index && geometry.index(at: gap) == index,
+                   "the paint and its half-gap select the same day, at index \(index)", &problems)
+        }
+        expect(block.leadingBlanks > 0 && geometry.index(at: CGPoint(x: 1, y: 1)) == nil,
+               "the blank corner before the first day cannot select a day", &problems)
+        expect(geometry.index(at: CGPoint(x: geometry.size.width + 1, y: 1)) == nil,
+               "a point outside the month cannot select a day", &problems)
         return problems
     }
 
