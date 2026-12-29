@@ -31,20 +31,6 @@ enum OwningApp {
         return byPrefix(process.bundleID, runningApps)
     }
 
-    /// Like `resolve`, returning the owning regular process entry (with its PID and bundle ID)
-    /// when found directly in the process or its parent chain, or nil if none matched.
-    static func resolveProcess(_ process: ProcessInfoLite, lookup: (Int32) -> ProcessInfoLite?) -> ProcessInfoLite? {
-        if process.isRegularApp, process.bundleID != nil { return process }
-        var seen: Set<Int32> = [process.pid]
-        var next = process.parent
-        for _ in 0..<maxParents {
-            guard let pid = next, pid > 1, seen.insert(pid).inserted, let parent = lookup(pid) else { break }
-            if parent.isRegularApp, parent.bundleID != nil { return parent }
-            next = parent.parent
-        }
-        return nil
-    }
-
     /// Matches whole components: com.google.Chrome does not own com.google.ChromeX.helper.
     private static func byPrefix(_ bundleID: String?, _ runningApps: Set<String>) -> String? {
         guard let bundleID else { return nil }

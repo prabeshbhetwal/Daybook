@@ -27,9 +27,9 @@ struct AgentProcessIdentity: Codable, Equatable, Hashable {
     }
 }
 
-/// Kernel-proven evidence of the local regular app hosting an agent session,
-/// derived solely by walking the socket peer PID's parents via `OwningApp` at
-/// connection time. Ephemeral only: never persisted to `AgentActivityArchive`.
+/// Kernel-proven evidence of the local regular app hosting an agent wait,
+/// derived solely by walking the socket peer PID's parents at connection time.
+/// Ephemeral only: never persisted to `AgentActivityArchive`.
 struct AgentHostEvidence: Codable, Equatable, Hashable {
     static let maxBundleIDChars = 128
 
@@ -62,9 +62,9 @@ struct AgentHostEvidence: Codable, Equatable, Hashable {
     }
 }
 
-/// Host binding state attached to a session or open wait.
-/// Conflicting proven hosts never overwrite each other; once conflicted, no app
-/// button is offered.
+/// Host binding state attached to one open wait.
+/// Conflicting proven hosts within an open wait clear the app button; the next
+/// wait starts clean without inheriting anything from earlier waits.
 enum AgentHostBinding: Codable, Equatable, Hashable {
     case proven(AgentHostEvidence)
     case conflicted
@@ -72,6 +72,51 @@ enum AgentHostBinding: Codable, Equatable, Hashable {
     var provenHost: AgentHostEvidence? {
         if case .proven(let host) = self { return host }
         return nil
+    }
+}
+
+/// One single-read snapshot of a process for waiting-agent host resolution.
+/// Parent PID, owner UID, exact kernel start time, and kernel process name all
+/// come from the same single kernel read (`sysctl` `KERN_PROC_PID`).
+struct WaitingAgentProcessNode: Equatable {
+    let identity: AgentProcessIdentity
+    let parent: Int32?
+    let ownerUID: UInt32
+    let executablePath: String?
+    let kernelProcessName: String?
+    let bundleID: String?
+    let appName: String?
+    let isRegularApp: Bool
+
+    init(identity: AgentProcessIdentity,
+         parent: Int32?,
+         ownerUID: UInt32,
+         executablePath: String? = nil,
+         kernelProcessName: String? = nil,
+         bundleID: String? = nil,
+         appName: String? = nil,
+         isRegularApp: Bool = false) {
+        self.identity = identity
+        self.parent = parent
+        self.ownerUID = ownerUID
+        self.executablePath = executablePath
+        self.kernelProcessName = kernelProcessName
+        self.bundleID = bundleID
+        self.appName = appName
+        self.isRegularApp = isRegularApp
+    }
+
+    /// Root-owned `/usr/bin/login` intermediary spawned by Apple Terminal and
+    /// other terminals between the terminal app and the user's shell.
+    /// - When the executable path is readable, it must be exactly `/usr/bin/login`.
+    /// - When the path cannot be read (e.g. `EPERM`), accept only when owner is
+    ///   root (`0`) and the kernel process name is `login`.
+    var isAllowedRootLoginIntermediary: Bool {
+        guard ownerUID == 0 else { return false }
+        if let path = executablePath {
+            return path == "/usr/bin/login"
+        }
+        return kernelProcessName == "login"
     }
 }
 
@@ -347,29 +392,84 @@ enum WaitingAgentTargetResolver {
         return link.url
     }
 
-    /// Walks ONLY the socket peer PID's parent chain through `OwningApp.resolveProcess`.
-    /// Never matches by bundle-ID prefix; if parents cannot be read or never reach a
-    /// regular app (e.g. tmux, ssh, launchd), returns nil.
+    private static let maxHostParents = 16
+
+    /// Walks ONLY the socket peer PID's parent chain using single-read process
+    /// snapshots (`WaitingAgentProcessNode`).
+    ///
+    /// Rules enforced:
+    /// - Connecting peer and final regular app must both belong to `currentUID`.
+    /// - A root-owned intermediary may be passed through only when its executable
+    ///   is `/usr/bin/login` (or, if unreadable, owner is root and kernel name is `login`).
+    /// - Never matches by bundle-ID prefix; tmux, SSH, and detached sessions return nil.
+    /// - Read consistency: records the peer's exact identity before the walk and
+    ///   confirms it is unchanged after; each parent PID and start time come from
+    ///   the same single read.
     static func resolveHostFromProcessTree(
         senderPID: Int32,
-        lookup: (Int32) -> ProcessInfoLite?,
-        processIdentity: (Int32) -> AgentProcessIdentity?,
-        appName: (Int32) -> String?,
+        currentUID: UInt32,
+        lookup: (Int32) -> WaitingAgentProcessNode?,
         ownPID: Int32,
         ownBundleID: String
     ) -> AgentHostEvidence? {
-        guard senderPID > 1, senderPID != ownPID, let sender = lookup(senderPID) else {
+        guard senderPID > 1,
+              senderPID != ownPID,
+              let sender = lookup(senderPID),
+              sender.identity.pid == senderPID,
+              sender.ownerUID == currentUID else {
             return nil
         }
-        guard let owner = OwningApp.resolveProcess(sender, lookup: lookup),
-              owner.pid > 1,
-              owner.pid != ownPID,
-              let bundleID = owner.bundleID,
-              bundleID != ownBundleID,
-              let identity = processIdentity(owner.pid) else {
+
+        let initialPeerIdentity = sender.identity
+        var owner: WaitingAgentProcessNode?
+
+        if sender.isRegularApp, sender.bundleID != nil {
+            owner = sender
+        } else {
+            var seen: Set<Int32> = [senderPID]
+            var next = sender.parent
+            for _ in 0..<maxHostParents {
+                guard let pid = next,
+                      pid > 1,
+                      seen.insert(pid).inserted,
+                      let node = lookup(pid),
+                      node.identity.pid == pid else {
+                    break
+                }
+                if node.ownerUID == currentUID {
+                    if node.isRegularApp, node.bundleID != nil {
+                        owner = node
+                        break
+                    }
+                    next = node.parent
+                } else if node.isAllowedRootLoginIntermediary {
+                    next = node.parent
+                } else {
+                    break
+                }
+            }
+        }
+
+        guard let resolvedOwner = owner,
+              resolvedOwner.ownerUID == currentUID,
+              resolvedOwner.identity.pid > 1,
+              resolvedOwner.identity.pid != ownPID,
+              let bundleID = resolvedOwner.bundleID,
+              bundleID != ownBundleID else {
             return nil
         }
-        return AgentHostEvidence(bundleID: bundleID, appName: appName(owner.pid), process: identity)
+
+        // Confirm the peer's exact identity is still unchanged after the walk.
+        guard let peerAfter = lookup(senderPID),
+              peerAfter.ownerUID == currentUID,
+              peerAfter.identity.matchesExact(initialPeerIdentity) else {
+            return nil
+        }
+
+        return AgentHostEvidence(
+            bundleID: bundleID,
+            appName: resolvedOwner.appName,
+            process: resolvedOwner.identity)
     }
 }
 

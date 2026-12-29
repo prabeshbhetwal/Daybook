@@ -18,9 +18,9 @@ enum WaitingAgentOpenChecks: CheckSuite {
         var suite: [(String, () -> [String])] = [
             ("Waiting agent target resolution follows link, app, none without probing processes for custom links",
              choiceOrderAndZeroProbeCustomLink),
-            ("Reused PIDs even 1 microsecond apart, quit apps, and prefix-only helpers are refused",
+            ("Reused PIDs even 1 microsecond apart, quit apps, prefix-only helpers, root intermediaries, and read consistency",
              exactMicrosecondStartTimeAndNoPrefixMatch),
-            ("Conflicting hosts claiming an open wait offer no app button while keeping custom links",
+            ("Hosts belong strictly to one wait: never carried across waits, cleared on disagreement, and clean on the next wait",
              conflictingHostsBoundToWait),
             ("Several waiting agents order longest-wait-first, probe only on click, and never alter the user's session",
              severalWaitingAgentsAndSessionIsolation),
@@ -36,6 +36,8 @@ enum WaitingAgentOpenChecks: CheckSuite {
         #if !MAS_BUILD
         suite.append(("AgentEventReceiver uses only the kernel peer PID and gives no button when the peer cannot reach a regular app",
                       receiverPeerOnlyHostResolution))
+        suite.append(("Real hook script and codex bridge keep the kernel peer alive across receiver delay and return promptly when a receiver never closes",
+                      realSendersKeepPeerAliveAndBoundCloseWait))
         #endif
         return suite
     }
@@ -255,57 +257,166 @@ enum WaitingAgentOpenChecks: CheckSuite {
             for: item, probeProcess: { $0 == 3000 ? terminated : nil }, ownPID: ownPID, ownBundleID: ownBundleID) == .none,
                "terminated process must resolve to .none", &problems)
 
-        // 2f. Process tree walking: regular parent resolves; tmux/launchd orphan (parent 1) gives nil;
-        //     bundle-ID prefix match is NOT used for waiting agents while OwningApp.resolve keeps it!
-        let regularTree: [Int32: ProcessInfoLite] = [
-            5000: ProcessInfoLite(pid: 5000, parent: 5001, bundleID: nil, isRegularApp: false),
-            5001: ProcessInfoLite(pid: 5001, parent: 5002, bundleID: nil, isRegularApp: false),
-            5002: ProcessInfoLite(pid: 5002, parent: 1, bundleID: "com.apple.Terminal", isRegularApp: true),
-            5010: ProcessInfoLite(pid: 5010, parent: 5011, bundleID: nil, isRegularApp: false),
-            5011: ProcessInfoLite(pid: 5011, parent: 1, bundleID: nil, isRegularApp: false), // tmux/ssh under launchd
-            5020: ProcessInfoLite(pid: 5020, parent: 1, bundleID: "com.apple.Terminal.helper", isRegularApp: false),
-        ]
+        // 2f. Process tree walking through the lookup seam:
+        //     - regular user parent resolves
+        //     - root-owned /usr/bin/login intermediary (readable path OR unreadable path with kernel name "login") resolves Terminal
+        //     - any other root process (sshd, spoofed /tmp/login, unreadable non-login) is refused
+        //     - non-user connecting peer or non-user final app is refused
+        //     - tmux/ssh/launchd orphan (parent 1) gives nil
+        //     - bundle-ID prefix match is NOT used for waiting agents while OwningApp.resolve keeps it
+        //     - read consistency: peer identity changing or vanishing after the walk gives nil
+        let userUID: UInt32 = 501
+        func node(_ pid: Int32, parent: Int32?, uid: UInt32 = userUID,
+                  sec: UInt64 = baseSec, usec: UInt64 = baseUsec,
+                  path: String? = nil, comm: String? = nil,
+                  bundleID: String? = nil, appName: String? = nil,
+                  isRegular: Bool = false) -> WaitingAgentProcessNode {
+            WaitingAgentProcessNode(
+                identity: AgentProcessIdentity(pid: pid, startTimeSec: sec, startTimeUsec: usec)!,
+                parent: parent,
+                ownerUID: uid,
+                executablePath: path,
+                kernelProcessName: comm,
+                bundleID: bundleID,
+                appName: appName,
+                isRegularApp: isRegular)
+        }
+
         let ownerID = AgentProcessIdentity(pid: 5002, startTimeSec: baseSec, startTimeUsec: baseUsec)!
+        let tree: [Int32: WaitingAgentProcessNode] = [
+            // Direct user chain: hook (5000) -> shell (5001) -> Terminal (5002)
+            5000: node(5000, parent: 5001),
+            5001: node(5001, parent: 5002),
+            5002: node(5002, parent: nil, bundleID: "com.apple.Terminal", appName: "Terminal", isRegular: true),
+            // Apple Terminal chain with readable root /usr/bin/login: hook (5030) -> zsh (5031) -> root /usr/bin/login (5032) -> Terminal (5002)
+            5030: node(5030, parent: 5031),
+            5031: node(5031, parent: 5032),
+            5032: node(5032, parent: 5002, uid: 0, path: "/usr/bin/login", comm: "login"),
+            // Apple Terminal chain when proc_pidpath returns EPERM (path == nil) on root login: hook (5040) -> zsh (5041) -> root login (5042) -> Terminal (5002)
+            5040: node(5040, parent: 5041),
+            5041: node(5041, parent: 5042),
+            5042: node(5042, parent: 5002, uid: 0, path: nil, comm: "login"),
+            // Refused root intermediary: sshd (readable path)
+            5050: node(5050, parent: 5051),
+            5051: node(5051, parent: 5002, uid: 0, path: "/usr/sbin/sshd", comm: "sshd"),
+            // Refused root intermediary: spoofed path /tmp/login even though comm == "login"
+            5060: node(5060, parent: 5061),
+            5061: node(5061, parent: 5002, uid: 0, path: "/tmp/login", comm: "login"),
+            // Refused root intermediary: unreadable path and comm != "login"
+            5070: node(5070, parent: 5071),
+            5071: node(5071, parent: 5002, uid: 0, path: nil, comm: "sshd"),
+            // Refused: connecting peer is root (must belong to current user)
+            5080: node(5080, parent: 5002, uid: 0, path: "/usr/bin/login", comm: "login"),
+            // Refused: final regular app belongs to root or another user
+            5090: node(5090, parent: 5091),
+            5091: node(5091, parent: nil, uid: 0, bundleID: "com.apple.Terminal", appName: "Terminal", isRegular: true),
+            5095: node(5095, parent: 5096),
+            5096: node(5096, parent: nil, uid: 502, bundleID: "com.apple.Terminal", appName: "Terminal", isRegular: true),
+            // tmux / ssh / launchd orphan (parent nil / 1)
+            5010: node(5010, parent: 5011),
+            5011: node(5011, parent: nil),
+            // Orphaned helper with matching bundle-ID prefix
+            5020: node(5020, parent: nil, bundleID: "com.apple.Terminal.helper", isRegular: false),
+        ]
+
         let resolvedRegular = WaitingAgentTargetResolver.resolveHostFromProcessTree(
-            senderPID: 5000,
-            lookup: { regularTree[$0] },
-            processIdentity: { $0 == 5002 ? ownerID : nil },
-            appName: { $0 == 5002 ? "Terminal" : nil },
-            ownPID: ownPID,
-            ownBundleID: ownBundleID)
+            senderPID: 5000, currentUID: userUID, lookup: { tree[$0] }, ownPID: ownPID, ownBundleID: ownBundleID)
         expect(resolvedRegular?.bundleID == "com.apple.Terminal"
                && resolvedRegular?.process == ownerID
                && resolvedRegular?.appName == "Terminal",
                "parent chain reaching Terminal must resolve exact host, got \(String(describing: resolvedRegular))", &problems)
 
-        let resolvedTmux = WaitingAgentTargetResolver.resolveHostFromProcessTree(
-            senderPID: 5010,
-            lookup: { regularTree[$0] },
-            processIdentity: { _ in ownerID },
-            appName: { _ in "Terminal" },
-            ownPID: ownPID,
-            ownBundleID: ownBundleID)
-        expect(resolvedTmux == nil,
+        // Root /usr/bin/login walk (readable path) -> ACCEPTED
+        let resolvedLoginPath = WaitingAgentTargetResolver.resolveHostFromProcessTree(
+            senderPID: 5030, currentUID: userUID, lookup: { tree[$0] }, ownPID: ownPID, ownBundleID: ownBundleID)
+        expect(resolvedLoginPath?.bundleID == "com.apple.Terminal"
+               && resolvedLoginPath?.process == ownerID,
+               "root /usr/bin/login intermediary must be walked through to Terminal, got \(String(describing: resolvedLoginPath))",
+               &problems)
+
+        // Root login walk when path cannot be read (path == nil, comm == "login") -> ACCEPTED
+        let resolvedLoginComm = WaitingAgentTargetResolver.resolveHostFromProcessTree(
+            senderPID: 5040, currentUID: userUID, lookup: { tree[$0] }, ownPID: ownPID, ownBundleID: ownBundleID)
+        expect(resolvedLoginComm?.bundleID == "com.apple.Terminal"
+               && resolvedLoginComm?.process == ownerID,
+               "root login intermediary with unreadable path and kernel name 'login' must be walked through to Terminal, got \(String(describing: resolvedLoginComm))",
+               &problems)
+
+        // Other root processes -> REFUSED
+        expect(WaitingAgentTargetResolver.resolveHostFromProcessTree(
+            senderPID: 5050, currentUID: userUID, lookup: { tree[$0] }, ownPID: ownPID, ownBundleID: ownBundleID) == nil,
+               "root /usr/sbin/sshd intermediary must be refused", &problems)
+        expect(WaitingAgentTargetResolver.resolveHostFromProcessTree(
+            senderPID: 5060, currentUID: userUID, lookup: { tree[$0] }, ownPID: ownPID, ownBundleID: ownBundleID) == nil,
+               "root intermediary at /tmp/login must be refused even when kernel name is 'login'", &problems)
+        expect(WaitingAgentTargetResolver.resolveHostFromProcessTree(
+            senderPID: 5070, currentUID: userUID, lookup: { tree[$0] }, ownPID: ownPID, ownBundleID: ownBundleID) == nil,
+               "root intermediary with unreadable path and kernel name 'sshd' must be refused", &problems)
+        expect(WaitingAgentTargetResolver.resolveHostFromProcessTree(
+            senderPID: 5080, currentUID: userUID, lookup: { tree[$0] }, ownPID: ownPID, ownBundleID: ownBundleID) == nil,
+               "root-owned connecting peer must be refused", &problems)
+        expect(WaitingAgentTargetResolver.resolveHostFromProcessTree(
+            senderPID: 5090, currentUID: userUID, lookup: { tree[$0] }, ownPID: ownPID, ownBundleID: ownBundleID) == nil,
+               "root-owned final regular app must be refused", &problems)
+        expect(WaitingAgentTargetResolver.resolveHostFromProcessTree(
+            senderPID: 5095, currentUID: userUID, lookup: { tree[$0] }, ownPID: ownPID, ownBundleID: ownBundleID) == nil,
+               "other-user final regular app must be refused", &problems)
+
+        // tmux / launchd orphan -> REFUSED
+        expect(WaitingAgentTargetResolver.resolveHostFromProcessTree(
+            senderPID: 5010, currentUID: userUID, lookup: { tree[$0] }, ownPID: ownPID, ownBundleID: ownBundleID) == nil,
                "peer whose parent chain stops at launchd (tmux/ssh) must return nil", &problems)
 
         // Orphaned helper with matching bundle-ID prefix: OwningApp.resolve still works for other callers,
         // but resolveHostFromProcessTree MUST NOT match by bundle-ID prefix!
-        expect(OwningApp.resolve(regularTree[5020]!, lookup: { regularTree[$0] }, runningApps: ["com.apple.Terminal"]) == "com.apple.Terminal",
+        let legacyLite = ProcessInfoLite(pid: 5020, parent: 1, bundleID: "com.apple.Terminal.helper", isRegularApp: false)
+        expect(OwningApp.resolve(legacyLite, lookup: { _ in nil }, runningApps: ["com.apple.Terminal"]) == "com.apple.Terminal",
                "OwningApp.resolve must preserve bundle-ID prefix behaviour for existing callers", &problems)
-        let resolvedPrefix = WaitingAgentTargetResolver.resolveHostFromProcessTree(
-            senderPID: 5020,
-            lookup: { regularTree[$0] },
-            processIdentity: { _ in ownerID },
-            appName: { _ in "Terminal" },
+        expect(WaitingAgentTargetResolver.resolveHostFromProcessTree(
+            senderPID: 5020, currentUID: userUID, lookup: { tree[$0] }, ownPID: ownPID, ownBundleID: ownBundleID) == nil,
+               "waiting-agent host resolution must not match by bundle-ID prefix", &problems)
+
+        // Read consistency: if the peer's start time changes by 1 us or the peer exits during the walk -> REFUSED!
+        var peerReads = 0
+        let changedDuringWalk = WaitingAgentTargetResolver.resolveHostFromProcessTree(
+            senderPID: 5000,
+            currentUID: userUID,
+            lookup: { pid in
+                if pid == 5000 {
+                    peerReads += 1
+                    return peerReads == 1
+                        ? node(5000, parent: 5001, sec: baseSec, usec: baseUsec)
+                        : node(5000, parent: 5001, sec: baseSec, usec: baseUsec + 1)
+                }
+                return tree[pid]
+            },
             ownPID: ownPID,
             ownBundleID: ownBundleID)
-        expect(resolvedPrefix == nil,
-               "waiting-agent host resolution must not match by bundle-ID prefix", &problems)
+        expect(changedDuringWalk == nil && peerReads == 2,
+               "peer whose identity changed by 1 us during the walk must yield nil, got \(String(describing: changedDuringWalk)) reads=\(peerReads)",
+               &problems)
+
+        var vanishReads = 0
+        let vanishedDuringWalk = WaitingAgentTargetResolver.resolveHostFromProcessTree(
+            senderPID: 5000,
+            currentUID: userUID,
+            lookup: { pid in
+                if pid == 5000 {
+                    vanishReads += 1
+                    return vanishReads == 1 ? node(5000, parent: 5001) : nil
+                }
+                return tree[pid]
+            },
+            ownPID: ownPID,
+            ownBundleID: ownBundleID)
+        expect(vanishedDuringWalk == nil && vanishReads == 2,
+               "peer that exited before post-walk confirmation must yield nil, got \(String(describing: vanishedDuringWalk)) reads=\(vanishReads)",
+               &problems)
 
         return problems
     }
 
-    // MARK: - 3. Conflicting hosts bound to a wait
+    // MARK: - 3. Hosts belong strictly to one wait
 
     private static func conflictingHostsBoundToWait() -> [String] {
         var problems: [String] = []
@@ -318,7 +429,7 @@ enum WaitingAgentOpenChecks: CheckSuite {
 
         func makeEvent(_ type: AgentEventType, minute: Double, host: AgentHostEvidence?,
                        adapterID: String = "codex-app-server", provider: String = "codex",
-                       sessionID: String = "conflict-sess", requestID: String? = "r1",
+                       sessionID: String = "wait-scope-sess", requestID: String? = "r1",
                        link: AgentSessionLink? = nil) -> AgentActivityEvent {
             AgentActivityEvent(
                 schemaVersion: 1, provider: provider, providerDisplayName: "Codex",
@@ -326,32 +437,60 @@ enum WaitingAgentOpenChecks: CheckSuite {
                 sessionID: sessionID, turnID: nil, requestID: requestID,
                 eventType: type, waitKind: type == .waitOpened ? .approval : nil,
                 resolution: type == .waitResolved ? .approved : nil, endReason: nil,
-                timestamp: at(minute), eventID: "evt-\(sessionID)-\(minute)-\(type.rawValue)",
+                timestamp: at(minute), eventID: "evt-\(sessionID)-\(minute)-\(type.rawValue)-\(requestID ?? "none")",
                 workspace: nil, sessionLink: link, capabilities: caps, host: host)
         }
 
-        // Open wait from host A -> bound to host A.
-        engine.ingest(makeEvent(.waitOpened, minute: 1, host: hostA))
+        // Case 1: Session events with host A must NEVER carry a host into a wait that opens with nil host!
+        engine.ingest(makeEvent(.sessionStarted, minute: 0, host: hostA, requestID: nil))
+        engine.ingest(makeEvent(.working, minute: 1, host: hostA, requestID: nil))
+        engine.ingest(makeEvent(.waitOpened, minute: 2, host: nil, requestID: "r-unproven"))
+        expect(engine.attentionItems.count == 1 && engine.attentionItems.first?.host == nil,
+               "wait opened with no peer proof must offer no button even when earlier session events had host A, got \(String(describing: engine.attentionItems.first?.host))",
+               &problems)
+        // A late heartbeat with host A while that unproven wait is open must not retroactively attach a host.
+        engine.ingest(makeEvent(.heartbeat, minute: 3, host: hostA, requestID: nil))
+        expect(engine.attentionItems.first?.host == nil,
+               "later event must not attach a host to a wait that opened without proof", &problems)
+        engine.ingest(makeEvent(.waitResolved, minute: 4, host: hostA, requestID: "r-unproven"))
+
+        // Also: an earlier wait's proven host A must NEVER carry into a later wait that opens with nil host!
+        engine.ingest(makeEvent(.waitOpened, minute: 5, host: hostA, requestID: "r-proven-1"))
+        expect(engine.attentionItems.first?.host == hostA,
+               "wait with its own proven host A should expose host A", &problems)
+        engine.ingest(makeEvent(.waitResolved, minute: 6, host: hostA, requestID: "r-proven-1"))
+        engine.ingest(makeEvent(.waitOpened, minute: 7, host: nil, requestID: "r-unproven-2"))
+        expect(engine.attentionItems.first?.host == nil,
+               "next wait with no proof must offer no button instead of carrying host A from the earlier wait, got \(String(describing: engine.attentionItems.first?.host))",
+               &problems)
+        engine.ingest(makeEvent(.waitResolved, minute: 8, host: nil, requestID: "r-unproven-2"))
+
+        // Case 2: Disagreement within an open wait removes the button until that wait ends.
+        engine.ingest(makeEvent(.waitOpened, minute: 9, host: hostA, requestID: "r-conflict"))
         expect(engine.attentionItems.first?.host == hostA,
                "open wait should bind to its proven peer host A", &problems)
-
-        // Later connection claiming the same session with different proven host B -> conflicted (no app button!).
-        engine.ingest(makeEvent(.heartbeat, minute: 2, host: hostB))
+        engine.ingest(makeEvent(.heartbeat, minute: 10, host: hostB, requestID: nil))
         expect(engine.attentionItems.count == 1 && engine.attentionItems.first?.host == nil,
-               "conflicting host on an open wait must clear the app button instead of replacing host A, got \(String(describing: engine.attentionItems.first?.host))",
+               "conflicting host within an open wait must clear the app button, got \(String(describing: engine.attentionItems.first?.host))",
                &problems)
-
-        // Another event from host A while still waiting must NOT clear the conflict.
-        engine.ingest(makeEvent(.heartbeat, minute: 3, host: hostA))
+        engine.ingest(makeEvent(.heartbeat, minute: 11, host: hostA, requestID: nil))
         expect(engine.attentionItems.first?.host == nil,
                "conflicted wait host must stay conflicted until the wait closes", &problems)
+        engine.ingest(makeEvent(.waitResolved, minute: 12, host: hostA, requestID: "r-conflict"))
 
-        // Custom-tool session link remains available even when peer hosts conflict.
+        // Case 3: Next wait starts clean even after an earlier wait conflicted!
+        engine.ingest(makeEvent(.waitOpened, minute: 13, host: hostB, requestID: "r-clean-next"))
+        expect(engine.attentionItems.count == 1 && engine.attentionItems.first?.host == hostB,
+               "next wait after a conflicted wait must start clean with its own proven host B, got \(String(describing: engine.attentionItems.first?.host))",
+               &problems)
+        engine.ingest(makeEvent(.waitResolved, minute: 14, host: hostB, requestID: "r-clean-next"))
+
+        // Custom-tool session link remains available even when peer hosts disagree within an open wait.
         let customLink = AgentSessionLink(url: "https://acme.example.com/s/1", label: "Open session")
-        engine.ingest(makeEvent(.waitOpened, minute: 4, host: hostA,
+        engine.ingest(makeEvent(.waitOpened, minute: 15, host: hostA,
                                 adapterID: AgentAdapterRegistry.customAdapterID, provider: "acme",
                                 sessionID: "custom-conflict", requestID: "rc1", link: customLink))
-        engine.ingest(makeEvent(.heartbeat, minute: 5, host: hostB,
+        engine.ingest(makeEvent(.heartbeat, minute: 16, host: hostB,
                                 adapterID: AgentAdapterRegistry.customAdapterID, provider: "acme",
                                 sessionID: "custom-conflict", requestID: nil, link: customLink))
         if let customItem = engine.attentionItems.first(where: { $0.sessionKey.sessionID == "custom-conflict" }) {
@@ -930,6 +1069,243 @@ enum WaitingAgentOpenChecks: CheckSuite {
         _ = shutdown(fd, SHUT_WR)
         var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         _ = poll(&pfd, 1, 500)
+    }
+
+    // MARK: - 10. Real hook script & bridge sender peer retention + bounded close-wait
+
+    private static func realSendersKeepPeerAliveAndBoundCloseWait() -> [String] {
+        var problems: [String] = []
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        let hookScript = cwd.appendingPathComponent("scripts/daybook-agent-hook.py")
+        let bridgeScript = cwd.appendingPathComponent("scripts/daybook-codex-bridge.py")
+        guard FileManager.default.fileExists(atPath: hookScript.path),
+              FileManager.default.fileExists(atPath: bridgeScript.path) else {
+            return ["real hook or bridge script missing from \(cwd.path)"]
+        }
+
+        let sockDir = URL(fileURLWithPath: "/tmp/db-snd-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: sockDir) }
+        let socketURL = sockDir.appendingPathComponent("a.sock")
+        let clock = TestClock(SelfTest.base)
+        let peerTerminal = makeHost(pid: 9200, sec: baseSec, usec: baseUsec,
+                                    bundleID: "com.apple.Terminal", appName: "Terminal")
+
+        let lock = NSLock()
+        var resolvedPIDs: [Int32] = []
+        var receivedEvents: [AgentActivityEvent] = []
+
+        // Artificial 25 ms delay before AgentEventReceiver reads LOCAL_PEERPID.
+        // Without shutdown(SHUT_WR) + close-wait, senders close immediately and peerPID fails.
+        let receiver = AgentEventReceiver(
+            socketURL: socketURL,
+            now: { clock.value },
+            hostResolver: { pid in
+                lock.lock(); resolvedPIDs.append(pid); lock.unlock()
+                return peerTerminal
+            },
+            beforePeerRead: { usleep(25_000) },
+            onEvents: { events in
+                lock.lock(); receivedEvents.append(contentsOf: events); lock.unlock()
+            })
+        guard receiver.start() else { return ["failed to start delayed AgentEventReceiver"] }
+        defer { receiver.stop() }
+
+        // 10a. Real hook script: 20 sequential connections against delayed receiver -> peer PID every time!
+        let hookCount = 20
+        var expectedHookPIDs: [Int32] = []
+        for idx in 0..<hookCount {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            proc.arguments = [hookScript.path, "--adapter", "claude-code", "--socket", socketURL.path]
+            let inPipe = Pipe()
+            let outPipe = Pipe()
+            proc.standardInput = inPipe
+            proc.standardOutput = outPipe
+            proc.standardError = Pipe()
+            do {
+                try proc.run()
+                let childPID = proc.processIdentifier
+                expectedHookPIDs.append(childPID)
+                let body = #"{"hook_event_name":"Notification","notification_type":"permission_prompt","session_id":"hook-\#(idx)"}"#
+                inPipe.fileHandleForWriting.write(Data(body.utf8))
+                inPipe.fileHandleForWriting.closeFile()
+                proc.waitUntilExit()
+                let stdout = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                expect(proc.terminationStatus == 0 && stdout.isEmpty,
+                       "hook run #\(idx) must exit 0 with empty stdout, got code=\(proc.terminationStatus)", &problems)
+            } catch {
+                problems.append("failed to run hook script #\(idx): \(error)")
+            }
+        }
+        let hookDeadline = Date().addingTimeInterval(3.0)
+        while Date() < hookDeadline {
+            lock.lock(); let count = receivedEvents.count; lock.unlock()
+            if count >= hookCount { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        lock.lock()
+        let hookEvents = receivedEvents
+        let hookPIDs = resolvedPIDs
+        receivedEvents.removeAll()
+        resolvedPIDs.removeAll()
+        lock.unlock()
+        expect(hookEvents.count == hookCount
+               && hookPIDs == expectedHookPIDs
+               && hookEvents.allSatisfy({ $0.host == peerTerminal }),
+               "real hook script must deliver kernel peer PID on all \(hookCount) delayed connections (got \(hookPIDs.count)/\(hookCount) peers, \(hookEvents.count) events)",
+               &problems)
+
+        // 10b. Real codex bridge: 20 connections from AsyncSocketEmitter against delayed receiver -> peer PID every time!
+        let bridgeCount = 20
+        let childEmitterCode = """
+        import json, sys
+        for i in range(\(bridgeCount)):
+            print(json.dumps({"method": "item/commandExecution/requestApproval", "id": i + 1, "params": {"threadId": f"bt-{i}", "requestId": f"br-{i}"}}), flush=True)
+        sys.stdin.read()
+        """
+        let bridgeProc = Process()
+        bridgeProc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        bridgeProc.arguments = [bridgeScript.path, "--socket", socketURL.path, "--", "/usr/bin/python3", "-c", childEmitterCode]
+        let bridgeIn = Pipe()
+        let bridgeOut = Pipe()
+        bridgeProc.standardInput = bridgeIn
+        bridgeProc.standardOutput = bridgeOut
+        bridgeProc.standardError = Pipe()
+        do {
+            try bridgeProc.run()
+            let bridgePID = bridgeProc.processIdentifier
+            let bridgeDeadline = Date().addingTimeInterval(8.0)
+            while Date() < bridgeDeadline {
+                lock.lock(); let count = receivedEvents.count; lock.unlock()
+                if count >= bridgeCount { break }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            }
+            bridgeIn.fileHandleForWriting.closeFile()
+            bridgeProc.waitUntilExit()
+            lock.lock()
+            let bridgeEvents = receivedEvents
+            let bridgePIDs = resolvedPIDs
+            lock.unlock()
+            expect(bridgeProc.terminationStatus == 0
+                   && bridgeEvents.count == bridgeCount
+                   && bridgePIDs.count == bridgeCount
+                   && bridgePIDs.allSatisfy({ $0 == bridgePID })
+                   && bridgeEvents.allSatisfy({ $0.host == peerTerminal }),
+                   "real codex bridge must deliver kernel peer PID on all \(bridgeCount) delayed connections (code=\(bridgeProc.terminationStatus), peers=\(bridgePIDs.count)/\(bridgeCount), events=\(bridgeEvents.count))",
+                   &problems)
+        } catch {
+            problems.append("failed to run codex bridge: \(error)")
+        }
+
+        // 10c. Never-closing receiver: both real hook script and real codex bridge return promptly within their ~0.25 s bound!
+        let hangSocketURL = sockDir.appendingPathComponent("hang.sock")
+        let hangFD = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard hangFD >= 0 else { return problems + ["failed to create hang test socket"] }
+        var hangAddr = sockaddr_un()
+        hangAddr.sun_family = sa_family_t(AF_UNIX)
+        let hangBytes = Array(hangSocketURL.path.utf8)
+        let hangMax = MemoryLayout.size(ofValue: hangAddr.sun_path)
+        withUnsafeMutablePointer(to: &hangAddr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: hangMax) { cPtr in
+                for (i, b) in hangBytes.enumerated() { cPtr[i] = CChar(bitPattern: b) }
+                cPtr[hangBytes.count] = 0
+            }
+        }
+        let hangLen = socklen_t(MemoryLayout.offset(of: \sockaddr_un.sun_path)! + hangBytes.count + 1)
+        hangAddr.sun_len = UInt8(hangLen)
+        let bound = withUnsafePointer(to: &hangAddr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(hangFD, $0, hangLen) }
+        }
+        guard bound == 0, listen(hangFD, 8) == 0 else {
+            close(hangFD)
+            return problems + ["failed to bind/listen on never-closing test socket"]
+        }
+        let hangFlags = fcntl(hangFD, F_GETFL, 0)
+        if hangFlags >= 0 { _ = fcntl(hangFD, F_SETFL, hangFlags | O_NONBLOCK) }
+
+        let hangLock = NSLock()
+        var heldClientFDs: [Int32] = []
+        let hangQueue = DispatchQueue(label: "com.prabesh.daybook.selftest.never-close")
+        let hangSource = DispatchSource.makeReadSource(fileDescriptor: hangFD, queue: hangQueue)
+        hangSource.setEventHandler {
+            while true {
+                let cfd = accept(hangFD, nil, nil)
+                if cfd < 0 { break }
+                // Drain incoming data without blocking and intentionally NEVER close cfd until teardown.
+                let cFlags = fcntl(cfd, F_GETFL, 0)
+                if cFlags >= 0 { _ = fcntl(cfd, F_SETFL, cFlags | O_NONBLOCK) }
+                var buf = [UInt8](repeating: 0, count: 4_096)
+                _ = read(cfd, &buf, buf.count)
+                hangLock.lock(); heldClientFDs.append(cfd); hangLock.unlock()
+            }
+        }
+        hangSource.setCancelHandler {
+            close(hangFD)
+        }
+        hangSource.resume()
+        defer {
+            hangSource.cancel()
+            hangQueue.sync {}
+            hangLock.lock()
+            let fds = heldClientFDs
+            heldClientFDs.removeAll()
+            hangLock.unlock()
+            for fd in fds { close(fd) }
+        }
+
+        // Hook script against never-closing receiver
+        let hookHangStart = Date()
+        let hookHangProc = Process()
+        hookHangProc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        hookHangProc.arguments = [hookScript.path, "--adapter", "claude-code", "--socket", hangSocketURL.path]
+        let hhIn = Pipe()
+        let hhOut = Pipe()
+        hookHangProc.standardInput = hhIn
+        hookHangProc.standardOutput = hhOut
+        hookHangProc.standardError = Pipe()
+        do {
+            try hookHangProc.run()
+            hhIn.fileHandleForWriting.write(Data(#"{"hook_event_name":"Notification","notification_type":"permission_prompt","session_id":"hang-1"}"#.utf8))
+            hhIn.fileHandleForWriting.closeFile()
+            hookHangProc.waitUntilExit()
+            let elapsed = Date().timeIntervalSince(hookHangStart)
+            let stdout = String(data: hhOut.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            expect(hookHangProc.terminationStatus == 0 && stdout.isEmpty && elapsed >= 0.15 && elapsed < 2.0,
+                   "hook script against never-closing receiver must exit 0 within its ~0.25s bound (code=\(hookHangProc.terminationStatus), elapsed=\(String(format: "%.3f", elapsed))s)",
+                   &problems)
+        } catch {
+            problems.append("failed to run hook script against never-closing receiver: \(error)")
+        }
+
+        // Bridge sender against never-closing receiver (emits one thread/closed event so no extra disconnect event fires)
+        let bridgeHangStart = Date()
+        let bridgeHangProc = Process()
+        bridgeHangProc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        bridgeHangProc.arguments = [
+            bridgeScript.path, "--socket", hangSocketURL.path, "--",
+            "/usr/bin/python3", "-c",
+            #"import json; print(json.dumps({"method":"thread/closed","params":{"threadId":"hang-t1"}}), flush=True)"#,
+        ]
+        bridgeHangProc.standardInput = Pipe()
+        bridgeHangProc.standardOutput = Pipe()
+        bridgeHangProc.standardError = Pipe()
+        do {
+            try bridgeHangProc.run()
+            bridgeHangProc.waitUntilExit()
+            let elapsed = Date().timeIntervalSince(bridgeHangStart)
+            expect(bridgeHangProc.terminationStatus == 0 && elapsed >= 0.15 && elapsed < 2.0,
+                   "codex bridge against never-closing receiver must exit 0 within its ~0.25s bound (code=\(bridgeHangProc.terminationStatus), elapsed=\(String(format: "%.3f", elapsed))s)",
+                   &problems)
+        } catch {
+            problems.append("failed to run codex bridge against never-closing receiver: \(error)")
+        }
+
+        hangLock.lock(); let acceptedHangCount = heldClientFDs.count; hangLock.unlock()
+        expect(acceptedHangCount >= 2,
+               "never-closing receiver should have accepted both hook and bridge connections, got \(acceptedHangCount)",
+               &problems)
+
+        return problems
     }
     #endif
 }

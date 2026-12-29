@@ -95,7 +95,8 @@ enum SettingsHelpText {
         #if !MAS_BUILD
         entries.append(HelpEntry("Open the agent that needs you", """
             Press these keys in any app to jump to the coding agent that has waited longest. \
-            It starts off by default. Click to record your own keys, or Turn Off to clear them.
+            Sessions in tmux, SSH or detached shells may have no Open button. Click to record keys, \
+            or Turn Off to clear them.
             """))
         #endif
         return entries

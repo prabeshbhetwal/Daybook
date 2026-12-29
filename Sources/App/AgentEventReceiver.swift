@@ -58,6 +58,7 @@ final class AgentEventReceiver {
     private let onRejected: ((AgentEventValidationError) -> Void)?
     private let now: () -> Date
     private let hostResolver: (Int32) -> AgentHostEvidence?
+    private let beforePeerRead: (() -> Void)?
 
     var isListening: Bool {
         stateLock.lock()
@@ -68,11 +69,13 @@ final class AgentEventReceiver {
     init(socketURL: URL = SessionArchive.defaultDirectory.appendingPathComponent(AgentAdapterRegistry.socketFileName),
          now: @escaping () -> Date = Date.init,
          hostResolver: @escaping (Int32) -> AgentHostEvidence? = WaitingAgentOpener.resolveHostProcess,
+         beforePeerRead: (() -> Void)? = nil,
          onEvents: @escaping ([AgentActivityEvent]) -> Void,
          onRejected: ((AgentEventValidationError) -> Void)? = nil) {
         self.socketURL = socketURL
         self.now = now
         self.hostResolver = hostResolver
+        self.beforePeerRead = beforePeerRead
         self.onEvents = onEvents
         self.onRejected = onRejected
     }
@@ -217,6 +220,8 @@ final class AgentEventReceiver {
                 if errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR { break }
                 break
             }
+
+            beforePeerRead?()
 
             // Capture kernel-verified sender PID immediately while connected (before a
             // fast-closing client tears down the peer link), then verify peer UID and

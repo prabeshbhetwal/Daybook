@@ -32,6 +32,7 @@ import time
 
 MAX_BYTES = 16384
 SOCKET_TIMEOUT_SEC = 0.1
+CLOSE_WAIT_SEC = 0.25
 DEFAULT_SOCKET = os.path.expanduser(
     "~/Library/Application Support/Daybook/agent-events.sock"
 )
@@ -139,6 +140,17 @@ class AsyncSocketEmitter:
                 sock.settimeout(SOCKET_TIMEOUT_SEC)
                 sock.connect(self.socket_path)
                 sock.sendall(item + b"\n")
+                # Half-close writes so the receiver sees EOF while keeping the
+                # kernel peer link alive until it reads our PID and closes.
+                sock.shutdown(socket.SHUT_WR)
+                deadline = time.monotonic() + CLOSE_WAIT_SEC
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    sock.settimeout(remaining)
+                    if not sock.recv(1):
+                        break
             except OSError:
                 pass
             finally:
