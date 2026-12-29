@@ -202,7 +202,7 @@ final class RewardHUD {
     private var dismissWorkItem: DispatchWorkItem?
     private var maxDurationWorkItem: DispatchWorkItem?
     /// Total time the finish-line card may stay on screen, hover included.
-    static let finishLineMaxDisplaySeconds: TimeInterval = 30
+    nonisolated static let finishLineMaxDisplaySeconds: TimeInterval = 30
     private var displayedAward: Award?
     /// Whether the card on screen still offers Undo. A celebration waits for
     /// it to go rather than take the Undo away with it.
