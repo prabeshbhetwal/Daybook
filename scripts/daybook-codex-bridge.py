@@ -34,6 +34,10 @@ MAX_BYTES = 16384
 MAX_PENDING = 256
 SOCKET_TIMEOUT_SEC = 0.1
 CLOSE_WAIT_SEC = 0.25
+# Total time for the endings sent when the bridge closes, however slow Daybook is.
+FINAL_SEND_SEC = 1.0
+# Below macOS's 8 KB Unix-socket buffer, so a send never waits for the reader.
+MAX_BATCH_BYTES = 8000
 DEFAULT_SOCKET = os.path.expanduser(
     "~/Library/Application Support/Daybook/agent-events.sock"
 )
@@ -137,8 +141,8 @@ class AsyncSocketEmitter:
             pass
 
     def close(self, dangling: "list[str]") -> None:
-        # Closing waits only half a second. Ordinary messages still queued would
-        # use that up and leave an ended thread looking alive, so drop them and
+        # Closing waits only briefly. Ordinary messages still queued would use
+        # that up and leave an ended thread looking alive, so drop them and
         # send every thread's ending together.
         with self.changed:
             finals = [item for item in self.pending if item[1]]
@@ -149,7 +153,7 @@ class AsyncSocketEmitter:
             self.pending = collections.deque(finals)
             self.closing = True
             self.changed.notify()
-        self.thread.join(timeout=0.5)
+        self.thread.join(timeout=FINAL_SEND_SEC + SOCKET_TIMEOUT_SEC + CLOSE_WAIT_SEC)
 
     def _run(self) -> None:
         while True:
@@ -162,23 +166,24 @@ class AsyncSocketEmitter:
                     self.pending.clear()
                 else:
                     frames = [self.pending.popleft()[0]]
-            self._send(self._batches(frames))
+            self._send(self._batches(frames), time.monotonic() + FINAL_SEND_SEC if closing else None)
             if closing:
                 return
 
     @staticmethod
     def _batches(frames: "list[bytes]") -> "list[bytes]":
-        """Joins frames into newline-separated sends within the receiver's cap."""
+        """Joins frames into newline-separated sends that each fit the socket buffer."""
         batches: "list[bytes]" = []
         for frame in frames:
-            if batches and len(batches[-1]) + 1 + len(frame) <= MAX_BYTES:
+            if batches and len(batches[-1]) + 1 + len(frame) <= MAX_BATCH_BYTES:
                 batches[-1] += b"\n" + frame
             else:
                 batches.append(frame)
         return batches
 
-    def _send(self, batches: "list[bytes]") -> None:
-        """Sends each batch on its own connection, then waits once for them all."""
+    def _send(self, batches: "list[bytes]", deadline: "float | None" = None) -> None:
+        """Sends each batch on its own connection, then waits once for them all.
+        A deadline covers the whole of it, sending and waiting."""
         if not self.socket_path or not os.path.exists(self.socket_path):
             return
         opened = []
@@ -186,7 +191,8 @@ class AsyncSocketEmitter:
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             opened.append(sock)
             try:
-                sock.settimeout(SOCKET_TIMEOUT_SEC)
+                sock.settimeout(SOCKET_TIMEOUT_SEC if deadline is None
+                                else max(0.01, deadline - time.monotonic()))
                 sock.connect(self.socket_path)
                 sock.sendall(data + b"\n")
                 # Half-close writes so the receiver sees EOF while keeping the
@@ -194,7 +200,8 @@ class AsyncSocketEmitter:
                 sock.shutdown(socket.SHUT_WR)
             except OSError:
                 pass
-        deadline = time.monotonic() + CLOSE_WAIT_SEC
+        if deadline is None:
+            deadline = time.monotonic() + CLOSE_WAIT_SEC
         for sock in opened:
             try:
                 while True:

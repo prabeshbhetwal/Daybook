@@ -542,6 +542,9 @@ private struct TomorrowIntentionTile: View {
             }
         }
         .onAppear { draft.syncIfClean(saved: saved) }
+        // A reminder used or dismissed elsewhere leaves an unedited field empty,
+        // so Save cannot claim to have saved it again.
+        .onChange(of: saved) { _, now in draft.syncIfClean(saved: now) }
     }
 
     private func commit() {

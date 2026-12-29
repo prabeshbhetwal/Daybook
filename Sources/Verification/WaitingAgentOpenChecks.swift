@@ -1249,7 +1249,7 @@ enum WaitingAgentOpenChecks: CheckSuite {
 
         // Codex ending with a full queue: every thread must end on its own last
         // word, closed or disconnected, with nothing about it arriving later. Two
-        // hundred threads need several sends, which must share the half second.
+        // hundred threads need several sends, which must share one short wait.
         let burstCode = """
         import json
         def say(method, thread, **more):
