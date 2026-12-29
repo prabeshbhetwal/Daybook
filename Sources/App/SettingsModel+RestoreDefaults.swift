@@ -36,6 +36,8 @@ extension SettingsModel {
             defaultWorkType = .deepWork
             suggestionWindowDays = 30
             minimumRecordedSession = FocusConstants.minimumRecordedSession
+            useCalendar = false
+            excludedCalendarIDs = []
 
         case .automatic:
             autoSessionsEnabled = true

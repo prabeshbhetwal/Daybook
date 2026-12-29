@@ -43,5 +43,8 @@ if [ -n "${DAYBOOK_EXPECTED_CERT_SHA1:-}" ]; then
 fi
 
 AUTHORITY="$(echo "${INFO}" | grep '^Authority=' | head -1 | sed 's/^Authority=//' || true)"
+ENTITLEMENTS="$(codesign -d --entitlements :- "${APP}" 2>/dev/null || true)"
+echo "${ENTITLEMENTS}" | grep -q '<key>com.apple.security.personal-information.calendars</key>' \
+  || fail "${APP} signature is missing com.apple.security.personal-information.calendars entitlement"
 echo "Verified persistent signature: ${AUTHORITY:-unknown}"
 echo "  ${DR_LINE}"

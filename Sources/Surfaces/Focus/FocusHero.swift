@@ -318,6 +318,9 @@ struct FocusHero: View {
     private var chromeUnderline: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if asksAwayQuestion, !mode.showsOrdinaryControls { decisionBody }
+            if mode == .idle, let card = store.beforeMeetingCard {
+                BeforeMeetingCardView(store: store, card: card, compact: false)
+            }
             if mode == .idle { FocusNextSteps(store: store, compact: false) }
             stripWrapLines
             if let failure = store.focusOperationFailure {
@@ -332,7 +335,8 @@ struct FocusHero: View {
     static func underlineHasContent(_ store: SessionStore, asksAwayQuestion: Bool = true) -> Bool {
         let composition = store.focusSurfaceComposition
         return (asksAwayQuestion && !composition.mode.showsOrdinaryControls)
-            || (composition.mode == .idle && (store.nextStepPrompt != nil || store.focusNextStep != nil))
+            || (composition.mode == .idle && (store.beforeMeetingCard != nil || store.nextStepPrompt != nil || store.focusNextStep != nil))
+            || (composition.mode != .idle && store.beforeMeetingSessionLine != nil)
             || detail(for: composition.mode, store: store, isStrip: true) != nil
             || showsAutomaticRow(composition, isStrip: true, naming: store.isNamingAutomaticSession)
             || store.focusOperationFailure != nil
@@ -544,6 +548,9 @@ struct FocusHero: View {
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        if let meetingLine = store.beforeMeetingSessionLine {
+            BeforeMeetingSessionLine(line: meetingLine)
+        }
         if showsAutomaticRow { automaticControls }
     }
 
@@ -700,6 +707,9 @@ struct FocusHero: View {
                         .foregroundStyle(StoryStyle.supportingInk)
                         .multilineTextAlignment(compact ? .leading : .center)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if let meetingLine = store.beforeMeetingSessionLine {
+                    BeforeMeetingSessionLine(line: meetingLine)
                 }
             }
             if compact {

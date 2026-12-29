@@ -18,9 +18,9 @@ extension SettingsSearchEngine {
         #if MAS_BUILD
         let permissionsEntry = SettingsSearchEntry(
             id: "permissions.checklist", title: "Permissions",
-            subtitle: "Manage optional macOS access for Login Items and dictation.",
+            subtitle: "Manage optional macOS access for Login Items, calendars and dictation.",
             panelTitle: "Permissions", section: .permissions,
-            keywords: ["microphone", "speech", "dictation", "login items", "system settings", "allow"])
+            keywords: ["calendar", "calendars", "meetings", "microphone", "speech", "dictation", "login items", "system settings", "allow"])
         let hapticsEntries: [SettingsSearchEntry] = [
             SettingsSearchEntry(
                 id: "haptics.toggle", title: "Haptic feedback",
@@ -52,11 +52,11 @@ extension SettingsSearchEngine {
         let permissionsEntry = SettingsSearchEntry(
             id: "permissions.checklist", title: "Permissions",
             subtitle: siteSignalAvailable
-                ? "Manage optional macOS access for Login Items, mouse haptics, Accessibility and dictation."
-                : "Manage optional macOS access for Login Items, mouse haptics and dictation.",
+                ? "Manage optional macOS access for Login Items, calendars, mouse haptics, Accessibility and dictation."
+                : "Manage optional macOS access for Login Items, calendars, mouse haptics and dictation.",
             panelTitle: "Permissions", section: .permissions,
             keywords: (siteSignalAvailable ? ["accessibility"] : [])
-                + ["input monitoring", "microphone", "speech", "dictation", "login items", "system settings", "allow"])
+                + ["calendar", "calendars", "meetings", "input monitoring", "microphone", "speech", "dictation", "login items", "system settings", "allow"])
         let hapticsEntries: [SettingsSearchEntry] = [
             SettingsSearchEntry(
                 id: "haptics.toggle", title: "Haptic feedback",
@@ -185,6 +185,11 @@ extension SettingsSearchEngine {
             subtitle: ContinuationPolicy.explanation,
             panelTitle: "Starting and ending", section: .focus,
             keywords: ["resume", "continue today", "offer to continue for", "window", "next step"]),
+        SettingsSearchEntry(
+            id: "focus.calendar", title: "Use my calendar",
+            subtitle: "Show free time before your next meeting and one piece of work that fits.",
+            panelTitle: "Calendar", section: .focus,
+            keywords: ["calendar", "calendars", "meetings", "events", "schedule", "free time", "before meeting", "gap", "permission"]),
 
         // Session Categories
         SettingsSearchEntry(

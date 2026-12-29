@@ -70,6 +70,7 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
     case streakMinimum
     case minimumSession
     case defaultCategory
+    case useCalendar
     case openAtLogin
     case menuBarTime
     case menuBarIcon
@@ -154,6 +155,7 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
         case .streakMinimum: return \SettingsModel.streakMinimum
         case .minimumSession: return \SettingsModel.minimumRecordedSession
         case .defaultCategory: return \SettingsModel.defaultWorkType
+        case .useCalendar: return \SettingsModel.useCalendar
         case .openAtLogin: return \SettingsModel.opensAtLogin
         case .menuBarTime: return \SettingsModel.menuBarShowsTime
         case .menuBarIcon: return \SettingsModel.showsMenuBarIcon
@@ -461,6 +463,7 @@ struct SettingsPrivacyDisclosure {
                 items: PrivacyWords.leaving.map { Item(id: $0.id, lead: $0.lead, text: $0.text) }
             )
         )
+        result.append(calendarSection)
         #if !MAS_BUILD
         result.append(contentsOf: [
             Section(
@@ -613,6 +616,9 @@ final class SettingsModel: ObservableObject {
     /// Wired by the app coordinator; empty when Settings runs standalone.
     var readAppCategorySuggestions: () -> [AppCategorySuggestion] = { [] }
     var appCategorySuggestions: [AppCategorySuggestion] { readAppCategorySuggestions() }
+    /// Notified when Use my calendar or calendar filters change so CalendarAccess
+    /// starts/stops observing and refreshes Focus without a timer.
+    var onCalendarChanged: ((Bool) -> Void)?
 
     init(store: PersistenceStore,
          isTrackingEnabled: Bool,
@@ -739,6 +745,31 @@ final class SettingsModel: ObservableObject {
     var dailyGoal: TimeInterval {
         get { store.dailyGoal }
         set { write { store.dailyGoal = newValue } }
+    }
+
+    var useCalendar: Bool {
+        get { store.useCalendar }
+        set {
+            write { store.useCalendar = newValue }
+            onCalendarChanged?(newValue)
+        }
+    }
+
+    var excludedCalendarIDs: Set<String> {
+        get { store.excludedCalendarIDs }
+        set {
+            write { store.excludedCalendarIDs = newValue }
+        }
+    }
+
+    func isCalendarIncluded(_ id: String) -> Bool {
+        !store.excludedCalendarIDs.contains(id)
+    }
+
+    func setCalendarIncluded(_ included: Bool, id: String) {
+        var excluded = store.excludedCalendarIDs
+        if included { excluded.remove(id) } else { excluded.insert(id) }
+        excludedCalendarIDs = excluded
     }
 
     var autoSessionsEnabled: Bool {

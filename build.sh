@@ -524,6 +524,8 @@ ${FLAVOR_PLIST_KEYS}
 	<string>Daybook uses the microphone only while you click the dictate button to record spoken session notes.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Spoken session notes are turned into text, on this Mac where your language allows it.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Daybook reads upcoming event titles, times, status and availability in memory only to show free time before meetings.</string>
 ${ICON_KEYS}
 </dict>
 </plist>
@@ -664,6 +666,12 @@ sign_app_bundle() {
       return 1
     fi
     app_extra_flags+=(--entitlements "${PROJECT_DIR}/Daybook-MAS.entitlements")
+  else
+    if [ ! -f "${PROJECT_DIR}/Daybook-Direct.entitlements" ]; then
+      echo "error: Daybook-Direct.entitlements is missing" >>"${log}"
+      return 1
+    fi
+    app_extra_flags+=(--entitlements "${PROJECT_DIR}/Daybook-Direct.entitlements")
   fi
   codesign --force "${app_extra_flags[@]+"${app_extra_flags[@]}"}" --sign "${SIGN_IDENTITY}" "${target}" 2>>"${log}"
 }
@@ -699,6 +707,21 @@ if [ "${signed}" -ne 1 ]; then
   exit 1
 fi
 echo "Signed (${SIGN_LABEL}): ${APP_DIR}"
+
+# Confirm the calendar entitlement survived signing on the outer bundle without
+# leaking onto nested Sparkle components.
+APP_ENTITLEMENTS="$(codesign -d --entitlements :- "${APP_DIR}" 2>/dev/null || true)"
+if ! echo "${APP_ENTITLEMENTS}" | grep -q '<key>com.apple.security.personal-information.calendars</key>'; then
+  echo "error: signed bundle is missing com.apple.security.personal-information.calendars entitlement" >&2
+  exit 1
+fi
+if [ "${MAS}" -eq 0 ] && [ -d "${APP_DIR}/Contents/Frameworks/Sparkle.framework" ]; then
+  if codesign -d --entitlements :- "${APP_DIR}/Contents/Frameworks/Sparkle.framework" 2>/dev/null \
+      | grep -q '<key>com.apple.security.personal-information.calendars</key>'; then
+    echo "error: nested Sparkle.framework unexpectedly inherited the calendars entitlement" >&2
+    exit 1
+  fi
+fi
 
 verify_mas_bundle() {
   local app="$1"
@@ -743,7 +766,7 @@ verify_mas_bundle() {
     echo "error: MAS Info.plist must not contain Sparkle SU* keys" >&2
     fail=1
   fi
-  for required_key in LSApplicationCategoryType ITSAppUsesNonExemptEncryption CFBundleDevelopmentRegion NSHumanReadableCopyright NSUbiquitousContainers; do
+  for required_key in LSApplicationCategoryType ITSAppUsesNonExemptEncryption CFBundleDevelopmentRegion NSHumanReadableCopyright NSUbiquitousContainers NSCalendarsFullAccessUsageDescription; do
     if ! grep -q "<key>${required_key}</key>" "${plist}"; then
       echo "error: MAS Info.plist is missing required key ${required_key}" >&2
       fail=1
@@ -753,6 +776,10 @@ verify_mas_bundle() {
   ent_out="$(codesign -d --entitlements :- "${app}" 2>/dev/null || true)"
   if ! echo "${ent_out}" | grep -q '<key>com.apple.security.app-sandbox</key>'; then
     echo "error: MAS bundle signature is missing com.apple.security.app-sandbox" >&2
+    fail=1
+  fi
+  if ! echo "${ent_out}" | grep -q '<key>com.apple.security.personal-information.calendars</key>'; then
+    echo "error: MAS bundle signature is missing com.apple.security.personal-information.calendars" >&2
     fail=1
   fi
   if ! echo "${ent_out}" | grep -q '<string>iCloud.com.prabesh.daybook</string>'; then
@@ -796,6 +823,8 @@ if [ "${TEST}" -eq 1 ]; then
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
 	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<key>com.apple.security.personal-information.calendars</key>
 	<true/>
 	<key>com.apple.security.network.client</key>
 	<true/>

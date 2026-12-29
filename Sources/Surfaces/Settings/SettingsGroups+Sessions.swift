@@ -10,6 +10,7 @@ extension SettingsGroups {
             goalPanel
             dailyGoalsPanel
             startingAndEndingPanel
+            calendarPanel
         }
     }
 

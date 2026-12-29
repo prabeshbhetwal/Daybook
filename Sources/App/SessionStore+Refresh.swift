@@ -157,6 +157,7 @@ extension SessionStore {
             } else { reviewRefreshPending = true }
             if insightsVisible { refreshInsights() } else { insightsRefreshPending = true }
             refreshBreak()
+            refreshBeforeMeeting(at: moment)
             updateTicker()
             // The launch sweep first, so a record at the edge of the 90 days is written before its beats go.
             writeActivitySnapshotsAfterStop()
@@ -305,6 +306,7 @@ extension SessionStore {
             }
             if minuteChanged && hasLiveTail { liveMinuteTick &+= 1 }
             if minuteChanged {
+                refreshBeforeMeeting(at: moment)
                 if dashboardVisible { clock.storyMinute = minute }
                 if insightsVisible { refreshInsights() }
                 else if hasLiveTail { insightsRefreshPending = true }

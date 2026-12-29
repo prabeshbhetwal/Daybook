@@ -7,6 +7,7 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
     case inputMonitoring
     case accessibility
     #endif
+    case calendar
     case microphone
     case speechRecognition
     case loginItem
@@ -19,6 +20,7 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
         case .inputMonitoring: return "Input Monitoring"
         case .accessibility: return "Accessibility"
         #endif
+        case .calendar: return "Calendars"
         case .microphone: return "Microphone"
         case .speechRecognition: return "Speech Recognition"
         case .loginItem: return "Open at Login"
@@ -31,6 +33,7 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
         case .inputMonitoring: return "MX Master 4 mouse haptics"
         case .accessibility: return "Browser site signal"
         #endif
+        case .calendar: return "Free time before your next meeting"
         case .microphone: return "Dictating session notes"
         case .speechRecognition: return "Turning voice notes into text"
         case .loginItem: return "Starting automatically when you sign in"
@@ -45,6 +48,8 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
         case .accessibility:
             return "Reads only the kind of site in the front tab of confirmed browsers and discards the address immediately. Never reads page titles or page content."
         #endif
+        case .calendar:
+            return "Reads upcoming event titles, times, status and availability in memory only to show free time before meetings. Never saves calendar details."
         case .microphone:
             return "Used only while you press the microphone button to dictate a session note."
         case .speechRecognition:
@@ -60,6 +65,7 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
         case .inputMonitoring: return "System Settings › Privacy & Security › Input Monitoring"
         case .accessibility: return "System Settings › Privacy & Security › Accessibility"
         #endif
+        case .calendar: return "System Settings › Privacy & Security › Calendars"
         case .microphone: return "System Settings › Privacy & Security › Microphone"
         case .speechRecognition: return "System Settings › Privacy & Security › Speech Recognition"
         case .loginItem: return "System Settings › General › Login Items"
@@ -74,6 +80,8 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
         case .accessibility:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
         #endif
+        case .calendar:
+            return "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
         case .microphone:
             return "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
         case .speechRecognition:
@@ -104,6 +112,11 @@ enum DaybookPermission: String, CaseIterable, Identifiable, Equatable {
                 "Quit and reopen Daybook so macOS recognises the new grant."
             ]
         #endif
+        case .calendar:
+            return [
+                "Open System Settings › Privacy & Security › Calendars.",
+                "Allow Full Access for Daybook."
+            ]
         case .microphone:
             return [
                 "Open System Settings › Privacy & Security › Microphone.",
@@ -214,12 +227,19 @@ enum DaybookPermissions {
         #endif
     }
 
+    /// True only when the person turned on Use my calendar and macOS refused
+    /// or revoked calendar access. Leaving Use my calendar off is never a warning.
+    static func calendarNeedsAttention(calendarEnabled: Bool, status: PermissionStatus) -> Bool {
+        calendarEnabled && (status == .denied || status == .needsApproval)
+    }
+
     /// Short plain-language summary for the permissions checklist header.
     static func summary(statuses: [DaybookPermission: PermissionStatus],
                         hapticsEnabled: Bool,
                         mouseConnected: Bool,
                         mouseBlocked: Bool,
-                        siteSignalState: SiteSignalState = .unavailable) -> String {
+                        siteSignalState: SiteSignalState = .unavailable,
+                        calendarEnabled: Bool = false) -> String {
         #if !MAS_BUILD
         let inputStatus = statuses[.inputMonitoring] ?? .notRequested
         if inputMonitoringNeedsAttention(hapticsEnabled: hapticsEnabled,
@@ -232,6 +252,10 @@ enum DaybookPermissions {
             return "Accessibility needs attention before Daybook can read browser site kinds."
         }
         #endif
+        let calendarStatus = statuses[.calendar] ?? .notEnabled
+        if calendarNeedsAttention(calendarEnabled: calendarEnabled, status: calendarStatus) {
+            return "Calendar access is blocked. Allow Full Access in System Settings › Privacy & Security › Calendars."
+        }
         let shown = visiblePermissions(siteSignalAvailable: siteSignalState != .unavailable)
         if shown.allSatisfy({ statuses[$0] == .granted }) {
             return "Every optional permission is allowed."

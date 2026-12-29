@@ -135,6 +135,8 @@ final class PersistenceStore {
         static let pomodoroAutoStartNextRound = "fc.pomodoroAutoStartNextRound"
         static let pomodoroWorkEndSound = "fc.pomodoroWorkEndSound"
         static let pomodoroBreakReminderPolicy = "fc.pomodoroBreakReminderPolicy"
+        static let useCalendar = "fc.useCalendar"
+        static let excludedCalendarIDs = "fc.excludedCalendarIDs"
     }
 
     private let defaults: UserDefaults
@@ -1398,6 +1400,26 @@ final class PersistenceStore {
         defaults.removeObject(forKey: key)
     }
 
+    /// Whether Focus may read upcoming meetings in memory. Off by default.
+    var useCalendar: Bool {
+        get { defaults.bool(forKey: Key.useCalendar) }
+        set {
+            if newValue { defaults.set(true, forKey: Key.useCalendar) }
+            else { defaults.removeObject(forKey: Key.useCalendar) }
+        }
+    }
+
+    /// Opaque EventKit calendar identifiers the user turned off. Never stores
+    /// calendar titles, event titles or times, and never enters backups.
+    var excludedCalendarIDs: Set<String> {
+        get { Set(defaults.stringArray(forKey: Key.excludedCalendarIDs) ?? []) }
+        set {
+            let sorted = newValue.filter { !$0.isEmpty }.sorted()
+            if sorted.isEmpty { defaults.removeObject(forKey: Key.excludedCalendarIDs) }
+            else { defaults.set(sorted, forKey: Key.excludedCalendarIDs) }
+        }
+    }
+
     /// Every preference this app stores, for a backup: its own `fc.` keys and
     /// nothing from the shared global domain.
     var backupSnapshot: [String: Any] {
@@ -1405,6 +1427,8 @@ final class PersistenceStore {
             $0.key.hasPrefix("fc.")
                 && $0.key != Key.backupFolderBookmark
                 && $0.key != Key.retiredContinueWindow
+                && $0.key != Key.useCalendar
+                && $0.key != Key.excludedCalendarIDs
                 && !$0.key.hasPrefix(SiteSignalSettings.keyPrefix)
                 && !AIAssignSetting.keys.contains($0.key)
         }
@@ -1448,7 +1472,7 @@ final class PersistenceStore {
                     Key.pomodoroOvertimeDisplay, Key.pomodoroIdleStartBehavior, Key.pomodoroOnSessionStop,
                     Key.pomodoroPauseBehavior, Key.pomodoroAwayBehavior, Key.pomodoroHandOffBehavior,
                     Key.pomodoroAutoStartBreak, Key.pomodoroAutoStartNextRound, Key.pomodoroWorkEndSound,
-                    Key.pomodoroBreakReminderPolicy] + SiteSignalSettings.keys + AIAssignSetting.keys
+                    Key.pomodoroBreakReminderPolicy, Key.useCalendar, Key.excludedCalendarIDs] + SiteSignalSettings.keys + AIAssignSetting.keys
         for key in keys { defaults.removeObject(forKey: key) }
         // And the unreadable values kept aside from those keys, but nothing else.
         for stored in defaults.dictionaryRepresentation().keys

@@ -79,6 +79,9 @@ struct PopoverView: View {
         let content = VStack(alignment: .leading, spacing: metrics.stackSpacing) {
             HeroCard(store: store, intentFocused: $intentFocused,
                      dense: metrics.dense)
+            if store.focusSurfaceComposition.mode == .idle, let card = store.beforeMeetingCard {
+                BeforeMeetingCardView(store: store, card: card, compact: true, dense: metrics.dense)
+            }
             if store.focusSurfaceComposition.mode != .awaitingDecision || store.isPomodoroActive {
                 PopoverPomodoroSection(store: store,
                                        dense: metrics.dense,

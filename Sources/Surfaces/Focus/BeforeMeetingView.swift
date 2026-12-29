@@ -1,0 +1,169 @@
+import SwiftUI
+
+/// One small idle card shown when a qualifying meeting starts within 3 hours:
+/// a visual bar of the free time, the countdown headline and, when the gap is
+/// at least 10 minutes and existing work fits from past history, one suggestion
+/// with Start.
+struct BeforeMeetingCardView: View {
+    @ObservedObject var store: SessionStore
+    let card: BeforeMeetingCard
+    var compact = false
+    var dense = false
+
+    var body: some View {
+        let content = VStack(alignment: .leading, spacing: Tokens.Space.s) {
+            HStack(spacing: Tokens.Space.xs) {
+                Image(systemName: "calendar")
+                    .font(Tokens.Typography.label)
+                    .foregroundStyle(card.gap < BeforeMeeting.minimumGapForSuggestion
+                                     ? StoryStyle.attentionInk
+                                     : StoryStyle.supportingInk)
+                    .accessibilityHidden(true)
+                Text(card.headline)
+                    .font(Tokens.Typography.rowTitle)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .help(card.headline)
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(DurationText.spoken(in: card.headline))
+
+            BeforeMeetingBar(
+                gapShare: card.gapShare,
+                suggestionShare: card.suggestionShare,
+                isTight: card.gap < BeforeMeeting.minimumGapForSuggestion
+            )
+
+            if let suggestion = card.suggestion {
+                suggestionRow(suggestion)
+            }
+        }
+        .frame(maxWidth: compact ? .infinity : 620.zoomed, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Before next meeting")
+
+        if compact {
+            content
+                .card(padding: dense ? Tokens.Space.m : Tokens.Space.l,
+                      radius: Tokens.Radius.popoverCard)
+        } else {
+            content
+                .padding(Tokens.Space.m)
+                .background(StoryStyle.card,
+                            in: RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
+                        .strokeBorder(StoryStyle.line, lineWidth: 1)
+                )
+        }
+    }
+
+    @ViewBuilder
+    private func suggestionRow(_ suggestion: BeforeMeetingSuggestion) -> some View {
+        let detail = suggestionDetail(suggestion)
+        HStack(spacing: Tokens.Space.s) {
+            WorkTypeMark(workType: suggestion.workType)
+            VStack(alignment: .leading, spacing: 2.zoomed) {
+                Text(suggestion.displayTitle)
+                    .font(Tokens.Typography.rowTitle)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .help(suggestion.displayTitle)
+                Text(detail)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(StoryStyle.supportingInk)
+                    .lineLimit(1)
+                    .help(detail)
+            }
+            .layoutPriority(1)
+            Spacer(minLength: Tokens.Space.s)
+            Button("Start") {
+                store.startBeforeMeetingSuggestion(suggestion)
+            }
+            .buttonStyle(StoryActionStyle(tint: StoryStyle.ink(.blue)))
+            .disabled(store.hasUnresolvedAwayDecision)
+            .accessibilityLabel("Start \(suggestion.displayTitle)")
+            .accessibilityHint(suggestionAccessibilityHint(suggestion))
+        }
+        .padding(.top, 2.zoomed)
+    }
+
+    private func suggestionDetail(_ suggestion: BeforeMeetingSuggestion) -> String {
+        if let note = suggestion.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+            return "\(suggestion.reason) · \(note)"
+        }
+        return suggestion.reason
+    }
+
+    private func suggestionAccessibilityHint(_ suggestion: BeforeMeetingSuggestion) -> String {
+        let base: String
+        switch suggestion.candidate.action {
+        case .nextStep(_, continuesThread: true), .continueThread:
+            base = "Continues this session from now"
+        case .nextStep(_, continuesThread: false), .startQuick:
+            base = "Starts a new session from now"
+        }
+        return DurationText.spoken(in: "\(suggestion.reason). \(base)")
+    }
+}
+
+/// Visual bar of free time on the 3-hour lookahead scale. When a suggestion fits,
+/// its typical length fills inside the free-time span so the fit reads at a glance.
+private struct BeforeMeetingBar: View {
+    let gapShare: Double
+    let suggestionShare: Double?
+    let isTight: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(0, proxy.size.width)
+            let clampedGap = min(1, max(0.03, gapShare))
+            let gapWidth = max(6.zoomed, width * clampedGap)
+            let workWidth: CGFloat? = suggestionShare.map { share in
+                let raw = width * min(clampedGap, max(0, share))
+                return min(gapWidth, max(4.zoomed, raw))
+            }
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous)
+                    .fill(StoryStyle.well)
+                    .frame(height: 6.zoomed)
+
+                RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous)
+                    .fill(isTight
+                          ? StoryStyle.attentionInk
+                          : (workWidth != nil ? StoryStyle.focus.opacity(0.24) : StoryStyle.focus.opacity(0.55)))
+                    .frame(width: gapWidth, height: 6.zoomed)
+
+                if let workWidth {
+                    RoundedRectangle(cornerRadius: Tokens.Radius.bar, style: .continuous)
+                        .fill(StoryStyle.focus)
+                        .frame(width: workWidth, height: 6.zoomed)
+                }
+
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(StoryStyle.supportingInk)
+                    .frame(width: 2.zoomed, height: 10.zoomed)
+                    .offset(x: max(0, min(width - 2.zoomed, gapWidth - 1)))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .frame(height: 10.zoomed)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One quiet passive line in the existing session area from 5 minutes before a
+/// meeting while a session is running or paused.
+struct BeforeMeetingSessionLine: View {
+    let line: String
+
+    var body: some View {
+        Label(line, systemImage: "calendar")
+            .font(Tokens.Typography.body)
+            .foregroundStyle(StoryStyle.supportingInk)
+            .lineLimit(1)
+            .help(line)
+            .accessibilityLabel(DurationText.spoken(in: line))
+    }
+}
