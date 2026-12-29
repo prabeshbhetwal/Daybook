@@ -303,8 +303,8 @@ enum ParkWorkChecks: CheckSuite {
             // 2. Session save itself refused: ordinary Stop failure & retry, park nothing.
             let failDir = SelfTest.scratchDirectory()
             defer { try? FileManager.default.removeItem(at: failDir) }
-            let failArchive = SessionArchive(directory: failDir, writeOverride: { _ in "Archive read-only" },
-                                             now: { f.clock.value })
+            let failArchive = SessionArchive(directory: failDir, now: { f.clock.value },
+                                             writeOverride: { _ in "Archive read-only" })
             let failEngine = SessionEngine(store: PersistenceStore(defaults: f.defaults),
                                            archive: failArchive, ownBundleID: "fc.park.fail",
                                            schedulesDwell: false, now: { f.clock.value })
