@@ -42,7 +42,6 @@ extension SessionStore {
             newest = (record.id, step.savedAt)
         }
         featuredStepID = newest?.id
-        parkedWorkCache = nil
     }
 
     var nextStepPrompt: SessionRecord? {

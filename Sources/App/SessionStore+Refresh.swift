@@ -146,7 +146,7 @@ extension SessionStore {
             // A rename in the session's card claims it; the Name row it left
             // open has nothing left to ask, and must not hold an update.
             if isNamingAutomaticSession && !isAutoSession { isNamingAutomaticSession = false }
-            reconcileParkDraftAfterRefresh()
+            closeEmptyParkFieldIfSessionStarted()
             automaticActivityRecord = engine.activeAutomaticAction.map {
                 AutomaticActivityRecord(action: $0, resultingRecordID: engine.activeRecordID)
             }

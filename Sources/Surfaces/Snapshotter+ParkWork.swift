@@ -7,7 +7,7 @@ extension Snapshotter {
         case .focusParking:
             let store = FixtureFactory.store(for: .running)
             let surface: ParkCaptureSurface = presentation == .popover ? .popover : .focus
-            _ = store.beginParking(on: surface)
+            _ = store.parkRunningWork(on: surface)
             store.parkDraft?.text = "Check retry handling on the webhook parser"
             return store
         case .focusParked:

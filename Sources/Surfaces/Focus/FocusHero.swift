@@ -340,7 +340,7 @@ struct FocusHero: View {
         return (asksAwayQuestion && !composition.mode.showsOrdinaryControls)
             || store.showsParkCapture(on: .focus)
             || (composition.mode == .idle
-                && (store.nextStepPrompt != nil || store.focusNextStep != nil || !store.parkedWork.isEmpty))
+                && (store.nextStepPrompt != nil || store.focusNextStep != nil || !store.visibleParkedWork.isEmpty))
             || detail(for: composition.mode, store: store, isStrip: true) != nil
             || showsAutomaticRow(composition, isStrip: true, naming: store.isNamingAutomaticSession)
             || store.focusOperationFailure != nil
@@ -465,15 +465,11 @@ struct FocusHero: View {
 
     @ViewBuilder private func parkButton(fillsWidth: Bool = false) -> some View {
         if store.canPark {
-            let open = store.isParking(on: captureSurface)
             FocusActionButton(title: "Park", symbol: "bookmark", iconOnly: isTightBar,
                               fillsWidth: fillsWidth) {
-                store.beginParking(on: captureSurface)
+                store.parkRunningWork(on: captureSurface)
             }
-            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.nested, style: .continuous)
-                .strokeBorder(open ? StoryStyle.action : Color.clear, lineWidth: 1.5.zoomed))
-            .accessibilityValue(open ? "Open" : "")
-            .help("Save where you were and end this session")
+            .help("End this session and save where you were")
         }
     }
 

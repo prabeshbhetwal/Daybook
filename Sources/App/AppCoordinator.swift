@@ -648,9 +648,24 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
             return
         }
-        guard store.beginParking(on: .panel) else { return }
-        Task { @MainActor [weak self] in
-            self?.parkWorkPanel.show()
+        let result = store.parkRunningWork(on: .panel)
+        if case .parked = result {
+            haptics.play(.sessionToggled)
+        }
+        if store.showsParkCapture(on: .panel) {
+            Task { @MainActor [weak self] in
+                self?.parkWorkPanel.show()
+            }
+        } else if case .tooShort(let message) = result {
+            Task { @MainActor [weak self] in
+                self?.hud.show(title: "Session not parked", detail: message,
+                               symbolName: "exclamationmark.triangle.fill", undo: nil)
+            }
+        } else if case .failed(let message) = result, store.correctionError != nil {
+            Task { @MainActor [weak self] in
+                self?.hud.show(title: "Session couldn't be stopped", detail: message,
+                               symbolName: "exclamationmark.triangle.fill", undo: nil)
+            }
         }
     }
 

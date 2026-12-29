@@ -1190,7 +1190,7 @@ final class SettingsModel: ObservableObject {
             globalShortcutMessage = reason
             return
         }
-        if let shortcut, shortcut == store.parkGlobalShortcut {
+        if let shortcut, let park = store.parkGlobalShortcut, shortcut.sameChord(as: park) {
             globalShortcutMessage = "\(shortcut.glyphs) is already used to park running work."
             return
         }
@@ -1218,7 +1218,7 @@ final class SettingsModel: ObservableObject {
             parkGlobalShortcutMessage = reason
             return
         }
-        if let shortcut, shortcut == store.globalShortcut {
+        if let shortcut, let existing = store.globalShortcut, shortcut.sameChord(as: existing) {
             parkGlobalShortcutMessage = "\(shortcut.glyphs) is already used to start or end a session."
             return
         }

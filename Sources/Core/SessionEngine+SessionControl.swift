@@ -74,10 +74,10 @@ extension SessionEngine {
     /// over only after the break has run its course, and the record must say
     /// when the work stopped, not when the app worked it out.
     @discardableResult
-    func stop(endingAt endMoment: Date? = nil) -> Bool {
+    func stop(endingAt endMoment: Date? = nil, precomputedCandidate: ArchiveCandidate? = nil) -> Bool {
         guard state != .idle else { return true }
         awayDecisionError = nil
-        guard archiveCurrentSession(endingAt: endMoment) else {
+        guard archiveCurrentSession(endingAt: endMoment, precomputed: precomputedCandidate) else {
             persist(); onStateChanged?(state); return false
         }
         // Must not survive into the next session: `beginFreshSession` can start

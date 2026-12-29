@@ -16,18 +16,20 @@ private struct ParkQuickPanelView: View {
     let relay: ParkSizeRelay
 
     var body: some View {
-        ParkWorkField(store: store, compact: true)
-            .frame(width: 320.zoomed, alignment: .leading)
-            .background(Tokens.Colour.surface,
-                        in: RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous)
-                .strokeBorder(StoryStyle.line, lineWidth: 1))
-            .fixedSize()
-            .zoomRoot()
-            .background(GeometryReader { proxy in
-                Color.clear.preference(key: ParkSizeKey.self, value: proxy.size)
-            })
-            .onPreferenceChange(ParkSizeKey.self) { relay.onSize?($0) }
+        if store.showsParkCapture(on: .panel) {
+            ParkWorkField(store: store, compact: true)
+                .frame(width: 320.zoomed, alignment: .leading)
+                .background(Tokens.Colour.surface,
+                            in: RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel, style: .continuous)
+                    .strokeBorder(StoryStyle.line, lineWidth: 1))
+                .fixedSize()
+                .zoomRoot()
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: ParkSizeKey.self, value: proxy.size)
+                })
+                .onPreferenceChange(ParkSizeKey.self) { relay.onSize?($0) }
+        }
     }
 }
 
@@ -44,15 +46,18 @@ private final class FloatingParkPanel: NSPanel {
 /// Floating non-activating capture panel shown when the optional global Park
 /// shortcut is pressed from any app. Anchors under the menu-bar item, takes
 /// keyboard focus so the user can type and press Return immediately, and
-/// dismisses automatically once parked or cancelled.
+/// dismisses automatically once saved, closed, or moved to another surface.
 @MainActor
 final class ParkWorkPanel {
     private let store: SessionStore
     private let panel: FloatingParkPanel
     private let relay = ParkSizeRelay()
-    private var subscription: AnyCancellable?
+    private var draftSubscription: AnyCancellable?
+    private var surfaceSubscription: AnyCancellable?
     private var zoomFollower: ZoomFollower?
     private var lastSize: CGSize?
+
+    var isPresented: Bool { panel.isVisible }
 
     init(store: SessionStore) {
         self.store = store
@@ -72,19 +77,21 @@ final class ParkWorkPanel {
         panel.contentView = FirstMouseHostingView(
             rootView: ParkQuickPanelView(store: store, relay: relay))
         relay.onSize = { [weak self] size in self?.layout(to: size) }
-        panel.onCancel = { [weak self] in self?.store.cancelParking() }
+        panel.onCancel = { [weak self] in self?.store.closeParkField() }
         zoomFollower = ZoomFollower { [weak self] in self?.zoomChanged() }
-        subscription = store.$parkDraft
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] draft in
-                guard let self else { return }
-                if draft?.surface != .panel {
-                    self.dismiss()
-                }
+        draftSubscription = store.$parkDraft.sink { [weak self] draft in
+            guard let self else { return }
+            self.surfaceSubscription = draft?.$surface.sink { [weak self] surface in
+                if surface != .panel { self?.dismiss() }
             }
+            if draft?.surface != .panel {
+                self.dismiss()
+            }
+        }
     }
 
     func show() {
+        guard store.showsParkCapture(on: .panel) else { dismiss(); return }
         layout(to: lastSize ?? CGSize(width: 320.zoomed, height: 120.zoomed))
         panel.makeKeyAndOrderFront(nil)
     }

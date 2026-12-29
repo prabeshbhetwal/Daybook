@@ -266,15 +266,17 @@ extension SessionStore {
                 if firstError == nil { firstError = message }
             }
         }
-        if let draft = parkDraft, draft.sessionEnded {
-            let original = sessionMetadata(for: draft.recordID)?.nextStep
+        if let draft = parkDraft, draft.needsSave {
+            let current = sessionMetadata(for: draft.recordID)?.nextStep
             let normalized = ParkedWork.normalizedText(draft.text)
-            if original?.parkedAt == draft.parkedAt && original?.text == normalized {
-                cancelParking()
+            if current?.parkedAt == draft.parkedAt && current?.text == normalized {
+                closeParkField()
             } else {
-                switch changeNextStep(.park(draft.text, at: draft.parkedAt), for: draft.recordID, expecting: original) {
+                switch changeNextStep(.park(draft.text, at: draft.parkedAt),
+                                      for: draft.recordID,
+                                      expecting: draft.original) {
                 case .saved:
-                    cancelParking()
+                    closeParkField()
                 case .failed(let message):
                     failedCount += 1
                     failedNextSteps += 1

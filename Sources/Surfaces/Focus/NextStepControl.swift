@@ -7,7 +7,7 @@ struct FocusNextSteps: View {
     let compact: Bool
 
     var body: some View {
-        if store.isIdle, !store.automationWaits, !store.parkedWork.isEmpty {
+        if store.isIdle, !store.automationWaits, !store.visibleParkedWork.isEmpty {
             ParkedWorkCard(store: store, compact: compact)
         }
         if let record = store.nextStepPrompt {

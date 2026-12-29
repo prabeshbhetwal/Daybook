@@ -132,7 +132,7 @@ struct SessionCommands: Commands {
             Button("Step Away") { store.markAway() }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .stepAway))
                 .disabled(mode != .running || state.snapshot.isHandedOff)
-            Button("Park…") { store.beginParking(on: .focus) }
+            Button("Park") { store.parkRunningWork(on: .focus) }
                 .disabled(!state.snapshot.canPark)
             // One item, like Pause and Resume: it ends the break it started.
             Button(isOnBreak ? "End Break" : "Take a Break") {

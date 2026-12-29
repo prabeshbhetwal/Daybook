@@ -11,9 +11,9 @@ extension EnvironmentValues {
     }
 }
 
-/// One small field to save where you were when interrupted. Typing is optional:
-/// Return parks at the moment Park was pressed; Escape cancels and leaves the
-/// running session untouched.
+/// One small field for a session that was just parked. Typing is optional:
+/// Return saves the words onto the parked step; Escape closes the field and
+/// leaves the session parked without words.
 struct ParkWorkField: View {
     @ObservedObject var store: SessionStore
     var compact = false
@@ -35,11 +35,13 @@ private struct ParkWorkFieldBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.s) {
-                Text(verbatim: draft.sessionEnded ? "Save where you left off · \(draft.title)" : "Park · \(draft.title)")
+                Text(verbatim: draft.markerSaved
+                     ? "Parked · \(draft.title)"
+                     : "Couldn't mark as parked · \(draft.title)")
                     .font(Tokens.Typography.label)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .lineLimit(1)
-                if draft.sessionEnded {
+                if !draft.markerSaved {
                     Text("Session ended at \(Tokens.timeOfDayOnly(draft.parkedAt))")
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(StoryStyle.supportingInk)
@@ -57,26 +59,31 @@ private struct ParkWorkFieldBody: View {
                     .focused($fieldFocused)
                     .frame(maxWidth: compact ? .infinity : 360.zoomed)
                     .accessibilityLabel("Where were you?")
-                    .accessibilityHint("Optional. Return parks the session. Escape cancels.")
-                    .onSubmit { _ = store.confirmParking() }
+                    .accessibilityHint("Optional. Return saves these words. Escape closes and keeps the work parked.")
+                    .onSubmit { _ = store.saveParkNote() }
                     .submitScope()
                     .onAppear {
                         DispatchQueue.main.async {
-                            if store.isParking && !store.hasUnresolvedAwayDecision {
+                            if store.isParkFieldOpen && !store.hasUnresolvedAwayDecision {
                                 fieldFocused = true
                             }
                         }
                     }
                 HStack(spacing: Tokens.Space.s) {
-                    Button(draft.sessionEnded && draft.error != nil ? "Try Again" : "Park") {
-                        _ = store.confirmParking()
+                    Button(!draft.markerSaved ? "Try Again" : "Save") {
+                        _ = store.saveParkNote()
                     }
                     .buttonStyle(StoryActionStyle(tint: StoryStyle.ink(.blue)))
-                    .accessibilityLabel(draft.sessionEnded && draft.error != nil
-                        ? "Try saving parked work again" : "Park \(draft.title)")
-                    Button("Cancel") { store.cancelParking() }
-                        .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
-                        .accessibilityLabel(draft.sessionEnded ? "Close without saving note" : "Cancel parking")
+                    .accessibilityLabel(!draft.markerSaved
+                        ? "Try saving parked work again"
+                        : "Save where you left off for \(draft.title)")
+                    Button(draft.markerSaved && !draft.hasUnsavedWords ? "Skip" : "Close") {
+                        store.closeParkField()
+                    }
+                    .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                    .accessibilityLabel(draft.markerSaved
+                        ? "Close field and keep \(draft.title) parked"
+                        : "Close without saving parked marker")
                 }
                 .fixedSize()
             }
@@ -93,9 +100,9 @@ private struct ParkWorkFieldBody: View {
                     in: RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.well, style: .continuous)
             .strokeBorder(StoryStyle.line, lineWidth: 1))
-        .onExitCommand { store.cancelParking() }
+        .onExitCommand { store.closeParkField() }
         .preference(key: OpenInlineFormKey.self,
-                    value: OpenInlineForm(name: "Park work", cancel: { store.cancelParking() }))
+                    value: OpenInlineForm(name: "Park work", cancel: { store.closeParkField() }))
         .announcesChanges(to: draft.error)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Park work")
@@ -114,7 +121,7 @@ struct ParkedWorkCard: View {
     @Environment(\.parkedWorkInitiallyExpanded) private var initiallyExpanded
 
     var body: some View {
-        let items = store.parkedWork
+        let items = store.visibleParkedWork
         if let primary = items.first {
             let rest = Array(items.dropFirst())
             VStack(alignment: .leading, spacing: Tokens.Space.s) {

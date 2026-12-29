@@ -15,7 +15,7 @@ struct ParkedWorkItem: Equatable, Identifiable {
     var id: UUID { recordID }
 }
 
-/// Pure rules for parked work: selection, ordering and boundary clamping.
+/// Pure rules for parked work: selection and ordering.
 /// Storage reuses `SessionMetadata.nextStep` so there is never a second store
 /// of reminders.
 enum ParkedWork {
@@ -23,31 +23,24 @@ enum ParkedWork {
         draft.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Clamps the captured park instant within `[sessionStart, now]` so a
-    /// backwards clock move between pressing Park and confirming cannot place
-    /// the session's end in the future or before its own start.
-    static func clampedParkTime(_ pressedAt: Date, sessionStart: Date, now: Date) -> Date {
-        let lower = min(sessionStart, now)
-        return min(max(pressedAt, lower), now)
-    }
-
-    /// Active parked work, newest parked time first. Excludes dismissed,
-    /// completed, superseded and currently running work.
-    static func items(records: [SessionRecord],
-                      index: ContinuationPolicy.Index,
-                      active: RunningThread?,
-                      now: Date,
-                      metadata: (UUID) -> SessionMetadata?) -> [ParkedWorkItem] {
+    /// Ordered newest-first parked candidates from one archive/metadata
+    /// snapshot, excluding dismissed, completed and superseded stretches.
+    /// Current-time and active-session eligibility are filtered cheaply on read.
+    static func candidates(records: [SessionRecord],
+                           index: ContinuationPolicy.Index,
+                           metadata: (UUID) -> SessionMetadata?) -> [ParkedWorkItem] {
         var found: [ParkedWorkItem] = []
         for record in records {
-            guard let step = metadata(record.id)?.nextStep,
+            guard !record.workType.isBreak, record.start <= record.end,
+                  let step = metadata(record.id)?.nextStep,
                   let parkedAt = step.parkedAt,
                   !step.dismissed,
                   step.completedAt == nil,
-                  index.latestWork(record.id, now: now) == record,
-                  !ContinuationPolicy.isActive(record, active: active) else {
+                  index.latestByThread[record.threadID]?.id == record.id else {
                 continue
             }
+            let key = ContinuationPolicy.activityKey(name: record.name, workType: record.workType)
+            guard index.latestByActivity[key]?.id == record.id else { continue }
             let text = normalizedText(step.text)
             found.append(ParkedWorkItem(
                 recordID: record.id,
@@ -57,7 +50,7 @@ enum ParkedWork {
                 workType: record.workType,
                 threadID: record.threadID,
                 end: record.end,
-                activityKey: ContinuationPolicy.activityKey(name: record.name, workType: record.workType)
+                activityKey: key
             ))
         }
         return found.sorted { lhs, rhs in
