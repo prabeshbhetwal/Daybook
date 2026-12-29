@@ -593,14 +593,40 @@ enum BeforeMeetingChecks: CheckSuite {
                               start: clock.value.addingTimeInterval(8 * 3_600),
                               end: clock.value.addingTimeInterval(9 * 3_600), calendarID: "work")
             ]
+            var renewals: [(delay: TimeInterval, run: () -> Void)] = []
             let access = CalendarAccess(reader: reader, isEnabled: { persistence.useCalendar },
-                                        now: { clock.value }, workQueue: { $0() }, deliver: { $0() })
+                                        now: { clock.value }, workQueue: { $0() }, deliver: { $0() },
+                                        runLater: { delay, run in
+                                            renewals = [(delay, run)]
+                                            return { renewals = [] }
+                                        })
             access.onUpdated = { store.handleCalendarUpdate() }
             store.attach(calendar: access)
             store.refresh()
 
             expect(!store.hasScheduledTicker && store.beforeMeetingCard == nil,
                    "with recording off and no nearby meeting, existing ticker must stay off", &problems)
+
+            // Nothing changes in the calendar, yet the meeting must still be found
+            // before it comes within three hours: one read is waiting to run.
+            let lateSync = clock.value.addingTimeInterval(8 * 3_600)
+            let started = clock.value
+            while let renewal = renewals.first, !store.hasScheduledTicker,
+                  clock.value.timeIntervalSince(started) < 8 * 3_600 {
+                renewals = []
+                clock.advance(renewal.delay)
+                renewal.run()
+            }
+            expect(store.hasScheduledTicker && lateSync.timeIntervalSince(clock.value) > BeforeMeeting.lookahead,
+                   "a distant meeting must be found before it enters the window with recording off", &problems)
+            clock.value = started
+            reader.events = []
+            reader.postStoreChanged()
+            persistence.useCalendar = false
+            access.setEnabled(false)
+            expect(renewals.isEmpty, "turning the calendar off must cancel the waiting read", &problems)
+            persistence.useCalendar = true
+            access.setEnabled(true)
 
             // Meeting 3h 2m away (within nearby horizon, just outside 3h window): ticker turns ON.
             let meetingStart = clock.value.addingTimeInterval(3 * 3_600 + 2 * 60)
@@ -990,7 +1016,8 @@ enum BeforeMeetingChecks: CheckSuite {
 
             // Dismissing it moves the suggestion on at once, not a minute later.
             _ = store.dismissParkedWork(parkedItem)
-            expect(store.beforeMeetingCard?.suggestion?.candidate.action != cardC.suggestion?.candidate.action,
+            expect(store.beforeMeetingCard != nil
+                   && store.beforeMeetingCard?.suggestion?.candidate.name != "API review",
                    "a dismissed parked step must leave the meeting card at once", &problems)
 
             // Past the finish line the card keeps the time and stops offering work.

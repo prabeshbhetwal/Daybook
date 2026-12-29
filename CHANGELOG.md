@@ -10,12 +10,12 @@ This file drives both GitHub Release notes and in-app update descriptions.
 - Parked work waits on Focus and in the menu bar with a Resume button. You can also record a shortcut in Settings › Keyboard to park from any app.
 
 ### Finish line
-- Set the time your workday ends in Settings › Sessions. A small flag marks it on the day strip, and **Finish Day** ends the day sooner.
-- When you cross it, one calm card shows your focused time and opens Day Review. Reminders and suggestions then stay quiet until tomorrow, while recording and any session you start carry on.
+- Set the time your workday ends in Settings › Sessions & Goals. A small flag marks it on the day strip, and **Finish Day** ends the day sooner.
+- Once you cross it and are free, one calm card shows the time you focused and opens Day Review. New nudges then stay quiet until tomorrow, while recording and any session you start carry on.
 - Write **First thing tomorrow** in Day Review and it is waiting for you the next morning.
 
 ### Before your next meeting
-- Turn on **Use my calendar** in Settings › Sessions to see the time left before your next meeting, with one piece of open work that usually fits.
+- Turn on **Use my calendar** in Settings › Sessions & Goals to see the time left before your next meeting, and one piece of open work when one usually fits.
 - Event names and times stay in memory and are never saved. You choose which calendars count.
 
 ### Agents that need you

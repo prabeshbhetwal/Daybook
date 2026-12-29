@@ -95,6 +95,11 @@ extension SessionStore {
         }
 
         for thread in continuableThreads {
+            // Finishing or dismissing its next step takes the work off offer;
+            // it must not come back as something to continue.
+            if let latest = index.latestByThread[thread.threadID],
+               let step = sessionMetadata(for: latest.id)?.nextStep,
+               step.dismissed || step.completedAt != nil { continue }
             candidates.append(BeforeMeetingCandidate(
                 name: thread.name,
                 workType: thread.workType,

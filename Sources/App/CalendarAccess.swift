@@ -97,7 +97,7 @@ final class InertCalendarReader: CalendarEventReading {
 
 /// Coordinates EventKit authorization, `EKEventStoreChanged` observation and
 /// off-main-thread cached reading. Makes zero EventKit calls while the setting
-/// is off, never adds a timer, never prompts at launch and never writes
+/// is off, never adds a repeating timer, never prompts at launch and never writes
 /// calendar content to disk, logs or backups.
 final class CalendarAccess: ObservableObject {
     /// How long cached events remain valid before the app's existing refresh
@@ -112,6 +112,11 @@ final class CalendarAccess: ObservableObject {
     @Published private(set) var calendars: [CalendarInfo] = []
     @Published private(set) var events: [CalendarEvent] = []
 
+    /// When to read again with nothing else asking: with app recording off and
+    /// no meeting in range the ticker rests, and one beyond the range would
+    /// otherwise come within Focus's three hours unread.
+    static let renewalDelay: TimeInterval = fetchHorizon - BeforeMeeting.lookahead - cacheTTL
+
     /// Called on the main thread whenever authorization, calendars or events change.
     var onUpdated: (() -> Void)?
 
@@ -121,6 +126,9 @@ final class CalendarAccess: ObservableObject {
     private let workQueue: (@escaping () -> Void) -> Void
     private let deliver: (@escaping () -> Void) -> Void
     private let notificationCenter: NotificationCenter
+    /// Runs one block on the main thread after a delay and returns its cancel.
+    private let runLater: (TimeInterval, @escaping () -> Void) -> () -> Void
+    private var cancelRenewal: (() -> Void)?
 
     /// Synchronises request invalidation between the main thread and `workQueue`
     /// so a read queued before switching off neither starts nor publishes, and
@@ -152,6 +160,11 @@ final class CalendarAccess: ObservableObject {
             workQueue: { queue.async(execute: $0) },
             deliver: { block in
                 if Thread.isMainThread { block() } else { DispatchQueue.main.async(execute: block) }
+            },
+            runLater: { delay, block in
+                let item = DispatchWorkItem(block: block)
+                DispatchQueue.main.asyncAfter(wallDeadline: .now() + delay, execute: item)
+                return { item.cancel() }
             }
         )
     }
@@ -161,13 +174,15 @@ final class CalendarAccess: ObservableObject {
          now: @escaping () -> Date = Date.init,
          workQueue: @escaping (@escaping () -> Void) -> Void,
          deliver: @escaping (@escaping () -> Void) -> Void,
-         notificationCenter: NotificationCenter = .default) {
+         notificationCenter: NotificationCenter = .default,
+         runLater: @escaping (TimeInterval, @escaping () -> Void) -> () -> Void = { _, _ in {} }) {
         self.reader = reader
         self.isEnabled = isEnabled
         self.now = now
         self.workQueue = workQueue
         self.deliver = deliver
         self.notificationCenter = notificationCenter
+        self.runLater = runLater
         let enabled = isEnabled()
         self.activeEnabled = enabled
         // With the option off, make zero EventKit calls (including authorizationStatus).
@@ -179,6 +194,7 @@ final class CalendarAccess: ObservableObject {
     }
 
     deinit {
+        cancelRenewal?()
         stopAllObservers()
     }
 
@@ -342,6 +358,10 @@ final class CalendarAccess: ObservableObject {
                 self.events = snapshot.events
                 self.cachedRange = (start, end)
                 self.cachedAt = self.now()
+                self.cancelRenewal?()
+                self.cancelRenewal = self.runLater(Self.renewalDelay) { [weak self] in
+                    self?.refreshIfNeeded(force: true)
+                }
                 self.onUpdated?()
             }
         }
@@ -403,6 +423,8 @@ final class CalendarAccess: ObservableObject {
         activeRequestID &+= 1
         gate.unlock()
         inFlightRequestID = nil
+        cancelRenewal?()
+        cancelRenewal = nil
         let hadData = !events.isEmpty || !calendars.isEmpty || cachedAt != nil
         if !events.isEmpty { events = [] }
         if !calendars.isEmpty { calendars = [] }
