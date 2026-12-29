@@ -14,8 +14,8 @@ struct AwardDetailView: View {
             AwardInscription(award: award, story: award.isEarned ? award.earningLine(asOf: now) : nil,
                              showsDate: award.earningEvidenceLine != nil && !award.wasEarned(on: now))
             if award.isEarned {
-                if let session = award.earning?.session {
-                    evidence("Session on the day", value: session.name, duration: session.seconds)
+                if let session = award.earning?.session, let name = session.name {
+                    evidence("Session on the day", value: name, duration: session.seconds)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .railCard()
                 }

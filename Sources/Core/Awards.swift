@@ -70,9 +70,9 @@ struct Award: Identifiable, Equatable, Codable {
     var earningEvidenceLine: String? {
         guard let earning else { return nil }
         if let hours = Awards.tierHours.first(where: { Awards.tierID($0) == id }) {
-            if let session = earning.session {
+            if let name = earning.session?.name {
                 let hour = Awards.ordinalHour(hours)
-                return "Your \(hour) hour came during \(session.name.endingInFullStop)"
+                return "Your \(hour) hour came during \(name.endingInFullStop)"
             }
             if earning.amount != nil { return "You logged \(Awards.hoursLabel(hours)) hours of focus." }
         }
@@ -117,8 +117,15 @@ struct AwardEarning: Codable, Equatable {
     var timeZoneID: String? = nil
 
     struct Session: Codable, Equatable {
-        let name: String
+        // The exact span distinguishes a renamed record from a split head
+        // or a merged record that kept the same identity.
+        var recordID: UUID? = nil
+        var start: Date? = nil
+        var end: Date? = nil
+        var name: String? = nil
         let seconds: TimeInterval
+
+        private enum CodingKeys: String, CodingKey { case recordID, start, end, seconds }
     }
 }
 
@@ -144,6 +151,10 @@ enum Awards {
     }
 
     static func isFocusTier(_ id: String) -> Bool { tierHours.contains { tierID($0) == id } }
+
+    static func usesClosedGoalResults(_ id: String) -> Bool {
+        id == "perfect-week" || (id.hasPrefix("goal-") && id != "goal-run")
+    }
 
     static func nearest(in awards: [Award]) -> Award? {
         let eligible = awards.filter { !$0.isEarned && $0.canBeEarned && !$0.target.isEmpty }

@@ -117,6 +117,7 @@ final class SessionStore: ObservableObject {
     /// Today's goals as last written to the day's snapshot, so the snapshot is
     /// rewritten only when the goals change.
     var goalSnapshotToday: (key: String, items: [DailyGoalItem])?
+    var awardClosingGoalDay: Date?
     /// Whether yesterday was a perfect day, kept so the rail's per-second redraws do
     /// not read the recorded results; cleared when results are written.
     var yesterdayPerfectCache: (day: String, dailyGoal: TimeInterval, evidence: EvidenceRevision, agentGoalRule: AgentGoalRule, runningStart: Date?, perfect: Bool)?

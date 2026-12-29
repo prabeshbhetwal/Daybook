@@ -343,6 +343,7 @@ extension SelfTest {
             + DayReadingChecks.tests
             + HistoryPagesChecks.tests
             + DayReviewCompletionChecks.tests
+            + AwardPrivacyAndClosureChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

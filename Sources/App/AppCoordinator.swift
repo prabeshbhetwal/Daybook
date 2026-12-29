@@ -502,6 +502,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// The one HUD also carries Undo and break notices. The regular automation
     /// events and the manual-session heartbeat use the same delivery gate.
     @MainActor @discardableResult private func evaluateEarnedMoments(at moment: Date) -> RewardEngine? {
+        hud.dismissOutdatedStory(resolving: store.resolveAwardStory)
         // An automatic stop can reach the engine before the store has excluded
         // the backdated tail from its published goal figure.
         let active = engine.state != .idle || store.state != .idle

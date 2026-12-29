@@ -216,13 +216,14 @@ extension SessionStore {
         let current = Awards.all(from: cached.facts) + cached.goalAwards
         let saved = earnedAwardArchive.entries
         let seen = Set(current.map(\.id))
-        return current.map { saved[$0.id]?.award ?? withAwardStory($0, days: cached.facts.days) }
+        let medals = current.map { saved[$0.id]?.award ?? withAwardStory($0, days: cached.facts.days) }
             + saved.keys.filter { !seen.contains($0) }.sorted().compactMap { saved[$0]?.award }
+        return medals.map(resolveAwardStory)
     }
 
     /// Evaluate from saved sessions even on launch with a restored running
     /// session. Live totals can fill the path, but only saved work earns a medal.
-    func observeEarnedAwards(force: Bool = false, backfill: Bool = false) {
+    func observeEarnedAwards(force: Bool = false, backfill: Bool = false, newlyClosedGoalDay: Date? = nil) {
         let moment = now()
         let calendar = Calendar.current
         let enabled = engine.store.rewardsEnabled
@@ -251,11 +252,11 @@ extension SessionStore {
                 ? calendar.startOfDay(for: record.start) : nil
         }
         earnedAwardArchive.record(discovered, eligibleSince: min(today, recentWork ?? today),
-                                  celebrationsEnabled: enabled, backfill: backfill)
+                                  celebrationsEnabled: enabled, backfill: backfill, newlyClosedGoalDay: newlyClosedGoalDay)
         if existing.count != earnedAwardArchive.entries.count { objectWillChange.send() }
     }
 
-    func nextAwardCelebration() -> Award? { earnedAwardArchive.pending.first }
+    func nextAwardCelebration() -> Award? { earnedAwardArchive.pending.first.map(resolveAwardStory) }
 
     func settleAwardCelebration(_ award: Award) -> Bool {
         earnedAwardArchive.settleCelebration(for: award)
@@ -283,12 +284,27 @@ extension SessionStore {
             record = sessions.last
         }
         if let record {
-            let name = record.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            earning.session = AwardEarning.Session(name: name.isEmpty ? "Focus session" : name,
+            earning.session = AwardEarning.Session(recordID: record.id, start: record.start, end: record.end,
                 seconds: award.id == "longest-stretch" ? record.workSeconds : record.workSeconds(on: earning.day, calendar: calendar))
         }
         var result = award
         result.earning = earning
+        return result
+    }
+
+    /// The award keeps the original evidence reference. When a split or merge
+    /// changes its span we withhold the story until an Undo restores that exact
+    /// record. A rename keeps the span and supplies its new name immediately.
+    func resolveAwardStory(_ award: Award) -> Award {
+        guard let earning = award.earning, let session = earning.session else { return award }
+        let record = engine.archive.records(on: earning.day).first { $0.id == session.recordID }
+        var result = award
+        guard let record, record.start == session.start, record.end == session.end, record.countsAsFocus else {
+            result.earning?.session = nil
+            return result
+        }
+        let name = record.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        result.earning?.session?.name = name.isEmpty ? "Focus session" : name
         return result
     }
 
