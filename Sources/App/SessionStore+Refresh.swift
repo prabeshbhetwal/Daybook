@@ -160,7 +160,6 @@ extension SessionStore {
             } else { reviewRefreshPending = true }
             if insightsVisible { refreshInsights() } else { insightsRefreshPending = true }
             refreshBreak()
-            pruneExpiredMorningIntention(at: moment)
             updateTicker()
             // The launch sweep first, so a record at the edge of the 90 days is written before its beats go.
             writeActivitySnapshotsAfterStop()

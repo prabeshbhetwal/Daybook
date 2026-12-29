@@ -100,10 +100,11 @@ final class TomorrowIntentionDraft: ObservableObject, FormDraft {
 
     var isOpen: Bool { isDirty }
 
-    /// Typed non-empty text that a quit save still needs to write.
+    /// Changed text (including an intentional blank clear) that a quit save
+    /// still needs to write.
     var unsavedText: String? {
-        let typed = trimmedText
-        return isLoaded && !typed.isEmpty && typed != savedText ? typed : nil
+        guard isDirty else { return nil }
+        return trimmedText
     }
 
     func syncIfClean(saved: String) {
@@ -174,6 +175,22 @@ final class InlineDrafts {
         let draft = TomorrowIntentionDraft(reviewedDay: calendar.startOfDay(for: day))
         tomorrowIntentions[key] = draft
         return draft
+    }
+
+    /// Discards unsaved drafts for target days earlier than `target`, and syncs
+    /// any draft for `target` itself so saving a reminder clears stale drafts.
+    func clearTomorrowIntentionDrafts(through target: CalendarDay, savedForTarget: String, calendar: Calendar) {
+        for (key, draft) in tomorrowIntentions {
+            guard let draftTarget = FinishLine.nextDay(after: draft.reviewedDay, calendar: calendar),
+                  draftTarget <= target else { continue }
+            if draftTarget < target {
+                draft.isLoaded = false
+                draft.error = ""
+                tomorrowIntentions.removeValue(forKey: key)
+            } else {
+                draft.resetToSaved(savedForTarget)
+            }
+        }
     }
 
     /// Whether a session's card holds an editor that is still open, so the

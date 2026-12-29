@@ -643,7 +643,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                                                       inCall: Bool,
                                                       openDayReview: @escaping (Date) -> Void,
                                                       playHaptic: (HapticMoment) -> Void) {
-        let reachesPerson = breakOverReachesPerson(
+        let reachesPerson = finishLineReachesPerson(
             reachesScreen: present && !displayAsleep,
             idleSeconds: idleSeconds)
         let decision = store.finishLineMomentDecision(
@@ -1416,6 +1416,13 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// Otherwise it waits, and is shown when the person is back.
     static func breakOverReachesPerson(reachesScreen: Bool, idleSeconds: TimeInterval) -> Bool {
         reachesScreen && idleSeconds <= 10
+    }
+
+    /// Whether the finish-line card would be seen: the screen is reachable and
+    /// input occurred within the last 2 minutes (wide enough for 30 s sampling
+    /// without missing someone reading at their desk).
+    static func finishLineReachesPerson(reachesScreen: Bool, idleSeconds: TimeInterval) -> Bool {
+        reachesScreen && idleSeconds <= 120
     }
 
     /// Once per process, before the store exists: locked or asleep at launch

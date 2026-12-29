@@ -281,12 +281,19 @@ extension SessionStore {
                 if firstError == nil { firstError = message }
             }
         }
-        // A half-typed "First thing tomorrow" reminder is saved as notes and
-        // next steps are.
+        // A half-typed "First thing tomorrow" reminder (or intentional blank
+        // clear) is saved on quit, without replacing a reminder saved for a
+        // later target day.
         let reminders = inlineDrafts.tomorrowIntentions.sorted { $0.key < $1.key }
         for (_, draft) in reminders {
             guard let typed = draft.unsavedText else { continue }
-            if tomorrowIntentionText(from: draft.reviewedDay) == typed {
+            guard let target = FinishLine.nextDay(after: draft.reviewedDay, calendar: periodCalendar) else { continue }
+            if let existing = engine.store.firstThingTomorrow, existing.forDay > target {
+                draft.isLoaded = false
+                draft.error = ""
+                continue
+            }
+            if (tomorrowIntentionText(from: draft.reviewedDay) ?? "") == typed {
                 draft.markSaved(typed)
                 continue
             }

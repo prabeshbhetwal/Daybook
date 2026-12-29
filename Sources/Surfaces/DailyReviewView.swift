@@ -23,13 +23,15 @@ struct DailyReviewView: View {
     /// Pinned when Day Review opens so crossing midnight keeps the review and
     /// its "First thing tomorrow" draft tied to the reviewed day.
     @State private var pinnedDay: Date?
-    @State private var showedTomorrow = false
+    @State private var openedOnCurrentDay: Bool?
     @State private var stepError = ""
 
     var body: some View {
-        let effectiveDate = pinnedDay ?? date
-        let review = store.dailyReviewSnapshot(on: effectiveDate)
-        let showsTomorrow = showedTomorrow || review.showsTomorrowIntention
+        let calendar = store.periodCalendar
+        let effectiveDay = pinnedDay ?? calendar.startOfDay(for: date ?? store.now())
+        let review = store.dailyReviewSnapshot(on: effectiveDay)
+        let isOpenedCurrent = openedOnCurrentDay ?? review.dayIsCurrent
+        let showsTomorrow = store.showsTomorrowIntention(for: review.day, openedOnCurrentDay: isOpenedCurrent)
         ScrollView {
             VStack(alignment: .leading, spacing: Tokens.Space.m) {
                 header(review)
@@ -74,8 +76,15 @@ struct DailyReviewView: View {
         }
         .onAppear {
             finishFocused = true
-            if pinnedDay == nil { pinnedDay = review.day }
-            if review.showsTomorrowIntention { showedTomorrow = true }
+            if pinnedDay == nil {
+                pinnedDay = review.day
+                openedOnCurrentDay = review.dayIsCurrent
+            }
+        }
+        .onChange(of: date) { _, newDate in
+            let nextDay = store.periodCalendar.startOfDay(for: newDate ?? store.now())
+            pinnedDay = nextDay
+            openedOnCurrentDay = store.periodCalendar.isDate(nextDay, inSameDayAs: store.now())
         }
         .transformPreference(OpenInlineFormKey.self) { form in
             if renaming != nil && form == nil {

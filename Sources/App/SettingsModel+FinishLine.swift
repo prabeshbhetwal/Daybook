@@ -34,7 +34,7 @@ extension SettingsModel {
             write {
                 store.finishLineMinute = clamped
                 // Moving the finish time lets a day finished early follow the
-                // updated schedule; `finishLineSettledDay` stays so the moment
+                // updated schedule; `finishLineSettledDays` stays so the moment
                 // is never shown twice on the same day.
                 store.finishLineEarlyDay = nil
             }

@@ -200,6 +200,9 @@ final class RewardHUD {
     private let hostingView: FirstMouseHostingView<RewardHUDView>
     private let model = RewardHUDContentModel()
     private var dismissWorkItem: DispatchWorkItem?
+    private var maxDurationWorkItem: DispatchWorkItem?
+    /// Total time the finish-line card may stay on screen, hover included.
+    static let finishLineMaxDisplaySeconds: TimeInterval = 30
     private var displayedAward: Award?
     /// Whether the card on screen still offers Undo. A celebration waits for
     /// it to go rather than take the Undo away with it.
@@ -308,9 +311,12 @@ final class RewardHUD {
         displayedAward = reward.award
     }
 
-    func showFinishLine(title: String, detail: String, openReview: @escaping () -> Void) {
+    func showFinishLine(title: String, detail: String,
+                        duration: TimeInterval = FocusConstants.breakHUDSeconds,
+                        maximumDuration: TimeInterval = RewardHUD.finishLineMaxDisplaySeconds,
+                        openReview: @escaping () -> Void) {
         show(title: title, detail: detail, symbolName: "flag.checkered",
-             duration: FocusConstants.breakHUDSeconds, medal: .finishLine,
+             duration: duration, maximumDuration: maximumDuration, medal: .finishLine,
              undo: nil, actionTitle: "Open Day Review", action: openReview)
     }
 
@@ -325,6 +331,7 @@ final class RewardHUD {
     ///   not enough to read a reason and act on it.
     func show(title: String, detail: String, symbolName: String,
               duration: TimeInterval = FocusConstants.hudDisplaySeconds,
+              maximumDuration: TimeInterval? = nil,
               medal: MedalDesign? = nil,
               undo: (() -> Void)?,
               actionTitle: String? = nil,
@@ -334,6 +341,8 @@ final class RewardHUD {
 
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
+        maxDurationWorkItem?.cancel()
+        maxDurationWorkItem = nil
         displayedAward = nil
         answered = false
         isHovered = false
@@ -382,6 +391,14 @@ final class RewardHUD {
         // a listener hears it once and needs time to act on it elsewhere.
         let shownFor = NSWorkspace.shared.isVoiceOverEnabled ? duration * 3 : duration
         scheduleAutoDismiss(after: shownFor, generation: thisGeneration)
+        if let cap = maximumDuration {
+            let hardCap = NSWorkspace.shared.isVoiceOverEnabled ? max(cap, shownFor) : cap
+            let capItem = DispatchWorkItem { [weak self] in
+                self?.fadeOutAndOrderOut(generation: thisGeneration)
+            }
+            maxDurationWorkItem = capItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + hardCap, execute: capItem)
+        }
     }
 
     private func scheduleAutoDismiss(after delay: TimeInterval, generation thisGeneration: Int) {
@@ -395,8 +412,8 @@ final class RewardHUD {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
     }
 
-    private func setHovered(_ hovered: Bool) {
-        guard isHovered != hovered else { return }
+    func setHovered(_ hovered: Bool) {
+        guard !panel.ignoresMouseEvents, isHovered != hovered else { return }
         isHovered = hovered
         if hovered {
             dismissWorkItem?.cancel()
@@ -429,6 +446,8 @@ final class RewardHUD {
         generation += 1
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
+        maxDurationWorkItem?.cancel()
+        maxDurationWorkItem = nil
         FloatingHUDStack.shared.unregister(panel)
         fadeOutAndOrderOut(generation: generation)
     }
@@ -462,6 +481,10 @@ final class RewardHUD {
         guard panel.isVisible, generation == self.generation else { return }
         panel.ignoresMouseEvents = true
         isHovered = false
+        dismissWorkItem?.cancel()
+        dismissWorkItem = nil
+        maxDurationWorkItem?.cancel()
+        maxDurationWorkItem = nil
         FloatingHUDStack.shared.unregister(panel)
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             panel.alphaValue = 0

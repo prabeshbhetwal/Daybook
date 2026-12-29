@@ -22,8 +22,21 @@ enum FinishLine {
     static let defaultMinute = 18 * 60
     static let intentionCharacterLimit = 120
     /// Calendar days from `forDay` (inclusive) that a morning reminder stays
-    /// eligible before expiring (days 0...6 show; day 7+ is dropped).
+    /// eligible to show (days 0...6 show; day 7+ is hidden).
     static let morningIntentionExpiryDays = 7
+    /// Maximum number of settled dates retained in settled order.
+    static let settledDayLimit = 14
+
+    /// Records `day` in `existing` in settled order, keeping the most recent
+    /// `settledDayLimit` (14) distinct dates.
+    static func recordingSettledDay(_ day: CalendarDay, in existing: [CalendarDay]) -> [CalendarDay] {
+        var updated = existing.filter { $0 != day }
+        updated.append(day)
+        if updated.count > settledDayLimit {
+            updated.removeFirst(updated.count - settledDayLimit)
+        }
+        return updated
+    }
 
     static func clampedMinute(_ minute: Int) -> Int {
         min(max(minute, minimumMinute), maximumMinute)
@@ -85,7 +98,7 @@ enum FinishLine {
         let now: Date
         let calendar: Calendar
         let finishedEarlyDay: CalendarDay?
-        let settledDay: CalendarDay?
+        let settledDays: [CalendarDay]
         let focusedToday: TimeInterval
         let isSessionActive: Bool
         let isInCall: Bool
@@ -96,8 +109,8 @@ enum FinishLine {
     }
 
     enum MomentDecision: Equatable {
-        /// Nothing to show (feature off, not crossed, already settled on or
-        /// after this day, or scheduled crossing with no recorded focus today).
+        /// Nothing to show (feature off, not crossed, already settled on this
+        /// date, or scheduled crossing with no recorded focus today).
         case none
         /// Crossed, but a session, call, break, active break decision, absence,
         /// or another HUD is currently under way — wait until clear.
@@ -116,7 +129,7 @@ enum FinishLine {
             return .none
         }
         let today = CalendarDay(input.now, calendar: input.calendar)
-        if let settled = input.settledDay, today <= settled { return .none }
+        guard !input.settledDays.contains(today) else { return .none }
         let finishedEarlyToday = input.finishedEarlyDay == today
         guard finishedEarlyToday || input.focusedToday > 0 else { return .none }
         if input.isSessionActive || input.isInCall || input.isOnBreak
@@ -156,21 +169,26 @@ enum FinishLine {
         return CalendarDay(tomorrow, calendar: calendar)
     }
 
-    /// Whether a reminder is past its 7-day window as of `now` in `calendar`.
-    static func isMorningIntentionExpired(_ intention: TomorrowIntention,
-                                          at now: Date,
-                                          calendar: Calendar) -> Bool {
-        guard let from = intention.forDay.start(in: calendar),
-              let to = CalendarDay(now, calendar: calendar).start(in: calendar),
-              let days = calendar.dateComponents([.day], from: from, to: to).day else {
-            return false
-        }
-        return days >= morningIntentionExpiryDays
+    /// Whether Day Review should show the "First thing tomorrow" field for
+    /// `reviewedDay`: Finish line must be on, the review must have been opened
+    /// for today, and `reviewedDay`'s finish line must have been crossed (so a
+    /// sheet opened before the line keeps the field once the line passes and
+    /// across midnight, while turning the setting off hides it immediately).
+    static func showsTomorrowField(reviewedDay: Date,
+                                   openedOnCurrentDay: Bool,
+                                   finishMinute: Int?,
+                                   at now: Date,
+                                   calendar: Calendar,
+                                   finishedEarlyDay: CalendarDay?) -> Bool {
+        guard let finishMinute, openedOnCurrentDay else { return false }
+        let reviewed = CalendarDay(reviewedDay, calendar: calendar)
+        if finishedEarlyDay == reviewed { return true }
+        return now >= finishDate(for: finishMinute, on: reviewedDay, calendar: calendar)
     }
 
-    /// Returns the reminder to show from `forDay` onwards (dropped after 7
+    /// Returns the reminder to show from `forDay` onwards (hidden after 7
     /// days), or nil when Finish line is off, absent, dismissed, not yet
-    /// eligible, expired, while a session is running, after today's finish
+    /// eligible, past 7 days, while a session is running, after today's finish
     /// line, or while an away question waits.
     static func activeMorningIntention(_ intention: TomorrowIntention?,
                                        finishLineEnabled: Bool,

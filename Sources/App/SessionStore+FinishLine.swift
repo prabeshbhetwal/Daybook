@@ -36,7 +36,7 @@ extension SessionStore {
         guard engine.store.finishLineMinute != nil else { return false }
         let moment = now()
         let today = CalendarDay(moment, calendar: periodCalendar)
-        if let settled = engine.store.finishLineSettledDay, today <= settled { return false }
+        guard !engine.store.finishLineSettledDays.contains(today) else { return false }
         if engine.store.finishLineEarlyDay == today { return true }
         return finishLineFocusedSeconds(at: moment) > 0
     }
@@ -97,15 +97,15 @@ extension SessionStore {
             return .none
         }
         let today = CalendarDay(moment, calendar: calendar)
-        let settledDay = engine.store.finishLineSettledDay
-        if let settled = settledDay, today <= settled { return .none }
+        let settledDays = engine.store.finishLineSettledDays
+        guard !settledDays.contains(today) else { return .none }
         let focused = earlyDay == today ? 0 : finishLineFocusedSeconds(at: moment)
         let input = FinishLine.MomentInput(
             finishMinute: finishMinute,
             now: moment,
             calendar: calendar,
             finishedEarlyDay: earlyDay,
-            settledDay: settledDay,
+            settledDays: settledDays,
             focusedToday: focused,
             isSessionActive: isSessionActive,
             isInCall: isInCall,
@@ -116,15 +116,12 @@ extension SessionStore {
         return FinishLine.evaluateMoment(input)
     }
 
-    /// Marks today's finish-line moment as settled without ever moving the
-    /// settled date backward, so going back a date never replays it.
+    /// Marks today's finish-line moment as settled in the exact settled-dates
+    /// list, keeping the most recent 14 dates in settled order.
     func settleFinishLineMoment(on moment: Date) {
         let today = CalendarDay(moment, calendar: periodCalendar)
-        if let existing = engine.store.finishLineSettledDay, existing >= today {
-            updateTicker()
-            return
-        }
-        engine.store.finishLineSettledDay = today
+        engine.store.finishLineSettledDays = FinishLine.recordingSettledDay(
+            today, in: engine.store.finishLineSettledDays)
         updateTicker()
     }
 
@@ -159,7 +156,21 @@ extension SessionStore {
         return saved.text
     }
 
-    /// Saves or clears "First thing tomorrow" for the day following `day`.
+    /// Whether Day Review should show the "First thing tomorrow" field for
+    /// `reviewedDay`, keeping it across midnight once the line passes and
+    /// hiding it immediately when Finish line is off.
+    func showsTomorrowIntention(for reviewedDay: Date, openedOnCurrentDay: Bool) -> Bool {
+        FinishLine.showsTomorrowField(
+            reviewedDay: reviewedDay,
+            openedOnCurrentDay: openedOnCurrentDay,
+            finishMinute: engine.store.finishLineMinute,
+            at: now(),
+            calendar: periodCalendar,
+            finishedEarlyDay: engine.store.finishLineEarlyDay)
+    }
+
+    /// Saves or clears "First thing tomorrow" for the day following `day`,
+    /// discarding any older unsaved drafts for the same or earlier target days.
     @discardableResult
     func saveTomorrowIntention(_ raw: String, from day: Date) -> SessionMetadataWriteResult {
         guard let target = FinishLine.nextDay(after: day, calendar: periodCalendar) else {
@@ -171,12 +182,14 @@ extension SessionStore {
                 engine.store.firstThingTomorrow = nil
                 objectWillChange.send()
             }
+            inlineDrafts.clearTomorrowIntentionDrafts(through: target, savedForTarget: "", calendar: periodCalendar)
             return .saved
         }
         guard let cleaned = FinishLine.cleanedIntention(raw) else {
             return .failed("First thing tomorrow can be at most \(FinishLine.intentionCharacterLimit) characters.")
         }
         engine.store.firstThingTomorrow = TomorrowIntention(text: cleaned, forDay: target, dismissed: false)
+        inlineDrafts.clearTomorrowIntentionDrafts(through: target, savedForTarget: cleaned, calendar: periodCalendar)
         objectWillChange.send()
         return .saved
     }
@@ -192,9 +205,10 @@ extension SessionStore {
             draft.error = ""
             return true
         }
+        let cleaned = draft.trimmedText
         switch saveTomorrowIntention(draft.text, from: draft.reviewedDay) {
         case .saved:
-            draft.markSaved(draft.trimmedText)
+            draft.markSaved(cleaned)
             return true
         case .failed(let message):
             draft.error = message
@@ -203,16 +217,8 @@ extension SessionStore {
         }
     }
 
-    /// Drops an expired morning reminder once 7 calendar days have passed
-    /// since its earliest eligible day.
-    func pruneExpiredMorningIntention(at moment: Date) {
-        guard let saved = engine.store.firstThingTomorrow,
-              FinishLine.isMorningIntentionExpired(saved, at: moment, calendar: periodCalendar) else { return }
-        engine.store.firstThingTomorrow = nil
-    }
-
     /// The morning reminder active right now, or nil when Finish line is off,
-    /// absent, dismissed, expired (7+ days), while a session is running, after
+    /// absent, dismissed, past 7 days, while a session is running, after
     /// today's finish line, or while an away question waits.
     var morningIntention: TomorrowIntention? {
         guard engine.store.finishLineMinute != nil,

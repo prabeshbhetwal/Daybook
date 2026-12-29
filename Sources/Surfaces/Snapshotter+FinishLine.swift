@@ -16,7 +16,7 @@ extension Snapshotter {
         if scenario == .finishLineQuiet {
             store.engine.store.dailyGoal = 4 * 3_600
             store.engine.store.streakMinimum = 5 * 3_600
-            store.engine.store.finishLineSettledDay = CalendarDay(store.now(), calendar: store.periodCalendar)
+            store.engine.store.finishLineSettledDays = [CalendarDay(store.now(), calendar: store.periodCalendar)]
             // Enable Activity Rules with an uncovered focused stretch outside
             // sessions today, so the quiet fixture verifies the factual reason
             // stays while the "Open a stretch below to log it." invitation goes quiet.

@@ -137,7 +137,7 @@ final class PersistenceStore {
         static let pomodoroBreakReminderPolicy = "fc.pomodoroBreakReminderPolicy"
         static let finishLineMinute = "fc.finishLineMinute"
         static let finishLineEarlyDay = "fc.finishLineEarlyDay"
-        static let finishLineSettledDay = "fc.finishLineSettledDay"
+        static let finishLineSettledDays = "fc.finishLineSettledDays"
         static let firstThingTomorrow = "fc.firstThingTomorrow"
     }
 
@@ -1430,13 +1430,13 @@ final class PersistenceStore {
         }
     }
 
-    /// Local calendar day whose finish-line moment has already been shown or
-    /// settled silently (when celebrations are off), preventing duplicates.
-    var finishLineSettledDay: CalendarDay? {
-        get { decode(CalendarDay.self, forKey: Key.finishLineSettledDay) }
+    /// Exact local calendar days whose finish-line moment has already been
+    /// settled, kept in settled order and capped at `FinishLine.settledDayLimit`.
+    var finishLineSettledDays: [CalendarDay] {
+        get { decode([CalendarDay].self, forKey: Key.finishLineSettledDays) ?? [] }
         set {
-            if let newValue { _ = encodeAndStore(newValue, forKey: Key.finishLineSettledDay) }
-            else { defaults.removeObject(forKey: Key.finishLineSettledDay) }
+            if newValue.isEmpty { defaults.removeObject(forKey: Key.finishLineSettledDays) }
+            else { _ = encodeAndStore(newValue, forKey: Key.finishLineSettledDays) }
         }
     }
 
@@ -1502,7 +1502,7 @@ final class PersistenceStore {
                     Key.pomodoroPauseBehavior, Key.pomodoroAwayBehavior, Key.pomodoroHandOffBehavior,
                     Key.pomodoroAutoStartBreak, Key.pomodoroAutoStartNextRound, Key.pomodoroWorkEndSound,
                     Key.pomodoroBreakReminderPolicy,
-                    Key.finishLineMinute, Key.finishLineEarlyDay, Key.finishLineSettledDay,
+                    Key.finishLineMinute, Key.finishLineEarlyDay, Key.finishLineSettledDays,
                     Key.firstThingTomorrow] + SiteSignalSettings.keys + AIAssignSetting.keys
         for key in keys { defaults.removeObject(forKey: key) }
         // And the unreadable values kept aside from those keys, but nothing else.
