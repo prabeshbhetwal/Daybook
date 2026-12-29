@@ -16,10 +16,13 @@ extension SessionStore {
         let writing = dayReviewWriting(on: day)
         let steps = dayReviewSteps(on: day, sessions: sessions)
         let ribbon = dayRibbon(for: projection, includesPace: false)
-        let agentRanges = ribbon?.segments.filter { $0.kind == .agent }.map(\.span) ?? []
-        let agentSeconds = AgentLane.merged(agentRanges).reduce(0) { $0 + $1.duration }
+        let agentRanges = AgentLane.merged(ribbon?.segments.filter { $0.kind == .agent }.map(\.span) ?? [])
+        let agentSeconds = agentRanges.reduce(0) { $0 + $1.duration }
         let yourSeconds = sessions.reduce(0) { $0 + max(0, $1.worked - $1.agent + $1.together) }
-        let sharedSeconds = sessions.reduce(0) { $0 + $1.together }
+        let timedHuman = AgentLane.merged(projection.agentSessions.values.flatMap(\.you))
+        let timedHumanSeconds = timedHuman.reduce(0) { $0 + $1.duration }
+        let eitherSeconds = AgentLane.merged(timedHuman + agentRanges).reduce(0) { $0 + $1.duration }
+        let sharedSeconds = max(0, timedHumanSeconds + agentSeconds - eitherSeconds)
         return DailyReviewSnapshot(
             day: day,
             dayIsCurrent: current,

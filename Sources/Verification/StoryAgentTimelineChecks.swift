@@ -202,8 +202,38 @@ enum StoryAgentTimelineChecks: CheckSuite {
                    && store.mastheadRibbon(for: unknown) == nil
                    && store.dailyReviewSnapshot(on: yesterday).agents.agents == 0,
                    "Waits and unknown ends can have timeline rows without drawing work", &problems)
+            problems += connectedRibbon(store: store, sessions: sessions, archive: archive, key: key, day: yesterday)
             return problems
         }
+    }
+
+    @MainActor private static func connectedRibbon(store: SessionStore, sessions: SessionArchive,
+                                                   archive: AgentActivityArchive, key: AgentSessionKey,
+                                                   day: Date) -> [String] {
+        var problems: [String] = []
+        let start = day.addingTimeInterval(7_200)
+        let end = start.addingTimeInterval(1_800)
+        let observed = start.addingTimeInterval(360)
+        let lane = AgentSpan(start: observed, end: start.addingTimeInterval(720), since: observed,
+                             app: nil, alongside: true)
+        let record = SessionRecord(name: "Check the map", workType: .deepWork, start: start, end: end,
+                                   workSeconds: 1_800, pausedSpans: [], agentSpans: [lane])
+        _ = sessions.append(record)
+        let connectedEnd = end.addingTimeInterval(600)
+        do {
+            try archive.append(AgentActivityInterval(sessionKey: key, providerDisplayName: "Codex",
+                adapterID: "codex-cli", kind: .working, certainty: .confirmed,
+                start: start.addingTimeInterval(540), end: connectedEnd, workspace: nil))
+        } catch { return ["Could not record the connected run: \(error)"] }
+        let review = store.dailyReviewSnapshot(on: day)
+        let marks = review.ribbon?.segments.filter { $0.kind == .agent } ?? []
+        let row = "session-\(record.id.uuidString)"
+        expect(marks.map(\.span) == [DateInterval(start: observed, end: end), DateInterval(start: end, end: connectedEnd)]
+               && marks.first?.target == row && marks.last?.target?.hasPrefix("agent-group-") == true,
+               "The run should draw once across the session boundary, with both row targets, got \(marks)", &problems)
+        expect(review.agents == DailyReviewAgents(yours: 1_800, agents: 2_040, together: 1_440),
+               "Day Review should count the run once and separate shared and independent work, got \(review.agents)", &problems)
+        return problems
     }
 
     private static func mixedTools() -> [String] {

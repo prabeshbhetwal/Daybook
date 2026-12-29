@@ -155,7 +155,7 @@ extension SessionStore {
         let live = runningThread()
         let bounds = DateInterval(start: day.start, end: end)
         let pieces = projection.chronology.flatMap { item in
-            ribbonPieces(item, in: bounds, records: records, live: live)
+            ribbonPieces(item, in: bounds, records: records, live: live, agentSessions: projection.agentSessions)
         }
         let activity = pieces.filter { $0.kind != .gap }
         guard let first = activity.map(\.span.start).min(), let last = activity.map(\.span.end).max()
@@ -178,7 +178,8 @@ extension SessionStore {
     }
 
     private func ribbonPieces(_ item: StoryTimelineItem, in bounds: DateInterval,
-                              records: [UUID: SessionRecord], live: RunningThread?) -> [DayRibbon.Segment] {
+                              records: [UUID: SessionRecord], live: RunningThread?,
+                              agentSessions: [UUID: AgentTimeline.Participation]) -> [DayRibbon.Segment] {
         switch item {
         case .moment(.entry(.session(let session))):
             guard session.end > session.start,
@@ -200,19 +201,11 @@ extension SessionStore {
             let uncertain = ranges.isEmpty && pauses == nil
                 ? [DayRibbon.Segment(span: span, kind: kind, title: name + " · includes pauses at unknown times", target: item.id)]
                 : []
-            let lane = session.isRunning
-                ? AgentLane.counted(live?.agentSpans ?? [], in: span, paused: pauses ?? [])
-                : record?.agentLane ?? []
-            let agents = AgentLane.intervals(lane, in: span).map {
-                DayRibbon.Segment(span: $0, kind: .agent, title: "Agent at work", target: item.id)
-            }
+            let agents = agentRibbonPieces(agentSessions[session.id]?.agent ?? [], in: span, target: item.id)
             return work + paused + uncertain + agents
         case .moment(.agent(let group)):
             let confirmed = AgentLane.merged(group.lanes.flatMap(\.work))
-            return confirmed.compactMap { range in
-                guard let span = bounds.intersection(with: range), span.duration > 0 else { return nil }
-                return DayRibbon.Segment(span: span, kind: .agent, title: "Agent at work", target: item.id)
-            }
+            return agentRibbonPieces(confirmed, in: bounds, target: item.id)
         case .moment(let moment):
             guard moment.end > moment.start,
                   let span = bounds.intersection(with: DateInterval(start: moment.start, end: moment.end)),
@@ -249,6 +242,14 @@ extension SessionStore {
             else { title = "Time away" }
             return [DayRibbon.Segment(span: clipped, kind: .quiet, title: title, target: item.id)]
         case .correction: return []
+        }
+    }
+
+    private func agentRibbonPieces(_ confirmed: [DateInterval], in bounds: DateInterval,
+                                   target: String) -> [DayRibbon.Segment] {
+        confirmed.compactMap { range in
+            guard let span = bounds.intersection(with: range), span.duration > 0 else { return nil }
+            return DayRibbon.Segment(span: span, kind: .agent, title: "Agent at work", target: target)
         }
     }
 
