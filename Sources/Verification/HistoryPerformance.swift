@@ -19,7 +19,6 @@ enum HistoryPerformance {
         outlinedDays?.insert(day)
     }
     private static var monthTrace: [String]?
-    private static var monthPublications: [[String]] = []
     private static let traceEvents: Set<String> = ["nav.publish", "store.publish", "scroll.request",
                                           "tree.body", "grid.body", "overview.body", "rail.body",
                                           "flush.layout", "flush.display", "flush.events",
@@ -136,13 +135,11 @@ enum HistoryPerformance {
             samples[name, default: []].append(Sample(wall: Double(elapsedWall) / 1e6,
                                                        cpu: Double(elapsedCPU) / 1e6, work: counts, elapsed: times))
         }
-        var variants: [(Omission, tracePublications: Bool)] = [(.none, false), (.none, false), (.none, false)]
-        if CommandLine.arguments.contains("--history-ablation") { variants += [(.grid, false), (.rows, false)] }
-        if months == 5, CommandLine.arguments.contains("--history-publication-trace") { variants += [(.none, true)] }
-        for (trial, entry) in variants.enumerated() {
-            let (variant, tracePublications) = entry
+        var variants: [Omission] = [.none, .none, .none]
+        if CommandLine.arguments.contains("--history-ablation") { variants += [.grid, .rows] }
+        for (trial, variant) in variants.enumerated() {
             omission = variant
-            let suffix = tracePublications ? "-trace" : variant == .none ? "" : "-without-\(variant.rawValue)"
+            let suffix = variant == .none ? "" : "-without-\(variant.rawValue)"
             let suite = "fc-selftest-history-performance-\(trial)"
             defer { MemoryDefaults.remove(named: suite) }
             guard let defaults = MemoryDefaults.suite(named: suite) else {
@@ -177,12 +174,7 @@ enum HistoryPerformance {
             let navigation = MainWindowModel(store: store)
             let publications = [
                 navigation.objectWillChange.sink { Self.count("nav.publish") },
-                store.objectWillChange.sink {
-                    Self.count("store.publish")
-                    if tracePublications, monthTrace != nil, monthPublications.count < 4 {
-                        monthPublications.append(Array(Thread.callStackSymbols.prefix(30)))
-                    }
-                }
+                store.objectWillChange.sink { Self.count("store.publish") }
             ]
             defer { publications.forEach { $0.cancel() } }
             let window = NSWindow(contentRect: NSRect(x: -4_000, y: -4_000, width: 1200, height: 800),
@@ -213,7 +205,7 @@ enum HistoryPerformance {
                 guard let place = path.first(where: { $0.level == level }) else {
                     throw Failure(message: "missing \(level) in fixture path")
                 }
-                if level == .month && (trial == 0 || tracePublications) { monthTrace = [] }
+                if level == .month && trial == 0 { monthTrace = [] }
                 take("open-\(level)" + suffix, layout: host) {
                     let opening = begin("period.navigation")
                     navigation.openHistory(place: place)
@@ -221,11 +213,7 @@ enum HistoryPerformance {
                 }
                 if let trace = monthTrace {
                     print("HISTORY \(months)m month trace \(trace.joined(separator: " > "))")
-                    for stack in monthPublications {
-                        print("HISTORY \(months)m month store publication\n\(stack.joined(separator: "\n"))")
-                    }
                     monthTrace = nil
-                    monthPublications.removeAll(keepingCapacity: true)
                 }
                 try require(navigation.historyOpen.last == place, "\(level) did not open")
             }
