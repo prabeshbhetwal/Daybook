@@ -1,3 +1,5 @@
+import AppKit
+import Combine
 import SwiftUI
 
 /// A grid of projects and the open project's recorded history.
@@ -110,6 +112,13 @@ struct ProjectHistoryView: View {
             refresh()
         }
         .onChange(of: store.projectHistoryRevisions) { _, _ in refresh() }
+        .onChange(of: store.projectHistoryWeekStart) { _, week in
+            if model.weekStart != week { refresh() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+            .merge(with: NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification))) { _ in
+            if model.weekStart != store.projectHistoryWeekStart { refresh() }
+        }
         .onExitCommand {
             focus = nil
         }

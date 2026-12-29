@@ -15,6 +15,11 @@ extension SessionStore {
         let rhythm = dayReviewRhythm(on: day)
         let writing = dayReviewWriting(on: day)
         let steps = dayReviewSteps(on: day, sessions: sessions)
+        let ribbon = dayRibbon(for: projection, includesPace: false)
+        let agentRanges = ribbon?.segments.filter { $0.kind == .agent }.map(\.span) ?? []
+        let agentSeconds = AgentLane.merged(agentRanges).reduce(0) { $0 + $1.duration }
+        let yourSeconds = sessions.reduce(0) { $0 + max(0, $1.worked - $1.agent + $1.together) }
+        let sharedSeconds = sessions.reduce(0) { $0 + $1.together }
         return DailyReviewSnapshot(
             day: day,
             dayIsCurrent: current,
@@ -24,17 +29,15 @@ extension SessionStore {
             recovery: dailyReviewRecovery(),
             notes: dailyReviewNotes(sessions: sessions),
             sessions: sessions,
-            ribbon: dayRibbon(for: projection, includesPace: false),
+            ribbon: ribbon,
             rhythm: rhythm,
             headline: dayReviewHeadline(rhythm, on: day),
             accomplishments: writing.day,
             projectWork: writing.project,
             openSteps: steps.open,
             completedSteps: steps.completed,
-            agents: DailyReviewAgents(
-                yours: sessions.reduce(0) { $0 + max(0, $1.worked - $1.agent + $1.together) },
-                agents: sessions.reduce(0) { $0 + $1.agent },
-                together: sessions.reduce(0) { $0 + $1.together }))
+            agents: DailyReviewAgents(yours: yourSeconds, agents: agentSeconds,
+                                      together: min(yourSeconds, agentSeconds, sharedSeconds)))
     }
 
     func dayReviewWriting(on day: Date) -> (day: [DayReviewAccomplishment], project: [ProjectFinishedWork]) {

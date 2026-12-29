@@ -22,6 +22,7 @@ struct ProjectHistorySnapshot: Equatable {
     var offers: [ProjectHistoryOffer] = []
     var addedSuggestedProject: UUID?
     var undoSteps: [ProjectHistoryUndo] = []
+    var weekStart: Date? = nil
 }
 
 extension SessionStore {
@@ -103,7 +104,8 @@ extension SessionStore {
             cards: cards,
             offers: selectedProjectID == nil ? projectOffers(unassigned: unassigned, projects: projects) : [],
             addedSuggestedProject: archive.document.addedSuggestedProject,
-            undoSteps: archive.undoSteps
+            undoSteps: archive.undoSteps,
+            weekStart: ProjectHistoryCard.weekStart(at: moment, calendar: calendar)
         )
     }
 
@@ -127,8 +129,11 @@ extension SessionStore {
     }
 
     var projectHistoryRevisions: [Int] {
-        [engine.archive.revision, metadataArchive.revision, projectHistoryArchive.revision]
+        [engine.archive.revision, metadataArchive.revision, projectHistoryArchive.revision,
+         agentActivity?.archive.revision ?? -1]
     }
+
+    var projectHistoryWeekStart: Date { ProjectHistoryCard.weekStart(at: now(), calendar: periodCalendar) }
 
     @discardableResult
     func createProject(named name: String) -> ProjectHistoryProject? {

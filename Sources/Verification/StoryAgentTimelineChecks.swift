@@ -148,6 +148,11 @@ enum StoryAgentTimelineChecks: CheckSuite {
                                                           adapterID: "codex-cli", kind: .working, certainty: .confirmed,
                                                           start: yesterday.addingTimeInterval(600),
                                                           end: yesterday.addingTimeInterval(1_200), workspace: nil))
+                let other = AgentSessionKey(adapterID: "cursor", provider: "cursor", mode: .unknown,
+                                            sourceInstance: "test", sessionID: "parallel")
+                try archive.append(AgentActivityInterval(sessionKey: other, providerDisplayName: "Cursor",
+                    adapterID: "cursor", kind: .working, certainty: .confirmed,
+                    start: yesterday.addingTimeInterval(900), end: yesterday.addingTimeInterval(1_200), workspace: nil))
             } catch {
                 return ["Could not write scratch agent history: \(error)"]
             }
@@ -160,6 +165,9 @@ enum StoryAgentTimelineChecks: CheckSuite {
             let marks = ribbon?.segments.filter { $0.kind == .agent } ?? []
             expect(ribbon?.span == workSpan && marks.map(\.span) == [workSpan] && marks.compactMap(\.target) == ids,
                    "The confirmed agent-only day should draw its interval linked to the timeline row, got \(marks)", &problems)
+            let reviewAgents = store.dailyReviewSnapshot(on: yesterday).agents
+            expect(reviewAgents == DailyReviewAgents(yours: 0, agents: 600, together: 0),
+                   "Day Review should count parallel agent-only work once, got \(reviewAgents)", &problems)
             var branch: HistoryPlace?
             var agentDay: HistoryRow?
             for _ in HistoryLevel.allCases {
@@ -191,7 +199,8 @@ enum StoryAgentTimelineChecks: CheckSuite {
             } catch { return problems + ["Could not write scratch wait and uncertain end: \(error)"] }
             let unknown = store.storyDayProjection(on: yesterday, calendar: calendar)
             expect(unknown.chronology.contains { if case .moment(.agent) = $0 { return true }; return false }
-                   && store.mastheadRibbon(for: unknown) == nil,
+                   && store.mastheadRibbon(for: unknown) == nil
+                   && store.dailyReviewSnapshot(on: yesterday).agents.agents == 0,
                    "Waits and unknown ends can have timeline rows without drawing work", &problems)
             return problems
         }

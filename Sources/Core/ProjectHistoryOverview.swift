@@ -11,9 +11,12 @@ struct ProjectHistoryCard: Equatable {
     var lastWorked: Date?
     var agent: TimeInterval
 
+    static func weekStart(at date: Date, calendar: Calendar) -> Date {
+        calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? calendar.startOfDay(for: date)
+    }
+
     init(records: [SessionRecord], now: Date, calendar: Calendar) {
-        let currentWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start
-            ?? calendar.startOfDay(for: now)
+        let currentWeek = Self.weekStart(at: now, calendar: calendar)
         weeks = (-7...0).compactMap { offset in
             guard let start = calendar.date(byAdding: .weekOfYear, value: offset, to: currentWeek),
                   let end = calendar.date(byAdding: .weekOfYear, value: 1, to: start) else { return nil }

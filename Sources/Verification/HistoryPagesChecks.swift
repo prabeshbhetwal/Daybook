@@ -10,6 +10,7 @@ enum HistoryPagesChecks: CheckSuite {
         ("Both week scopes draw seven slots and only future days stay empty", weekSlots),
         ("Agent breakdowns merge within each tool and project while parallel work can exceed the headline", breakdownAccounting),
         ("Finished work combines both saved types in date order without replacing either identity", finishedWorkOrder),
+        ("Project cards advance to the new calendar week without a saved edit", projectWeekRollover),
     ]
 
     private static func draftsFollowPages() -> [String] {
@@ -102,6 +103,39 @@ enum HistoryPagesChecks: CheckSuite {
                              "The current week's 30 minutes were agent-only", &problems)
         SelfTest.expectClose(card.agent, 30 * 60, "The card should show all 30 agent minutes", &problems)
         return problems
+    }
+
+    private static func projectWeekRollover() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let clock = TestClock(SelfTest.base)
+            let engine = SelfTest.makeEngine(clock)
+            let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
+            store.periodCalendarBase = SelfTest.gregorian
+            let calendar = store.periodCalendar
+            guard let boundary = calendar.dateInterval(of: .weekOfYear, for: clock.value)?.end else {
+                return ["Could not find the start of the next week"]
+            }
+            clock.value = boundary.addingTimeInterval(-60)
+            let record = SessionRecord(name: "Field Guide", workType: .deepWork,
+                start: clock.value.addingTimeInterval(-1_800), end: clock.value, workSeconds: 1_800, pausedSpans: [])
+            _ = engine.archive.append(record)
+            guard let project = store.createProject(named: "Field Guide"),
+                  store.assignSession(threadID: record.threadID, to: project.id) else {
+                return ["Could not file the fixture session"]
+            }
+            let before = store.projectHistorySnapshot(selectedProjectID: nil)
+            let revisions = store.projectHistoryRevisions
+            clock.advance(120)
+            expect(before.weekStart != store.projectHistoryWeekStart && revisions == store.projectHistoryRevisions,
+                   "Crossing into the next week should invalidate only the calendar part of the snapshot", &problems)
+            let after = store.projectHistorySnapshot(selectedProjectID: nil)
+            let weeks = after.cards[project.id]?.weeks ?? []
+            expect(after.weekStart == boundary && weeks.last?.start == boundary && weeks.last?.focus == 0
+                   && weeks.dropLast().last?.focus == 1_800 && before.cards[project.id]?.weeks.last?.focus == 1_800,
+                   "The card should move the recorded focus into last week, got \(weeks)", &problems)
+            return problems
+        }
     }
 
     private static func agentChartIntervals() -> [String] {
