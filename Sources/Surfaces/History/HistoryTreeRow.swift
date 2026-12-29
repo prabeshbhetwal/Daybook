@@ -1,15 +1,24 @@
 import SwiftUI
 
 /// One row on the spine, and under it, when open, its children one step in.
-struct HistoryTreeRow: View {
-    @ObservedObject var store: SessionStore
-    @ObservedObject var navigation: MainWindowModel
+struct HistoryTreeRow: View, Equatable {
+    let store: SessionStore
+    let navigation: MainWindowModel
     let row: HistoryRow
     let depth: Int
     /// Not observed: a row only writes what it points at, for the grid to read.
     let link: HistoryGridLink
     /// What stands out about a first-view period row; nested rows have none.
-    var facts: HistoryRowFacts = .none
+    let facts: HistoryRowFacts
+    private let calendar: Calendar
+    private let today: Date
+    private let periodToday: Date
+    /// Open rows also read the live Story and note models during rendering.
+    /// Give each new input for an open row a fresh identity.
+    private let openRender: UUID?
+    private let isFocused: Bool
+    private let parts: [HistorySplitPart]
+    private let strip: [DayEntry]
     /// The span this row put on the link, so it releases that one even if the
     /// row's own span has grown since (the period holding today, at a refresh).
     @State private var pointedSpan: DateInterval?
@@ -18,10 +27,36 @@ struct HistoryTreeRow: View {
     static var indent: CGFloat { Tokens.Space.l }
     static var dotSize: CGFloat { 8.zoomed }
 
-    private var isOpen: Bool { navigation.historyOpen.indices.contains(depth) && navigation.historyOpen[depth] == row.place }
+    init(store: SessionStore, navigation: MainWindowModel, row: HistoryRow, depth: Int,
+         link: HistoryGridLink, facts: HistoryRowFacts = .none) {
+        self.store = store
+        self.navigation = navigation
+        self.row = row
+        self.depth = depth
+        self.link = link
+        self.facts = facts
+        let calendar = SessionStore.historyCalendar
+        self.calendar = calendar
+        let now = store.now()
+        today = calendar.startOfDay(for: now)
+        periodToday = store.periodCalendar.startOfDay(for: now)
+        let open = navigation.historyOpen.indices.contains(depth) && navigation.historyOpen[depth] == row.place
+        openRender = open ? UUID() : nil
+        isFocused = navigation.historyFocus == .row(row.place)
+        parts = depth == 0 && row.place.level != .day && row.focused > 0 ? store.historySplit(for: row.place) : []
+        strip = !open && row.place.level == .day ? store.historyStripEntries(on: row.place.start) : []
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.openRender == rhs.openRender && lhs.row == rhs.row && lhs.depth == rhs.depth
+            && lhs.facts == rhs.facts && lhs.calendar == rhs.calendar
+            && lhs.today == rhs.today && lhs.periodToday == rhs.periodToday
+            && lhs.isFocused == rhs.isFocused && lhs.parts == rhs.parts && lhs.strip == rhs.strip
+            && lhs.store === rhs.store && lhs.navigation === rhs.navigation && lhs.link === rhs.link
+    }
+
+    private var isOpen: Bool { openRender != nil }
     private var canToggle: Bool { isOpen || !row.isEmpty }
-    private var isFocused: Bool { navigation.historyFocus == .row(row.place) }
-    private var today: Date { store.now() }
 
     var body: some View {
         #if DAYBOOK_VERIFICATION
@@ -34,7 +69,7 @@ struct HistoryTreeRow: View {
             Group {
                 if isPeriod {
                     HStack(alignment: .firstTextBaseline, spacing: 0) {
-                        Text(HistoryRowText.gutter(row.place, calendar: SessionStore.historyCalendar))
+                        Text(HistoryRowText.gutter(row.place, calendar: calendar))
                             .font(Tokens.Typography.body.monospacedDigit())
                             .foregroundStyle(StoryStyle.supportingInk)
                             .lineLimit(1)
@@ -84,16 +119,15 @@ struct HistoryTreeRow: View {
     }
 
     private func header(_ projection: StoryDayProjection?) -> some View {
-        let titleText = HistoryRowText.title(row.place, today: today, calendar: SessionStore.historyCalendar)
+        let titleText = HistoryRowText.title(row.place, today: today, calendar: calendar)
         let factsText = HistoryRowText.facts(row, today: today)
         let showsFacts = showsTotal(for: projection)
         let rowHelp = showsFacts ? "\(titleText) · \(factsText)" : titleText
         return Group {
             Button { navigation.toggleHistory(row.place) } label: {
                 if isPeriod {
-                    HistoryPeriodRow(store: store, row: row, facts: facts,
-                                     isCurrent: row.place.span.holds(store.historyTop().today),
-                                     isOpen: isOpen, isFocused: isFocused)
+                    HistoryPeriodRow(row: row, facts: facts, today: periodToday, calendar: calendar, parts: parts,
+                                     isCurrent: row.place.span.holds(periodToday), isOpen: isOpen, isFocused: isFocused)
                 } else {
                     plainHeader(titleText: titleText, factsText: showsFacts ? factsText : nil, projection: projection)
                 }
@@ -104,7 +138,7 @@ struct HistoryTreeRow: View {
             // The label replaces what the button shows; ignoring its children
             // as well took the button's press with them.
             .accessibilityLabel(HistoryRowText.spoken(row, today: today, isOpen: isOpen, depth: depth,
-                                                      calendar: SessionStore.historyCalendar, facts: facts))
+                                                      calendar: calendar, facts: facts))
             .accessibilityAddTraits(isFocused ? .isSelected : [])
             .accessibilityHint(canToggle ? HistoryTree.keyboardHint : "")
             // The header's own click, for a reader who looks for it in a menu.
@@ -177,9 +211,9 @@ struct HistoryTreeRow: View {
 
     @ViewBuilder private func bars(_ projection: StoryDayProjection?) -> some View {
         if row.place.level == .day {
-            let entries = projection?.sessions ?? store.historyStripEntries(on: row.place.start)
+            let entries = projection?.sessions ?? strip
             HistoryDayStrip(date: row.place.start, entries: entries,
-                            height: 6.zoomed, calendar: SessionStore.historyCalendar)
+                            height: 6.zoomed, calendar: calendar)
                 .frame(maxWidth: 120.zoomed)
         } else if !row.bars.isEmpty {
             HistoryMonthBars(daily: row.bars.map(\.focused))
@@ -238,6 +272,7 @@ struct HistoryTreeRow: View {
                 note
                 ForEach(rows) { child in
                     HistoryTreeRow(store: store, navigation: navigation, row: child, depth: depth + 1, link: link)
+                        .equatable()
                 }
             })
         }

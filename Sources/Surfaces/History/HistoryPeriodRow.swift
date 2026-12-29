@@ -5,9 +5,11 @@ import SwiftUI
 /// card; every other is a quiet row on the spine. It is the row's button
 /// label, so it opens and folds as a plain row does.
 struct HistoryPeriodRow: View {
-    @ObservedObject var store: SessionStore
     let row: HistoryRow
     let facts: HistoryRowFacts
+    let today: Date
+    let calendar: Calendar
+    let parts: [HistorySplitPart]
     let isCurrent: Bool
     let isOpen: Bool
     let isFocused: Bool
@@ -28,10 +30,9 @@ struct HistoryPeriodRow: View {
         #if DAYBOOK_VERIFICATION
         let _ = HistoryPerformance.count("periodRow.body")
         #endif
-        let line = sentence(HistoryRowText.sentence(row, today: store.historyTop().today))
+        let line = sentence(HistoryRowText.sentence(row, today: today))
             .font(Tokens.Typography.rowTitle.monospacedDigit())
-        let detail = HistoryRowText.detail(facts, row: row, calendar: SessionStore.historyCalendar)
-        let parts = row.focused > 0 ? store.historySplit(for: row.place) : []
+        let detail = HistoryRowText.detail(facts, row: row, calendar: calendar)
         return HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
             HistoryTreeRow.dot(row)
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {

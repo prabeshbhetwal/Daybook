@@ -6,6 +6,7 @@ enum HistoryGridPerformanceChecks: CheckSuite {
         ("Moving between History grid days redraws only the outlines and readout", withinMonth),
         ("Crossing History grid months redraws only the months whose shading changes", betweenMonths),
         ("Opening a History month draws the overview grid at most once", openingMonth),
+        ("Unrelated publications leave folded History rows alone", foldedRows),
     ]
 
     private static func withinMonth() -> [String] {
@@ -44,6 +45,35 @@ enum HistoryGridPerformanceChecks: CheckSuite {
                     expect(navigation.historyOpen.last == month.place, "the selected month did not open", &failures)
                     let draws = HistoryPerformance.counts["grid.body", default: 0]
                     expect(draws <= 1, "opening a month drew the overview grid \(draws) times", &failures)
+                    return failures
+                }
+            }
+        }
+    }
+
+    private static func foldedRows() -> [String] {
+        AskLookupChecks.withFixture(extraThesisDays: 90) { fixture, problems in
+            MainActor.assumeIsolated {
+                let store = fixture.store
+                let navigation = MainWindowModel(store: store)
+                navigation.open(tab: .review)
+                navigation.navigateHistory(to: nil)
+                let settings = SettingsModel(store: fixture.engine.store, isTrackingEnabled: true, onChange: {},
+                                             onTrackingChanged: { _ in }, dataDirectory: fixture.directories[0],
+                                             backupRoot: fixture.directories[0])
+                let view = HistoryWorkspace(store: store, navigation: navigation, settings: settings)
+                problems += hosted(view, size: CGSize(width: 1_200, height: 800)) { host in
+                    var failures: [String] = []
+                    expect(HistoryPerformance.counts["row.closed.body", default: 0] > 0,
+                           "the workspace never drew a folded row", &failures)
+                    HistoryPerformance.counts.removeAll()
+                    navigation.settingsQuery = "Appearance"
+                    store.objectWillChange.send()
+                    HistoryPerformance.settle(host)
+                    expect(HistoryPerformance.counts["tree.body", default: 0] > 0,
+                           "the fixture never delivered an update to the tree", &failures)
+                    expect(HistoryPerformance.counts["row.closed.body", default: 0] == 0,
+                           "unchanged folded rows drew again: \(HistoryPerformance.counts)", &failures)
                     return failures
                 }
             }

@@ -213,6 +213,7 @@ struct HistoryTree: View {
             ForEach(store.historyRows(under: nil)) { row in
                 HistoryTreeRow(store: store, navigation: navigation, row: row, depth: 0, link: link,
                                facts: facts[row.id] ?? .none)
+                    .equatable()
             }
         }
         // The spine the top cards hang from, through their dots.

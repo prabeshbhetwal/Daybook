@@ -158,7 +158,9 @@ enum HistoryPeriodRowChecks: CheckSuite {
                 return
             }
             // A period row says "so far" on the period holding today; a day's plain header never does.
-            let period = render(HistoryPeriodRow(store: f.store, row: today, facts: .none, isCurrent: true,
+            let period = render(HistoryPeriodRow(row: today, facts: .none, today: top.today,
+                                                 calendar: f.store.periodCalendar,
+                                                 parts: f.store.historySplit(for: today.place), isCurrent: true,
                                                  isOpen: false, isFocused: false))
             expect(period.contains(.historySoFar), "a period row holding today reported no So far, so "
                    + "the check below proves nothing", &problems)
