@@ -7,6 +7,7 @@ enum HistoryGridViewChecks: CheckSuite {
         ("The readout names the day and its focus", readoutWords),
         ("The legend states its steps in hours", legendWords),
         ("Month blocks wrap by whole months, six to a row", wholeMonthRows),
+        ("Repeated layout proposals reuse the grid's placement", cachedPlacement),
         ("A block speaks its month, its total and each recorded day", blockSpeech),
         ("Weekday letters sit beside the first row of months only", lettersBesideFirstRow),
         ("The grid draws inside its column at 980 and at 160% zoom", drawsInsideColumn),
@@ -92,6 +93,30 @@ enum HistoryGridViewChecks: CheckSuite {
         let narrow = rows(50)
         expect(narrow == (0..<12).map { $0..<($0 + 1) },
                "a width under one block gives one block per row, got \(narrow)", &problems)
+        return problems
+    }
+
+    private static func cachedPlacement() -> [String] {
+        let flow = GridFlow(spacing: 14, mostPerRow: 6)
+        var cache = GridFlow.Cache(spacing: flow.spacing, mostPerRow: flow.mostPerRow,
+                                   sizes: [CGSize](repeating: CGSize(width: 100, height: 90), count: 12))
+        HistoryPerformance.enabled = true
+        HistoryPerformance.counts.removeAll()
+        defer {
+            HistoryPerformance.enabled = false
+            HistoryPerformance.counts.removeAll()
+            HistoryPerformance.times.removeAll()
+        }
+        let narrow = flow.frames(fitting: 250, cache: &cache)
+        let wide = flow.frames(fitting: 600, cache: &cache)
+        var problems: [String] = []
+        expect(narrow != wide, "the two widths cannot share a layout", &problems)
+        for _ in 0..<20 {
+            expect(flow.frames(fitting: 250, cache: &cache) == narrow, "a repeated proposal moved the narrow layout", &problems)
+            expect(flow.frames(fitting: 600, cache: &cache) == wide, "a repeated proposal moved the wide layout", &problems)
+        }
+        expect(HistoryPerformance.counts["grid.layout", default: 0] == 2,
+               "only one placement should be built per width", &problems)
         return problems
     }
 

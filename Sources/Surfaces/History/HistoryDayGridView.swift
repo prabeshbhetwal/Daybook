@@ -328,30 +328,60 @@ private struct HistoryGridReadout: View {
 
 /// Lays its views out left to right in rows that wrap between whole views,
 /// using `HistoryDayGridView.rows`, so a view keeps its own size.
-private struct GridFlow: Layout {
+struct GridFlow: Layout {
     let spacing: CGFloat
     let mostPerRow: Int
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        frames(fitting: proposal.width, subviews).reduce(CGRect.zero) { $0.union($1) }.size
+    struct Cache {
+        let spacing: CGFloat
+        let mostPerRow: Int
+        let sizes: [CGSize]
+        var framesByWidth: [CGFloat: [CGRect]] = [:]
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (frame, subview) in zip(frames(fitting: bounds.width, subviews), subviews) {
+    func makeCache(subviews: Subviews) -> Cache {
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("grid.measure")
+        defer { HistoryPerformance.end("grid.measure", measurement) }
+        #endif
+        return Cache(spacing: spacing, mostPerRow: mostPerRow, sizes: subviews.map { $0.sizeThatFits(.unspecified) })
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache = makeCache(subviews: subviews)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        placement(fitting: proposal.width, subviews: subviews, cache: &cache)
+            .reduce(CGRect.zero) { $0.union($1) }.size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let frames = placement(fitting: bounds.width, subviews: subviews, cache: &cache)
+        for (frame, subview) in zip(frames, subviews) {
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                           proposal: ProposedViewSize(frame.size))
         }
     }
 
-    private func frames(fitting width: CGFloat?, _ subviews: Subviews) -> [CGRect] {
+    private func placement(fitting width: CGFloat?, subviews: Subviews, cache: inout Cache) -> [CGRect] {
+        if cache.spacing != spacing || cache.mostPerRow != mostPerRow {
+            updateCache(&cache, subviews: subviews)
+        }
+        return frames(fitting: width, cache: &cache)
+    }
+
+    func frames(fitting proposal: CGFloat?, cache: inout Cache) -> [CGRect] {
+        let width = proposal ?? .infinity
+        if let frames = cache.framesByWidth[width] { return frames }
         #if DAYBOOK_VERIFICATION
         let measurement = HistoryPerformance.begin("grid.layout")
         defer { HistoryPerformance.end("grid.layout", measurement) }
         #endif
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let sizes = cache.sizes
         var frames: [CGRect] = []
         var y: CGFloat = 0
-        for row in HistoryDayGridView.rows(blockWidths: sizes.map(\.width), fitting: width ?? .infinity,
+        for row in HistoryDayGridView.rows(blockWidths: sizes.map(\.width), fitting: width,
                                            gap: spacing, mostPerRow: mostPerRow) {
             var x: CGFloat = 0
             for index in row {
@@ -361,6 +391,8 @@ private struct GridFlow: Layout {
             }
             y += (row.map { sizes[$0].height }.max() ?? 0) + spacing
         }
+        if cache.framesByWidth.count == 8 { cache.framesByWidth.removeAll(keepingCapacity: true) }
+        cache.framesByWidth[width] = frames
         return frames
     }
 }
