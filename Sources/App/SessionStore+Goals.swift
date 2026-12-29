@@ -245,10 +245,10 @@ extension SessionStore {
         if goalSnapshotToday?.key != key {
             // Only a day we observed while it was open can earn a celebration
             // when it closes. Catch-up on launch may also close yesterday.
-            let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
-            awardClosingGoalDay = yesterday.flatMap { day in
-                goalSnapshotToday?.key == DailyGoalList.dayKey(day, calendar: calendar) ? day : nil
-            }
+            let lastOpenDay = goalSnapshotToday
+                .flatMap { DailyGoalList.date(forKey: $0.key, calendar: calendar) }
+                .map(calendar.startOfDay(for:))
+            awardClosingGoalDay = lastOpenDay.flatMap { $0 < today ? $0 : nil }
         }
         if goalSnapshotToday?.key != key || goalSnapshotToday?.items != items {
             var snapshots = engine.store.goalSnapshotsByDay

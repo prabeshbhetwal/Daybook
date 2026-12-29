@@ -5,6 +5,7 @@ enum AwardPrivacyAndClosureChecks: CheckSuite {
         ("Award stories follow a rename and only name a record that still has its original span", sessionEdits),
         ("An award keeps its date while removal erases its session from every copy after a relaunch", eraseAfterRelaunch),
         ("Only a day observed open and then closed can bring a goal medal celebration", closingDay),
+        ("An earned medal keeps the story of its session across time zones", timeZoneChange),
     ]
 
     private static func sessionEdits() -> [String] {
@@ -63,6 +64,38 @@ enum AwardPrivacyAndClosureChecks: CheckSuite {
         }
     }
 
+    private static func timeZoneChange() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let fixture = Fixture()
+            defer { fixture.close() }
+            var viewingCalendar = Calendar(identifier: .gregorian)
+            viewingCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+            var earningCalendar = viewingCalendar
+            earningCalendar.timeZone = TimeZone(secondsFromGMT: 11 * 3_600)!
+            let today = viewingCalendar.startOfDay(for: fixture.clock.value)
+            guard let yesterday = viewingCalendar.date(byAdding: .day, value: -1, to: today),
+                  let start = viewingCalendar.date(byAdding: .hour, value: 3, to: yesterday) else {
+                return ["could not set up the overseas session"]
+            }
+            let record = SessionRecord(name: "Overseas chapter", workType: .deepWork, start: start,
+                                       end: start.addingTimeInterval(11 * 3_600), workSeconds: 11 * 3_600)
+            let archive = fixture.archive(calendar: viewingCalendar)
+            archive.append(record)
+            let earning = AwardEarning(day: earningCalendar.startOfDay(for: start),
+                session: .init(recordID: record.id, start: start, end: record.end, seconds: 10 * 3_600),
+                timeZoneID: earningCalendar.timeZone.identifier)
+            let award = Award(id: Awards.tierID(10), title: "10 hours", detail: "", method: "", symbolName: "",
+                              paletteRank: 0, isEarned: true, earning: earning)
+            let resolved = fixture.store(calendar: viewingCalendar).resolveAwardStory(award).earning
+            expect(archive.records(on: earning.day).isEmpty,
+                   "the earned day should be outside the session's day in the viewing zone", &problems)
+            expect(resolved?.day == earning.day && resolved?.session?.name == record.name,
+                   "the original day and name should survive the change of zone, got \(String(describing: resolved))", &problems)
+            return problems
+        }
+    }
+
     private static func eraseAfterRelaunch() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
@@ -110,7 +143,7 @@ enum AwardPrivacyAndClosureChecks: CheckSuite {
     private static func closingDay() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
-            for mode in ["live", "relaunch", "rewrite"] {
+            for mode in ["live", "long sleep", "relaunch", "rewrite"] {
                 let fixture = Fixture()
                 defer { fixture.close() }
                 let calendar = Calendar.current
@@ -142,7 +175,8 @@ enum AwardPrivacyAndClosureChecks: CheckSuite {
                     let key = DailyGoalList.dayKey(today, calendar: calendar)
                     fixture.preferences.goalResultsByDay[key] = [met(first), met(second)]
                 }
-                guard let next = calendar.date(byAdding: .day, value: 1, to: today) else { return ["missing next day"] }
+                let daysAway = mode == "long sleep" ? 3 : 1
+                guard let next = calendar.date(byAdding: .day, value: daysAway, to: today) else { return ["missing next day"] }
                 fixture.clock.value = next.addingTimeInterval(600)
                 let current = mode == "relaunch" ? fixture.store(usage: usage) : running
                 current.recordGoalResultsIfNewDay()
@@ -156,7 +190,7 @@ enum AwardPrivacyAndClosureChecks: CheckSuite {
                 while let pending = current.nextAwardCelebration(), current.settleAwardCelebration(pending) {
                     announced.insert(pending.id)
                 }
-                expect(announced == (mode == "live" ? wanted : []),
+                expect(announced == (mode == "live" || mode == "long sleep" ? wanted : []),
                        "\(mode) offered \(announced) for celebration", &problems)
             }
             return problems
@@ -184,7 +218,9 @@ enum AwardPrivacyAndClosureChecks: CheckSuite {
             [AwardArchive.fileName, AwardArchive.recoveryName].map { directory.appendingPathComponent($0) }
         }
 
-        func archive() -> SessionArchive { SessionArchive(directory: directory, now: { self.clock.value }) }
+        func archive(calendar: Calendar? = nil) -> SessionArchive {
+            SessionArchive(directory: directory, calendar: calendar, now: { self.clock.value })
+        }
 
         func addLongSession() -> SessionRecord {
             let calendar = Calendar.current
@@ -197,8 +233,9 @@ enum AwardPrivacyAndClosureChecks: CheckSuite {
             return record
         }
 
-        func store(usage: AppUsageArchive? = nil) -> SessionStore {
-            let engine = SessionEngine(store: preferences, archive: archive(), schedulesDwell: false, now: { self.clock.value })
+        func store(usage: AppUsageArchive? = nil, calendar: Calendar? = nil) -> SessionStore {
+            let engine = SessionEngine(store: preferences, archive: archive(calendar: calendar),
+                                       schedulesDwell: false, now: { self.clock.value })
             let result = SessionStore(engine: engine, schedulesTicker: false, now: { self.clock.value })
             if let usage {
                 let tracker = AppUsageTracker(archive: usage, ownBundleID: FocusConstants.bundleIdentifier,

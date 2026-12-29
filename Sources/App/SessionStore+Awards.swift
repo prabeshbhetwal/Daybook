@@ -297,7 +297,9 @@ extension SessionStore {
     /// record. A rename keeps the span and supplies its new name immediately.
     func resolveAwardStory(_ award: Award) -> Award {
         guard let earning = award.earning, let session = earning.session else { return award }
-        let record = engine.archive.records(on: earning.day).first { $0.id == session.recordID }
+        // The named day comes from the zone where the medal was earned.
+        // Resolve the original record by identity even if that day has moved.
+        let record = engine.archive.records.first { $0.id == session.recordID }
         var result = award
         guard let record, record.start == session.start, record.end == session.end, record.countsAsFocus else {
             result.earning?.session = nil
