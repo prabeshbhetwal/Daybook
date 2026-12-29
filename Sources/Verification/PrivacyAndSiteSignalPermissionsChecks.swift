@@ -35,11 +35,11 @@ enum PrivacyAndSiteSignalPermissionsChecks: CheckSuite {
         let disclosure = SettingsPrivacyDisclosure.current
         let sections = disclosure.sections
         #if MAS_BUILD
-        expect(sections.map(\.id) == ["stored-locally", "learning-and-files", "leaves-this-mac"],
-               "expected three ordered MAS privacy disclosure sections, got \(sections.map(\.id))", &problems)
+        expect(sections.map(\.id) == ["stored-locally", "learning-and-files", "leaves-this-mac", "calendar"],
+               "expected four ordered MAS privacy disclosure sections, got \(sections.map(\.id))", &problems)
         #else
-        expect(sections.map(\.id) == ["stored-locally", "learning-and-files", "leaves-this-mac", "site-signal", "ai-coding-tools"],
-               "expected five ordered privacy disclosure sections, got \(sections.map(\.id))", &problems)
+        expect(sections.map(\.id) == ["stored-locally", "learning-and-files", "leaves-this-mac", "calendar", "site-signal", "ai-coding-tools"],
+               "expected six ordered privacy disclosure sections, got \(sections.map(\.id))", &problems)
         #endif
         for section in sections {
             expect(!section.title.isEmpty && !section.items.isEmpty,
@@ -81,6 +81,7 @@ enum PrivacyAndSiteSignalPermissionsChecks: CheckSuite {
             requestSpeech: { $0() },
             checkLoginItem: { .granted },
             registerLoginItem: {},
+            checkCalendar: { .granted },
             checkSiteSignalState: { .unavailable },
             isMouseConnected: { false },
             isHapticsEnabled: { false },

@@ -10,7 +10,7 @@ enum SettingsHelpText {
             "Menu bar, Dock and login": menuBar, "Ask Daybook": ask,
             "Global shortcut": globalShortcutHelp, "Window shortcuts": windowShortcutsHelp,
             "Haptics": haptics, "Confirmations": confirmations, "Interface": interface, "Today": story,
-            "Goal": goal, "Starting and ending": startingAndEnding, "Session categories": categories,
+            "Goal": goal, "Starting and ending": startingAndEnding, "Calendar": calendar, "Session categories": categories,
             "On-device AI": onDeviceAIPanel, "Automatic sessions": automatic,
             "Activity rules": activityRules, "App categories": appCategories, "Rules": rules, "New rule": ruleForm, "Edit rule": ruleForm,
             "Stepping away": steppingAway, "Apps working for you": appsWorking,
@@ -84,13 +84,27 @@ enum SettingsHelpText {
             """)
     ]
 
-    static let globalShortcutHelp: [HelpEntry] = [
-        HelpEntry("Start or end a session from any app", """
-            Press these keys in any app. With no session running, a focus session starts; with one running, \
-            it stops. Click the keys to record your own. Reset brings back Control-Option-Space, and Turn \
-            Off removes them.
-            """)
-    ]
+    static let globalShortcutHelp: [HelpEntry] = {
+        var entries = [
+            HelpEntry("Start or end a session from any app", """
+                Press these keys in any app. With no session running, a focus session starts; with one running, \
+                it stops. Click the keys to record your own. Reset brings back Control-Option-Space, and Turn \
+                Off removes them.
+                """),
+            HelpEntry("Park running work from any app", """
+                Press these keys in any app while a focus session runs to save where you were and end the \
+                session. Off by default. Click the keys to record a shortcut, or Turn Off to clear it.
+                """)
+        ]
+        #if !MAS_BUILD
+        entries.append(HelpEntry("Open the agent that needs you", """
+            Press these keys in any app to jump to the coding agent that has waited longest. \
+            Sessions in tmux, SSH or detached shells may have no Open button. Click to record keys, \
+            or Turn Off to clear them.
+            """))
+        #endif
+        return entries
+    }()
 
     static let windowShortcutsHelp: [HelpEntry] = [
         HelpEntry("Window shortcuts", """
@@ -246,8 +260,19 @@ enum SettingsHelpText {
             A session shorter than this is not saved. If you set 1 minute, a session you stop after 40 \
             seconds leaves nothing behind. Breaks and time away shorter than this are not saved either.
             """),
+        HelpEntry("Finish line", """
+            Marks the end of your workday on the day strip between 6:00 am and 11:59 pm. After that time, \
+            optional nudges go quiet for the rest of the day while recording and sessions you start carry on.
+            """),
         HelpEntry("Continue and Start Again", ContinuationPolicy.explanation
             + " Add Next Step keeps a reminder in Focus and the menu bar. Edit or clear it on the session.")
+    ]
+
+    static let calendar: [HelpEntry] = [
+        HelpEntry("Use my calendar", """
+            Shows free time before your next meeting and one task that fits. Event details stay in memory \
+            only; Daybook saves only which calendars you turned off, by identifier, never names or events.
+            """)
     ]
 
     static let categories: [HelpEntry] = [

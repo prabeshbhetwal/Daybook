@@ -87,12 +87,28 @@ final class SessionStore: ObservableObject {
     /// Live AI agent handoffs waiting for human approval, input or review.
     /// Empty when every adapter is off; strictly separate from human coding totals.
     @Published var agentAttentionItems: [AgentAttentionItem] = []
+    /// Stored host processes confirmed exited or reused at click time, hiding stale buttons.
+    @Published var staleWaitingAgentProcesses: Set<AgentProcessIdentity> = []
+    /// Injectable environment for single-PID probing and opening a waiting agent.
+    var waitingAgentEnvironment: WaitingAgentEnvironment = .live
     /// Live AI agent sessions actively working (shown separately from human coding).
     @Published var agentWorkingItems: [AgentWorkingItem] = []
     /// Today's recorded agent work and wait intervals, never folded into human totals.
     @Published var agentTodayAccounting: AgentDayAccounting = .empty
     /// Optional owner for structured agent adapters; nil in tests that do not attach one.
     var agentActivity: AgentActivityModel?
+    /// Optional memory-only calendar reader for free time before meetings.
+    var calendarAccess: CalendarAccess?
+    /// Cached 60-day focus-session typical lengths, keyed by archive revision,
+    /// category catalog generation, local calendar day and time zone.
+    var beforeMeetingHistoryCache: (revision: Int, catalogue: UInt64, day: Date, timeZone: String, history: BeforeMeeting.TypicalHistory)?
+    /// Count of typical-history rebuilds (for verification that minute ticks and
+    /// meeting-less refreshes do not rescan history).
+    var beforeMeetingHistoryBuildCount = 0
+    /// Idle Focus card for a meeting within 3 hours; nil otherwise or when calendar is off.
+    @Published var beforeMeetingCard: BeforeMeetingCard?
+    /// Quiet one-line warning shown in the existing session area from 5 minutes before a meeting.
+    @Published var beforeMeetingSessionLine: String?
     /// The clock the user sees: this piece of work today, across its
     /// stretches. A break or an absence splits the record — the timeline stays
     /// honest — but not the clock, so coming back from the kitchen picks up at
@@ -176,6 +192,8 @@ final class SessionStore: ObservableObject {
     @Published var pomodoroIdleStartBehavior: PomodoroIdleStartBehavior = .startFocusSession
 
     @Published var isTrackingEnabled = true
+    @Published var isPastFinishLine = false
+    @Published var canFinishEarlyToday = false
     @Published var pendingActivityChoice: ActivityQuietChoice?
     @Published var automaticActivityRecord: AutomaticActivityRecord?
     @Published var activityAutomationError: String?
@@ -665,6 +683,10 @@ final class SessionStore: ObservableObject {
     /// are projected from session metadata, never preferences or the name field.
     @Published var nextStepPromptID: UUID?
     var featuredStepID: UUID?
+    /// Active "Where were you?" field editing a session that has just been parked.
+    @Published var parkDraft: ParkWorkDraft?
+    var parkedWorkCache: ParkedWorkCache?
+    var parkedWorkCacheBuildCount = 0
     var yesterdayStampCache: (day: Date, end: Date, usageID: ObjectIdentifier,
                               revision: Int, overlay: Int, stamp: Int)?
     var tracker: AppUsageTracker?

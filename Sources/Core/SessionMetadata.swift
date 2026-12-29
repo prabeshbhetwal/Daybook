@@ -98,24 +98,32 @@ struct PowerObservation: Codable, Equatable, Identifiable {
 
 /// A private reminder for one ended stretch. Dismissing it in Focus keeps
 /// the text on the session. Clearing it removes this field altogether.
+/// `parkedAt` marks a session parked when interrupted; text is optional then
+/// so wordless parked work remains resumable without a second store.
 struct SessionNextStep: Codable, Equatable {
     let text: String
     let savedAt: Date
     var dismissed = false
     var completedAt: Date? = nil
+    var parkedAt: Date? = nil
+
+    var isParked: Bool { parkedAt != nil }
+    var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
 extension SessionNextStep {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let text = try container.decode(String.self, forKey: .text)
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let parkedAt = try container.decodeIfPresent(Date.self, forKey: .parkedAt)
+        guard parkedAt != nil || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw DecodingError.dataCorruptedError(forKey: .text, in: container,
                                                    debugDescription: "Empty next step")
         }
         self.init(text: text, savedAt: try container.decode(Date.self, forKey: .savedAt),
                   dismissed: try container.decodeIfPresent(Bool.self, forKey: .dismissed) ?? false,
-                  completedAt: try container.decodeIfPresent(Date.self, forKey: .completedAt))
+                  completedAt: try container.decodeIfPresent(Date.self, forKey: .completedAt),
+                  parkedAt: parkedAt)
     }
 }
 
@@ -168,6 +176,9 @@ struct SessionMetadata: Codable, Equatable, Identifiable {
         return steps
     }
     var hasCompletedSteps: Bool { nextStep?.completedAt != nil || earlierCompletedSteps?.isEmpty == false }
+    var hasParkedStep: Bool {
+        nextStep?.isParked == true || earlierCompletedSteps?.contains(where: \.isParked) == true
+    }
     var hasNextStepWriting: Bool { hasStoredNextStep || hasCompletedSteps }
     var power: [PowerObservation]
     /// What the session's phases were, kept after the beats they came from expire. A sidecar

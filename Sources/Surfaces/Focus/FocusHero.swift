@@ -157,7 +157,7 @@ struct CompactGoalPresentation: Equatable {
     let target: String
     let paceLine: String
 
-    init(_ goal: GoalProgress) {
+    init(_ goal: GoalProgress, quiet: Bool = false) {
         let achieved = Tokens.preciseDuration(goal.achieved)
         let target = Tokens.preciseDuration(goal.goal)
         self.achieved = achieved
@@ -169,6 +169,9 @@ struct CompactGoalPresentation: Equatable {
         if goal.isMet {
             shortPace = "Goal met"
             fullPace = "Daily goal met"
+        } else if quiet {
+            shortPace = nil
+            fullPace = ""
         } else if let ahead = goal.aheadBy {
             if ahead >= 60 {
                 let duration = Tokens.preciseDuration(ahead)
@@ -193,7 +196,10 @@ struct CompactGoalPresentation: Equatable {
         // spoken label whichever is drawn.
         short = shortPace.map { "\(achieved) / \(target) · \($0)" } ?? "\(achieved) / \(target)"
         bare = "\(achieved) / \(target)"
-        accessibility = DurationText.spoken(in: "Daily goal. \(achieved) of \(target). \(fullPace)")
+        accessibility = DurationText.spoken(
+            in: fullPace.isEmpty
+                ? "Daily goal. \(achieved) of \(target)."
+                : "Daily goal. \(achieved) of \(target). \(fullPace)")
         paceLine = fullPace
     }
 }
@@ -245,6 +251,7 @@ struct FocusHero: View {
     /// The window's session strip: compact spacing, toolbar layout.
     private var isStrip: Bool { compact && wide }
     private var isQuiet: Bool { mode == .paused || mode == .watching }
+    private var captureSurface: ParkCaptureSurface { compact && !wide ? .popover : .focus }
 
     var body: some View {
         let _ = shortcuts
@@ -262,6 +269,10 @@ struct FocusHero: View {
                 ordinaryBody
             } else {
                 decisionBody
+            }
+            if store.showsParkCapture(on: captureSurface) {
+                ParkWorkField(store: store, compact: compact)
+                    .transition(Tokens.Motion.transition(.opacity, reduceMotion: reduceMotion))
             }
             if let failure = store.focusOperationFailure {
                 FocusOperationFailure(store: store, failure: failure)
@@ -318,7 +329,18 @@ struct FocusHero: View {
     private var chromeUnderline: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s) {
             if asksAwayQuestion, !mode.showsOrdinaryControls { decisionBody }
-            if mode == .idle { FocusNextSteps(store: store, compact: false) }
+            if store.showsParkCapture(on: .focus) { ParkWorkField(store: store, compact: false) }
+            if mode == .idle, let card = store.beforeMeetingCard {
+                BeforeMeetingCardView(
+                    store: store,
+                    card: card,
+                    compact: false,
+                    showsSuggestionRow: BeforeMeetingPresentation.showsSuggestionRow(
+                        card: card, featured: store.focusNextStep, parked: store.parkedWorkInView(on: .focus)
+                    )
+                )
+            }
+            if mode == .idle { FocusNextSteps(store: store, surface: .focus, compact: false) }
             stripWrapLines
             if let failure = store.focusOperationFailure {
                 FocusOperationFailure(store: store, failure: failure)
@@ -332,7 +354,11 @@ struct FocusHero: View {
     static func underlineHasContent(_ store: SessionStore, asksAwayQuestion: Bool = true) -> Bool {
         let composition = store.focusSurfaceComposition
         return (asksAwayQuestion && !composition.mode.showsOrdinaryControls)
-            || (composition.mode == .idle && (store.nextStepPrompt != nil || store.focusNextStep != nil))
+            || store.showsParkCapture(on: .focus)
+            || (composition.mode == .idle
+                && (store.beforeMeetingCard != nil || store.nextStepPrompt != nil || store.focusNextStep != nil
+                    || !store.visibleParkedWork(on: .focus).isEmpty))
+            || (composition.mode != .idle && store.beforeMeetingSessionLine != nil)
             || detail(for: composition.mode, store: store, isStrip: true) != nil
             || showsAutomaticRow(composition, isStrip: true, naming: store.isNamingAutomaticSession)
             || store.focusOperationFailure != nil
@@ -455,6 +481,16 @@ struct FocusHero: View {
         }
     }
 
+    @ViewBuilder private func parkButton(fillsWidth: Bool = false) -> some View {
+        if store.canPark {
+            FocusActionButton(title: "Park", symbol: "bookmark", iconOnly: isTightBar,
+                              fillsWidth: fillsWidth) {
+                store.parkRunningWork(on: captureSurface)
+            }
+            .help("End this session and save where you were")
+        }
+    }
+
     /// Running or stopped, the first button is the same one changing its
     /// word, so pressing it does not send the keyboard somewhere else.
     @ViewBuilder private var liveControls: some View {
@@ -475,6 +511,7 @@ struct FocusHero: View {
                         .help(awayHelp)
                 }
                 handOffButton()
+                parkButton()
             }
             FocusActionButton(title: "Stop", symbol: "stop.fill", iconOnly: isTightBar) { store.stop() }
                 .help(stopHelp)
@@ -543,6 +580,9 @@ struct FocusHero: View {
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+        if let meetingLine = store.beforeMeetingSessionLine {
+            BeforeMeetingSessionLine(line: meetingLine)
         }
         if showsAutomaticRow { automaticControls }
     }
@@ -624,12 +664,21 @@ struct FocusHero: View {
     /// One view for running, paused and watching, so the primary button and
     /// the clock stay the same controls, and keep the keyboard, as they change.
     private var liveBody: some View {
-        operationalBody(
+        let splitsCompactRow = compact && mode == .running && store.offersHandOff && !store.isHandedOff
+        return operationalBody(
             title: liveTitle,
             detail: liveDetail,
             quiet: isQuiet,
             primary: PrimaryTimerAction(title: primaryTimerTitle, symbol: isQuiet ? "play.fill" : "pause.fill",
-                                        help: isQuiet ? resumeHelp : pauseHelp)
+                                        help: isQuiet ? resumeHelp : pauseHelp),
+            extraControls: {
+                if splitsCompactRow {
+                    EqualWidthRow(spacing: 6.zoomed) {
+                        parkButton(fillsWidth: true)
+                        handOffButton(fillsWidth: true)
+                    }
+                }
+            }
         ) {
             if mode == .running {
                 if !store.isHandedOff {
@@ -638,7 +687,10 @@ struct FocusHero: View {
                     }
                     .help(awayHelp)
                 }
-                handOffButton(fillsWidth: compact)
+                if !splitsCompactRow {
+                    handOffButton(fillsWidth: compact)
+                    parkButton(fillsWidth: compact)
+                }
             }
             FocusActionButton(title: "Stop", symbol: "stop.fill", fillsWidth: compact) {
                 store.stop()
@@ -663,11 +715,12 @@ struct FocusHero: View {
         }
     }
 
-    private func operationalBody<Controls: View>(
+    private func operationalBody<ExtraControls: View, Controls: View>(
         title: String,
         detail: String?,
         quiet: Bool,
         primary: PrimaryTimerAction,
+        @ViewBuilder extraControls: () -> ExtraControls,
         @ViewBuilder secondaryControls: () -> Controls
     ) -> some View {
         VStack(alignment: compact ? .leading : .center,
@@ -701,11 +754,15 @@ struct FocusHero: View {
                         .multilineTextAlignment(compact ? .leading : .center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if let meetingLine = store.beforeMeetingSessionLine {
+                    BeforeMeetingSessionLine(line: meetingLine)
+                }
             }
             if compact {
                 EqualWidthRow(spacing: 6.zoomed) {
                     secondaryControls()
                 }
+                extraControls()
             } else {
                 HStack(spacing: Tokens.Space.s) {
                     FocusActionButton(title: primary.title, symbol: primary.symbol, prominent: true) {
@@ -908,7 +965,7 @@ struct FocusHero: View {
     // MARK: - Goal support
 
     @ViewBuilder private var goalSupport: some View {
-        LiveHeroGoalSupport(clock: store.clock, compact: compact)
+        LiveHeroGoalSupport(clock: store.clock, compact: compact, quiet: store.isPastFinishLine)
     }
 
     /// Secondary actions stay explicit beside their buttons because they do
@@ -1257,10 +1314,11 @@ private struct LiveHeroThreadSummary: View {
 private struct LiveHeroGoalSupport: View {
     @ObservedObject var clock: SessionClockModel
     let compact: Bool
+    var quiet = false
 
     var body: some View {
         if compact {
-            let presentation = CompactGoalPresentation(clock.goal)
+            let presentation = CompactGoalPresentation(clock.goal, quiet: quiet)
             // Whichever of the three fits: the full line, the line without
             // "Today", the bare figures. Each is true; none of them is an
             // ellipsis where the pace should be.
@@ -1283,14 +1341,16 @@ private struct LiveHeroGoalSupport: View {
                          label: DurationText.percent(min(clock.goal.share, 9.99)),
                          isMet: clock.goal.isMet)
                 VStack(alignment: .leading, spacing: 2.zoomed) {
-                    let presentation = CompactGoalPresentation(clock.goal)
+                    let presentation = CompactGoalPresentation(clock.goal, quiet: quiet)
                     Text(durations: "Today · \(presentation.achieved) of \(presentation.target)")
                         .font(Tokens.Typography.body.monospacedDigit())
-                    Text(durations: presentation.paceLine)
-                        .font(Tokens.Typography.body)
-                        .foregroundStyle(clock.goal.isMet
-                                         ? AnyShapeStyle(StoryStyle.successInk)
-                                         : AnyShapeStyle(StoryStyle.supportingInk))
+                    if !presentation.paceLine.isEmpty {
+                        Text(durations: presentation.paceLine)
+                            .font(Tokens.Typography.body)
+                            .foregroundStyle(clock.goal.isMet
+                                             ? AnyShapeStyle(StoryStyle.successInk)
+                                             : AnyShapeStyle(StoryStyle.supportingInk))
+                    }
                 }
             }
             .frame(maxWidth: 360.zoomed, alignment: .center)

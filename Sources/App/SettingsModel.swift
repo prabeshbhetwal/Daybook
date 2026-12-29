@@ -69,7 +69,9 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
     case handOffLock
     case streakMinimum
     case minimumSession
+    case finishLine
     case defaultCategory
+    case useCalendar
     case openAtLogin
     case menuBarTime
     case menuBarIcon
@@ -153,7 +155,9 @@ enum SettingsControlKey: String, CaseIterable, Hashable {
         case .handOffLock: return \SettingsModel.handOffSurvivesScreenLock
         case .streakMinimum: return \SettingsModel.streakMinimum
         case .minimumSession: return \SettingsModel.minimumRecordedSession
+        case .finishLine: return \SettingsModel.finishLineEnabled
         case .defaultCategory: return \SettingsModel.defaultWorkType
+        case .useCalendar: return \SettingsModel.useCalendar
         case .openAtLogin: return \SettingsModel.opensAtLogin
         case .menuBarTime: return \SettingsModel.menuBarShowsTime
         case .menuBarIcon: return \SettingsModel.showsMenuBarIcon
@@ -461,6 +465,7 @@ struct SettingsPrivacyDisclosure {
                 items: PrivacyWords.leaving.map { Item(id: $0.id, lead: $0.lead, text: $0.text) }
             )
         )
+        result.append(calendarSection)
         #if !MAS_BUILD
         result.append(contentsOf: [
             Section(
@@ -613,6 +618,9 @@ final class SettingsModel: ObservableObject {
     /// Wired by the app coordinator; empty when Settings runs standalone.
     var readAppCategorySuggestions: () -> [AppCategorySuggestion] = { [] }
     var appCategorySuggestions: [AppCategorySuggestion] { readAppCategorySuggestions() }
+    /// Notified when Use my calendar or calendar filters change so CalendarAccess
+    /// starts/stops observing and refreshes Focus without a timer.
+    var onCalendarChanged: ((Bool) -> Void)?
 
     init(store: PersistenceStore,
          isTrackingEnabled: Bool,
@@ -739,6 +747,31 @@ final class SettingsModel: ObservableObject {
     var dailyGoal: TimeInterval {
         get { store.dailyGoal }
         set { write { store.dailyGoal = newValue } }
+    }
+
+    var useCalendar: Bool {
+        get { store.useCalendar }
+        set {
+            write { store.useCalendar = newValue }
+            onCalendarChanged?(newValue)
+        }
+    }
+
+    var excludedCalendarIDs: Set<String> {
+        get { store.excludedCalendarIDs }
+        set {
+            write { store.excludedCalendarIDs = newValue }
+        }
+    }
+
+    func isCalendarIncluded(_ id: String) -> Bool {
+        !store.excludedCalendarIDs.contains(id)
+    }
+
+    func setCalendarIncluded(_ included: Bool, id: String) {
+        var excluded = store.excludedCalendarIDs
+        if included { excluded.remove(id) } else { excluded.insert(id) }
+        excludedCalendarIDs = excluded
     }
 
     var autoSessionsEnabled: Bool {
@@ -1180,13 +1213,21 @@ final class SettingsModel: ObservableObject {
     /// The coordinator's hot key takes the chord; false when macOS refused it.
     var applyGlobalShortcut: ((GlobalShortcut?) -> Bool)?
 
+    /// Registration status for the optional "Open the agent that needs you" shortcut.
+    @Published var openWaitingAgentShortcutStatus: HotKeyMonitor.Status = .off
+    /// Why the last recorded waiting-agent chord was refused, until one is taken.
+    @Published var openWaitingAgentShortcutMessage: String?
+    /// The coordinator's waiting-agent hot key takes the chord; false when macOS refused it.
+    var applyOpenWaitingAgentShortcut: ((GlobalShortcut?) -> Bool)?
+
     var globalShortcut: GlobalShortcut? { store.globalShortcut }
 
     /// Records a chord, or nil to turn the shortcut off. A chord that could
-    /// not be global is refused here; one another app holds is refused by
-    /// macOS through `applyGlobalShortcut`, and the one held is kept.
+    /// not be global or conflicts with another global action is refused here;
+    /// one another app holds is refused by macOS through `applyGlobalShortcut`,
+    /// and the one held is kept.
     func setGlobalShortcut(_ shortcut: GlobalShortcut?) {
-        if let shortcut, let reason = GlobalShortcut.refusal(modifiers: shortcut.modifiers) {
+        if let shortcut, let reason = refusal(of: shortcut, for: .session) {
             globalShortcutMessage = reason
             return
         }
@@ -1198,6 +1239,30 @@ final class SettingsModel: ObservableObject {
         if shortcut == nil { _ = applyGlobalShortcut?(nil) }
         globalShortcutMessage = nil
         write { store.globalShortcut = shortcut }
+    }
+
+    /// Whether the optional Park global shortcut is active.
+    @Published var parkGlobalShortcutStatus: HotKeyMonitor.Status = .off
+    @Published var parkGlobalShortcutMessage: String?
+    var applyParkGlobalShortcut: ((GlobalShortcut?) -> Bool)?
+
+    var parkGlobalShortcut: GlobalShortcut? { store.parkGlobalShortcut }
+
+    /// Records an optional global shortcut for parking running work, or nil
+    /// to turn it off. Unset by default.
+    func setParkGlobalShortcut(_ shortcut: GlobalShortcut?) {
+        if let shortcut, let reason = refusal(of: shortcut, for: .park) {
+            parkGlobalShortcutMessage = reason
+            return
+        }
+        if let shortcut, let apply = applyParkGlobalShortcut, !apply(shortcut) {
+            let kept = store.parkGlobalShortcut.map { "\($0.glyphs) is kept." } ?? "The shortcut stays off."
+            parkGlobalShortcutMessage = "\(shortcut.glyphs) is taken by another app. \(kept)"
+            return
+        }
+        if shortcut == nil { _ = applyParkGlobalShortcut?(nil) }
+        parkGlobalShortcutMessage = nil
+        write { store.parkGlobalShortcut = shortcut }
     }
 
     /// Registered, but macOS will not open the app at login until the user

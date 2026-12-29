@@ -4,9 +4,13 @@ import SwiftUI
 /// Neither showing a reminder nor entering the editor touches the Start field.
 struct FocusNextSteps: View {
     @ObservedObject var store: SessionStore
+    let surface: ParkCaptureSurface
     let compact: Bool
 
     var body: some View {
+        if store.isIdle, !store.automationWaits, !store.visibleParkedWork(on: surface).isEmpty {
+            ParkedWorkCard(store: store, surface: surface, compact: compact)
+        }
         if let record = store.nextStepPrompt {
             NextStepControl(store: store, recordID: record.id, title: record.workType.sessionTitle(named: record.name),
                             prompt: true, compact: compact)
@@ -65,18 +69,31 @@ struct NextStepControl: View {
                 let layout = compact
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: Tokens.Space.xs))
                     : AnyLayout(HStackLayout(spacing: Tokens.Space.m))
+                let prefix = step.isParked ? "Parked" : "Next step"
                 let state = step.completedAt != nil ? " · Completed" : step.dismissed ? " · Dismissed" : ""
+                let fitReason = offer.flatMap {
+                    BeforeMeetingPresentation.nextStepFitReason(card: store.beforeMeetingCard, featured: $0)
+                }
                 layout {
                     VStack(alignment: .leading, spacing: 2.zoomed) {
-                        Text(verbatim: "Next step · \(title)\(state)")
-                            .font(Tokens.Typography.label)
-                            .foregroundStyle(StoryStyle.supportingInk)
-                            .lineLimit(1)
-                        Text(verbatim: step.text)
-                            .font(Tokens.Typography.body)
-                            .lineLimit(isSession ? nil : 2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .privacySensitive()
+                        HStack(spacing: 0) {
+                            Text(verbatim: "\(prefix) · \(title)\(state)")
+                                .lineLimit(1)
+                            if let fitReason {
+                                Text(verbatim: " · \(fitReason)")
+                                    .fixedSize()
+                            }
+                        }
+                        .font(Tokens.Typography.label)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .accessibilityElement(children: .combine)
+                        if step.hasText {
+                            Text(verbatim: step.text)
+                                .font(Tokens.Typography.body)
+                                .lineLimit(isSession ? nil : 2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .privacySensitive()
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     ChipFlow(spacing: Tokens.Space.m) {

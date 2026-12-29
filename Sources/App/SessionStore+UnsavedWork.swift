@@ -20,11 +20,14 @@ struct QuitNoteSaveFailure: Equatable {
     let usageSaveFailed: Bool
     /// How many of `failedCount` are next steps rather than session notes.
     let failedNextSteps: Int
+    /// How many of `failedCount` are "First thing tomorrow" reminders.
+    let failedReminders: Int
 
     init(failedCount: Int = 0, firstError: String? = nil, usageSaveFailed: Bool = false,
-         failedNextSteps: Int = 0) {
+         failedNextSteps: Int = 0, failedReminders: Int = 0) {
         self.failedCount = failedCount
         self.failedNextSteps = failedNextSteps
+        self.failedReminders = failedReminders
         self.firstError = firstError
         self.usageSaveFailed = usageSaveFailed
     }
@@ -81,16 +84,25 @@ enum QuitTerminationGuard {
     static func alertCopy(for failure: QuitNoteSaveFailure) -> (title: String, message: String) {
         let hasNoteFailures = failure.failedCount > 0
         let steps = failure.failedNextSteps
-        let text = steps == 0 ? "note text" : "text"
+        let reminders = failure.failedReminders
+        let text = steps == 0 && reminders == 0 ? "note text" : "text"
         let subject: String
         if failure.failedCount == 1 {
-            subject = steps == 1 ? "Your next step" : "Your session note"
-        } else if steps == 0 {
+            if reminders == 1 {
+                subject = "Your first thing tomorrow reminder"
+            } else {
+                subject = steps == 1 ? "Your next step" : "Your session note"
+            }
+        } else if steps == 0 && reminders == 0 {
             subject = "\(failure.failedCount) session notes"
         } else if steps == failure.failedCount {
             subject = "\(failure.failedCount) next steps"
-        } else {
+        } else if reminders == failure.failedCount {
+            subject = "\(failure.failedCount) reminders"
+        } else if reminders == 0 {
             subject = "\(failure.failedCount) notes and next steps"
+        } else {
+            subject = "\(failure.failedCount) unsaved drafts"
         }
         let title: String
         let recovery: String
@@ -160,7 +172,7 @@ enum QuitTerminationGuard {
         quit: MachineEventRecorder.QuitRequest?,
         powerOffAnnounced: Bool = false,
         isInteractive: Bool = isInteractiveSession,
-        saveNotes: () -> (allSaved: Bool, failedCount: Int, firstError: String?, failedNextSteps: Int),
+        saveNotes: () -> (allSaved: Bool, failedCount: Int, firstError: String?, failedNextSteps: Int, failedReminders: Int),
         flushUsage: () -> (saved: Bool, error: String?),
         prompt: ((QuitNoteSaveFailure) -> QuitNoteSaveChoice)? = nil
     ) -> NSApplication.TerminateReply {
@@ -177,7 +189,8 @@ enum QuitTerminationGuard {
                 failedCount: failedNoteCount,
                 firstError: firstError,
                 usageSaveFailed: !usage.saved,
-                failedNextSteps: notes.allSaved ? 0 : notes.failedNextSteps)
+                failedNextSteps: notes.allSaved ? 0 : notes.failedNextSteps,
+                failedReminders: notes.allSaved ? 0 : notes.failedReminders)
         }
 
         guard var failure = attemptPersistence() else {
@@ -215,6 +228,7 @@ extension SessionStore {
         let failedCount: Int
         let firstError: String?
         var failedNextSteps = 0
+        var failedReminders = 0
     }
 
     /// Something a relaunch would lose: a note being written, the away
@@ -234,6 +248,7 @@ extension SessionStore {
         let draftIDs = sessionNoteDrafts.keys.sorted { $0.uuidString < $1.uuidString }
         var failedCount = 0
         var failedNextSteps = 0
+        var failedReminders = 0
         var firstError: String?
         for recordID in draftIDs {
             guard let draft = sessionNoteDrafts[recordID] else { continue }
@@ -266,11 +281,57 @@ extension SessionStore {
                 if firstError == nil { firstError = message }
             }
         }
+        // A half-typed "First thing tomorrow" reminder (or intentional blank
+        // clear) is saved on quit, without replacing a reminder saved for a
+        // later target day.
+        let reminders = inlineDrafts.tomorrowIntentions.sorted { $0.key < $1.key }
+        for (_, draft) in reminders {
+            guard let typed = draft.unsavedText else { continue }
+            guard let target = FinishLine.nextDay(after: draft.reviewedDay, calendar: periodCalendar) else { continue }
+            if let existing = engine.store.firstThingTomorrow, existing.forDay > target {
+                draft.isLoaded = false
+                draft.error = ""
+                continue
+            }
+            if (tomorrowIntentionText(from: draft.reviewedDay) ?? "") == typed {
+                draft.markSaved(typed)
+                continue
+            }
+            switch saveTomorrowIntention(typed, from: draft.reviewedDay) {
+            case .saved:
+                draft.markSaved(typed)
+            case .failed(let message):
+                failedCount += 1
+                failedReminders += 1
+                draft.error = message
+                if firstError == nil { firstError = message }
+            }
+        }
+        if let draft = parkDraft, draft.needsSave {
+            let current = sessionMetadata(for: draft.recordID)?.nextStep
+            let normalized = ParkedWork.normalizedText(draft.text)
+            if current?.parkedAt == draft.parkedAt && current?.text == normalized {
+                closeParkField()
+            } else {
+                switch changeNextStep(.park(draft.text, at: draft.parkedAt),
+                                      for: draft.recordID,
+                                      expecting: draft.original) {
+                case .saved:
+                    closeParkField()
+                case .failed(let message):
+                    failedCount += 1
+                    failedNextSteps += 1
+                    draft.error = message
+                    if firstError == nil { firstError = message }
+                }
+            }
+        }
         return QuitNoteSaveAttempt(
             allSaved: failedCount == 0,
             failedCount: failedCount,
             firstError: firstError,
-            failedNextSteps: failedNextSteps)
+            failedNextSteps: failedNextSteps,
+            failedReminders: failedReminders)
     }
 
     /// Flushes pending usage closes and checkpoints the live stretch before
@@ -305,7 +366,8 @@ extension SessionStore {
             isInteractive: isInteractive,
             saveNotes: {
                 let attempt = self.saveNoteDraftsForQuit()
-                return (attempt.allSaved, attempt.failedCount, attempt.firstError, attempt.failedNextSteps)
+                return (attempt.allSaved, attempt.failedCount, attempt.firstError,
+                        attempt.failedNextSteps, attempt.failedReminders)
             },
             flushUsage: {
                 let saved = self.flushUsageBeforeQuit(tracker: activeTracker)

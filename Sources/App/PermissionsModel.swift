@@ -22,6 +22,8 @@ final class PermissionsModel: ObservableObject {
     private let requestSpeech: (@escaping () -> Void) -> Void
     private let checkLoginItem: () -> PermissionStatus
     private let registerLoginItem: () -> Void
+    private let checkCalendar: () -> PermissionStatus
+    private let isCalendarEnabled: () -> Bool
     private let checkSiteSignalState: () -> SiteSignalState
     private let isMouseConnected: () -> Bool
     private let isHapticsEnabled: () -> Bool
@@ -39,6 +41,8 @@ final class PermissionsModel: ObservableObject {
         requestSpeech: @escaping (@escaping () -> Void) -> Void,
         checkLoginItem: @escaping () -> PermissionStatus,
         registerLoginItem: @escaping () -> Void,
+        checkCalendar: @escaping () -> PermissionStatus = { .notEnabled },
+        isCalendarEnabled: @escaping () -> Bool = { false },
         checkSiteSignalState: @escaping () -> SiteSignalState = { .unavailable },
         isMouseConnected: @escaping () -> Bool,
         isHapticsEnabled: @escaping () -> Bool,
@@ -55,6 +59,8 @@ final class PermissionsModel: ObservableObject {
         self.requestSpeech = requestSpeech
         self.checkLoginItem = checkLoginItem
         self.registerLoginItem = registerLoginItem
+        self.checkCalendar = checkCalendar
+        self.isCalendarEnabled = isCalendarEnabled
         self.checkSiteSignalState = checkSiteSignalState
         self.isMouseConnected = isMouseConnected
         self.isHapticsEnabled = isHapticsEnabled
@@ -87,7 +93,9 @@ final class PermissionsModel: ObservableObject {
     static func live(haptics: HapticPlayer,
                      isHapticsEnabled: @escaping () -> Bool,
                      enableHaptics: @escaping () -> Void,
-                     siteSignalState: @escaping () -> SiteSignalState = { .unavailable }) -> PermissionsModel {
+                     siteSignalState: @escaping () -> SiteSignalState = { .unavailable },
+                     calendarStatus: @escaping () -> PermissionStatus = { .notEnabled },
+                     isCalendarEnabled: @escaping () -> Bool = { false }) -> PermissionsModel {
         #if MAS_BUILD
         let checkInput: () -> PermissionStatus = { .notRequested }
         let requestInput: () -> Bool = { false }
@@ -140,6 +148,8 @@ final class PermissionsModel: ObservableObject {
                 do { try SMAppService.mainApp.register() }
                 catch { Diagnostics.log("login item registration failed: \(error.localizedDescription)", level: .info) }
             },
+            checkCalendar: calendarStatus,
+            isCalendarEnabled: isCalendarEnabled,
             checkSiteSignalState: siteSignalState,
             isMouseConnected: checkMouse,
             isHapticsEnabled: isHapticsEnabled,
@@ -180,8 +190,14 @@ final class PermissionsModel: ObservableObject {
         #endif
     }
 
+    var calendarNeedsAttention: Bool {
+        DaybookPermissions.calendarNeedsAttention(
+            calendarEnabled: isCalendarEnabled(),
+            status: status(for: .calendar))
+    }
+
     var needsAttention: Bool {
-        inputMonitoringNeedsAttention || accessibilityNeedsAttention
+        inputMonitoringNeedsAttention || accessibilityNeedsAttention || calendarNeedsAttention
     }
 
     var showsInputMonitoringFixGuide: Bool {
@@ -208,7 +224,8 @@ final class PermissionsModel: ObservableObject {
             hapticsEnabled: isHapticsEnabled(),
             mouseConnected: mxMaster4Connected,
             mouseBlocked: mouseVerifyResult?.isPermissionBlocked == true,
-            siteSignalState: siteSignalState)
+            siteSignalState: siteSignalState,
+            calendarEnabled: isCalendarEnabled())
     }
 
     /// Reads every permission status without prompting. Called on appear and
@@ -219,6 +236,7 @@ final class PermissionsModel: ObservableObject {
         #if MAS_BUILD
         siteSignalState = .unavailable
         statuses = [
+            .calendar: checkCalendar(),
             .microphone: checkMicrophone(),
             .speechRecognition: checkSpeech(),
             .loginItem: checkLoginItem()
@@ -237,6 +255,7 @@ final class PermissionsModel: ObservableObject {
         statuses = [
             .inputMonitoring: mouseVerifyResult == .notPermitted ? .denied : probedInput,
             .accessibility: accessibilityStatus,
+            .calendar: checkCalendar(),
             .microphone: checkMicrophone(),
             .speechRecognition: checkSpeech(),
             .loginItem: checkLoginItem()
@@ -268,6 +287,14 @@ final class PermissionsModel: ObservableObject {
                 openSettings(for: .accessibility)
             }
         #endif
+        case .calendar:
+            // Never prompt for calendar access here; opt-in goes through
+            // Settings › Sessions & Goals › Calendar. Only open System Settings
+            // when access was refused or revoked.
+            refresh()
+            if status(for: .calendar).needsSystemSettings {
+                openSettings(for: .calendar)
+            }
         case .microphone:
             if checkMicrophone() == .notRequested {
                 requestMicrophone { [weak self] in self?.refresh() }

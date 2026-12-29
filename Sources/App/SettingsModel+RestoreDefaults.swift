@@ -19,6 +19,8 @@ extension SettingsModel {
             skippedConfirmations = []
 
         case .keyboard:
+            setParkGlobalShortcut(nil)
+            setOpenWaitingAgentShortcut(nil)
             setGlobalShortcut(.standard)
             resetAllAppShortcuts()
 
@@ -36,6 +38,9 @@ extension SettingsModel {
             defaultWorkType = .deepWork
             suggestionWindowDays = 30
             minimumRecordedSession = FocusConstants.minimumRecordedSession
+            finishLineEnabled = false
+            useCalendar = false
+            excludedCalendarIDs = []
 
         case .automatic:
             autoSessionsEnabled = true

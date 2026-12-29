@@ -54,6 +54,7 @@ final class SessionCommandState: ObservableObject {
         let mode: FocusSurfaceMode
         let isAway: Bool
         let isHandedOff: Bool
+        let canPark: Bool
         /// The hero's own question: is a Take a break control shown?
         let offersTakeBreak: Bool
         /// The reminder waiting for an answer, for its Later and Skip.
@@ -62,18 +63,27 @@ final class SessionCommandState: ObservableObject {
         let isPomodoroPaused: Bool
         let canStartPomodoro: Bool
         let canPausePomodoro: Bool
+        let canFinishDayEarly: Bool
+        let waitingAgentAction: NamedWaitingAgentAction?
 
         init(_ store: SessionStore) {
             let composition = store.focusSurfaceComposition
             mode = composition.mode
             isAway = store.isAway
             isHandedOff = store.isHandedOff
+            canPark = store.canPark
             offersTakeBreak = composition.offersTakeBreak
             pendingBreak = store.pendingBreakPrompt
             isPomodoroActive = store.isPomodoroActive
             isPomodoroPaused = store.activePomodoro?.isPaused == true
             canStartPomodoro = store.canStartPomodoro
             canPausePomodoro = store.canTogglePausePomodoro
+            canFinishDayEarly = store.canFinishEarlyToday
+            #if MAS_BUILD
+            waitingAgentAction = nil
+            #else
+            waitingAgentAction = store.primaryNamedWaitingAgentAction
+            #endif
         }
 
         /// The item is enabled exactly where the hero shows its button, and
@@ -113,6 +123,7 @@ final class SessionCommandState: ObservableObject {
 struct SessionCommands: Commands {
     let store: SessionStore
     @ObservedObject var state: SessionCommandState
+    var onOpenWaitingAgent: (NamedWaitingAgentAction) -> Void = { _ in }
     @ObservedObject private var shortcuts = AppShortcutCatalog.shared
 
     private var mode: FocusSurfaceMode { state.snapshot.mode }
@@ -130,6 +141,8 @@ struct SessionCommands: Commands {
             Button("Step Away") { store.markAway() }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .stepAway))
                 .disabled(mode != .running || state.snapshot.isHandedOff)
+            Button("Park") { store.parkRunningWork(on: .focus) }
+                .disabled(!state.snapshot.canPark)
             // One item, like Pause and Resume: it ends the break it started.
             Button(isOnBreak ? "End Break" : "Take a Break") {
                 if store.isOnBreak { store.endBreak() } else { store.startBreak() }
@@ -163,6 +176,15 @@ struct SessionCommands: Commands {
             Button("Stop") { store.stop() }
                 .optionalKeyboardShortcut(shortcuts.swiftUIShortcut(for: .stopSession))
                 .disabled(!isLive && !isOnBreak)
+            Divider()
+            Button("Finish Day") { store.finishDayEarly() }
+                .disabled(!state.snapshot.canFinishDayEarly)
+            #if !MAS_BUILD
+            if let action = state.snapshot.waitingAgentAction, let openTitle = action.buttonTitle {
+                Divider()
+                Button(openTitle) { onOpenWaitingAgent(action) }
+            }
+            #endif
         }
     }
 

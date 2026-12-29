@@ -706,7 +706,7 @@ extension SessionStore {
             return reclassifyLegacyBreak(recordID: record.id, decision: decision, focusTargetID: target?.id,
                                         expectedRecord: record, expectedTarget: target)
         case .split, .merge: return retryRestructure(retry)
-        case .ending, .discarding, .longAway:
+        case .ending, .parking, .discarding, .longAway:
             return retryCurrentTerminalIntent(retry) ?? false
         }
     }
@@ -720,6 +720,15 @@ extension SessionStore {
             }
             stop()
             return engine.state == .idle && engine.awayDecisionError == nil
+        case .parking(let thread, let start, let surface):
+            guard engine.state != .idle, engine.activeThreadID == thread, engine.sessionStartDate == start else {
+                publishCorrectionError("That retry belongs to an earlier session. Current work was kept. Use the retry shown now.")
+                return false
+            }
+            // Retry is pressed inside Daybook, where the shortcut's floating
+            // panel is not on screen, so the note field opens in Focus instead.
+            guard case .parked = parkRunningWork(on: surface == .panel ? .focus : surface) else { return false }
+            return engine.awayDecisionError == nil
         case .discarding(let thread, let start, let resumeTracking):
             guard engine.state != .idle, engine.activeThreadID == thread, engine.sessionStartDate == start else {
                 publishCorrectionError("That retry belongs to an earlier automatic session. Current work was kept. Use the retry shown now.")

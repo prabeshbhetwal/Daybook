@@ -92,6 +92,12 @@ extension SessionStore {
         if engine.state == .paused(reason: .idle) || engine.state == .paused(reason: .watching) { return true }
         // An app waiting for a person is delivered only by a sample.
         if pendingWakeActivation != nil { return true }
+        // A configured finish line with focus today still needs a heartbeat so
+        // crossing it while idle delivers the calm moment even with recording off.
+        if awaitsFinishLineMoment { return true }
+        // A nearby meeting keeps Focus counting down and clearing on time even
+        // when app recording is off, only while the calendar option is on.
+        if needsBeforeMeetingTicker { return true }
         return engine.state != .idle && !engine.state.isPaused
     }
 
@@ -146,6 +152,7 @@ extension SessionStore {
             // A rename in the session's card claims it; the Name row it left
             // open has nothing left to ask, and must not hold an update.
             if isNamingAutomaticSession && !isAutoSession { isNamingAutomaticSession = false }
+            closeEmptyParkFieldIfSessionStarted()
             automaticActivityRecord = engine.activeAutomaticAction.map {
                 AutomaticActivityRecord(action: $0, resultingRecordID: engine.activeRecordID)
             }
@@ -157,6 +164,7 @@ extension SessionStore {
             } else { reviewRefreshPending = true }
             if insightsVisible { refreshInsights() } else { insightsRefreshPending = true }
             refreshBreak()
+            refreshBeforeMeeting(at: moment)
             updateTicker()
             // The launch sweep first, so a record at the edge of the 90 days is written before its beats go.
             writeActivitySnapshotsAfterStop()
@@ -203,6 +211,12 @@ extension SessionStore {
         if clock.isT3Working != isT3Working { clock.isT3Working = isT3Working }
         publish(\.isHandedOff, engine.isHandedOff)
         publish(\.offersHandOff, engine.store.offersHandOff)
+        publish(\.isPastFinishLine, isAfterFinishLine(at: moment))
+        publish(\.canFinishEarlyToday, FinishLine.canFinishEarly(
+            finishMinute: engine.store.finishLineMinute,
+            at: moment,
+            calendar: periodCalendar,
+            finishedEarlyDay: engine.store.finishLineEarlyDay))
         publish(\.threadElapsed, engine.state == .idle ? 0 : threadBaseSeconds + stretchToday)
         publish(\.todayTotal, engine.todayTotal)
         publish(\.sessionsToday, engine.sessionsToday)
@@ -279,7 +293,8 @@ extension SessionStore {
             let frame = liveFrame(at: moment)
             let minute = Calendar.current.dateInterval(of: .minute, for: moment)?.start
             let minuteChanged = minute != cachedTypicalMinute
-            guard frame != lastLiveFrame || minuteChanged else { return }
+            let beforeMeetingBoundary = beforeMeetingCrossedBoundary(at: moment)
+            guard frame != lastLiveFrame || minuteChanged || beforeMeetingBoundary else { return }
             if frame.day != lastLiveFrame?.day { refreshThread() }
             if minuteChanged { refreshTypical(at: moment) }
             refreshLiveFigures(at: moment)
@@ -304,8 +319,12 @@ extension SessionStore {
                 reviewLiveTailRefreshPending = true
             }
             if minuteChanged && hasLiveTail { liveMinuteTick &+= 1 }
+            if minuteChanged || beforeMeetingBoundary {
+                refreshBeforeMeeting(at: moment)
+                updateTicker()
+            }
             if minuteChanged {
-                if dashboardVisible { clock.storyMinute = minute }
+                if dashboardVisible || !parkedWork.isEmpty { clock.storyMinute = minute }
                 if insightsVisible { refreshInsights() }
                 else if hasLiveTail { insightsRefreshPending = true }
             }

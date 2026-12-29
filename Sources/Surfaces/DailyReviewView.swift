@@ -11,6 +11,7 @@ struct DailyReviewView: View {
     @FocusState private var renameFocused: Bool
     @FocusState private var accomplishmentFocused: Bool
     @FocusState private var editAccomplishmentFocused: Bool
+    @FocusState private var tomorrowFocused: Bool
     @State private var renaming: DaySession?
     @State private var renameDraft = ""
     @State private var renameError = ""
@@ -19,10 +20,18 @@ struct DailyReviewView: View {
     @State private var accomplishmentError = ""
     @State private var editingAccomplishment: DayReviewAccomplishment?
     @State private var editedTitle = ""
+    /// Pinned when Day Review opens so crossing midnight keeps the review and
+    /// its "First thing tomorrow" draft tied to the reviewed day.
+    @State private var pinnedDay: Date?
+    @State private var openedOnCurrentDay: Bool?
     @State private var stepError = ""
 
     var body: some View {
-        let review = store.dailyReviewSnapshot(on: date)
+        let calendar = store.periodCalendar
+        let effectiveDay = pinnedDay ?? calendar.startOfDay(for: date ?? store.now())
+        let review = store.dailyReviewSnapshot(on: effectiveDay)
+        let isOpenedCurrent = openedOnCurrentDay ?? review.dayIsCurrent
+        let showsTomorrow = store.showsTomorrowIntention(for: review.day, openedOnCurrentDay: isOpenedCurrent)
         ScrollView {
             VStack(alignment: .leading, spacing: Tokens.Space.m) {
                 header(review)
@@ -30,10 +39,11 @@ struct DailyReviewView: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: Tokens.Space.xl) {
                         rhythmColumn(review).frame(minWidth: 290.zoomed, maxWidth: .infinity, alignment: .topLeading)
-                        rightColumn(review).frame(minWidth: 290.zoomed, maxWidth: .infinity, alignment: .topLeading)
+                        rightColumn(review, showsTomorrow: showsTomorrow).frame(minWidth: 290.zoomed, maxWidth: .infinity, alignment: .topLeading)
                     }
                     VStack(alignment: .leading, spacing: Tokens.Space.xl) {
                         rhythmColumn(review)
+                        if showsTomorrow { tomorrowCard(review) }
                         if review.agents.agents > 0 { agentCard(review.agents) }
                         workCard(review)
                         stillOpen(review)
@@ -48,7 +58,14 @@ struct DailyReviewView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Day Review")
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button("Finish", action: onFinish)
+            Button("Finish") {
+                if showsTomorrow {
+                    let draft = store.inlineDrafts.tomorrowIntention(for: review.day, calendar: store.periodCalendar)
+                    let saved = store.tomorrowIntentionText(from: review.day) ?? ""
+                    guard store.commitTomorrowIntentionDraft(draft, saved: saved) else { return }
+                }
+                onFinish()
+            }
                 .buttonStyle(StoryActionStyle(tint: StoryStyle.action))
                 .focused($finishFocused)
                 .help("Close Day Review")
@@ -57,7 +74,18 @@ struct DailyReviewView: View {
                 .padding(.vertical, Tokens.Space.s)
                 .background(StoryStyle.canvas)
         }
-        .onAppear { finishFocused = true }
+        .onAppear {
+            finishFocused = true
+            if pinnedDay == nil {
+                pinnedDay = review.day
+                openedOnCurrentDay = review.dayIsCurrent
+            }
+        }
+        .onChange(of: date) { _, newDate in
+            let nextDay = store.periodCalendar.startOfDay(for: newDate ?? store.now())
+            pinnedDay = nextDay
+            openedOnCurrentDay = store.periodCalendar.isDate(nextDay, inSameDayAs: store.now())
+        }
         .transformPreference(OpenInlineFormKey.self) { form in
             if renaming != nil && form == nil {
                 form = OpenInlineForm(name: "Rename session") {
@@ -70,6 +98,14 @@ struct DailyReviewView: View {
                 form = OpenInlineForm(name: "Accomplishment") {
                     accomplishment = ""
                     accomplishmentError = ""
+                }
+            } else if tomorrowFocused && showsTomorrow && form == nil {
+                let draft = store.inlineDrafts.tomorrowIntention(for: review.day, calendar: store.periodCalendar)
+                let saved = store.tomorrowIntentionText(from: review.day) ?? ""
+                if draft.isDirty {
+                    form = OpenInlineForm(name: "First thing tomorrow") {
+                        draft.resetToSaved(saved)
+                    }
                 }
             }
         }
@@ -95,13 +131,20 @@ struct DailyReviewView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func rightColumn(_ review: DailyReviewSnapshot) -> some View {
+    private func rightColumn(_ review: DailyReviewSnapshot, showsTomorrow: Bool) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.m) {
+            if showsTomorrow { tomorrowCard(review) }
             workCard(review)
             if review.agents.agents > 0 { agentCard(review.agents) }
             stillOpen(review)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func tomorrowCard(_ review: DailyReviewSnapshot) -> some View {
+        let draft = store.inlineDrafts.tomorrowIntention(for: review.day, calendar: store.periodCalendar)
+        let saved = store.tomorrowIntentionText(from: review.day) ?? ""
+        return TomorrowIntentionTile(store: store, draft: draft, saved: saved, focused: $tomorrowFocused)
     }
 
     private func workCard(_ review: DailyReviewSnapshot) -> some View {
@@ -399,7 +442,7 @@ struct DailyReviewView: View {
     private func commitRename(_ session: DaySession) {
         guard let original = renaming, original.threadID == session.threadID,
               original.recordIDs == session.recordIDs,
-              store.dailyReviewSnapshot(on: date).unanswered.contains(where: { $0.link == .rename(original) }) else {
+              store.dailyReviewSnapshot(on: pinnedDay ?? date).unanswered.contains(where: { $0.link == .rename(original) }) else {
             renameError = "The session changed while you were editing. Check its stretches before renaming it."
             return
         }
@@ -455,4 +498,60 @@ struct DailyReviewView: View {
         DispatchQueue.main.async { renameFocused = true }
     }
 
+}
+
+/// Observes the store-owned `TomorrowIntentionDraft` so typing, Save, Finish
+/// validation errors, and midnight pinning all stay reactive and consistent.
+private struct TomorrowIntentionTile: View {
+    @ObservedObject var store: SessionStore
+    @ObservedObject var draft: TomorrowIntentionDraft
+    let saved: String
+    var focused: FocusState<Bool>.Binding
+
+    var body: some View {
+        let current = draft.isLoaded ? draft.text : saved
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        let textBinding = Binding<String>(
+            get: { draft.isLoaded ? draft.text : saved },
+            set: { draft.edit($0, in: store) }
+        )
+        return StoryTile(title: "First thing tomorrow", trailing: nil) {
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
+                TextField("First thing tomorrow", text: textBinding)
+                    .textFieldStyle(.roundedBorder)
+                    .font(Tokens.Typography.control)
+                    .focused(focused)
+                    .onSubmit(commit)
+                    .submitScope()
+                    .privacySensitive()
+                    .accessibilityLabel("First thing tomorrow")
+                Button("Save", action: commit)
+                    .buttonStyle(StoryLinkStyle())
+                    .accessibilityLabel("Save first thing tomorrow")
+                    .disabled(trimmed == saved)
+            }
+            if !draft.error.isEmpty {
+                Text(draft.error)
+                    .font(Tokens.Typography.body)
+                    .foregroundStyle(Tokens.Colour.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if draft.savedNotice {
+                Text(trimmed.isEmpty ? "Cleared." : "Saved for tomorrow morning.")
+                    .font(Tokens.Typography.caption)
+                    .foregroundStyle(StoryStyle.supportingInk)
+            }
+        }
+        .onAppear { draft.syncIfClean(saved: saved) }
+        // A reminder used or dismissed elsewhere leaves an unedited field empty,
+        // so Save cannot claim to have saved it again.
+        .onChange(of: saved) { _, now in draft.syncIfClean(saved: now) }
+    }
+
+    private func commit() {
+        if store.commitTomorrowIntentionDraft(draft, saved: saved) {
+            Announcement.post(draft.trimmedText.isEmpty
+                ? "Cleared first thing tomorrow"
+                : "Saved for tomorrow morning")
+        }
+    }
 }

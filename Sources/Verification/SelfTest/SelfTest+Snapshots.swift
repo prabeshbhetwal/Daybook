@@ -44,7 +44,7 @@ extension SelfTest {
             var problems: [String] = []
             let required: [SnapshotScenario] = [
                 .focusFirstRun, .focusRunning, .focusPaused, .focusAwaitingDecision,
-                .focusSaveFailure, .focusAutomatic, .focusOnBreak, .focusAgentLane,
+                .focusSaveFailure, .focusAutomatic, .focusOnBreak, .focusAgentLane, .focusWaitingAgents,
                 .todayHistory, .todayHistoryExpanded,
                 .reviewHistorySelection, .historySession, .historySearch, .historyApp, .historySparse,
                 .historyFrontMonths, .historyFrontYears, .historyFrontMonth,
@@ -67,7 +67,10 @@ extension SelfTest {
                 .syncAndSharing, .storyArrangeCards, .storyBriefing, .workPatternsEmpty, .historyRail,
                 .storyArrangeHeld, .storyGoalDetail, .storyAppDetail,
                 .storyDayMidday, .storyDayEvening, .dailyReviewPast, .dailyReviewSparse, .dailyReviewNarrow,
-                .projectHistoryDetail, .projectsEmpty, .projectSuggestions, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty
+                .projectHistoryDetail, .projectsEmpty, .projectSuggestions, .agentHistoryWeek, .agentHistoryQuarter, .agentHistoryEmpty,
+                .finishLineRibbon, .finishLineQuiet, .finishLineMoment, .finishLineReview, .finishLineMorning,
+                .focusParking, .focusParked, .focusParkedMultiple,
+                .beforeMeetingSuggestion, .beforeMeetingFreeTimeOnly, .beforeMeetingRunningSoon, .beforeMeetingSettingsDenied
             ]
 
             expect(SnapshotScenario.allCases == required,
@@ -107,7 +110,7 @@ extension SelfTest {
 
             let compactScenarios: Set<SnapshotScenario> = [
                 .awayQuick, .awayFull, .awayQuickFailure, .awayFullFailure, .rewardEarned, .awardsOpened, .settingsHelp, .storyPhases,
-                .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow
+                .storyOrigin, .storySplit, .storyAI, .dailyReviewNarrow, .finishLineMoment
             ]
             let shellScenarios = required.filter { !compactScenarios.contains($0) }
             for scenario in shellScenarios {

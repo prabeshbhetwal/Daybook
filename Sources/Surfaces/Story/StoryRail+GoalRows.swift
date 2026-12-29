@@ -17,9 +17,16 @@ extension StoryRail {
     func goalTargetRow(symbol: String, tint: Color, name: String, goal: TimeInterval,
                        achieved: TimeInterval, help: String) -> some View {
         let share = goal > 0 ? min(1, achieved / goal) : 0
-        let detail = isShowingToday
-            ? DailyGoalList.targetDetail(achieved: achieved, goal: goal, isRecording: store.isTrackingEnabled)
-            : nil
+        let detail: String?
+        if isShowingToday {
+            if store.isPastFinishLine {
+                detail = store.isTrackingEnabled || share >= 1 ? nil : "App recording is off"
+            } else {
+                detail = DailyGoalList.targetDetail(achieved: achieved, goal: goal, isRecording: store.isTrackingEnabled)
+            }
+        } else {
+            detail = nil
+        }
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             HStack(spacing: Tokens.Space.xs) {
                 Image(systemName: symbol)

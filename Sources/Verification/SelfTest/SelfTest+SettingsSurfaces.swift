@@ -114,7 +114,7 @@ extension SelfTest {
             .activityRuleAutomation, .activityRules,
             .automaticSessions, .guessUnassignedApps, .automaticStartDwell, .automaticQuietReading, .automaticGap, .rewards, .haptics, .hapticStrength, .hapticStyle, .hapticDuration, .appleIntelligence, .sessionsPerApp,
             .usageRecording, .appearance, .density, .zoom, .timelineLabels, .entryDetails,
-            .idlePause, .streakMinimum, .minimumSession, .defaultCategory,
+            .idlePause, .streakMinimum, .minimumSession, .finishLine, .defaultCategory, .useCalendar,
             .openAtLogin, .menuBarTime, .menuBarIcon, .dockIcon, .railApps, .paceWindow, .suggestionWindow, .quietFold, .looseGapBridge,
             .confirmations, .backupSchedule, .backupRetention, .backupDestination,
             .agentQuiet, .agentLimit, .askButton, .askPlacement, .appCategories, .handOff, .handOffLock

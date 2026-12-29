@@ -116,7 +116,7 @@ enum AgentAttentionPresentation {
 struct AgentAttentionCard: View {
     @ObservedObject var store: SessionStore
     var dense = false
-    @State private var pendingLinkConfirmation: AgentAttentionPresentation.VerifiedSessionLink?
+    @State private var pendingLinkConfirmation: WaitingAgentTarget.VerifiedCustomLink?
 
     var body: some View {
         let _ = store.liveMinuteTick
@@ -174,9 +174,7 @@ struct AgentAttentionCard: View {
             if let pending = pendingLinkConfirmation {
                 Button("Open \(pending.destination)") {
                     pendingLinkConfirmation = nil
-                    if let url = pending.confirmedURL(in: store.agentAttentionItems) {
-                        NSWorkspace.shared.open(url)
-                    }
+                    _ = store.confirmOpenWaitingAgentLink(pending)
                 }
             }
             Button("Cancel", role: .cancel) {
@@ -191,10 +189,20 @@ struct AgentAttentionCard: View {
         .accessibilityLabel("Agent activity")
     }
 
+    private func openAgent(_ item: AgentAttentionItem) {
+        if case .needsLinkConfirmation(let link) = store.openWaitingAgent(sessionKey: item.sessionKey) {
+            pendingLinkConfirmation = link
+        }
+    }
+
     private func waitingRow(_ item: AgentAttentionItem, now: Date) -> some View {
         let title = AgentAttentionPresentation.title(for: item)
         let badge = AgentAttentionPresentation.adapterBadge(for: item)
-        let verifiedLink = AgentAttentionPresentation.verifiedSessionLink(for: item)
+        #if MAS_BUILD
+        let target: WaitingAgentTarget = .none
+        #else
+        let target = store.waitingAgentTarget(for: item)
+        #endif
         return HStack(alignment: .top, spacing: Tokens.Space.s) {
             VStack(alignment: .leading, spacing: 2.zoomed) {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
@@ -215,7 +223,7 @@ struct AgentAttentionCard: View {
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(StoryStyle.supportingInk)
                 }
-                if let verified = verifiedLink {
+                if case .sessionLink(let verified) = target {
                     Text(verified.destination)
                         .font(Tokens.Typography.caption)
                         .foregroundStyle(StoryStyle.supportingInk)
@@ -225,13 +233,13 @@ struct AgentAttentionCard: View {
                 }
             }
             Spacer(minLength: Tokens.Space.xs)
-            if let verified = verifiedLink {
-                Button(verified.label) {
-                    pendingLinkConfirmation = verified
+            if let buttonTitle = target.buttonTitle {
+                Button(buttonTitle) {
+                    openAgent(item)
                 }
                 .buttonStyle(StoryLinkStyle())
-                .help("Open \(verified.destination) (\(verified.url.absoluteString))")
-                .accessibilityHint("Asks before opening \(verified.destination) for \(item.providerDisplayName)")
+                .help(target.helpText ?? buttonTitle)
+                .accessibilityHint(target.accessibilityHint(for: item.providerDisplayName) ?? "")
             }
         }
     }
@@ -241,7 +249,7 @@ struct AgentAttentionCard: View {
 /// `SessionUnderline` surface. Hidden completely when no agent waits on the user.
 struct AgentAttentionStrip: View {
     @ObservedObject var store: SessionStore
-    @State private var pendingLinkConfirmation: AgentAttentionPresentation.VerifiedSessionLink?
+    @State private var pendingLinkConfirmation: WaitingAgentTarget.VerifiedCustomLink?
 
     var body: some View {
         let _ = store.liveMinuteTick
@@ -263,7 +271,11 @@ struct AgentAttentionStrip: View {
             ForEach(store.agentAttentionItems) { item in
                 let title = AgentAttentionPresentation.title(for: item)
                 let badge = AgentAttentionPresentation.adapterBadge(for: item)
-                let verifiedLink = AgentAttentionPresentation.verifiedSessionLink(for: item)
+                #if MAS_BUILD
+                let target: WaitingAgentTarget = .none
+                #else
+                let target = store.waitingAgentTarget(for: item)
+                #endif
                 HStack(spacing: Tokens.Space.m) {
                     HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
                         Text(title)
@@ -288,20 +300,22 @@ struct AgentAttentionStrip: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    if let verified = verifiedLink {
+                    if let buttonTitle = target.buttonTitle {
                         HStack(spacing: Tokens.Space.xs) {
-                            Text(verified.destination)
-                                .font(Tokens.Typography.caption)
-                                .foregroundStyle(StoryStyle.supportingInk)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .help(verified.url.absoluteString)
-                            Button(verified.label) {
-                                pendingLinkConfirmation = verified
+                            if case .sessionLink(let verified) = target {
+                                Text(verified.destination)
+                                    .font(Tokens.Typography.caption)
+                                    .foregroundStyle(StoryStyle.supportingInk)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .help(verified.url.absoluteString)
+                            }
+                            Button(buttonTitle) {
+                                openAgent(item)
                             }
                             .buttonStyle(StoryLinkStyle())
-                            .help("Open \(verified.destination) (\(verified.url.absoluteString))")
-                            .accessibilityHint("Asks before opening \(verified.destination) for \(item.providerDisplayName)")
+                            .help(target.helpText ?? buttonTitle)
+                            .accessibilityHint(target.accessibilityHint(for: item.providerDisplayName) ?? "")
                         }
                     }
                 }
@@ -321,9 +335,7 @@ struct AgentAttentionStrip: View {
             if let pending = pendingLinkConfirmation {
                 Button("Open \(pending.destination)") {
                     pendingLinkConfirmation = nil
-                    if let url = pending.confirmedURL(in: store.agentAttentionItems) {
-                        NSWorkspace.shared.open(url)
-                    }
+                    _ = store.confirmOpenWaitingAgentLink(pending)
                 }
             }
             Button("Cancel", role: .cancel) {
@@ -336,6 +348,12 @@ struct AgentAttentionStrip: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Agents waiting for your attention")
+    }
+
+    private func openAgent(_ item: AgentAttentionItem) {
+        if case .needsLinkConfirmation(let link) = store.openWaitingAgent(sessionKey: item.sessionKey) {
+            pendingLinkConfirmation = link
+        }
     }
 }
 

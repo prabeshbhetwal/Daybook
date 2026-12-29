@@ -18,9 +18,9 @@ extension SettingsSearchEngine {
         #if MAS_BUILD
         let permissionsEntry = SettingsSearchEntry(
             id: "permissions.checklist", title: "Permissions",
-            subtitle: "Manage optional macOS access for Login Items and dictation.",
+            subtitle: "Manage optional macOS access for Login Items, calendars and dictation.",
             panelTitle: "Permissions", section: .permissions,
-            keywords: ["microphone", "speech", "dictation", "login items", "system settings", "allow"])
+            keywords: ["calendar", "calendars", "meetings", "microphone", "speech", "dictation", "login items", "system settings", "allow"])
         let hapticsEntries: [SettingsSearchEntry] = [
             SettingsSearchEntry(
                 id: "haptics.toggle", title: "Haptic feedback",
@@ -48,15 +48,23 @@ extension SettingsSearchEngine {
                 panelTitle: "Haptics", section: .haptics,
                 keywords: ["preview", "haptic", "trackpad"]),
         ]
+        let waitingAgentShortcutEntries: [SettingsSearchEntry] = []
         #else
+        let waitingAgentShortcutEntries: [SettingsSearchEntry] = [
+            SettingsSearchEntry(
+                id: "keyboard.waitingAgent", title: "Open the agent that needs you",
+                subtitle: "Record a global shortcut to jump to the longest-waiting AI coding agent.",
+                panelTitle: "Global shortcut", section: .keyboard,
+                keywords: ["agent", "waiting", "open agent", "hotkey", "global shortcut", "keybinding", "jump", "terminal"])
+        ]
         let permissionsEntry = SettingsSearchEntry(
             id: "permissions.checklist", title: "Permissions",
             subtitle: siteSignalAvailable
-                ? "Manage optional macOS access for Login Items, mouse haptics, Accessibility and dictation."
-                : "Manage optional macOS access for Login Items, mouse haptics and dictation.",
+                ? "Manage optional macOS access for Login Items, calendars, mouse haptics, Accessibility and dictation."
+                : "Manage optional macOS access for Login Items, calendars, mouse haptics and dictation.",
             panelTitle: "Permissions", section: .permissions,
             keywords: (siteSignalAvailable ? ["accessibility"] : [])
-                + ["input monitoring", "microphone", "speech", "dictation", "login items", "system settings", "allow"])
+                + ["calendar", "calendars", "meetings", "input monitoring", "microphone", "speech", "dictation", "login items", "system settings", "allow"])
         let hapticsEntries: [SettingsSearchEntry] = [
             SettingsSearchEntry(
                 id: "haptics.toggle", title: "Haptic feedback",
@@ -132,6 +140,12 @@ extension SettingsSearchEngine {
             subtitle: "Record a global keyboard shortcut to toggle focus from anywhere.",
             panelTitle: "Global shortcut", section: .keyboard,
             keywords: ["hotkey", "global shortcut", "keybinding", "chord", "control option space", "shortcuts"]),
+        ] + waitingAgentShortcutEntries + [
+        SettingsSearchEntry(
+            id: "keyboard.park", title: "Park running work from any app",
+            subtitle: "Record an optional global shortcut to save where you were when interrupted.",
+            panelTitle: "Global shortcut", section: .keyboard,
+            keywords: ["park", "interrupt", "hotkey", "global shortcut", "keybinding", "chord", "where were you"]),
         SettingsSearchEntry(
             id: "keyboard.reference", title: "Window shortcuts",
             subtitle: "View and customise session, Pomodoro, navigation and view keyboard shortcuts.",
@@ -181,10 +195,20 @@ extension SettingsSearchEngine {
             panelTitle: "Starting and ending", section: .focus,
             keywords: ["minimum session", "short sessions", "discard"]),
         SettingsSearchEntry(
+            id: "focus.finishline", title: "Finish line",
+            subtitle: "Set an end time for your workday and quiet optional nudges after it.",
+            panelTitle: "Starting and ending", section: .focus,
+            keywords: ["end of day", "finish day", "finish time", "wrap up", "quiet", "workday", "first thing tomorrow"]),
+        SettingsSearchEntry(
             id: "focus.continue", title: "Continue and Start Again",
             subtitle: ContinuationPolicy.explanation,
             panelTitle: "Starting and ending", section: .focus,
             keywords: ["resume", "continue today", "offer to continue for", "window", "next step"]),
+        SettingsSearchEntry(
+            id: "focus.calendar", title: "Use my calendar",
+            subtitle: "Show free time before your next meeting and one piece of work that fits.",
+            panelTitle: "Calendar", section: .focus,
+            keywords: ["calendar", "calendars", "meetings", "events", "schedule", "free time", "before meeting", "gap", "permission"]),
 
         // Session Categories
         SettingsSearchEntry(

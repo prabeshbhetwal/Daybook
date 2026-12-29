@@ -345,6 +345,10 @@ extension SelfTest {
             + DayReviewCompletionChecks.tests
             + AwardPrivacyAndClosureChecks.tests
             + HistoryGridPerformanceChecks.tests
+            + FinishLineChecks.tests
+            + ParkWorkChecks.tests
+            + WaitingAgentOpenChecks.tests
+            + BeforeMeetingChecks.tests
     }
 
     /// SelfTest's own checks 1 to 107.

@@ -15,6 +15,7 @@ struct FocusNextStep: Equatable {
 
 enum NextStepChange {
     case save(String)
+    case park(String, at: Date)
     case dismiss
     case complete
     case clear
@@ -35,6 +36,7 @@ extension SessionStore {
         var newest: (id: UUID, date: Date)?
         for record in engine.archive.records {
             guard let step = sessionMetadata(for: record.id)?.nextStep, !step.dismissed,
+                  !step.isParked,
                   index.latestWork(record.id, now: moment) != nil else { continue }
             if let newest, newest.date > step.savedAt { continue }
             newest = (record.id, step.savedAt)
@@ -43,13 +45,14 @@ extension SessionStore {
     }
 
     var nextStepPrompt: SessionRecord? {
-        guard engine.state == .idle, !automationWaits, let id = nextStepPromptID else { return nil }
+        guard engine.state == .idle, !automationWaits, !isAfterFinishLine,
+              let id = nextStepPromptID else { return nil }
         return currentContinuationIndex.latestWork(id, now: now())
     }
 
     var focusNextStep: FocusNextStep? {
         guard engine.state == .idle, !automationWaits, let id = featuredStepID,
-              let step = sessionMetadata(for: id)?.nextStep, !step.dismissed else { return nil }
+              let step = sessionMetadata(for: id)?.nextStep, !step.dismissed, !step.isParked else { return nil }
         let index = currentContinuationIndex
         let moment = now()
         guard let record = index.latestWork(id, now: moment) else { return nil }
@@ -60,7 +63,11 @@ extension SessionStore {
     /// Neither editing nor accepting a reminder launches or activates an app.
     /// Only this explicit button starts a timer, at the current instant.
     func startFromNextStep(_ offer: FocusNextStep) {
-        guard focusNextStep == offer else { return }
+        guard focusNextStep == offer || parkedWorkOffer(for: offer.source.id) == offer else {
+            // The offer went stale on screen. Redraw it, so the next click works.
+            objectWillChange.send()
+            return
+        }
         let record = offer.source
         let threadID = offer.action == .continueThread ? record.threadID : UUID()
         guard replaceSession(workType: record.workType, intent: record.name, threadID: threadID) else { return }
@@ -93,7 +100,10 @@ extension SessionStore {
         case .save(let draft):
             let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return .failed("Enter a next step or choose Cancel.") }
-            value = SessionNextStep(text: text, savedAt: moment)
+            value = SessionNextStep(text: text, savedAt: moment, parkedAt: original?.parkedAt)
+        case .park(let draft, let parkedAt):
+            let text = ParkedWork.normalizedText(draft)
+            value = SessionNextStep(text: text, savedAt: parkedAt, parkedAt: parkedAt)
         case .dismiss:
             guard var step = original else { return .failed("No next step to dismiss.") }
             step.dismissed = true
@@ -109,6 +119,8 @@ extension SessionStore {
         let result = metadataArchive.update(id) { $0.nextStep = value }
         if result == .saved {
             refreshNextSteps()
+            // The meeting card may suggest this very step.
+            refreshBeforeMeeting()
             objectWillChange.send()
         }
         return result

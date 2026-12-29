@@ -21,9 +21,9 @@ Architecture:
 """
 
 import argparse
+import collections
 import json
 import os
-import queue
 import socket
 import subprocess
 import sys
@@ -31,7 +31,13 @@ import threading
 import time
 
 MAX_BYTES = 16384
+MAX_PENDING = 256
 SOCKET_TIMEOUT_SEC = 0.1
+CLOSE_WAIT_SEC = 0.25
+# Total time for the endings sent when the bridge closes, however slow Daybook is.
+FINAL_SEND_SEC = 1.0
+# Below macOS's 8 KB Unix-socket buffer, so a send never waits for the reader.
+MAX_BATCH_BYTES = 8000
 DEFAULT_SOCKET = os.path.expanduser(
     "~/Library/Application Support/Daybook/agent-events.sock"
 )
@@ -53,6 +59,9 @@ OBSERVED_METHODS = {
     "mcpServer/elicitation/request",
     "serverRequest/resolved",
 }
+
+# Messages that end a thread. They still go out when the bridge is closing.
+FINAL_METHODS = {"thread/closed", "thread/archived", "thread/deleted"}
 
 
 def sanitize_rpc_message(msg: dict) -> dict:
@@ -99,13 +108,14 @@ class AsyncSocketEmitter:
     def __init__(self, socket_path: str, source_instance: str):
         self.socket_path = socket_path
         self.source_instance = source_instance
-        self.q: "queue.Queue[bytes | None]" = queue.Queue(maxsize=256)
+        # (frame, is final) in order. Only ordinary messages are ever dropped.
+        self.pending: "collections.deque[tuple[bytes, bool]]" = collections.deque()
+        self.changed = threading.Condition()
+        self.closing = False
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
-    def emit(self, sanitized_rpc: dict) -> None:
-        if not sanitized_rpc:
-            return
+    def _frame(self, sanitized_rpc: dict) -> bytes:
         envelope = {
             "adapter": "codex-app-server",
             "mode": "app_server",
@@ -113,32 +123,94 @@ class AsyncSocketEmitter:
             "timestamp": int(time.time() * 1000),
             "payload": sanitized_rpc,
         }
+        return json.dumps(envelope, separators=(",", ":")).encode("utf-8")
+
+    def emit(self, sanitized_rpc: dict) -> None:
+        if not sanitized_rpc:
+            return
         try:
-            frame = json.dumps(envelope, separators=(",", ":")).encode("utf-8")
-            if len(frame) <= MAX_BYTES:
-                self.q.put_nowait(frame)
+            frame = self._frame(sanitized_rpc)
+            if len(frame) > MAX_BYTES:
+                return
+            final = sanitized_rpc.get("method") in FINAL_METHODS
+            with self.changed:
+                if final or len(self.pending) < MAX_PENDING:
+                    self.pending.append((frame, final))
+                    self.changed.notify()
         except Exception:
             pass
 
-    def close(self) -> None:
-        try:
-            self.q.put_nowait(None)
-        except Exception:
-            pass
-        self.thread.join(timeout=0.5)
+    def close(self, dangling: "list[str]") -> None:
+        # Closing waits only briefly. Ordinary messages still queued would use
+        # that up and leave an ended thread looking alive, so drop them and
+        # send every thread's ending together.
+        with self.changed:
+            finals = [item for item in self.pending if item[1]]
+            for tid in dangling:
+                frame = self._frame({"method": "source/disconnected", "params": {"threadId": tid}})
+                if len(frame) <= MAX_BYTES:
+                    finals.append((frame, True))
+            self.pending = collections.deque(finals)
+            self.closing = True
+            self.changed.notify()
+        self.thread.join(timeout=FINAL_SEND_SEC + SOCKET_TIMEOUT_SEC + CLOSE_WAIT_SEC)
 
     def _run(self) -> None:
         while True:
-            item = self.q.get()
-            if item is None:
+            with self.changed:
+                while not self.pending and not self.closing:
+                    self.changed.wait()
+                closing = self.closing
+                if closing:
+                    frames = [frame for frame, _ in self.pending]
+                    self.pending.clear()
+                else:
+                    frames = [self.pending.popleft()[0]]
+            self._send(self._batches(frames), time.monotonic() + FINAL_SEND_SEC if closing else None)
+            if closing:
                 return
-            if not self.socket_path or not os.path.exists(self.socket_path):
-                continue
+
+    @staticmethod
+    def _batches(frames: "list[bytes]") -> "list[bytes]":
+        """Joins frames into newline-separated sends that each fit the socket buffer."""
+        batches: "list[bytes]" = []
+        for frame in frames:
+            if batches and len(batches[-1]) + 1 + len(frame) <= MAX_BATCH_BYTES:
+                batches[-1] += b"\n" + frame
+            else:
+                batches.append(frame)
+        return batches
+
+    def _send(self, batches: "list[bytes]", deadline: "float | None" = None) -> None:
+        """Sends each batch on its own connection, then waits once for them all.
+        A deadline covers the whole of it, sending and waiting."""
+        if not self.socket_path or not os.path.exists(self.socket_path):
+            return
+        opened = []
+        for data in batches:
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            opened.append(sock)
             try:
-                sock.settimeout(SOCKET_TIMEOUT_SEC)
+                sock.settimeout(SOCKET_TIMEOUT_SEC if deadline is None
+                                else max(0.01, deadline - time.monotonic()))
                 sock.connect(self.socket_path)
-                sock.sendall(item + b"\n")
+                sock.sendall(data + b"\n")
+                # Half-close writes so the receiver sees EOF while keeping the
+                # kernel peer link alive until it reads our PID and closes.
+                sock.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+        if deadline is None:
+            deadline = time.monotonic() + CLOSE_WAIT_SEC
+        for sock in opened:
+            try:
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    sock.settimeout(remaining)
+                    if not sock.recv(1):
+                        break
             except OSError:
                 pass
             finally:
@@ -174,11 +246,16 @@ def main() -> int:
         bufsize=0,
     )
 
+    stdin_fd = sys.stdin.fileno()
+
     def pump_stdin():
         try:
             assert proc.stdin is not None
             while True:
-                chunk = sys.stdin.buffer.read1(4096) if hasattr(sys.stdin.buffer, "read1") else sys.stdin.buffer.read(4096)
+                # Read the descriptor itself. A daemon thread blocked inside
+                # sys.stdin.buffer holds that object's lock, and Python aborts
+                # at exit when codex ends while the client's stdin is open.
+                chunk = os.read(stdin_fd, 4096)
                 if not chunk:
                     break
                 proc.stdin.write(chunk)
@@ -209,7 +286,7 @@ def main() -> int:
                         tid = params.get("threadId") or (params.get("thread") or {}).get("id")
                         if tid:
                             with lock:
-                                if clean["method"] in ("thread/closed", "thread/archived", "thread/deleted"):
+                                if clean["method"] in FINAL_METHODS:
                                     closed_threads.add(tid)
                                     open_threads.discard(tid)
                                 else:
@@ -221,9 +298,7 @@ def main() -> int:
         exit_code = proc.wait()
         with lock:
             dangling = list(open_threads - closed_threads)
-        for tid in dangling:
-            emitter.emit({"method": "source/disconnected", "params": {"threadId": tid}})
-        emitter.close()
+        emitter.close(dangling)
 
     return exit_code
 

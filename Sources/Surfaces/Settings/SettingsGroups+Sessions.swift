@@ -10,6 +10,7 @@ extension SettingsGroups {
             goalPanel
             dailyGoalsPanel
             startingAndEndingPanel
+            calendarPanel
         }
     }
 
@@ -49,6 +50,19 @@ extension SettingsGroups {
             preferenceRow("Keep sessions longer than", detail: "Shorter ones are never saved.") {
                 RowMenu("Keep sessions longer than", selection: $model.minimumRecordedSession,
                         options: FocusConstants.minimumRecordedSessionOptions) { Tokens.preciseDuration($0) }
+            }
+            rowDivider
+            toggleRow("Finish line", detail: model.finishLineDetail, isOn: $model.finishLineEnabled)
+            if model.finishLineEnabled {
+                preferenceRow("Finish time", detail: "Same-day time between 6:00 am and 11:59 pm.") {
+                    DatePicker("Finish time", selection: $model.finishLineTime,
+                               in: model.finishLinePickerRange, displayedComponents: .hourAndMinute)
+                        .labelsHidden()
+                        .accessibilityLabel("Finish time")
+                        .environment(\.calendar, model.pickerCalendar)
+                        .environment(\.timeZone, model.pickerCalendar.timeZone)
+                }
+                .padding(.leading, Tokens.Space.l)
             }
             rowDivider
             readOnlyRow("Continue and Start Again", value: ContinuationPolicy.explanation,

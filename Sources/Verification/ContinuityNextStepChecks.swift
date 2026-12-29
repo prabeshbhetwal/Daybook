@@ -421,7 +421,8 @@ enum ContinuityNextStepChecks {
                         let menu = metrics.width - 2 * (metrics.outerPadding + Tokens.Space.l)
                         for compact in [true, false] {
                             let budget = compact ? menu : 900.zoomed
-                            let view = VStack { FocusNextSteps(store: f.store, compact: compact) }.zoomRoot()
+                            let view = VStack { FocusNextSteps(store: f.store, surface: compact ? .popover : .focus,
+                                                            compact: compact) }.zoomRoot()
                             let size = NSHostingController(rootView: view).sizeThatFits(
                                 in: CGSize(width: budget, height: 2_000))
                             if size.width > budget + 1 || size.height < AccessibilityMetrics.minimumTargetSize {

@@ -305,6 +305,11 @@ struct ProjectedDayStoryColumn: View {
         HStack(spacing: Tokens.Space.s) {
             if !projection.summaryFacts.isEmpty { measurementControl(showsTitle: false) }
             if !expandable.isEmpty { expandAll(expandable) }
+            if projection.isCurrentDay, !isHistory, store.canFinishEarlyToday {
+                Button("Finish Day") { store.finishDayEarly() }
+                    .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                    .help("End your workday early and quiet optional nudges for the rest of today")
+            }
             if let onReview {
                 Button("Review Day") { onReview(projection.date) }
                     .buttonStyle(StoryActionStyle(tint: StoryStyle.action))

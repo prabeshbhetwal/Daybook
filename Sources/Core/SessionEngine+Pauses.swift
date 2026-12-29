@@ -81,13 +81,9 @@ extension SessionEngine {
     /// stays running, with the trip a pause that is over, so what comes next
     /// goes on as it would have. A session the person started is never asked about.
     func leaveOutTripUnderWay(until moment: Date? = nil) {
-        guard state == .running, activeIsAuto, !isHandedOff, awayInterval == nil, let tripUnderWay else { return }
-        let end = min(moment ?? now(), now())
-        guard let left = tripUnderWay(end) else { return }
-        let start = max(left, pauseFloor)
-        guard end > start else { return }
-        totalPausedDuration += end.timeIntervalSince(start)
-        addPausedSpan(start, end)
+        guard let trip = tripUnderWaySpan(until: moment) else { return }
+        totalPausedDuration += trip.duration
+        addPausedSpan(trip.start, trip.end)
     }
 
     /// Resumes a session the app paused from when work began again, not from

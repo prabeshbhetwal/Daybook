@@ -16,7 +16,9 @@ final class SessionMetadataArchive {
     private static let journalVersion = 2
     /// Older builds discard completion details when rewriting a readable entry.
     private static let completionVersion = 3
-    static let supportedVersions = 1...completionVersion
+    /// Older builds reject wordless parked steps and discard `parkedAt` when rewriting.
+    private static let parkedVersion = 4
+    static let supportedVersions = 1...parkedVersion
     /// One change since the snapshot: every entry it touched, written whole,
     /// and every entry it removed. A change is one line, so a write cut short
     /// loses the whole change and never half of one, such as power moved out
@@ -452,8 +454,14 @@ final class SessionMetadataArchive {
         if let loadFailure { return .failed(loadFailure) }
         guard candidate != cache else { return .saved }
         do {
-            let version = (snapshotVersion ?? 0) >= Self.completionVersion || candidate.values.contains(where: \.hasCompletedSteps)
-                ? Self.completionVersion : Self.journalVersion
+            let version: Int
+            if (snapshotVersion ?? 0) >= Self.parkedVersion || candidate.values.contains(where: \.hasParkedStep) {
+                version = Self.parkedVersion
+            } else if (snapshotVersion ?? 0) >= Self.completionVersion || candidate.values.contains(where: \.hasCompletedSteps) {
+                version = Self.completionVersion
+            } else {
+                version = Self.journalVersion
+            }
             if canAppendToJournal {
                 // Stamp the current state first. If the old journal could not be removed,
                 // its lines replay before the new change and cannot undo that change.

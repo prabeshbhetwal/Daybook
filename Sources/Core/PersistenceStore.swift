@@ -108,6 +108,8 @@ final class PersistenceStore {
         static let onboarded = "fc.onboarded"
         static let welcomeLeftAt = "fc.welcomeLeftAt"
         static let globalShortcut = "fc.globalShortcut"
+        static let parkGlobalShortcut = "fc.parkGlobalShortcut"
+        static let openWaitingAgentShortcut = "fc.openWaitingAgentShortcut"
         static let appShortcuts = "fc.appShortcuts"
         static let skippedConfirmations = "fc.skippedConfirmations"
         static let nameSuggestionKept = "fc.nameSuggestionKept"
@@ -135,6 +137,12 @@ final class PersistenceStore {
         static let pomodoroAutoStartNextRound = "fc.pomodoroAutoStartNextRound"
         static let pomodoroWorkEndSound = "fc.pomodoroWorkEndSound"
         static let pomodoroBreakReminderPolicy = "fc.pomodoroBreakReminderPolicy"
+        static let finishLineMinute = "fc.finishLineMinute"
+        static let finishLineEarlyDay = "fc.finishLineEarlyDay"
+        static let finishLineSettledDays = "fc.finishLineSettledDays"
+        static let firstThingTomorrow = "fc.firstThingTomorrow"
+        static let useCalendar = "fc.useCalendar"
+        static let excludedCalendarIDs = "fc.excludedCalendarIDs"
     }
 
     private let defaults: UserDefaults
@@ -982,6 +990,35 @@ final class PersistenceStore {
         }
     }
 
+    /// Optional global shortcut to park running work from any app. Unset by default.
+    var parkGlobalShortcut: GlobalShortcut? {
+        get {
+            guard defaults.object(forKey: Key.parkGlobalShortcut) != nil else { return nil }
+            return decode(GlobalShortcutPreference.self, forKey: Key.parkGlobalShortcut)?.shortcut
+        }
+        set {
+            if let data = try? encoder.encode(GlobalShortcutPreference(shortcut: newValue)) {
+                defaults.set(data, forKey: Key.parkGlobalShortcut)
+            }
+        }
+    }
+
+    /// Optional global chord to jump to the longest-waiting coding agent.
+    /// Absent means off (unset by default).
+    var openWaitingAgentShortcut: GlobalShortcut? {
+        get {
+            guard defaults.object(forKey: Key.openWaitingAgentShortcut) != nil else { return nil }
+            return decode(GlobalShortcutPreference.self, forKey: Key.openWaitingAgentShortcut)?.shortcut
+        }
+        set {
+            if let newValue {
+                _ = encodeAndStore(GlobalShortcutPreference(shortcut: newValue), forKey: Key.openWaitingAgentShortcut)
+            } else {
+                defaults.removeObject(forKey: Key.openWaitingAgentShortcut)
+            }
+        }
+    }
+
     /// Per-action overrides for Daybook's in-app window shortcuts. Missing
     /// entries use each action's default chord.
     var appShortcutOverrides: [String: AppShortcutBinding] {
@@ -1398,6 +1435,77 @@ final class PersistenceStore {
         defaults.removeObject(forKey: key)
     }
 
+    // MARK: - Finish line
+
+    /// Minute of the local day when the workday finish line sits (`06:00` to
+    /// `23:59`), or nil when Finish line is off (default).
+    var finishLineMinute: Int? {
+        get {
+            guard let value = defaults.object(forKey: Key.finishLineMinute) as? NSNumber,
+                  CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+            return FinishLine.clampedMinute(value.intValue)
+        }
+        set {
+            if let newValue {
+                defaults.set(FinishLine.clampedMinute(newValue), forKey: Key.finishLineMinute)
+            } else {
+                defaults.removeObject(forKey: Key.finishLineMinute)
+            }
+        }
+    }
+
+    /// Local calendar day on which the user chose Finish Day early.
+    var finishLineEarlyDay: CalendarDay? {
+        get { decode(CalendarDay.self, forKey: Key.finishLineEarlyDay) }
+        set {
+            if let newValue { _ = encodeAndStore(newValue, forKey: Key.finishLineEarlyDay) }
+            else { defaults.removeObject(forKey: Key.finishLineEarlyDay) }
+        }
+    }
+
+    /// Exact local calendar days whose finish-line moment has already been
+    /// settled, kept in settled order and capped at `FinishLine.settledDayLimit`.
+    var finishLineSettledDays: [CalendarDay] {
+        get { decode([CalendarDay].self, forKey: Key.finishLineSettledDays) ?? [] }
+        set {
+            if newValue.isEmpty { defaults.removeObject(forKey: Key.finishLineSettledDays) }
+            else { _ = encodeAndStore(newValue, forKey: Key.finishLineSettledDays) }
+        }
+    }
+
+    /// Latest dated "First thing tomorrow" reminder written in Day Review after
+    /// the finish line. Limited to the single latest entry and backed up with
+    /// the rest of Daybook's `fc.` preferences.
+    var firstThingTomorrow: TomorrowIntention? {
+        get { decode(TomorrowIntention.self, forKey: Key.firstThingTomorrow) }
+        set {
+            if let newValue { _ = encodeAndStore(newValue, forKey: Key.firstThingTomorrow) }
+            else { defaults.removeObject(forKey: Key.firstThingTomorrow) }
+        }
+    }
+
+    // MARK: - Calendar
+
+    /// Whether Focus may read upcoming meetings in memory. Off by default.
+    var useCalendar: Bool {
+        get { defaults.bool(forKey: Key.useCalendar) }
+        set {
+            if newValue { defaults.set(true, forKey: Key.useCalendar) }
+            else { defaults.removeObject(forKey: Key.useCalendar) }
+        }
+    }
+
+    /// Opaque EventKit calendar identifiers the user turned off. Never stores
+    /// calendar titles, event titles or times, and never enters backups.
+    var excludedCalendarIDs: Set<String> {
+        get { Set(defaults.stringArray(forKey: Key.excludedCalendarIDs) ?? []) }
+        set {
+            let sorted = newValue.filter { !$0.isEmpty }.sorted()
+            if sorted.isEmpty { defaults.removeObject(forKey: Key.excludedCalendarIDs) }
+            else { defaults.set(sorted, forKey: Key.excludedCalendarIDs) }
+        }
+    }
+
     /// Every preference this app stores, for a backup: its own `fc.` keys and
     /// nothing from the shared global domain.
     var backupSnapshot: [String: Any] {
@@ -1405,6 +1513,8 @@ final class PersistenceStore {
             $0.key.hasPrefix("fc.")
                 && $0.key != Key.backupFolderBookmark
                 && $0.key != Key.retiredContinueWindow
+                && $0.key != Key.useCalendar
+                && $0.key != Key.excludedCalendarIDs
                 && !$0.key.hasPrefix(SiteSignalSettings.keyPrefix)
                 && !AIAssignSetting.keys.contains($0.key)
         }
@@ -1440,7 +1550,7 @@ final class PersistenceStore {
                     Key.retiredContinueWindow, Key.defaultWorkType, Key.menuBarShowsTime,
                     Key.showsMenuBarIcon, Key.dockIconMode, Key.nameCategoryKept,
                     Key.paceWindowDays, Key.suggestionWindowDays, Key.breakTiersDisabled,
-                    Key.quietFold, Key.looseGapBridge, Key.welcomeLeftAt, Key.globalShortcut, Key.appShortcuts, Key.skippedConfirmations,
+                    Key.quietFold, Key.looseGapBridge, Key.welcomeLeftAt, Key.globalShortcut, Key.parkGlobalShortcut, Key.openWaitingAgentShortcut, Key.appShortcuts, Key.skippedConfirmations,
                     Key.nameSuggestionKept, Key.backupSchedule, Key.backupRetention, Key.backupFolder, Key.backupFolderBookmark, Key.backupLog,
                     Key.backupOfferPending, Key.loginOfferPending, Key.recentActivities, Key.onboarded,
                     Key.activePomodoro, Key.pomodoroPreset, Key.pomodoroCustom, Key.pomodoroCycleMode,
@@ -1448,7 +1558,10 @@ final class PersistenceStore {
                     Key.pomodoroOvertimeDisplay, Key.pomodoroIdleStartBehavior, Key.pomodoroOnSessionStop,
                     Key.pomodoroPauseBehavior, Key.pomodoroAwayBehavior, Key.pomodoroHandOffBehavior,
                     Key.pomodoroAutoStartBreak, Key.pomodoroAutoStartNextRound, Key.pomodoroWorkEndSound,
-                    Key.pomodoroBreakReminderPolicy] + SiteSignalSettings.keys + AIAssignSetting.keys
+                    Key.pomodoroBreakReminderPolicy,
+                    Key.finishLineMinute, Key.finishLineEarlyDay, Key.finishLineSettledDays,
+                    Key.firstThingTomorrow,
+                    Key.useCalendar, Key.excludedCalendarIDs] + SiteSignalSettings.keys + AIAssignSetting.keys
         for key in keys { defaults.removeObject(forKey: key) }
         // And the unreadable values kept aside from those keys, but nothing else.
         for stored in defaults.dictionaryRepresentation().keys

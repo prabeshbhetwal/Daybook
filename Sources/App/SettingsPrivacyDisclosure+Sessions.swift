@@ -42,6 +42,24 @@ extension SettingsPrivacyDisclosure {
         ]
     }
 
+    var calendarSection: Section {
+        Section(
+            id: "calendar",
+            title: "Calendar",
+            subtitle: "Optional, off by default",
+            items: [
+                Item(
+                    id: "calendar-memory-only",
+                    lead: "Memory only",
+                    text: "Off by default. When you turn on Use my calendar, Daybook reads only event titles, "
+                        + "start and end times, status and availability in memory to show free time before "
+                        + "meetings. Daybook saves locally only which calendars were turned off, by an "
+                        + "identifier, never calendar names, event titles, attendees or times, and leaves "
+                        + "calendar preferences out of backups, logs, Ask Daybook and AI prompts.")
+            ]
+        )
+    }
+
     var sessionOriginDetail: String {
         " " + ([sessionOriginItem] + learningAndAutomaticItems).map(\.text).joined(separator: " ")
     }

@@ -106,6 +106,16 @@ struct NameSuggestion: Equatable {
     /// in a loop.
     private func offerNext() {
         guard isUsable, let store else { return cancelAll() }
+        // After the finish line, no fresh session-name suggestion is offered or
+        // requested. One already on screen stays until answered or invalidated.
+        if store.isAfterFinishLine {
+            end(generation)
+            if let offered = current, let facts = currentFacts,
+               !isCurrent(offered.session, facts: facts, store: store) {
+                offer(nil, facts: nil)
+            }
+            return
+        }
         for session in store.nameSuggestionTargets() {
             guard let facts = store.nameFacts(for: session), !accepted.contains(facts.sessionKey),
                   !unanswered.contains(facts.cacheKey) else { continue }

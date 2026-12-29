@@ -18,6 +18,8 @@ final class DayReadingCache {
         let pomodoroRevision: Int
         let looseGapBridge: TimeInterval
         let paceWindow: Int
+        let finishLineMinute: Int?
+        let isAfterFinishLine: Bool
     }
 
     struct HistoryKey: Equatable {
@@ -134,9 +136,11 @@ extension SessionStore {
             agentTimelineGeneration: projection.agentTimelineGeneration,
             machineEvents: machineEventLog?.events.count ?? 0, leisureBlocks: leisureStore.blocks.count,
             pomodoroRevision: pomodoroLog.revision, looseGapBridge: engine.store.looseGapBridge,
-            paceWindow: engine.store.paceWindowDays)
+            paceWindow: engine.store.paceWindowDays,
+            finishLineMinute: projection.isCurrentDay ? finishLineMinute : nil,
+            isAfterFinishLine: projection.isCurrentDay && isAfterFinishLine)
         if let cached = dayReadingCache.ribbon, cached.key == key { return cached.value }
-        let ribbon = dayRibbon(for: projection)
+        let ribbon = dayRibbon(for: projection, includesFinishLine: projection.isCurrentDay)
         dayReadingCache.ribbon = (key, ribbon)
         #if DAYBOOK_VERIFICATION
         dayReadingCache.ribbonBuilds += 1
@@ -144,7 +148,8 @@ extension SessionStore {
         return ribbon
     }
 
-    func dayRibbon(for projection: StoryDayProjection, includesPace: Bool = true) -> DayRibbon? {
+    func dayRibbon(for projection: StoryDayProjection, includesPace: Bool = true,
+                   includesFinishLine: Bool = false) -> DayRibbon? {
         let calendar = periodCalendar
         guard let day = calendar.dateInterval(of: .day, for: projection.date) else { return nil }
         let moment = now()
@@ -174,7 +179,9 @@ extension SessionStore {
         let segments = (occupied + gaps).sorted { $0.span.start < $1.span.start }
             + activity.filter { $0.kind == .agent }.sorted { $0.span.start < $1.span.start }
         return DayRibbon(span: span, segments: segments,
-                         pace: includesPace ? dayRibbonPace(for: projection) : nil)
+                         pace: includesPace ? dayRibbonPace(for: projection) : nil,
+                         finishLine: includesFinishLine && projection.isCurrentDay
+                            ? finishLineDate(on: projection.date) : nil)
     }
 
     private func ribbonPieces(_ item: StoryTimelineItem, in bounds: DateInterval,
@@ -255,6 +262,7 @@ extension SessionStore {
 
     private func dayRibbonPace(for day: StoryDayProjection) -> DayRibbon.Pace? {
         if day.isCurrentDay {
+            if isAfterFinishLine { return nil }
             guard let typical = goal.typicalByNow else { return nil }
             return DayRibbon.Pace(actual: goal.achieved, typical: typical, byNow: true)
         }

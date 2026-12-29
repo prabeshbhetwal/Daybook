@@ -21,13 +21,18 @@ final class AgentEventReceiver {
         let fd: Int32
         let readSource: DispatchSourceRead
         let timeoutTimer: DispatchSourceTimer
+        let peerHost: AgentHostEvidence?
         var buffer: Data
         var oversized = false
 
-        init(fd: Int32, readSource: DispatchSourceRead, timeoutTimer: DispatchSourceTimer) {
+        init(fd: Int32,
+             readSource: DispatchSourceRead,
+             timeoutTimer: DispatchSourceTimer,
+             peerHost: AgentHostEvidence?) {
             self.fd = fd
             self.readSource = readSource
             self.timeoutTimer = timeoutTimer
+            self.peerHost = peerHost
             self.buffer = Data()
             self.buffer.reserveCapacity(min(4_096, AgentEventValidator.maxPayloadBytes + 1))
         }
@@ -52,6 +57,8 @@ final class AgentEventReceiver {
     private let onEvents: ([AgentActivityEvent]) -> Void
     private let onRejected: ((AgentEventValidationError) -> Void)?
     private let now: () -> Date
+    private let hostResolver: (Int32) -> AgentHostEvidence?
+    private let beforePeerRead: (() -> Void)?
 
     var isListening: Bool {
         stateLock.lock()
@@ -61,10 +68,14 @@ final class AgentEventReceiver {
 
     init(socketURL: URL = SessionArchive.defaultDirectory.appendingPathComponent(AgentAdapterRegistry.socketFileName),
          now: @escaping () -> Date = Date.init,
+         hostResolver: @escaping (Int32) -> AgentHostEvidence? = WaitingAgentOpener.resolveHostProcess,
+         beforePeerRead: (() -> Void)? = nil,
          onEvents: @escaping ([AgentActivityEvent]) -> Void,
          onRejected: ((AgentEventValidationError) -> Void)? = nil) {
         self.socketURL = socketURL
         self.now = now
+        self.hostResolver = hostResolver
+        self.beforePeerRead = beforePeerRead
         self.onEvents = onEvents
         self.onRejected = onRejected
     }
@@ -210,6 +221,13 @@ final class AgentEventReceiver {
                 break
             }
 
+            beforePeerRead?()
+
+            // Capture kernel-verified sender PID immediately while connected (before a
+            // fast-closing client tears down the peer link), then verify peer UID and
+            // resolve its owning regular app off the main thread.
+            let kernelPeerPID = Self.peerPID(of: clientFD)
+
             // Enforce per-user peer UID check on macOS.
             var peerUID: uid_t = 0
             var peerGID: gid_t = 0
@@ -218,11 +236,21 @@ final class AgentEventReceiver {
                 continue
             }
 
-            attachClient(clientFD)
+            let peerHost = kernelPeerPID.flatMap { hostResolver($0) }
+            attachClient(clientFD, peerHost: peerHost)
         }
     }
 
-    private func attachClient(_ clientFD: Int32) {
+    static func peerPID(of fd: Int32) -> Int32? {
+        var pid: pid_t = 0
+        var len = socklen_t(MemoryLayout<pid_t>.size)
+        guard fd >= 0, getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) == 0, pid > 1 else {
+            return nil
+        }
+        return Int32(pid)
+    }
+
+    private func attachClient(_ clientFD: Int32, peerHost: AgentHostEvidence?) {
         _ = fcntl(clientFD, F_SETFD, FD_CLOEXEC)
         let flags = fcntl(clientFD, F_GETFL, 0)
         if flags >= 0 {
@@ -246,7 +274,10 @@ final class AgentEventReceiver {
             self?.finishClient(fd: clientFD)
         }
 
-        let connection = ClientConnection(fd: clientFD, readSource: readSource, timeoutTimer: timeoutTimer)
+        let connection = ClientConnection(fd: clientFD,
+                                          readSource: readSource,
+                                          timeoutTimer: timeoutTimer,
+                                          peerHost: peerHost)
         stateLock.lock()
         let accepted = running && activeClients.count < maxConcurrentClients
         if accepted {
@@ -318,7 +349,12 @@ final class AgentEventReceiver {
             let frame = Data(line)
             switch AgentAdapterRawEnvelope.normalizeIncoming(frame, fallbackTimestamp: moment) {
             case .success(let events):
-                collected.append(contentsOf: events)
+                collected.append(contentsOf: events.map { event in
+                    var copy = event
+                    // App evidence comes exclusively from the kernel socket peer.
+                    copy.host = connection.peerHost
+                    return copy
+                })
             case .failure(let error):
                 onRejected?(error)
             }

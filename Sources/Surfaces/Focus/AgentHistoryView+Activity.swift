@@ -60,16 +60,26 @@ extension AgentHistoryView {
                 .font(Tokens.Typography.heading)
                 .accessibilityAddTraits(.isHeader)
             ForEach(store.agentAttentionItems) { item in
+                #if MAS_BUILD
+                let target: WaitingAgentTarget = .none
+                #else
+                let target = store.waitingAgentTarget(for: item)
+                #endif
                 HStack(spacing: Tokens.Space.s) {
                     Image(systemName: "pause.circle").foregroundStyle(StoryStyle.attentionInk)
                         .accessibilityHidden(true)
                     Text("\(AgentHistoryChart.toolTitle(item.adapterID)) · \(item.primaryWaitKind.displayName)")
                         .font(Tokens.Typography.rowTitle)
                     Spacer(minLength: 0)
-                    if let link = AgentAttentionPresentation.verifiedSessionLink(for: item) {
-                        Button("Open Session…") { pendingLink = link }
-                            .buttonStyle(StoryLinkStyle())
-                            .accessibilityHint("Asks before opening \(link.destination)")
+                    if let buttonTitle = target.buttonTitle {
+                        Button(buttonTitle) {
+                            if case .needsLinkConfirmation(let link) = store.openWaitingAgent(sessionKey: item.sessionKey) {
+                                pendingLink = link
+                            }
+                        }
+                        .buttonStyle(StoryLinkStyle())
+                        .help(target.helpText ?? buttonTitle)
+                        .accessibilityHint(target.accessibilityHint(for: item.providerDisplayName) ?? "")
                     }
                 }
             }

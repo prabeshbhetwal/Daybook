@@ -25,6 +25,20 @@ struct GlobalShortcut: Codable, Equatable {
             ? "Add Control or Option. Command alone belongs to every app's menus." : nil
     }
 
+    /// Refuses a global chord that cannot be global or is already bound to another
+    /// Daybook global action.
+    static func refusal(for candidate: GlobalShortcut,
+                        conflictingWith other: GlobalShortcut?,
+                        otherActionName: String) -> String? {
+        if let reason = refusal(modifiers: candidate.modifiers) {
+            return reason
+        }
+        if let other, other.keyCode == candidate.keyCode, other.modifiers == candidate.modifiers {
+            return "\(candidate.glyphs) is already used for “\(otherActionName)”."
+        }
+        return nil
+    }
+
     /// Control-Option is VoiceOver's own modifier, so every such chord is a
     /// VoiceOver command while it runs and has to be let go for that long.
     var isVoiceOverChord: Bool {

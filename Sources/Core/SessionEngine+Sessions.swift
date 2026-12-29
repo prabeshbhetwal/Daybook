@@ -6,56 +6,25 @@ extension SessionEngine {
     /// in the same edit as the stretch, so a kill leaves both or neither.
     /// Written apart, a kill between them left a stretch on record and a break
     /// that restore could not tell from one too short to be written.
-    func archiveCurrentSession(endingAt endMoment: Date? = nil, alongside rest: SessionRecord? = nil) -> Bool {
+    func archiveCurrentSession(endingAt endMoment: Date? = nil,
+                               alongside rest: SessionRecord? = nil,
+                               precomputed: ArchiveCandidate? = nil) -> Bool {
         guard state != .idle else { return true }
-        leaveOutTripUnderWay(until: endMoment)
-        // A start immediately followed by a stop is a misclick, not a session.
-        // Nine such records sit in the shipped archive inflating the day's
-        // session count and the quick-start tallies.
-        // A second absence past the cap behind a waiting question — or an
-        // unattended pause / open absence already past `longAwayCap` (e.g.
-        // overnight Step Away or Pause with the ticker stopped) — already
-        // stopped the stretch where the user left; Stop, Start, or Reset must
-        // not stretch it to now.
-        // Likewise, a declared hand-off past its unattended limit stops at the
-        // limit so overflow is never silently credited to the "You" lane.
-        let held: Date? = {
-            if isAwaitingCorrection { return secondAbsenceOutgrewCap() }
-            if absenceOutgrewCap(), let began = pauseStartDate {
-                return awayInterval.map { min(began, max(pauseFloor, $0.start)) } ?? began
-            }
-            if let away = awayInterval, interval(from: away.start) >= store.longAwayCap {
-                let awayStart = max(pauseFloor, away.start)
-                return pauseStartDate.map { min($0, awayStart) } ?? awayStart
-            }
-            return nil
-        }()
-        let handOffLimitEnd: Date? = {
-            guard isHandedOff, let since = handOffSince,
-                  !FocusConstants.isNever(store.agentUnattendedLimit) else { return nil }
-            return since.addingTimeInterval(store.agentUnattendedLimit)
-        }()
-        let defaultEnd = handOffLimitEnd.map { min($0, now()) } ?? now()
-        let end = min(max(endMoment ?? held ?? defaultEnd, sessionStartDate), now())
-        // `elapsed(endingAt:)` and `trustedPausedSpans(until:)` already account
-        // for `shadowAway` / `shadowAwaySpans` and any open `awayInterval`.
-        let worked = elapsed(endingAt: end)
-        let record: SessionRecord? = worked < store.minimumRecordedSession ? nil : SessionRecord(id: activeRecordID,
-                                     name: sessionName,
-                                     workType: activeWorkType,
-                                     start: sessionStartDate,
-                                     // Clamped both ways. `endingAt` comes from
-                                     // the detector, which can be told a moment
-                                     // that predates this session entirely; an
-                                     // unclamped value writes end < start and
-                                     // lands the record on the wrong day.
-                                     end: end,
-                                     workSeconds: worked,
-                                     detectedApp: activeDetectedApp,
-                                     threadID: activeThreadID,
-                                     isAuto: activeIsAuto,
-                                     pausedSpans: trustedPausedSpans(until: end),
-                                     agentSpans: agentSpansSoFar(until: end)).stamped(activeProvenance)
+        let candidate = precomputed ?? archiveCandidate(endingAt: endMoment)
+        let savedPausedDuration = totalPausedDuration
+        let savedPausedSpans = pausedSpans
+        if let trip = candidate.tripSpan {
+            totalPausedDuration += trip.duration
+            addPausedSpan(trip.start, trip.end)
+        }
+        // A refused Stop keeps the app trip out of the session, as leaving did.
+        // Only a refused Park puts it back: that session carries on untouched.
+        func unbankRefusedParkTrip() {
+            guard precomputed != nil else { return }
+            totalPausedDuration = savedPausedDuration
+            pausedSpans = savedPausedSpans
+        }
+        let record = candidate.record
         let additions = (record.map { [$0] } ?? []) + (rest.map { [$0] } ?? [])
         let owned = awayDecisions.filter { $0.threadID == activeThreadID && $0.sessionStart == sessionStartDate }
         // An unanswered question goes down with its stretch, so a kill between
@@ -89,6 +58,7 @@ extension SessionEngine {
             awayDecisionError = result.error
             guard result.didCommit else {
                 awayDecisions = before.awayDecisions ?? []
+                unbankRefusedParkTrip()
                 return false
             }
             correctionGeneration += 1
@@ -96,7 +66,9 @@ extension SessionEngine {
             synchroniseCommittedCorrectionMetadata()
         } else if !additions.isEmpty, let error = archive.edit(adding: additions, allowsEviction: true) {
             awayDecisionError = error
-            return additions.allSatisfy { archive.records.contains($0) }
+            let recorded = additions.allSatisfy { archive.records.contains($0) }
+            if !recorded { unbankRefusedParkTrip() }
+            return recorded
         }
         // A rest refused earlier is retried with each stretch archived here.
         saveRests()

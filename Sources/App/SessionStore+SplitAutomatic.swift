@@ -19,6 +19,10 @@ extension SessionStore {
         for record in records where record.end <= moment {
             // Read each time: a cut refreshes, and the pass that refresh starts may have judged this record.
             guard evidence.splitSeen?.contains(record.id) == false else { continue }
+            if sessionMetadata(for: record.id)?.hasParkedStep == true || parkDraft?.recordID == record.id {
+                evidence.splitSeen?.insert(record.id)
+                continue
+            }
             // The beat holding its last seconds is still open: judged on a later pass.
             if evidence.recording, record.end > moment.addingTimeInterval(-ActivityConstants.beatLength) { continue }
             evidence.splitSeen?.insert(record.id)

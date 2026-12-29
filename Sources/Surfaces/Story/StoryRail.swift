@@ -93,6 +93,8 @@ struct StoryRail: View {
         VStack(alignment: .leading, spacing: StoryStyle.railSpacing(for: density)) {
             if day == nil {
                 if store.isToday {
+                    MorningIntentionCard(store: store)
+                        .disabled(arrangement.isArranging)
                     TodayBriefing(store: store, openReview: navigation.openDayReview)
                         .disabled(arrangement.isArranging)
                 }
@@ -573,6 +575,7 @@ struct StoryRail: View {
         // counts it; the archive alone left today's dot empty mid-session.
         let today = store.todayTotal
         let todayCounts = today >= minimum
+        let quietStreak = isShowingToday && store.isPastFinishLine && !todayCounts
         let todayDate = store.now()
         let past = store.streakDays().dropLast()
         let minimumText = Tokens.preciseDuration(minimum)
@@ -602,7 +605,7 @@ struct StoryRail: View {
                 HStack {
                     Text(Tokens.dayLabel(first.day))
                     Spacer(minLength: Tokens.Space.xs)
-                    Text(todayCounts ? "Today" : "Today · still open")
+                    Text(todayCounts || quietStreak ? "Today" : "Today · still open")
                 }
                 .font(Tokens.Typography.caption)
                 .foregroundStyle(StoryStyle.supportingInk)
@@ -611,10 +614,12 @@ struct StoryRail: View {
             // The link has its own line beneath the sentence: beside it, it
             // read as the sentence's last words once the sentence wrapped.
             VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                Text(durations: StreakStatus.line(streak: store.streak, today: today, minimum: minimum))
-                    .font(Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !quietStreak {
+                    Text(durations: StreakStatus.line(streak: store.streak, today: today, minimum: minimum))
+                        .font(Tokens.Typography.body)
+                        .foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if !store.isToday {
                     Text("The streak always describes recent days.")
                         .font(Tokens.Typography.body)

@@ -346,6 +346,7 @@ struct DaybookApp: App {
             .environment(\.siteSignal, coordinator.siteSignal)
             .environment(\.permissions, coordinator.permissions)
             .environment(\.agentActivity, coordinator.agentActivity)
+            .environment(\.calendarAccess, coordinator.calendarAccess)
             // A closed window is kept whole by SwiftUI and would go on
             // re-rendering the story every second; it rests until reopened.
             .background(WindowDormancy(onOpenChange: { coordinator.mainWindowOpen = $0 }))
@@ -357,7 +358,8 @@ struct DaybookApp: App {
         .commands {
             MainWindowCommands(navigation: coordinator.mainWindow)
             SessionCommands(store: coordinator.store,
-                            state: coordinator.sessionCommandState)
+                            state: coordinator.sessionCommandState,
+                            onOpenWaitingAgent: { coordinator.openNamedWaitingAgentFromMenu($0) })
             EditCommands(store: coordinator.store, state: editCommands)
             ZoomCommands(settings: coordinator.settings)
             #if !MAS_BUILD
@@ -373,6 +375,7 @@ struct DaybookApp: App {
                 .environment(\.siteSignal, coordinator.siteSignal)
                 .environment(\.agentActivity, coordinator.agentActivity)
                 .environment(\.permissions, coordinator.permissions)
+                .environment(\.calendarAccess, coordinator.calendarAccess)
         }
         .windowResizability(.contentSize)
         // Without this the window first opens at its smallest height.
