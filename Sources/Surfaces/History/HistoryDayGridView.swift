@@ -374,7 +374,8 @@ private struct HistoryGridOpacity: VectorArithmetic {
     static func + (lhs: Self, rhs: Self) -> Self { Self(lhs.values + rhs.values) }
     static func - (lhs: Self, rhs: Self) -> Self { Self(lhs.values - rhs.values) }
     mutating func scale(by rhs: Double) { values *= rhs }
-    var magnitudeSquared: Double { (values * values).sum() }
+    var magnitudeSquared: Double {
+        (0..<SIMD32<Double>.scalarCount).reduce(0) { $0 + values[$1] * values[$1] }
     }
 }
 
