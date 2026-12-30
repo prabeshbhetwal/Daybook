@@ -57,7 +57,7 @@ Adjacent completed Claude Code runs outside a session share a Coding card. Expan
 | --- | --- | --- |
 | 28 | History reuses month measurements, positions day buttons directly and draws outlines only where visible. Reopening keeps selection, keyboard focus and totals. | 2768–2770, 2842–2843 and the interaction profile |
 | 29 | Day Review skips hidden correction lookups. Other callers can still request the offers. | 2841 and the note, typing and completion profile |
-| 30 | Away checks measure visible captions and native targets. Async checks wait for observable progress and preserve operation deadlines. | 184, 700, 712, 856, 864, 872, 1023 and 2368 |
+| 30 | Away checks measure visible captions and native targets. Async checks wait for observable progress and preserve operation deadlines, including the hovered finish card and queued medal. | 184, 700, 712, 856, 864, 872, 1023, 2368 and 2773 |
 | 31 | CI exercises the shipping adapters, History interactions and normal and enlarged recovery scenes. Shared code changes trigger App Store checks. Interface changes also trigger the shipping SDK workflow. | Check, App Store build and Release build workflows |
 
 ### Repeating the checks
