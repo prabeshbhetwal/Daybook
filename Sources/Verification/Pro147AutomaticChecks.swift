@@ -40,6 +40,8 @@ enum Pro147AutomaticChecks: CheckSuite {
         let f: BreakStoreChecks.Fixture
         private var detector = AutoSessionDetector(autoSessionPauseLimit: 600)
 
+        func replaceDetector() { detector = AutoSessionDetector(autoSessionPauseLimit: f.persistence.autoSessionPauseLimit) }
+
         init?() {
             guard let fixture = BreakStoreChecks.make() else { return nil }
             f = fixture
@@ -84,7 +86,7 @@ enum Pro147AutomaticChecks: CheckSuite {
                 return
             }
             let scorer = FocusScorer()
-            let resuming = engine.activeIsAuto && engine.state == .paused(reason: .manual)
+            let resuming = engine.automaticPause != nil
             let score = engine.state == .idle || resuming
                 ? scorer.startScore(segments: usage.sessions, activity: .active, at: moment,
                                     lookBack: detector.startDwell + FocusConstants.focusWindow,
@@ -92,15 +94,15 @@ enum Pro147AutomaticChecks: CheckSuite {
                 : recent(at: moment)
             let decision = detector.evaluate(score: score, at: moment, sessionRunning: engine.state != .idle,
                                              sessionWasAutoStarted: engine.activeIsAuto,
-                                             enginePaused: engine.state.isPaused)
+                                             enginePaused: engine.state.isPaused, automaticPause: engine.automaticPause)
             switch decision {
             case .none: break
             case .start(let type, let name, let start, let because):
                 f.store.startAutomatically(workType: type, name: name, backdatedTo: start, because: because)
-            case .pause(let from, _): f.store.pauseAutomatically(from: from)
+            case .pause(let pause, _): f.store.pauseAutomatically(pause)
             case .resume(let from): f.store.resumeAutomatically(from: from)
             case .end(let at, _):
-                f.store.stopAutomatically(endingAt: max(at, engine.currentNonCountingStart ?? at))
+                if f.store.stopAutomatically(endingAt: at) { detector.reset() }
             }
         }
     }
@@ -527,7 +529,8 @@ enum Pro147AutomaticChecks: CheckSuite {
             defer { f.close() }
             var said: [String] = []
             f.store.onAnnounce = { said.append($0) }
-            f.store.pauseAutomatically(from: f.clock.value.addingTimeInterval(-60))
+            f.store.pauseAutomatically(AutomaticPause(cutoff: f.clock.value.addingTimeInterval(-60),
+                                                       deadline: f.clock.value.addingTimeInterval(600)))
             f.clock.advance(60)
             f.store.resumeAutomatically()
             f.clock.advance(60)

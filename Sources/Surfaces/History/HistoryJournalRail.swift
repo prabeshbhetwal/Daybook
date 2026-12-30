@@ -128,7 +128,7 @@ struct HistoryRailHeading: View {
 }
 
 /// A year, month, week or the whole record: where its focus went, when,
-/// which goals it met, which apps; for this month, how it is going; for a
+/// how it compares with today's goals, which apps; for this month, how it is going; for a
 /// year or the record, its best month; for a month or week, its best day.
 struct HistoryPeriodRail: View {
     @ObservedObject var store: SessionStore
@@ -309,7 +309,7 @@ struct HistoryPeriodRail: View {
     }
 
     private func goalsTile(_ rates: [InsightGoalRate]) -> some View {
-        StoryTile(title: "Category goals", trailing: "days met") {
+        StoryTile(title: InsightGoalRate.title, trailing: nil) {
             ForEach(rates) { rate in
                 VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                     HStack(spacing: Tokens.Space.xs) {
@@ -319,7 +319,7 @@ struct HistoryPeriodRail: View {
                             .foregroundStyle(Tokens.Palette.workType(rate.workType))
                             .frame(width: 14.zoomed)
                             .accessibilityHidden(true)
-                        Text(rate.workType.displayName)
+                        Text(durations: "\(rate.workType.displayName) · \(Tokens.duration(rate.goal))")
                             .font(Tokens.Typography.body)
                         Spacer(minLength: Tokens.Space.s)
                         Text("\(rate.metDays) of \(rate.focusedDays)")
@@ -335,10 +335,9 @@ struct HistoryPeriodRail: View {
                     }
                     .frame(height: 3.zoomed)
                 }
-                .help("\(rate.workType.displayName): \(Tokens.duration(rate.goal)) daily goal · met on \(rate.metDays) of \(rate.focusedDays) focused days")
+                .help(rate.comparison(target: Tokens.duration(rate.goal)))
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(rate.workType.displayName): \(Tokens.spent(rate.goal)) goal met on "
-                                    + "\(rate.metDays) of \(rate.focusedDays) focused days")
+                .accessibilityLabel(rate.comparison(target: Tokens.spent(rate.goal)))
             }
         }
     }

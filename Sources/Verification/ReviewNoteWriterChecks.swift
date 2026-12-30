@@ -60,12 +60,40 @@ enum ReviewNoteWriterChecks: CheckSuite {
         func release() {
             if !held.isEmpty { held.removeFirst().resume() }
         }
+
+        func releaseAll() {
+            while !held.isEmpty { release() }
+        }
     }
 
     /// The Ask fixture with a writer whose responder is `model`'s, on the main actor.
     static func withWriter(_ body: @MainActor (Fixture, NoteWriter, Model, inout [String]) -> Void) -> [String] {
         AskLookupChecks.withFixture { f, problems in
             MainActor.assumeIsolated { body(f, NoteWriter(store: f.store), Model(), &problems) }
+        }
+    }
+
+    /// Start the next action only once Tuesday's responder is suspended.
+    /// On early exit also let any late or already suspended calls return.
+    static func withTuesdayHeld(requested: Bool,
+                                _ body: @MainActor (Fixture, NoteWriter, Model, HistoryPlace, inout [String]) -> Void)
+        -> [String] {
+        withWriter { f, writer, model, problems in
+            guard mainQueueReady(&problems) else { return }
+            writer.responder = model.hold(plain)
+            defer {
+                writer.cancelAll()
+                writer.responder = model.answer(plain)
+                model.releaseAll()
+            }
+            let tuesday = day(f, back: 1)
+            writer.request(tuesday, requested: requested)
+            guard InstalledAppCatalog.turnRunLoop(until: { model.entered == 1 }, timeout: 5) else {
+                problems.append("expected Tuesday's call to be held, got \(model.entered) after \(model.calls) calls, "
+                                + "state \(String(describing: writer.state(for: tuesday)))")
+                return
+            }
+            body(f, writer, model, tuesday, &problems)
         }
     }
 
@@ -198,19 +226,17 @@ enum ReviewNoteWriterChecks: CheckSuite {
     }
 
     private static func leavingCancels() -> [String] {
-        withWriter { f, writer, model, problems in
-            writer.responder = model.hold(plain)
-            let tuesday = day(f, back: 1)
-            writer.request(tuesday, requested: true)
-            expect(InstalledAppCatalog.turnRunLoop(until: { model.entered > 0 }, timeout: 5), "the model was never asked", &problems)
+        withTuesdayHeld(requested: true) { f, writer, model, tuesday, problems in
             writer.cancel(day(f, back: 2))
             expect(writer.state(for: tuesday) == .writing, "cancelling another day stopped Tuesday's note", &problems)
             writer.cancel(tuesday)
             expect(writer.state(for: tuesday) == nil,
                    "a cancelled note shows \(String(describing: writer.state(for: tuesday)))", &problems)
             model.release()
-            expect(InstalledAppCatalog.turnRunLoop(until: { model.returned > 0 }, timeout: 5), "the call never returned", &problems)
-            InstalledAppCatalog.turnRunLoop(until: { false }, timeout: 0.1)
+            guard InstalledAppCatalog.turnRunLoop(until: { model.returned == 1 }, timeout: 5) else {
+                problems.append("expected the cancelled call to return, got \(model.returned) returns")
+                return
+            }
             expect(writer.state(for: tuesday) == nil,
                    "the late answer to a cancelled note left \(String(describing: writer.state(for: tuesday)))", &problems)
             // Asking again after a cancel writes it: the old call is not what answers.
@@ -218,6 +244,7 @@ enum ReviewNoteWriterChecks: CheckSuite {
             writer.request(tuesday, requested: true)
             expect(settle(writer, tuesday) && writer.state(for: tuesday) == .written(plain),
                    "the note asked for again is \(String(describing: writer.state(for: tuesday)))", &problems)
+            expect(model.calls == 2, "expected a fresh request after cancellation, got \(model.calls) calls", &problems)
         }
     }
 

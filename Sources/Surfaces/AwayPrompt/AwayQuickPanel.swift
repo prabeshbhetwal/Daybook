@@ -4,7 +4,7 @@ import AppKit
 private final class QuickPromptModel: ObservableObject {
     @Published var away: TimeInterval = 0
     @Published var range: (start: Date, end: Date)?
-    @Published var note: String?
+    @Published var context = AwayAnswerContext()
     @Published var error: String?
     /// Horizontal offset from the card's centre to point at Daybook's status
     /// item even when the card clamps against the right edge of the display.
@@ -44,17 +44,9 @@ private struct QuickPromptView: View {
                     .zIndex(1)
             }
             AwayAnswerGrid(away: model.away, range: model.range, compact: true,
-                           note: model.note, error: model.error, onRetry: onRetry,
-                           onAnswer: onAnswer, onReason: onReason)
+                           context: model.context, error: model.error, onRetry: onRetry,
+                           onAnswer: onAnswer, onReason: onReason, onLater: onDismiss)
                 .padding(Tokens.Space.m)
-                .overlay(alignment: .topTrailing) {
-                    Button("Later", action: onDismiss)
-                        .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
-                        .padding(.top, 7.zoomed)
-                        .padding(.trailing, Tokens.Space.m)
-                        .help("Dismiss for now; the question stays available in Daybook (Esc)")
-                        .accessibilityHint("Keeps the question available for later")
-                }
                 .frame(width: 300.zoomed, alignment: .leading)
                 .background(Tokens.Colour.surface,
                             in: RoundedRectangle(cornerRadius: Tokens.Radius.panel,
@@ -183,7 +175,7 @@ final class AwayQuickPanel {
         let model = QuickPromptModel()
         model.away = away
         model.range = range
-        model.note = note
+        model.context = AwayAnswerContext(note: note)
         model.error = error
         return QuickPromptView(model: model, relay: SizeRelay(),
                                onAnswer: { _ in true }, onReason: { _ in true }, onRetry: {})
@@ -193,7 +185,7 @@ final class AwayQuickPanel {
     /// question, so the panel takes the keyboard (still without bringing the
     /// app forward) and can be answered without a pointer. Shown on its own,
     /// it stays out of the way of whatever has the keyboard.
-    func show(away: TimeInterval, range: (start: Date, end: Date)?, note: String?,
+    func show(away: TimeInterval, range: (start: Date, end: Date)?, context: AwayAnswerContext,
               takesFocus: Bool = false) {
         generation += 1
         fade?.cancel()
@@ -201,7 +193,7 @@ final class AwayQuickPanel {
         isHovered = false
         model.away = away
         model.range = range
-        model.note = note
+        model.context = context
         model.error = nil
         // Place it at the last known size now so it appears where it belongs;
         // the preference corrects the size the moment SwiftUI has laid out.
@@ -224,10 +216,14 @@ final class AwayQuickPanel {
         scheduleFade()
     }
 
-    func update(note: String?, error: String?) {
+    func update(context: AwayAnswerContext, error: String?) {
         guard isShowing else { return }
-        if model.note != note { model.note = note }
-        if model.error != error { model.error = error }
+        if model.context != context { model.context = context }
+        if model.error != error {
+            model.error = error
+            // An answer from another surface can fail while this panel is up.
+            scheduleFade()
+        }
     }
 
     func showError(_ error: String) {

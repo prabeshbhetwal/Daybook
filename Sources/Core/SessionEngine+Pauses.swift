@@ -60,17 +60,21 @@ extension SessionEngine {
     ///   about 32 minutes away two minutes in.
     func enterPause(reason: PauseReason, at moment: Date? = nil) {
         cancelDwell()
+        if reason == .idle, awayInterval == nil, state != .paused(reason: .idle) {
+            departureApp = recordableApp
+        }
         pauseStartDate = min(max(moment ?? now(), pauseFloor), now())
         state = .paused(reason: reason)
     }
 
     /// Pauses a session the app started from when its work stopped, not from
     /// when that became clear: the minutes in between went to something else.
-    func pauseAutomatically(from moment: Date) {
-        guard state == .running, activeIsAuto, !isHandedOff else { return }
+    func pauseAutomatically(_ pause: AutomaticPause) {
+        guard state == .running, activeIsAuto, activeProvenance.origin != .rule, !isHandedOff else { return }
         transitionRevision &+= 1
         lastLongAwayTransition = nil
-        enterPause(reason: .manual, at: moment)
+        enterPause(reason: .manual, at: pause.cutoff)
+        automaticPauseDeadline = pause.deadline
         persist()
         onStateChanged?(state)
     }
@@ -90,13 +94,14 @@ extension SessionEngine {
     /// when that became clear. A pause that is also an absence ends as an
     /// ordinary resume ends it.
     func resumeAutomatically(from moment: Date) {
-        guard state == .paused(reason: .manual), activeIsAuto, awayInterval == nil,
-              let paused = pauseStartDate, !absenceOutgrewCap() else {
+        guard let pause = automaticPause, !pause.expired(at: now()) else { return }
+        guard awayInterval == nil, !absenceOutgrewCap() else {
             transition(on: .manualResume)
             return
         }
         transitionRevision &+= 1
         lastLongAwayTransition = nil
+        let paused = pause.cutoff
         let resumed = min(max(moment, paused), now())
         totalPausedDuration += max(0, resumed.timeIntervalSince(paused))
         addPausedSpan(paused, resumed)

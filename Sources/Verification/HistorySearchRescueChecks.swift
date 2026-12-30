@@ -145,27 +145,38 @@ enum HistorySearchRescueChecks: CheckSuite {
 
     private static func failedOrStale() -> [String] {
         fixture { f, problems in
+            guard mainQueueReady(&problems) else { return }
+            @MainActor func finished(_ rescue: SearchRescue, _ asked: Asked, _ reason: String) -> Bool {
+                guard asked.words == ["zzzz"], !rescue.isRescuing else {
+                    problems.append("\(reason) did not finish once: asked \(asked.words), rescuing \(rescue.isRescuing)")
+                    return false
+                }
+                return true
+            }
+
             struct Refused: Error {}
             let (failed, asked) = press(f, "zzzz") { _ in throw Refused() }
-            expect(asked.words.count == 1 && f.store.historySearchText == "zzzz" && failed.rescuedTexts.isEmpty,
-                   "a refusal changed the field to “\(f.store.historySearchText)”", &problems)
-            expect(!failed.isRescuing, "a refusal left the rescue under way", &problems)
+            guard finished(failed, asked, "a refusal") else { return }
+            expect(f.store.historySearchText == "zzzz" && failed.rescuedTexts.isEmpty,
+                   "a refusal left “\(f.store.historySearchText)” with marks \(failed.rescuedTexts)", &problems)
 
             // The person typed on while the model was answering.
-            let (stale, _) = press(f, "zzzz") { _ in
+            let (stale, typed) = press(f, "zzzz") { _ in
                 f.store.setHistoryQuery("zzzz yyyy")
                 return (["last week"], [])
             }
+            guard finished(stale, typed, "an outdated reply") else { return }
             expect(f.store.historySearchText == "zzzz yyyy" && stale.rescuedTexts.isEmpty,
-                   "an outdated reply changed the field to “\(f.store.historySearchText)”", &problems)
+                   "an outdated reply left “\(f.store.historySearchText)” with marks \(stale.rescuedTexts)", &problems)
 
             // The switch went off while the model was answering.
-            let (off, _) = press(f, "zzzz") { _ in
+            let (off, switched) = press(f, "zzzz") { _ in
                 f.store.engine.store.useAppleIntelligence = false
                 return (["last week"], [])
             }
+            guard finished(off, switched, "a reply after switching off") else { return }
             expect(f.store.historySearchText == "zzzz" && off.rescuedTexts.isEmpty,
-                   "a reply after the switch went off changed the field", &problems)
+                   "switching off left “\(f.store.historySearchText)” with marks \(off.rescuedTexts)", &problems)
         }
     }
 

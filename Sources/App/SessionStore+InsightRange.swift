@@ -1,13 +1,20 @@
 import Foundation
 
-/// How often a category's own daily goal was met across a range.
+/// How often the current category target would be met across focused days.
+/// Recorded outcomes, including retired goals and days off, stay on each day.
 struct InsightGoalRate: Identifiable, Equatable {
+    static let title = "Focused days that would meet today’s category goals"
     let workType: WorkType
     let goal: TimeInterval
     let metDays: Int
     let focusedDays: Int
     var id: String { workType.rawValue }
     var share: Double { focusedDays > 0 ? Double(metDays) / Double(focusedDays) : 0 }
+
+    func comparison(target: String) -> String {
+        let days = focusedDays == 1 ? "focused day" : "focused days"
+        return "\(metDays) of \(focusedDays) \(days) would meet today’s \(target) \(workType.displayName) target."
+    }
 }
 
 /// Everything the Insights canvas draws about a whole range, beyond the

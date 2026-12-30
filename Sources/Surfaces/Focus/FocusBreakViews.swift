@@ -56,27 +56,7 @@ struct FocusTakeBreakMenu: View {
             .help(shortcuts.tooltip("Starts \(BreakChoice.startPhrase(minutes: minutes)) break", for: .takeBreak))
             .accessibilityHint("Starts \(BreakChoice.startPhrase(minutes: minutes)) break")
             Menu {
-                ForEach(BreakChoice.options, id: \.length) { option in
-                    Button {
-                        store.startBreak(length: option.length)
-                    } label: {
-                        if abs(option.length - store.suggestedBreakLength) < 1 {
-                            Label(option.title, systemImage: "checkmark")
-                        } else {
-                            Text(option.title)
-                        }
-                    }
-                    .accessibilityLabel(option.spoken)
-                }
-                if let prompt = store.pendingBreakPrompt {
-                    Divider()
-                    if BreakHUDCopy.offers(.later, for: prompt) {
-                        Button(BreakHUDCopy.laterTitle(for: prompt.tier)) { store.laterBreak(prompt) }
-                    }
-                    if BreakHUDCopy.offers(.skip, for: prompt) {
-                        Button("Skip") { store.skipBreak(prompt) }
-                    }
-                }
+                FocusBreakOptions(store: store)
             } label: {
                 Image(systemName: "chevron.down")
                     .font(Tokens.Typography.label)
@@ -96,6 +76,35 @@ struct FocusTakeBreakMenu: View {
             .fixedSize()
             .help(store.pendingBreakPrompt == nil ? "Choose break length" : "Choose break length, or put this break off")
             .accessibilityLabel("Break options")
+        }
+    }
+}
+
+/// The cup and the narrow bar's More menu offer the same lengths and reminder actions.
+struct FocusBreakOptions: View {
+    @ObservedObject var store: SessionStore
+
+    var body: some View {
+        ForEach(BreakChoice.options, id: \.length) { option in
+            Button {
+                store.startBreak(length: option.length)
+            } label: {
+                if abs(option.length - store.suggestedBreakLength) < 1 {
+                    Label(option.title, systemImage: "checkmark")
+                } else {
+                    Text(option.title)
+                }
+            }
+            .accessibilityLabel(option.spoken)
+        }
+        if let prompt = store.pendingBreakPrompt {
+            Divider()
+            if BreakHUDCopy.offers(.later, for: prompt) {
+                Button(BreakHUDCopy.laterTitle(for: prompt.tier)) { store.laterBreak(prompt) }
+            }
+            if BreakHUDCopy.offers(.skip, for: prompt) {
+                Button("Skip") { store.skipBreak(prompt) }
+            }
         }
     }
 }

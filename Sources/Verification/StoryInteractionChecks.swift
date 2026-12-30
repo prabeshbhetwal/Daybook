@@ -602,19 +602,29 @@ enum StoryInteractionChecks {
             var blocked = true
             let f = Fixture(writeOverride: { _ in blocked ? "Fixture storage unavailable" : nil })
             defer { f.close() }; f.awaitDecision()
+            var spoken: [String] = []
+            f.store.onAnnounce = { spoken.append($0) }
+            let id = f.engine.pendingDecisionID
             let draft = AwayReasonDraft()
             draft.text = "  Lunch with a friend  "
             let answer: (String) -> Bool = {
-                f.store.applyAwayDecision(.tookBreak, label: $0, reviewing: false)
+                f.store.resolve(.tookBreak, label: $0, expectedID: id)
             }
             guard !draft.submit(using: answer), draft.text == "  Lunch with a friend  ",
                   f.store.pendingAwaySaveError != nil, f.store.hasUnresolvedAwayDecision else {
                 return ["a failed named answer erased its draft or made the question look resolved"]
             }
+            guard !f.store.retryPendingAwayDecision(expectedID: id),
+                  spoken.count == 2, spoken.allSatisfy({ $0.hasPrefix("Answer not saved.") }),
+                  f.store.awayAnswerContext.retainedReason == "Lunch with a friend",
+                  draft.text == "  Lunch with a friend  " else {
+                return ["A refused retry must retain the reason and speak once per attempt, got \(spoken)"]
+            }
             blocked = false
             guard draft.submit(using: answer), draft.text.isEmpty, f.store.pendingAwaySaveError == nil,
-                  f.engine.lastAwayDecision?.insertedRecord?.name == "Lunch with a friend" else {
-                return ["successful resubmission did not preserve and then clear the entered name"]
+                  f.engine.lastAwayDecision?.insertedRecord?.name == "Lunch with a friend",
+                  spoken.count == 3, spoken.last == "Answer saved." else {
+                return ["successful resubmission should save the name, clear the draft and speak once, got \(spoken)"]
             }
             return []
         }

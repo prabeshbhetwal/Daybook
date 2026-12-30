@@ -52,13 +52,14 @@ extension SessionEngine {
     /// Erases `removals` from the journal and the saved state, and leaves in their place which sessions every
     /// other file must still be cleared of (`sessionsBeingErased`). False when it could not be saved, and
     /// nothing was erased.
-    func eraseRemovals(_ removals: [SessionStoreCorrectionState]) -> Bool {
-        guard !removals.isEmpty else { return true }
+    func eraseRemovals(_ removals: [SessionStoreCorrectionState], synced: [SharingMemory.Cleanup] = []) -> Bool {
+        guard !removals.isEmpty || !synced.isEmpty else { return true }
         let running = state != .idle
         let result = CorrectionRetention.erasing(
             Set(removals.map(\.id)), fields: decisionHistory.document.fields, awayDecisions: awayDecisions,
             archive: archive.records + pendingRests,
-            activeRecordID: running ? activeRecordID : nil, activeThreadID: running ? activeThreadID : nil)
+            activeRecordID: running ? activeRecordID : nil, activeThreadID: running ? activeThreadID : nil,
+            synced: synced)
         if let failure = decisionHistory.replaceReceipts(fields: result.fields, awayDecisions: result.awayDecisions,
                                                          erasing: result.erasedIDs) {
             noteEraseFailure(failure)
@@ -68,14 +69,6 @@ extension SessionEngine {
         persist()
         lastEraseFailure = nil
         return true
-    }
-
-    /// Takes on erasing sessions whose receipt is kept elsewhere. False when that could not be saved.
-    func beginErasing(_ ids: Set<UUID>) -> Bool {
-        guard let failure = decisionHistory.replaceReceipts(fields: decisionHistory.document.fields,
-                                                            erasing: ids) else { return true }
-        noteEraseFailure(failure)
-        return false
     }
 
     /// The sessions every file must still be cleared of. One that is in the history again, or that a newer

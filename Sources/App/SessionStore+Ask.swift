@@ -147,8 +147,10 @@ extension SessionStore {
         // Asked how long Safari was used, the model searched for the word
         // and gave the time of the sessions Safari was used in (probe,
         // 2026-10-10), so words that name an app bring the app's own time.
-        let app = askApp(words, among: historySortedUsage().uniqueUse(within: [interval]))
-        totals.app = app.map { (name: $0.name, total: $0.total) }
+        let matches = askAppCandidates(words)
+        if matches.count > 1 { return askWhichApp(matches) }
+        let app = matches.first
+        totals.app = app.map { (name: $0.name, total: historySortedUsage().uniqueUse(within: [interval])[$0.id]?.total ?? 0) }
         totals.appHours = app.flatMap { AskFacts.hoursPhrase(askAppHours(bundleID: $0.id, in: interval)) }
         totals.noteLine = found.first { clip in
             clip.hit.noteSnippet != nil && project.map { !$0.recordIDs.isDisjoint(with: clip.hit.recordIDs) } ?? true
@@ -197,10 +199,11 @@ extension SessionStore {
         let today = periodCalendar.startOfDay(for: now())
         let project = words.flatMap(askProject)
         let sorted = historySortedUsage()
-        let spans = HistoryAppLens.merged([askInterval(first), askInterval(second)])
         // The app's own time, as the plain total gives it: a session counts whole
         // once the app was in front for ten seconds of it.
-        let app = words.flatMap { askApp($0, among: sorted.uniqueUse(within: spans)) }
+        let matches = words.map { askAppCandidates($0) } ?? []
+        if matches.count > 1 { return askWhichApp(matches) }
+        let app = matches.first
         func appTime(_ interval: DateInterval) -> TimeInterval {
             app.flatMap { sorted.uniqueUse(within: [interval])[$0.id]?.total } ?? 0
         }
@@ -314,13 +317,17 @@ extension SessionStore {
             return result(AskFacts.appTime(range, app: nil, top: top, hours: range.isOneDay ? askRailHours(on: day) : nil),
                           top.prefix(5).map { AskNamedTime(name: $0.name, seconds: [$0.total]) })
         }
-        guard let match = askApp(query, among: use, loosely: true) else {
-            let recorded = historyAppNames.mapValues { (name: $0, total: TimeInterval(0), longest: TimeInterval(0)) }
-            let known = askApp(query, among: recorded, loosely: true)
+        let matches = askAppCandidates(query, loosely: true)
+        if matches.count > 1 { return askWhichApp(matches) }
+        guard let match = matches.first else {
             let top = ranked()
             return result(AskFacts.appTime(range, app: (query: query, name: nil, total: 0, sessions: 0), top: top,
-                                           isKnown: known != nil),
+                                           isKnown: false),
                           top.prefix(5).map { AskNamedTime(name: $0.name, seconds: [$0.total]) })
+        }
+        guard let total = use[match.id]?.total else {
+            return result(AskFacts.appTime(range, app: (query: query, name: match.name, total: 0, sessions: 0), top: []),
+                          [AskNamedTime(name: match.name, seconds: [0])])
         }
         let interval = askInterval(range)
         // A focus session counts when the app was in front for `minimumUse` inside
@@ -342,14 +349,14 @@ extension SessionStore {
         // Compute active focus-vs-outside breakdown inside the range (excluding paused spans).
         let focusSpans = askFocusSpans(in: interval)
         let duringFocus = focusSpans.isEmpty ? 0 : (sorted.uniqueUse(within: focusSpans)[match.id]?.total ?? 0)
-        let outsideSessions = max(0, match.total - duringFocus)
+        let outsideSessions = max(0, total - duringFocus)
         let visits = range.isOneDay ? askAppVisits(bundleID: match.id, in: interval, sorted: sorted) : []
         let includesLive = interval.start <= now() && now() < interval.end
         let text = AskFacts.appTime(
-            range, app: (query: query, name: match.name, total: match.total, sessions: sessionThreads.count), top: [],
+            range, app: (query: query, name: match.name, total: total, sessions: sessionThreads.count), top: [],
             hours: askAppHours(bundleID: match.id, in: interval), visits: visits, duringFocus: duringFocus,
             outsideSessions: outsideSessions, includesLive: includesLive)
-        return result(text, [AskNamedTime(name: match.name, seconds: [match.total, duringFocus, outsideSessions]
+        return result(text, [AskNamedTime(name: match.name, seconds: [total, duringFocus, outsideSessions]
                                           + visits.map { $0.duration })])
     }
 
@@ -444,31 +451,39 @@ extension SessionStore {
         return picked.map { ("\(askTime($0.start))–\(askTime($0.end))", $0.active) }
     }
 
-    /// The app a name means among those used: "safari." finds Safari and "Draw.io"
-    /// finds Draw.io, as case, accents and full stops are normalised identically on
-    /// both sides, and "VS Code" finds an app that calls itself Code. Exact matches
-    /// beat word matches; ties break by total duration, then bundle ID. Asked about
-    /// an app (`loosely`), part of its name will do, then the words it shares with
-    /// the name; words that may mean a session must name the app.
-    private func askApp(_ query: String, among use: [String: (name: String, total: TimeInterval, longest: TimeInterval)],
-                        loosely: Bool = false) -> (id: String, name: String, total: TimeInterval)? {
+    private typealias AskApp = (id: String, name: String)
+
+    private func askWhichApp(_ matches: [AskApp]) -> AskLookupResult {
+        let choices = matches.sorted { $0.id < $1.id }.map { "\($0.name) (\($0.id))" }.joined(separator: ", ")
+        return AskLookupResult(text: AskFacts.capped("Which app did you mean? Use its bundle identifier. " + choices),
+                               links: [])
+    }
+
+    /// Match identities across History before reading the requested period.
+    /// A busier app or one used more recently cannot break a tie. Only a
+    /// dedicated app-time lookup permits substring matches.
+    private func askAppCandidates(_ query: String, loosely: Bool = false) -> [AskApp] {
         func words(_ text: String) -> [String] {
             text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
         }
-        var wanted = Self.normalizedAskAppName(query)
-        guard !wanted.isEmpty else { return nil }
-        if ["vs code", "vscode", "vs-code"].contains(wanted) { wanted = "visual studio code" }
+        let wanted = Self.normalizedAskAppName(query)
+        guard !wanted.isEmpty else { return [] }
+        let identifier = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let editorNames: Set<String> = ["vs code", "vscode", "vs-code", "visual studio code", "code"]
         // "The Safari app" and "Microsoft Word" name Safari and Word.
         let spare: Set<String> = ["the", "app", "browser", "editor", "google", "microsoft", "apple", "adobe"]
         let asked = words(wanted).filter { !spare.contains($0) }
-        var best: (rank: Int, id: String, name: String, total: TimeInterval)?
-        for (id, entry) in use {
-            let name = historyAppNames[id] ?? entry.name
+        var best: [AskApp] = []
+        var bestRank = 0
+        for (id, name) in historyAppNames {
+            if id.caseInsensitiveCompare(identifier) == .orderedSame { return [(id, name)] }
             let candidate = Self.normalizedAskAppName(name)
             guard !candidate.isEmpty else { continue }
             let own = words(candidate)
             let rank: Int
-            if candidate == wanted || (candidate == "code" && wanted == "visual studio code") {
+            if candidate == wanted {
+                rank = 5
+            } else if editorNames.contains(wanted), editorNames.contains(candidate) {
                 rank = 4
             } else if AskWords.holds(wanted, in: candidate)
                         || (loosely && (candidate.hasPrefix(wanted) || own.contains { $0.hasPrefix(wanted) })) {
@@ -481,14 +496,13 @@ extension SessionStore {
             } else {
                 continue
             }
-            let better = best.map {
-                if rank != $0.rank { return rank > $0.rank }
-                if entry.total != $0.total { return entry.total > $0.total }
-                return id < $0.id
-            } ?? true
-            if better { best = (rank: rank, id: id, name: name, total: entry.total) }
+            if rank > bestRank {
+                bestRank = rank
+                best.removeAll()
+            }
+            if rank == bestRank { best.append((id, name)) }
         }
-        return best.map { (id: $0.id, name: $0.name, total: $0.total) }
+        return best
     }
 
     private static func normalizedAskAppName(_ text: String) -> String {

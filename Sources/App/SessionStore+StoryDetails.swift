@@ -1,5 +1,16 @@
 import Foundation
 
+extension StoryGapReason {
+    /// The agent timeline has its own observations even through a hole in
+    /// foreground recording. Keep a known Mac event as the more specific title.
+    var macActivityTitle: String {
+        switch self {
+        case .unknown, .recordingStopped: return "No Mac activity recorded"
+        default: return title
+        }
+    }
+}
+
 /// Presentation items keep confirmations in the chronology without inserting
 /// artificial sessions into the evidence archive.
 /// One row of the story: an item shown in full, a collapsed run of quiet
@@ -27,7 +38,42 @@ extension StoryTimelineItem {
     }
 }
 
+extension AgentTimeline.Group {
+    /// The CLI identifies its work directly. Its terminal host and the
+    /// separate Claude desktop app keep their own app categories.
+    var storyPurpose: AppPurpose? {
+        lanes.count == 1 && lanes.first?.tool.adapterID == "claude-code" ? .coding : nil
+    }
+
+    var isCompletedCoding: Bool {
+        storyPurpose == .coding && runs.allSatisfy { !$0.kind.isWait && !$0.ongoing && !$0.ranges.isEmpty }
+    }
+}
+
 extension Array where Element == StoryTimelineItem {
+    /// Fold only neighbouring completed runs in the day's newest-first story.
+    /// Keep every measured interval so the ribbon and the expanded card agree.
+    func groupingCodingRuns() -> [StoryTimelineItem] {
+        var result: [StoryTimelineItem] = []
+        var pending: [AgentTimeline.Group] = []
+        func flush() {
+            guard let first = pending.first else { return }
+            let group = pending.count == 1 ? first : AgentTimeline.Group(runs: pending.reversed().flatMap(\.runs))
+            result.append(.moment(.agent(group)))
+            pending.removeAll(keepingCapacity: true)
+        }
+        for item in self {
+            if case .moment(.agent(let group)) = item, group.isCompletedCoding {
+                pending.append(group)
+            } else {
+                flush()
+                result.append(item)
+            }
+        }
+        flush()
+        return result
+    }
+
     /// Groups runs of `minimumRun` or more consecutive quiet rows. A shorter
     /// run stays expanded: hiding one interval behind a disclosure costs the
     /// reader a click and saves them nothing. Back-to-back Mac events are
@@ -346,7 +392,7 @@ extension SessionStore {
         return (moments.map(StoryTimelineItem.moment) + notices).sorted { lhs, rhs in
             if lhs.isLive != rhs.isLive { return lhs.isLive }
             return lhs.start == rhs.start ? lhs.id < rhs.id : lhs.start > rhs.start
-        }
+        }.groupingCodingRuns()
     }
 
     /// The rename a break's own row can undo: the last change made to the

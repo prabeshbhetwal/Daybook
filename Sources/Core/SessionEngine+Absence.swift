@@ -295,6 +295,9 @@ extension SessionEngine {
     func recordAway(_ trigger: AwayTrigger, startedAt: Date? = nil) {
         guard awayInterval == nil else { return }
         cancelDwell()
+        // The return activation may be delivered before the unlock or input
+        // that resolves this absence. A second lock keeps the first card's app.
+        if state == .running { departureApp = recordableApp }
         let current = now()
         let start: Date
         if let startedAt {
@@ -316,6 +319,9 @@ extension SessionEngine {
     }
 
     func resolve(away: TimeInterval, startedAt: Date? = nil) {
+        // Returning can be the only activation we see. Short absences also
+        // cancelled the old dwell and need a full one from the return.
+        defer { scheduleBreakDwellIfNeeded() }
         if away < FocusConstants.awayDebounce { return }
         // An absence this long was not a break inside a session, it was the end
         // of one. Keeping the session open across it is what produced records
@@ -348,9 +354,6 @@ extension SessionEngine {
         awayReturnedAt = decisionStartDate
         pendingDecisionID = UUID()
         workBeforePendingAway = elapsed
-        departureApp = currentAppBundleID
         state = .awaitingUserDecision(away: away, lastApp: currentAppName)
-        // Back in a break app: nothing else will start its dwell.
-        scheduleBreakDwellIfNeeded()
     }
 }

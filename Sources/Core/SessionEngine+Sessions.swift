@@ -41,12 +41,14 @@ extension SessionEngine {
             var after = snapshot()
             after.kind = .idle
             after.pauseStart = nil
+            after.automaticPauseDeadline = nil
             after.awayStart = nil
             after.awayTrigger = nil
             after.decisionStarted = nil
             after.pendingAway = nil
             after.awayReturnedAt = nil
             after.pendingDecisionID = nil
+            after.departureAppBundleID = nil
             after.workBeforePendingAway = nil
             after.shadowAway = 0
             after.shadowAwaySpans = nil

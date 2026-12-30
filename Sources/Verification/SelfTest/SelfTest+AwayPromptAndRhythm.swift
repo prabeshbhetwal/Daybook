@@ -158,10 +158,12 @@ extension SelfTest {
     /// fresh" are unaffected — they already say what they mean.
     static func testAppAwareContinuity() -> [String] {
         var problems: [String] = []
+        var captionProblems: [String] = []
         func scenario(returnTo app: String?, decision: UserDecision,
                       matcher: ((String?) -> Bool)?) -> (same: Bool, name: String) {
             let clock = TestClock(base)
             let engine = makeEngine(clock)
+            let store = SessionStore(engine: engine, schedulesTicker: false, now: { clock.value })
             engine.threadContextMatcher = matcher
             engine.transition(on: .appActivated(bundleID: "com.ide", name: "IDE"))
             engine.start(workType: .deepWork, intent: "Refactor")
@@ -173,7 +175,25 @@ extension SelfTest {
             if let app {
                 engine.transition(on: .appActivated(bundleID: app, name: app))
             }
+            store.catchUpWithEngine()
+            let caption = store.awayAnswerContext.caption(for: decision, away: 22 * 60)
             engine.transition(on: .decision(decision))
+            let same = engine.activeThreadID == thread
+            let saysSame = caption.contains("Same task") || caption.contains("this task")
+            let saysNew = caption.lowercased().contains("new task")
+            expect(caption.contains("22m") && saysSame == same && saysNew != same,
+                   "\(decision) returning to \(app ?? "same app") kept task \(same), but said '\(caption)'", &captionProblems)
+            switch decision {
+            case .tookBreak:
+                expect(caption.contains("break") && engine.lastAwayDecision?.insertedRecord?.workType == .breakTime,
+                       "A break should record the promised rest, got '\(caption)'", &captionProblems)
+            case .mergeTime:
+                expect(caption.contains("work") && engine.lastAwayDecision?.creditedSeconds == 22 * 60,
+                       "The quoted work must match the credited time, got '\(caption)'", &captionProblems)
+            case .continueSession, .resetTimer:
+                expect(caption.contains("uncounted") && engine.lastAwayDecision?.creditedSeconds == 0,
+                       "Uncounted time should add no work, got '\(caption)'", &captionProblems)
+            }
             return (engine.activeThreadID == thread, engine.sessionName)
         }
         let ideOnly: (String?) -> Bool = { $0 == "com.ide" }
@@ -191,7 +211,10 @@ extension SelfTest {
                "'I was working' never re-threads", &problems)
         expect(!scenario(returnTo: nil, decision: .resetTimer, matcher: ideOnly).same,
                "'Start fresh' always does", &problems)
-        return problems
+        let short = AwayAnswerContext(minimumBreak: 300).caption(for: .tookBreak, away: 299)
+        expect(short.contains("4m 59s") && short.contains("too short to log"),
+               "A short absence should not promise a saved break, got '\(short)'", &problems)
+        return problems + captionProblems
     }
 
     // MARK: - 89

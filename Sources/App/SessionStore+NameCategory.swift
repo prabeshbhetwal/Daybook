@@ -3,7 +3,7 @@ import Foundation
 /// Sessions and rules whose name spells one category while they are filed
 /// under another, gathered by the category the name spells.
 struct NameCategoryTidy: Equatable {
-    /// The category the name spells, and so where the goal looks.
+    /// The category the name spells.
     let target: WorkType
     /// The sessions' threads, the running one included.
     let threads: [UUID]
@@ -18,8 +18,8 @@ struct NameCategoryTidy: Equatable {
         (threads.map(\.uuidString) + rules.map(\.id.uuidString)).sorted().joined(separator: ",")
     }
 
-    /// "Today, 2 sessions named “Coding” are filed under Deep work, and the
-    /// rule “Coding” files new ones there. They don't count toward Coding."
+    /// Describe filing only. Matching apps and rules can already give a
+    /// session credit towards a goal in another category.
     var sentence: String {
         let name = "“\(target.displayName)”"
         let places = filedUnder.map(\.displayName).joined(separator: " and ")
@@ -35,9 +35,7 @@ struct NameCategoryTidy: Equatable {
             parts.append("\(ruleNoun) new \(threads.isEmpty ? "sessions" : "ones") \(destination)")
         }
         let opening = parts.joined(separator: ", and ")
-        let subject = threads.isEmpty ? "They" : (threads.count == 1 && rules.isEmpty ? "It" : "They")
-        let verb = subject == "It" ? "doesn’t" : "don’t"
-        return opening.prefix(1).uppercased() + opening.dropFirst() + ". \(subject) \(verb) count towards \(target.displayName)."
+        return opening.prefix(1).uppercased() + opening.dropFirst() + "."
     }
 }
 
@@ -50,8 +48,33 @@ private extension Array where Element: Hashable {
 
 /// What one Move did, so Undo can put it back exactly.
 struct NameCategoryTidyUndo {
-    let corrections: [UUID]
-    let rules: [ActivityRule]
+    let target: WorkType
+    var corrections: [UUID] = []
+    var rules: [ActivityRule] = []
+
+    var isEmpty: Bool { corrections.isEmpty && rules.isEmpty }
+
+    var sentence: String {
+        guard !isEmpty else { return "Nothing moved." }
+        var things: [String] = []
+        if !corrections.isEmpty { things.append(corrections.count == 1 ? "1 session" : "\(corrections.count) sessions") }
+        if !rules.isEmpty { things.append(rules.count == 1 ? "the rule" : "\(rules.count) rules") }
+        return "Moved \(things.joined(separator: " and ")) to \(target.displayName)."
+    }
+
+    func movedRule(_ original: ActivityRule) -> ActivityRule {
+        var rule = original
+        rule.workType = target
+        return rule
+    }
+
+    /// The same session can also be restored from its own Undo or Retry.
+    func standing(in receipts: [SessionStoreCorrectionState]) -> NameCategoryTidyUndo? {
+        var remaining = self
+        let available = Set(receipts.map(\.id))
+        remaining.corrections.removeAll { !available.contains($0) }
+        return remaining.isEmpty ? nil : remaining
+    }
 }
 
 extension SessionStore {
@@ -94,20 +117,56 @@ extension SessionStore {
         }
     }
 
-    /// Files each session under the category its name spells and clears the
-    /// name it no longer needs, each as an ordinary correction. The rules are
-    /// the caller's to save: they live in Settings.
-    func fileSessionsUnderTheirNamedCategory(_ tidy: NameCategoryTidy) -> [UUID] {
-        var made: [UUID] = []
+    /// One receipt per session. A refused journal finalisation can leave the
+    /// edit in place, so use its actual receipt and stop on either failure.
+    func fileSessionsUnderTheirNamedCategory(_ tidy: NameCategoryTidy, settings: SettingsModel) -> NameCategoryTidyUndo {
+        var made = NameCategoryTidyUndo(target: tidy.target)
         for thread in tidy.threads {
-            if setWorkType(tidy.target, threadID: thread), let id = lastCorrection?.id { made.append(id) }
-            if clearSessionName(threadID: thread), let id = lastCorrection?.id { made.append(id) }
+            let previous = lastCorrection?.id
+            let saved = applyCorrection(threadID: thread, correction: .workType(tidy.target), clearingCategoryName: true)
+            if let receipt = lastCorrection, receipt.id != previous, receipt.threadID == thread,
+               receipt.clearedCategoryName == true, receipt.correction == .workType(tidy.target) {
+                made.corrections.append(receipt.id)
+            }
+            if !saved { return made }
+        }
+        for rule in tidy.rules {
+            guard settings.activityRules.contains(rule) else {
+                publishCorrectionError("A rule changed. Review it before moving it.")
+                break
+            }
+            let moved = made.movedRule(rule)
+            settings.saveActivityRule(moved)
+            guard settings.activityRules.contains(moved) else {
+                publishCorrectionError("Couldn’t save the category for the rule.")
+                break
+            }
+            made.rules.append(rule)
         }
         return made
     }
 
-    /// Puts the sessions back, newest correction first.
-    func undoNameCategoryTidy(_ corrections: [UUID]) {
-        for id in corrections.reversed() { _ = undoCorrection(expectedID: id) }
+    /// Keep exactly what is still outstanding. Never replace an edited rule
+    /// or re-create one the person has deleted since the move.
+    func undoNameCategoryTidy(_ changes: inout NameCategoryTidyUndo, settings: SettingsModel) -> Bool {
+        while let id = changes.corrections.last {
+            let saved = undoCorrection(expectedID: id)
+            if saved || !corrections.contains(where: { $0.id == id }) { changes.corrections.removeLast() }
+            if !saved { return false }
+        }
+        while let rule = changes.rules.last {
+            guard settings.activityRules.contains(changes.movedRule(rule)) else {
+                changes.rules.removeLast()
+                publishCorrectionError("The rule changed after the move. Its newer settings were kept.")
+                return false
+            }
+            settings.saveActivityRule(rule)
+            guard settings.activityRules.contains(rule) else {
+                publishCorrectionError("Couldn’t put the rule back. Try Undo again.")
+                return false
+            }
+            changes.rules.removeLast()
+        }
+        return true
     }
 }

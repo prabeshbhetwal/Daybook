@@ -174,7 +174,7 @@ struct ProjectedDayStoryColumn: View {
                                                 isExplained: { store.gapAnatomy(of: $0).isExplained })
         VStack(alignment: .leading, spacing: Tokens.Space.xl) {
             if let note = projection.integrityNote { IntegrityNotice(note, isInformation: true) }
-            if !store.isTrackingEnabled, Calendar.current.isDateInToday(projection.date) {
+            if !store.isTrackingEnabled, projection.isCurrentDay, store.correctionError == nil {
                 // Sessions are still logged, but nothing says which apps they
                 // were in. Said here, once, rather than left to be inferred
                 // from every card reading "no app recording".
@@ -197,7 +197,7 @@ struct ProjectedDayStoryColumn: View {
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if context == .main, projection.isCurrentDay, !isHistory, store.isTrackingEnabled,
+            if context == .main, projection.isCurrentDay, !isHistory, store.isTrackingEnabled, store.correctionError == nil,
                let notice = store.ruleCoverageNotice(for: projection) {
                 VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                     Text(notice)
@@ -220,10 +220,10 @@ struct ProjectedDayStoryColumn: View {
             }
             if disclosure.ids.contains(Self.summaryKey) {
                 VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                    ForEach(Array(projection.summaryFacts.enumerated()), id: \.offset) { _, fact in
+                    ForEach(Array(store.storyMeasurementFacts(for: projection).enumerated()), id: \.offset) { _, fact in
                         HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
                             Text("•").accessibilityHidden(true)
-                            Text(fact)
+                            Text(durations: fact)
                                 .font(Tokens.Typography.body)
                                 .foregroundStyle(StoryStyle.supportingInk)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -251,7 +251,7 @@ struct ProjectedDayStoryColumn: View {
         }
         // Said from the column, which is always there: the notice itself
         // exists only while it has something to say.
-        .announcesChanges(to: StoryCorrectionNotice.visibleError(in: store))
+        .announcesChanges(to: store.pendingAwaySaveError == nil ? StoryCorrectionNotice.visibleError(in: store) : nil)
         .accessibilityIdentifier("story-day-content-\(projection.id)")
         .storyRenderEvidence(.dayStory)
     }

@@ -24,6 +24,10 @@ extension SessionStore {
     }
 
     func syncAgentActivityReadModels() {
+        let hadLiveAgents = hasAgentActivitySurfaceContent
+        defer {
+            if hadLiveAgents != hasAgentActivitySurfaceContent { updateTicker() }
+        }
         guard let model = agentActivity else {
             if !agentAttentionItems.isEmpty { agentAttentionItems = [] }
             if !staleWaitingAgentProcesses.isEmpty { staleWaitingAgentProcesses = [] }

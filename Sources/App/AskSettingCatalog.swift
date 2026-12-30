@@ -412,11 +412,11 @@ enum AskSettingCatalog {
                     text: AskFacts.capped("Show icon in menu bar is already set to \(flagLabel(current))."),
                     links: [settingsLink(.general, "General")])
             }
-            // Capture the current dockIconMode so Undo restores it after hiding the menu bar icon forced Dock to Always.
-            let currentRaw = "\(flagRaw(current)):\(prefs.dockIconModeRawValue)"
-            let proposedRaw = flagRaw(flag)
+            // Both sides of the card describe both icons. Showing the menu
+            // icon leaves the Dock alone, hiding it forces the Dock on.
+            let dock = flag ? prefs.dockIconModeRawValue : DockIconMode.always.rawValue
             return propose(idKey: "showsMenuBarIcon", title: "Show icon in menu bar", section: .general, sectionTitle: "General",
-                           currentRaw: currentRaw, proposedRaw: proposedRaw,
+                           currentRaw: iconRaw(prefs), proposedRaw: "\(flagRaw(flag)):\(dock)",
                            currentLabel: flagLabel(current),
                            proposedLabel: flag ? "On" : "Off, with the Dock icon always shown")
         }
@@ -437,7 +437,7 @@ enum AskSettingCatalog {
                 return AskLookupResult(text: "Dock icon supports While window is open, Always, or Never.", links: [settingsLink(.general, "General")])
             }
             return propose(idKey: "dockIconMode", title: "Dock icon", section: .general, sectionTitle: "General",
-                           currentRaw: prefs.dockIconModeRawValue, proposedRaw: target.rawValue,
+                           currentRaw: iconRaw(prefs), proposedRaw: "1:\(target.rawValue)",
                            currentLabel: AskDaybookGuide.dockModeLabel(prefs.dockIconModeRawValue),
                            proposedLabel: AskDaybookGuide.dockModeLabel(target.rawValue))
         }
@@ -676,8 +676,6 @@ enum AskSettingCatalog {
     /// so a card left in the chat cannot overwrite a newer choice.
     static func holds(_ rawValue: String, forKey key: String, store: SessionStore) -> Bool {
         guard let current = currentRaw(forKey: key, store: store) else { return false }
-        // A card that shows the icon knows only that, not the Dock mode beside it.
-        if key == "showsMenuBarIcon", !rawValue.contains(":") { return current.hasPrefix(rawValue + ":") }
         return current == rawValue
     }
 
@@ -699,8 +697,7 @@ enum AskSettingCatalog {
         case "expandsEntryDetails": return flagRaw(prefs.expandsEntryDetails)
         case "quietFold": return "\(prefs.quietFold)"
         case "menuBarShowsTime": return flagRaw(prefs.menuBarShowsTime)
-        case "showsMenuBarIcon": return "\(flagRaw(prefs.showsMenuBarIcon)):\(prefs.dockIconModeRawValue)"
-        case "dockIconMode": return prefs.dockIconModeRawValue
+        case "showsMenuBarIcon", "dockIconMode": return iconRaw(prefs)
         case "idlePauseThreshold": return String(Int(prefs.idlePauseThreshold))
         case "breakThreshold": return String(Int(prefs.breakThreshold))
         case "longAwayCap": return String(Int(prefs.longAwayCap))
@@ -799,27 +796,17 @@ enum AskSettingCatalog {
             let v = rawValue == "1"
             if let settings { settings.menuBarShowsTime = v } else { prefs.menuBarShowsTime = v; store.refresh() }
             return true
-        case "showsMenuBarIcon":
-            guard let parsed = parseMenuBarIconRaw(rawValue) else { return false }
+        case "showsMenuBarIcon", "dockIconMode":
+            guard let parsed = parseIconRaw(rawValue),
+                  key == "showsMenuBarIcon" || (prefs.showsMenuBarIcon && parsed.shown) else { return false }
             if let settings {
-                settings.showsMenuBarIcon = parsed.shown
-                if parsed.shown, let restoreDock = parsed.dockMode {
-                    settings.dockIconMode = restoreDock
-                }
+                if settings.showsMenuBarIcon != parsed.shown { settings.showsMenuBarIcon = parsed.shown }
+                if settings.dockIconMode != parsed.dockMode { settings.dockIconMode = parsed.dockMode }
             } else {
                 prefs.showsMenuBarIcon = parsed.shown
-                if !parsed.shown {
-                    prefs.dockIconModeRawValue = DockIconMode.always.rawValue
-                } else if let restoreDock = parsed.dockMode {
-                    prefs.dockIconModeRawValue = restoreDock.rawValue
-                }
+                prefs.dockIconModeRawValue = parsed.dockMode.rawValue
                 store.refresh()
             }
-            return true
-        case "dockIconMode":
-            guard let v = DockIconMode(rawValue: rawValue) else { return false }
-            guard prefs.showsMenuBarIcon || v == .always else { return false }
-            if let settings { settings.dockIconMode = v } else { prefs.dockIconModeRawValue = v.rawValue; store.refresh() }
             return true
         case "idlePauseThreshold":
             guard let v = Double(rawValue) else { return false }
@@ -994,15 +981,17 @@ enum AskSettingCatalog {
         return sorted.first(where: { normalizedAppName($0.value) == wanted }).map { ($0.key, $0.value) }
     }
 
-    private static func parseMenuBarIconRaw(_ raw: String) -> (shown: Bool, dockMode: DockIconMode?)? {
-        if raw == "1" { return (true, nil) }
-        if raw == "0" { return (false, nil) }
+    private static func iconRaw(_ prefs: PersistenceStore) -> String {
+        "\(flagRaw(prefs.showsMenuBarIcon)):\(prefs.dockIconModeRawValue)"
+    }
+
+    private static func parseIconRaw(_ raw: String) -> (shown: Bool, dockMode: DockIconMode)? {
         let parts = raw.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2, let shown = parts[0] == "1" ? true : (parts[0] == "0" ? false : nil) else {
             return nil
         }
         let dockRaw = String(parts[1])
-        guard !dockRaw.isEmpty, let mode = DockIconMode(rawValue: dockRaw) else { return nil }
+        guard let mode = DockIconMode(rawValue: dockRaw), shown || mode == .always else { return nil }
         return (shown, mode)
     }
 

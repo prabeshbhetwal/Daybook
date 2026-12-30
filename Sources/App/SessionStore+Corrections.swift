@@ -18,6 +18,9 @@ extension SessionStore {
     /// category Daybook chose (`builtIn`: what the person or a rule chose is never second-guessed), only
     /// while it is a category they can still start, and never the one the record already has.
     func correctionSuggestion(for recordID: UUID) -> WorkType? {
+        #if DAYBOOK_VERIFICATION
+        HistoryPerformance.count("correction.recordLookup")
+        #endif
         guard let record = engine.archive.records.first(where: { $0.id == recordID }),
               record.effectiveCategorySource == .builtIn,
               let fingerprint = metadataArchive.metadata(for: recordID)?.activityShape?.fingerprint,

@@ -24,7 +24,7 @@ final class SessionStore: ObservableObject {
     let dayReadingCache = DayReadingCache()
     /// What personal sync must remember about sessions that are gone.
     lazy var sharingMemory = SharingMemory(directory: engine.archive.dataDirectoryURL)
-    /// Sessions the last import removed, which its Undo can still put back. Read from the receipt once.
+    /// Imported removals whose retention period is still running, across all imports.
     lazy var sharingRemovals: SharingRemovals? = readSharingRemovals()
     /// Which app had the hands and the screen, beat by beat, while a session ran.
     let activityEvidence: ActivityEvidence

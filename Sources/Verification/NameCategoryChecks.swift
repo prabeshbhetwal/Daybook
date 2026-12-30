@@ -1,4 +1,5 @@
 import Foundation
+import ServiceManagement
 
 /// A session's name and its category never say two different things: a name
 /// spelled like a category is that category, and the record can be tidied.
@@ -67,11 +68,19 @@ enum NameCategoryChecks {
             if store.nameCategoryTidies(rules: [], on: nil).first(where: { $0.target == .admin })?.threads.count != 2 {
                 problems.append("the whole record did not hold both sessions named Admin")
             }
-            let sentence = "Today, 1 session named “Admin” is filed under Deep work, and the rule “Admin” files new ones there. "
-                + "They don’t count towards Admin."
+            let sentence = "Today, 1 session named “Admin” is filed under Deep work, and the rule “Admin” files new ones there."
             if tidy.sentence != sentence { problems.append("the tidy-up said \"\(tidy.sentence)\"") }
 
-            let corrections = store.fileSessionsUnderTheirNamedCategory(tidy)
+            let scratch = SelfTest.scratchDirectory()
+            let settings = SettingsModel(store: store.engine.store, isTrackingEnabled: true, onChange: {},
+                                         onTrackingChanged: { _ in }, readLoginItemStatus: { .notRegistered },
+                                         dataDirectory: scratch, backupRoot: scratch)
+            settings.saveActivityRule(rule)
+            var changes = store.fileSessionsUnderTheirNamedCategory(tidy, settings: settings)
+            if changes.corrections.count != 1 || changes.rules != [rule] ||
+               !settings.activityRules.contains(changes.movedRule(rule)) {
+                problems.append("Move did not save exactly one session and its rule: \(changes.sentence)")
+            }
             let after = store.engine.archive.records.first { $0.id == named.id }
             if after?.workType != .admin || after?.name != "" {
                 problems.append("Move left the session as \(after.map { "\($0.name) / \($0.workType)" } ?? "missing")")
@@ -79,7 +88,9 @@ enum NameCategoryChecks {
             if store.nameCategoryTidies(rules: []).contains(where: { $0.threads.contains(named.threadID) }) {
                 problems.append("a moved session was still offered")
             }
-            store.undoNameCategoryTidy(corrections)
+            if !store.undoNameCategoryTidy(&changes, settings: settings) || !settings.activityRules.contains(rule) {
+                problems.append("Undo did not put the rule back")
+            }
             let undone = store.engine.archive.records.first { $0.id == named.id }
             if undone?.workType != .deepWork || undone?.name != "Admin" {
                 problems.append("Undo left the session as \(undone.map { "\($0.name) / \($0.workType)" } ?? "missing")")

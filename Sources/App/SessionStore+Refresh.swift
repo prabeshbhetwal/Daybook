@@ -41,6 +41,9 @@ extension SessionStore {
     // MARK: - Derived state
 
     func apply(_ state: SessionState) {
+        // A refused automatic Stop republishes the same pause so its error
+        // is visible. Retrying from that publication would loop immediately.
+        let refusedEnd = state == self.state && engine.automaticPause != nil && engine.awayDecisionError != nil
         self.state = state
         _ = applyLongAwayResult()
         canUndoCorrection = lastCorrection != nil || engine.canUndoAwayDecision
@@ -53,7 +56,7 @@ extension SessionStore {
         }
         syncPomodoroWithSessionState()
         refresh()
-        onAutomationStateChanged?()
+        if !refusedEnd { onAutomationStateChanged?() }
     }
 
     /// Turns the main run loop until every main-queue hop queued so far has
@@ -80,11 +83,17 @@ extension SessionStore {
     /// lock and sleep, which is when `suspend()` closes the stretch.
     private var ticks: Bool {
         if tracker?.isObserving == true { return true }
+        // A silent tool can leave work or an approval open even when the
+        // person has no focus session and app recording is off.
+        if hasAgentActivitySurfaceContent { return true }
         // A break counts down, and ends, on this ticker, with a session
         // paused beneath it or none at all.
         if isOnBreak { return true }
         // A Pomodoro timer counts down on this ticker even when standalone.
         if activePomodoro != nil { return true }
+        // A restored automatic pause needs a heartbeat to expire or retry
+        // even when there is no open app visit yet.
+        if engine.automaticPause != nil && engine.store.usesFocusDetector { return true }
         // An idle or watching pause ends by itself, on input or at the
         // long-away cap, and only the ticker's samples can see either. With
         // app-use recording off nothing else keeps it running, and such a

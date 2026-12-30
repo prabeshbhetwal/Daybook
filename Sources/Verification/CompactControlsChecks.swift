@@ -569,7 +569,6 @@ enum CompactControlsChecks {
                     away: 3_120,
                     range: (start: Date(timeIntervalSince1970: 1_788_598_000),
                             end: Date(timeIntervalSince1970: 1_788_601_120)),
-                    showsCaptions: true,
                     onAnswer: { _ in true },
                     onReason: { _ in true })
                     .frame(width: 520))
@@ -603,13 +602,25 @@ enum CompactControlsChecks {
         }
     }
 
+    // The real borderless Away prompts can become key. A plain borderless
+    // NSWindow cannot reliably exercise AppKit's keyboard navigation.
+    private final class AwayKeyboardWindow: NSWindow {
+        override var canBecomeKey: Bool { true }
+    }
+
     private static func awayReturnScope() -> [String] {
         MainActor.assumeIsolated {
             let recorder = AwayKeyboardRecorder()
             let host = NSHostingView(rootView: AwayKeyboardHarness(recorder: recorder))
-            let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000,
-                                                      width: 380, height: 520),
-                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = AwayKeyboardWindow(
+                contentRect: NSRect(x: -10_000, y: -10_000, width: 380, height: 520),
+                styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer {
+                window.orderOut(nil)
+                window.contentView = nil
+                window.close()
+            }
             window.contentView = host
             host.frame = window.contentView?.bounds ?? .zero
             window.makeKeyAndOrderFront(nil)
@@ -636,13 +647,36 @@ enum CompactControlsChecks {
             let textFields = descendants(in: host, of: NSTextField.self)
             let answerButtons = descendants(in: host, of: AwayAnswerNSButton.self)
             guard textFields.count >= 2, answerButtons.count == 4 else {
-                window.orderOut(nil)
-                window.contentView = nil
                 return ["Hosted Away grid did not expose its two editors and four native answers"]
             }
             let search = textFields.first { $0.placeholderString == "History search" } ?? textFields[0]
             let reason = textFields.first { $0.placeholderString?.contains("Name the break") == true }
                 ?? textFields[1]
+            // Exercise AppKit's Tab command. View traversal alone cannot tell
+            // whether the next key view skips an answer or goes down a column.
+            window.recalculateKeyViewLoop()
+            let order: [UserDecision] = [.tookBreak, .mergeTime, .continueSession, .resetTimer]
+            for reverse in [false, true] {
+                let key = reverse ? "Shift-Tab" : "Tab"
+                let route = reverse ? Array(order.reversed()) : order
+                guard let first = answerButtons.first(where: {
+                    $0.accessibilityLabel()?.hasPrefix(answerTitle(route[0])) == true
+                }), window.makeFirstResponder(first), window.firstResponder === first else {
+                    failures.append("Could not focus \(answerTitle(route[0])) to check \(key) order")
+                    continue
+                }
+                for decision in route.dropFirst() {
+                    if reverse { window.selectPreviousKeyView(nil) }
+                    else { window.selectNextKeyView(nil) }
+                    settle()
+                    let reached = (window.firstResponder as? AwayAnswerNSButton)?.accessibilityLabel()
+                    if reached?.hasPrefix(answerTitle(decision)) != true {
+                        let actual = reached ?? String(describing: window.firstResponder)
+                        failures.append("\(key) should reach \(answerTitle(decision)), got \(actual)")
+                        break
+                    }
+                }
+            }
             window.makeFirstResponder(search)
             dispatch(36, characters: "\r")
             if !recorder.decisions.isEmpty || !recorder.reasons.isEmpty {
@@ -667,7 +701,7 @@ enum CompactControlsChecks {
                     failures.append("Could not find native answer for \(decision.rawValue)")
                     continue
                 }
-                if !button.acceptsFirstResponder || button.focusRingType == .none
+                if !button.acceptsFirstResponder || !button.canBecomeKeyView || button.focusRingType == .none
                     || button.accessibilityRole() != .button {
                     failures.append("Native \(decision.rawValue) answer lost focus ring or Button semantics")
                 }
@@ -692,8 +726,6 @@ enum CompactControlsChecks {
                     }
                 }
             }
-            window.orderOut(nil)
-            window.contentView = nil
             return failures
         }
     }
@@ -737,6 +769,11 @@ enum CompactControlsChecks {
             }
             if pending.pendingAwaySaveError == nil || pending.focusOperationFailure != nil {
                 failures.append("A pending-away question duplicated its save error as a general failure")
+            }
+            let bar = StoryChromeBar(store: pending, navigation: MainWindowModel(store: pending), showsAsk: true)
+            let frames = SessionControlLayout(bar.frame(width: 980), size: CGSize(width: 980, height: 100)).frames
+            if frames[.failure] == nil || frames[.clock] == nil {
+                failures.append("A pending-away save failure must appear beside the clock, got \(frames)")
             }
             return failures
         }

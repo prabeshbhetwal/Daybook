@@ -492,8 +492,7 @@ final class AgentActivityEngine {
     func expireStale(at moment: Date? = nil) -> Int {
         let current = moment ?? now()
         if let prev = lastWallClock, current.timeIntervalSince(prev) < -60 {
-            handleClockDiscontinuity(to: current)
-            return 0
+            return handleClockDiscontinuity(to: current)
         }
         lastWallClock = current
 
@@ -603,24 +602,30 @@ final class AgentActivityEngine {
 
     /// Backwards wall-clock jump: clamp live open intervals safely and expire to
     /// `.unknown` so no negative or fabricated durations can be emitted.
-    func handleClockDiscontinuity(to newNow: Date) {
+    @discardableResult
+    func handleClockDiscontinuity(to newNow: Date) -> Int {
         lastWallClock = newNow
         forgetOpenSteps()
+        var expired = 0
         for key in Array(sessions.keys) {
             guard var tracked = sessions[key],
                   tracked.snapshot.state.isWorking || tracked.snapshot.state.isWaiting else { continue }
             markUnknown(&tracked, at: tracked.snapshot.lastEventAt, reason: .clockDiscontinuity)
             sessions[key] = tracked
+            expired += 1
         }
+        return expired
     }
 
-    /// Removes all live state for a disabled adapter without altering historical
-    /// human tracking.
-    func clearLiveState(forAdapterID adapterID: String) {
+    /// A local disconnect or quit gives no evidence about the silence after
+    /// the last event. Archive just the observed part before forgetting the
+    /// session, including its pending requests and any unfinished tool calls.
+    func clearLiveState(forAdapterID adapterID: String? = nil) {
         for key in Array(sessions.keys) {
-            if sessions[key]?.snapshot.adapterID == adapterID {
-                sessions.removeValue(forKey: key)
-            }
+            guard var tracked = sessions[key],
+                  adapterID == nil || tracked.snapshot.adapterID == adapterID else { continue }
+            closeOpenInterval(&tracked, at: tracked.snapshot.lastEventAt, certainty: .uncertainEnded)
+            sessions.removeValue(forKey: key)
         }
     }
 
@@ -931,7 +936,10 @@ final class AgentActivityEngine {
         if !(reason == .staleTimeout && tracked.snapshot.state.isWorking) { tracked.openSteps = 0 }
         tracked.pendingByID.removeAll()
         tracked.waitHost = nil
-        closeOpenInterval(&tracked, at: clamped, certainty: .uncertainEnded)
+        // An explicit source disconnect bounds an outstanding wait, but
+        // doesn't prove the tool kept working until the connection dropped.
+        let end = tracked.snapshot.state.isWorking ? tracked.snapshot.lastEventAt : clamped
+        closeOpenInterval(&tracked, at: end, certainty: .uncertainEnded)
         tracked.snapshot.state = .unknown(since: clamped, reason: reason)
         tracked.snapshot.lastEventAt = clamped
     }

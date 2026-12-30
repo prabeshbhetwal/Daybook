@@ -4,6 +4,9 @@ extension SessionEngine {
     /// A work-app activation can resume directly, without a score reading.
     /// Apply the same exclusions to a guessed session on this path.
     private func excludesGuessResume(in bundleID: String?) -> Bool {
+        // The first activation after launch (or a refused write) can arrive
+        // before the detector gets its next chance to save an expired pause.
+        if store.usesFocusDetector, automaticPause?.expired(at: now()) == true { return true }
         guard case .paused(let reason) = state, activeIsAuto, activeProvenance.origin == .automatic,
               store.activityRuleAutomationEnabled, let id = bundleID.flatMap(ActivityRule.normalisedBundleID)
         else { return false }
@@ -27,6 +30,7 @@ extension SessionEngine {
             guard endBreak() != nil else { onStateChanged?(state); return nil }
             return false
         }
+        let observed = state == .paused(reason: .watching) || state == .paused(reason: .idle)
         var forceEmit = false
         switch (state, event) {
 
@@ -226,6 +230,9 @@ extension SessionEngine {
         default:
             break // unreachable: every row for this state is listed above
         }
+        // Watching and a direct resume can lift an observed pause without
+        // resolving an absence. A dwell already armed by resolve keeps its start.
+        if observed, state == .running, pendingDwell == nil { scheduleBreakDwellIfNeeded() }
         return forceEmit
     }
 }

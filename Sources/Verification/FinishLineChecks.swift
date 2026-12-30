@@ -453,6 +453,10 @@ enum FinishLineChecks: CheckSuite {
         prefs.finishLineSettledDays = [CalendarDay(clock.value, calendar: cal)]
         let hud = RewardHUD()
         defer { hud.dismissCelebration() }
+        // Earlier checks have presented and dismissed other panels without
+        // yielding to AppKit. Drain that work before this card starts its
+        // timer so its first run-loop turn belongs to the hover check.
+        guard mainQueueReady(&problems) else { return problems }
         hud.showFinishLine(title: "That's the day", detail: "1h 30m focused.",
                            duration: 0.05, maximumDuration: 0.15) {}
         hud.setHovered(true)
@@ -477,9 +481,12 @@ enum FinishLineChecks: CheckSuite {
                "queued medal must wait while the finish card is still visible", &problems)
 
         // Even while hovered, the finish card must dismiss once its cap elapses.
-        let dismissedUnderHover = InstalledAppCatalog.turnRunLoop(until: { !hud.isVisible }, timeout: 2.0)
-        expect(dismissedUnderHover,
-               "finish card must cap its total screen time even under a resting pointer", &problems)
+        let start = ProcessInfo.processInfo.systemUptime
+        guard InstalledAppCatalog.turnRunLoop(until: { !hud.isVisible }, timeout: 2.0) else {
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            let state = hud.showsFinishLine ? "still accepting input" : "still fading out"
+            return problems + ["hovered finish card should have dismissed within 2s, \(state) after \(elapsed)s"]
+        }
 
         // Once the finish card leaves, the queued medal takes its turn immediately.
         _ = AppCoordinator.evaluateEarnedMoments(

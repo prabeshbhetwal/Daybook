@@ -83,23 +83,22 @@ extension SelfTest {
         let paused = running.evaluate(score: mediaScore, at: pauseMoment,
                                       sessionRunning: true, sessionWasAutoStarted: true,
                                        enginePaused: false)
-        if case .pause(_, let because) = paused {
-            expect(because == mediaScore.explanation, "pause explanation carries the score's reason", &problems)
-        } else {
-            problems.append("expected .pause once the score dropped and min run dwell had passed, got \(paused)")
+        guard case .pause(let pause, let because) = paused else {
+            return problems + ["expected .pause once the score dropped and min run dwell had passed, got \(paused)"]
         }
+        expect(because == mediaScore.explanation, "pause explanation carries the score's reason", &problems)
 
         // Still within the break allowance: stays paused, no repeat decision.
         let stillPaused = running.evaluate(score: mediaScore, at: pauseMoment.addingTimeInterval(300),
                                            sessionRunning: true, sessionWasAutoStarted: true,
-                                           enginePaused: true)
+                                           enginePaused: true, automaticPause: pause)
         expect(stillPaused == .none, "a pause shorter than autoSessionPauseLimit does not end the session", &problems)
 
         // Outlives the break length: ends, backdated to when the pause began.
         let endMoment = pauseMoment.addingTimeInterval(601)
         let ended = running.evaluate(score: mediaScore, at: endMoment,
                                      sessionRunning: true, sessionWasAutoStarted: true,
-                                     enginePaused: true)
+                                     enginePaused: true, automaticPause: pause)
         if case .end(let at, _) = ended {
             expect(at == pauseMoment,
                   "end is backdated to when the pause began, not the timeout moment", &problems)

@@ -1,7 +1,7 @@
 name: App Store build
 
 # The Mac App Store flavour compiles different code (-DMAS_BUILD), so it can
-# break while every other check passes. Weekly, and when its own files change.
+# break while every other check passes. Include shared sources in this gate.
 on:
   schedule:
     - cron: '17 4 * * 1'
@@ -11,7 +11,8 @@ on:
       - project.yml
       - Daybook-MAS.entitlements
       - PrivacyInfo.xcprivacy
-      - Sources/Verification/MASComplianceChecks.swift
+      - 'Sources/**/*.swift'
+      - 'Assets/**'
       - .github/workflows/mas.yml
   push:
     branches: [main]

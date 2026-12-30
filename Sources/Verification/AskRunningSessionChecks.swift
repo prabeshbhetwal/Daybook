@@ -33,12 +33,12 @@ enum AskRunningSessionChecks: CheckSuite {
             says(.findSessions(words: "thesis", .thisWeek), "Mon 13 Nov · Thesis · from 9:00am to 10:00am (worked 1h) · note: chapter two outline", true)
             // App time updates live (and counts active sessions cleanly), so it never claims a running session is uncounted.
             says(.appTime(.thisWeek, app: "safari"), "Safari this week: 1h in front (live frontmost active time; pauses after 3m idle); all during focus; used in 1 session; most in front from 2pm to 3pm (1h).", false)
-            says(.appTime(.today, app: "safari"), "No app called “safari” was used today.", false)
+            says(.appTime(.today, app: "safari"), "Safari today: 0m in front; used in 0 sessions.", false)
 
             // Ranges that end before today do not hold the session.
             says(.focusTotals(.lastWeek, words: "thesis"), "No sessions match “thesis” last week (6 Nov – 12 Nov).", false)
             says(.findSessions(words: "thesis", .yesterday), "No sessions match “thesis” yesterday. In all your history:\nMon 13 Nov · Thesis · from 9:00am to 10:00am (worked 1h) · note: chapter two outline\nTue 17 Oct · Thesis · from 9:00am to 11:00am (worked 2h)", true)
-            says(.appTime(.lastWeek, app: "safari"), "No app called “safari” was used last week.", false)
+            says(.appTime(.lastWeek, app: "safari"), "Safari last week: 0m in front; used in 0 sessions.", false)
 
             // Answers that already count the running session, or take no words, are left alone.
             says(.focusTotals(.today, words: nil), "Today (Wed 15 Nov): 20m focused over 1 session on 1 day; the first session began at 9:13am. Most time went to: Thesis: 20m. By category: Deep work 20m.", false)

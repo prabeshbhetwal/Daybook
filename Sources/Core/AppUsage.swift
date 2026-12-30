@@ -1028,21 +1028,16 @@ final class AppUsageArchive {
             inDirectoryFD: dirFD, matching: Self.isSetAsideCopyName(_:)) else {
             return (0, "The data folder couldn't be read. Nothing was changed.")
         }
-        var broughtBack = 0
-        var settled: [String] = []
-        for bytes in found {
-            guard let name = String(bytes: bytes, encoding: .utf8) else { continue }
-            if name.hasPrefix(Self.corruptSnapshotPrefix),
-               case .data(let data) = SafeSetAsideScanner.readSafeRegularFile(
-                   inDirectoryFD: dirFD, nameBytes: bytes, maxBytes: SafeSetAsideScanner.maxDedupSingleFileBytes) {
-                guard let returned = mergeMissing(Self.readableRecords(data)) else {
-                    return (broughtBack, "App use couldn't be saved. Check free space and folder access, then try again.")
-                }
-                broughtBack += returned
-            }
-            settled.append(name)
+        var returning: [AppUsageSession] = []
+        let copies = SafeSetAsideScanner.inspectCopies(found, inDirectoryFD: dirFD, kind: "app-use") { name, data in
+            // Journals must be readable too, but replaying them would undo later edits.
+            if name.hasPrefix(Self.corruptSnapshotPrefix) { returning += Self.readableRecords(data) }
         }
-        let failure = SettledCopies.move(settled, from: directory)
+        if let error = copies.error { return (0, error) }
+        guard let broughtBack = mergeMissing(returning) else {
+            return (0, "App use couldn't be saved. Check free space and folder access, then try again.")
+        }
+        let failure = SettledCopies.move(copies.names, from: directory)
         hasSetAsideCopies = Self.hasSetAsideCopies(in: directory)
         if !hasSetAsideCopies {
             hadUnreadableRecords = false

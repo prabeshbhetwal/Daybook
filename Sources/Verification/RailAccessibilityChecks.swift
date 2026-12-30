@@ -11,18 +11,16 @@ enum RailAccessibilityChecks {
     private static func awayAnswersSpeakOnce() -> [String] {
         MainActor.assumeIsolated {
             var failures: [String] = []
-            // Compact hides the captions and carries them as tooltips instead;
-            // both layouts must say each caption exactly once.
-            for showsCaptions in [false, true] {
+            // Both sizes show captions and speak them once, with units.
+            for compact in [true, false] {
                 let host = NSHostingView(rootView: AwayAnswerGrid(
                     away: 22 * 60,
                     range: (Date(timeIntervalSince1970: 1_800_000_000),
                             Date(timeIntervalSince1970: 1_800_001_320)),
-                    showsCaptions: showsCaptions,
-                    compact: !showsCaptions,
+                    compact: compact,
                     onAnswer: { _ in true },
                     onReason: { _ in true })
-                    .frame(width: 520))
+                    .frame(width: compact ? 276 : 520))
                 let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000,
                                                           width: 560, height: 620),
                                       styleMask: [.borderless], backing: .buffered, defer: false)
@@ -32,7 +30,7 @@ enum RailAccessibilityChecks {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.05))
                 host.layoutSubtreeIfNeeded()
                 let buttons = descendants(in: host, of: AwayAnswerNSButton.self)
-                let layout = showsCaptions ? "captioned" : "compact"
+                let layout = compact ? "compact" : "full"
                 if buttons.count != 4 {
                     failures.append("The \(layout) grid exposed \(buttons.count) answers, not 4")
                 }
@@ -43,6 +41,9 @@ enum RailAccessibilityChecks {
                 }
                 for button in buttons {
                     let label = button.accessibilityLabel() ?? ""
+                    if label.components(separatedBy: "22 minutes").count != 2 {
+                        failures.append("An answer should speak its minutes once in the \(layout) grid: \(label)")
+                    }
                     guard let caption = label.components(separatedBy: ". ").last,
                           !caption.isEmpty else {
                         failures.append("An answer lost its caption: \(label)")

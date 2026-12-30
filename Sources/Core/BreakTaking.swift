@@ -100,37 +100,44 @@ struct SustainedActivity: Equatable {
     /// with no pause longer than the window, says the same after this long.
     static let steady: TimeInterval = 300
 
-    /// Whole-second marks of active seconds still inside the window, oldest first.
+    /// First input in each active second, oldest first. Only the counting
+    /// window uses whole seconds. The break ends at the precise input time.
     private var marks: [Date] = []
     /// Where the present run of light input began, and its latest second.
     private var lightSince: Date?
     private var lightUntil: Date?
+    /// Keep the same end through a refused save, even if the window moves on.
+    private var confirmedStart: Date?
 
     /// Returns the first active second of a window holding `required` active
     /// seconds, or of a run of lighter input that has lasted `steady`: where a
     /// break's end is backdated to. Repeat calls within the same whole second
     /// count once.
     mutating func record(activeAt moment: Date) -> Date? {
+        if let confirmedStart { return confirmedStart }
         let second = Date(timeIntervalSinceReferenceDate: moment.timeIntervalSinceReferenceDate.rounded(.down))
-        if !marks.contains(second) {
-            marks.append(second)
+        let nextSecond = second.addingTimeInterval(1)
+        if !marks.contains(where: { $0 >= second && $0 < nextSecond }) {
+            marks.append(moment)
         }
         let cutoff = second.addingTimeInterval(-Self.window)
         marks.removeAll { $0 < cutoff }
-        if marks.count >= Self.required { return marks.first }
+        if marks.count >= Self.required {
+            confirmedStart = marks.first
+            return confirmedStart
+        }
         // A pause, or a clock moved back, begins the run again.
         if let until = lightUntil, !(0...Self.window).contains(second.timeIntervalSince(until)) {
             lightSince = nil
         }
         lightUntil = second
-        let since = lightSince ?? second
+        let since = lightSince ?? moment
         lightSince = since
-        return second.timeIntervalSince(since) >= Self.steady ? since : nil
+        if moment.timeIntervalSince(since) >= Self.steady { confirmedStart = since }
+        return confirmedStart
     }
 
     mutating func reset() {
-        marks.removeAll()
-        lightSince = nil
-        lightUntil = nil
+        self = SustainedActivity()
     }
 }

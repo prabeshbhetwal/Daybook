@@ -106,7 +106,7 @@ enum AskLookupChecks: CheckSuite {
             let cases: [(AskRequest, String)] = [
                 (.appTime(.thisWeek, app: "safari."), "Safari this week: 1h in front (live frontmost active time; pauses after 3m idle); all during focus; used in 1 session; most in front from 2pm to 3pm (1h)."),
                 (.appTime(.thisWeek, app: "Figma"), "No app called “Figma” was used this week. Daybook has never recorded an app by that name, so it may know it by another. Most-used apps this week: Safari 1h."),
-                (.appTime(.lastWeek, app: "Safari"), "No app called “Safari” was used last week."),
+                (.appTime(.lastWeek, app: "Safari"), "Safari last week: 0m in front; used in 0 sessions."),
             ]
             for (request, want) in cases {
                 let got = f.store.askLookup(request)

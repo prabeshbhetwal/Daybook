@@ -157,14 +157,13 @@ extension SessionEngine {
     // MARK: - Dwell guard (D6)
 
     func scheduleDwell(for bundleID: String) {
-        guard schedulesDwell else { return }
+        guard let schedulesDwell else { return }
         let item = DispatchWorkItem { [weak self] in
             self?.pendingDwell = nil
             self?.transition(on: .dwellExpired(bundleID: bundleID))
         }
         pendingDwell = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + FocusConstants.distractionDwell,
-                                      execute: item)
+        schedulesDwell(FocusConstants.distractionDwell, item)
     }
 
     func cancelDwell() {

@@ -1,14 +1,21 @@
 name: Release build
 
-# Compiles the shipping app when a version is raised, for a Mac without the
-# room or power to do it. It holds no keys and publishes nothing:
+# Exercise the shipping SDK on interface changes as well as version bumps.
+# This workflow holds no keys and publishes nothing:
 # scripts/release.sh --prebuilt signs and publishes the build from main.
 on:
   push:
     branches: [main]
-    paths: [build.sh, Daybook-Direct.entitlements, .github/workflows/release-build.yml]
+    paths: &shipping
+      - build.sh
+      - Daybook-Direct.entitlements
+      - .github/workflows/release-build.yml
+      - 'Sources/Surfaces/**'
+      - 'Sources/Design/**'
+      - 'Sources/App/**'
+      - 'Assets/**'
   pull_request:
-    paths: [build.sh, Daybook-Direct.entitlements, .github/workflows/release-build.yml]
+    paths: *shipping
   workflow_dispatch:
 
 permissions:

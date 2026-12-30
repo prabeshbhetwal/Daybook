@@ -911,12 +911,18 @@ final class AgentActivityModel: ObservableObject {
     }
 
     func shutdown() {
-        closeOutsideRuns()
+        // A receiver delivery already on the main queue must not reopen a
+        // session after its final write. Leave the saved opt-ins intact.
+        engine.enabledAdapterIDs = []
         #if !MAS_BUILD
         resetT3Presence()
         receiver?.stop()
+        receiver = nil
         #endif
         if isListening { isListening = false }
+        engine.clearLiveState()
+        closeOutsideRuns()
+        publishState()
     }
 
     // MARK: - Day Summary (strictly separate from human totals)

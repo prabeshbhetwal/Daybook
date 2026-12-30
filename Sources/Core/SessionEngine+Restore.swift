@@ -56,9 +56,15 @@ extension SessionEngine {
         }
         // A state saved while apps were recorded, by an earlier version or before the setting was turned off,
         // is written again without them.
-        let namesApp = !store.isUsageTrackingEnabled && [snapshot.pauseBundleID, snapshot.lastAppBundleID,
-                                                         snapshot.activeDetectedApp].contains { $0 != nil }
-        if namesApp { snapshot.pauseBundleID = nil }
+        let namesApp = !store.isUsageTrackingEnabled && (snapshot.lastApp != "—"
+            || snapshot.pauseBundleID != nil || snapshot.lastAppBundleID != nil
+            || snapshot.activeDetectedApp != nil || snapshot.departureAppBundleID != nil)
+        if namesApp {
+            snapshot.pauseBundleID = nil
+            snapshot.lastApp = "—"
+            snapshot.lastAppBundleID = nil
+            snapshot.departureAppBundleID = nil
+        }
         store.sessionName = snapshot.name
         sessionStartDate = snapshot.sessionStart
         totalPausedDuration = snapshot.totalPaused
@@ -75,6 +81,9 @@ extension SessionEngine {
         pauseStartDate = snapshot.pauseStart
         currentAppName = snapshot.lastApp
         currentAppBundleID = snapshot.lastAppBundleID
+        // If the gap began with the quit, the last foreground app is the
+        // departure. A pending question's last app may already be the return.
+        departureApp = snapshot.departureAppBundleID ?? (snapshot.kind == .awaiting ? nil : recordableApp)
         decisionStartDate = snapshot.decisionStarted
         activeThreadID = snapshot.threadID ?? UUID()
         activeRecordID = snapshot.activeRecordID ?? legacyActiveRecordID(for: snapshot,
@@ -221,6 +230,7 @@ extension SessionEngine {
                 awayInterval = (start: snapshot.savedAt, trigger: snapshot.awayTrigger ?? .screenLock)
             }
             state = .paused(reason: restoredReason)
+            automaticPauseDeadline = snapshot.automaticPauseDeadline
             if receiptReconciled || awayAtLaunch || namesApp { persist() }
             return
         case .awaiting:
@@ -241,7 +251,12 @@ extension SessionEngine {
             // A break app had already stopped the clock, so its pause goes on
             // across the gap until a work app is in front.
             let staysInBreakApp = questionInBreakApp && !leftPastCap
-            if staysInBreakApp {
+            // A launch behind the same lock is not a return. Keep the whole
+            // interval open so the cap sees the original departure, and only
+            // bank it once, when the person returns. A saved answer below
+            // already ended that question and starts its own locked tail.
+            let ongoingLock = awayAtLaunch && !answerSaved ? snapshot.awayStart : nil
+            if staysInBreakApp || ongoingLock != nil {
                 shadowAway = priorShadow
                 shadowAwaySpans = snapshot.shadowAwaySpans ?? []
             } else if snapshot.awayStart != nil || snapshot.pauseStart != nil {
@@ -295,11 +310,7 @@ extension SessionEngine {
                 apply(.tookBreak, promoteQueuedAbsence: false)
             }
             if awayAtLaunch {
-                // Offline time was already excluded above. The Mac remains
-                // unattended after relaunch, including when recovery completed
-                // a saved answer and opened its successor. Only real return
-                // may close this new tail; replay is not a presence signal.
-                awayInterval = (start: now(), trigger: snapshot.awayTrigger ?? .screenLock)
+                awayInterval = (start: ongoingLock ?? now(), trigger: snapshot.awayTrigger ?? .screenLock)
             }
             if leftPastCap, state == .running {
                 // The replayed successor began at the return and was left with
@@ -314,9 +325,10 @@ extension SessionEngine {
             if original.kind == .awaiting && snapshot.kind != original.kind {
                 // A committed initial live answer is proof of the answer, not
                 // proof of presence while the app was closed afterwards.
-                totalPausedDuration += interval(from: began)
-                pausedSpans = []
-                if awayAtLaunch { awayInterval = (start: now(), trigger: snapshot.awayTrigger ?? .screenLock) }
+                let restoredAt = now()
+                totalPausedDuration += max(0, restoredAt.timeIntervalSince(began))
+                addPausedSpan(began, restoredAt)
+                if awayAtLaunch { awayInterval = (start: restoredAt, trigger: snapshot.awayTrigger ?? .screenLock) }
                 break
             }
             if awayAtLaunch {

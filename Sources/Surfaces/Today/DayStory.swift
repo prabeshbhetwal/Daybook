@@ -372,14 +372,13 @@ struct DayStory: View {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
                     VStack(alignment: .leading, spacing: Tokens.Space.xs) {
                         Text(run.summary)
-                        if let power {
-                            Label(power.headline, systemImage: power.symbolName)
-                            if isOpen, let detail = power.detail { Text(detail) }
-                        }
+                        if isOpen, let detail = power?.detail { Text(detail) }
                     }
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                     Spacer(minLength: Tokens.Space.xs)
-                    StoryRowDuration(text: nil, isOpen: isOpen)
+                    StoryRowTrailing(power: power) {
+                        StoryRowDuration(text: nil, isOpen: isOpen)
+                    }
                 }
                 .padding(.vertical, StoryStyle.openRowPadding(for: density))
                 .padding(.trailing, StoryStyle.entryInsets(for: density).trailing)
@@ -417,6 +416,7 @@ struct DayStory: View {
                     storyRow(time: span.start, tint: .secondary, dotSize: 5.zoomed, pin: reason.pin, // ink: quiet, a dot on the story's rule
                              isFirst: isFirst, isLast: isLast) {
                         StoryGapCard(span: span, reason: reason, anatomy: store.gapAnatomy(of: span),
+                                     agentNote: projection?.gapAgentNotes[span],
                                      power: store.ambientPowerSummary(within: span, trace: trace),
                                      isOpen: opened.ids.contains(item.id),
                                      onToggle: { toggle(item.id) })
@@ -448,7 +448,7 @@ struct DayStory: View {
                 let expectedID = store.engine.pendingDecisionID
                 storyRow(time: range.start, tint: Tokens.Colour.attention, dotSize: 9.zoomed,
                          isFirst: isFirst, isLast: isLast) {
-                    AwayEntryCard(away: away, range: store.pendingAwayRange, note: store.continuationNote,
+                    AwayEntryCard(away: away, range: store.pendingAwayRange, context: store.awayAnswerContext,
                                   error: store.pendingAwaySaveError,
                                   onRetry: { store.retryPendingAwayDecision(expectedID: expectedID) },
                                   onAnswer: { store.resolve($0, expectedID: expectedID) },
@@ -857,7 +857,7 @@ struct SessionEntryCard: View {
                         }
                     }
                     Spacer(minLength: Tokens.Space.s)
-                    VStack(alignment: .trailing, spacing: Tokens.Space.xs) {
+                    StoryRowTrailing(power: powerSummary, showsLastReading: true) {
                         // The toolbar owns the live clock: a live card keeps the slot alone.
                         if let agentParticipation {
                             HStack(spacing: Tokens.Space.xs) {
@@ -869,19 +869,7 @@ struct SessionEntryCard: View {
                         } else {
                             rowDuration
                         }
-                        if let powerSummary, let reading = powerSummary.lastReading {
-                            ViewThatFits(in: .horizontal) {
-                                Label(reading.spoken, systemImage: reading.symbolName)
-                                if !reading.level.isEmpty { Label(reading.level, systemImage: reading.symbolName) }
-                                Image(systemName: reading.symbolName)
-                            }
-                            .font(Tokens.Typography.caption.monospacedDigit())
-                            .foregroundStyle(StoryStyle.supportingInk)
-                            .timingTip("Last reading · " + reading.spoken,
-                                       [powerSummary.headline, powerSummary.detail].compactMap { $0 }.joined(separator: ". "))
-                        }
                     }
-                    .accessibilityHidden(true)
                 }
                 .padding(StoryStyle.entryInsets(for: density))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1382,7 +1370,7 @@ private struct TitleWidthKey: PreferenceKey {
 struct AwayEntryCard: View {
     let away: TimeInterval
     let range: (start: Date, end: Date)?
-    let note: String?
+    let context: AwayAnswerContext
     var error: String?
     var onRetry: (() -> Void)?
     let onAnswer: (UserDecision) -> Bool
@@ -1391,7 +1379,7 @@ struct AwayEntryCard: View {
     var takesFocus: (() -> Bool)? = nil
 
     var body: some View {
-        AwayAnswerGrid(away: away, range: range, note: note, error: error, onRetry: onRetry,
+        AwayAnswerGrid(away: away, range: range, context: context, error: error, onRetry: onRetry,
                        onAnswer: onAnswer, onReason: onReason,
                        focusRequest: focusRequest, takesFocus: takesFocus)
             .questionCard()

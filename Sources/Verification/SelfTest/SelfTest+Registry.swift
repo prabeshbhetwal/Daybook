@@ -349,6 +349,16 @@ extension SelfTest {
             + ParkWorkChecks.tests
             + WaitingAgentOpenChecks.tests
             + BeforeMeetingChecks.tests
+            + Pro147StorageChecks.syncRecoveryTests
+            + NameCategoryMoveChecks.tests
+            + SessionReturnChecks.tests
+            + AutomaticPauseChecks.tests
+            + AgentLifecycleChecks.tests
+            + HistoricalReportingChecks.tests
+            + Pro147ReviewFixChecks.archiveRecoveryTests
+            + AskAppAndIconChecks.tests
+            + DailyReviewChecks.performanceTests
+            + HistoryGridPerformanceChecks.layoutTests
     }
 
     /// SelfTest's own checks 1 to 107.

@@ -108,8 +108,20 @@ struct StoryAgentGroupCard: View {
                     StoryAgentIcons(tools: group.tools)
                     VStack(alignment: .leading, spacing: 2.zoomed) {
                         Text(title).font(Tokens.Typography.rowTitle).lineLimit(1)
-                        if let caption {
-                            Text(caption).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                        if group.storyPurpose != nil || caption != nil {
+                            HStack(spacing: Tokens.Space.s) {
+                                if let purpose = group.storyPurpose {
+                                    AppPurposeLabel(purpose: purpose)
+                                        .font(Tokens.Typography.caption)
+                                        .padding(.horizontal, 7.zoomed)
+                                        .padding(.vertical, 2.zoomed)
+                                        .background(Tokens.Palette.purpose(purpose).opacity(0.14),
+                                                    in: RoundedRectangle(cornerRadius: 5.zoomed))
+                                }
+                                if let caption {
+                                    Text(caption).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                                }
+                            }
                         }
                     }
                     Spacer(minLength: Tokens.Space.s)
@@ -158,6 +170,16 @@ struct StoryAgentGroupCard: View {
                                 .map(\.storySpoken).joined(separator: ". "))
                         }
                     }
+                    if listsRuns {
+                        ForEach(group.ranges.reversed(), id: \.start) { range in
+                            HStack {
+                                Text(Tokens.timeRange(range.start, range.end))
+                                Spacer()
+                                Text(durations: Tokens.preciseDuration(range.duration)).monospacedDigit()
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
                 }
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
@@ -171,9 +193,13 @@ struct StoryAgentGroupCard: View {
         .contextMenu { Button(isOpen ? "Close" : "Open", action: onToggle) }
     }
 
+    private var listsRuns: Bool { group.isCompletedCoding && group.ranges.count > 1 }
+
     private var caption: String? {
         if group.duration == nil { return "Started \(Tokens.timeOfDayOnly(group.start))" }
         if group.runs.allSatisfy({ $0.kind.isWait }) { return "Waiting for you" }
+        if listsRuns { return "\(group.ranges.count) runs outside a session" }
+        if group.isCompletedCoding && showsTimes { return "Outside a session" }
         return showsTimes ? nil : Tokens.timeRange(group.start, group.end)
     }
 
@@ -183,7 +209,7 @@ struct StoryAgentGroupCard: View {
 
     private var spoken: String {
         let length = group.duration.map(Tokens.spent)
-        let summary = [group.tools.map(\.name).joined(separator: ", "), length, caption]
+        let summary = [group.tools.map(\.name).joined(separator: ", "), group.storyPurpose?.displayName, length, caption]
             .compactMap { $0 }.joined(separator: ", ")
         let marks = group.runs.filter { $0.kind.isWait || $0.ranges.isEmpty || $0.ongoing }.map(\.storySpoken)
         return ([summary] + marks).joined(separator: ". ")

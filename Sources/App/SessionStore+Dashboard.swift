@@ -41,9 +41,21 @@ extension SessionStore {
     /// What the away card says instead of the bare "still running": which work
     /// carries on and from where — or, when the user came back into different
     /// work, when the previous session ends. Nil when idle.
-    var continuationNote: String? {
+    var continuationNote: String? { awayAnswerContext.note }
+
+    var awayAnswerContext: AwayAnswerContext {
+        let keepsTask = engine.returnKeepsThread
+        let endsSession = engine.pendingAnswerEndsSession
+        let note = endsSession ? "Not counted. A later absence means this session will end."
+            : continuationNote(keepsTask: keepsTask)
+        return AwayAnswerContext(note: note, keepsTask: keepsTask, endsSession: endsSession,
+                                 minimumBreak: engine.store.minimumRecordedSession,
+                                 retainedReason: pendingAwayReason)
+    }
+
+    private func continuationNote(keepsTask: Bool) -> String? {
         guard state != .idle else { return nil }
-        if !engine.returnKeepsThread {
+        if !keepsTask {
             return "Not counted. You're in \(engine.currentAppName) now. "
                 + "Continue is available for up to \(ContinuationPolicy.windowLabel) after \(activeIntent) ends."
         }

@@ -47,18 +47,16 @@ enum ReviewNoteWriterStateChecks: CheckSuite {
     }
 
     private static func writingKept() -> [String] {
-        Checks.withWriter { f, writer, model, problems in
-            writer.responder = model.hold(plain)
-            let tuesday = Checks.day(f, back: 1)
-            writer.request(tuesday, requested: true)
-            expect(wait { model.entered == 1 }, "the model was never asked", &problems)
+        Checks.withTuesdayHeld(requested: true) { f, writer, model, tuesday, problems in
             guard let session = Checks.session(on: tuesday, f) else { problems.append("Tuesday has no session"); return }
             expect(f.store.renameSession(session, to: "Lexer"), "the rename was refused", &problems)
             writer.forgetIfStale(tuesday)
             expect(writer.state(for: tuesday) == .writing,
                    "a note being written shows \(String(describing: writer.state(for: tuesday)))", &problems)
             model.release()
-            expect(Checks.settle(writer, tuesday), "the note never settled", &problems)
+            expect(wait { model.returned == 1 && writer.state(for: tuesday) != .writing },
+                   "the note never settled: \(model.returned) returns, state \(String(describing: writer.state(for: tuesday)))",
+                   &problems)
         }
     }
 

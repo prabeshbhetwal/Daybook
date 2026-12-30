@@ -35,6 +35,7 @@ extension SessionEngine {
         pausedSpans = pausedSpans.map(movedSpan)
         shadowAwaySpans = shadowAwaySpans.map(movedSpan)
         pauseStartDate = pauseStartDate.map(moved)
+        automaticPauseDeadline = automaticPauseDeadline.map(moved)
         awayInterval = awayInterval.map { (start: moved($0.start), trigger: $0.trigger) }
         decisionStartDate = decisionStartDate.map(moved)
         awayReturnedAt = awayReturnedAt.map(moved)

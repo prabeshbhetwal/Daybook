@@ -335,15 +335,11 @@ struct StoryLooseAppUse: View {
                         Text("App use outside a session").font(Tokens.Typography.label)
                         Text(durations: subtitle)
                             .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
-                        // No session covers this block, so the Mac's power is
-                        // the one fact the story can add to it.
-                        if let power {
-                            Label(power.headline, systemImage: power.symbolName)
-                                .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
-                        }
                     }
                     Spacer(minLength: Tokens.Space.s)
-                    StoryRowDuration(text: Tokens.preciseDuration(seconds), isOpen: open)
+                    StoryRowTrailing(power: power) {
+                        StoryRowDuration(text: Tokens.preciseDuration(seconds), isOpen: open)
+                    }
                 }
                 .padding(insets)
                 .contentShape(Rectangle())

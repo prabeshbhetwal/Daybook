@@ -73,7 +73,8 @@ struct InsightSurface: Equatable {
         var placed: [Placed] = []
         for (type, hours) in byHour {
             let total: TimeInterval = hours.values.reduce(0, +)
-            guard total >= 1_800, type.countsAsFocus else { continue }
+            // The hours already contain only work eligible when it began.
+            guard total >= 1_800 else { continue }
             var bestStart = 9
             var bestSum: TimeInterval = -1
             for start in 0..<23 {
@@ -301,8 +302,7 @@ extension SessionStore {
         let activeDays = authoritativeDays.filter { $0.tracked > 0 }.count
         let rhythm = insightRhythm(stats: stats, days: authoritativeDays,
                                    calendar: calendar)
-        let quality = insightQuality(stats: stats, days: authoritativeDays,
-                                     moment: moment, calendar: calendar)
+        let quality = insightQuality(stats: stats, days: authoritativeDays, calendar: calendar)
         let comparable = comparablePreviousTracked(
             period: period, periodStats: periodStats, stats: stats,
             snapshot: snapshot, moment: moment, calendar: calendar)
@@ -333,6 +333,7 @@ extension SessionStore {
         let records = engine.archive.records.filter {
             $0.end > first && $0.start < last && $0.countsAsFocus
         }
+        let running = storyRunningSpan
         for bounds in bounded {
             for record in records where record.end > bounds.start && record.start < bounds.end {
                 let start = max(record.start, bounds.start), end = min(record.end, bounds.end)
@@ -340,6 +341,12 @@ extension SessionStore {
                 HourlyWork.forEachHour(from: start, to: end, calendar: calendar,
                                        work: record.workSeconds(in:)) { _, hour, seconds in
                     result[record.workType, default: [:]][hour, default: 0] += seconds
+                }
+            }
+            if let running, running.end > bounds.start, running.start < bounds.end {
+                HourlyWork.forEachHour(from: max(running.start, bounds.start), to: min(running.end, bounds.end),
+                                       calendar: calendar, work: engine.elapsed(in:)) { _, hour, seconds in
+                    result[engine.activeWorkType, default: [:]][hour, default: 0] += seconds
                 }
             }
         }
@@ -368,19 +375,24 @@ extension SessionStore {
 
     private func insightQuality(stats: DashboardStats,
                                 days: [PeriodDay],
-                                moment: Date,
                                 calendar: Calendar) -> FocusQuality {
         var qualityStats = stats
         qualityStats.activeWorkType = engine.activeWorkType
         qualityStats.activeCountsAsFocus = engine.activeCountsAsFocus
-        let includesToday = days.contains {
-            calendar.isDate($0.date, inSameDayAs: moment)
+        // Match the archived allocation over the same eligible dates. A live
+        // stretch can reach back across midnight or into the previous period.
+        var seconds: TimeInterval = 0
+        if let span = storyRunningSpan {
+            for day in days where day.date < span.end {
+                guard let bounds = SessionRecord.dayBounds(day.date, calendar: calendar),
+                      bounds.end > span.start else { continue }
+                seconds += engine.elapsed(in: bounds)
+            }
         }
-        let running = engine.state != .idle && includesToday ? engine.elapsedToday() : nil
         return qualityStats.focusQuality(
             for: days.map(\.date),
-            runningSeconds: running,
-            runningThreadID: running == nil ? nil : engine.activeThreadID)
+            runningSeconds: seconds > 0 ? seconds : nil,
+            runningThreadID: seconds > 0 ? engine.activeThreadID : nil)
     }
 
     /// Compares the current calendar range-to-now with the same local day and

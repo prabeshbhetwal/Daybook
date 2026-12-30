@@ -326,6 +326,20 @@ enum WaveA2InstallerSafetyChecks: CheckSuite {
             try installer.uninstall(adapterID: "opencode").get()
             expect(!fm.fileExists(atPath: dir.path) && !fm.fileExists(atPath: receipt.path),
                    "stale receipt stranded a current plugin", &problems)
+
+            // A connected tool runs its own copy of the plugin. App upgrades
+            // refresh it only while the installation is intact and unedited.
+            try installer.install(adapterID: "opencode").get()
+            try put("server v3", at: bundle.appendingPathComponent("server.mjs"))
+            try installer.upgradeEarlierHooks(adapterID: "opencode").get()
+            expect((try? Data(contentsOf: server)) == Data("server v3".utf8),
+                   "the connected plugin kept its old adapter", &problems)
+            try put("mine", at: server)
+            expectFailure(installer.upgradeEarlierHooks(adapterID: "opencode"), .conflict(path: server.path), &problems)
+            expect((try? Data(contentsOf: server)) == Data("mine".utf8), "renewal overwrote a user edit", &problems)
+            try fm.removeItem(at: server)
+            try installer.upgradeEarlierHooks(adapterID: "opencode").get()
+            expect(!fm.fileExists(atPath: server.path), "renewal recreated a removed plugin", &problems)
         }
     }
 

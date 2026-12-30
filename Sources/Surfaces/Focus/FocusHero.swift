@@ -242,9 +242,6 @@ struct FocusHero: View {
     @State private var autoDraftWorkType: WorkType = .deepWork
     /// Pause, Resume and I'm Back: one button that keeps the keyboard.
     @FocusState private var primaryFocused: Bool
-    /// The window bar's room for the session controls, measured.
-    @StateObject private var barWidth = WidthBox()
-
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var composition: FocusSurfaceComposition { store.focusSurfaceComposition }
     private var mode: FocusSurfaceMode { composition.mode }
@@ -309,18 +306,9 @@ struct FocusHero: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(GeometryReader { proxy in
-            Color.clear.onChange(of: proxy.size.width, initial: true) { _, width in barWidth.value = width }
-        })
         .animation(Tokens.Motion.animation(Tokens.Motion.swap, reduceMotion: reduceMotion), value: mode)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Session controls")
-    }
-
-    /// Short of room, as at a large zoom on a small screen, the live row's
-    /// secondary buttons show their symbols alone.
-    private var isTightBar: Bool {
-        chromePart == .row && barWidth.value > 0 && barWidth.value < 520.zoomed
     }
 
     /// Under the bar, only while there is something the row cannot hold: the
@@ -434,6 +422,7 @@ struct FocusHero: View {
 
     @ViewBuilder private var liveRowLead: some View {
         LiveHeroRowClock(clock: store.clock, isQuiet: isQuiet)
+            .sessionControlFrame(.clock)
             .transition(Tokens.Motion.transition(
                 .move(edge: .leading).combined(with: .opacity), reduceMotion: reduceMotion))
         VStack(alignment: .leading, spacing: 1) {
@@ -441,13 +430,25 @@ struct FocusHero: View {
                 .font(Tokens.Typography.rowTitle)
                 .lineLimit(1)
                 .help(store.activeIntent)
-            LiveRowSubtitle(clock: store.clock, subtitle: liveSubtitle, thread: store.threadSummaryLine)
+                .sessionControlFrame(.task)
+            if store.pendingAwaySaveError != nil {
+                Text("Answer not saved")
+                    .font(Tokens.Typography.label)
+                    .foregroundStyle(Tokens.Colour.danger)
+                    .lineLimit(1)
+                    .sessionControlFrame(.failure)
+            } else {
+                LiveRowSubtitle(clock: store.clock, subtitle: liveSubtitle, thread: store.threadSummaryLine)
+                    .sessionControlFrame(.detail)
+            }
         }
+        // The title and subtitle get their measured width before the optional
+        // actions. Even a very short title reserves room for a category.
+        .frame(minWidth: 72.zoomed, alignment: .leading)
         .layoutPriority(1)
         .transition(Tokens.Motion.transition(
             .opacity.combined(with: .scale(scale: 0.96)), reduceMotion: reduceMotion))
         HStack(spacing: Tokens.Space.s) { liveControls }
-            .fixedSize()
             .transition(Tokens.Motion.transition(.opacity, reduceMotion: reduceMotion))
     }
 
@@ -467,13 +468,13 @@ struct FocusHero: View {
     /// person turned it on in Settings › Labs.
     @ViewBuilder private func handOffButton(fillsWidth: Bool = false) -> some View {
         if store.isHandedOff {
-            FocusActionButton(title: "I'm Back", symbol: "person.fill", iconOnly: isTightBar,
+            FocusActionButton(title: "I'm Back", symbol: "person.fill",
                               fillsWidth: fillsWidth) {
                 store.takeBackFromAgent()
             }
             .help("Ends the hand-off: your own time runs again")
         } else if store.offersHandOff {
-            FocusActionButton(title: "Hand Off", symbol: "sparkles", iconOnly: isTightBar,
+            FocusActionButton(title: "Hand Off", symbol: "sparkles",
                               fillsWidth: fillsWidth) {
                 store.handOffToAgent()
             }
@@ -483,7 +484,7 @@ struct FocusHero: View {
 
     @ViewBuilder private func parkButton(fillsWidth: Bool = false) -> some View {
         if store.canPark {
-            FocusActionButton(title: "Park", symbol: "bookmark", iconOnly: isTightBar,
+            FocusActionButton(title: "Park", symbol: "bookmark",
                               fillsWidth: fillsWidth) {
                 store.parkRunningWork(on: captureSurface)
             }
@@ -496,35 +497,82 @@ struct FocusHero: View {
     @ViewBuilder private var liveControls: some View {
         if mode == .running || isQuiet {
             FocusActionButton(title: primaryTimerTitle, symbol: isQuiet ? "play.fill" : "pause.fill",
-                              prominent: true) {
+                              prominent: true, adaptsToWidth: true) {
                 performPrimaryAction()
             }
             .matchedGeometryEffect(id: "primary", in: primaryPill)
             .focused($primaryFocused)
             .help(isQuiet ? resumeHelp : pauseHelp)
+            .sessionControlFrame(.primary)
+            FocusActionButton(title: "Stop", symbol: "stop.fill", adaptsToWidth: true) { store.stop() }
+                .help(stopHelp)
+                .sessionControlFrame(.stop)
+            if mode == .running || offersBreak || composition.showsAutomaticSessionControls {
+                ViewThatFits(in: .horizontal) {
+                    secondaryActions.fixedSize().sessionControlFrame(.extraActions)
+                    moreActions.sessionControlFrame(.more)
+                }
+            }
+        } else if mode == .awaitingDecision, chromePart == .row,
+                  store.storyAsksAwayQuestion(on: store.selectedDay) {
+            // The story holds the question, and it can be below the fold.
+            FocusActionButton(title: "Show Question", symbol: "arrow.down.circle", adaptsToWidth: true) {
+                store.revealAwayQuestion()
+            }
+            .help("Scroll to the away question")
+        }
+    }
+
+    private var secondaryActions: some View {
+        HStack(spacing: Tokens.Space.s) {
             if mode == .running {
-                // Handed off, the person has already stepped away: I'm Back is
-                // the one of the two that means anything.
                 if !store.isHandedOff {
-                    FocusActionButton(title: "Step Away", symbol: "door.right.hand.open",
-                                      iconOnly: isTightBar) { stepAway() }
+                    FocusActionButton(title: "Step Away", symbol: "door.right.hand.open", action: stepAway)
                         .help(awayHelp)
                 }
                 handOffButton()
                 parkButton()
             }
-            FocusActionButton(title: "Stop", symbol: "stop.fill", iconOnly: isTightBar) { store.stop() }
-                .help(stopHelp)
             takeBreakButton
             automaticNameButton
-        } else if mode == .awaitingDecision, chromePart == .row,
-                  store.storyAsksAwayQuestion(on: store.selectedDay) {
-            // The story holds the question, and it can be below the fold.
-            FocusActionButton(title: "Show Question", symbol: "arrow.down.circle", iconOnly: isTightBar) {
-                store.revealAwayQuestion()
-            }
-            .help("Scroll to the away question")
         }
+    }
+
+    /// SessionCommands owns the key equivalents. Show the current bindings
+    /// here without installing a second handler for any of them.
+    private var moreActions: some View {
+        Menu {
+            if composition.showsAutomaticSessionControls {
+                Button(store.isNamingAutomaticSession ? "Hide Session Name" : "Name Session…") {
+                    store.isNamingAutomaticSession.toggle()
+                }
+            }
+            if mode == .running {
+                if store.isHandedOff {
+                    Button("I'm Back") { store.takeBackFromAgent() }
+                } else {
+                    Button(shortcuts.tooltip("Step Away", for: .stepAway), action: stepAway)
+                    if store.offersHandOff {
+                        Button("Hand Off") { store.handOffToAgent() }
+                    }
+                }
+                if store.canPark {
+                    Button("Park") { store.parkRunningWork(on: captureSurface) }
+                }
+            }
+            if offersBreak {
+                Button(shortcuts.tooltip("Take a Break", for: .takeBreak)) { store.startBreak() }
+                Menu("Break Options") { FocusBreakOptions(store: store) }
+            }
+        } label: {
+            FocusActionLabel(title: "More Session Actions", symbol: "ellipsis", iconOnly: true)
+        }
+        .menuStyle(.button)
+        .buttonStyle(PressableStyle())
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("More Session Actions")
+        .help("More Session Actions")
     }
 
     private var primaryTimerTitle: String {
@@ -950,9 +998,8 @@ struct FocusHero: View {
                                   : Tokens.Typography.title)
                 AwayAnswerGrid(away: away,
                                range: store.pendingAwayRange,
-                               showsCaptions: !compact,
                                compact: compact,
-                               note: store.continuationNote,
+                               context: store.awayAnswerContext,
                                error: store.pendingAwaySaveError,
                                onRetry: { store.retryPendingAwayDecision(expectedID: expectedID) },
                                onAnswer: { store.resolve($0, expectedID: expectedID) },
@@ -1002,9 +1049,11 @@ struct FocusHero: View {
 
     /// A secondary action wherever a break may begin: the composition says
     /// where, and the Session menu's item asks the same question.
+    private var offersBreak: Bool { composition.offersTakeBreak && showsTakeBreak }
+
     @ViewBuilder private var takeBreakButton: some View {
         // In the window's bar there is no room for the word.
-        if composition.offersTakeBreak && showsTakeBreak {
+        if offersBreak {
             FocusTakeBreakMenu(store: store, compact: chromePart == .row || isStrip)
         }
     }
@@ -1066,6 +1115,8 @@ struct FocusActionButton: View {
     /// What VoiceOver says when the title reads badly aloud ("+5 min").
     var spoken: String?
     var prominent = false
+    /// A narrow session bar drops the symbol before losing a button's word.
+    var adaptsToWidth = false
     /// The symbol alone, where the row has no room for the word; the label
     /// VoiceOver reads is the same.
     var iconOnly = false
@@ -1078,8 +1129,15 @@ struct FocusActionButton: View {
 
     var body: some View {
         Button(action: action) {
-            FocusActionLabel(title: title, symbol: symbol, prominent: prominent,
-                             iconOnly: iconOnly, fillsWidth: fillsWidth, edged: edged)
+            if adaptsToWidth {
+                ViewThatFits(in: .horizontal) {
+                    FocusActionLabel(title: title, symbol: symbol, prominent: prominent)
+                    FocusActionLabel(title: title, symbol: nil, prominent: prominent, compactPadding: true)
+                }
+            } else {
+                FocusActionLabel(title: title, symbol: symbol, prominent: prominent,
+                                 iconOnly: iconOnly, fillsWidth: fillsWidth, edged: edged)
+            }
         }
         .buttonStyle(PressableStyle())
         .accessibilityLabel(spoken ?? DurationText.spoken(in: title))
@@ -1174,6 +1232,7 @@ struct FocusActionLabel: View {
     var iconOnly = false
     var fillsWidth = false
     var edged = false
+    var compactPadding = false
 
     var body: some View {
         words
@@ -1182,9 +1241,11 @@ struct FocusActionLabel: View {
             .lineLimit(1)
             .modifier(FixedOrScaled(fillsWidth: fillsWidth))
             .padding(.horizontal, horizontalPadding)
+            // Align the minimum to a whole point so a 1× display cannot
+            // round the two edges inward (44.8pt became 44pt at 160%).
             .frame(minWidth: iconOnly ? AccessibilityMetrics.minimumTargetSize : nil,
                    maxWidth: fillsWidth ? .infinity : nil,
-                   minHeight: AccessibilityMetrics.minimumTargetSize)
+                   minHeight: AccessibilityMetrics.minimumTargetSize.rounded(.up))
             .background(prominent ? AnyShapeStyle(Tokens.Colour.focus)
                                   : AnyShapeStyle(Tokens.Colour.elevated),
                         in: RoundedRectangle(cornerRadius: Tokens.Radius.nested,
@@ -1205,7 +1266,7 @@ struct FocusActionLabel: View {
     }
 
     private var horizontalPadding: CGFloat {
-        if iconOnly { return Tokens.Space.s }
+        if iconOnly || compactPadding { return Tokens.Space.s }
         return fillsWidth ? Tokens.Space.xs : Tokens.Space.m
     }
 }

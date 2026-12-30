@@ -8,7 +8,20 @@ struct SessionReport {
         let start: Date
         let end: Date
         let worked: TimeInterval
+        let countsAsFocus: Bool
         let note: String?
+    }
+
+    enum Focus: Equatable {
+        case included, excluded, mixed(TimeInterval), unknown
+
+        var label: String {
+            switch self {
+            case .included: return "focused"
+            case .excluded: return "session time outside focus"
+            case .mixed, .unknown: return "session time"
+            }
+        }
     }
 
     let session: DaySession
@@ -35,6 +48,18 @@ struct SessionReport {
     /// Every recorded visit and every gap, in order.
     var intervals: [RecordedActivity.Interval] { detail.activity.intervals }
     var visitCount: Int { intervals.filter { !$0.isGap }.count }
+
+    /// The category rule at each stretch's original start decides eligibility,
+    /// even when the report shows only the part after midnight.
+    var focus: Focus {
+        guard !stretches.isEmpty, stretches.count == session.stretches else { return .unknown }
+        let working = stretches.filter { $0.worked > 0 }
+        guard !working.isEmpty else { return .unknown }
+        let counted = working.filter(\.countsAsFocus)
+        if counted.isEmpty { return .excluded }
+        if counted.count == working.count { return .included }
+        return .mixed(counted.reduce(0) { $0 + $1.worked })
+    }
 
     /// When the session ran, with its day, for the header: a report opened
     /// from History is for a past day, and clock times alone do not say which.
@@ -83,6 +108,7 @@ struct SessionReport {
             .map { record in
                 Stretch(id: record.id, start: record.start, end: record.end,
                         worked: record.workSeconds(on: session.start, calendar: calendar),
+                        countsAsFocus: record.countsAsFocus,
                         note: store.sessionMetadata(for: record.id)?.note)
             }
         if session.isRunning, store.engine.state != .idle, store.engine.activeThreadID == session.threadID {
@@ -94,6 +120,7 @@ struct SessionReport {
             if liveWorked > 0 || stretches.isEmpty {
                 let liveRecordID = store.engine.activeRecordID
                 stretches.append(Stretch(id: liveRecordID, start: liveStart, end: liveEnd, worked: liveWorked,
+                                         countsAsFocus: store.engine.activeCountsAsFocus,
                                          note: store.sessionMetadata(for: liveRecordID)?.note))
                 stretches.sort { $0.start < $1.start }
             }

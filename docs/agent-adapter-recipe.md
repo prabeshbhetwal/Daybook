@@ -112,10 +112,10 @@ Any local, IDE, CLI, or explicitly authorised remote connector can integrate wit
      }
    }
    ```
-   See `adapters/examples/custom-v1-fixture.jsonl` for a full end-to-end sequence.
+   Send each event on one line and flush after the newline. The helper forwards each complete line immediately. It skips malformed JSON and oversized lines, reporting only the line number and a short reason on local stderr. The input limit is 512 KiB per line and the sanitized socket frame limit is 16 KiB. See `adapters/examples/custom-v1-fixture.jsonl` for a full sequence.
 
 2. **Follow the strict event rules:**
-   - **Required fields:** `schemaVersion` (`1`), `provider`, `mode`, `sourceInstance`, `sessionID`, `eventType`, `timestamp`.
+   - **Required fields** include `schemaVersion` (`1`), `adapterID` (`"custom"`), `provider`, `mode`, `sourceInstance`, `sessionID`, `eventType` and `timestamp`.
    - **Allowed `eventType` values:** `session_started`, `working`, `wait_opened`, `wait_resolved`, `turn_idle`, `session_ended`, `heartbeat`, `source_disconnected`.
    - **Proven waits only:** Only include a `waitKind` (`approval`, `input`, `review`) in `capabilities.provenWaitKinds` when you have verified both when the human prompt actually appears and how your integration knows it closed. Lifecycle-only adapters must pass `"provenWaitKinds": []`.
    - **Independent request IDs:** Always pass a distinct `requestID` on `wait_opened` and matching `wait_resolved` when parallel prompts are possible.

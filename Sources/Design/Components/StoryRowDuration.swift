@@ -1,5 +1,41 @@
 import SwiftUI
 
+/// Keep power under the duration and disclosure, even when the title wraps.
+/// A narrow card sheds text before it loses the power symbol.
+struct StoryRowTrailing<Content: View>: View {
+    let power: PowerContextSummary?
+    var showsLastReading = false
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: Tokens.Space.xs) {
+            content()
+            if let power {
+                let reading = power.lastReading
+                let symbol = reading?.symbolName ?? power.symbolName
+                ViewThatFits(in: .horizontal) {
+                    if !showsLastReading || reading == nil {
+                        Label(power.headline, systemImage: power.symbolName)
+                    }
+                    if let reading {
+                        Label(reading.spoken, systemImage: symbol)
+                        if !reading.level.isEmpty {
+                            Label(reading.level, systemImage: symbol)
+                        }
+                    }
+                    Image(systemName: symbol)
+                }
+                .lineLimit(1)
+                .font(Tokens.Typography.caption.monospacedDigit())
+                .foregroundStyle(StoryStyle.supportingInk)
+                .timingTip(reading.map { "Last reading · " + $0.spoken } ?? power.headline,
+                           [power.headline, power.detail].compactMap { $0 }.joined(separator: ". "))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// The end of every timeline row: how long it lasted, then the slot its chevron
 /// stands in. One view, so the figures of a session, a gap, app use, leisure
 /// and a break share one column down the day whether or not the row opens.

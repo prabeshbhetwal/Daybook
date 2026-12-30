@@ -15,8 +15,8 @@ DEPLOYMENT_TARGET="14.0"
 TARGET_TRIPLE="$(uname -m)-apple-macos${DEPLOYMENT_TARGET}"
 # Raised by scripts/release.sh for each release. The build number must grow:
 # it is what the updater compares.
-APP_VERSION="1.20.0"
-APP_BUILD="48"
+APP_VERSION="1.20.1"
+APP_BUILD="49"
 # The updater checks this feed; the key verifies what it downloads. The
 # matching private key lives in the Keychain (account Daybook).
 UPDATE_FEED_URL="https://github.com/prabeshbhetwal/Daybook/releases/latest/download/appcast.xml"
@@ -161,7 +161,7 @@ keep_internals() {
   guard_found "${PIPESTATUS[@]}"
 }
 if keep_internals engine Sources/Core/SessionEngine \
-  'absenceOutgrewCap|addPausedSpan|agentSpans|apply|applyExactCorrectionState|archiveCandidate|archiveCurrentSession|awayInterval|awayReturnedAt|beginFreshSession|cancelDwell|closeBreak|closeSecondAbsence|completeLongAway|continuedThread|correctionGeneration|decisionStartDate|departureApp|elapsed\(endingAt|endAbsentSession|endAtSecondAbsence|endBreakAppPauseWhileAwaiting|endDeclaredAway|endHandOff|endIdlePause|endStretch|endWatchingPause|enterPause|handOffSince|interval|isAwaitingCorrection|isSelf|lastEraseFailure|leavePause|legacyActiveRecordID|linkCreditRecords|liveCorrectionGeneration|liveGeneration|noteQuietWhileAwaiting|now|ownBundleID|pauseMeansNobodyHere|pauseStartDate|pausedSpans|pendingDwell|pendingRests|reconcileAwayReceipt|recordApp|recordAway|recordStartedBreak|resolve|resolveAway|restorableBreak|saveRests|scheduleBreakDwellIfNeeded|scheduleDwell|schedulesDwell|secondAbsenceOutgrewCap|shadowAway|startBreakAppPauseWhileAwaiting|startedBreakRecord|synchroniseCommittedCorrectionMetadata|transitionFrom[A-Za-z]*|transitionRevision|tripUnderWaySpan|trustedPausedSpans|validateDecisionEffects|workBeforePendingAway' \
+  'absenceOutgrewCap|addPausedSpan|agentSpans|apply|applyExactCorrectionState|archiveCandidate|archiveCurrentSession|automaticPauseDeadline|awayInterval|awayReturnedAt|beginFreshSession|cancelDwell|closeBreak|closeSecondAbsence|completeLongAway|continuedThread|correctionGeneration|decisionStartDate|departureApp|elapsed\(endingAt|endAbsentSession|endAtSecondAbsence|endBreakAppPauseWhileAwaiting|endDeclaredAway|endHandOff|endIdlePause|endStretch|endWatchingPause|enterPause|handOffSince|interval|isAwaitingCorrection|isSelf|lastEraseFailure|leavePause|legacyActiveRecordID|linkCreditRecords|liveCorrectionGeneration|liveGeneration|noteQuietWhileAwaiting|now|ownBundleID|pauseMeansNobodyHere|pauseStartDate|pausedSpans|pendingDwell|pendingRests|reconcileAwayReceipt|recordApp|recordAway|recordStartedBreak|resolve|resolveAway|restorableBreak|saveRests|scheduleBreakDwellIfNeeded|scheduleDwell|schedulesDwell|secondAbsenceOutgrewCap|shadowAway|startBreakAppPauseWhileAwaiting|startedBreakRecord|synchroniseCommittedCorrectionMetadata|transitionFrom[A-Za-z]*|transitionRevision|tripUnderWaySpan|trustedPausedSpans|validateDecisionEffects|workBeforePendingAway' \
   'activeAutomaticAction|activeBreak|activeDetectedApp|activeIsAuto|activeProvenance|activeRecordID|activeThreadID|activeThreadWasContinued|activeWorkType|awayDecisionError|awayDecisions|currentAppBundleID|currentAppName|lastAwayDecision|lastEndedBreak|lastLongAwayTransition|pendingDecisionID|sessionStartDate|state|totalPausedDuration'; then
   echo "error: the lines above reach into the internals of Sources/Core/SessionEngine*.swift; add a method there instead" >&2
   exit 1

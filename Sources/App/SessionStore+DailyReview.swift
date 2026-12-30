@@ -2,8 +2,13 @@ import Foundation
 
 extension SessionStore {
     /// The review for `date`, or for today when `date` is nil. Days are
-    /// `periodCalendar`'s, so a check can hand in its own calendar.
-    func dailyReviewSnapshot(on date: Date? = nil) -> DailyReviewSnapshot {
+    /// `periodCalendar`'s, so a check can hand in its own calendar. A review
+    /// that doesn't show filing suggestions can skip looking up each stretch.
+    func dailyReviewSnapshot(on date: Date? = nil, includingCorrectionOffers: Bool = true) -> DailyReviewSnapshot {
+        #if DAYBOOK_VERIFICATION
+        let measurement = HistoryPerformance.begin("dailyReview.snapshot")
+        defer { HistoryPerformance.end("dailyReview.snapshot", measurement) }
+        #endif
         let calendar = periodCalendar
         let day = calendar.startOfDay(for: date ?? now())
         let projection = storyDayProjection(on: day, calendar: calendar)
@@ -16,17 +21,11 @@ extension SessionStore {
         let writing = dayReviewWriting(on: day)
         let steps = dayReviewSteps(on: day, sessions: sessions)
         let ribbon = dayRibbon(for: projection, includesPace: false)
-        let agentRanges = AgentLane.merged(ribbon?.segments.filter { $0.kind == .agent }.map(\.span) ?? [])
-        let agentSeconds = agentRanges.reduce(0) { $0 + $1.duration }
-        let yourSeconds = sessions.reduce(0) { $0 + max(0, $1.worked - $1.agent + $1.together) }
-        let timedHuman = AgentLane.merged(projection.agentSessions.values.flatMap(\.you))
-        let timedHumanSeconds = timedHuman.reduce(0) { $0 + $1.duration }
-        let eitherSeconds = AgentLane.merged(timedHuman + agentRanges).reduce(0) { $0 + $1.duration }
-        let sharedSeconds = max(0, timedHumanSeconds + agentSeconds - eitherSeconds)
         return DailyReviewSnapshot(
             day: day,
             dayIsCurrent: current,
-            unanswered: dailyReviewUnanswered(on: day, sessions: sessions, naming: reviewNamingTargets(projection),
+            unanswered: dailyReviewUnanswered(on: day, naming: reviewNamingTargets(projection),
+                                              offeringCorrectionsFor: includingCorrectionOffers ? sessions : [],
                                               calendar: calendar),
             corrections: dailyReviewCorrections(on: day, sessions: sessions, calendar: calendar),
             recovery: dailyReviewRecovery(),
@@ -39,8 +38,7 @@ extension SessionStore {
             projectWork: writing.project,
             openSteps: steps.open,
             completedSteps: steps.completed,
-            agents: DailyReviewAgents(yours: yourSeconds, agents: agentSeconds,
-                                      together: min(yourSeconds, agentSeconds, sharedSeconds)),
+            agents: projection.agentSplit(ribbon: ribbon),
             showsTomorrowIntention: current && isAfterFinishLine,
             tomorrowIntention: current && isAfterFinishLine ? tomorrowIntentionText(from: day) : nil)
     }
@@ -143,8 +141,9 @@ extension SessionStore {
 
     // MARK: - Unanswered
 
-    private func dailyReviewUnanswered(on day: Date, sessions: [DaySession],
-                                       naming: [DaySession], calendar: Calendar) -> [DailyReviewUnanswered] {
+    private func dailyReviewUnanswered(on day: Date, naming: [DaySession],
+                                       offeringCorrectionsFor sessions: [DaySession],
+                                       calendar: Calendar) -> [DailyReviewUnanswered] {
         var items: [DailyReviewUnanswered] = []
         let pendingRange = (engine.pendingAwayRange ?? pendingAwayRange).map {
             DateInterval(start: $0.start, end: max($0.start, $0.end))
@@ -278,6 +277,7 @@ extension SessionStore {
             case .workType: return "Retry changing the category"
             case .removed: return "Retry removing the session"
             }
+        case .tidy?: return "Retry moving the session to its named category"
         case .split?: return "Retry splitting the session"
         case .merge?: return "Retry joining the session"
         case .awayUndo?: return "Retry undoing the away answer"

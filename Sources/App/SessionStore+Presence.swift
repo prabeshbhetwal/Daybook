@@ -209,7 +209,7 @@ extension SessionStore {
                 // Delivered now, so it replaces any that was waiting: the
                 // first input must not replay an older app over this one.
                 let wasAway = isAway
-                let wasPausedByApp = engine.activeIsAuto && engine.state == .paused(reason: .manual)
+                let wasPausedByApp = engine.automaticPause != nil
                 pendingWakeActivation = nil
                 engine.transition(on: .appActivated(bundleID: bundleID, name: name))
                 if wasPausedByApp, engine.state == .running { onAnnounce?("Session resumed.") }
@@ -505,7 +505,7 @@ extension SessionStore {
         if tick % SessionStore.automationHeartbeatSeconds == 0 {
             keepHoldForWorkAppInFront()
             if engine.store.usesFocusDetector,
-               tracker?.currentBundleID != nil || (engine.state == .paused(reason: .manual) && engine.activeIsAuto) {
+               tracker?.currentBundleID != nil || engine.automaticPause != nil {
                 onAutomationHeartbeat?()
             } else {
                 onRewardHeartbeat?()

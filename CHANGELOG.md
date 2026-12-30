@@ -3,6 +3,24 @@
 All notable user-facing changes to Daybook are documented here.
 This file drives both GitHub Release notes and in-app update descriptions.
 
+## [1.20.1] - 2026-12-31
+
+### Today and coding agents
+- Consecutive Claude Code runs that finish outside a focus session now share one **Coding** card. Expand it to see each run. Requests that need your attention stay visible.
+- Battery and plugged-in details stay on the right of the card. Gaps on the timeline now explain when Daybook has no record of Mac activity, even if an agent was working.
+- If an agent disconnects, Daybook keeps the work it saw and marks the end time as uncertain. Old approval requests clear even when app recording is off.
+
+### Sessions and time away
+- Automatic pauses keep their original end time through a restart. Daybook also keeps track of when you stepped away if you restart while the Mac is locked.
+- Your task, category and timer stay visible in narrow windows and at larger text sizes. Less frequent actions move into **More**.
+- Each Away choice explains how it affects your time and task. If Daybook cannot save your answer, you can retry without typing it again.
+
+### History, backups and sync
+- Daybook preserves notes when a history file is missing, checks the contents of backups before removing older copies and stops an incomplete sync from replacing a good export.
+- Interrupted sync decisions can be retried. Undoing **Keep Both** brings back your previous choices.
+- History shows when it uses today’s goals to compare days. Open an individual day to see how you did against the goals you had then.
+- Ask Daybook distinguishes apps with similar names, such as Code and Xcode, and asks you to choose when a name could mean more than one app.
+
 ## [1.20.0] - 2026-12-29
 
 ### Park work
