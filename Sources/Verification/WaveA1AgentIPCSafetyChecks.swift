@@ -1804,8 +1804,13 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
             }
             let fakeHome = scratch.appendingPathComponent("t3-home", isDirectory: true)
             let t3DataDir = fakeHome.appendingPathComponent(".t3/userdata", isDirectory: true)
-            try? fm.createDirectory(at: t3DataDir, withIntermediateDirectories: true)
-            try? Data(validRuntimeJSON.utf8).write(to: t3DataDir.appendingPathComponent("server-runtime.json"))
+            do {
+                try fm.createDirectory(at: t3DataDir, withIntermediateDirectories: true)
+                try Data(validRuntimeJSON.utf8).write(to: t3DataDir.appendingPathComponent("server-runtime.json"))
+            } catch {
+                problems.append("H-04: could not prepare the T3 runtime fixture: \(error)")
+                return
+            }
             guard seedLiveT3Database(at: t3DataDir.appendingPathComponent("statev2.sqlite")) else {
                 problems.append("H-04: failed to seed live T3 fixture DB")
                 return
@@ -1813,7 +1818,10 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
 
             let suite = "fc-selftest-h04-t3-\(UUID().uuidString)"
             defer { MemoryDefaults.remove(named: suite) }
-            let defaults = MemoryDefaults.suite(named: suite) ?? .standard
+            guard let defaults = MemoryDefaults.suite(named: suite) else {
+                problems.append("H-04: could not create in-memory preferences for the T3 sample")
+                return
+            }
             let prefs = AgentActivityPreferences(defaults: defaults)
             prefs.setEnabled(true, for: AgentAdapterRegistry.t3CodeID)
             let clock = TestClock(at(0))
@@ -1829,17 +1837,26 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
                 now: { clock.value })
             defer { model.shutdown() }
 
-            func waitForFreshT3() -> Bool {
-                let deadline = Date().addingTimeInterval(3.0)
-                while !model.hasFreshT3Work(at: clock.value) && Date() < deadline {
-                    _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            // The main-queue callback retires the read and publishes the result
+            // in one turn. A completed idle/unavailable read cannot become fresh
+            // just by waiting longer at the same fixture time.
+            @MainActor func checkSample(_ phase: String) {
+                let pending = model.t3InFlightReadCount
+                _ = model.t3WorkingSince(at: clock.value, observe: true)
+                guard model.t3InFlightReadCount == pending + 1 else {
+                    problems.append("H-04: \(phase) did not start a read, in flight \(pending) → \(model.t3InFlightReadCount)")
+                    return
                 }
-                return model.hasFreshT3Work(at: clock.value)
+                guard InstalledAppCatalog.turnRunLoop(until: { model.t3InFlightReadCount == 0 }, timeout: 3) else {
+                    problems.append("H-04: \(phase) did not finish, \(model.t3InFlightReadCount) reads in flight")
+                    return
+                }
+                expect(model.hasFreshT3Work(at: clock.value),
+                       "H-04: \(phase) finished without confirming the working turn", &problems)
             }
 
-            _ = model.t3WorkingSince(at: clock.value, observe: true)
-            expect(waitForFreshT3(),
-                   "H-04: initial T3 sample confirms working turn", &problems)
+            guard mainQueueReady(&problems) else { return }
+            checkSample("initial T3 sample")
 
             model.resetT3Presence()
             expect(!model.hasFreshT3Work(at: clock.value),
@@ -1847,17 +1864,15 @@ enum WaveA1AgentIPCSafetyChecks: CheckSuite {
 
             // Re-sample immediately at the SAME timestamp: resetT3Presence must have cleared
             // both pending state and last-attempt throttling so the next tick samples cleanly.
-            _ = model.t3WorkingSince(at: clock.value, observe: true)
-            expect(waitForFreshT3(),
-                   "H-04: subsequent tick samples again cleanly after resetT3Presence()", &problems)
+            checkSample("same-tick sample after resetT3Presence()")
 
             // Calling resetT3Presence while an async read is in flight clears pending state cleanly.
             clock.advance(10)
             _ = model.t3WorkingSince(at: clock.value, observe: true)
+            expect(model.t3InFlightReadCount == 1,
+                   "H-04: expected a read to reset mid-flight, got \(model.t3InFlightReadCount)", &problems)
             model.resetT3Presence()
-            _ = model.t3WorkingSince(at: clock.value, observe: true)
-            expect(waitForFreshT3(),
-                   "H-04: resetT3Presence mid-flight clears pending read so a fresh sample succeeds", &problems)
+            checkSample("sample after a mid-flight resetT3Presence()")
 
             // Gap 5: 2-lane saturation bound — repeated stale timeouts on a slow DB never exceed
             // maxConcurrentT3Reads (2) in-flight background SQLite reads.

@@ -3,6 +3,12 @@ import Foundation
 /// Saved history, backups and sync: a removed session is really gone, damage costs only what is damaged,
 /// and two Macs that share a folder neither lose nor bring back each other's work.
 enum Pro147StorageChecks: CheckSuite {
+    static let syncRecoveryTests: [(String, () -> [String])] = [
+        ("A partial history or unreadable notes cannot replace a complete send", incompleteExport),
+        ("Undoing Keep Both reopens the original conflict, including after a relaunch", undoConflict),
+        ("A synced removal survives a refused state write and erases old names even after a later import", syncedErasure)
+    ]
+
     static let tests: [(String, () -> [String])] = [
         ("A removed session, its name and its note are erased from every file once Undo has run out", removalIsErased),
         ("A removed session that cannot be erased yet can still be brought back, and is erased later", eraseWaitsForDisk),
@@ -966,6 +972,152 @@ enum Pro147StorageChecks: CheckSuite {
             guard let out = b.store.previewPersonalExport(includeNotes: false).0 else { return problems + ["B has no export preview"] }
             b.store.engine.store.workTypeDefinitions = mine
             expect(b.store.sendPersonalSync(out)?.contains("category changed") == true, "an old category rule was sent", &problems)
+            return problems
+        }
+    }
+
+    private static func incompleteExport() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let records = [session("First", hour: 9), session("Second", hour: 7), session("Third", hour: 5)]
+            enum Damage { case history, notes, journal }
+            for damage in [Damage.history, .notes, .journal] {
+                let shared = folder()
+                let mac = makeMac(records, notes: [records[0].id: "Saved remark"])
+                defer { mac.cleanup() }
+                guard send(mac, to: shared) == nil,
+                      let preview = mac.store.previewPersonalExport(includeNotes: true).0 else {
+                    return ["could not seed the full export"]
+                }
+                let root = SharingWorkspaceFiles.personalRoot(in: shared)
+                let original = names(in: root).compactMap { try? Data(contentsOf: root.appendingPathComponent($0)) }
+                guard !original.isEmpty else { return ["the fixture did not send any files"] }
+                do {
+                    switch damage {
+                    case .notes:
+                        try Data("unreadable".utf8).write(to: mac.folder.appendingPathComponent("session-metadata.json"))
+                    case .journal:
+                        let file = mac.folder.appendingPathComponent("session-metadata-journal.jsonl")
+                        try Data("broken line\n".utf8).write(to: file)
+                    case .history:
+                        let data = try JSONEncoder().encode(records)
+                        try data.dropLast(40).write(to: mac.folder.appendingPathComponent("sessions.json"))
+                    }
+                } catch { return ["could not prepare the damaged copy: \(error)"] }
+                let next = makeMac(in: mac.folder)
+                defer { next.cleanup() }
+                let refused = next.store.previewPersonalExport(includeNotes: true)
+                expect(refused.0 == nil && refused.1 != nil, "incomplete export offered after damage to \(damage)", &problems)
+                expect(next.store.sendPersonalSync(preview) != nil, "old preview replaced the complete export", &problems)
+                if let partial = refused.0 { _ = next.store.sendPersonalSync(partial) }
+                let after = names(in: root).compactMap { try? Data(contentsOf: root.appendingPathComponent($0)) }
+                expect(original == after, "the prior send changed after a read failure", &problems)
+                if damage == .journal {
+                    expect(!next.store.metadataArchive.isReadOnly && next.store.metadataArchive.hasUnsettledJournal,
+                           "damaged journal did not produce a writable partial recovery", &problems)
+                    expect(next.store.previewPersonalExport(includeNotes: false).0 != nil,
+                           "omitting notes should not depend on the journal", &problems)
+                    _ = next.store.bringBackSetAsideCopies()
+                    expect(next.store.previewPersonalExport(includeNotes: true).0 != nil,
+                           "the settled note journal still blocked Send", &problems)
+                }
+            }
+            return problems
+        }
+    }
+
+    private static func undoConflict() -> [String] {
+        MainActor.assumeIsolated {
+            let local = session("Plan", hour: 4), mac = makeMac([local])
+            defer { mac.cleanup() }
+            var other = SharingWorkspace.portable(local)
+            other.name = "Another plan"
+            let source = [("other.json", payload([other]))]
+            var preview = mac.store.previewPersonalImport(payloads: source, includeNotes: false)
+            guard preview.items.first?.kind == .conflict else { return ["expected an initial conflict"] }
+            preview.items[0].choice = .keepBoth
+            if let failure = mac.store.applyPersonalImport(preview) { return [failure] }
+            let reopened = makeMac(in: mac.folder)
+            defer { reopened.cleanup() }
+            // Refuse only the decision write. Restore its original bytes so
+            // recovery must actually reverse Keep Both on the next launch.
+            let state = mac.folder.appendingPathComponent(SharingMemory.fileName)
+            let manager = FileManager.default
+            do {
+                let before = try Data(contentsOf: state)
+                let settled = reopened.store.previewPersonalImport(payloads: source, includeNotes: false)
+                guard settled.items.first?.kind == .duplicate else { return ["missing Keep Both choice"] }
+                try manager.removeItem(at: state)
+                try manager.createDirectory(at: state, withIntermediateDirectories: false)
+                guard reopened.store.undoPersonalImport() != nil, reopened.store.hasPendingImport else {
+                    return ["Undo reported success or lost its pending receipt after a refused decision write"]
+                }
+                try manager.removeItem(at: state)
+                try before.write(to: state)
+            } catch { return ["could not interrupt the Undo fixture: \(error)"] }
+            let retry = makeMac(in: mac.folder)
+            defer { retry.cleanup() }
+            if let failure = retry.store.recoverSharingIfNeeded() { return [failure] }
+            guard !retry.store.hasPendingImport else { return ["Undo still pending after recovery"] }
+            let again = makeMac(in: mac.folder)
+            defer { again.cleanup() }
+            let result = again.store.previewPersonalImport(payloads: source, includeNotes: false)
+            return result.items.first?.kind == .conflict && again.store.engine.archive.records == [local]
+                ? [] : ["Undo left \(result.items.map(\.kind)) and \(again.store.engine.archive.records.count) sessions"]
+        }
+    }
+
+    private static func syncedErasure() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            for subsequent in [false, true] {
+                let original = session("Original title", hour: 5), kept = session("Still here", hour: 3)
+                let mac = makeMac([original, kept], notes: [original.id: "Private entry"])
+                defer { mac.cleanup() }
+                guard mac.store.renameSession(ActivitySnapshotChecks.daySession([original]), to: "Changed title"),
+                      let changed = mac.store.engine.archive.records.first(where: { $0.id == original.id })
+                else { return ["the rename failed"] }
+                var deletion = payload([])
+                deletion.removed = [.init(changed, removedAt: mac.clock.value)]
+                var preview = mac.store.previewPersonalImport(payloads: [("other.json", deletion)], includeNotes: false)
+                guard let i = preview.items.firstIndex(where: { $0.kind == .removeLocal }) else {
+                    return ["no removal in \(preview.items.map(\.kind))"]
+                }
+                preview.items[i].choice = .keepBoth
+                let state = mac.folder.appendingPathComponent(SharingMemory.fileName)
+                if !subsequent {
+                    do { try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false) }
+                    catch { return ["could not simulate refusal: \(error)"] }
+                }
+                let error = mac.store.applyPersonalImport(preview)
+                if subsequent {
+                    if let error { return [error] }
+                } else {
+                    expect(error != nil && mac.store.hasPendingImport, "sync forgot the refused state write", &problems)
+                    do { try FileManager.default.removeItem(at: state) }
+                    catch { return ["could not restore writes: \(error)"] }
+                    if let failure = mac.store.recoverSharingIfNeeded() { return [failure] }
+                }
+                expect(!mac.store.hasPendingImport && SharingMemory(directory: mac.folder).removedIDs.contains(original.id),
+                       "recovery did not durably remember the removal", &problems)
+                if subsequent {
+                    let next = payload([SharingWorkspace.portable(session("Fresh work", hour: 1))])
+                    let more = mac.store.previewPersonalImport(payloads: [("next.json", next)], includeNotes: false)
+                    if let failure = mac.store.applyPersonalImport(more) { return [failure] }
+                }
+                let reopened = makeMac(in: mac.folder)
+                defer { reopened.cleanup() }
+                reopened.clock.advance(SessionStoreCorrectionState.removalUndoPeriod + 60)
+                reopened.store.refresh()
+                for title in ["Original title", "Changed title", "Private entry"] {
+                    let files = files(under: mac.folder, holding: title)
+                    expect(files.isEmpty, "\(title) survived expiry in \(files), later import \(subsequent)", &problems)
+                }
+                if subsequent {
+                    expect(reopened.store.undoPersonalImport() == nil && reopened.store.engine.archive.records == [kept],
+                           "expiry invalidated the unrelated newer import", &problems)
+                }
+            }
             return problems
         }
     }

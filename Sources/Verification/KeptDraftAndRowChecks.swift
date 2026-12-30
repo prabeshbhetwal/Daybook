@@ -227,9 +227,9 @@ enum KeptDraftAndRowChecks: CheckSuite {
         var problems: [String] = []
         let name = SharingWorkspace.categoryName(WorkType.deepWork.rawValue)
         expect(name == WorkType.deepWork.displayName && name != "deepWork", "the preview reads \(name)", &problems)
-        expect(SessionReportView.workedLabel(.deepWork) == "focused"
-               && !SessionReportView.workedLabel(.unsorted).hasPrefix("focus"),
-               "uncounted time reads \(SessionReportView.workedLabel(.unsorted))", &problems)
+        expect(SessionReport.Focus.included.label == "focused"
+               && !SessionReport.Focus.excluded.label.hasPrefix("focus"),
+               "uncounted time reads \(SessionReport.Focus.excluded.label)", &problems)
         return problems
     }
 

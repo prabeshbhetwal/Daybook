@@ -39,6 +39,13 @@ jobs:
           python3 scripts/release-notes.py --self-test
           python3 scripts/release-notes.py --check-build-sh
 
+      # Exercise the same input and output boundary as the installed adapters.
+      # The Swift checks consume the corresponding fixtures in adapters/examples.
+      - name: Verify the agent helpers with in-memory transports
+        run: |
+          python3 scripts/test-agent-hook.py
+          node --test scripts/test-opencode.mjs
+
       # The app is built with -warnings-as-errors, and each compiler warns a
       # little differently, so use the newest Xcode the runner has.
       - name: Select the newest Xcode
@@ -88,10 +95,23 @@ jobs:
           done
           exit "$failed"
 
-      - name: Render Story, History, Settings, and save-failure smoke scenes
+      # Exercise the real History and Day Review hosts. Fail on incorrect
+      # selection, totals or work counts. Keep timings for comparison only.
+      - name: Verify History reopen and Day Review interactions
         run: |
-          for scene in storyDay reviewHistorySelection settingsGeneral focusSaveFailure; do
+          ./Daybook.app/Contents/MacOS/Daybook --history-performance --selftest \
+            --history-trials 2 --history-day-review \
+            2>&1 | tee .build/readiness-evidence/history-interactions.log
+
+      - name: Capture session and recovery layouts alongside the self-check assertions
+        run: |
+          for scene in storyDay reviewHistorySelection settingsGeneral settingsTracking settingsPermissions \
+                       storyAgents focusAutomatic focusRunning focusSaveFailure awayQuick awayQuickFailure; do
             FC_SNAPSHOT_ONLY="$scene" ./Daybook.app/Contents/MacOS/Daybook \
+              --snapshot .build/readiness-evidence/snapshots
+          done
+          for scene in focusAutomatic focusRunning focusSaveFailure awayQuick awayQuickFailure dailyReviewNarrow; do
+            FC_SNAPSHOT_ZOOM=1.6 FC_SNAPSHOT_ONLY="$scene" ./Daybook.app/Contents/MacOS/Daybook \
               --snapshot .build/readiness-evidence/snapshots
           done
 

@@ -1,5 +1,19 @@
 import Foundation
 
+/// One immutable set of inputs to the overview. Navigation can publish
+/// several times while opening a month without changing a single day.
+final class HistoryGridSnapshot {
+    let grid: HistoryDayGrid
+    let rootLevel: HistoryLevel
+    let calendar: Calendar
+
+    init(_ grid: HistoryDayGrid, rootLevel: HistoryLevel, calendar: Calendar) {
+        self.grid = grid
+        self.rootLevel = rootLevel
+        self.calendar = calendar
+    }
+}
+
 /// What the store keeps of History's tree between archive changes. Rows,
 /// summaries and the front view's read models are built from `byDate` once;
 /// only the path through today needs patching as the live figures move.
@@ -22,7 +36,7 @@ final class HistoryTreeCache {
     /// The day grid as the index knew it. `gridBuilt` tells a grid that does
     /// not exist (a week on top, or no record) from one not built yet.
     var gridBuilt = false
-    var grid: HistoryDayGrid?
+    var overview: HistoryGridSnapshot?
     var gridFocus: TimeInterval = 0
     /// What the whole record says about its days, as the index knew them.
     var record: HistoryRecord?
@@ -184,20 +198,27 @@ extension SessionStore {
 
     /// The day grid of the whole record, live for today. Built once per
     /// archive state; a running session only redraws today's cell.
-    func historyDayGrid() -> HistoryDayGrid? {
+    func historyDayGrid() -> HistoryDayGrid? { historyOverview()?.grid }
+
+    /// Keep the grid, month actions and calendar on one tree revision.
+    /// A focus change can reuse the exact calendar that laid out its cells.
+    func historyOverview() -> HistoryGridSnapshot? {
         let state = tree()
         let calendar = state.calendar
+        func snapshot(_ grid: HistoryDayGrid) -> HistoryGridSnapshot {
+            HistoryGridSnapshot(grid, rootLevel: state.top.rootLevel, calendar: calendar)
+        }
         if !state.gridBuilt {
             historyTreeComputeCount &+= 1
-            state.grid = HistoryDayGridBuilder.grid(top: state.top, byDate: state.byDate, calendar: calendar)
+            state.overview = HistoryDayGridBuilder.grid(top: state.top, byDate: state.byDate, calendar: calendar).map(snapshot)
             state.gridBuilt = true
             state.gridFocus = state.cachedToday?.focused ?? 0
         }
-        if let grid = state.grid, let live = liveToday(state), live.focused != state.gridFocus {
-            state.grid = HistoryDayGridBuilder.patching(grid, live: live, today: state.top.today, calendar: calendar)
+        if let grid = state.overview?.grid, let live = liveToday(state), live.focused != state.gridFocus {
+            state.overview = snapshot(HistoryDayGridBuilder.patching(grid, live: live, today: state.top.today, calendar: calendar))
             state.gridFocus = live.focused
         }
-        return state.grid
+        return state.overview
     }
 
     /// What stands out about each root row, by place id, live for today. The

@@ -104,11 +104,8 @@ private struct AwayAnswerNativeButton: NSViewRepresentable {
 struct AwayAnswerGrid: View {
     let away: TimeInterval
     var range: (start: Date, end: Date)?
-    var showsCaptions: Bool = false
     var compact: Bool = false
-    /// What answering means for the work in hand — "Deep work continues — 2h
-    /// 14m so far." Falls back to the bare fact when the caller has none.
-    var note: String?
+    var context = AwayAnswerContext()
     var error: String?
     var onRetry: (() -> Void)?
     let onAnswer: (UserDecision) -> Bool
@@ -116,6 +113,8 @@ struct AwayAnswerGrid: View {
     /// reaches the record. Nil hides the field. At most 24 characters: it has
     /// to fit on a timeline label.
     var onReason: ((String) -> Bool)?
+    /// The quick panel reserves space beside the time instead of overlaying it.
+    var onLater: (() -> Void)?
     /// Counts the toolbar's asks to be taken to this question.
     var focusRequest = 0
     /// Answers true once for each ask.
@@ -125,8 +124,6 @@ struct AwayAnswerGrid: View {
     @AccessibilityFocusState private var readerOnQuestion: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// One set of metrics for the buttons and the field, so the field is the
-    /// same height as the row above it and the text sits with air below it.
     /// SF Rounded, as the hero numerals already are. SF Pro's lowercase t is
     /// short with a slant-cut top, which at button size reads as a chopped
     /// letter — it is the typeface, not clipping (verified against plain
@@ -135,57 +132,28 @@ struct AwayAnswerGrid: View {
         Tokens.Typography.answer(compact: compact)
     }
     private var controlVerticalPadding: CGFloat {
-        compact ? 9.zoomed : (showsCaptions ? Tokens.Space.m : 11.zoomed)
+        compact ? Tokens.Space.s : Tokens.Space.m
     }
     private var controlHorizontalPadding: CGFloat { compact ? Tokens.Space.m : Tokens.Space.l }
 
-    private struct Answer: Identifiable {
+    private var offersReason: Bool { onReason != nil && away >= context.minimumBreak }
+
+    private struct Answer {
         let decision: UserDecision
         let title: String
-        let caption: String
         let prominent: Bool
-        var id: String { decision.rawValue }
     }
 
-    private var answers: [Answer] {
-        [
-            // "Not counted" is the header's to say, once; each caption says
-            // what its answer leaves behind.
-            Answer(decision: .tookBreak, title: "It Was a Break",
-                   caption: "Saved as a break in your day", prominent: true),
-            Answer(decision: .mergeTime, title: "I Was Working",
-                   caption: "Counted as work in this session", prominent: false),
-            Answer(decision: .continueSession, title: "I Was Away",
-                   caption: "Left uncounted in your day", prominent: false),
-            Answer(decision: .resetTimer, title: "Start Fresh",
-                   caption: "Ends that session, starts a new one",
-                   prominent: false)
-        ]
-    }
+    private static let answers = [
+        Answer(decision: .tookBreak, title: "It Was a Break", prominent: true),
+        Answer(decision: .mergeTime, title: "I Was Working", prominent: false),
+        Answer(decision: .continueSession, title: "I Was Away", prominent: false),
+        Answer(decision: .resetTimer, title: "Start Fresh", prominent: false)
+    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? Tokens.Space.s : Tokens.Space.m) {
             header
-                .accessibilityFocused($readerOnQuestion)
-            Text(note ?? "Not counted. Your session is still running.")
-                .font(compact ? Tokens.Typography.meta : Tokens.Typography.body)
-                .foregroundStyle(StoryStyle.supportingInk)
-                .fixedSize(horizontal: false, vertical: true)
-            VStack(spacing: Tokens.Space.s) {
-                // Each row is as tall as its taller answer and no taller, so
-                // a caption that wraps does not leave its neighbour short.
-                HStack(spacing: Tokens.Space.s) {
-                    button(answers[0])
-                    button(answers[1])
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: Tokens.Space.s) {
-                    button(answers[2])
-                    button(answers[3])
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            if onReason != nil { reasonField }
             if let error {
                 VStack(alignment: .leading, spacing: 6.zoomed) {
                     Text(error).font(Tokens.Typography.body)
@@ -194,21 +162,43 @@ struct AwayAnswerGrid: View {
                         Button("Retry Saving", action: onRetry)
                             .buttonStyle(StoryLinkStyle())
                             .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
+                            .sessionControlFrame(.retry)
                     }
                 }
                 .failureNotice("Answer not saved")
             }
+            Text(durations: context.note ?? "This time hasn't been counted yet.")
+                .font(compact ? Tokens.Typography.meta : Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: Tokens.Space.s) {
+                // Each row is as tall as its taller answer and no taller, so
+                // a caption that wraps does not leave its neighbour short.
+                HStack(spacing: Tokens.Space.s) {
+                    button(Self.answers[0])
+                    button(Self.answers[1])
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: Tokens.Space.s) {
+                    button(Self.answers[2])
+                    button(Self.answers[3])
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if offersReason { reasonField.sessionControlFrame(.reason) }
         }
-        .onChange(of: range?.start) { reason.text = "" }
+        .onChange(of: range?.start, initial: true) { reason.text = context.retainedReason ?? "" }
+        .onChange(of: context.retainedReason) { _, retained in
+            if let retained, reason.text.isEmpty { reason.text = retained }
+        }
         .onChange(of: focusRequest, initial: true) {
             guard takesFocus?() == true else { return }
             // After the scroll that brought the card on screen.
             DispatchQueue.main.async {
-                reasonFocused = onReason != nil
+                reasonFocused = offersReason
                 readerOnQuestion = true
             }
         }
-        .announcesChanges(to: error.map { "Answer not saved. \($0)" })
     }
 
     /// One line: a word or three for what the break was. Return logs it as a
@@ -234,8 +224,6 @@ struct AwayAnswerGrid: View {
                     .accessibilityLabel("Break name")
             }
             .padding(.leading, controlHorizontalPadding)
-            // Same vertical room as the buttons (and the same optical shift), less
-            // the submit circle's overhang, so the field matches the row above.
             .padding(.top, topPad)
             .padding(.bottom, bottomPad)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -272,28 +260,48 @@ struct AwayAnswerGrid: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
-            Label("Away \(Tokens.duration(away))", systemImage: "moon.zzz.fill")
-                .font(compact ? Tokens.Typography.rowTitle : Tokens.Typography.heading)
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(StoryStyle.attentionInk)
-                .accessibilityLabel("Away \(DurationText.spoken(in: Tokens.duration(away)))")
-            if let range {
-                Text(Tokens.timeRange(range.start, range.end))
-                    .font(compact ? Tokens.Typography.meta : Tokens.Typography.body)
-                    .foregroundStyle(StoryStyle.supportingInk)
-                    .lineLimit(1)
+        HStack(spacing: Tokens.Space.s) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) { heading }
+                    .fixedSize()
+                VStack(alignment: .leading, spacing: Tokens.Space.xs) { heading }
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityFocused($readerOnQuestion)
             Spacer(minLength: 0)
+            if let onLater {
+                Button("Later", action: onLater)
+                    .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                    .fixedSize()
+                    .sessionControlFrame(.later)
+                    .help("Dismiss for now and keep the question in Daybook (Esc)")
+                    .accessibilityHint("Keeps the question available for later")
+            }
+        }
+    }
+
+    @ViewBuilder private var heading: some View {
+        let duration = AwayAnswerContext.duration(away)
+        Label("Away \(duration)", systemImage: "moon.zzz.fill")
+            .font(compact ? Tokens.Typography.rowTitle : Tokens.Typography.heading)
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(StoryStyle.attentionInk)
+            .accessibilityLabel("Away \(DurationText.spoken(in: duration))")
+        if let range {
+            Text(Tokens.timeRange(range.start, range.end))
+                .font(compact ? Tokens.Typography.meta : Tokens.Typography.body)
+                .foregroundStyle(StoryStyle.supportingInk)
         }
     }
 
     private func button(_ answer: Answer) -> some View {
         AwayAnswerCard(
             title: answer.title,
-            caption: answer.caption,
+            caption: context.caption(for: answer.decision, away: away),
             prominent: answer.prominent,
-            showsCaptions: showsCaptions,
+            compact: compact,
             controlFont: controlFont,
             horizontalPadding: controlHorizontalPadding,
             verticalPadding: controlVerticalPadding,
@@ -308,7 +316,7 @@ private struct AwayAnswerCard: View {
     let title: String
     let caption: String
     let prominent: Bool
-    let showsCaptions: Bool
+    let compact: Bool
     let controlFont: Font
     let horizontalPadding: CGFloat
     let verticalPadding: CGFloat
@@ -322,13 +330,13 @@ private struct AwayAnswerCard: View {
         VStack(alignment: .leading, spacing: 2.zoomed) {
             Text(title)
                 .font(controlFont)
-            if showsCaptions {
-                Text(caption)
-                    .font(Tokens.Typography.body)
-                    // Keep recommended caption above 4.5:1 WCAG AA contrast on focus blue.
-                    .opacity(prominent ? 0.96 : 0.85)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+                .fixedSize(horizontal: false, vertical: true)
+            Text(caption)
+                .font(compact ? Tokens.Typography.meta : Tokens.Typography.body)
+                .foregroundStyle(prominent ? AnyShapeStyle(Tokens.Colour.onFocus)
+                                           : AnyShapeStyle(StoryStyle.supportingInk))
+                .fixedSize(horizontal: false, vertical: true)
+                .sessionControlFrame(.caption(title))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(minHeight: AccessibilityMetrics.minimumTargetSize)
@@ -370,13 +378,13 @@ private struct AwayAnswerCard: View {
             // The fill marks the recommended answer for sighted readers;
             // this says it to everyone else.
             AwayAnswerNativeButton(
-                label: prominent ? "\(title), recommended. \(caption)"
-                                 : "\(title). \(caption)",
+                label: DurationText.spoken(in: prominent ? "\(title), recommended. \(caption)"
+                                                         : "\(title). \(caption)"),
                 onHoverChange: { hovered.value = $0 },
                 onPressChange: { pressed.value = $0 },
                 action: onActivate)
         )
-        .help(showsCaptions ? "" : caption)
+        .sessionControlFrame(.answer(title))
     }
 }
 

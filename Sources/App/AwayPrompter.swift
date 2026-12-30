@@ -71,11 +71,11 @@ final class AwayPrompter {
 
     private func refreshVisiblePrompt() {
         guard !isPreview, presentedTier != nil, store.pendingAway != nil else { return }
-        let note = store.continuationNote
+        let context = store.awayAnswerContext
         let error = store.pendingAwaySaveError
         switch presentedTier {
-        case .quick: quick.update(note: note, error: error)
-        case .full: full.update(note: note, error: error)
+        case .quick: quick.update(context: context, error: error)
+        case .full: full.update(context: context, error: error)
         case nil: break
         }
     }
@@ -84,7 +84,7 @@ final class AwayPrompter {
     /// always takes the keyboard, the quick one only then.
     private func present(away: TimeInterval, takesFocus: Bool = false) {
         let range = store.pendingAwayRange
-        let note = store.continuationNote
+        let context = store.awayAnswerContext
         let id = store.engine.pendingDecisionID
         let tier = memory.tier(for: id, away: away, fullPromptAfter: fullPromptAfter(), asked: takesFocus)
         isPreview = false
@@ -93,10 +93,10 @@ final class AwayPrompter {
         switch tier {
         case .quick:
             full.dismiss()
-            quick.show(away: away, range: range, note: note, takesFocus: takesFocus)
+            quick.show(away: away, range: range, context: context, takesFocus: takesFocus)
         case .full:
             quick.dismiss()
-            full.show(away: away, range: range, note: note)
+            full.show(away: away, range: range, context: context)
         }
         if let error = store.pendingAwaySaveError {
             switch tier {
@@ -181,13 +181,13 @@ final class AwayPrompter {
     func preview(_ tier: AwayPromptTier) {
         let now = Date()
         let range = (start: now.addingTimeInterval(-6 * 60), end: now)
-        let note = "Not counted. Focus session continues, 5h 59m so far."
+        let context = AwayAnswerContext(note: "Not counted. Focus session continues, 5h 59m so far.")
         isPreview = true
         memory.dismissed()
         presentedTier = tier
         switch tier {
-        case .quick: quick.show(away: 6 * 60, range: range, note: note)
-        case .full: full.show(away: 72 * 60, range: range, note: note)
+        case .quick: quick.show(away: 6 * 60, range: range, context: context)
+        case .full: full.show(away: 72 * 60, range: range, context: context)
         }
     }
 }

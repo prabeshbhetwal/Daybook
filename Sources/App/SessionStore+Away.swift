@@ -2,6 +2,38 @@ import SwiftUI
 import AppKit
 import Combine
 
+/// The same outcome for the floating prompts, menu bar, Story and Day Review.
+/// A different app can change what Break and Away resume while the card is open.
+struct AwayAnswerContext: Equatable {
+    var note: String?
+    var keepsTask = true
+    var endsSession = false
+    var minimumBreak: TimeInterval = 0
+    var retainedReason: String?
+
+    static func duration(_ away: TimeInterval) -> String {
+        let length = DurationText.precise(away)
+        guard let seconds = DurationText.wholeSeconds(away), seconds >= 60, seconds % 60 > 0 else { return length }
+        return "\(length) \(seconds % 60)s"
+    }
+
+    func caption(for answer: UserDecision, away: TimeInterval) -> String {
+        let length = Self.duration(away)
+        let next = endsSession ? "Session ends." : keepsTask ? "Same task." : "New task."
+        switch answer {
+        case .tookBreak:
+            let effect = away >= minimumBreak ? "Logs a \(length) break." : "\(length) too short to log."
+            return "\(effect) \(next)"
+        case .mergeTime:
+            return endsSession ? "\(length) of work. Session ends." : "Adds \(length) of work to this task."
+        case .continueSession:
+            return "\(length) uncounted. \(next)"
+        case .resetTimer:
+            return "\(length) uncounted. Starts a new task."
+        }
+    }
+}
+
 extension SessionStore {
     /// "I am stepping away." The one thing the app never has to guess at, and
     /// the answer to the question it would otherwise ask on your return.
@@ -66,7 +98,12 @@ extension SessionStore {
     /// any other answer.
     @discardableResult
     func resolve(_ decision: UserDecision, label: String? = nil, expectedID: UUID? = nil) -> Bool {
-        applyAwayDecision(decision, label: label, reviewing: false, expectedID: expectedID)
+        let saved = applyAwayDecision(decision, label: label, reviewing: false, expectedID: expectedID)
+        // Several copies of a question can be visible. Speak at the action
+        // boundary so one attempt gets one result, even on a repeated failure.
+        if saved { onAnnounce?("Answer saved.") }
+        else if let error = pendingAwaySaveError { onAnnounce?("Answer not saved. \(error)") }
+        return saved
     }
 
     var pendingAwaySaveError: String? {
@@ -75,12 +112,20 @@ extension SessionStore {
         return correctionError
     }
 
+    /// A second surface can open after the named answer failed elsewhere.
+    var pendingAwayReason: String? {
+        guard pendingAwaySaveError != nil, case .awayDecision(.tookBreak, let label, _, _)? = correctionRetry else {
+            return nil
+        }
+        return label
+    }
+
     @discardableResult
     func retryPendingAwayDecision(expectedID: UUID?) -> Bool {
         guard let expectedID, engine.pendingDecisionID == expectedID,
               case .awayDecision(let decision, let label, let reviewing, let id)? = correctionRetry,
               !reviewing, id == expectedID else { return false }
-        return applyAwayDecision(decision, label: label, reviewing: false, expectedID: expectedID)
+        return resolve(decision, label: label, expectedID: expectedID)
     }
 
     @discardableResult

@@ -9,7 +9,7 @@ enum AwayFullPromptCopy {
 private final class FullPromptModel: ObservableObject {
     @Published var away: TimeInterval = 0
     @Published var range: (start: Date, end: Date)?
-    @Published var note: String?
+    @Published var context = AwayAnswerContext()
     @Published var error: String?
 }
 
@@ -34,14 +34,15 @@ private struct FullPromptView: View {
                     .font(Tokens.Typography.heading)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                AwayAnswerGrid(away: model.away, range: model.range, showsCaptions: true,
-                               note: model.note, error: model.error, onRetry: onRetry,
+                AwayAnswerGrid(away: model.away, range: model.range,
+                               context: model.context, error: model.error, onRetry: onRetry,
                                onAnswer: onAnswer, onReason: onReason)
                 HStack {
                     Spacer()
                     Button("Later", action: onLater)
                         // Grey: putting it off is not one of the answers.
                         .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
+                        .sessionControlFrame(.later)
                         .keyboardShortcut(.cancelAction)
                         .help("Keep this question available in the menu bar and main window for later (Esc)")
                         .accessibilityHint("Keeps the question available for later")
@@ -155,7 +156,7 @@ final class AwayFullPrompt {
         let model = FullPromptModel()
         model.away = away
         model.range = range
-        model.note = note
+        model.context = AwayAnswerContext(note: note)
         model.error = error
         return FullPromptView(model: model,
                               onAnswer: { _ in true },
@@ -167,10 +168,10 @@ final class AwayFullPrompt {
 
     private var screenObserver: NSObjectProtocol?
 
-    func show(away: TimeInterval, range: (start: Date, end: Date)?, note: String?) {
+    func show(away: TimeInterval, range: (start: Date, end: Date)?, context: AwayAnswerContext) {
         model.away = away
         model.range = range
-        model.note = note
+        model.context = context
         model.error = nil
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
@@ -199,9 +200,9 @@ final class AwayFullPrompt {
         }
     }
 
-    func update(note: String?, error: String?) {
+    func update(context: AwayAnswerContext, error: String?) {
         guard window?.isVisible == true else { return }
-        if model.note != note { model.note = note }
+        if model.context != context { model.context = context }
         if model.error != error { model.error = error }
     }
 

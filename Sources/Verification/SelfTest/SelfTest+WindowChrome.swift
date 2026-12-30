@@ -4,46 +4,96 @@ import Combine
 import AppKit
 
 extension SelfTest {
-    /// The official Away cases must exercise the hosted production wrappers,
-    /// not an answer grid restyled inside Snapshotter. The quick pointer and
-    /// full-screen click-catcher/Later row are observable raster structure.
+    /// Check the production pointer, click catcher and controls. System fonts
+    /// and field metrics change the intrinsic height of the quick prompt.
     static func testAwaySnapshotsRetainProductionPromptChrome() -> [String] {
         MainActor.assumeIsolated {
             var problems: [String] = []
-            let quickRenderer = ImageRenderer(content: Snapshotter.view(for: SnapshotRender(
-                scenario: .awayQuick,
-                appearance: .light,
-                presentation: .compact)))
-            quickRenderer.scale = 1
-            let fullRenderer = ImageRenderer(content: Snapshotter.view(for: SnapshotRender(
-                scenario: .awayFull,
-                appearance: .light,
-                presentation: .compact)))
-            fullRenderer.scale = 1
-
-            guard let quick = snapshotBitmap(quickRenderer.nsImage),
-                  let full = snapshotBitmap(fullRenderer.nsImage) else {
-                return ["Away production roots did not render"]
+            for scenario in [SnapshotScenario.awayQuick, .awayQuickFailure, .awayFull, .awayFullFailure] {
+                problems += awayPromptProblems(scenario)
             }
-
-            expect(quick.pixelsWide == 300 && (212...218).contains(quick.pixelsHigh),
-                   "quick Away includes its 9pt pointer above the 300pt card; got "
-                   + "\(quick.pixelsWide)x\(quick.pixelsHigh)", &problems)
-            expect(snapshotOpaqueColumns(quick, row: 0) <= 24,
-                   "quick Away begins with the narrow production pointer",
-                   &problems)
-
-            expect(full.pixelsWide == 760 && full.pixelsHigh == 620,
-                   "full Away uses its safe full-prompt host; got "
-                   + "\(full.pixelsWide)x\(full.pixelsHigh)", &problems)
-            expect((0.10...0.30).contains(snapshotAlpha(full, x: 4, y: 4)),
-                   "full Away retains the dimmed outside click-catcher",
-                   &problems)
-            expect(snapshotContrast(full, x: 570..<620, y: 425..<455) > 0.05,
-                   "full Away retains visible trailing Later/Escape chrome",
-                   &problems)
+            problems += InterfaceZoomChecks.withZoom(160) { awayPromptProblems(.awayQuickFailure) }
             return problems
         }
+    }
+
+    @MainActor private static func awayPromptProblems(_ scenario: SnapshotScenario) -> [String] {
+        let view = Snapshotter.view(for: SnapshotRender(scenario: scenario, appearance: .light, presentation: .compact))
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        guard let bitmap = snapshotBitmap(renderer.nsImage) else { return ["\(scenario) did not render"] }
+        let size = CGSize(width: CGFloat(bitmap.pixelsWide), height: CGFloat(bitmap.pixelsHigh))
+        let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -1, dy: -1)
+        let layout = SessionControlLayout(view, size: size)
+        let frames = layout.frames
+        let name = "\(scenario.rawValue) \(size)"
+        let quick = scenario == .awayQuick || scenario == .awayQuickFailure
+        let failure = scenario == .awayQuickFailure || scenario == .awayFullFailure
+        var problems: [String] = []
+        if quick {
+            let pointer = snapshotOpaqueColumns(bitmap, row: Int(5.zoomed))
+            expect(size.width == 300.zoomed && pointer > 0 && pointer <= Int(20.zoomed)
+                   && snapshotOpaqueColumns(bitmap, row: Int(12.zoomed)) > Int(240.zoomed),
+                   "\(name) lost the pointer or the card under it, pointer width \(pointer)", &problems)
+        } else {
+            expect(size == CGSize(width: 760.zoomed, height: 620.zoomed),
+                   "\(name) lost the full-prompt host", &problems)
+            expect((0.10...0.30).contains(snapshotAlpha(bitmap, x: 4, y: 4)),
+                   "\(name) lost the dimmed outside click-catcher", &problems)
+        }
+
+        func hasInk(_ rect: CGRect) -> Bool {
+            snapshotContrast(bitmap, x: Int(rect.minX)..<Int(rect.maxX),
+                             y: Int(rect.minY)..<Int(rect.maxY)) > 0.12
+        }
+        let floor = AccessibilityMetrics.minimumTargetSize
+        let titles = ["It Was a Break", "I Was Working", "I Was Away", "Start Fresh"]
+        let buttons = titles.compactMap { frames[.answer($0)] }
+        guard buttons.count == 4, layout.answers.count == 4,
+              let later = frames[.later], let editor = frames[.reason] else {
+            return problems + ["\(name) missing controls, got \(frames), \(layout.answers.count) native answers"]
+        }
+        let grid = buttons.reduce(CGRect.null) { $0.union($1) }
+        expect(buttons[0].maxX <= buttons[1].minX && buttons[2].maxX <= buttons[3].minX
+               && max(buttons[0].maxY, buttons[1].maxY) <= min(buttons[2].minY, buttons[3].minY),
+               "\(name) overlapping or reordered answers \(buttons)", &problems)
+        // The full prompt focuses the first hosted answer. AppKit's Tab
+        // sequence is exercised separately in CompactControlsChecks.
+        if !quick {
+            expect(layout.answers.first?.label.hasPrefix(titles[0]) == true,
+                   "\(name) would not focus the recommended answer first, got \(layout.answers)", &problems)
+        }
+        for (index, title) in titles.enumerated() {
+            guard let target = layout.answers.first(where: { $0.label.hasPrefix(title) }) else {
+                problems.append("\(name) lost the native label for \(title), got \(layout.answers)")
+                continue
+            }
+            let card = buttons[index]
+            expect(target.focusable && bounds.contains(target.frame)
+                   && target.frame.height >= floor && target.frame.width >= floor
+                   && target.frame.insetBy(dx: -1, dy: -1).contains(card),
+                   "\(name) expected a focusable \(title) over \(card), got \(target)", &problems)
+            guard let caption = frames[.caption(title)], card.contains(caption), hasInk(caption) else {
+                problems.append("\(name) missing visible consequence for \(title) in \(card)")
+                continue
+            }
+        }
+        expect(layout.hasEditor && bounds.contains(editor) && editor.minY >= grid.maxY && editor.height >= floor,
+               "\(name) break editor \(editor) missing or clipped below \(grid)", &problems)
+        expect(bounds.contains(later) && later.height >= floor && hasInk(later)
+               && (quick ? later.maxY <= grid.minY : later.minY >= editor.maxY),
+               "\(name) Later \(later) lost its own visible target", &problems)
+        if quick {
+            expect(size.height - editor.maxY <= Tokens.Space.l,
+                   "\(name) must end just after the reason field \(editor)", &problems)
+        }
+        if failure {
+            guard let retry = frames[.retry], bounds.contains(retry), retry.height >= floor,
+                  retry.maxY <= grid.minY, hasInk(retry) else {
+                return problems + ["\(name) needs a visible Retry above its answers, got \(frames)"]
+            }
+        }
+        return problems
     }
 
     @MainActor static func snapshotBitmap(_ image: NSImage?) -> NSBitmapImageRep? {

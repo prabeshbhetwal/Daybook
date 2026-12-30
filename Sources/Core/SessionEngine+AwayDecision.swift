@@ -24,7 +24,6 @@ extension SessionEngine {
         // Answered before any sample saw a second absence pass the cap.
         let heldAt = secondAbsenceOutgrewCap()
         let before = snapshot()
-        let departureBefore = departureApp
         // Capitalised for the record — the timeline shows it as a title — and
         // consumed here whatever the answer, so it cannot leak into a later one.
         let breakName: String = {
@@ -154,7 +153,10 @@ extension SessionEngine {
             // keeps how it began exactly when it is the same work.
             beginFreshSession(carryingOn: continues)
             activeThreadID = continues ? thread : UUID()
-            if !continues { store.sessionName = "" }
+            if !continues {
+                store.sessionName = ""
+                activeDetectedApp = recordableApp
+            }
             // Answering is not the start of the work — coming back was.
             if let returnedAt { sessionStartDate = returnedAt }
             // Retain work done after the real return, including work observed
@@ -193,7 +195,6 @@ extension SessionEngine {
         let newRecords = additions.filter { wanted in !archive.records.contains { $0.id == wanted.id } }
         linkCreditRecords(additions)
         if !commitCorrection(before: before, adding: newRecords, allowsEviction: true), isAwaitingCorrection {
-            departureApp = departureBefore
             scheduleBreakDwellIfNeeded()
             return
         }
@@ -264,7 +265,7 @@ extension SessionEngine {
         awayReturnedAt = nextSpan.end
         pendingDecisionID = UUID()
         workBeforePendingAway = elapsed(endingAt: nextSpan.start)
-        departureApp = currentAppBundleID
+        departureApp = recordableApp
         state = .awaitingUserDecision(away: nextSpan.duration, lastApp: currentAppName)
         persist()
     }

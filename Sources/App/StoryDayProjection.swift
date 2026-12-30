@@ -19,6 +19,7 @@ struct StoryDayProjection: Identifiable {
     let isCurrentDay: Bool
     var agentSessions: [UUID: AgentTimeline.Participation] = [:]
     var agentTimelineGeneration = 0
+    var gapAgentNotes: [DateInterval: String] = [:]
 
     var id: String { "story-day-\(date.timeIntervalSince1970)" }
 
@@ -47,6 +48,23 @@ struct StoryDayProjection: Identifiable {
         }
         return nil
     }
+    /// Day Review and the Story measurement disclosure use the same timed
+    /// overlap. The ribbon already leaves out waits and unobserved endings.
+    func agentSplit(ribbon: DayRibbon?) -> DailyReviewAgents {
+        let agentRanges = AgentLane.merged(ribbon?.segments.filter { $0.kind == .agent }.map(\.span) ?? [])
+        let agentSeconds = agentRanges.reduce(0) { $0 + $1.duration }
+        let yourSeconds = sessions.reduce(0.0) { total, entry in
+            guard case .session(let session) = entry else { return total }
+            return total + max(0, session.worked - session.agent + session.together)
+        }
+        let timedHuman = AgentLane.merged(agentSessions.values.flatMap(\.you))
+        let timedHumanSeconds = timedHuman.reduce(0) { $0 + $1.duration }
+        let eitherSeconds = AgentLane.merged(timedHuman + agentRanges).reduce(0) { $0 + $1.duration }
+        let sharedSeconds = max(0, timedHumanSeconds + agentSeconds - eitherSeconds)
+        return DailyReviewAgents(yours: yourSeconds, agents: agentSeconds,
+                                 together: min(yourSeconds, agentSeconds, sharedSeconds))
+    }
+
     var focusSessionCount: Int {
         Set(sessions.compactMap { entry -> UUID? in
             if case .session(let session) = entry,
@@ -268,7 +286,13 @@ extension SessionStore {
         } else {
             integrityNote = nil
         }
-        let summary = Self.storyDaySummaryFacts(entries: entries, apps: apps)
+        var summary = Self.storyDaySummaryFacts(entries: entries, apps: apps)
+        let outside = agents?.timeline.outside ?? []
+        if agents?.timeline.sessions.values.contains(where: { !$0.agent.isEmpty }) == true
+            || outside.contains(where: { $0.lanes.contains { !$0.work.isEmpty } }) {
+            summary.append("Agent activity can overlap your work. Time together counts once. "
+                           + "Agent work outside a session adds no focus goal credit.")
+        }
         let projection = StoryDayProjection(
             date: day, chronology: chronology, summaryFacts: summary,
             focused: focused, tracked: tracked, goalCredit: goalCredit,
@@ -277,7 +301,8 @@ extension SessionStore {
             stretchDetails: stretchDetails,
             integrityNote: integrityNote, isCurrentDay: isCurrent,
             agentSessions: agents?.timeline.sessions ?? [:],
-            agentTimelineGeneration: agents?.generation ?? 0)
+            agentTimelineGeneration: agents?.generation ?? 0,
+            gapAgentNotes: Self.gapAgentNotes(in: chronology, outside: outside))
         if !isCurrent, !runningTouchesDay, !overlayTouchesDay, !pendingAwayTouchesDay {
             storyProjectionCache[key] = projection
             storyProjectionCacheOrder.removeAll { $0 == key }
@@ -287,6 +312,40 @@ extension SessionStore {
             }
         }
         return projection
+    }
+
+    /// Intersect confirmed work with the final gaps, including fragments left
+    /// by Away decisions. Neither the bounds of a group nor its waits are work.
+    static func gapAgentNotes(in chronology: [StoryTimelineItem],
+                              outside: [AgentTimeline.Group]) -> [DateInterval: String] {
+        guard !outside.isEmpty else { return [:] }
+        let gaps = chronology.compactMap { item -> DateInterval? in
+            guard case .moment(.unrecorded(let gap, _)) = item else { return nil }
+            return gap
+        }.sorted { $0.start < $1.start }
+        guard !gaps.isEmpty else { return [:] }
+        var notes: [DateInterval: String] = [:]
+        var first = outside.startIndex
+        for gap in gaps {
+            while first < outside.endIndex && outside[first].end <= gap.start { first += 1 }
+            var tools = Set<AgentTimeline.Tool>()
+            var work: [DateInterval] = []
+            for group in outside[first...] {
+                if group.start >= gap.end { break }
+                for lane in group.lanes {
+                    for range in lane.work {
+                        guard let part = gap.intersection(with: range), part.duration > 0 else { continue }
+                        tools.insert(lane.tool)
+                        work.append(part)
+                    }
+                }
+            }
+            guard let tool = tools.first else { continue }
+            let seconds = AgentLane.merged(work).reduce(0) { $0 + $1.duration }
+            let subject = tools.count == 1 ? tool.name : "Agents"
+            notes[gap] = "\(subject) worked for \(DurationText.precise(seconds)) during this gap."
+        }
+        return notes
     }
 
     func insightPeriodProjections(scope: InsightRange,

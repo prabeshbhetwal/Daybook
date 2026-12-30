@@ -13,7 +13,7 @@ struct StoryQuietRun: Equatable {
     let recordedSeconds: TimeInterval
     /// Time the recording ended for want of input, in seconds.
     let idleSeconds: TimeInterval
-    /// Time nothing was recorded at all, in seconds.
+    /// Time with no recorded Mac activity, in seconds.
     let unrecordedSeconds: TimeInterval
     let appUseCount: Int
     let gapCount: Int
@@ -49,9 +49,9 @@ struct StoryQuietRun: Equatable {
             parts.append("\(DurationText.compact(idleSeconds)) no input")
         }
         if unrecordedSeconds > 0 {
-            parts.append("\(DurationText.compact(unrecordedSeconds)) not recorded")
+            parts.append("\(DurationText.compact(unrecordedSeconds)) not recorded on this Mac")
         }
-        if parts.isEmpty { parts.append("Nothing recorded") }
+        if parts.isEmpty { parts.append("No Mac activity recorded") }
         let intervals = appUseCount + gapCount
         parts.append(intervals == 1 ? "1 stretch" : "\(intervals) stretches")
         return parts.joined(separator: " · ")

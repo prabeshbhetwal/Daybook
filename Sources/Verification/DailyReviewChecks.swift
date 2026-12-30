@@ -40,6 +40,58 @@ enum DailyReviewChecks: CheckSuite {
         ("Review names only completed ten-minute stretches, even in a joined row", namingStretches),
     ]
 
+    static let performanceTests: [(String, () -> [String])] = [
+        ("Day Review skips hidden category lookups and keeps the day's actions", skipsHiddenOffers),
+    ]
+
+    private static func skipsHiddenOffers() -> [String] {
+        withStore { store, _, clock, problems in
+            MainActor.assumeIsolated {
+                guard let first = CorrectionsStoreChecks.ended(store, clock, begin: CorrectionsStoreChecks.automatic("Parser")),
+                      let second = CorrectionsStoreChecks.ended(store, clock, begin: CorrectionsStoreChecks.automatic("Router")),
+                      let id = second.recordIDs.first,
+                      store.setWorkType(.learning, for: first),
+                      store.changeNextStep(.save("Check the route"), for: id, expecting: nil) == .saved,
+                      store.metadataArchive.saveNote("Review the route", for: id) == .saved,
+                      CorrectionsStoreChecks.ended(store, clock, shape: nil, begin: {
+                          $0.start(workType: .deepWork, intent: "")
+                      }) != nil else { return problems.append("could not prepare the review actions") }
+                store.refresh()
+
+                HistoryPerformance.enabled = true
+                HistoryPerformance.counts.removeAll()
+                defer {
+                    HistoryPerformance.enabled = false
+                    HistoryPerformance.counts.removeAll()
+                    HistoryPerformance.times.removeAll()
+                }
+                let full = store.dailyReviewSnapshot()
+                let lookups = HistoryPerformance.counts["correction.recordLookup", default: 0]
+                expect(lookups > 0 && full.unanswered.contains { $0.kind == .correctionOffer },
+                       "full review made \(lookups) lookups for \(full.unanswered.map(\.kind))", &problems)
+                HistoryPerformance.counts.removeAll()
+                let visible = store.dailyReviewSnapshot(includingCorrectionOffers: false)
+                expect(visible.unanswered == full.unanswered.filter { $0.kind != .correctionOffer }
+                       && visible.unanswered.contains { $0.kind == .unnamedSession },
+                       "unexpected review questions \(visible.unanswered.map(\.kind))", &problems)
+                expect(visible.notes.map(\.id) == [id] && visible.openSteps.map(\.recordID) == [id]
+                       && visible.corrections == full.corrections && visible.sessions == full.sessions,
+                       "review lost a note, step, correction or session for \(id)", &problems)
+
+                // Exercise the actual call site too. Filtering the full result
+                // in the view would give identical rows but repeat the lookups.
+                let review = DailyReviewView(store: store, navigation: MainWindowModel(store: store))
+                let host = NSHostingView(rootView: review.frame(width: 720, height: 640))
+                host.frame = NSRect(x: 0, y: 0, width: 720, height: 640)
+                host.layoutSubtreeIfNeeded()
+                expect(host.fittingSize.height > 0, "review rendered at \(host.fittingSize)", &problems)
+                let work = HistoryPerformance.counts
+                expect(work["dailyReview.snapshot", default: 0] > 1 && work["correction.recordLookup", default: 0] == 0,
+                       "expected a rendered review without offer lookups, got \(work)", &problems)
+            }
+        }
+    }
+
     private static func namingStretches() -> [String] {
         withStore { store, engine, clock, problems in
             let thread = UUID()

@@ -321,7 +321,7 @@ enum Pro147AskChecks: CheckSuite {
             }
             // Known, but not used in the period; and never heard of.
             let known = f.store.askLookup(.appTime(.lastWeek, app: "VS Code"))
-            expect(known == "No app called “VS Code” was used last week.", "last week says “\(known)”", &problems)
+            expect(known == "Code last week: 0m in front; used in 0 sessions.", "last week says “\(known)”", &problems)
             let unknown = f.store.askLookup(.appTime(.today, app: "YouTube"))
             expect(unknown.hasPrefix("No app called “YouTube” was used today. Daybook has never recorded an app by that name")
                    && unknown.contains("Most-used apps today: "), "an unknown app says “\(unknown)”", &problems)

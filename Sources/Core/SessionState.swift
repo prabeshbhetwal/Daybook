@@ -508,6 +508,9 @@ struct PersistedState: Codable, Equatable {
     /// Nil in snapshots written before lock survival existed.
     var handOffScreenLocked: Bool? = nil
     var pauseStart: Date?
+    /// Set only when the detector owns this pause. `pauseStart` is its
+    /// clamped work cutoff. Older snapshots never imply ownership.
+    var automaticPauseDeadline: Date? = nil
     var pauseReason: String?
     var pauseBundleID: String?
     var awayStart: Date?
@@ -517,6 +520,9 @@ struct PersistedState: Codable, Equatable {
     var savedAt: Date
     /// Optional so blobs written by an earlier build still decode.
     var lastAppBundleID: String?
+    /// Original app for an open or unanswered absence. The foreground app can
+    /// change while the question waits. Absent when recording is off.
+    var departureAppBundleID: String? = nil
     var decisionStarted: Date?
     var version: Int?
     /// Nil in snapshots written before threads existed.

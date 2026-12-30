@@ -56,7 +56,7 @@ enum CorrectionRetention {
                 archiveRecordIDs: remaining, removedRecords: field.removedRecords, addedRecords: field.addedRecords,
                 madeAt: field.madeAt, remembered: field.remembered,
                 previousThreadID: field.previousThreadID, targetRecordIDs: field.targetRecordIDs,
-                removedAt: field.removedAt)
+                removedAt: field.removedAt, clearedCategoryName: field.clearedCategoryName)
         }
         return (result, retainedFields)
     }
@@ -74,7 +74,8 @@ enum CorrectionRetention {
     /// record that is in the archive, or that a newer removal can still bring back, keeps all of its own.
     static func erasing(_ expired: Set<UUID>, fields: [SessionStoreCorrectionState],
                         awayDecisions: [AwayDecisionReceipt], archive: [SessionRecord],
-                        activeRecordID: UUID?, activeThreadID: UUID?) -> Erasure {
+                        activeRecordID: UUID?, activeThreadID: UUID?,
+                        synced: [SharingMemory.Cleanup] = []) -> Erasure {
         func records(_ field: SessionStoreCorrectionState) -> [SessionRecord] {
             (field.removedRecords ?? []) + (field.addedRecords ?? [])
         }
@@ -86,7 +87,7 @@ enum CorrectionRetention {
         if let activeThreadID { aliveThreads.insert(activeThreadID) }
 
         var gone = fields.filter { expired.contains($0.id) }.flatMap(records)
-        var erased = Set(gone.map(\.id)).subtracting(alive)
+        var erased = Set(gone.map(\.id)).union(synced.map(\.id)).subtracting(alive)
         while true {
             let touched = kept.filter { field in
                 field.restructure != nil && records(field).contains { erased.contains($0.id) }
@@ -98,7 +99,8 @@ enum CorrectionRetention {
             gone += more
             erased.formUnion(Set(more.map(\.id)).subtracting(alive))
         }
-        let erasedThreads = Set(gone.map(\.threadID)).subtracting(aliveThreads)
+        let removedThreads = synced.compactMap { erased.contains($0.id) ? $0.threadID : nil }
+        let erasedThreads = Set(gone.map(\.threadID)).union(removedThreads).subtracting(aliveThreads)
 
         let remaining = kept.compactMap { field -> SessionStoreCorrectionState? in
             guard field.restructure == nil,
@@ -114,7 +116,7 @@ enum CorrectionRetention {
                 archiveRecordIDs: field.archiveRecordIDs.subtracting(erased), removedRecords: field.removedRecords,
                 addedRecords: field.addedRecords, madeAt: field.madeAt, remembered: field.remembered,
                 previousThreadID: field.previousThreadID, targetRecordIDs: field.targetRecordIDs,
-                removedAt: field.removedAt)
+                removedAt: field.removedAt, clearedCategoryName: field.clearedCategoryName)
         }
         let answers = awayDecisions.compactMap { original -> AwayDecisionReceipt? in
             // A question still waiting for its answer is never dropped.

@@ -26,10 +26,13 @@ struct DailyReviewView: View {
     @State private var openedOnCurrentDay: Bool?
     @State private var stepError = ""
 
+    /// Rendering and rechecking a rename need the same actionable questions.
+    private var currentReview: DailyReviewSnapshot {
+        store.dailyReviewSnapshot(on: pinnedDay ?? date, includingCorrectionOffers: false)
+    }
+
     var body: some View {
-        let calendar = store.periodCalendar
-        let effectiveDay = pinnedDay ?? calendar.startOfDay(for: date ?? store.now())
-        let review = store.dailyReviewSnapshot(on: effectiveDay)
+        let review = currentReview
         let isOpenedCurrent = openedOnCurrentDay ?? review.dayIsCurrent
         let showsTomorrow = store.showsTomorrowIntention(for: review.day, openedOnCurrentDay: isOpenedCurrent)
         ScrollView {
@@ -310,20 +313,19 @@ struct DailyReviewView: View {
     }
 
     @ViewBuilder private func stillOpen(_ review: DailyReviewSnapshot) -> some View {
-        let questions = review.unanswered.filter { $0.kind != .correctionOffer }
-        if questions.isEmpty && review.openSteps.isEmpty {
+        if review.unanswered.isEmpty && review.openSteps.isEmpty {
             Text("Nothing waiting for an answer.")
                 .font(Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
         } else {
             StoryTile(title: "Still open", trailing: nil) {
-                ForEach(questions) { item in
+                ForEach(review.unanswered) { item in
                     switch item.kind {
                     case .unnamedSession:
                         if case .rename(let session) = item.link { unnamedEditor(item, session: session) }
                     case .pendingAway:
                         if let away = store.pendingAway, let id = store.dailyReviewPendingID() {
-                            AwayEntryCard(away: away, range: store.pendingAwayRange, note: nil,
+                            AwayEntryCard(away: away, range: store.pendingAwayRange, context: store.awayAnswerContext,
                                           error: store.pendingAwaySaveError,
                                           onRetry: { store.retryPendingAwayDecision(expectedID: id) },
                                           onAnswer: { store.resolve($0, expectedID: id) },
@@ -442,7 +444,7 @@ struct DailyReviewView: View {
     private func commitRename(_ session: DaySession) {
         guard let original = renaming, original.threadID == session.threadID,
               original.recordIDs == session.recordIDs,
-              store.dailyReviewSnapshot(on: pinnedDay ?? date).unanswered.contains(where: { $0.link == .rename(original) }) else {
+              currentReview.unanswered.contains(where: { $0.link == .rename(original) }) else {
             renameError = "The session changed while you were editing. Check its stretches before renaming it."
             return
         }

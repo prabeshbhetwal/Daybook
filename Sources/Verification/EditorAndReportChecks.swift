@@ -205,7 +205,7 @@ enum EditorAndReportChecks: CheckSuite {
                                         activity: RecordedActivity(segments: [], spans: []), bins: [], phases: nil)
         let stretch = SessionReport.Stretch(id: UUID(), start: span?.start ?? start, end: span?.end ?? end,
                                             worked: (span?.end ?? end).timeIntervalSince(span?.start ?? start),
-                                            note: nil)
+                                            countsAsFocus: session.countsAsFocus, note: nil)
         return SessionReport(session: session, detail: detail, stretches: [stretch], power: nil,
                              powerChanges: [:])
     }

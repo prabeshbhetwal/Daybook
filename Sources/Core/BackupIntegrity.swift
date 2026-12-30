@@ -189,25 +189,24 @@ enum BackupIntegrity {
         try data.write(to: folder.appendingPathComponent(manifestFile), options: .atomic)
     }
 
-    /// How many sessions the backup in `folder` holds, counted without reading any of them; nil when its
-    /// sessions file is missing, a link, or not a list.
-    static func sessionCount(in folder: URL) -> Int? {
+    /// The manifest's count is only a hint. Before pruning, decode the actual
+    /// list and check that these are the same bytes the inspection verified.
+    static func sessionCount(in folder: URL, matching inspected: FileRecord? = nil) -> Int? {
         let file = folder.appendingPathComponent("sessions.json")
-        guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+        guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
               values.isRegularFile == true, values.isSymbolicLink != true,
+              let size = values.fileSize, size <= Limits.maxFileBytes,
               let data = try? Data(contentsOf: file, options: [.mappedIfSafe]) else { return nil }
-        return JSONArrayScan(data)?.elements.count
-    }
-
-    /// The count the manifest gives, or the sessions file's own when the manifest gives none or one that file
-    /// is too small to hold: a manifest's hashes do not cover the count.
-    static func sessionCount(in folder: URL, claimed: Int?) -> Int {
-        // No session is written in fewer bytes than this: its identifiers alone take 72.
-        let smallestSession = 100
-        let file = folder.appendingPathComponent("sessions.json")
-        if let claimed, let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
-           claimed >= 0, claimed <= size / smallestSession { return claimed }
-        return sessionCount(in: folder) ?? 0
+        guard let scanned = JSONArrayScan(data), scanned.isWhole else { return nil }
+        if let inspected {
+            guard data.count == inspected.bytes,
+                  SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == inspected.sha256 else { return nil }
+            let decoder = JSONDecoder()
+            for range in scanned.elements {
+                guard (try? decoder.decode(SessionRecord.self, from: data.subdata(in: range))) != nil else { return nil }
+            }
+        }
+        return scanned.elements.count
     }
 
     /// Inspects `folder` without writing it. Safe to call off the main thread.

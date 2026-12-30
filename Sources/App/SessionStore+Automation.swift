@@ -226,15 +226,16 @@ extension SessionStore {
 
     /// Pauses the detector's session from when its work stopped, and says so:
     /// no card is shown, and VoiceOver would otherwise hear nothing.
-    func pauseAutomatically(from moment: Date) {
-        guard engine.state == .running, engine.activeIsAuto, !engine.isHandedOff else { return }
-        engine.pauseAutomatically(from: moment)
+    func pauseAutomatically(_ pause: AutomaticPause) {
+        guard engine.state == .running else { return }
+        engine.pauseAutomatically(pause)
+        guard engine.automaticPause != nil else { return }
         onAnnounce?("Session paused. You left your work apps.")
     }
 
     /// Resumes a session the detector paused, from when work began again.
     func resumeAutomatically(from moment: Date? = nil) {
-        guard engine.state == .paused(reason: .manual) else { return }
+        guard engine.automaticPause != nil else { return }
         engine.resumeAutomatically(from: moment ?? now())
         if engine.state == .running { onAnnounce?("Session resumed.") }
     }

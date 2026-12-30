@@ -743,20 +743,37 @@ enum AgentActivityChecks: CheckSuite {
         expect(copCloud.isEmpty && vscNotif.isEmpty,
                "Copilot cloud and VS Code IDE do not invent human waits", &problems)
 
-        // Custom v1 example fixture replays cleanly end-to-end.
+        // The Python test compares all six frames emitted by the helper to
+        // these lines. Check their order and accounting at the Swift receiver.
         let fixtureURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent("adapters/examples/custom-v1-fixture.jsonl")
         if let raw = try? String(contentsOf: fixtureURL, encoding: .utf8) {
             let customEngine = AgentActivityEngine(now: { at(0) })
-            for line in raw.split(separator: "\n") {
+            var types: [AgentEventType] = []
+            for line in raw.split(whereSeparator: \.isNewline) {
                 if case .success(let evs) = AgentAdapterRawEnvelope.normalizeIncoming(Data(line.utf8)) {
-                    for e in evs { customEngine.ingest(e) }
+                    for e in evs {
+                        types.append(e.eventType)
+                        let outcome = customEngine.ingest(e)
+                        expect(outcome == .applied, "custom \(e.eventType) got \(outcome)", &problems)
+                    }
                 } else {
                     problems.append("custom v1 fixture line failed validation")
                 }
             }
-            let waitSecs = customEngine.closedIntervals.filter { $0.kind.isWait }.reduce(0) { $0 + $1.duration }
+            expect(types == [.sessionStarted, .working, .waitOpened, .waitResolved, .turnIdle, .sessionEnded],
+                   "custom v1 fixture order was \(types)", &problems)
+            let closed = customEngine.closedIntervals
+            expect(closed.count == 3 && closed.allSatisfy { $0.certainty == .confirmed },
+                   "expected three confirmed intervals, got \(closed.count)", &problems)
+            let waitSecs = closed.filter { $0.kind.isWait }.reduce(0) { $0 + $1.duration }
+            let workSecs = closed.filter { $0.kind == .working }.reduce(0) { $0 + $1.duration }
             SelfTest.expectClose(waitSecs, 6 * 60, "custom v1 fixture produces 6m confirmed wait", &problems)
+            SelfTest.expectClose(workSecs, 3 * 60, "custom v1 fixture produces 3m confirmed work", &problems)
+        } else {
+            #if !MAS_BUILD
+            problems.append("missing custom v1 adapter fixture")
+            #endif
         }
 
         return problems

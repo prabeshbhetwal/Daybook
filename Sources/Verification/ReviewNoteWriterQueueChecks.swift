@@ -20,22 +20,29 @@ enum ReviewNoteWriterQueueChecks: CheckSuite {
     }
 
     private static func setAsideIsWrittenLater() -> [String] {
-        Checks.withWriter { f, writer, model, problems in
-            writer.responder = model.hold(plain)
-            let tuesday = Checks.day(f, back: 1)
+        Checks.withTuesdayHeld(requested: false) { f, writer, model, tuesday, problems in
             let monday = Checks.day(f, back: 2)
-            writer.request(tuesday, requested: false)
-            expect(wait { model.entered == 1 }, "Tuesday's note was never asked for", &problems)
             writer.request(monday, requested: false)
-            expect(wait { model.entered == 2 }, "Monday's note was never asked for", &problems)
+            guard wait({ model.entered == 2 }) else {
+                problems.append("expected Monday's call after Tuesday's, got \(model.entered) held calls")
+                return
+            }
             expect(writer.state(for: tuesday) == .writing,
                    "Tuesday, set aside, shows \(String(describing: writer.state(for: tuesday)))", &problems)
             model.release()
-            expect(wait { model.returned == 1 }, "Tuesday's stopped call never returned", &problems)
+            guard wait({ model.returned == 1 }) else {
+                problems.append("expected Tuesday's stopped call to return, got \(model.returned) returns")
+                return
+            }
             model.release()
-            expect(Checks.settle(writer, monday) && writer.state(for: monday) == .written(plain),
-                   "Monday's note is \(String(describing: writer.state(for: monday)))", &problems)
-            expect(wait { model.entered == 3 }, "Tuesday was not written once Monday's note was done", &problems)
+            guard Checks.settle(writer, monday), writer.state(for: monday) == .written(plain) else {
+                problems.append("Monday's note is \(String(describing: writer.state(for: monday)))")
+                return
+            }
+            guard wait({ model.entered == 3 }) else {
+                problems.append("expected Tuesday to restart after Monday, got \(model.entered) held calls")
+                return
+            }
             model.release()
             expect(Checks.settle(writer, tuesday) && writer.state(for: tuesday) == .written(plain),
                    "Tuesday's note is \(String(describing: writer.state(for: tuesday)))", &problems)

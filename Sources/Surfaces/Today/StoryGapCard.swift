@@ -8,6 +8,7 @@ struct StoryGapCard: View {
     let span: DateInterval
     let reason: StoryGapReason
     let anatomy: GapAnatomy
+    let agentNote: String?
     let power: PowerContextSummary?
     let isOpen: Bool
     let onToggle: () -> Void
@@ -62,9 +63,13 @@ struct StoryGapCard: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.m) {
             VStack(alignment: .leading, spacing: 2.zoomed) {
-                Text(reason.title).font(Tokens.Typography.label)
-                Text(Tokens.timeRange(span.start, span.end) + (power.map { " · \($0.headline)" } ?? ""))
+                Text(reason.macActivityTitle).font(Tokens.Typography.label)
+                Text(Tokens.timeRange(span.start, span.end))
                     .font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                if let agentNote {
+                    Text(agentNote).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if !canUnfold || isOpen, let detail = power?.detail {
                     Text(detail).font(Tokens.Typography.body).foregroundStyle(StoryStyle.supportingInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -76,7 +81,9 @@ struct StoryGapCard: View {
                     .frame(width: 72.zoomed, height: 5.zoomed)
                     .besideTitleLine()
             }
-            StoryRowDuration(text: Tokens.duration(span.duration), isOpen: canUnfold ? isOpen : nil)
+            StoryRowTrailing(power: power) {
+                StoryRowDuration(text: Tokens.duration(span.duration), isOpen: canUnfold ? isOpen : nil)
+            }
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
@@ -84,7 +91,8 @@ struct StoryGapCard: View {
     }
 
     private var spoken: String {
-        var parts = ["\(reason.title), \(Tokens.timeRange(span.start, span.end))."]
+        var parts = ["\(reason.macActivityTitle), \(Tokens.timeRange(span.start, span.end))."]
+        if let agentNote { parts.append(DurationText.spoken(in: agentNote)) }
         if let explanation = reason.explanation { parts.append(explanation) }
         if canUnfold {
             parts.append(anatomy.stretches.map {

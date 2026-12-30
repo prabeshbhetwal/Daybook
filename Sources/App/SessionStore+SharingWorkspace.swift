@@ -89,8 +89,27 @@ extension SessionStore {
         return notes
     }
 
+    /// Sending replaces this Mac's last complete copy. A preview made from a
+    /// salvaged subset can still match that subset perfectly at confirmation.
+    private func personalExportFailure(includeNotes: Bool) -> String? {
+        if let failure = recoverSharingIfNeeded() { return failure }
+        if engine.archive.isHistoryIncomplete {
+            return "History is incomplete. Check Recovery in Settings › Privacy & Data before replacing your last send."
+        }
+        if includeNotes, metadataArchive.isReadOnly {
+            return "Notes could not be read in full. Reopen Daybook and check your notes before sending them."
+        }
+        if includeNotes, metadataArchive.hasUnsettledJournal {
+            return "Some notes may be missing. Check Recovery in Settings › Privacy & Data before sending them."
+        }
+        if sharingMemory.isReadOnly {
+            return "Sync decisions could not be read. Reopen Daybook before replacing your last send."
+        }
+        return nil
+    }
+
     func previewPersonalExport(includeNotes: Bool) -> (SharingWorkspace.PersonalExportPreview?, String?) {
-        if let failure = recoverSharingIfNeeded() { return (nil, failure) }
+        if let failure = personalExportFailure(includeNotes: includeNotes) { return (nil, failure) }
         let loaded = sharingSettings()
         guard var settings = loaded.0 else { return (nil, loaded.1) }
         guard let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.personalFolderBookmark,
@@ -127,7 +146,7 @@ extension SessionStore {
 
     /// The same. `left` names the files of earlier sends that could not be removed after this one went out.
     func sendPersonalSync(_ preview: SharingWorkspace.PersonalExportPreview, leaving left: inout [String]) -> String? {
-        if let failure = recoverSharingIfNeeded() { return failure }
+        if let failure = personalExportFailure(includeNotes: preview.includeNotes) { return failure }
         let loaded = sharingSettings()
         guard let settings = loaded.0 else { return loaded.1 }
         guard let folder = SharingWorkspaceFiles.resolvedFolder(bookmark: settings.personalFolderBookmark,
@@ -150,9 +169,12 @@ extension SessionStore {
             includeNotes: preview.includeNotes,
             destinationPath: folder.path,
             destinationIdentity: preview.destinationIdentity,
-            edits: sharingEdits)
+            edits: sharingEdits,
+            removed: Array(sharingTombstones.values),
+            machine: settings.machine)
         guard current.payload.sessions == preview.payload.sessions,
               current.payload.notes == preview.payload.notes,
+              current.payload.removed == preview.payload.removed,
               current.payload.writerID == preview.payload.writerID else {
             return "History or notes changed after this preview. Preview the export again."
         }
@@ -238,11 +260,15 @@ extension SessionStore {
     /// two versions are not asked about again.
     @discardableResult
     func settleConflicts(in preview: SharingWorkspace.ImportPreview) -> Bool {
-        sharingMemory.settle(preview.items.compactMap { item in
+        sharingMemory.settle(conflictsKept(in: preview))
+    }
+
+    private func conflictsKept(in preview: SharingWorkspace.ImportPreview) -> [String] {
+        preview.items.compactMap { item in
             guard item.kind == .conflict, item.choice == .keepLocal || item.choice == .keepBoth,
                   let local = item.local, let incoming = item.incoming else { return nil }
             return SharingWorkspace.disagreement(local, incoming)
-        })
+        }
     }
 
     /// Adds the categories the sessions now here use and this Mac did not have, under the names and settings
@@ -309,14 +335,24 @@ extension SessionStore {
             }
             // Before the sessions, so no total counts them under a category it does not know.
             addSharedCategories(preview.newCategories, usedBy: engine.archive.records + adding)
-            if !removing.isEmpty || !adding.isEmpty || !plan.notes.isEmpty,
-               let failure = performSharingChange(SharingWorkspace.PendingImport(
-                   removing: removing, adding: adding, notes: plan.notes, notesBefore: plan.notesBefore,
-                   undo: plan.undo, archiveApplied: false, notesApplied: false)) {
-                return failure
+            let decisions = conflictsKept(in: preview)
+            if !removing.isEmpty || !adding.isEmpty || !plan.notes.isEmpty {
+                var undo = plan.undo
+                let known = sharingMemory.settled
+                let newKeys = decisions.filter { !known.contains($0) }
+                if !newKeys.isEmpty { undo.settledConflicts = newKeys }
+                let returning = Set(undo.added.map(\.id))
+                let prior = sharingMemory.removed.filter { returning.contains($0.id) }
+                if !prior.isEmpty { undo.priorRemovals = prior }
+                if let failure = performSharingChange(SharingWorkspace.PendingImport(
+                    removing: removing, adding: adding, notes: plan.notes, notesBefore: plan.notesBefore,
+                    undo: undo, archiveApplied: false, notesApplied: false)) {
+                    return failure
+                }
+            } else if !sharingMemory.settle(decisions) {
+                return "Your sync choices could not be saved. Check folder access and free space, then try again."
             }
             takeFocusRules(preview.focusRules)
-            settleConflicts(in: preview)
             refresh()
             return nil
         }
@@ -511,6 +547,7 @@ extension SessionStore {
         guard hasPendingImport else { return "There is no interrupted import to set aside." }
         do {
             try SharingWorkspaceFiles.setAsideRecovery(in: sharingDataDirectory)
+            sharingRemovals = readSharingRemovals()
             return nil
         } catch {
             return error.localizedDescription
@@ -557,12 +594,15 @@ extension SessionStore {
         guard !metadataArchive.isReadOnly, !engine.archive.isReadOnly else {
             return "History or notes are read-only. The changes were not applied."
         }
+        guard !sharingMemory.isReadOnly else {
+            return "Sync decisions could not be read. Reopen Daybook before importing."
+        }
         do {
             let size = try JSONEncoder().encode(pending.undo).count
             guard size <= SharingWorkspace.maxUndoBytes else { throw SharingWorkspaceError.importTooLarge }
             try SharingWorkspaceFiles.savePending(pending, to: sharingDataDirectory)
             // Set before the sessions go, so nothing kept about them is let go of with them.
-            sharingRemovals = SharingRemovals(pending.undo)
+            sharingRemovals = SharingRemovals(sharingRemovals?.entries ?? [], including: [pending.undo])
             if let failure = engine.archive.edit(removing: pending.removing, adding: pending.adding) {
                 try SharingWorkspaceFiles.savePending(nil, to: sharingDataDirectory)
                 sharingRemovals = readSharingRemovals()
@@ -584,15 +624,14 @@ extension SessionStore {
             return message
         }
         do {
+            // Until all three writes succeed, a relaunch can replay this
+            // exact forward or reverse change from the pending receipt.
+            guard sharingMemory.apply(pending.undo, reversing: undoing, cleanup: sharingRemovals?.entries ?? []) else {
+                return "Sync decisions could not be saved. Check free space and folder access, then reopen Sync and Sharing to retry."
+            }
             try SharingWorkspaceFiles.saveUndo(undoing ? nil : pending.undo, to: sharingDataDirectory)
             try SharingWorkspaceFiles.savePending(nil, to: sharingDataDirectory)
-            // Sessions taken out here stay out when another Mac's older copy is read, and ones put in are back.
-            let removed = pending.undo.removed ?? []
-            sharingMemory.forget(Set((undoing ? removed : pending.undo.added).map(\.id)))
-            if !undoing {
-                sharingMemory.remember(removed.map { SharingWorkspace.RemovedSession($0, removedAt: pending.undo.appliedAt) })
-            }
-            sharingRemovals = undoing ? nil : SharingRemovals(pending.undo)
+            sharingRemovals = SharingRemovals(sharingMemory.cleanup, including: [])
             refresh()
             return nil
         } catch {
@@ -627,6 +666,7 @@ extension SessionStore {
             if matches(pending.adding) { return finishSharingChange(pending) }
             if matches(pending.removing) {
                 try SharingWorkspaceFiles.savePending(nil, to: sharingDataDirectory)
+                sharingRemovals = readSharingRemovals()
                 return nil
             }
             return "Sessions changed during sync. The pending receipt was preserved. Review your local history before syncing again."

@@ -267,17 +267,15 @@ struct SessionReportView: View {
     }
 
     @ViewBuilder private var metricsRow: some View {
-        figure(Tokens.preciseDuration(session.worked), Self.workedLabel(session.workType))
+        let focus = report.focus
+        figure(Tokens.preciseDuration(session.worked), focus.label)
+        if case .mixed(let seconds) = focus {
+            figure(Tokens.preciseDuration(seconds), "counted as focus")
+        }
         figure(Tokens.preciseDuration(report.detail.activity.coverage), "recorded app use")
         figure("\(session.stretches)", session.stretches == 1 ? "stretch" : "stretches")
         figure("\(report.apps.count)", report.apps.count == 1 ? "app" : "apps")
         figure("\(report.visitCount)", report.visitCount == 1 ? "app visit" : "app visits")
-    }
-
-    /// A category set not to count adds nothing to the day's focus, so its
-    /// report must not call the same time focused.
-    static func workedLabel(_ type: WorkType) -> String {
-        type.countsAsFocus ? "focused" : "session time, not counted as focus"
     }
 
     private func figure(_ value: String, _ label: String) -> some View {

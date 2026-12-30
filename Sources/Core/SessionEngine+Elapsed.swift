@@ -151,19 +151,21 @@ extension SessionEngine {
         state == .idle ? nil : trustedPausedSpans(until: now())
     }
 
-    /// When the pending absence was, for the card and the prompts. Derived from
-    /// the return moment already stamped in `decisionStartDate` and the length
-    /// in the state, so it cannot disagree with the figure beside it.
+    /// The earlier question can still be answered, but the session can no
+    /// longer continue once a second absence has reached the cap.
+    var pendingAnswerEndsSession: Bool { secondAbsenceOutgrewCap() != nil }
+
     /// Whether answering "break" or "away" continues the running thread, or
     /// starts a new one because the user came back into different work. True
     /// outside a pending question.
     var returnKeepsThread: Bool {
-        guard case .awaitingUserDecision = state else { return true }
+        guard case .awaitingUserDecision = state, store.isUsageTrackingEnabled else { return true }
         guard let returnedTo = currentAppBundleID, let left = departureApp,
               returnedTo != left else { return true }
         return threadContextMatcher?(returnedTo) ?? true
     }
 
+    /// The original departure and return, even after a restore.
     var pendingAwayRange: (start: Date, end: Date)? {
         guard case .awaitingUserDecision(let away, _) = state,
               let returnedAt = awayReturnedAt ?? decisionStartDate else { return nil }

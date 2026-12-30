@@ -569,7 +569,6 @@ enum CompactControlsChecks {
                     away: 3_120,
                     range: (start: Date(timeIntervalSince1970: 1_788_598_000),
                             end: Date(timeIntervalSince1970: 1_788_601_120)),
-                    showsCaptions: true,
                     onAnswer: { _ in true },
                     onReason: { _ in true })
                     .frame(width: 520))
@@ -643,6 +642,22 @@ enum CompactControlsChecks {
             let search = textFields.first { $0.placeholderString == "History search" } ?? textFields[0]
             let reason = textFields.first { $0.placeholderString?.contains("Name the break") == true }
                 ?? textFields[1]
+            // Exercise AppKit's Tab command. View traversal alone cannot tell
+            // whether the next key view skips an answer or goes down a column.
+            if let first = answerButtons.first(where: { $0.accessibilityLabel()?.hasPrefix("It Was a Break") == true }),
+               window.makeFirstResponder(first) {
+                for decision in [UserDecision.mergeTime, .continueSession, .resetTimer] {
+                    window.selectNextKeyView(nil)
+                    settle()
+                    let reached = (window.firstResponder as? AwayAnswerNSButton)?.accessibilityLabel()
+                    if reached?.hasPrefix(answerTitle(decision)) != true {
+                        failures.append("Tab should reach \(answerTitle(decision)), got \(reached ?? "another control")")
+                        break
+                    }
+                }
+            } else {
+                failures.append("Could not focus the recommended answer to check the Tab order")
+            }
             window.makeFirstResponder(search)
             dispatch(36, characters: "\r")
             if !recorder.decisions.isEmpty || !recorder.reasons.isEmpty {
@@ -737,6 +752,11 @@ enum CompactControlsChecks {
             }
             if pending.pendingAwaySaveError == nil || pending.focusOperationFailure != nil {
                 failures.append("A pending-away question duplicated its save error as a general failure")
+            }
+            let bar = StoryChromeBar(store: pending, navigation: MainWindowModel(store: pending), showsAsk: true)
+            let frames = SessionControlLayout(bar.frame(width: 980), size: CGSize(width: 980, height: 100)).frames
+            if frames[.failure] == nil || frames[.clock] == nil {
+                failures.append("A pending-away save failure must appear beside the clock, got \(frames)")
             }
             return failures
         }

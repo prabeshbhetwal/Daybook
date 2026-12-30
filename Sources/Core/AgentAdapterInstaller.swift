@@ -322,7 +322,7 @@ struct AgentAdapterInstaller {
             return .failure(.unsupportedAutomaticSetup(adapterID))
         }
         if case .failure(let err) = stageBundledHelpers() { return .failure(err) }
-        return adapterID == "opencode" ? updateOpenCode(install: true) : updateHooks(adapterID, install: true)
+        return adapterID == "opencode" ? updateOpenCode(.install) : updateHooks(adapterID, install: true)
     }
 
     func uninstall(adapterID: String) -> Result<Void, InstallError> {
@@ -330,7 +330,7 @@ struct AgentAdapterInstaller {
         guard AgentAdapterRegistry.descriptor(for: adapterID)?.supportsAutomaticSetup == true else {
             return .success(())
         }
-        return adapterID == "opencode" ? updateOpenCode(install: false) : updateHooks(adapterID, install: false)
+        return adapterID == "opencode" ? updateOpenCode(.remove) : updateHooks(adapterID, install: false)
     }
 
     /// Whether a tool's settings still name Daybook's helper. A file that can't
@@ -392,21 +392,29 @@ struct AgentAdapterInstaller {
         return data == (try? bundledData("opencode/" + name))
     }
 
-    private func updateOpenCode(install: Bool) -> Result<Void, InstallError> {
+    private enum PluginChange { case install, upgrade, remove }
+
+    private func updateOpenCode(_ change: PluginChange) -> Result<Void, InstallError> {
         guard let dir = configURL(for: "opencode") else { return .failure(.unsupportedAutomaticSetup("opencode")) }
         do {
-            let receipt = try pluginReceipt(create: install)
+            let receipt = try pluginReceipt(create: change == .install)
             var updates: [(Target, Data?)] = []
             var hashes: [String: Data] = [:]
             // Inspect both destinations before writing either one.
             for name in Self.pluginFiles {
                 let url = dir.appendingPathComponent(name)
-                guard let target = try Target(url, create: install) else { continue }
+                let destination = try Target(url, create: change == .install)
+                // At launch only refresh a complete, previously installed
+                // plugin. A removed file or receipt is not consent to install.
+                if change == .upgrade, destination?.data == nil || receipt.hashes[name] == nil {
+                    return .success(())
+                }
+                guard let target = destination else { continue }
                 if let existing = target.data, !ownsPluginFile(name, data: existing, receipt: receipt.hashes) {
-                    if install { throw InstallError.conflict(path: url.path) }
+                    if change != .remove { throw InstallError.conflict(path: url.path) }
                     continue
                 }
-                if install {
+                if change != .remove {
                     let data = try bundledData("opencode/" + name)
                     hashes[name] = Data(SHA256.hash(data: data))
                     updates.append((target, data))
@@ -414,10 +422,11 @@ struct AgentAdapterInstaller {
                     updates.append((target, nil))
                 }
             }
+            if change == .upgrade, hashes == receipt.hashes { return .success(()) }
             for (target, bytes) in updates {
                 if let bytes { try target.write(bytes) } else { try target.remove() }
             }
-            if install {
+            if change != .remove {
                 try receipt.file?.write(JSONEncoder().encode(hashes), helperMode: 0o600)
                 return .success(())
             }
@@ -568,7 +577,8 @@ struct AgentAdapterInstaller {
     /// Does nothing unless one of the earlier entries is still there. Codex is
     /// left alone: it asks the person to approve any hook that changes.
     func upgradeEarlierHooks(adapterID: String) -> Result<Void, InstallError> {
-        guard adapterID != "codex-cli", adapterID != "opencode", let url = configURL(for: adapterID),
+        if adapterID == "opencode" { return updateOpenCode(.upgrade) }
+        guard adapterID != "codex-cli", let url = configURL(for: adapterID),
               let data = try? Target(url, create: false)?.data,
               let root = try? JSONSerialization.jsonObject(with: data) as? Object,
               let hooks = root[hookKey(adapterID)] as? Object,

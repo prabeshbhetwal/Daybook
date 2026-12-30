@@ -29,8 +29,8 @@ extension SessionStore {
             }
         }
         if apps.contains(where: { $0.total > 0 }) {
-            facts.append("Recorded app use is whatever was in front on this Mac, "
-                         + "in a session or not; it is never counted as focus.")
+            facts.append("Recorded app use includes foreground apps in and out of sessions. "
+                         + "App use on its own is never counted as focus.")
         }
         if !breaks.isEmpty {
             let named = breaks.map(\.name).filter { !$0.isEmpty && $0 != "Break" }
@@ -39,6 +39,36 @@ extension SessionStore {
                 : "Recorded break: \(named.joined(separator: ", ")); not counted as focus.")
         }
         return facts
+    }
+
+    /// Only the open measurement disclosure needs this comparison. It uses
+    /// the same goal calculation as the rail with agent credit off and on.
+    func storyMeasurementFacts(for day: StoryDayProjection) -> [String] {
+        guard day.agentTimelineGeneration != 0 else { return day.summaryFacts }
+        let split = day.agentSplit(ribbon: dayRibbon(for: day, includesPace: false))
+        guard split.agents > 0 else { return day.summaryFacts }
+        let lanes = "You alone \(Tokens.preciseDuration(split.yours - split.together))"
+            + " · Both at once \(Tokens.preciseDuration(split.together))"
+            + " · Agents alone \(Tokens.preciseDuration(split.agents - split.together))"
+        var facts = [lanes]
+        if usage != nil {
+            let handsOn = min(day.goalCredit, storyHandsOnFocusSeconds(on: day.date))
+            let extra = max(0, day.goalCredit - handsOn)
+            let outside = storyUsageBreakdown(on: day.date).outsideSessions
+            var credit = "\(Tokens.preciseDuration(handsOn)) of recorded app use counted towards the focus goal."
+            if outside > 0 {
+                credit += " \(Tokens.preciseDuration(outside)) outside focus sessions earned no credit."
+            }
+            let rule = engine.store.agentGoalRule
+            if rule.policy == .countAsWork {
+                let limit = FocusConstants.isNever(rule.limit) ? "" : " within the \(Tokens.preciseDuration(rule.limit)) unattended limit"
+                credit += " Agent work in focus sessions\(limit) added \(Tokens.preciseDuration(extra))."
+            } else {
+                credit += " Agent work adds no separate credit under your current settings."
+            }
+            facts.append(credit)
+        }
+        return facts + day.summaryFacts
     }
 
     /// The goal as the selected day saw it: focused-active time on every day,

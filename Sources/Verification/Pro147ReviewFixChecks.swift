@@ -314,10 +314,12 @@ enum Pro147ReviewFixChecks: CheckSuite {
 
     private static func wrongCountsAreRecounted() -> [String] {
         var problems: [String] = []
-        for claimed in [Int.max, -3] {
+        for claimed in [Int.max, -3, 0, 4, 33] {
             for wrong in 0..<3 {
                 let root = folder(), bin = folder()
-                let made = [(20, 30.0), (40, 20.0), (1, 2.0)].compactMap { count, age -> URL? in
+                // A plausible overcount on the keeper would also hide the shrinkage.
+                let newest = claimed == 33 ? 30 : 1
+                let made = [(20, 30.0), (40, 20.0), (newest, 2.0)].compactMap { count, age -> URL? in
                     let data = folder()
                     write((0..<count).map { session("Work \($0)", hoursAgo: 100 + Double($0)) },
                           to: data.appendingPathComponent("sessions.json"))
@@ -337,6 +339,237 @@ enum Pro147ReviewFixChecks: CheckSuite {
                     trash: { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) })
                 expect(moved.map(\.lastPathComponent) == [made[0].lastPathComponent],
                        "backup \(wrong) said \(claimed) sessions, and clean-up moved \(moved.map(\.lastPathComponent))", &problems)
+            }
+        }
+        return problems
+    }
+
+    // MARK: - Archive recovery
+
+    static let archiveRecoveryTests: [(String, () -> [String])] = [
+        ("Missing saved history holds zero, one or two note owners across restarts", savedHistoryGoesMissing),
+        ("A first running session and an intentionally empty history need no recovery", firstSessionAndEmptyHistory),
+        ("Writing from before the archive marker survives a missing sessions file", missingLegacyHistory),
+        ("A session copy that cannot be read stays available for a retry", retrySessionCopy),
+        ("App-use copies and journals that cannot be read stay available for a retry", retryUsageCopies),
+        ("Recovery settles inspected empty and damaged copies and keeps their originals", inspectedCopies),
+        ("An unverified session list stops backup cleanup before any move", backupNeedsVerifiedLists),
+    ]
+
+    private static func savedHistoryGoesMissing() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            for count in 0...2 {
+                let mac = Mac([])
+                defer { mac.close() }
+                let records = [session("First", hoursAgo: 4), session("Second", hoursAgo: 2)]
+                let owners = records.prefix(count)
+                for record in records {
+                    guard mac.store.engine.archive.append(record) == nil else { return ["could not save history"] }
+                }
+                for owner in owners {
+                    guard mac.store.metadataArchive.saveNote("Saved", for: owner.id) == .saved else {
+                        return ["could not save the note"]
+                    }
+                }
+                let file = mac.folder.appendingPathComponent("sessions.json")
+                let original = mac.folder.appendingPathComponent("original")
+                do { try FileManager.default.moveItem(at: file, to: original) }
+                catch { return ["could not move history aside: \(error)"] }
+                for launch in 1...2 {
+                    mac.relaunch()
+                    mac.store.refresh()
+                    let archive = mac.store.engine.archive
+                    let notes = SessionMetadataArchive(directory: mac.folder)
+                    expect(archive.isHistoryIncomplete && archive.hasSetAsideCopies,
+                           "\(count) owners, launch \(launch): missing history read as complete", &problems)
+                    expect(owners.allSatisfy { notes.metadata(for: $0.id)?.note == "Saved" },
+                           "\(count) owners, launch \(launch): only \(notes.allMetadata.count) notes survived", &problems)
+                }
+                do { try FileManager.default.moveItem(at: original, to: file) }
+                catch { return ["could not restore history: \(error)"] }
+                mac.relaunch()
+                let result = mac.store.bringBackSetAsideCopies()
+                mac.relaunch()
+                expect(!mac.store.engine.archive.isHistoryIncomplete && mac.store.engine.archive.records == records
+                       && owners.allSatisfy { mac.store.sessionMetadata(for: $0.id)?.note == "Saved" },
+                       "\(count) owners: restored history or writing changed after settlement: \(result)", &problems)
+            }
+            return problems
+        }
+    }
+
+    private static func firstSessionAndEmptyHistory() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let mac = Mac([]) { try? FileManager.default.removeItem(at: $0.appendingPathComponent("sessions.json")) }
+            defer { mac.close() }
+            let file = mac.folder.appendingPathComponent("sessions.json")
+            guard !FileManager.default.fileExists(atPath: file.path),
+                  !mac.store.engine.archive.isHistoryIncomplete else { return ["fresh history was not empty and healthy"] }
+            mac.store.engine.start(workType: .deepWork, intent: "First")
+            let id = mac.store.engine.activeRecordID
+            guard mac.store.metadataArchive.saveNote("In progress", for: id) == .saved else { return ["no live note"] }
+            mac.store.engine.persist()
+            for launch in 1...2 {
+                mac.relaunch()
+                expect(mac.store.engine.state != .idle && mac.store.engine.activeRecordID == id
+                       && !mac.store.engine.archive.isHistoryIncomplete && !FileManager.default.fileExists(atPath: file.path)
+                       && mac.store.sessionMetadata(for: id)?.note == "In progress",
+                       "launch \(launch): the first live note was lost or treated as missing history", &problems)
+            }
+            let full = session("Only", hoursAgo: 2)
+            let empty = Mac([full])
+            defer { empty.close() }
+            guard empty.store.engine.archive.edit(removing: [full]) == nil else { return ["could not empty history"] }
+            for launch in 1...2 {
+                empty.relaunch()
+                expect(!empty.store.engine.archive.isHistoryIncomplete && empty.store.engine.archive.records.isEmpty,
+                       "empty history prompted recovery on launch \(launch)", &problems)
+            }
+            let refused = folder()
+            let archive = SessionArchive(directory: refused, now: { start }, writeOverride: { _ in "Disk full" })
+            expect(archive.append(full) != nil && !SessionArchive(directory: refused, now: { start }).isHistoryIncomplete,
+                   "a refused first write was mistaken for lost history", &problems)
+            return problems
+        }
+    }
+
+    private static func missingLegacyHistory() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            for note in [true, false] {
+                let record = session("Older", hoursAgo: 2)
+                let mac = Mac([record]) { folder in
+                    let metadata = SessionMetadataArchive(directory: folder)
+                    metadata.update(record.id) {
+                        if note { $0.note = "Still needed" }
+                        else { $0.nextStep = SessionNextStep(text: "Continue here", savedAt: start) }
+                    }
+                    try? FileManager.default.removeItem(at: folder.appendingPathComponent("sessions.json"))
+                }
+                defer { mac.close() }
+                for launch in 1...2 {
+                    mac.store.refresh()
+                    let saved = SessionMetadataArchive(directory: mac.folder).metadata(for: record.id)
+                    expect(mac.store.engine.archive.isHistoryIncomplete
+                           && (note ? saved?.note == "Still needed" : saved?.nextStep?.text == "Continue here"),
+                           "legacy writing (note \(note)), launch \(launch): incomplete history or writing went unnoticed", &problems)
+                    mac.relaunch()
+                }
+            }
+            return problems
+        }
+    }
+
+    private static func retrySessionCopy() -> [String] {
+        var problems: [String] = []
+        let directory = folder(), lost = session("Lost", hoursAgo: 4)
+        let file = directory.appendingPathComponent("\(SessionArchive.setAsidePrefix)1.json")
+        write([lost], to: file)
+        let archive = SessionArchive(directory: directory, now: { start })
+        allow(0, on: file)
+        defer { allow(0o600, on: file) }
+        guard (try? Data(contentsOf: file)) == nil else { return ["the copy was still readable"] }
+        var keptNotes = false
+        let (done, failure) = archive.settleSetAsideCopies(leaving: []) { _ in keptNotes = true; return nil }
+        expect(failure?.contains("1") == true && done.broughtBack == 0 && !keptNotes
+               && archive.isHistoryIncomplete && FileManager.default.fileExists(atPath: file.path),
+               "unreadable session copy was settled or went unreported: \(failure ?? "no error")", &problems)
+        allow(0o600, on: file)
+        let (retry, error) = archive.settleSetAsideCopies(leaving: [])
+        let reopened = SessionArchive(directory: directory, now: { start })
+        expect(error == nil && retry.broughtBack == 1 && !archive.isHistoryIncomplete
+               && !reopened.isHistoryIncomplete && reopened.records == [lost],
+               "retry brought back \(reopened.records.count) sessions: \(error ?? "no error")", &problems)
+        return problems
+    }
+
+    private static func retryUsageCopies() -> [String] {
+        var problems: [String] = []
+        let directory = folder()
+        let file = directory.appendingPathComponent("\(AppUsageArchive.corruptSnapshotPrefix)1.json")
+        let journal = directory.appendingPathComponent("\(AppUsageArchive.corruptJournalPrefix)1.jsonl")
+        let visit = AppUsageSession(bundleID: "test.app", appName: "Visit", start: start.addingTimeInterval(-900), end: start)
+        do {
+            try JSONEncoder().encode([visit, visit]).write(to: file)
+            try Data().write(to: journal)
+        } catch { return ["could not seed app-use copies: \(error)"] }
+        // Deny access before opening the archive, which automatically recovers intact snapshots.
+        for url in [file, journal] { allow(0, on: url) }
+        defer { for url in [file, journal] { allow(0o600, on: url) } }
+        guard (try? Data(contentsOf: file)) == nil && (try? Data(contentsOf: journal)) == nil else {
+            return ["the app-use copies were still readable"]
+        }
+        let archive = AppUsageArchive(directory: directory, now: { start })
+        let first = archive.settleSetAsideCopies()
+        expect(first.error?.contains("2") == true && first.broughtBack == 0 && archive.isHistoryIncomplete
+               && [file, journal].allSatisfy { FileManager.default.fileExists(atPath: $0.path) },
+               "unreadable app-use copies were settled or went unreported: \(first.error ?? "no error")", &problems)
+        for url in [file, journal] { allow(0o600, on: url) }
+        let retry = archive.settleSetAsideCopies()
+        let reopened = AppUsageArchive(directory: directory, now: { start })
+        expect(retry.error == nil && retry.broughtBack == 1 && !archive.isHistoryIncomplete
+               && !reopened.isHistoryIncomplete && reopened.sessions.map(\.id) == [visit.id],
+               "retry brought back \(reopened.sessions.count) visits: \(retry.error ?? "no error")", &problems)
+        return problems
+    }
+
+    private static func inspectedCopies() -> [String] {
+        var problems: [String] = []
+        let directory = folder(), lost = session("Lost", hoursAgo: 4)
+        let visit = AppUsageSession(bundleID: "test.app", appName: "Visit", start: start.addingTimeInterval(-900), end: start)
+        do {
+            let sessions = try JSONEncoder().encode([lost])
+            let usage = try JSONEncoder().encode([visit])
+            let copies = ["\(SessionArchive.setAsidePrefix)1.json": Data(),
+                          "\(SessionArchive.setAsidePrefix)2.json": Data("[]".utf8),
+                          "\(SessionArchive.setAsidePrefix)3.json": Data(sessions.dropLast()) + Data(",{}]".utf8),
+                          "\(AppUsageArchive.corruptSnapshotPrefix)1.json": Data(usage.dropLast()) + Data(",{}]".utf8)]
+            for (name, data) in copies { try data.write(to: directory.appendingPathComponent(name)) }
+            let history = SessionArchive(directory: directory, now: { start })
+            let apps = AppUsageArchive(directory: directory, now: { start })
+            let (done, failure) = history.settleSetAsideCopies(leaving: [])
+            let result = apps.settleSetAsideCopies()
+            expect(failure == nil && done.broughtBack == 1 && !history.isHistoryIncomplete && history.records == [lost],
+                   "inspected session copies gave \(history.records.count) sessions: \(failure ?? "no error")", &problems)
+            expect(result.error == nil && result.broughtBack == 1 && !apps.isHistoryIncomplete && apps.sessions.map(\.id) == [visit.id],
+                   "inspected app-use copies gave \(apps.sessions.count) visits: \(result.error ?? "no error")", &problems)
+            for (name, data) in copies {
+                let saved = try Data(contentsOf: SettledCopies.folder(in: directory).appendingPathComponent(name))
+                expect(saved == data, "\(name) changed on settlement, now \(saved.count) bytes", &problems)
+            }
+        } catch { problems.append("could not check the inspected copies: \(error)") }
+        return problems
+    }
+
+    private static func backupNeedsVerifiedLists() -> [String] {
+        var problems: [String] = []
+        for damage in ["unreadable", "cut", "invalid record"] {
+            for index in [0, 2] {
+                let root = folder(), data = folder()
+                let file = data.appendingPathComponent("sessions.json")
+                do {
+                    var backups: [URL] = []
+                    for (position, age) in [30, 20, 2].enumerated() {
+                        let list = try JSONEncoder().encode([session("Work", hoursAgo: 3)])
+                        if position == index && damage == "cut" { try Data(list.dropLast()).write(to: file) }
+                        else if position == index && damage == "invalid record" { try Data("[{}]".utf8).write(to: file) }
+                        else { try list.write(to: file) }
+                        let made = SelfTest.gregorian.date(byAdding: .day, value: -age, to: start)!
+                        backups.append(try DataBackup.make(from: data, preferences: nil, into: root,
+                                                           at: made, automatic: true, machineID: "a"))
+                    }
+                    let copy = backups[index].appendingPathComponent("sessions.json")
+                    if damage == "unreadable" { allow(0, on: copy) }
+                    defer { allow(0o600, on: copy) }
+                    let cutoff = SelfTest.gregorian.date(byAdding: .day, value: -7, to: start)!
+                    var attempts: [URL] = []
+                    let moved = DataBackup.pruneAutomatic(in: root, before: cutoff, machineID: "a",
+                                                          trash: { attempts.append($0) })
+                    expect(moved.isEmpty && attempts.isEmpty,
+                           "\(damage) in backup \(index): cleanup tried to move \(attempts.map(\.lastPathComponent))", &problems)
+                } catch { problems.append("could not seed \(damage) in backup \(index): \(error)") }
             }
         }
         return problems

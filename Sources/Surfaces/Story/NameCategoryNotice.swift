@@ -1,13 +1,12 @@
 import SwiftUI
 
 /// Under the category goals: sessions and rules whose name spells a category
-/// they are not filed under, so the goal that name suggests never sees them.
-/// One Move files them under it, with Undo; Keep as is stops the offer until
-/// a new session or rule joins.
+/// they are not filed under. One Move files them under it, with Undo.
+/// Keep as Is stops the offer until a new session or rule joins.
 struct NameCategoryNotice: View {
     @ObservedObject var store: SessionStore
     @ObservedObject var settings: SettingsModel
-    @State private var moved: (tidy: NameCategoryTidy, undo: NameCategoryTidyUndo)?
+    @State private var moved: NameCategoryTidyUndo?
 
     private var offered: NameCategoryTidy? {
         store.nameCategoryTidies(rules: settings.activityRules, on: store.now())
@@ -15,15 +14,17 @@ struct NameCategoryNotice: View {
     }
 
     var body: some View {
-        if let moved {
+        if let moved = moved?.standing(in: store.corrections) {
             HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s) {
-                Text(Self.movedSentence(moved.tidy))
+                Text(moved.sentence)
                     .font(Tokens.Typography.body)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                Button("Undo") { undo(moved.undo) }
+                Button("Undo") { undo(moved) }
                     .buttonStyle(StoryLinkStyle())
+                Button("Done") { self.moved = nil }
+                    .buttonStyle(StoryLinkStyle(tint: StoryStyle.supportingInk))
             }
             .accessibilityElement(children: .contain)
         } else if let tidy = offered {
@@ -50,27 +51,15 @@ struct NameCategoryNotice: View {
         }
     }
 
-    /// "Moved 2 sessions and the rule to Coding."
-    static func movedSentence(_ tidy: NameCategoryTidy) -> String {
-        var things: [String] = []
-        if !tidy.threads.isEmpty { things.append(tidy.threads.count == 1 ? "1 session" : "\(tidy.threads.count) sessions") }
-        if !tidy.rules.isEmpty { things.append(tidy.rules.count == 1 ? "the rule" : "\(tidy.rules.count) rules") }
-        return "Moved \(things.joined(separator: " and ")) to \(tidy.target.displayName)."
-    }
-
     private func move(_ tidy: NameCategoryTidy) {
-        let corrections = store.fileSessionsUnderTheirNamedCategory(tidy)
-        for var rule in tidy.rules {
-            rule.workType = tidy.target
-            settings.saveActivityRule(rule)
-        }
-        moved = (tidy, NameCategoryTidyUndo(corrections: corrections, rules: tidy.rules))
+        let changes = store.fileSessionsUnderTheirNamedCategory(tidy, settings: settings)
+        moved = changes.isEmpty ? nil : changes
     }
 
     private func undo(_ undo: NameCategoryTidyUndo) {
-        store.undoNameCategoryTidy(undo.corrections)
-        for rule in undo.rules { settings.saveActivityRule(rule) }
-        moved = nil
-        Announcement.post("Moved items put back")
+        var remaining = undo
+        let saved = store.undoNameCategoryTidy(&remaining, settings: settings)
+        moved = remaining.isEmpty ? nil : remaining
+        if saved { Announcement.post("Moved items put back") }
     }
 }

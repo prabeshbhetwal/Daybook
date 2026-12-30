@@ -8,7 +8,7 @@ Safety guarantees:
   Daybook receiver fails silently and exits 0 in milliseconds.
 - Privacy boundary: strips prompts, commands, tool inputs/outputs, transcripts,
   screenshots, resources, and credentials before sending over the local socket.
-- Bounded input: reads at most 512 KiB from stdin and caps socket frames at 16 KiB.
+- Bounded input: reads at most 512 KiB per hook or normalized line and caps socket frames at 16 KiB.
 - Local per-user Unix domain socket only (no TCP ports, no network traffic).
 """
 
@@ -343,6 +343,49 @@ def emit_safe_stdout(adapter: str, raw_obj: dict, raw_prefix: bytes, event_hint:
     # empty stdout + exit 0 means "no decision / fall through normally".
 
 
+def forward_normalized(socket_path: str) -> None:
+    """Forward each complete JSON line immediately, even on a long-lived pipe."""
+    stream = sys.stdin.buffer
+    required = ("provider", "mode", "sourceInstance", "sessionID", "eventType")
+    number = 0
+    while True:
+        line = stream.readline(MAX_STDIN_BYTES + 1)
+        if not line:
+            return
+        number += 1
+        if len(line) > MAX_STDIN_BYTES and not line.endswith(b"\n"):
+            # Drain the entire oversized line in bounded chunks. Its tail is
+            # never a new event, even if it looks like a valid JSON object.
+            while line and not line.endswith(b"\n"):
+                line = stream.readline(MAX_STDIN_BYTES + 1)
+            print(f"Daybook: input too large on line {number}", file=sys.stderr)
+            continue
+        if not line.strip():
+            continue
+        try:
+            raw = json.loads(line.decode("utf-8"))
+            event = sanitize_payload(raw, "custom", normalized=True)
+            # Never send an empty object or an adapter envelope. Swift checks
+            # the detailed schema and capabilities at the receiver boundary.
+            if (type(event.get("schemaVersion")) is not int or event["schemaVersion"] != 1 or
+                    str(event.get("adapterID")).strip().lower() != "custom" or
+                    any(not isinstance(event.get(key), str) or not event[key].strip() for key in required)):
+                raise ValueError
+            frame = json.dumps(event, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        except (ValueError, RecursionError):
+            # Parser errors can quote prompts, paths and credentials.
+            print(f"Daybook: invalid event on line {number}", file=sys.stderr)
+            continue
+        if len(frame) > MAX_FRAME_BYTES:
+            print(f"Daybook: frame too large on line {number}", file=sys.stderr)
+            continue
+        try:
+            send_frame(socket_path, frame)
+        except OSError:
+            # A transient failure to open the socket affects only this event.
+            continue
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(add_help=True)
     parser.add_argument("--adapter", default="custom", help="Adapter slug (e.g. claude-code, codex-cli, gemini-cli, antigravity, cursor, pi, copilot, vscode, custom)")
@@ -350,8 +393,15 @@ def main() -> int:
     parser.add_argument("--event", default=None, help="Optional hook event name fallback when stdin exceeds size bounds")
     parser.add_argument("--source-instance", default=None, help="Optional stable source instance identifier")
     parser.add_argument("--socket", default=os.environ.get("DAYBOOK_AGENT_SOCKET", DEFAULT_SOCKET))
-    parser.add_argument("--normalized", action="store_true", help="Input stdin is already a normalized Daybook schema v1 JSON object")
+    parser.add_argument("--normalized", action="store_true", help="Read one normalized Daybook schema v1 JSON object per line")
     args, _ = parser.parse_known_args()
+
+    if args.normalized:
+        try:
+            forward_normalized(args.socket)
+        except OSError:
+            pass
+        return 0
 
     raw_obj = {}
     raw_prefix = b""
@@ -366,22 +416,15 @@ def main() -> int:
         raw_obj = {}
 
     try:
-        clean_payload = sanitize_payload(raw_obj, args.adapter, args.normalized)
-
-        if args.normalized:
-            frame = json.dumps(clean_payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
-        else:
-            source = args.source_instance or f"ppid-{os.getppid()}"
-            envelope = {
-                "adapter": args.adapter,
-                "sourceInstance": source,
-                "timestamp": int(time.time() * 1000),
-                "payload": clean_payload,
-            }
-            if args.mode:
-                envelope["mode"] = args.mode
-            frame = json.dumps(envelope, separators=(",", ":"), allow_nan=False).encode("utf-8")
-
+        envelope = {
+            "adapter": args.adapter,
+            "sourceInstance": args.source_instance or f"ppid-{os.getppid()}",
+            "timestamp": int(time.time() * 1000),
+            "payload": sanitize_payload(raw_obj, args.adapter, normalized=False),
+        }
+        if args.mode:
+            envelope["mode"] = args.mode
+        frame = json.dumps(envelope, separators=(",", ":"), allow_nan=False).encode("utf-8")
         send_frame(args.socket, frame)
     except Exception:
         pass

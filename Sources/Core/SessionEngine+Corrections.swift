@@ -184,10 +184,12 @@ extension SessionEngine {
                        declaredApp: declaredApp,
                        survivingLock: saved.handOffScreenLocked == true)
         pauseStartDate = saved.pauseStart
+        automaticPauseDeadline = saved.automaticPauseDeadline
         awayInterval = saved.awayStart.map { (start: $0, trigger: saved.awayTrigger ?? .screenLock) }
         shadowAway = saved.shadowAway ?? 0
         shadowAwaySpans = saved.shadowAwaySpans ?? []
         decisionStartDate = saved.decisionStarted
+        departureApp = store.isUsageTrackingEnabled ? saved.departureAppBundleID : nil
         awayReturnedAt = saved.awayReturnedAt
         pendingDecisionID = saved.pendingDecisionID
         workBeforePendingAway = saved.workBeforePendingAway
@@ -220,6 +222,7 @@ extension SessionEngine {
                        activeWorkType: activeWorkType,
                        isAuto: activeIsAuto,
                        shadowAway: shadowAway)
+        result.automaticPauseDeadline = automaticPause?.deadline
         result.agentSpans = agentSpans
         result.handOffSince = isHandedOff ? handOffSince : nil
         result.handOffScreenLocked = isHandedOff && handOffScreenLocked ? true : nil
@@ -243,10 +246,14 @@ extension SessionEngine {
         result.correctionGeneration = correctionGeneration
         result.liveCorrectionGeneration = liveCorrectionGeneration
         result.pendingDecisionID = pendingDecisionID
+        if store.isUsageTrackingEnabled,
+           isAwaitingCorrection || state == .paused(reason: .idle) || (state == .running && awayInterval != nil) {
+            result.departureAppBundleID = departureApp
+        }
         result.awayReturnedAt = awayReturnedAt
         result.workBeforePendingAway = workBeforePendingAway
         result.activeRecordID = activeRecordID
-        result.activeDetectedApp = activeDetectedApp
+        result.activeDetectedApp = store.isUsageTrackingEnabled ? activeDetectedApp : nil
         result.automaticActivityAction = activeAutomaticAction
         result.provenance = activeProvenance
         result.pendingRests = pendingRests.isEmpty ? nil : pendingRests

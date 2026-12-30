@@ -115,6 +115,17 @@ final class SessionMetadataArchive {
 
     func metadata(for recordID: UUID) -> SessionMetadata? { cache[recordID] }
 
+    /// Look at current owners after journal removals. A discarded first stretch
+    /// can leave a power reading waiting to move to the ambient log.
+    func hasUnmatchedHistory(outside owners: Set<UUID>) -> Bool {
+        var unmatched = 0
+        for entry in cache.values where !owners.contains(entry.recordID) {
+            unmatched += 1
+            if Self.holdsWriting(entry) || unmatched > 1 { return true }
+        }
+        return false
+    }
+
     @discardableResult
     func saveNote(_ note: String?, for recordID: UUID) -> SessionMetadataWriteResult {
         let value = note.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
@@ -264,6 +275,14 @@ final class SessionMetadataArchive {
     func entriesOutside(_ present: Set<UUID>) throws -> Data? {
         let entries = allMetadata.filter { !present.contains($0.recordID) }
         return entries.isEmpty ? nil : try JSONEncoder().encode(entries)
+    }
+
+    /// A salvaged journal allows new writing, but may be missing older notes
+    /// until the person reviews the copy in Recovery. Check at export time.
+    var hasUnsettledJournal: Bool {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return false }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return true }
+        return names.contains { $0.hasPrefix(Self.journalAsidePrefix) }
     }
 
     /// Moves damaged journals the person has settled out of the data folder's way.

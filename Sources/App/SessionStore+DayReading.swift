@@ -173,7 +173,7 @@ extension SessionStore {
                 return DayRibbon.Segment(span: overlap, kind: .gap, title: piece.title, target: piece.target)
             }
             return known + AgentLane.subtracting(known.map(\.span), from: [hole]).map {
-                DayRibbon.Segment(span: $0, kind: .gap, title: "Unrecorded time")
+                DayRibbon.Segment(span: $0, kind: .gap, title: "No Mac activity recorded")
             }
         }
         let segments = (occupied + gaps).sorted { $0.span.start < $1.span.start }
@@ -226,7 +226,7 @@ extension SessionStore {
                 case .unknown, .recordingStopped: kind = .gap
                 default: kind = .quiet
                 }
-                title = reason.title
+                title = reason.macActivityTitle
             case .appUse: (kind, title) = (.quiet, "App use outside a session")
             case .leisure: (kind, title) = (.quiet, "Leisure")
             default: return []

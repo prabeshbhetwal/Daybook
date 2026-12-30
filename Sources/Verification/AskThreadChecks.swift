@@ -79,8 +79,10 @@ enum AskThreadChecks: CheckSuite {
     private static func askingAddsATurn() -> [String] {
         guard #available(macOS 26, *) else { return [] }
         return withModel { _, model, problems in
-            let gate = Gate()
-            model.responder = { _, _ in await withCheckedContinuation { gate.release = $0 } }
+            guard mainQueueReady(&problems) else { return }
+            // The responder runs on the main actor. The synchronous assertions
+            // see the newly appended turn before the responder can run.
+            model.responder = { _, show in show("A steady week.") }
             let earlier = AskTurn(question: "When do I focus best?", answer: "Earlier answer.", state: .answered,
                                   provenance: ["best hours (today)"])
             model.present(turns: [earlier])
@@ -91,10 +93,13 @@ enum AskThreadChecks: CheckSuite {
                    && model.turns.last?.state == .lookingUp(nil),
                    "while the new answer is worked out its turn reads \(String(describing: model.turns.last))",
                    &problems)
-            InstalledAppCatalog.turnRunLoop(until: { gate.release != nil }, timeout: 5)
-            gate.release?.resume()
-            InstalledAppCatalog.turnRunLoop(until: { !model.isAnswering }, timeout: 5)
-            expect(!model.isAnswering, "the answer never finished", &problems)
+            guard InstalledAppCatalog.turnRunLoop(until: { !model.isAnswering }, timeout: 5) else {
+                problems.append("the answer never finished: \(String(describing: model.turns.last))")
+                model.stop()
+                return
+            }
+            expect(model.turns.last?.state == .answered && model.turns.last?.answer == "A steady week."
+                   && model.turns.first == earlier, "after answering the turns read \(model.turns)", &problems)
         }
     }
 

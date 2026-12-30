@@ -23,6 +23,7 @@ const DEFAULT_SOCKET = path.join(
 );
 const MAX_BYTES = 16384;
 const SOCKET_TIMEOUT_MS = 100;
+const PERMISSION_DECISIONS = new Set(["once", "always", "allow", "reject", "deny"]);
 
 const WATCHED_TYPES = new Set([
   "session.created",
@@ -94,9 +95,24 @@ function sanitizeEvent(ev) {
   if (typeof data.formID === "string" || typeof data.formID === "number") {
     safeData.formID = String(data.formID);
   }
-  if (typeof data.reply === "string") safeData.reply = data.reply;
-  if (typeof data.decision === "string") safeData.decision = data.decision;
-  if (typeof data.effect === "string") safeData.effect = data.effect;
+  // A request also contains resources and prompt text. Only its identifiers
+  // belong on the wire, for both the opening and the matching reply.
+  if (ev.type === "permission.asked" || ev.type === "permission.replied") {
+    const request = {};
+    if (typeof data.request?.sessionID === "string") request.sessionID = data.request.sessionID;
+    if (typeof data.request?.id === "string" || Number.isFinite(data.request?.id)) {
+      request.id = String(data.request.id);
+    }
+    if (Object.keys(request).length) safeData.request = request;
+  }
+  // A question or form reply can be free text.
+  if (ev.type === "permission.replied") {
+    for (const key of ["reply", "decision", "effect"]) {
+      if (typeof data[key] === "string" && PERMISSION_DECISIONS.has(data[key].toLowerCase())) {
+        safeData[key] = data[key];
+      }
+    }
+  }
   if (typeof data.status === "string") {
     safeData.status = data.status;
   } else if (data.status && typeof data.status.type === "string") {
@@ -135,10 +151,9 @@ export default {
         for await (const ev of ctx.event.subscribe({ signal: controller.signal })) {
           if (!ev || !WATCHED_TYPES.has(ev.type)) continue;
           const sanitized = sanitizeEvent(ev);
-          const sid =
-            sanitized.data.sessionID ||
-            (sanitized.data.info && sanitized.data.info.id) ||
-            null;
+          // Match the Swift reader's precedence for flat and nested IDs.
+          const { sessionID, request, info } = sanitized.data;
+          const sid = sessionID ?? request?.sessionID ?? info?.id;
           if (sid) {
             if (ev.type === "session.deleted") {
               activeSessions.delete(sid);
@@ -152,7 +167,7 @@ export default {
                 adapter: "opencode",
                 mode: "cli_interactive",
                 sourceInstance,
-                timestamp: ev.created || Date.now(),
+                timestamp: sanitized.created || Date.now(),
                 payload: {
                   type: "location.shutdown",
                   data: { sessionID: openID },
@@ -167,7 +182,7 @@ export default {
             adapter: "opencode",
             mode: "cli_interactive",
             sourceInstance,
-            timestamp: ev.created || Date.now(),
+            timestamp: sanitized.created || Date.now(),
             payload: sanitized,
           });
         }

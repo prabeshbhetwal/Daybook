@@ -13,6 +13,10 @@ final class SessionArchive {
 
     private let directory: URL
     private let fileURL: URL
+    /// Independent of the history itself. A new installation has neither file.
+    static let savedHistoryMarker = ".sessions-saved"
+    private var savedHistoryURL: URL { directory.appendingPathComponent(Self.savedHistoryMarker) }
+    private var needsOwnerCheck = false
     private let now: () -> Date
     /// Nil follows `Calendar.current` dynamically so a live time zone change
     /// invalidates day caches instead of holding the launch zone; tests pass a
@@ -288,15 +292,19 @@ final class SessionArchive {
                 isLinkBroken = true
                 isReadOnly = true
                 Diagnostics.log("archive is a link to a file that is not there; kept read-only")
-            } else if Self.hasLostItsFile(in: directory) {
+            } else if FileManager.default.fileExists(atPath: savedHistoryURL.path) {
                 noteMissingFile()
+            } else {
+                needsOwnerCheck = true
             }
             return []
         }
         var data: Data?
         do {
             data = try Data(contentsOf: fileURL)
-            return try JSONDecoder().decode([SessionRecord].self, from: data ?? Data())
+            let records = try JSONDecoder().decode([SessionRecord].self, from: data ?? Data())
+            rememberSavedHistory(records)
+            return records
         } catch {
             // The file could not even be read (an I/O error, not bad JSON):
             // nothing is known about its records, so it is left as it is.
@@ -352,24 +360,34 @@ final class SessionArchive {
         }
     }
 
-    /// Whether `sessions.json` is gone although there were sessions: the notes
-    /// and readings kept beside it name more than one. A first session names
-    /// one before it is ever saved here, and app use names none, so neither
-    /// makes a new install look like a loss.
-    private static func hasLostItsFile(in directory: URL) -> Bool {
-        var ids = Set<String>()
-        for name in ["session-metadata.json", "session-metadata-journal.jsonl"] {
-            guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)) else { continue }
-            let text = String(decoding: data, as: UTF8.self)
-            var rest = text[...]
-            while let key = rest.range(of: "\"recordID\"") {
-                rest = rest[key.upperBound...]
-                let id = rest.prefix(64).drop { $0 != "\"" }.dropFirst().prefix { $0 != "\"" }
-                if UUID(uuidString: String(id)) != nil { ids.insert(id.uppercased()) }
-                if ids.count > 1 { return true }
-            }
+    /// Backfill older archives on a successful read. An intentionally emptied
+    /// history no longer needs a marker. Never claim a failed first write saved anything.
+    private func rememberSavedHistory(_ records: [SessionRecord]) {
+        let marker = savedHistoryURL
+        let marked = FileManager.default.fileExists(atPath: marker.path)
+        if records.isEmpty {
+            // Never recursively remove a directory occupying the marker's name.
+            if marked && unlink(marker.path) != 0 { Diagnostics.log("could not clear the saved history marker") }
+            return
         }
-        return false
+        guard !marked else { return }
+        do {
+            try Data().write(to: marker, options: .withoutOverwriting)
+        } catch {
+            Diagnostics.log("could not mark saved history: \(error)")
+        }
+    }
+
+    /// Before markers existed the only evidence may be a single note or next
+    /// step. Check the replayed sidecar once, after the live session and Undo
+    /// owners are known, before retention can discard any of their writing.
+    func checkMissingHistory(using metadata: SessionMetadataArchive, retaining owners: Set<UUID>) {
+        guard needsOwnerCheck else { return }
+        needsOwnerCheck = false
+        guard metadata.hasUnmatchedHistory(outside: owners) else { return }
+        noteMissingFile()
+        hasSetAsideCopies = Self.hasSetAsideCopies(in: directory)
+        setAsideRecordIDs = .holdAll
     }
 
     /// Leaves an empty set-aside file for a history that is not there, so this
@@ -378,12 +396,14 @@ final class SessionArchive {
     private func noteMissingFile() {
         hadUnreadableRecords = true
         Diagnostics.log("archive is missing although sessions were kept before")
-        guard !Self.hasSetAsideCopies(in: directory) else { return }
+        guard Self.existingSetAsideCopy(in: directory, matching: Data()) == nil else { return }
         let staging = directory.appendingPathComponent(".sessions-unreadable.partial")
         try? FileManager.default.removeItem(at: staging)
-        guard (try? Data().write(to: staging)) != nil else { return }
-        if UnreadableFile.setAside(staging, prefix: Self.setAsidePrefix, pathExtension: "json", at: now()) == nil {
+        if (try? Data().write(to: staging)) == nil
+            || UnreadableFile.setAside(staging, prefix: Self.setAsidePrefix, pathExtension: "json", at: now()) == nil {
             try? FileManager.default.removeItem(at: staging)
+            // A new save could otherwise hide the gap from the next launch.
+            isReadOnly = true
         }
     }
 
@@ -436,15 +456,15 @@ final class SessionArchive {
             inDirectoryFD: dirFD, matching: Self.isSetAsideCopyName(_:)) else {
             return (done, "The data folder couldn't be read. Nothing was changed.")
         }
-        // The newest copy of a session wins.
-        let names = found.compactMap { String(bytes: $0, encoding: .utf8) }.sorted(by: >)
         var known = Set(cache.map(\.id)).union(leaving)
         var returning: [SessionRecord] = []
-        for name in names {
-            guard case .data(let data) = SafeSetAsideScanner.readSafeRegularFile(
-                inDirectoryFD: dirFD, nameBytes: Array(name.utf8),
-                maxBytes: SafeSetAsideScanner.maxDedupSingleFileBytes),
-                let records = Self.readableRecords(data)?.compactMap(\.record) else { continue }
+        // The newest copy of a session wins. If any copy cannot be inspected,
+        // wait before accepting an older version or releasing absent owners' notes.
+        let copies = SafeSetAsideScanner.inspectCopies(found, inDirectoryFD: dirFD, kind: "session history") { _, data in
+            // A missing-history marker has no bytes. A damaged list contributes
+            // just the records that still decode. Both originals are preserved.
+            guard !data.isEmpty, let elements = Self.readableRecords(data) else { return }
+            let records = elements.compactMap(\.record)
             let inCopy = Set(records.map(\.id))
             let since = cache.filter { !inCopy.contains($0.id) }
             for record in records where known.insert(record.id).inserted {
@@ -455,13 +475,14 @@ final class SessionArchive {
                 }
             }
         }
+        if let error = copies.error { return (Settlement(), error) }
         let candidate = returning.isEmpty ? cache : (cache + returning).sorted { $0.start < $1.start }
         if let failure = keepingNotes(Set(candidate.map(\.id))) { return (done, failure) }
         // Written even when nothing came back: a missing file must not read as missing again.
         if case .failure(let detail) = write(candidate) { return (done, detail) }
         if !returning.isEmpty { cache = candidate }
         done.broughtBack = returning.count
-        let failure = SettledCopies.move(names, from: directory)
+        let failure = SettledCopies.move(copies.names, from: directory)
         hasSetAsideCopies = Self.hasSetAsideCopies(in: directory)
         setAsideRecordIDs = Self.scanSetAsideRecordIDs(in: directory)
         if !hasSetAsideCopies { hadUnreadableRecords = false }
@@ -711,6 +732,7 @@ final class SessionArchive {
             // An atomic write replaces a link with a file; the file it points at is the one to replace.
             let isLink = (try? FileManager.default.destinationOfSymbolicLink(atPath: fileURL.path)) != nil
             try data.write(to: isLink ? fileURL.resolvingSymlinksInPath() : fileURL, options: .atomic)
+            rememberSavedHistory(candidate)
             return .success
         } catch {
             return .failure(error.localizedDescription)
@@ -1090,6 +1112,25 @@ enum SafeSetAsideScanner {
                 return .entries(names)
             }
         }
+    }
+
+    /// Inspect the bytes before letting a manual recovery move any names.
+    /// An unsafe, oversized or inaccessible source is still outstanding, even
+    /// when the enclosing directory allows renaming it.
+    static func inspectCopies(_ found: [[UInt8]], inDirectoryFD dirFD: Int32, kind: String,
+                              inspect: (String, Data) -> Void) -> (names: [String], error: String?) {
+        var names: [String] = []
+        for bytes in found.sorted(by: { $1.lexicographicallyPrecedes($0) }) {
+            guard let name = String(bytes: bytes, encoding: .utf8),
+                  case .data(let data) = readSafeRegularFile(inDirectoryFD: dirFD, nameBytes: bytes,
+                                                             maxBytes: maxDedupSingleFileBytes) else { continue }
+            inspect(name, data)
+            names.append(name)
+        }
+        let skipped = found.count - names.count
+        guard skipped > 0 else { return (names, nil) }
+        let what = skipped == 1 ? "copy" : "copies"
+        return ([], "\(skipped) \(kind) \(what) couldn't be read. The originals are still in place. Check file access and try again.")
     }
 
     static func readSafeRegularFile(inDirectoryFD dirFD: Int32,

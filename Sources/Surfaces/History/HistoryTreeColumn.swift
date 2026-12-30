@@ -112,6 +112,12 @@ struct HistoryTree: View {
         .background(StoryStyle.canvas)
         .announcesChanges(to: summary.map(DurationText.spoken(in:)))
         .onAppear { navigation.prepareHistory() }
+        // Keyboard movement changes the spotlight. Keep the navigation
+        // subscription here so the month buttons survive a focus or scroll.
+        .onChange(of: navigation.historyFocus, initial: true) { _, focus in
+            if case .row(let place) = focus { link.focusedSpan = place.span }
+            else { link.focusedSpan = nil }
+        }
         // Midnight re-clips the rows holding today, and a longer record can
         // step the top up: the open path is re-read as the rows now drawn.
         .onChange(of: store.historyTop()) { navigation.reconcileHistory() }
@@ -161,10 +167,10 @@ struct HistoryTree: View {
                             headline
                             #if DAYBOOK_VERIFICATION
                             if HistoryPerformance.omission != .grid {
-                                HistoryOverviewGrid(store: store, navigation: navigation, link: link)
+                                overview
                             }
                             #else
-                            HistoryOverviewGrid(store: store, navigation: navigation, link: link)
+                            overview
                             #endif
                         }
                         #if DAYBOOK_VERIFICATION
@@ -177,6 +183,13 @@ struct HistoryTree: View {
                 .padding(EdgeInsets(top: insets.top, leading: insets.leading - HistoryRowLayout.inset,
                                     bottom: insets.bottom, trailing: insets.trailing - HistoryRowLayout.inset))
             }
+        }
+    }
+
+    @ViewBuilder private var overview: some View {
+        if let data = store.historyOverview() {
+            HistoryOverviewGrid(data: data, navigation: navigation, link: link)
+                .equatable()
         }
     }
 

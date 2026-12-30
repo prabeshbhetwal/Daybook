@@ -366,6 +366,9 @@ extension SessionStore {
         retained.formUnion(pendingPowerObservations.map(\.recordID))
         if engine.state != .idle { retained.insert(engine.activeRecordID) }
 
+        engine.archive.checkMissingHistory(using: metadataArchive, retaining: retained)
+        guard !engine.archive.isDegraded else { return }
+
         // Retry after relaunch too. Keep the original sidecars until the idle
         // log has actually committed, including when the file is read-only.
         let pending = engine.store.pendingAmbientPowerOwners

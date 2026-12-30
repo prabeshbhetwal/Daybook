@@ -152,9 +152,10 @@ extension SessionStore {
                                    usageSnapshot: usageSnapshot, now: now)
         let periods = PeriodStats(sessions: engine.archive, usage: usage,
                                   usageSnapshot: usageSnapshot, calendar: periodCalendar, now: now)
-        // Keep this in step with `sessionsToday`: without it the same screen
-        // reads "1 session today" and "No sessions yet today".
-        let countsRunning = state != .idle && dayOffset == 0
+        // Each selected day gets its own share of an overnight stretch.
+        // A session just started today counts even before its first second.
+        let runningSeconds = storyRunningFocusSeconds(on: day)
+        let countsRunning = runningSeconds > 0 || (engine.state != .idle && isToday && engine.sessionStartDate >= day)
 
         rankedApps = stats.rankedApps(for: day)
         let hasApps = !rankedApps.isEmpty
@@ -167,7 +168,7 @@ extension SessionStore {
         qualityStats.activeCountsAsFocus = engine.activeCountsAsFocus
         focusQuality = qualityStats.focusQuality(
             for: day,
-            runningSeconds: countsRunning ? engine.elapsedToday() : nil,
+            runningSeconds: countsRunning ? runningSeconds : nil,
             runningThreadID: countsRunning ? engine.activeThreadID : nil)
         trackedForSelectedDay = stats.trackedTotal(for: day)
         focusedActiveForSelectedDay = live && isToday ? goal.achieved
@@ -193,7 +194,7 @@ extension SessionStore {
         // rollup call walks them once; asking for the pieces separately walked
         // them three times and cost 16 MB of churn.
         daySessions = SessionDigest.entries(records: engine.archive.records(on: day),
-                                            running: isToday ? runningThread() : nil,
+                                            running: runningThread(),
                                             now: now(), day: day)
         // A selection that no longer matches the day's rows is stale.
         if let selected = selectedSession,
@@ -537,13 +538,6 @@ extension SessionStore {
         applyCorrection(threadID: threadID, correction: .workType(workType))
     }
 
-    /// Clears a session's own name, so it is titled by its category. Only
-    /// that tidy-up asks for this; a person renaming must give a name.
-    @discardableResult
-    func clearSessionName(threadID: UUID) -> Bool {
-        applyCorrection(threadID: threadID, correction: .rename(""))
-    }
-
     /// Whether this session can be taken out of the record right now: nothing
     /// running on its thread, and no away question pending.
     func canRemoveSession(_ session: DaySession) -> Bool {
@@ -696,6 +690,8 @@ extension SessionStore {
         case .correction(let threadID, let targetRecordIDs, let correction, let claims, let filing):
             return retryCorrection(threadID: threadID, targetRecordIDs: targetRecordIDs,
                                    correction: correction, claims: claims, filing: filing)
+        case .tidy(let threadID, let target):
+            return applyCorrection(threadID: threadID, correction: .workType(target), clearingCategoryName: true)
         case .undo(let state):
             return undo(state)
         case .awayUndo(let id):
@@ -778,6 +774,9 @@ extension SessionStore {
         let records = engine.archive.records.filter { $0.threadID == correction.threadID }
         let count = records.count + (engine.state != .idle && engine.activeThreadID == correction.threadID ? 1 : 0)
         guard count > 1 else { return nil }
+        if correction.clearedCategoryName == true {
+            return "Undo restores the name and category in all \(count) stretches of the session, including any on other days."
+        }
         return "Undo affects this field in all \(count) stretches of the session, including any on other days. Timing and other fields are unchanged."
     }
 
@@ -789,6 +788,7 @@ extension SessionStore {
     /// thread so other stretches and other days are never silently rewritten.
     func applyCorrection(threadID: UUID, targetRecordIDs: Set<UUID>? = nil,
                          correction: SessionCorrection, claims: Bool = false,
+                         clearingCategoryName: Bool = false,
                          remembering filings: [RememberedFiling] = []) -> Bool {
         guard engine.prepareCorrection() else {
             publishCorrectionError(engine.awayDecisionError); return false
@@ -813,6 +813,17 @@ extension SessionStore {
             ? .init(name: engine.sessionName, workType: engine.activeWorkType, provenance: engine.activeProvenance.undoable)
             : nil
 
+        // A tidy-up (including Retry) must never clear a newer, unrelated name.
+        if clearingCategoryName {
+            guard case .workType(let type) = correction, targetsLive || !scopedRecords.isEmpty,
+                  scopedRecords.allSatisfy({ SessionNaming.contradicts(name: $0.name, workType: $0.workType) == type }),
+                  activeBefore.map({ SessionNaming.contradicts(name: $0.name, workType: $0.workType) == type }) ?? true else {
+                correctionRetry = nil
+                publishCorrectionError("The session changed. Review its name and category before moving it.")
+                return false
+            }
+        }
+
         let activeChanged: Bool = activeBefore.map { value in
             switch correction {
             case .rename(let name): return value.name != name
@@ -829,6 +840,7 @@ extension SessionStore {
             case .workType(let type): changed.recategorise(to: type, confirming: claims)
             case .removed: continue   // each has its own path
             }
+            if clearingCategoryName { changed.rename(to: "") }
             if changed != record { archiveFieldChanged = true }
             mutated.append((record, changed))
         }
@@ -868,13 +880,17 @@ extension SessionStore {
                                archiveRecordIDs: archiveRecordIDs,
                                madeAt: now(), remembered: filings.isEmpty ? nil : filings,
                                previousThreadID: previousThreadID,
-                               targetRecordIDs: targetRecordIDs)
+                               targetRecordIDs: targetRecordIDs,
+                               clearedCategoryName: clearingCategoryName ? true : nil)
         // Staged inside the change, so a closed day is measured with the live session as it was.
         let done = rejudgingClosedGoals(of: correction.isCategoryChange ? removed : []) { () -> Bool in
             if targetsLive {
                 engine.stageActiveCorrection(correction, threadID: threadID,
                                              newThreadID: detaches ? effectiveThreadID : nil,
                                              claims: claims)
+                if clearingCategoryName {
+                    engine.stageActiveCorrection(.rename(""), threadID: effectiveThreadID)
+                }
             }
             if detaches {
                 engine.stageAwayDecisionThreadMove(for: added, from: threadID, to: effectiveThreadID)
@@ -884,8 +900,12 @@ extension SessionStore {
         tallyChoices(of: correction, added)
         guard done else {
             publishCorrectionError(engine.awayDecisionError)
-            correctionRetry = .correction(threadID: threadID, targetRecordIDs: targetRecordIDs,
-                                          correction: correction, claims: claims)
+            if clearingCategoryName, case .workType(let type) = correction {
+                correctionRetry = .tidy(threadID: threadID, target: type)
+            } else {
+                correctionRetry = .correction(threadID: threadID, targetRecordIDs: targetRecordIDs,
+                                              correction: correction, claims: claims)
+            }
             return false
         }
         publishCanUndoCorrection(true)
@@ -929,6 +949,11 @@ extension SessionStore {
                 if let kept = original.provenance { changed.nameByApp = kept.nameByApp }
             case .workType(let expected):
                 guard record.workType == expected || record.workType == original.workType else { return correctionConflict(state) }
+                if state.clearedCategoryName == true {
+                    guard record.name.isEmpty || record.name == original.name else { return correctionConflict(state) }
+                    changed.name = original.name
+                    if let kept = original.provenance { changed.nameByApp = kept.nameByApp }
+                }
                 changed.workType = original.workType
                 if let kept = original.provenance { changed.categorySource = kept.categorySource }
             case .removed: continue
@@ -952,6 +977,9 @@ extension SessionStore {
                 guard engine.activeWorkType == expected || engine.activeWorkType == state.originalFields.workType else {
                     return correctionConflict(state)
                 }
+                if state.clearedCategoryName == true, !engine.sessionName.isEmpty, engine.sessionName != state.originalFields.name {
+                    return correctionConflict(state)
+                }
                 liveUndo = .workType(state.originalFields.workType)
             case .removed: break
             }
@@ -961,6 +989,10 @@ extension SessionStore {
                 engine.stageActiveCorrection(liveUndo, threadID: engine.activeThreadID,
                                              newThreadID: restoreThreadID, fromUndo: true,
                                              restoring: state.originalFields.provenance)
+                if state.clearedCategoryName == true {
+                    engine.stageActiveCorrection(.rename(state.originalFields.name), threadID: engine.activeThreadID,
+                                                 fromUndo: true, restoring: state.originalFields.provenance)
+                }
             }
             if let restoreThreadID {
                 engine.stageAwayDecisionThreadMove(for: added, from: state.threadID, to: restoreThreadID)

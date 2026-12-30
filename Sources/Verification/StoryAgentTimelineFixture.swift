@@ -76,7 +76,7 @@ extension FixtureFactory {
         let today = calendar.startOfDay(for: Date())
         let start = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: today) ?? today
         func at(_ minutes: Double) -> Date { start.addingTimeInterval(minutes * 60) }
-        let moment = at(62)
+        let moment = at(92)
         let defaults = fixtureDefaults("story-agents")
         let preferences = PersistenceStore(defaults: defaults)
         let directory = scratchDirectory()
@@ -90,7 +90,10 @@ extension FixtureFactory {
         let model = AgentActivityModel(preferences: AgentActivityPreferences(defaults: defaults),
                                        archive: agentArchive, socketURL: nil, startsReceiver: false,
                                        now: { moment })
-        let store = SessionStore(engine: engine, schedulesTicker: false, now: { moment })
+        let power = AmbientPowerLog(directory: directory)
+        power.append(PowerObservation(timestamp: at(82), source: .external, percentage: 100,
+                                      charging: .notCharging, adapterWatts: 94), now: moment)
+        let store = SessionStore(engine: engine, schedulesTicker: false, ambientPower: power, now: { moment })
         store.attach(tracker: tracker, usage: usage)
         store.attach(agentActivity: model)
 
@@ -119,6 +122,10 @@ extension FixtureFactory {
         add("gemini-cli", 10, 14)
         add("gemini-cli", 15, 22)
         add("cursor", 18, 22, certainty: .uncertainEnded)
+        add("claude-code", 61, 65)
+        add("claude-code", 74, 77)
+        usage.record(AppUsageSession(bundleID: "com.apple.dt.Xcode", appName: "Xcode",
+                                     start: at(82), end: moment))
         store.setDashboardVisible(true)
         store.refresh()
         return store

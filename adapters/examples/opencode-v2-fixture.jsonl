@@ -1,0 +1,7 @@
+{"adapter":"opencode","mode":"cli_interactive","sourceInstance":"opencode-4102","timestamp":1800000000000,"payload":{"type":"permission.asked","created":1800000000000,"data":{"sessionID":"A","id":"first"}}}
+{"adapter":"opencode","mode":"cli_interactive","sourceInstance":"opencode-4102","timestamp":1800000010000,"payload":{"type":"permission.asked","created":1800000010000,"data":{"request":{"sessionID":"B","id":"second"}}}}
+{"adapter":"opencode","mode":"cli_interactive","sourceInstance":"opencode-4102","timestamp":1800000020000,"payload":{"type":"permission.asked","created":1800000020000,"data":{"request":{"sessionID":"A","id":"22"}}}}
+{"adapter":"opencode","mode":"cli_interactive","sourceInstance":"opencode-4102","timestamp":1800000030000,"payload":{"type":"permission.replied","created":1800000030000,"data":{"request":{"sessionID":"A","id":"22"},"reply":"once"}}}
+{"adapter":"opencode","mode":"cli_interactive","sourceInstance":"opencode-4102","timestamp":1800000040000,"payload":{"type":"permission.replied","created":1800000040000,"data":{"sessionID":"A","requestID":"first","reply":"deny"}}}
+{"adapter":"opencode","mode":"cli_interactive","sourceInstance":"opencode-4102","timestamp":1800000060000,"payload":{"type":"location.shutdown","data":{"sessionID":"A"}}}
+{"adapter":"opencode","mode":"cli_interactive","sourceInstance":"opencode-4102","timestamp":1800000060000,"payload":{"type":"location.shutdown","data":{"sessionID":"B"}}}

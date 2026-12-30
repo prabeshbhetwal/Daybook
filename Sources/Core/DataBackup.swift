@@ -766,26 +766,12 @@ enum DataBackup {
             maker(candidate).map { $0 == machineID } ?? !isShared
         }
 
-        func sessions(in url: URL) -> Int {
-            BackupIntegrity.sessionCount(in: url, claimed: manifests[url]?.sessionCount)
-        }
-        // The fullest expired backup that is whole, found when one is first about to go.
-        var fullestExpired: (url: URL, sessions: Int)?
-        var lookedForFullest = false
-        func isLastFullCopy(_ url: URL, beside keeper: URL) -> Bool {
-            if !lookedForFullest {
-                lookedForFullest = true
-                let expired = candidates.filter { $0.made < cutoff }
-                    .map { (url: $0.url, sessions: sessions(in: $0.url)) }
-                    .sorted { $0.sessions > $1.sessions }
-                fullestExpired = expired.first {
-                    let status = BackupIntegrity.inspect($0.url, fileManager: fileManager).status
-                    return status == .intact || status == .legacy
-                }
-            }
-            guard let fullest = fullestExpired, fullest.url == url else { return false }
-            // A few fewer is a person tidying up; a fifth fewer is not.
-            return sessions(in: keeper) * 5 < fullest.sessions * 4
+        func pin(_ candidate: Candidate) throws -> PinnedDirectory {
+            try parent.verify()
+            let pin = try PinnedDirectory(candidate.url, path: candidate.url.lastPathComponent,
+                                          expected: candidate.info, parent: parent)
+            try pin.verify()
+            return pin
         }
 
         // Walk newest first. Once an intact or legacy keeper is pinned,
@@ -793,41 +779,70 @@ enum DataBackup {
         // can name folders out of order, so prefer actual manifest times
         // whenever both inspected backups have them.
         struct Verified {
-            let pin: PinnedDirectory
-            let made: Date
+            let candidate: Candidate
             let createdAt: Date?
+            let sessions: Int
         }
         var keeper: Verified?
-        var moved: [URL] = []
+        var expired: [Verified] = []
+        // Finish verification before moving even the first folder. A list
+        // we cannot count could belong to the only full generation.
         for candidate in candidates {
             if keeper != nil && candidate.made >= cutoff { continue }
             do {
-                try parent.verify()
-                let pin = try PinnedDirectory(candidate.url, path: candidate.url.lastPathComponent,
-                                              expected: candidate.info, parent: parent)
-                try pin.verify()
+                let folder = try pin(candidate)
                 let preview = BackupIntegrity.inspect(candidate.url, fileManager: fileManager)
-                guard preview.status == .intact || preview.status == .legacy else { continue }
-                try pin.verify()
-                var expired = Verified(pin: pin, made: candidate.made, createdAt: preview.createdAt)
-                guard let newest = keeper else {
-                    keeper = expired
+                guard preview.status == .intact || preview.status == .legacy else {
+                    if preview.status == .unreadable || preview.status == .partial
+                        || manifests[candidate.url]?.files.contains(where: { $0.path == "sessions.json" }) == true {
+                        return []
+                    }
                     continue
                 }
-                if let last = newest.createdAt, let current = expired.createdAt, current > last {
-                    keeper = expired
-                    expired = newest
-                }
-                guard expired.made < cutoff, (expired.createdAt ?? expired.made) < cutoff else { continue }
-                if let keeper, isLastFullCopy(expired.pin.url, beside: keeper.pin.url) { continue }
-                try keeper?.pin.verify()
-                try expired.pin.verify()
-                if let trash {
-                    try trash(expired.pin.url)
+                let count: Int
+                if let file = preview.files.first(where: { $0.path == "sessions.json" }) {
+                    guard let actual = BackupIntegrity.sessionCount(in: candidate.url, matching: file) else { return [] }
+                    count = actual
                 } else {
-                    try fileManager.trashItem(at: expired.pin.url, resultingItemURL: nil)
+                    // A backup made before the first session legitimately has no list.
+                    guard !preview.files.contains(where: { $0.path == SessionArchive.savedHistoryMarker }) else { return [] }
+                    count = 0
                 }
-                moved.append(expired.pin.url)
+                try folder.verify()
+                var older = Verified(candidate: candidate, createdAt: preview.createdAt, sessions: count)
+                guard let newest = keeper else {
+                    keeper = older
+                    continue
+                }
+                if let last = newest.createdAt, let current = older.createdAt, current > last {
+                    keeper = older
+                    older = newest
+                }
+                if older.candidate.made < cutoff, (older.createdAt ?? older.candidate.made) < cutoff {
+                    expired.append(older)
+                }
+            } catch {
+                Diagnostics.log("automatic backups were left alone: \(error)")
+                return []
+            }
+        }
+        guard let keeper, let fullest = expired.max(by: { $0.sessions < $1.sessions }) else { return [] }
+        // A few fewer is a person tidying up; a fifth fewer is not.
+        let keepFullest = keeper.sessions * 5 < fullest.sessions * 4
+        var moved: [URL] = []
+        for item in expired {
+            if keepFullest && item.candidate.url == fullest.candidate.url { continue }
+            do {
+                let folder = try pin(item.candidate)
+                try pin(keeper.candidate).verify()
+                if keepFullest { try pin(fullest.candidate).verify() }
+                try folder.verify()
+                if let trash {
+                    try trash(folder.url)
+                } else {
+                    try fileManager.trashItem(at: folder.url, resultingItemURL: nil)
+                }
+                moved.append(folder.url)
             } catch {
                 Diagnostics.log("old automatic backup left in place: \(error)")
             }

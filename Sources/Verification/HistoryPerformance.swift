@@ -12,12 +12,6 @@ enum HistoryPerformance {
     static weak var hoverLink: HistoryGridLink?
     enum Omission: String { case none, grid, rows }
     static var omission = Omission.none
-    static var outlinedDays: Set<Date>?
-
-    static func drawOutline(_ day: Date) {
-        count("grid.outline.body")
-        outlinedDays?.insert(day)
-    }
     private static var monthTrace: [String]?
     private static let traceEvents: Set<String> = ["nav.publish", "store.publish", "scroll.request",
                                           "tree.body", "grid.body", "overview.body", "rail.body",
@@ -116,11 +110,10 @@ enum HistoryPerformance {
         var samples: [String: [Sample]] = [:]
         defer { report(samples, months: months) }
         var store: SessionStore!
-        var settings: SettingsModel!
-        var clock: TestClock!
         func take(_ name: String, layout: NSView? = nil, _ action: () -> Void) {
             counts.removeAll(keepingCapacity: true)
             times.removeAll(keepingCapacity: true)
+            if name.hasPrefix("day-review-") { counts["correction.recordLookup"] = 0 }
             let builds = store.map { ($0.historyTreeComputeCount, $0.historySearchIndexBuildCount) }
             let start = DispatchTime.now().uptimeNanoseconds
             let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
@@ -135,10 +128,25 @@ enum HistoryPerformance {
             samples[name, default: []].append(Sample(wall: Double(elapsedWall) / 1e6,
                                                        cpu: Double(elapsedCPU) / 1e6, work: counts, elapsed: times))
         }
-        var variants: [Omission] = [.none, .none, .none]
-        if CommandLine.arguments.contains("--history-ablation") { variants += [.grid, .rows] }
-        for (trial, variant) in variants.enumerated() {
+        // The original three-trial profile and omissions remain comparable.
+        // An explicit trial count also measures returning with the same store.
+        let arguments = CommandLine.arguments
+        let trialFlag = arguments.firstIndex(of: "--history-trials")
+        var trials = 3
+        if let trialFlag {
+            guard let raw = arguments.dropFirst(trialFlag + 1).first, let count = Int(raw), count > 0 else {
+                throw Failure(message: "--history-trials needs a positive count")
+            }
+            trials = count
+        }
+        var variants = Array(repeating: Omission.none, count: trials)
+        if arguments.contains("--history-ablation") { variants += [.grid, .rows] }
+        func runTrial(_ trial: Int, _ variant: Omission) throws {
+            var settings: SettingsModel!
+            var clock: TestClock!
+            defer { store = nil }
             omission = variant
+            let measureReview = variant == .none && arguments.contains("--history-day-review")
             let suffix = variant == .none ? "" : "-without-\(variant.rawValue)"
             let suite = "fc-selftest-history-performance-\(trial)"
             defer { MemoryDefaults.remove(named: suite) }
@@ -148,7 +156,6 @@ enum HistoryPerformance {
             let preferences = PersistenceStore(defaults: defaults)
             clock = TestClock(now.addingTimeInterval(-900))
             let trialClock = clock!
-            store = nil
             var archive: SessionArchive!
             var usage: AppUsageArchive!
             take("archive-load") {
@@ -163,7 +170,11 @@ enum HistoryPerformance {
                                            now: { trialClock.value })
                 _ = engine.start(workType: .deepWork, intent: "Live sample")
                 trialClock.value = now
-                store = SessionStore(engine: engine, schedulesTicker: false, now: { trialClock.value })
+                // Editing a fixture note must not change the next trial.
+                let metadata = measureReview
+                    ? SessionMetadataArchive(directory: directory.appendingPathComponent("review-\(trial)")) : nil
+                store = SessionStore(engine: engine, schedulesTicker: false, metadataArchive: metadata,
+                                     now: { trialClock.value })
                 let tracker = AppUsageTracker(archive: usage, ownBundleID: FocusConstants.bundleIdentifier,
                                               idle: .disabled, now: { trialClock.value })
                 tracker.appActivated(bundleID: "com.apple.TextEdit", name: "TextEdit")
@@ -181,8 +192,8 @@ enum HistoryPerformance {
                                   styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             defer { window.close() }
-            hoverLink = nil
-            take("open" + suffix) {
+            func openHistory() {
+                hoverLink = nil
                 let opening = begin("open.navigation")
                 navigation.open(tab: .review)
                 end("open.navigation", opening)
@@ -197,9 +208,27 @@ enum HistoryPerformance {
                 end("open.host", install)
                 if let content = window.contentView { settle(content) }
             }
+            take("open" + suffix, openHistory)
             try require((samples["open" + suffix]?.last?.work["tree.body", default: 0] ?? 0) > 0, "History did not render")
+            if trialFlag != nil, variant == .none {
+                let path = navigation.historyOpen
+                let summary = store.historySummary()
+                let grid = store.historyDayGrid()
+                guard let selected = path.last else { throw Failure(message: "missing initial History selection") }
+                navigation.revealHistory(target: selected.id, focus: .row(selected))
+                settle(window.contentView!)
+                window.orderOut(nil)
+                window.contentView = nil
+                navigation.open(tab: .story)
+                store.setReviewVisible(false)
+                take("reopen", openHistory)
+                try require(counts["tree.body", default: 0] > 0 && navigation.historyOpen == path
+                            && navigation.historyFocus == .row(selected) && store.historySummary() == summary
+                            && store.historyDayGrid() == grid, "reopening changed the History path, focus or figures")
+            }
             let host = window.contentView!
-            let target = calendar.date(byAdding: .day, value: -40 - trial, to: today)!
+            let offset = trialFlag == nil ? trial : trial % 3
+            let target = calendar.date(byAdding: .day, value: -40 - offset, to: today)!
             let path = HistoryTreeBuilder.path(to: target, top: store.historyTop(), calendar: calendar)
             for level in [HistoryLevel.month, .week, .day] {
                 guard let place = path.first(where: { $0.level == level }) else {
@@ -265,6 +294,62 @@ enum HistoryPerformance {
             store.setReviewVisible(false)
             window.orderOut(nil)
             window.contentView = nil
+            if measureReview, let id = records.last?.id {
+                try require(store.metadataArchive.saveNote("Sample note", for: id) == .saved,
+                            "could not prepare a fixture note")
+                try require(store.changeNextStep(.save("Check the sample"), for: id, expecting: nil) == .saved,
+                            "could not save a fixture step")
+                guard let step = store.sessionMetadata(for: id)?.nextStep else {
+                    throw Failure(message: "fixture step did not load")
+                }
+                take("day-review-open") {
+                    let review = NSHostingView(rootView: DailyReviewView(store: store, navigation: navigation, date: today))
+                    window.contentView = review
+                    window.makeKeyAndOrderFront(nil)
+                    settle(review)
+                }
+                try require(counts["dailyReview.snapshot", default: 0] > 0, "Day Review did not render")
+                let review = window.contentView!
+                let fields = editableFields(in: review)
+                let accomplishment = fields.first { $0.placeholderString == "Add an accomplishment" }
+                    ?? (fields.count == 1 ? fields.first : nil)
+                if let field = accomplishment, window.makeFirstResponder(field),
+                   let editor = window.firstResponder as? NSTextView {
+                    for letter in "Sample" {
+                        take("day-review-type", layout: review) {
+                            editor.insertText(String(letter), replacementRange: editor.selectedRange())
+                        }
+                    }
+                    try require(editor.string == "Sample", "typing did not reach the accomplishment editor")
+                } else {
+                    print("HISTORY \(months)m day-review-type skipped: field editor unavailable")
+                }
+                store.beginNoteEditing(for: id)
+                store.setNoteDraft("Revised sample note", for: id)
+                settle(review)
+                var saved = false
+                take("day-review-note", layout: review) { saved = store.saveNote(for: id) }
+                try require(saved, "could not save the fixture note")
+                take("day-review-complete", layout: review) {
+                    saved = store.changeNextStep(.complete, for: id, expecting: step) == .saved
+                }
+                try require(saved, "could not complete the fixture step")
+                var full: DailyReviewSnapshot!
+                take("day-review-full") { full = store.dailyReviewSnapshot(on: today) }
+                try require(counts["correction.recordLookup", default: 0] > 0, "no stretches to check for offers")
+                try require(full.notes.contains { $0.id == id && $0.text == "Revised sample note" }
+                            && full.completedSteps.contains { $0.recordID == id }, "review edits were not reflected")
+                take("day-review-visible") { _ = store.dailyReviewSnapshot(on: today, includingCorrectionOffers: false) }
+                try require(counts["correction.recordLookup", default: 0] == 0, "review looked up hidden offers")
+                window.orderOut(nil)
+                window.contentView = nil
+            }
+        }
+        // The command-line host has no application event loop to drain
+        // AppKit's autoreleased views and temporary archive objects for us.
+        // Release one trial before constructing the next pair of windows.
+        for (trial, variant) in variants.enumerated() {
+            try autoreleasepool { try runTrial(trial, variant) }
         }
     }
 
@@ -279,6 +364,12 @@ enum HistoryPerformance {
                 "\(key).ms=\(pair(readings.map { Double($0.elapsed[key, default: 0]) / 1e6 }))"
             }.joined(separator: " ")
             print("HISTORY \(months)m \(name) n=\(readings.count) wall=\(pair(readings.map(\.wall))) cpu=\(pair(readings.map(\.cpu))) \(work) \(timed)")
+            if readings.count >= 20 {
+                let rank = Int(ceil(Double(readings.count) * 0.95)) - 1
+                let wall = readings.map(\.wall).sorted()[rank]
+                let cpu = readings.map(\.cpu).sorted()[rank]
+                print(String(format: "HISTORY \(months)m \(name) p95 wall=%.2f cpu=%.2f", wall, cpu))
+            }
         }
     }
 
@@ -308,6 +399,12 @@ enum HistoryPerformance {
         let middle = sorted.count / 2
         let median = (sorted[(sorted.count - 1) / 2] + sorted[middle]) / 2
         return String(format: "%.2f/%.2f", median, sorted.last!)
+    }
+
+    @MainActor
+    private static func editableFields(in view: NSView) -> [NSTextField] {
+        if let field = view as? NSTextField, field.isEditable { return [field] }
+        return view.subviews.flatMap(editableFields(in:))
     }
 
     @MainActor

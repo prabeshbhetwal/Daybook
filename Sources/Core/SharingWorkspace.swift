@@ -156,6 +156,9 @@ enum SharingWorkspace {
         var notesBefore: [UUID: String]
         /// Sessions taken out because another Mac had removed them.
         var removed: [SessionRecord]? = nil
+        /// Only decisions this import changed. Older receipts still decode.
+        var settledConflicts: [String]? = nil
+        var priorRemovals: [RemovedSession]? = nil
     }
 
     struct Settings: Codable, Equatable {

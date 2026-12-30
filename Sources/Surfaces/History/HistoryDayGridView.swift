@@ -146,22 +146,14 @@ private struct HistoryGridMonth: View {
         let _ = HistoryPerformance.count("grid.month.body")
         #endif
         let lowering = spotlight ?? dimming(pointer: link.span, focus: link.focusedSpan)
-        let columns = (block.leadingBlanks + block.cells.count + 6) / 7
+        let days = HistoryGridDays(leadingBlanks: block.leadingBlanks, hitSize: hitSize)
         return VStack(alignment: .leading, spacing: Tokens.Space.xs) {
             monthName(block)
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(0..<columns, id: \.self) { column in
-                    VStack(spacing: 0) {
-                        ForEach(0..<7, id: \.self) { row in
-                            let index = column * 7 + row - block.leadingBlanks
-                            if block.cells.indices.contains(index) {
-                                dayCell(block.cells[index], lowering: lowering)
-                            } else {
-                                Color.clear.frame(width: hitSize, height: hitSize)
-                            }
-                        }
-                    }
-                }
+            days {
+                ForEach(block.cells, id: \.day) { cell in dayCell(cell, lowering: lowering) }
+            }
+            .overlay(alignment: .topLeading) {
+                HistoryGridOutlines(block: block, link: link, days: days, cellSize: cellSize, lowering: lowering)
             }
             // The outer half gaps lie outside the block, so nothing moves.
             .padding(-gap / 2)
@@ -172,11 +164,14 @@ private struct HistoryGridMonth: View {
                 link.span = block.month
             } else {
                 if link.span == block.month { link.span = nil }
-                if let day = link.day, block.month.contains(day) { link.day = nil }
+                if let day = link.day, block.month.holds(day) { link.day = nil }
             }
         }
         .onReceive(link.$span.combineLatest(link.$focusedSpan)
-            .map { dimming(pointer: $0.0, focus: $0.1) }.removeDuplicates()) { spotlight = $0 }
+            .map { dimming(pointer: $0.0, focus: $0.1) }.removeDuplicates()) { next in
+                // The initial publication usually matches the first drawing.
+                if next != (spotlight ?? lowering) { spotlight = next }
+            }
         .onChange(of: grid) { spotlight = dimming(pointer: link.span, focus: link.focusedSpan) }
         .onChange(of: focusedSpan) { spotlight = dimming(pointer: link.span, focus: link.focusedSpan) }
         .accessibilityElement(children: .ignore)
@@ -230,7 +225,6 @@ private struct HistoryGridMonth: View {
                     shape.strokeBorder(Tokens.Colour.line, lineWidth: 1) // zoom: fixed, a hairline
                 }
             }
-            HistoryGridOutline(cell: cell, link: link)
         }
         .frame(width: cellSize, height: cellSize)
         .opacity(dimmed ? 0.4 : 1)
@@ -278,28 +272,97 @@ private enum HistoryGridDimming: Equatable {
     }
 }
 
-/// Only the old and new cells need to change their outlines on a pointer move.
-private struct HistoryGridOutline: View {
-    let cell: HistoryGridCell
+/// Each button occupies one square, including half the gap on each side.
+/// Sizing a month needs no measurements of its buttons or placeholder views.
+struct HistoryGridDays: Layout {
+    let leadingBlanks: Int
+    let hitSize: CGFloat
+
+    func size(count: Int) -> CGSize {
+        CGSize(width: CGFloat((leadingBlanks + count + 6) / 7) * hitSize, height: hitSize * 7)
+    }
+
+    func origin(at index: Int) -> CGPoint {
+        let slot = leadingBlanks + index
+        return CGPoint(x: CGFloat(slot / 7) * hitSize, y: CGFloat(slot % 7) * hitSize)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        size(count: subviews.count)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let square = ProposedViewSize(width: hitSize, height: hitSize)
+        for index in subviews.indices {
+            let point = origin(at: index)
+            subviews[index].place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: square)
+        }
+    }
+}
+
+/// One pointer subscription per month. Only today and a pointed recorded day
+/// have strokes, and moving between days leaves the buttons alone.
+private struct HistoryGridOutlines: View {
+    let block: HistoryGridBlock
     let link: HistoryGridLink
-    @State private var hovered = false
+    let days: HistoryGridDays
+    let cellSize: CGFloat
+    let lowering: HistoryGridDimming
+    @State private var pointedDay: Date?
 
     var body: some View {
         #if DAYBOOK_VERIFICATION
-        let _ = HistoryPerformance.drawOutline(cell.day)
+        let _ = HistoryPerformance.count("grid.overlay.body")
         #endif
-        let ink: Color
-        if cell.isToday {
-            ink = hovered ? StoryStyle.focus : .primary
-        } else if hovered, cell.kind != .toCome {
-            ink = Color.primary.opacity(0.65)
-        } else {
-            ink = .clear
+        ZStack(alignment: .topLeading) {
+            if let today = block.cells.firstIndex(where: \.isToday) {
+                outline(at: today, ink: pointedDay == block.cells[today].day ? StoryStyle.focus : .primary)
+            }
+            if let pointedDay, let index = block.cells.firstIndex(where: { $0.day == pointedDay }),
+               !block.cells[index].isToday, block.cells[index].kind != .toCome {
+                outline(at: index, ink: .primary.opacity(0.65))
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onReceive(link.$day.map { day -> Date? in
+            guard let day, block.month.holds(day) else { return nil }
+            return day
+        }.removeDuplicates()) { day in
+            if day != pointedDay { pointedDay = day }
+        }
+    }
+
+    private func outline(at index: Int, ink: Color) -> some View {
+        let point = days.origin(at: index)
+        let day = block.cells[index].day
+        #if DAYBOOK_VERIFICATION
+        link.outlinedDays?.insert(day)
+        #endif
+        return HistoryGridOutline(day: day, ink: ink, cellSize: cellSize, dimmed: lowering.lowers(day))
+            .frame(width: days.hitSize, height: days.hitSize)
+            .padding(.leading, point.x)
+            .padding(.top, point.y)
+    }
+}
+
+private struct HistoryGridOutline: View {
+    let day: Date
+    let ink: Color
+    let cellSize: CGFloat
+    let dimmed: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        #if DAYBOOK_VERIFICATION
+        let _ = HistoryPerformance.count("grid.outline.body")
+        #endif
         return RoundedRectangle(cornerRadius: 3.zoomed, style: .continuous)
             .strokeBorder(ink, lineWidth: 1.5.zoomed)
-            .onReceive(link.$day.map { $0 == cell.day }.removeDuplicates()) { hovered = $0 }
-            .allowsHitTesting(false)
+            .frame(width: cellSize, height: cellSize)
+            .opacity(dimmed ? 0.4 : 1)
+            .animation(Tokens.Motion.animation(Tokens.Motion.hover, reduceMotion: reduceMotion), value: dimmed)
     }
 }
 
@@ -314,9 +377,9 @@ private struct HistoryGridReadout: View {
         #if DAYBOOK_VERIFICATION
         let _ = HistoryPerformance.count("grid.readout.body")
         #endif
-        let cells = grid.blocks.flatMap(\.cells)
-        let shown = pointedDay.flatMap { day in cells.first { $0.day == day } }
-            ?? cells.first(where: \.isToday) ?? cells.last
+        let shown = pointedDay.flatMap { day in
+            grid.blocks.first { $0.month.holds(day) }?.cells.first { $0.day == day }
+        } ?? grid.blocks.lazy.flatMap(\.cells).first(where: \.isToday) ?? grid.blocks.last?.cells.last
         Text(shown.map { HistoryGridWords.readout($0, calendar: calendar) } ?? "")
             .font(Tokens.Typography.body)
             .monospacedDigit()
@@ -332,26 +395,74 @@ private struct GridFlow: Layout {
     let spacing: CGFloat
     let mostPerRow: Int
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        frames(fitting: proposal.width, subviews).reduce(CGRect.zero) { $0.union($1) }.size
+    // Layout's default updateCache calls makeCache again when the children
+    // change, including a new label, font or zoom.
+    func makeCache(subviews: Subviews) -> HistoryGridFlowCache { HistoryGridFlowCache() }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout HistoryGridFlowCache) -> CGSize {
+        plan(fitting: proposal.width, subviews, cache: &cache).size
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (frame, subview) in zip(frames(fitting: bounds.width, subviews), subviews) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout HistoryGridFlowCache) {
+        let frames = plan(fitting: bounds.width, subviews, cache: &cache).frames
+        for (frame, subview) in zip(frames, subviews) {
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                           proposal: ProposedViewSize(frame.size))
         }
     }
 
-    private func frames(fitting width: CGFloat?, _ subviews: Subviews) -> [CGRect] {
+    private func plan(fitting width: CGFloat?, _ subviews: Subviews,
+                      cache: inout HistoryGridFlowCache) -> HistoryGridFlowCache.Plan {
+        cache.plan(fitting: width, spacing: spacing, mostPerRow: mostPerRow) {
+            subviews.map { $0.sizeThatFits(.unspecified) }
+        }
+    }
+}
+
+/// SwiftUI tries several widths before placing a flow. A child's natural
+/// size is independent of those proposals. Only the wrap points can change.
+struct HistoryGridFlowCache {
+    struct Plan {
+        let frames: [CGRect]
+        let size: CGSize
+    }
+
+    private var sizes: [CGSize]?
+    private var spacing: CGFloat?
+    private var mostPerRow: Int?
+    private var plans: [CGFloat: Plan] = [:]
+
+    mutating func plan(fitting width: CGFloat?, spacing: CGFloat, mostPerRow: Int,
+                       measure: () -> [CGSize]) -> Plan {
         #if DAYBOOK_VERIFICATION
         let measurement = HistoryPerformance.begin("grid.layout")
         defer { HistoryPerformance.end("grid.layout", measurement) }
         #endif
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        if self.spacing != spacing || self.mostPerRow != mostPerRow {
+            self.spacing = spacing
+            self.mostPerRow = mostPerRow
+            self.sizes = nil
+            plans.removeAll(keepingCapacity: true)
+        }
+        let width = width ?? .infinity
+        if let plan = plans[width] { return plan }
+        #if DAYBOOK_VERIFICATION
+        HistoryPerformance.count("grid.layout.build")
+        #endif
+        let sizes: [CGSize]
+        if let measured = self.sizes {
+            sizes = measured
+        } else {
+            #if DAYBOOK_VERIFICATION
+            let start = HistoryPerformance.begin("grid.measure")
+            defer { HistoryPerformance.end("grid.measure", start) }
+            #endif
+            sizes = measure()
+            self.sizes = sizes
+        }
         var frames: [CGRect] = []
         var y: CGFloat = 0
-        for row in HistoryDayGridView.rows(blockWidths: sizes.map(\.width), fitting: width ?? .infinity,
+        for row in HistoryDayGridView.rows(blockWidths: sizes.map(\.width), fitting: width,
                                            gap: spacing, mostPerRow: mostPerRow) {
             var x: CGFloat = 0
             for index in row {
@@ -361,6 +472,10 @@ private struct GridFlow: Layout {
             }
             y += (row.map { sizes[$0].height }.max() ?? 0) + spacing
         }
-        return frames
+        let plan = Plan(frames: frames, size: frames.reduce(CGRect.zero) { $0.union($1) }.size)
+        // Bound the cache while someone drags the window edge.
+        if plans.count >= 4 { plans.removeAll(keepingCapacity: true) }
+        plans[width] = plan
+        return plan
     }
 }

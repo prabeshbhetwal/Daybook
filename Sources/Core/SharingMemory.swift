@@ -9,17 +9,26 @@ final class SharingMemory {
     /// The newest of each are kept, which bounds the file and what a send carries.
     static let limit = 5_000
 
+    /// Cleanup must survive a newer import replacing the last Undo. Keep no
+    /// user text, and never evict unfinished cleanup at the sync history limit.
+    struct Cleanup: Codable, Equatable {
+        var id: UUID
+        var threadID: UUID
+        var removedAt: Date
+    }
+
     private struct Document: Codable, Equatable {
         var version = 1
         var removed: [SharingWorkspace.RemovedSession] = []
         var settled: [String] = []
+        var cleanup: [Cleanup]?
     }
 
     private let directory: URL
     private var fileURL: URL { directory.appendingPathComponent(Self.fileName) }
     private var document = Document()
     /// A file from a newer version, or one that could not be read or kept aside, is never written over.
-    private var isReadOnly = false
+    private(set) var isReadOnly = false
 
     init(directory: URL) {
         self.directory = directory
@@ -29,6 +38,7 @@ final class SharingMemory {
     var removed: [SharingWorkspace.RemovedSession] { document.removed }
     var removedIDs: Set<UUID> { Set(document.removed.map(\.id)) }
     var settled: Set<String> { Set(document.settled) }
+    var cleanup: [Cleanup] { document.cleanup ?? [] }
 
     /// Remembers sessions whose removal can no longer be undone. True once it is on disk, or when nothing
     /// needs it: no sync folder was ever chosen, so no other Mac has a copy to bring back.
@@ -50,10 +60,37 @@ final class SharingMemory {
         }
     }
 
-    /// The sessions are in the history again.
-    @discardableResult
-    func forget(_ ids: Set<UUID>) -> Bool {
-        change { document in document.removed.removeAll { ids.contains($0.id) } }
+    /// One replayable write for every decision made by Apply or Undo. A
+    /// refusal leaves the pending import in charge of retrying this change.
+    func apply(_ receipt: SharingWorkspace.UndoReceipt, reversing: Bool, cleanup: [Cleanup]) -> Bool {
+        guard !isReadOnly else { return false }
+        let removed = receipt.removed ?? []
+        let returned = Set((reversing ? removed : receipt.added).map(\.id))
+        let marks = reversing ? (receipt.priorRemovals ?? []) : removed.map {
+            SharingWorkspace.RemovedSession($0, removedAt: receipt.appliedAt)
+        }
+        let replacing = returned.union(marks.map(\.id))
+        let keys = receipt.settledConflicts ?? []
+        return change { document in
+            document.removed.removeAll { replacing.contains($0.id) }
+            document.removed.append(contentsOf: marks)
+            if reversing {
+                let undone = Set(keys)
+                document.settled.removeAll { undone.contains($0) }
+            } else {
+                var known = Set(document.settled)
+                document.settled.append(contentsOf: keys.filter { known.insert($0).inserted })
+            }
+            let remaining = reversing ? cleanup.filter { !returned.contains($0.id) } : cleanup
+            document.cleanup = remaining.isEmpty ? nil : remaining
+        }
+    }
+
+    func finishCleanup(_ ids: Set<UUID>) -> Bool {
+        change { document in
+            document.cleanup?.removeAll { ids.contains($0.id) }
+            if document.cleanup?.isEmpty == true { document.cleanup = nil }
+        }
     }
 
     @discardableResult
@@ -105,8 +142,10 @@ final class SharingMemory {
             document = whole
             return
         }
+        let cleanup = SalvagedList<Cleanup>("cleanup", in: data).records
         let readable = Document(removed: SalvagedList<SharingWorkspace.RemovedSession>("removed", in: data).records,
-                                settled: SalvagedList<String>("settled", in: data).records)
+                                settled: SalvagedList<String>("settled", in: data).records,
+                                cleanup: cleanup.isEmpty ? nil : cleanup)
         document = readable
         let failure = UnreadableFile.recover(fileURL, prefix: Self.setAsidePrefix, at: Date()) {
             write(readable) ? nil : "It could not be saved."

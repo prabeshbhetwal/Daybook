@@ -34,7 +34,11 @@ final class SessionEngine {
 
     // MARK: - State
 
-    var state: SessionState = .idle
+    var state: SessionState = .idle {
+        didSet {
+            if state != .paused(reason: .manual) { automaticPauseDeadline = nil }
+        }
+    }
     var sessionStartDate: Date
     var totalPausedDuration: TimeInterval = 0
     var pausedSpans: [DateInterval] = []
@@ -70,6 +74,14 @@ final class SessionEngine {
     var currentAppBundleID: String?
 
     var pauseStartDate: Date?
+    var automaticPauseDeadline: Date?
+    /// A user can pause a session the app started. Its origin alone never
+    /// authorises the detector to resume it or end it.
+    var automaticPause: AutomaticPause? {
+        guard state == .paused(reason: .manual), activeIsAuto, activeProvenance.origin != .rule,
+              let cutoff = pauseStartDate, let deadline = automaticPauseDeadline else { return nil }
+        return AutomaticPause(cutoff: cutoff, deadline: deadline)
+    }
     /// The timed break the person started and has not ended, whether it
     /// paused a session (`.paused(.onBreak)`) or began with none running
     /// (`.idle`). Only `SessionEngine+Break` sets it.
@@ -173,8 +185,8 @@ final class SessionEngine {
 
     let now: () -> Date
     let ownBundleID: String?
-    /// Disabled in the self-test so no work items outlive the process.
-    let schedulesDwell: Bool
+    /// Checks can capture the same cancellable item the main queue would run.
+    let schedulesDwell: ((TimeInterval, DispatchWorkItem) -> Void)?
 
     /// The intent typed for the running session. May be empty — an empty intent
     /// never blocks a start.
@@ -199,6 +211,7 @@ final class SessionEngine {
     /// had noted, so neither its record nor the saved state names one.
     func forgetApps() {
         activeDetectedApp = nil
+        departureApp = nil
         agentAppsSeenAt = [:]
         agentSpans = agentSpans?.map { span in
             var span = span
@@ -233,6 +246,9 @@ final class SessionEngine {
          archive: SessionArchive? = nil,
          ownBundleID: String? = Bundle.main.bundleIdentifier,
          schedulesDwell: Bool = true,
+         enqueueDwell: @escaping (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
+             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+         },
          correctionWriteOverride: (() -> String?)? = nil,
          now: @escaping () -> Date = Date.init) {
         self.store = store
@@ -241,7 +257,7 @@ final class SessionEngine {
                                               writeOverride: correctionWriteOverride, now: now())
         self.categories = CategoryManager(store: store)
         self.ownBundleID = ownBundleID
-        self.schedulesDwell = schedulesDwell
+        self.schedulesDwell = schedulesDwell ? enqueueDwell : nil
         self.now = now
         self.sessionStartDate = now()
         self.archive.capacityRetirementHandler = { [weak self] record in

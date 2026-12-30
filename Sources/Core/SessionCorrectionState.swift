@@ -47,6 +47,9 @@ struct SessionStoreCorrectionState: Codable, Identifiable, Equatable {
     /// whole records it holds and their notes are erased. Not `madeAt`: a removal's notice stands where the
     /// session stood. Nil on every other correction, and on older journals until the first launch dates it.
     var removedAt: Date? = nil
+    /// A name that spelled the destination category was cleared in the same
+    /// edit. Older journals carry ordinary, single-field corrections.
+    var clearedCategoryName: Bool? = nil
 
     /// How long a removed session can be brought back.
     static let removalUndoPeriod: TimeInterval = 7 * 86_400

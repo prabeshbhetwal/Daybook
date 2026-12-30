@@ -4,6 +4,7 @@ enum StoryAgentTimelineChecks: CheckSuite {
     static let tests: [(String, () -> [String])] = [
         ("Session strips join both sources and keep the person's time out of a hand-off", participation),
         ("Connected runs split at session and day boundaries, and joined rows count only recorded time", outsideRuns),
+        ("Consecutive Claude Code runs share a Coding card without absorbing gaps or other events", codingCard),
         ("Waiting and uncertain agent work keep their place without a guessed duration", unknownEnds),
         ("Today reuses the agent projection through clock ticks and finished days refresh on agent evidence", projectionCache),
         ("Nearby tools share a row and only confirmed working intervals add to its length", mixedTools),
@@ -58,6 +59,35 @@ enum StoryAgentTimelineChecks: CheckSuite {
                "Close runs merge without crossing the session and without filling gaps, got \(outside.map(\.ranges))", &problems)
         expect(outside.compactMap(\.duration) == [65, 150],
                "Day-clipped, overlapping and adjacent work only contributes its union, got \(outside.compactMap(\.duration))", &problems)
+        return problems
+    }
+
+    private static func codingCard() -> [String] {
+        var problems: [String] = []
+        let activities = [work(0, 60), work(30, 90), work(900, 944), work(2_000, 2_060)]
+        let groups = AgentTimeline.day(in: interval(0, 3_000), sessions: [], activity: activities).outside
+        let items = groups.reversed().map { StoryTimelineItem.moment(.agent($0)) }
+        let folded = items.groupingCodingRuns()
+        guard items.count == 3, folded.count == 1, case .moment(.agent(let card)) = folded[0] else {
+            return ["Expected three separated Claude Code rows to produce one card"]
+        }
+        expect(card.storyPurpose == .coding && card.duration == 194
+               && card.ranges == [interval(0, 90), interval(900, 944), interval(2_000, 2_060)],
+               "The card should show Coding and just the observed ranges, got \(card)", &problems)
+        expect(DayStory.expandableIDs(in: folded) == [card.id],
+               "Expand All should reach the combined card once", &problems)
+        let wait = AgentTimeline.Activity(tool: .init(adapterID: "claude-code"), kind: .waiting(.approval),
+                                          start: at(500), end: at(520))
+        let unknown = AgentTimeline.Activity(tool: wait.tool, kind: .working, start: at(500), end: nil)
+        for activity in [wait, unknown, work(500, 520, tool: "custom"), work(500, 520, tool: "cursor")] {
+            let separate = AgentTimeline.Group(runs: AgentTimeline.runs([activity]))
+            let split = [items[1], .moment(.agent(separate)), items[2]].groupingCodingRuns()
+            expect(split.count == 3 && (separate.storyPurpose == .coding) == (activity.tool == wait.tool),
+                   "A wait, uncertain start or different tool should keep its own row", &problems)
+        }
+        let app = StoryTimelineItem.moment(.appUse(interval(500, 520), seconds: 20))
+        expect([items[1], app, items[2]].groupingCodingRuns().count == 3,
+               "Folding crossed an intervening app row", &problems)
         return problems
     }
 
@@ -189,6 +219,24 @@ enum StoryAgentTimelineChecks: CheckSuite {
             expect(cleared.chronology.isEmpty && store.historyTop().firstDay == today,
                    "Clearing agent evidence removes its cached row and day, got \(cleared.chronology.count) rows", &problems)
             expect(store.mastheadRibbon(for: cleared) == nil, "Cleared work should leave no ribbon", &problems)
+            let claude = AgentSessionKey(adapterID: "claude-code", provider: "claude", mode: .unknown,
+                                         sourceInstance: "test", sessionID: "coding")
+            let spans = [workSpan, DateInterval(start: workSpan.end.addingTimeInterval(900), duration: 60)]
+            do {
+                for span in spans {
+                    try archive.append(AgentActivityInterval(sessionKey: claude, providerDisplayName: "Claude Code",
+                        adapterID: "claude-code", kind: .working, certainty: .confirmed,
+                        start: span.start, end: span.end, workspace: nil))
+                }
+                let coding = store.storyDayProjection(on: yesterday, calendar: calendar)
+                let pieces = store.mastheadRibbon(for: coding)?.segments.filter { $0.kind == .agent } ?? []
+                expect(coding.chronology.count == 1 && pieces.map(\.span) == spans
+                       && pieces.allSatisfy { $0.target == coding.chronology.first?.id }
+                       && coding.focused == before.focused && coding.goalCredit == before.goalCredit
+                       && coding.tracked == before.tracked && coding.focusSessionCount == before.focusSessionCount,
+                       "Both ribbon marks should open one Coding card without changing the day's totals", &problems)
+                _ = try archive.clearAll()
+            } catch { return problems + ["Could not check the Coding card: \(error)"] }
             do {
                 try archive.append(AgentActivityInterval(sessionKey: key, providerDisplayName: "Codex",
                     adapterID: "codex-cli", kind: .waiting(.approval), certainty: .confirmed,
@@ -276,6 +324,38 @@ enum StoryAgentTimelineChecks: CheckSuite {
         let before = gaps(with: []), after = gaps(with: groups)
         expect(before == [interval(200, 900)] && after == before,
                "The same Mac recording has one gap regardless of agent activity, got \(before) and \(after)", &problems)
+        let first = interval(200, 400), last = interval(500, 900)
+        let tool = AgentTimeline.Tool(adapterID: "claude-code")
+        let evidence = AgentTimeline.groups(AgentTimeline.runs([
+            // Clip to 40s and 30s, with 20s shared. Summing would display 1m.
+            work(180, 240), work(220, 250, tool: "cursor"), work(400, 480), work(800, 960),
+            .init(tool: tool, kind: .waiting(.approval), start: at(260), end: at(390)),
+            .init(tool: tool, kind: .working, start: at(730), end: nil)
+        ]))
+        let notes = SessionStore.gapAgentNotes(in: [.moment(.unrecorded(last)), .moment(.unrecorded(first))],
+                                               outside: evidence)
+        expect(notes[first] == "Agents worked for 50s during this gap."
+               && notes[last] == "Claude Code worked for 1m during this gap.",
+               "Count only the union inside each fragment, excluding waits and unknown ends, got \(notes)", &problems)
+        expect(StoryGapReason.unknown.macActivityTitle == "No Mac activity recorded"
+               && StoryGapReason.recordingStopped.macActivityTitle == StoryGapReason.unknown.macActivityTitle
+               && StoryGapReason.locked.macActivityTitle == "Mac locked",
+               "Name Mac coverage without hiding the cause of a known lock", &problems)
+        MainActor.assumeIsolated {
+            let store = FixtureFactory.storyAgentTimelineStore()
+            defer { FixtureFactory.cleanUp() }
+            let projection = store.storyDayProjection(on: store.now())
+            let review = store.dailyReviewSnapshot(on: projection.date, includingCorrectionOffers: false)
+            let facts = store.storyMeasurementFacts(for: projection).joined(separator: " ")
+            expect(projection.gapAgentNotes.values.contains("Claude Code worked for 7m during this gap."),
+                   "The grouped Claude Code runs should explain seven minutes, got \(projection.gapAgentNotes)", &problems)
+            expect(facts.contains("You alone \(Tokens.preciseDuration(review.agents.yours - review.agents.together))")
+                   && facts.contains("Both at once \(Tokens.preciseDuration(review.agents.together))")
+                   && facts.contains("Agents alone \(Tokens.preciseDuration(review.agents.agents - review.agents.together))")
+                   && facts.contains("26m of recorded app use") && facts.contains("10m outside focus sessions")
+                   && projection.tracked == 36 * 60 && projection.goalCredit == 26 * 60,
+                   "Explain the two totals and the Day Review split without adding agent credit, got \(facts)", &problems)
+        }
         return problems
     }
 

@@ -245,8 +245,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let score = scorer.score(segments: usageSnapshot.sessions, activity: density.activity, window: window,
                                  endOrdered: usageSnapshot.isEndOrdered)
 
-        // Rebuilt each pass so a break length or start wait changed in settings
-        // takes effect rather than being frozen at whatever it was on first use.
+        // Read the current allowance for the next pause. A pause already in
+        // progress keeps the deadline it was given.
         detector.autoSessionPauseLimit = engine.store.autoSessionPauseLimit
         detector.startDwell = engine.store.autoStartDwell
         // Learned per app: sessions the user keeps make the app quicker to
@@ -280,13 +280,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                 activity: density.activity, learner: learner, holdQualifyingRun: store.isAgentActivelyWorking)
             apply(decision)
         } else if mayEvaluate && (engine.state == .idle || engine.activeProvenance.origin != .rule) {
-            // `state != .idle` rather than `state.isRunning`: a session the
-            // detector paused is still its session, and reporting it as gone
-            // would make the detector discard the pause it is timing.
+            // A paused session is still open. Only a pause the detector
+            // owns can qualify for an automatic resume or timeout.
             var decisionScore = score
             // A start or a resume is decided on the current stretch of work
             // alone; the app before it would dilute it for ten minutes.
-            let resuming = engine.activeIsAuto && engine.state == .paused(reason: .manual)
+            let resuming = engine.automaticPause != nil
             if engine.state == .idle || resuming {
                 decisionScore = scorer.startScore(
                     segments: usageSnapshot.sessions, activity: density.activity, at: moment,
@@ -301,6 +300,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                                              sessionRunning: engine.state != .idle,
                                              sessionWasAutoStarted: engine.activeIsAuto,
                                              enginePaused: engine.state.isPaused,
+                                             automaticPause: engine.automaticPause,
                                              holdQualifyingRun: working,
                                              agentKeepsRunning: working && engine.store.agentQuietPolicy.keepsSessionRunning)
             apply(decision)
@@ -483,18 +483,15 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                      symbolName: "play.circle.fill",
                      undo: { [weak self] in self?.store.undoAutoSession() })
             haptics.play(.notice)
-        case .pause(let stopped, let because):
-            store.pauseAutomatically(from: stopped)
+        case .pause(let pause, let because):
+            store.pauseAutomatically(pause)
             Diagnostics.log("auto-paused: \(because)", level: .info)
         case .resume(let began):
             store.resumeAutomatically(from: began)
         case .end(let stopped, let because):
-            // The pause can be later than the work: a Resume pressed in
-            // between is where it began again.
-            let at = max(stopped, engine.currentNonCountingStart ?? stopped)
-            // A refused save leaves the session running: neither kept nor
-            // over yet, so the learner and the detector hear nothing.
-            guard store.stopAutomatically(endingAt: at) else {
+            // The engine already clamped the cutoff when accepting the pause.
+            // A refused save keeps the same pause for the next observation.
+            guard store.stopAutomatically(endingAt: stopped) else {
                 Diagnostics.log("auto-end refused: \(because)", level: .info)
                 return
             }
@@ -1271,8 +1268,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // The beat in progress is written, not dropped with up to 29 seconds.
         store.endBeatRecording(at: store.now())
         store.heartbeatPomodoro()
-        engine.leaveOutTripUnderWay()
-        engine.persist()
+        Self.checkpointBeforeQuit(engine)
         tracker.suspend()
         agentActivity.shutdown()
         monitor.stop()
@@ -1508,6 +1504,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             engine, awayAtLaunch: screenLocked || displayAsleep)
     }
 
+    /// Save the last observed work and any pending automatic pause together.
+    static func checkpointBeforeQuit(_ engine: SessionEngine) {
+        engine.leaveOutTripUnderWay()
+        engine.persist()
+    }
+
     /// Cold-launch restoration boundary. Implemented separately from monitor
     /// wiring so tests can prove ordering without constructing application UI.
     @discardableResult
@@ -1611,11 +1613,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         monitor.onMachineEvent = { [weak self] in self?.machineEvents.record($0) }
         monitor.onWillPowerOff = { [weak self] in
-            self?.powerOffAnnouncedAt = Date()
-            self?.store.heartbeatPomodoro()
-            self?.engine.leaveOutTripUnderWay()
-            self?.engine.persist()
-            self?.tracker.suspend()
+            guard let self else { return }
+            self.powerOffAnnouncedAt = Date()
+            self.store.heartbeatPomodoro()
+            Self.checkpointBeforeQuit(self.engine)
+            self.tracker.suspend()
         }
 
     }
