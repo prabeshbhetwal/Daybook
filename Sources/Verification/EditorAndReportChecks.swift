@@ -51,15 +51,16 @@ enum EditorAndReportChecks: CheckSuite {
             let closed = drawn(ActivityRulesView(model: model))
             let drafts = SettingsDrafts.of(model)
             drafts.rule.beginNew()
-            drafts.rule.name = "Half-written rule"
-            let open = drawn(ActivityRulesView(model: model))
+            let name = "Half-written rule"
+            drafts.rule.name = name
+            let open = drawn(ActivityRulesView(model: model), expecting: name)
             // Settings replaces the page when the reader moves to another and
             // back: a new view over the same model.
-            let returned = drawn(ActivityRulesView(model: model))
-            expect(open.height > closed.height + 40,
-                   "the rule form was not drawn from the draft: \(closed) closed, \(open) with a draft", &problems)
-            expect(returned == open, "the rebuilt page lost the draft: \(open) before, \(returned) after", &problems)
-            expect(drafts.rule.name == "Half-written rule" && drafts.rule.isNew,
+            let returned = drawn(ActivityRulesView(model: model), expecting: name)
+            checkDraft(name, closed: closed, open: open, returned: returned, &problems)
+            expect(open.scrollRegions > closed.scrollRegions,
+                   "the rule form lost its app picker: \(closed) closed, \(open) open", &problems)
+            expect(drafts.rule.name == name && drafts.rule.isNew,
                    "the draft's text changed: \(drafts.rule.name)", &problems)
             expect(SettingsDrafts.of(other).rule.selectedID == nil,
                    "a second settings model shared the first one's draft", &problems)
@@ -75,18 +76,12 @@ enum EditorAndReportChecks: CheckSuite {
             let closed = drawn(CategoriesView(model: model))
             let drafts = SettingsDrafts.of(model)
             drafts.category.beginNew()
-            drafts.category.name = "Half-made category"
-            // The form's first offscreen layout can come out a few points
-            // taller on some Macs (seen on CI: 815pt, then 799pt) before its
-            // switches settle; measure from a settled layout.
-            _ = drawn(CategoriesView(model: model))
-            let open = drawn(CategoriesView(model: model))
-            let returned = drawn(CategoriesView(model: model))
-            expect(open.height > closed.height + 40,
-                   "the category form was not drawn from the draft: \(closed) closed, \(open) with a draft",
-                   &problems)
-            expect(returned == open, "the rebuilt page lost the draft: \(open) before, \(returned) after", &problems)
-            expect(drafts.category.name == "Half-made category",
+            let name = "Half-made category"
+            drafts.category.name = name
+            let open = drawn(CategoriesView(model: model), expecting: name)
+            let returned = drawn(CategoriesView(model: model), expecting: name)
+            checkDraft(name, closed: closed, open: open, returned: returned, &problems)
+            expect(drafts.category.name == name,
                    "the draft's text changed: \(drafts.category.name)", &problems)
             return problems
         }
@@ -105,28 +100,61 @@ enum EditorAndReportChecks: CheckSuite {
                 (0..<40).map { InstalledApplication(bundleID: "com.example.app\($0)",
                                                     name: "Application \($0)", url: nil) }
             }, discoverSpotlight: { [] }, observed: { [] })
+            apps.refreshNow()
             return SettingsModel(store: store, isTrackingEnabled: true, onChange: {},
                                  onTrackingChanged: { _ in }, installedAppCatalog: apps)
         }
         return (model(), model(), { defaults.removePersistentDomain(forName: suite) })
     }
 
-    private struct Drawn: Equatable, CustomStringConvertible {
+    private struct Drawn: CustomStringConvertible {
         let height: Int
         let scrollRegions: Int
-        var description: String { "\(height)pt, \(scrollRegions) scroll regions" }
+        let editableValues: [String]
+        var description: String { "\(height)pt, \(scrollRegions) scroll regions, fields \(editableValues)" }
     }
 
-    /// A page opened at a reading width and released, as Settings does: how
-    /// tall it came out, and how many scroll regions it holds.
-    @MainActor private static func drawn(_ page: some View) -> Drawn {
+    /// The app picker can grow from 120 to 220 points as its rows appear.
+    /// Check the actual field on both visits, even when the page reflows.
+    private static func checkDraft(_ name: String, closed: Drawn, open: Drawn, returned: Drawn,
+                                   _ problems: inout [String]) {
+        for (visit, page) in [("first", open), ("return", returned)] {
+            expect(page.height > closed.height + 40 && page.editableValues.contains(name),
+                   "\(visit) visit should show an editable '\(name)': \(closed) closed, \(page) open", &problems)
+        }
+        expect(returned.scrollRegions == open.scrollRegions,
+               "the rebuilt page changed scroll regions: \(open) before, \(returned) after", &problems)
+    }
+
+    @MainActor private static func drawn(_ page: some View, expecting name: String? = nil) -> Drawn {
+        @MainActor func editableValues(in view: NSView) -> [String] {
+            if view.isHidden { return [] }
+            if let field = view as? NSTextField, field.isEditable, !field.bounds.isEmpty {
+                return [field.stringValue]
+            }
+            return view.subviews.flatMap(editableValues(in:))
+        }
         let host = NSHostingView(rootView: page.frame(width: 680))
-        host.frame = NSRect(x: 0, y: 0, width: 680, height: 900)
-        host.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 680, height: 900),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+            window.close()
+        }
+        if let name {
+            InstalledAppCatalog.turnRunLoop(until: {
+                host.layoutSubtreeIfNeeded()
+                return editableValues(in: host).contains(name)
+            }, timeout: 2)
+        }
         host.layoutSubtreeIfNeeded()
         return Drawn(height: Int(host.fittingSize.height),
-                     scrollRegions: ActivityRuleChecks.descendantCount(NSScrollView.self, in: host))
+                     scrollRegions: ActivityRuleChecks.descendantCount(NSScrollView.self, in: host),
+                     editableValues: editableValues(in: host))
     }
 
     // MARK: Session report
