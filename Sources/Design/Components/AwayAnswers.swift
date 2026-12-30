@@ -9,7 +9,11 @@ final class AwayAnswerNSButton: NSButton {
     var onPressChange: ((Bool) -> Void)?
     private var hoverArea: NSTrackingArea?
 
-    override var acceptsFirstResponder: Bool { true }
+    // AppKit asks separately whether Tab can visit a control. A button
+    // that accepts direct focus can still be skipped with Keyboard
+    // Navigation off. Keep all visible, enabled answers in the key loop.
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -31,9 +35,7 @@ final class AwayAnswerNSButton: NSButton {
         onHoverChange?(false)
     }
 
-    /// Accepting first responder unconditionally lets Tab reach an answer
-    /// without Full Keyboard Access; it also means a click focuses it. The
-    /// ring is for keyboard-arrived focus only, as with the scope control.
+    /// Show the ring for keyboard focus only, as with the scope control.
     override func mouseDown(with event: NSEvent) {
         focusRingType = .none
         onPressChange?(true)

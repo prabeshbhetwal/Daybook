@@ -77,9 +77,12 @@ enum ToolbarTitleFitChecks: CheckSuite {
                     expect(task.width + 1 >= nameWidth && detail.width + 1 >= categoryWidth,
                            "\(label) expected at least \(nameWidth) and \(categoryWidth), got \(task) and \(detail)", &problems)
                     expect(clock.maxX <= task.minX && max(task.maxX, detail.maxX) <= primary.minX
-                           && primary.maxX <= stop.minX && stop.maxX <= size.width
-                           && min(primary.height, stop.height) >= AccessibilityMetrics.minimumTargetSize,
+                           && primary.maxX <= stop.minX && stop.maxX <= size.width,
                            "\(label) clipped or overlapped its clock, text or primary controls, got \(frames)", &problems)
+                    let minimum = AccessibilityMetrics.minimumTargetSize
+                    expect(min(primary.height, stop.height) >= minimum,
+                           "\(label) needs at least \(minimum)pt targets, got primary \(primary.height)pt and Stop \(stop.height)pt",
+                           &problems)
                     if (state == .automatic || name == longTask) && width == 980 {
                         expect(frames[.more] != nil, "\(label) did not make room with More, got \(frames)", &problems)
                     }

@@ -1241,9 +1241,11 @@ struct FocusActionLabel: View {
             .lineLimit(1)
             .modifier(FixedOrScaled(fillsWidth: fillsWidth))
             .padding(.horizontal, horizontalPadding)
+            // Align the minimum to a whole point so a 1× display cannot
+            // round the two edges inward (44.8pt became 44pt at 160%).
             .frame(minWidth: iconOnly ? AccessibilityMetrics.minimumTargetSize : nil,
                    maxWidth: fillsWidth ? .infinity : nil,
-                   minHeight: AccessibilityMetrics.minimumTargetSize)
+                   minHeight: AccessibilityMetrics.minimumTargetSize.rounded(.up))
             .background(prominent ? AnyShapeStyle(Tokens.Colour.focus)
                                   : AnyShapeStyle(Tokens.Colour.elevated),
                         in: RoundedRectangle(cornerRadius: Tokens.Radius.nested,
