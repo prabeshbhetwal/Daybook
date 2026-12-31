@@ -139,7 +139,6 @@ enum HistoryPeriodFactsChecks: CheckSuite {
 
     private static func silentEvidenceReload() -> [String] {
         fixture { f, problems in
-            guard mainQueueReady(&problems) else { return }
             let directory = SelfTest.scratchDirectory()
             let beats = BeatArchive(directory: directory, calendar: f.calendar)
             let store = SessionStore(engine: f.engine, schedulesTicker: false,
@@ -156,6 +155,8 @@ enum HistoryPeriodFactsChecks: CheckSuite {
             func previousKey() -> InsightReadingKey {
                 store.insightCacheKey(scope: .month, anchor: previous, limit: 1, calendar: store.periodCalendar)
             }
+            // Creating the second store and applying goals can enqueue observer work.
+            guard mainQueueReady(&problems) else { return }
             let closed = previousKey()
             let original = key()
             var appended = false

@@ -17,7 +17,10 @@ extension CheckSuite {
     /// so that work does not consume the operation's own timeout.
     @MainActor static func mainQueueReady(_ problems: inout [String]) -> Bool {
         var ready = false
-        DispatchQueue.main.async { ready = true }
+        // A queued observer can post a follow-up behind the first marker.
+        DispatchQueue.main.async {
+            DispatchQueue.main.async { ready = true }
+        }
         guard InstalledAppCatalog.turnRunLoop(until: { ready }, timeout: 30) else {
             problems.append("the main queue did not deliver the fixture's readiness marker within 30 seconds")
             return false

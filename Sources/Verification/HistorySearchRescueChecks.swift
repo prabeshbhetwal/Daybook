@@ -237,6 +237,7 @@ enum HistorySearchRescueChecks: CheckSuite {
                 return (["last week"], [])
             }
             f.store.setHistoryQuery("zzzz")
+            guard mainQueueReady(&problems) else { return }
             rescue.rescue(undoManager: nil)
             expect(rescue.isRescuing, "a rescue was not under way", &problems)
             let ended = InstalledAppCatalog.turnRunLoop(until: { !rescue.isRescuing }, timeout: 5)
