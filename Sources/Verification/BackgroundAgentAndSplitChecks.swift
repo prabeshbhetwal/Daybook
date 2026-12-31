@@ -13,6 +13,7 @@ enum BackgroundAgentAndSplitChecks: CheckSuite {
              lockedAndIdleAgentPingsRecordedAndNamed),
             ("Cascading splits show only the undoable split at its cut moment and refuse out-of-order Undo cleanly",
              cascadingSplitNoticesAndUndo),
+            ("A midnight split shows its receipt and Undo on the tail's day", midnightSplitNotice),
             ("Uncertain working intervals never inflate per-workspace confirmed working totals",
              uncertainWorkExcludedFromWorkspaceTotals),
         ]
@@ -214,6 +215,37 @@ enum BackgroundAgentAndSplitChecks: CheckSuite {
         }
     }
 
+    private static func midnightSplitNotice() -> [String] {
+        MainActor.assumeIsolated {
+            var problems: [String] = []
+            let rig = SplitStoreChecks.rig()
+            defer { MemoryDefaults.remove(named: rig.suite) }
+            let store = rig.store
+            let calendar = Calendar.current
+            let cut = calendar.startOfDay(for: rig.clock.value)
+            let record = SessionRecord(name: "Night shift", workType: .deepWork,
+                                       start: cut.addingTimeInterval(-1_800), end: cut.addingTimeInterval(1_800),
+                                       workSeconds: 3_600, threadID: UUID(),
+                                       isAuto: false, pausedSpans: [], origin: .manual, categorySource: .user)
+            SplitStoreChecks.seed(rig, [record])
+            guard store.splitSession(recordID: record.id, at: cut, tail: SplitStoreChecks.choice()),
+                  let splitID = store.lastCorrection?.id else { return ["the midnight split was refused"] }
+            let headDay = store.storyTimelineItems(on: record.start, calendar: calendar)
+            let tailDay = store.storyTimelineItems(on: cut, calendar: calendar)
+            func splitDates(_ items: [StoryTimelineItem]) -> [Date] {
+                items.compactMap { item in
+                    guard case .correction(let id, _, let range) = item, id == splitID else { return nil }
+                    return range.start
+                }
+            }
+            expect(splitDates(headDay).isEmpty && splitDates(tailDay) == [cut],
+                   "the split receipt should appear once, at the start of the tail's day", &problems)
+            expect(store.undoCorrection(expectedID: splitID) && store.engine.archive.records == [record],
+                   "Undo from the midnight receipt should restore the original session", &problems)
+            return problems
+        }
+    }
+
     #if !MAS_BUILD
     private static func t3MultiProjectSQLiteRead() -> [String] {
         var problems: [String] = []
@@ -382,6 +414,9 @@ enum BackgroundAgentAndSplitChecks: CheckSuite {
                    "Settings status should report '2 working', got \(model.plainStatusText(for: AgentAdapterRegistry.t3CodeID, at: clock.value))",
                    &problems)
 
+            // Legacy signals arriving during this run must not open a second tool.
+            store.lastAgentPing = clock.value
+
             // Advance 10m with periodic 5s confirmations; verify 5m checkpoint wrote to archive!
             for step in 1...120 {
                 clock.advance(5)
@@ -398,9 +433,12 @@ enum BackgroundAgentAndSplitChecks: CheckSuite {
                 } else {
                     model.applyT3Snapshot(.active([daybookTurn, apiTurn]), at: clock.value)
                 }
+                store.lastAgentPing = clock.value
             }
             let archivedMidRun = model.archive.intervals(in: DateInterval(start: lockAt, end: clock.value))
             expect(!archivedMidRun.isEmpty, "long T3 run should checkpoint to archive before completion", &problems)
+            expect(!archivedMidRun.contains { $0.adapterID == AgentActivityModel.pingAdapterID },
+                   "legacy pings during a fresh T3 run should not archive a second tool", &problems)
 
             // At 8:30 pm api finishes, daybook keeps running until 8:40 pm.
             for _ in 1...120 {
@@ -554,7 +592,10 @@ enum BackgroundAgentAndSplitChecks: CheckSuite {
                 clock.advance(15)
                 model.applyT3Snapshot(.active([turn]), at: clock.value)
             }
+            store.lastAgentPing = clock.value
             model.applyT3Snapshot(.idle, at: clock.value)
+            store.runTick()
+            expect(!model.hasOpenOutsideAgentWork, "a suppressed ping should stay closed after T3 becomes idle", &problems)
             SelfTest.expectClose(model.accounting(on: clock.value).agentWorkingSeconds, 45,
                                  "only post-clear 45s should survive after idle, got \(model.accounting(on: clock.value).agentWorkingSeconds)",
                                  &problems)

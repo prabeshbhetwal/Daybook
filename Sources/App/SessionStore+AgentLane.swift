@@ -84,8 +84,10 @@ extension SessionStore {
             lastAlongsidePing = ping
         }
         if !machineSleeping, !engine.isHandedOff,
-           engine.state != .running || screenLocked || !readDisplayAwake() {
-            agentActivity?.noteWorkOutsideSession(ping: ping, t3Working: false, recording: true, at: ping)
+           engine.state != .running || screenLocked || !readDisplayAwake(),
+           let model = agentActivity {
+            model.noteWorkOutsideSession(ping: ping, t3Working: model.hasFreshT3Work(at: ping),
+                                         recording: true, at: ping)
             updateTicker()
         }
     }

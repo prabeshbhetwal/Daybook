@@ -331,10 +331,15 @@ extension SessionStore {
                 }
                 continue
             }
-            // A restructure whose written records were since rewritten or split
-            // again cannot be undone until the later change is undone first.
-            if correction.restructure == .split, let added = correction.addedRecords,
-               !added.allSatisfy({ engine.archive.records.contains($0) }) {
+            if correction.restructure == .split {
+                // The cut belongs to the tail's day, which can start just as
+                // the head ends. A later edit may make this split unsafe to undo.
+                guard let cut = correction.noticeDate, day.holds(cut),
+                      let added = correction.addedRecords,
+                      added.allSatisfy({ engine.archive.records.contains($0) }),
+                      presentedThreads.insert(correction.threadID).inserted else { continue }
+                notices.append(.correction(correction.id, correction.restructureTitle,
+                                           DateInterval(start: cut, duration: 0)))
                 continue
             }
             guard presentedThreads.insert(correction.threadID).inserted else { continue }
@@ -382,18 +387,11 @@ extension SessionStore {
                     title = Self.recategorisedTitle(name, to: type)
                 case .removed: title = correction.restructureTitle
                 }
-                // A session's notice stands when the correction was made,
-                // except a split stands at its cut moment so an automatic split
-                // fired at the long-away cap does not float inside a later
-                // Mac-locked gap. A break's replaces the break's row, so keeps
-                // its span, as does one from an older journal or another day.
+                // A session's notice stands when it was edited. A break's
+                // notice keeps its span, as does a notice from another day.
                 var range = DateInterval(start: entry.start, end: max(entry.start, end))
-                if case .session = entry, let at = correction.noticeDate {
-                    if day.holds(at) {
-                        range = DateInterval(start: at, duration: 0)
-                    } else if correction.restructure == .split {
-                        continue
-                    }
+                if case .session = entry, let at = correction.madeAt, day.holds(at) {
+                    range = DateInterval(start: at, duration: 0)
                 }
                 notices.append(.correction(correction.id, title, range))
                 if case .rest = entry { moments.removeAll { $0.id == match.id } }

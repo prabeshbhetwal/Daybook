@@ -294,12 +294,11 @@ extension SessionStore {
         // Agent Activity, while holding a focus session still requires an
         // awake, unlocked screen.
         let t3Observed = agentActivity?.t3WorkingSince(at: now, observe: true)
-        // Legacy notifyutil pings have no separate session tracker: inside an
-        // unlocked running session they feed the session's Agent lane; outside
-        // one or behind a lock/dark display they go to Agent History.
+        // Pings are handled when they arrive. The tick only closes runs so a
+        // ping covered by a connected tool cannot reappear after that tool stops.
         let recordOutsidePing = !engine.isHandedOff
             && (engine.state != .running || screenLocked || !displayAwake)
-        agentActivity?.noteWorkOutsideSession(ping: lastAgentPing, t3Working: t3Observed != nil,
+        agentActivity?.noteWorkOutsideSession(ping: nil, t3Working: t3Observed != nil,
                                               recording: recordOutsidePing, at: now)
         let t3Since = (canHoldSession && agentKeepsSession) ? t3Observed : nil
         observeStandalonePomodoroIdle(quiet: quiet, now: now)
