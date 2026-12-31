@@ -63,7 +63,7 @@ private struct PopoverGoalRow: View {
                     .frame(width: 16.zoomed)
                     .accessibilityHidden(true)
                 Text(row.name)
-                    .font(Tokens.Typography.body)
+                    .font(Tokens.Typography.compactRowTitle)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: Tokens.Space.s)
@@ -90,7 +90,7 @@ private struct PopoverGoalRow: View {
             .frame(height: 4.zoomed)
             if let detail {
                 Text(detail)
-                    .font(Tokens.Typography.caption.monospacedDigit())
+                    .font(Tokens.Typography.meta.monospacedDigit())
                     .foregroundStyle(StoryStyle.supportingInk)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -125,7 +125,7 @@ private struct PopoverGoalRow: View {
                         .accessibilityHidden(true)
                 }
                 Text(row.name)
-                    .font(Tokens.Typography.body)
+                    .font(Tokens.Typography.compactRowTitle)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: Tokens.Space.s)
@@ -146,13 +146,13 @@ private struct PopoverGoalRow: View {
                 .frame(height: 4.zoomed)
                 if let detail {
                     Text(detail)
-                        .font(Tokens.Typography.caption.monospacedDigit())
+                        .font(Tokens.Typography.meta.monospacedDigit())
                         .foregroundStyle(status.isOver && !unjudged ? StoryStyle.attentionInk : StoryStyle.supportingInk)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             } else {
                 Text("App recording is off")
-                    .font(Tokens.Typography.caption)
+                    .font(Tokens.Typography.meta)
                     .foregroundStyle(StoryStyle.supportingInk)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }

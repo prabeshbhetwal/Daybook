@@ -222,7 +222,7 @@ private struct FocusContinuationLabel: View {
             WorkTypeMark(workType: workType)
             VStack(alignment: .leading, spacing: 2.zoomed) {
                 Text(title)
-                    .font(Tokens.Typography.rowTitle)
+                    .font(compact ? Tokens.Typography.compactRowTitle : Tokens.Typography.rowTitle)
                     .lineLimit(1)
                 ViewThatFits(in: .horizontal) {
                     ForEach(Array(([detail] + shorterDetails).enumerated()), id: \.offset) { _, words in
@@ -230,7 +230,7 @@ private struct FocusContinuationLabel: View {
                     }
                     Text(shorterDetails.last ?? detail)
                 }
-                .font(Tokens.Typography.body)
+                .font(compact ? Tokens.Typography.meta : Tokens.Typography.body)
                 .foregroundStyle(StoryStyle.supportingInk)
                 .lineLimit(1)
                 .accessibilityElement(children: .ignore)

@@ -39,7 +39,7 @@ extension Tokens {
         /// once, in `pointSize(of:)`.
         enum Role: CaseIterable {
             case display, title, headline, figure, clock, heading, rowTitle
-            case settingsHeading, settingsRow
+            case compactRowTitle, settingsHeading, settingsRow
             case control, body, label, caption, eyebrow, ring, meta, groupLabel, pill, microFigure, micro
             /// The away prompt's answers and reason field: roomy, and compact.
             case answer, answerCompact
@@ -53,7 +53,7 @@ extension Tokens {
                 case .figure: return Size.figure
                 case .heading: return Size.heading
                 case .rowTitle: return Size.row
-                case .settingsHeading, .settingsRow, .control, .answer: return Size.control
+                case .compactRowTitle, .settingsHeading, .settingsRow, .control, .answer: return Size.control
                 case .body, .label, .answerCompact: return Size.body
                 case .caption, .eyebrow, .microFigure: return Size.caption
                 case .ring, .meta, .groupLabel, .pill: return Size.ring
@@ -90,6 +90,10 @@ extension Tokens {
         /// a category, a History month — and the figure beside it. A month
         /// card at 19pt bold read a step larger than every card around it.
         static var rowTitle: Font { Font.system(size: pointSize(of: .rowTitle), weight: .medium) }
+        /// The name of a goal, session or suggestion in the menu-bar popover.
+        static var compactRowTitle: Font {
+            Font.system(size: pointSize(of: .compactRowTitle), weight: .medium)
+        }
         /// A Settings section header above a grouped panel card, matching
         /// native macOS System Settings' 13pt semibold section voice.
         static var settingsHeading: Font { Font.system(size: pointSize(of: .settingsHeading), weight: .semibold) }
